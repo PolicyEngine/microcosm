@@ -2,7 +2,7 @@
   "country": "be",
   "schema_version": 2,
   "reference_set": "precal",
-  "description": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2026-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
+  "description": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells. Max decided it on 2026-12-23 (d4552), and be.earnings.map reads it after calibration. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. Identity and sums only; no observation is carried.",
   "allowed_value_operations": [
     "identity",
     "sum"
@@ -34,7 +34,7 @@
       }
     },
     "target_labels": {
-      "rsz_employed_workers_by_daily_wage_class": "RSZ/ONSS employees on 31 March 2026 by daily-wage class, summed over age and sex (wage quantile surface)",
+      "rsz_employed_workers_by_daily_wage_class": "RSZ/ONSS employees on 31 March 2025 by daily-wage class, summed over age and sex (wage quantile surface)",
       "sfpd_legal_pension_recipients_by_monthly_amount_band": "SFPD legal-pension recipients (employees and self-employed) on 1 January 2025 by gross monthly amount band (pension quantile surface, parked)",
       "statbel_population_by_commune": "Statbel resident population by NIS 2025 commune, 1 January 2025 (atomic geography support)"
     }
@@ -21518,13 +21518,13 @@
         "source_concept": "rsz.employed_workers",
         "entity_name": "person",
         "period_type": "quarter",
-        "period_value": "2026-Q1",
+        "period_value": "2025-Q1",
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
         "record_set_id": [
-          "rsz.t17.2026Q1.1188cc8134270812.employed_workers",
-          "rsz.t17.2026Q1.9ae5b76f27368269.employed_workers"
+          "rsz.t17.2025Q1.47e2a1a785011535.employed_workers",
+          "rsz.t17.2025Q1.a4831b68743bc674.employed_workers"
         ],
         "dimensions": [
           "rsz.age_class",
@@ -21555,30 +21555,29 @@
       },
       "entity": "person",
       "measure": "people",
-      "period": "2026-Q1",
+      "period": "2025-Q1",
       "family": "wage_distribution",
       "category_id": "onss.wage_distribution",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "requires_wage_map",
+        "activation_status": "active",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+        "method_card_status": "adopted_d4552",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "<100",
         "daily_wage_lower_eur": "0",
         "daily_wage_upper_eur": "100",
-        "ageing": "none: quarter-end stock on 31 March 2026",
-        "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
+        "ageing": "none: quarter-end stock on 31 March 2025",
+        "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
       },
-      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+      "notes": "BE-MC3's pay map, be.earnings.map, reads this class after calibration. Max decided it on 2026-12-23 (d4552). The question was put for test builds only, and covered treating everyone as working an average year. The builder adds the map only when all five classes are active and none is exempt.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21591,13 +21590,13 @@
         "source_concept": "rsz.employed_workers",
         "entity_name": "person",
         "period_type": "quarter",
-        "period_value": "2026-Q1",
+        "period_value": "2025-Q1",
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
         "record_set_id": [
-          "rsz.t17.2026Q1.21ae2cbb5a415ab7.employed_workers",
-          "rsz.t17.2026Q1.f613cce38cd6ac76.employed_workers"
+          "rsz.t17.2025Q1.75624f61fa52fc32.employed_workers",
+          "rsz.t17.2025Q1.ac5a541b3336da66.employed_workers"
         ],
         "dimensions": [
           "rsz.age_class",
@@ -21628,30 +21627,29 @@
       },
       "entity": "person",
       "measure": "people",
-      "period": "2026-Q1",
+      "period": "2025-Q1",
       "family": "wage_distribution",
       "category_id": "onss.wage_distribution",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "requires_wage_map",
+        "activation_status": "active",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+        "method_card_status": "adopted_d4552",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "100 - 149",
         "daily_wage_lower_eur": "100",
         "daily_wage_upper_eur": "150",
-        "ageing": "none: quarter-end stock on 31 March 2026",
-        "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
+        "ageing": "none: quarter-end stock on 31 March 2025",
+        "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
       },
-      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+      "notes": "BE-MC3's pay map, be.earnings.map, reads this class after calibration. Max decided it on 2026-12-23 (d4552). The question was put for test builds only, and covered treating everyone as working an average year. The builder adds the map only when all five classes are active and none is exempt.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21664,13 +21662,13 @@
         "source_concept": "rsz.employed_workers",
         "entity_name": "person",
         "period_type": "quarter",
-        "period_value": "2026-Q1",
+        "period_value": "2025-Q1",
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
         "record_set_id": [
-          "rsz.t17.2026Q1.506880f359444476.employed_workers",
-          "rsz.t17.2026Q1.f64c3c536965a178.employed_workers"
+          "rsz.t17.2025Q1.a0ac43fc53b7240e.employed_workers",
+          "rsz.t17.2025Q1.abd11531c3a51f3f.employed_workers"
         ],
         "dimensions": [
           "rsz.age_class",
@@ -21701,30 +21699,29 @@
       },
       "entity": "person",
       "measure": "people",
-      "period": "2026-Q1",
+      "period": "2025-Q1",
       "family": "wage_distribution",
       "category_id": "onss.wage_distribution",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "requires_wage_map",
+        "activation_status": "active",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+        "method_card_status": "adopted_d4552",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "150 - 199",
         "daily_wage_lower_eur": "150",
         "daily_wage_upper_eur": "200",
-        "ageing": "none: quarter-end stock on 31 March 2026",
-        "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
+        "ageing": "none: quarter-end stock on 31 March 2025",
+        "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
       },
-      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+      "notes": "BE-MC3's pay map, be.earnings.map, reads this class after calibration. Max decided it on 2026-12-23 (d4552). The question was put for test builds only, and covered treating everyone as working an average year. The builder adds the map only when all five classes are active and none is exempt.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21737,13 +21734,13 @@
         "source_concept": "rsz.employed_workers",
         "entity_name": "person",
         "period_type": "quarter",
-        "period_value": "2026-Q1",
+        "period_value": "2025-Q1",
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
         "record_set_id": [
-          "rsz.t17.2026Q1.1c66a4cf8d6a4661.employed_workers",
-          "rsz.t17.2026Q1.52f6d86d075b7bf2.employed_workers"
+          "rsz.t17.2025Q1.7408b3127913678a.employed_workers",
+          "rsz.t17.2025Q1.e933c9528f1290c1.employed_workers"
         ],
         "dimensions": [
           "rsz.age_class",
@@ -21774,30 +21771,29 @@
       },
       "entity": "person",
       "measure": "people",
-      "period": "2026-Q1",
+      "period": "2025-Q1",
       "family": "wage_distribution",
       "category_id": "onss.wage_distribution",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "requires_wage_map",
+        "activation_status": "active",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+        "method_card_status": "adopted_d4552",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": "200 - 299",
         "daily_wage_lower_eur": "200",
         "daily_wage_upper_eur": "300",
-        "ageing": "none: quarter-end stock on 31 March 2026",
-        "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
+        "ageing": "none: quarter-end stock on 31 March 2025",
+        "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
       },
-      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+      "notes": "BE-MC3's pay map, be.earnings.map, reads this class after calibration. Max decided it on 2026-12-23 (d4552). The question was put for test builds only, and covered treating everyone as working an average year. The builder adds the map only when all five classes are active and none is exempt.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21810,13 +21806,13 @@
         "source_concept": "rsz.employed_workers",
         "entity_name": "person",
         "period_type": "quarter",
-        "period_value": "2026-Q1",
+        "period_value": "2025-Q1",
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
         "record_set_id": [
-          "rsz.t17.2026Q1.77d8f57d640d4a35.employed_workers",
-          "rsz.t17.2026Q1.d486ab8c44ecf644.employed_workers"
+          "rsz.t17.2025Q1.1f3141c546318894.employed_workers",
+          "rsz.t17.2025Q1.743f0cae204738a2.employed_workers"
         ],
         "dimensions": [
           "rsz.age_class",
@@ -21847,30 +21843,29 @@
       },
       "entity": "person",
       "measure": "people",
-      "period": "2026-Q1",
+      "period": "2025-Q1",
       "family": "wage_distribution",
       "category_id": "onss.wage_distribution",
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_employed_workers_by_daily_wage_class",
-        "activation_status": "requires_wage_map",
+        "activation_status": "active",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+        "method_card_status": "adopted_d4552",
         "precal_use": "quantile_surface:wages",
         "quantile_surface_resource": "quantile_surfaces.json",
         "daily_wage_class": ">= 300",
         "daily_wage_lower_eur": "300",
         "daily_wage_upper_eur": "open",
-        "ageing": "none: quarter-end stock on 31 March 2026",
-        "source_snapshot": "RSZ/ONSS employees at the end of 2026-Q1"
+        "ageing": "none: quarter-end stock on 31 March 2025",
+        "source_snapshot": "RSZ/ONSS employees at the end of 2025-Q1"
       },
-      "notes": "The RSZ/ONSS daily-wage classes stay parked because nothing consumes them until a wage quantile map exists. BE-MC3 (METHOD-CARD-BE.md) requires a conversion and a coverage rule before the map runs.",
+      "notes": "BE-MC3's pay map, be.earnings.map, reads this class after calibration. Max decided it on 2026-12-23 (d4552). The question was put for test builds only, and covered treating everyone as working an average year. The builder adds the map only when all five classes are active and none is exempt.",
       "value_operation": "sum",
       "expected_member_count": 24,
       "period_match_policy": "exact"
@@ -21919,8 +21914,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "0,01 - 124,99",
@@ -21929,7 +21924,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -21976,8 +21971,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "125,00 - 249,99",
@@ -21986,7 +21981,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22033,8 +22028,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "250,00 - 374,99",
@@ -22043,7 +22038,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22090,8 +22085,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "375,00 - 499,99",
@@ -22100,7 +22095,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22147,8 +22142,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "500,00 - 624,99",
@@ -22157,7 +22152,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22204,8 +22199,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "625,00 - 749,99",
@@ -22214,7 +22209,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22261,8 +22256,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "750,00 - 874,99",
@@ -22271,7 +22266,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22318,8 +22313,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "875,00 - 999,99",
@@ -22328,7 +22323,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22375,8 +22370,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.000,00 - 1.124,99",
@@ -22385,7 +22380,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22432,8 +22427,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.125,00 - 1.249,99",
@@ -22442,7 +22437,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22489,8 +22484,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.250,00 - 1.374,99",
@@ -22499,7 +22494,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22546,8 +22541,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.375,00 - 1.499,99",
@@ -22556,7 +22551,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22603,8 +22598,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.500,00 - 1.624,99",
@@ -22613,7 +22608,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22660,8 +22655,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.625,00 - 1.749,99",
@@ -22670,7 +22665,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22717,8 +22712,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.750,00 - 1.874,99",
@@ -22727,7 +22722,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22774,8 +22769,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.875,00 - 1.999,99",
@@ -22784,7 +22779,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22831,8 +22826,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.000,00 - 2.124,99",
@@ -22841,7 +22836,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22888,8 +22883,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.125,00 - 2.249,99",
@@ -22898,7 +22893,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -22945,8 +22940,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.250,00 - 2.374,99",
@@ -22955,7 +22950,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23002,8 +22997,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.375,00 - 2.499,99",
@@ -23012,7 +23007,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23059,8 +23054,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.500,00 - 2.624,99",
@@ -23069,7 +23064,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23116,8 +23111,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.625,00 - 2.749,99",
@@ -23126,7 +23121,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23173,8 +23168,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.750,00 - 2.874,99",
@@ -23183,7 +23178,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23230,8 +23225,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.875,00 - 2.999,99",
@@ -23240,7 +23235,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23287,8 +23282,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "3.000,00 - 3.124,99",
@@ -23297,7 +23292,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     },
     {
@@ -23344,8 +23339,8 @@
         "target_role": "pre_calibration",
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
-        "method_card_status": "proposed_pending_d1902",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+        "method_card_status": "pending_d4553",
+        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "3.125,00 en >",
@@ -23354,7 +23349,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. d1902 also settles the pension route and how these monthly amounts are annualized.",
+      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
       "period_match_policy": "exact"
     }
   ],

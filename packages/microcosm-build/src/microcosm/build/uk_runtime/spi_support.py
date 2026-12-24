@@ -42,6 +42,8 @@ from microcosm.frame import (
     MassChangeRecord,
     WeightKind,
     Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
 )
 
 BASE_FRS_SUPPORT_CHANNEL = "frs"
@@ -84,7 +86,7 @@ SPI_REPLACEMENT_STRATA_COLUMNS = (
 )
 SPI_PRIOR_MASS_CHANGE_REASON = (
     "Allocate 50% of certified UK national household prior mass to the "
-    "rebuilt 2022-23 SPI support channel; total national mass is conserved."
+    "rebuilt 2023-24 SPI support channel; total national mass is conserved."
 )
 #: The allocation stratum that separates households with a member at or over
 #: State Pension age (microcosm#1069). It is derived for the allocation only and
@@ -150,9 +152,9 @@ SPI_HMRC_DERIVED_AUXILIARY_COLUMNS = (
 )
 #: Residential finance costs restricted by ITTOIA 2005 s. 272A: the tape's
 #: LLIR_RESTRICT_AMT_TOT, "restricted land property finance cost (tax relief is
-#: included in TAX_CRED)" (SPI Public Use Tape 2022-23 documentation). Drawn
-#: last, so it conditions on every income leaf and leaves every earlier draw
-#: where it was (microcosm#1106).
+#: included in TAX_CRED)" (SPI Public Use Tape documentation, 2022-23 and
+#: 2023-24). Drawn last, so it conditions on every income leaf and leaves every
+#: earlier draw where it was (microcosm#1106).
 SPI_PROPERTY_FINANCE_COSTS_COLUMN = "property_finance_costs"
 #: The year's trading profit before losses brought forward (PROFITS less
 #: CAPALL, floored at zero) and the losses brought forward themselves (LOSSBF),
@@ -310,6 +312,7 @@ class UKSPISupportResult:
         return len(self.spi_household_ids)
 
 
+@fragmentation_warnings_silenced()
 def create_uk_spi_support_tables(
     *,
     person: pd.DataFrame,
@@ -353,10 +356,13 @@ def create_uk_spi_support_tables(
     so every incoming id must sit below it (microcosm#931).
     """
 
-    person_frame = person.copy()
-    benunit_frame = benunit.copy()
+    # The person and benefit-unit tables are only read: each channel's rows
+    # are cloned and joined below. The lineage helper copies the households
+    # it adds source columns to.
+    person_frame = person
+    benunit_frame = benunit
     household_frame = _prepare_household_lineage(
-        household.copy(),
+        household,
         source_year=source_year,
     )
     _validate_uk_support_inputs(person_frame, benunit_frame, household_frame)
@@ -526,9 +532,10 @@ def replace_uk_spi_support_tables(
     if not isinstance(seed, int):
         raise ValueError("seed must be an integer.")
 
-    person_frame = person.copy()
-    benunit_frame = benunit.copy()
-    household_frame = household.copy()
+    # The tables are only read: their surviving rows are selected below.
+    person_frame = person
+    benunit_frame = benunit
+    household_frame = household
     _validate_uk_support_inputs(person_frame, benunit_frame, household_frame)
     if HOUSEHOLD_IS_SPI_SYNTHETIC_COLUMN not in household_frame:
         raise ValueError(
@@ -611,6 +618,7 @@ def replace_uk_spi_support_tables(
     )
 
 
+@fragmentation_warnings_silenced()
 def build_uk_spi_support_channel(
     person: pd.DataFrame,
     benunit: pd.DataFrame,
@@ -642,10 +650,12 @@ def build_uk_spi_support_channel(
     With ``pension_age_share`` the strata also split households with a member
     at or over ``state_pension_age`` from the rest, and the SPI channel takes
     that share of the pension-age strata's mass (``spi_prior_mass_share`` of
-    the others). Every adult in an SPI household carries a taxpayer's income,
-    and the channel's households are drawn unweighted with one weight per
-    region, so without the split the channel holds more pension-age mass than
-    the FRS design gives pension-age households (microcosm#1069). Where the
+    the others). The channel's households are drawn unweighted with one weight
+    per region, and their adults carry incomes drawn from the tape, mostly
+    taxpayers' on the 2022-23 tape, so without the split the channel holds more
+    pension-age mass than the FRS design gives pension-age households
+    (microcosm#1069). The 2023-24 tape adds a supplementary sample of State
+    Pension recipients, most of them not taxpayers (microcosm#1879). Where the
     frame carries geographic clones, the strata split by clone as well, and a
     clone's stratum that the share left without a copy refuses the stage
     (:func:`_allocate_spi_prior_mass`).
@@ -749,6 +759,7 @@ def _households_with_member_at_or_over(
     return household["household_id"].isin(members).to_numpy(dtype=bool)
 
 
+@fragmentation_warnings_silenced()
 def fill_support_channel_from_source(
     frame: pd.DataFrame,
     donor: pd.DataFrame,
@@ -798,7 +809,7 @@ def fill_support_channel_from_source(
             f"frame is missing support metadata column(s): {missing_frame}."
         )
 
-    out = frame.copy()
+    out = copy_for_pandas_writes(frame)
     for column in values:
         if column not in out.columns:
             out[column] = fill_missing_columns_with
@@ -952,6 +963,7 @@ def support_source_id_column(entity: str) -> str:
     return f"{_require_entity(entity)}_source_id"
 
 
+@fragmentation_warnings_silenced()
 def _clone_support_frame(
     frame: pd.DataFrame,
     *,
@@ -968,7 +980,7 @@ def _clone_support_frame(
     one and an int64 overflow; ``{entity}_source_id`` keeps the row's own id.
     """
 
-    clone = frame.copy()
+    clone = copy_for_pandas_writes(frame)
     source_id = support_source_id_column(entity)
     clone[source_id] = clone[_entity_id_column(entity)].to_numpy()
     clone[support_channel_column(entity)] = channel
@@ -978,6 +990,7 @@ def _clone_support_frame(
     return clone
 
 
+@fragmentation_warnings_silenced()
 def _prepare_household_lineage(
     household: pd.DataFrame,
     *,
@@ -994,7 +1007,7 @@ def _prepare_household_lineage(
     ids, as before: each household its own source.
     """
 
-    frame = household.copy()
+    frame = copy_for_pandas_writes(household)
     if ladder_clone_index_column("household") in frame.columns:
         missing = [
             column
@@ -1235,7 +1248,7 @@ def _allocate_spi_prior_mass(
     one-year table, or one without the column, allocates exactly as before.
     """
 
-    household = result.household.copy()
+    household = copy_for_pandas_writes(result.household)
     channels = household[support_channel_column("household")]
     base_mask = channels.eq(BASE_FRS_SUPPORT_CHANNEL).to_numpy()
     spi_mask = channels.eq(SPI_SYNTHETIC_SUPPORT_CHANNEL).to_numpy()
@@ -1601,14 +1614,14 @@ def _spi_prior_mass_change_reason(
             f"Allocate {share:.12g} of certified UK national household prior mass "
             "in households without, and "
             f"{pension_age_share:.12g} in households with, a member at or over "
-            "State Pension age to the rebuilt 2022-23 SPI support channel; total "
+            "State Pension age to the rebuilt 2023-24 SPI support channel; total "
             "national mass is conserved."
         )
     if np.isclose(share, DEFAULT_SPI_PRIOR_MASS_SHARE, rtol=0.0, atol=0.0):
         return SPI_PRIOR_MASS_CHANGE_REASON
     return (
         f"Allocate {share:.12g} of certified UK national household prior mass "
-        "to the rebuilt 2022-23 SPI support channel; total national mass is "
+        "to the rebuilt 2023-24 SPI support channel; total national mass is "
         "conserved."
     )
 

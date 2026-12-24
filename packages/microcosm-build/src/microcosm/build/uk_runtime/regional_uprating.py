@@ -25,14 +25,17 @@ from microcosm.build.uk_runtime.spi_support import (
     BASE_FRS_SUPPORT_CHANNEL,
     support_channel_column,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 
 #: The property total and the components of it the frame carries. The factor
 #: is read off the main residence and applied to the total, so it is applied to
 #: every component too: the total stays the sum of its parts (microcosm#1063).
+#: The buy-to-let part of other residential property is scaled with its total,
+#: so it stays within it (microcosm#1521).
 UK_REGIONAL_PROPERTY_COMPONENT_REWRITES = (
     "owned_land",
     "other_residential_property_value",
+    "buy_to_let_property_value",
     "non_residential_property_value",
 )
 UK_REGIONAL_PROPERTY_REWRITES = (
@@ -100,8 +103,8 @@ class UKRegionalPropertyUpratingStageTransform:
             denominator_column=denominator,
         )
         result = uk_national_frame(
-            person=frame.table("person").copy(),
-            benunit=frame.table("benunit").copy(),
+            person=frame.table("person"),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
@@ -272,7 +275,7 @@ def uprate_household_property_by_region(
     factors = regional_reference_factors(
         household, resource, denominator_column=denominator_column
     )
-    result = household.copy()
+    result = copy_for_pandas_writes(household)
     for region, factor in factors.items():
         owners_mask = _region_owners(result, region)
         for column in UK_REGIONAL_PROPERTY_REWRITES:

@@ -28,8 +28,13 @@ from microcosm.build.uk_runtime.nts_bus_travel import (
     REST_OF_ENGLAND_GROUP,
     SERIES_TRIP_COLUMNS,
     UK_NTS_BUS_TRAVEL_OUTPUT_COLUMNS,
+    UK_NTS_HOUSEHOLD_TAB_ROLE,
+    UK_NTS_INDIVIDUAL_TAB_ROLE,
     UK_NTS_PERSON_OUTPUT_COLUMNS,
     UK_NTS_RECEIPT_SUPPRESSED,
+    UK_NTS_STAGE_TAB_ROLE,
+    UK_NTS_TICKET_TAB_ROLE,
+    UK_NTS_TRIP_TAB_ROLE,
     WEEKS_IN_YEAR,
     FareCapRegime,
     NTSBusTravelError,
@@ -49,6 +54,18 @@ from microcosm.build.uk_runtime.nts_bus_travel import (
     single_fare_shares_from_donor,
 )
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 
 
 def _committed_stage():
@@ -546,11 +563,74 @@ def test_cleaning_handles_the_nts_sentinels_and_the_diary_sample() -> None:
 
 
 def test_cleaning_falls_back_to_published_shares_without_a_frequency_column() -> None:
+    """A stage that declares no frequency column takes the published shares."""
     household, individual, trip = _synthetic_nts(frequency=False)
-    donor = clean_nts_travel_tables(household, individual, trip, columns=_columns())
+    columns = dataclasses.replace(_columns(), frequency=None)
+    donor = clean_nts_travel_tables(household, individual, trip, columns=columns)
     assert donor.frequency_source == "published_shares"
     assert "local_bus_use_band" not in donor.person
-    assert donor.receipt["frequency_column"] == "ordbus2freq_b01id"
+    assert donor.receipt["frequency_column"] is None
+
+
+def test_cleaning_refuses_a_declared_frequency_column_the_individual_table_lacks():
+    """A declared frequency column that the individual table lacks is refused,
+    as every other declared column is, instead of switching to the published
+    shares."""
+    household, individual, trip = _synthetic_nts(frequency=False)
+    with pytest.raises(
+        NTSBusTravelError,
+        match=r"individual table lacks the declared columns \['ordbus2freq_b01id'\]",
+    ):
+        clean_nts_travel_tables(household, individual, trip, columns=_columns())
+
+
+def test_each_nts_tab_role_names_the_declared_columns_it_is_read_for() -> None:
+    columns = _columns()
+    assert columns.tab_columns(UK_NTS_HOUSEHOLD_TAB_ROLE) == (
+        "householdid",
+        "surveyyear",
+        "hholdgor_b02id",
+        "hhincome2002_b02id",
+        "numcarvan",
+        "hholdnumpeople",
+        "w2",
+    )
+    assert columns.tab_columns(UK_NTS_INDIVIDUAL_TAB_ROLE) == (
+        "individualid",
+        "householdid",
+        "age_b01id",
+        "sex_b01id",
+        "ordbus2freq_b01id",
+    )
+    without_frequency = dataclasses.replace(columns, frequency=None)
+    assert without_frequency.tab_columns(UK_NTS_INDIVIDUAL_TAB_ROLE) == (
+        "individualid",
+        "householdid",
+        "age_b01id",
+        "sex_b01id",
+    )
+    assert columns.tab_columns(UK_NTS_TRIP_TAB_ROLE) == (
+        "tripid",
+        "individualid",
+        "mainmode_b04id",
+        "w5",
+        "jjxsc",
+    )
+    assert columns.tab_columns(UK_NTS_STAGE_TAB_ROLE) == (
+        "stageid",
+        "tripid",
+        "individualid",
+        "indticketid",
+        "stagemode_b04id",
+        "numboardings",
+        "stagefarecost",
+    )
+    assert columns.tab_columns(UK_NTS_TICKET_TAB_ROLE) == (
+        "indticketid",
+        "specialticket_b01id",
+    )
+    with pytest.raises(NTSBusTravelError, match="declares no columns for"):
+        columns.tab_columns("nts_vehicle_tab")
 
 
 def _recipient_frame(n: int = 240, *, seed: int = 3):
@@ -952,6 +1032,101 @@ def test_stage_transform_end_to_end_on_synthetic_inputs() -> None:
     assert len(transform.fit_weight_records) == 1
 
 
+def test_the_stage_reads_each_pinned_tab_for_its_declared_columns_only(
+    tmp_path, monkeypatch
+) -> None:
+    """Read from pinned tab files, each tab is read for the columns its role
+    names, and the stage's tables and donor receipt equal a run on the whole
+    tables."""
+    import hashlib
+    import json
+
+    from microcosm.build.uk_runtime import nts_bus_travel
+
+    committed = _committed_stage()
+    operations = tuple(
+        SourceOperationSpec(
+            kind=op.kind, parameters={**op.parameters, "n_estimators": 4}
+        )
+        if op.kind == IMPUTE_BUS_USE_BAND_KIND
+        else op
+        for op in committed.operations
+    )
+    roles = (
+        UK_NTS_HOUSEHOLD_TAB_ROLE,
+        UK_NTS_INDIVIDUAL_TAB_ROLE,
+        UK_NTS_TRIP_TAB_ROLE,
+        UK_NTS_STAGE_TAB_ROLE,
+        UK_NTS_TICKET_TAB_ROLE,
+    )
+    tables = dict(zip(roles, _synthetic_nts_with_tickets(), strict=True))
+    paths = {}
+    artifacts = []
+    for artifact in committed.artifacts:
+        role = artifact.get("role")
+        if role in tables:
+            path = tmp_path / str(artifact["filename"])
+            tables[role].assign(Unused="junk").to_csv(path, sep="\t", index=False)
+            payload = path.read_bytes()
+            artifact = {
+                **artifact,
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "size_bytes": len(payload),
+            }
+            paths[role] = path
+        artifacts.append(artifact)
+    stage = dataclasses.replace(
+        committed, operations=operations, artifacts=tuple(artifacts)
+    )
+    reads = {}
+    shared_reader = nts_bus_travel.read_pinned_tab
+
+    def recording_reader(path, artifact, *, columns=None):
+        reads[artifact["role"]] = columns
+        return shared_reader(path, artifact, columns=columns)
+
+    monkeypatch.setattr(nts_bus_travel, "read_pinned_tab", recording_reader)
+
+    frame, rng = _recipient_frame()
+    from_files = UKNTSBusTravelStageTransform(
+        stage=stage,
+        engine=_Engine(rng),
+        nts_household_tab_path=paths[UK_NTS_HOUSEHOLD_TAB_ROLE],
+        nts_individual_tab_path=paths[UK_NTS_INDIVIDUAL_TAB_ROLE],
+        nts_trip_tab_path=paths[UK_NTS_TRIP_TAB_ROLE],
+        nts_stage_tab_path=paths[UK_NTS_STAGE_TAB_ROLE],
+        nts_ticket_tab_path=paths[UK_NTS_TICKET_TAB_ROLE],
+    )
+    read_result = from_files(frame)
+    frame_again, rng_again = _recipient_frame()
+    in_memory = UKNTSBusTravelStageTransform(
+        stage=stage,
+        engine=_Engine(rng_again),
+        nts_household=tables[UK_NTS_HOUSEHOLD_TAB_ROLE],
+        nts_individual=tables[UK_NTS_INDIVIDUAL_TAB_ROLE],
+        nts_trip=tables[UK_NTS_TRIP_TAB_ROLE],
+        nts_stage=tables[UK_NTS_STAGE_TAB_ROLE],
+        nts_ticket=tables[UK_NTS_TICKET_TAB_ROLE],
+    )
+    supplied_result = in_memory(frame_again)
+
+    columns = NTSColumns.from_parameters(_operation(stage, "clean_nts_travel_tables"))
+    assert reads == {role: columns.tab_columns(role) for role in roles}
+    for entity in ("person", "household"):
+        pd.testing.assert_frame_equal(
+            read_result.table(entity), supplied_result.table(entity)
+        )
+    assert json.dumps(
+        from_files.checkpoint_metadata()["evidence"]["donor"],
+        sort_keys=True,
+        default=str,
+    ) == json.dumps(
+        in_memory.checkpoint_metadata()["evidence"]["donor"],
+        sort_keys=True,
+        default=str,
+    )
+
+
 def test_bus_travel_facts_gate_recomputes_the_published_values() -> None:
     stage = _committed_stage()
     parameters = {
@@ -1010,3 +1185,74 @@ def test_bus_travel_facts_gate_recomputes_the_published_values() -> None:
             check="bus_travel_facts",
             parameters={**parameters, "trip_rates_period_value": 2023},
         )
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    frame, _rng = _recipient_frame(n=60)
+    return with_receipts(with_platform_independent_floats(frame))
+
+
+def _impute_bus_travel(frame):
+    committed = _committed_stage()
+    stage = dataclasses.replace(
+        committed,
+        operations=tuple(
+            SourceOperationSpec(
+                kind=operation.kind,
+                parameters={**operation.parameters, "n_estimators": 4},
+            )
+            if operation.kind == IMPUTE_BUS_USE_BAND_KIND
+            else operation
+            for operation in committed.operations
+        ),
+    )
+    household, individual, trip, nts_stage, nts_ticket = _synthetic_nts_with_tickets()
+    return UKNTSBusTravelStageTransform(
+        stage=stage,
+        engine=_Engine(np.random.default_rng(3)),
+        nts_household=household,
+        nts_individual=individual,
+        nts_trip=trip,
+        nts_stage=nts_stage,
+        nts_ticket=nts_ticket,
+    )(frame)
+
+
+#: The committed stage with its band forest shrunk to four trees. It fits a
+#: model, so its digest is recorded per machine. It adds the band, journeys,
+#: eligibility and fare share to the person table and the household's
+#: journeys to the household table.
+_SHARING_STEPS = {
+    "nts_bus_travel.UKNTSBusTravelStageTransform.__call__": SharingStep(
+        run=_impute_bus_travel,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "356c4d4d4d84a28bccde1a97a03fd6f6e8fdad8d8ca67b131b56f3e85167d5b3"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

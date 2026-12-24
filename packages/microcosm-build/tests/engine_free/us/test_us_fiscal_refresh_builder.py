@@ -16,7 +16,7 @@ import weakref
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from types import CodeType, SimpleNamespace
+from types import SimpleNamespace
 
 import h5py
 import hypothesis
@@ -26,24 +26,22 @@ import pytest
 from hypothesis import strategies as st
 
 from microcosm.build.gates import single_record_concentration, tail_concentration_gate
+from microcosm.build.input_mass_policy import TermCarriers
 from microcosm.build.staging_v2 import disabled_staging_delivery
 from microcosm.build.us_runtime import h5_io as builder_h5_io
-from microcosm.build.us_runtime.input_mass import UsLine32Carriers
-from microcosm.build.us_runtime.target_rows import (
-    TargetRows,
-    target_rows_from_household_columns,
-)
 from microcosm.calibrate import (
     CalibrationHierarchy,
     HierarchyCategory,
     HierarchyGeography,
     HierarchyNode,
+    StoredTargetRows,
     TargetRegistry,
     TargetSpec,
     build_constraint_matrix,
     build_constraint_matrix_from_rows,
     calibrate,
 )
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from microcosm.data.stored_inputs import register_sha256
 from microcosm.frame import (
     EntitySchema,
@@ -56,7 +54,17 @@ from test_support.microcosm_build.published_target_surfaces import (
     published_national_target_surfaces,
 )
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _household_with_target_rows,
+)
+from test_support.microcosm_build.us_fiscal_refresh_builder import (
+    load_builder_module as _load_builder_module,
+)
+from test_support.microcosm_build.us_fiscal_refresh_builder import (
+    ssi_prior_final_artifact_payload as _ssi_prior_final_artifact_payload,
+)
+from test_support.microcosm_build.us_national_gate_battery import (
+    open_national_check_run,
 )
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
@@ -76,18 +84,6 @@ def _serial_post_export_scoring(monkeypatch):
     and the stand-in scorer is the serial one (pooled scoring is the default,
     tracker task 1.4 · 7)."""
     monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
-
-
-def _load_builder_module():
-    root = _TEST_PATHS.repository
-    path = root / "tools" / "build_us_fiscal_refresh_release.py"
-    spec = importlib.util.spec_from_file_location(
-        "build_us_fiscal_refresh_release", path
-    )
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
 
 
 def _builder_function(builder, name: str):
@@ -203,6 +199,15 @@ def _load_scorer_module():
     return module
 
 
+def _load_release_dry_run_tool():
+    path = _TEST_PATHS.repository / "tools" / "dry_run_us_release_gates.py"
+    spec = importlib.util.spec_from_file_location("dry_run_us_release_gates", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> None:
     builder = _load_builder_module()
     scorer = _load_scorer_module()
@@ -219,6 +224,7 @@ def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> N
         "congressional_district_vintage_crosswalk",
         "target_materialization_cache_dir",
         "legacy_pe_flat_h5",
+        "soi_population",
     }
 
 
@@ -246,6 +252,48 @@ def test_telemetry_attempt_id_is_available_before_release_inputs_are_loaded() ->
     )
     assert generated.startswith("populace-us-build-20261005T123000Z-")
     assert len(generated.rsplit("-", 1)[-1]) == 8
+
+
+def test_a_dry_run_and_its_release_have_telemetry_run_ids_of_their_own(
+    tmp_path,
+) -> None:
+    """The telemetry collector refuses a run ID that is already registered
+    with another run kind or release ID, so a release that follows its dry run
+    under one ID would never reach it."""
+    builder = _load_builder_module()
+    dry_run_tool = _load_release_dry_run_tool()
+    started = datetime(2026, 12, 16, 17, 49, 45, tzinfo=UTC)
+    release_id = "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z"
+    without_ids = [
+        "--ledger-facts",
+        "facts.jsonl",
+        "--out",
+        str(tmp_path / "release"),
+    ]
+
+    def telemetry_run_ids(release_argv: list[str]) -> tuple[str, str]:
+        """The release's telemetry run ID, and that of its dry run."""
+        dry_run_argv = dry_run_tool.build_release_argv(
+            release_argv,
+            json_out=tmp_path / "release-dry-run.json",
+            overrides={},
+            margins={},
+        )
+        release_run_id, dry_run_id = (
+            builder._telemetry_run_id(builder._parse_args(argv), timestamp=started)
+            for argv in (release_argv, dry_run_argv)
+        )
+        return release_run_id, dry_run_id
+
+    with_release_id = [*without_ids, "--release-id", release_id]
+    assert telemetry_run_ids(with_release_id) == (release_id, f"{release_id}-dry-run")
+    assert telemetry_run_ids(
+        [*with_release_id, "--staging-run-id", "staged-attempt"]
+    ) == ("staged-attempt", "staged-attempt-dry-run")
+    generated_release_run_id, generated_dry_run_id = telemetry_run_ids(without_ids)
+    generated = r"populace-us-build-20261216T174945Z-[0-9a-f]{8}"
+    assert re.fullmatch(generated, generated_release_run_id)
+    assert re.fullmatch(f"{generated}-dry-run", generated_dry_run_id)
 
 
 def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
@@ -665,7 +713,7 @@ def test_the_standing_evidence_owners_are_a_packaged_register() -> None:
         ("tools/build_us_fiscal_refresh_release.py", False),
         ("tools/certify_build.py", False),
         ("tools/ci_test_plan.py", False),
-        ("packages/microcosm-build/src/microcosm/build/us/gates.json", False),
+        ("packages/microcosm-build/src/microcosm/build/us/checks.json", False),
         ("packages/microcosm-build/src/microcosm/build/us/country_package.json", False),
         (
             "packages/microcosm-build/src/microcosm/build/us_runtime/US_PUMA_LADDER.md",
@@ -860,7 +908,10 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "microcosm#508" in text, band
         assert "Re-adjudicates" in text, band
         assert "--dense-default-dataset arm" in text, band
-        assert "The L0+refit and --exact-k arms pass no fences" in text, band
+        assert (
+            "The --exact-k arm passes no fences and keeps hard enforcement, and "
+            "so does the L0+refit arm unless --fence-ssi-adult-bands is set"
+        ) in text, band
         # The text names arms by builder flag, not by the retired
         # "dense diagnostic" and "sparse certified default" labels.
         assert "diagnostic arm" not in text, band
@@ -877,11 +928,13 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "oscillat" not in source_path.read_text().lower(), source_path
 
 
-def test_ssi_delivery_fences_are_passed_on_the_dense_arm_only() -> None:
-    """The L0+refit and --exact-k arms must keep hard enforcement: structurally,
-    main()'s single _enforce_ssi_take_up_delivery call may pass the fence
-    table only under args.dense_default_dataset, with None otherwise (the
-    #443 AST-guard pattern)."""
+def test_ssi_delivery_fences_follow_the_arm_and_the_l0_flag() -> None:
+    """The --exact-k arm, and the L0+refit arm without --fence-ssi-adult-bands,
+    must keep hard enforcement: structurally, main()'s single
+    _enforce_ssi_take_up_delivery call passes the dense table under
+    args.dense_default_dataset, the L0+refit table under
+    args.fence_ssi_adult_bands, and None otherwise (the #443 AST-guard
+    pattern); the parser refuses the flag beside --exact-k."""
     import ast
 
     builder = _load_builder_module()
@@ -906,7 +959,133 @@ def test_ssi_delivery_fences_are_passed_on_the_dense_arm_only() -> None:
     assert getattr(value.test.value, "id", "") == "args"
     assert value.test.attr == "dense_default_dataset"
     assert getattr(value.body, "id", "") == "US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES"
-    assert isinstance(value.orelse, ast.Constant) and value.orelse.value is None
+    nested = value.orelse
+    assert isinstance(nested, ast.IfExp), "the L0+refit fence must be flag-gated"
+    assert isinstance(nested.test, ast.Attribute)
+    assert getattr(nested.test.value, "id", "") == "args"
+    assert nested.test.attr == "fence_ssi_adult_bands"
+    assert getattr(nested.body, "id", "") == "US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES"
+    assert isinstance(nested.orelse, ast.Constant) and nested.orelse.value is None
+
+
+def test_l0_ssi_fences_cover_the_enforced_bands_and_cite_the_child_gap() -> None:
+    """The L0+refit arm's fence table covers exactly the normally-enforced
+    bands with its own adjudication: the flag that sets it, the child gap it
+    accepts (microcosm#453), the current default that carries the same gap,
+    its re-adjudication trigger, and the arms that keep hard enforcement."""
+    from microcosm.build.us_runtime.ssi_take_up import (
+        US_SSI_TAKE_UP_ENFORCED_BAND_KEYS,
+    )
+
+    builder = _load_builder_module()
+    fences = builder.US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
+    assert set(fences) == set(US_SSI_TAKE_UP_ENFORCED_BAND_KEYS)
+    for band, text in fences.items():
+        assert "--fence-ssi-adult-bands" in text, band
+        assert "microcosm#1928" in text, band
+        assert "L0+refit arm" in text, band
+        assert "microcosm#453" in text, band
+        assert "populace-us-2024-spm-20260915" in text, band
+        assert "microcosm#2166" in text, band
+        assert "re-adjudicates before a build with the stage uses it" in text, band
+        assert "the --exact-k arm always does" in text, band
+        assert text != builder.US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES[band], band
+
+
+def _l0_builder_argv(*extra: str) -> list[str]:
+    return ["--ledger-facts", "facts.jsonl", "--out", "release", *extra]
+
+
+def test_l0_target_records_and_the_adult_band_fence_parse_on_the_l0_arm() -> None:
+    builder = _load_builder_module()
+    plain = builder._parse_args(_l0_builder_argv())
+    assert plain.l0_target_records is None
+    assert plain.fence_ssi_adult_bands is False
+    cut = builder._parse_args(
+        _l0_builder_argv("--l0-target-records", "57240", "--fence-ssi-adult-bands")
+    )
+    assert cut.l0_target_records == 57_240
+    assert cut.fence_ssi_adult_bands is True
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (
+            ("--l0-target-records", "57240", "--dense-default-dataset"),
+            "--dense-default-dataset keeps every household",
+        ),
+        (("--l0-target-records", "0"), "must be a positive household count"),
+        (("--l0-target-records", "-5"), "must be a positive household count"),
+        (
+            ("--fence-ssi-adult-bands", "--dense-default-dataset"),
+            "--dense-default-dataset fences them already",
+        ),
+    ],
+)
+def test_the_l0_count_and_fence_are_refused_off_the_l0_arm(
+    capsys, extra: tuple[str, ...], message: str
+) -> None:
+    builder = _load_builder_module()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args(_l0_builder_argv(*extra))
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("flag", "message"),
+    [
+        (("--l0-target-records", "20000"), "--exact-k sets its own count"),
+        (("--fence-ssi-adult-bands",), "--exact-k keeps hard enforcement"),
+    ],
+)
+def test_the_l0_count_and_fence_are_refused_beside_exact_k(
+    capsys, flag: tuple[str, ...], message: str
+) -> None:
+    builder = _load_builder_module()
+    builder._parse_args(_exact_k_builder_argv("20000"))
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as raised:
+        builder._parse_args([*_exact_k_builder_argv("20000"), *flag])
+    assert raised.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+def test_the_l0_refit_call_takes_the_household_count_and_records_its_search() -> None:
+    """The L0+refit arm hands --l0-target-records to calibrate_l0_refit with
+    the search's solve budget and keeps the fixed penalty as its first try.
+    Only with the flag does the default-dataset block record the count and
+    the search receipt, so a run without it keeps the record it had."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = _builder_function(builder, "_main")
+    (call,) = _calls_named(main_fn, "calibrate_l0_refit")
+    keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+    assert ast.unparse(keywords["target_records"]) == "args.l0_target_records"
+    assert ast.unparse(keywords["budget_iters"]) == "L0_TARGET_RECORDS_BUDGET_ITERS"
+    assert ast.unparse(keywords["l0_lambda"]) == "float(l0_refit_lambda)"
+    assert builder.L0_TARGET_RECORDS_BUDGET_ITERS == 10
+    recorded = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and ast.unparse(node.test) == "args.l0_target_records is not None"
+        and any(
+            "default_dataset['l0_budget_search']" in ast.unparse(statement)
+            for statement in node.body
+        )
+    ]
+    assert len(recorded) == 1
+    body = [ast.unparse(statement) for statement in recorded[0].body]
+    assert body == [
+        "default_dataset['l0_target_records'] = int(args.l0_target_records)",
+        "default_dataset['l0_budget_search'] = dict(result.selection.options."
+        "get('budget_search') or {})",
+    ]
+    source = ast.unparse(main_fn)
+    assert source.count("'l0_target_records'") == 1
 
 
 def test_delivery_gate_result_reaches_the_manifest_gates_block() -> None:
@@ -1089,7 +1268,7 @@ def test__given_mismatched_warm_start_initial_weights__then_builder_rejects_npz(
         )
 
 
-def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> TargetRows:
+def _checkpoint_rows(frame: Frame, names: tuple[str, ...] = ()) -> StoredTargetRows:
     """The target rows a cache file stores for ``frame``'s household ``names``."""
 
     return target_rows_from_household_columns(frame.table("household"), names)
@@ -1153,7 +1332,8 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
         staged_frame_sha256="staged-frame-sha",
     )
     # 12 = the identity carries the staged-frame digest (microcosm#956); 13 =
-    # the batched base pass. Schema 3 stores the target rows and the household
+    # the batched base pass. Versions 14 and 15 revise SOI, and 16 adds the
+    # humanitarian stock columns. Schema 3 stores target rows and household
     # weights instead of the target frame's tables (decision 1.1 · 3).
     assert identity["schema_version"] == 3
     assert (
@@ -1189,8 +1369,8 @@ def test__given_target_frame_checkpoint__then_builder_round_trips_rows(
         assert int(h5.attrs["schema_version"]) == 3
     assert loaded is not None
     loaded_frame, loaded_rows, loaded_registry, loaded_compilation = loaded
-    assert loaded_rows.names == rows.names
-    np.testing.assert_array_equal(loaded_rows.household_ids, rows.household_ids)
+    assert loaded_rows.row_names == rows.row_names
+    np.testing.assert_array_equal(loaded_rows.record_ids, rows.record_ids)
     for attribute in ("data", "indices", "indptr"):
         assert getattr(loaded_rows.matrix, attribute).tobytes() == (
             getattr(rows.matrix, attribute).tobytes()
@@ -1264,10 +1444,10 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     """A checkpoint stored under a superseded materializer version must not load.
 
     Version 12 adds the staged-frame digest to the identity (microcosm#956)
-    and 13 the batched base pass. The version constant participates in the
-    identity comparison; this pins rejection of the immediately preceding
-    version and the one before it, derived from the current constant so every
-    bump moves the test with it.
+    and 13 the batched base pass. Versions 14 and 15 revise SOI. Version 16
+    adds the source-aware humanitarian stock targets (microcosm#767).
+    Derive both preceding versions from the current constant so each bump
+    checks that the builder rejects both stale identities.
     """
     builder = _load_builder_module()
     monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
@@ -1295,7 +1475,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 14  # Version 13 includes non-filers in SOI rows (#1644).
+    assert current >= 16  # SOI revisions (#1644, #1539) and humanitarian stocks (#767).
     assert identity["materializer_version"] == current
     assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
@@ -1376,105 +1556,6 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
     )
 
     assert loaded_with_basis is None
-
-
-def test_ssi_candidate_amount_uses_december_person_values() -> None:
-    builder = _load_builder_module()
-
-    class FakeSimulation:
-        def calculate(self, variable, *, period, map_to):
-            assert variable == "uncapped_ssi"
-            assert period == "2024-12"
-            assert map_to == "person"
-            return np.asarray([0.0, 125.0, -2.0])
-
-    values = builder._ssi_person_uncapped_amount(
-        SimpleNamespace(),
-        simulation=FakeSimulation(),
-    )
-
-    np.testing.assert_array_equal(values, np.asarray([0.0, 125.0, -2.0]))
-
-
-def _band_spec(value, lower, upper, name, *, role=None, extra=None):
-    """A minimal registry target spec carrying first-class age bounds."""
-    metadata = {
-        "target_role": role,
-        "age_lower_bound": lower,
-        "age_upper_bound": upper,
-        **(extra or {}),
-    }
-    return SimpleNamespace(value=value, metadata=metadata, name=name)
-
-
-def test_ssi_band_targets_from_registry_read_the_ledger_band_specs() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    # The real feed's under-18 fact carries an explicit "age >= 0"
-    # constraint, so its lower bound compiles as "0", not "-inf"; ages are
-    # nonnegative, so both mean the same stratum (PR #477 review finding 1).
-    specs = (
-        _band_spec(1_001_922.0, "0", "18", "under-18", role=role),
-        _band_spec(3_905_779.0, "18", "65", "18-64", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-        SimpleNamespace(value=9.0, metadata={"target_role": "other"}, name="unrelated"),
-    )
-    assert builder._ssi_take_up_band_targets_from_registry(specs) == {
-        "under_18": pytest.approx(1_001_922.0),
-        "18_64": pytest.approx(3_905_779.0),
-        "65_plus": pytest.approx(2_382_142.0),
-    }
-
-
-def test_ssi_band_targets_accept_unbounded_lower_edge_spelling() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(3_905_779.0, "18", "65", "18-64", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-    )
-    assert builder._ssi_take_up_band_targets_from_registry(specs)[
-        "under_18"
-    ] == pytest.approx(1_001_922.0)
-
-
-def test_ssi_band_targets_fail_closed_when_a_band_is_missing() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(2_382_142.0, "65", "inf", "65-plus", role=role),
-    )
-    with pytest.raises(RuntimeError, match=r"missing band\(s\) \['18_64'\]"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_unrecognized_bounds() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (_band_spec(1_001_922.0, "-inf", "19", "off-by-one", role=role),)
-    with pytest.raises(RuntimeError, match="unrecognized age bounds"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_duplicate_bands() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (
-        _band_spec(1_001_922.0, "-inf", "18", "under-18", role=role),
-        _band_spec(999_999.0, "-inf", "18", "under-18-again", role=role),
-    )
-    with pytest.raises(RuntimeError, match="duplicate registry targets"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
-
-
-def test_ssi_band_targets_reject_nonpositive_values() -> None:
-    builder = _load_builder_module()
-    role = builder.SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE
-    specs = (_band_spec(0.0, "-inf", "18", "under-18", role=role),)
-    with pytest.raises(RuntimeError, match="finite and positive"):
-        builder._ssi_take_up_band_targets_from_registry(specs)
 
 
 def test__given_stale_target_frame_checkpoint__then_builder_ignores_it(
@@ -2321,12 +2402,19 @@ def _critical_contract_failures(
         initial_loss=10.0,
         final_loss=5.0,
     )
-    builder_failures = builder._release_gate_failures(
-        result,
-        {"dropped_target_names": []},
-        target_registry=registry,
-        incumbent_diagnostics=incumbent,
-    )
+    # The publisher's one check covers the critical targets and the Table 1.4
+    # dollar rows, which the builder checks as two entries.
+    builder_failures = [
+        *builder._release_critical_target_fit_failures(
+            result,
+            target_registry=registry,
+            incumbent_diagnostics=incumbent,
+        ),
+        *builder._release_soi_table_1_4_national_dollar_fit_failures(
+            result,
+            target_registry=registry,
+        ),
+    ]
     publisher_rows = []
     for diagnostic in diagnostics:
         spec = specs_by_name.get(diagnostic.name)
@@ -2363,6 +2451,7 @@ def _assert_table_requirement_matches_shared(builder_requirement, shared) -> Non
     assert builder_requirement.accepted_name_prefixes == ()
     assert builder_requirement.accepted_name_substrings == shared.name_substrings
     assert builder_requirement.accepted_name_suffixes == shared.name_suffixes
+    assert builder_requirement.rejected_names == shared.excluded_names
 
 
 def test_soi_component_amounts_use_source_specific_signs() -> None:
@@ -2574,6 +2663,31 @@ def test_weeks_unemployed_source_override_parses(monkeypatch) -> None:
     assert args.asec_2023_weeks_unemployed_source == Path("asecpub23csv.zip")
 
 
+#: A current-build reference record of the export input-mass check, as
+#: tools/resolve_us_reference.py writes one (microcosm#2088).
+_US_EXPORT_INPUT_MASS_RECORD = {
+    "schema_version": 2,
+    "kind": "us_input_mass_reference",
+    "label": "microcosm-us-2024-national@populace-us-2024-fixture-current",
+    "identity": {
+        "filename": "microcosm_us_2024.h5",
+        "revision": "populace-us-2024-fixture-current",
+        "sha256": "9" * 64,
+        "vintage": "2024",
+    },
+    "totals": {"estate_income": 4.6e10},
+    "carriers": {"estate_income": 900},
+}
+
+
+def _export_mass_record_argv(directory: Path) -> list[str]:
+    """The option naming a current-build reference record, written to
+    ``directory``: a build reads it at start (microcosm#2088)."""
+    record = directory / "export_input_mass_reference.json"
+    record.write_text(json.dumps(_US_EXPORT_INPUT_MASS_RECORD))
+    return ["--export-input-mass-reference-record", str(record)]
+
+
 def _exact_k_builder_argv(k: str, *, seed: int | None = 17) -> list[str]:
     argv = [
         "--pool-manifest",
@@ -2732,7 +2846,7 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
     monkeypatch.setattr(
         builder,
         "us_scf_education_debt_signal_gate",
-        lambda base_frame: builder.GateResult(
+        lambda base_frame, **_thresholds: builder.GateResult(
             name="scf_education_debt_signal", passed=True
         ),
     )
@@ -2747,12 +2861,16 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
         scf_2025_full_extract=Path("p25i6.dta"),
     )
     fit_path = tmp_path / "release" / "us_scf_education_debt_fit.json"
-    assert (
-        builder._with_scf_education_debt_stage(
+    with open_national_check_run(
+        builder,
+        tmp_path / "out",
+        at_stage="national.scf_education_debt",
+        scf_education_debt=True,
+    ):
+        staged = builder._with_scf_education_debt_stage(
             frame, args=args, telemetry=None, fit_path=fit_path
         )
-        is frame
-    )
+    assert staged is frame
     assert calls == [
         f"load:{Path('rscfp2025.dta')}:{Path('p25i6.dta')}",
         f"impute:7:{builder.PERIOD}",
@@ -2764,13 +2882,25 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
     monkeypatch.setattr(
         builder,
         "us_scf_education_debt_signal_gate",
-        lambda base_frame: builder.GateResult(
+        lambda base_frame, **_thresholds: builder.GateResult(
             name="scf_education_debt_signal",
             passed=False,
             failures=("constant column",),
         ),
     )
-    with pytest.raises(RuntimeError, match="SCF education-debt signal failed"):
+    # The check run stops the build at the stage.
+    with (
+        open_national_check_run(
+            builder,
+            tmp_path / "out",
+            at_stage="national.scf_education_debt",
+            scf_education_debt=True,
+        ),
+        pytest.raises(
+            RuntimeError,
+            match=re.escape("[us_national_scf_education_debt] constant column"),
+        ),
+    ):
         builder._with_scf_education_debt_stage(
             frame, args=args, telemetry=None, fit_path=None
         )
@@ -2934,6 +3064,7 @@ def test_builder_rejects_replaced_authenticated_pool_h5_at_first_consumer(
     out = tmp_path / "out"
     argv = _exact_k_builder_argv("20000")
     argv[argv.index("out")] = str(out)
+    argv += _export_mass_record_argv(tmp_path)
 
     monkeypatch.setattr(builder, "_git_dirty", lambda: False)
     monkeypatch.setattr(
@@ -3109,6 +3240,7 @@ def test_builder_refuses_actual_red_base_h5_pool_sidecar_without_opt_in(
                 "--release-id",
                 "populace-us-2024-red-pool-fixture",
                 "--no-staging",
+                *_export_mass_record_argv(tmp_path),
             ]
         )
 
@@ -3160,6 +3292,7 @@ def test_builder_refuses_bare_stamped_pool_h5_before_generic_load(
                 "--release-id",
                 "populace-us-2024-bare-pool-fixture",
                 "--no-staging",
+                *_export_mass_record_argv(tmp_path),
             ]
         )
 
@@ -3308,42 +3441,64 @@ def test_cli_result_names_the_build_and_its_publication_commands(
     assert builder.main.__annotations__["return"] in {None, "None"}
 
 
+def _national_entry_gate(entry_id: str) -> str:
+    """The gate the binding of ``entry_id``'s check calls."""
+
+    from microcosm.build.us_runtime.battery_bindings import (
+        US_CHECK_SPECS,
+        us_part_manifest,
+    )
+
+    (entry,) = [
+        entry for entry in us_part_manifest("national").gates if entry.id == entry_id
+    ]
+    return US_CHECK_SPECS[entry.gate].gate
+
+
 def test_frozen_support_selection_is_followed_by_weeks_unemployed_regate() -> None:
     builder = _load_builder_module()
     source = Path(builder.__file__).read_text(encoding="utf-8")
 
-    # The tail checks and the regate may run inside their gate battery shadow
-    # sites (microcosm#1585 item 11): `_shadow_tail_survival` makes today's
-    # tail call, and the regate runs in the lambda its site evaluates at once.
-    tail_check = (
-        r"(?:assert_puf_capital_gains_tail_survives_selection|_shadow_tail_survival)\("
+    # The tail checks and the regate each run their own stage
+    # (microcosm#1585 item 11), whose entry's binding calls the gate.
+    assert _national_entry_gate("us_national_capital_gains_tail_presence") == (
+        "tool:assert_puf_capital_gains_tail_survives_selection"
     )
-    if hasattr(builder, "_shadow_tail_survival"):
-        assert "assert_puf_capital_gains_tail_survives_selection(" in (
-            inspect.getsource(builder._shadow_tail_survival)
-        )
+    assert _national_entry_gate("us_national_capital_gains_tail_retention") == (
+        "tool:assert_puf_capital_gains_tail_survives_selection"
+    )
+    assert _national_entry_gate("us_national_weeks_unemployed_post_selection") == (
+        "tool:us_weeks_unemployed_signal_gate"
+    )
     base_load = source.index(
         "base_frame = _load_frame(base_h5, expected_sha256=base_dataset_sha256)"
     )
     tail_presence = (
-        re.compile(r"capital_gains_tail_presence = " + tail_check)
+        re.compile(
+            r"capital_gains_tail_presence = _national_tail_survival\(\s*"
+            r'"national\.capital_gains_tail_presence"'
+        )
         .search(source, base_load)
         .start()
     )
     selection = source.index("base_frame, selection_report = select_frozen_support(")
-    tail_retention = re.compile(tail_check).search(source, selection).start()
-    regate = re.search(
-        r"post_selection_weeks_unemployed_gate = (?:_shadow_frame_gate\(\s*"
-        r'"us_national_weeks_unemployed_post_selection",\s*lambda: )?'
-        r"us_weeks_unemployed_signal_gate\(",
-        source,
-    ).start()
+    tail_retention = (
+        re.compile(
+            r'_national_tail_survival\(\s*"national\.capital_gains_tail_retention"'
+        )
+        .search(source, selection)
+        .start()
+    )
+    regate = (
+        re.compile(r'_national_check\(\s*"national\.weeks_unemployed_post_selection"')
+        .search(source, selection)
+        .start()
+    )
     mass_repair = source.index(
         "base_frame, base_population_repair = _with_base_population_mass_repair("
     )
 
     assert base_load < tail_presence < selection < tail_retention < regate < mass_repair
-    assert "Post-selection weeks-unemployed input signal failed" in source
 
 
 def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
@@ -3352,9 +3507,11 @@ def test_sipp_person_file_read_covers_every_donor_table_column() -> None:
     columns = builder._SIPP_2023_DONOR_SOURCE_COLUMNS
 
     assert len(columns) == len(set(columns))
+    assert {"THTOTINC", "TPTRNINC", "RHPOV"} <= set(columns)
     for donor_columns in (
         builder.SIPP_FINANCIAL_ASSET_SOURCE_COLUMNS,
         builder.SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+        builder.SIPP_CHILD_DISABILITY_SOURCE_COLUMNS,
         builder.SIPP_HEAD_START_SOURCE_COLUMNS,
         builder.SIPP_VEHICLE_SOURCE_COLUMNS,
         builder.SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
@@ -5687,7 +5844,9 @@ def test_release_gate_failures_reject_positive_zero_support_targets() -> None:
         final_loss=5.0,
     )
 
-    assert builder._release_gate_failures(result, {"dropped_target_names": []}) == [
+    assert builder._release_zero_support_target_failures(
+        result, {"dropped_target_names": []}
+    ) == [
         "1 positive fiscal targets have zero materialized support "
         f"(examples: nation/irs/zero@{builder.PERIOD})."
     ]
@@ -5717,7 +5876,9 @@ def test_release_gate_failures_reject_certified_o1_mortgage_overshoot() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_critical_target_fit_failures(
+        result,
+    )
 
     # Pin the overshoot arithmetic, not just the row identity: the missing-row
     # formatter also names the row and label, so a fixture slip that drops the
@@ -5736,7 +5897,12 @@ def test_release_gate_failures_reject_certified_o1_mortgage_overshoot() -> None:
         initial_loss=10.0,
         final_loss=5.0,
     )
-    assert builder._release_gate_failures(passing, {"dropped_target_names": []}) == []
+    assert (
+        builder._release_critical_target_fit_failures(
+            passing,
+        )
+        == []
+    )
 
 
 def test_release_gate_failures_keep_cd_targets_diagnostic_by_default() -> None:
@@ -5781,6 +5947,7 @@ def test_release_gate_failures_keep_cd_targets_diagnostic_by_default() -> None:
     }
 
     assert builder._release_gate_failures(result, compilation) == []
+    assert builder._release_zero_support_target_failures(result, compilation) == []
 
     gated_compilation = {
         **compilation,
@@ -5790,6 +5957,8 @@ def test_release_gate_failures_keep_cd_targets_diagnostic_by_default() -> None:
     assert builder._release_gate_failures(result, gated_compilation) == [
         "1 fiscal targets were not materialized.",
         "1 fiscal targets were skipped by calibration.",
+    ]
+    assert builder._release_zero_support_target_failures(result, gated_compilation) == [
         "1 positive fiscal targets have zero materialized support "
         f"(examples: {cd_row_name}).",
     ]
@@ -5975,9 +6144,8 @@ def test_builder_contains_publisher_cd_exclusions_from_real_registry() -> None:
         final_loss=5.0,
     )
     assert (
-        builder._release_gate_failures(
+        builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
             target_registry=registry,
         )
         == []
@@ -6035,14 +6203,16 @@ def test_release_gate_failures_reject_bad_critical_target_fit() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
     )
 
     assert len(failures) == 2
     assert "stale relative_error" in failures[0]
-    assert "federal income tax liability amount" in failures[1]
+    assert (
+        "federal income tax after nonrefundable credits (Form 1040 line 22)"
+        in failures[1]
+    )
     assert "relative_error=-0.650806" in failures[1]
 
 
@@ -6055,9 +6225,8 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
     )
 
     # The requirement names the Historic Table 2 US row of tax year 2022 and
@@ -6065,8 +6234,8 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
     # names the requirement.
     assert failures == [
         "Critical fiscal target requirement 'federal_income_tax_amount' "
-        "(federal income tax liability amount) is missing from calibration "
-        "diagnostics."
+        "(federal income tax after nonrefundable credits (Form 1040 line 22)) "
+        "is missing from calibration diagnostics."
     ]
 
 
@@ -6083,11 +6252,21 @@ def test_builder_critical_register_covers_publish_contract() -> None:
         for requirement in builder.US_CRITICAL_TARGET_FIT_REQUIREMENTS
     }
     table_builder = builder.US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT
+    interim_builder = {
+        requirement.requirement_id: requirement
+        for requirement in builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    }
+    table_ids = {table_builder.requirement_id, *interim_builder}
 
-    assert set(builder_by_id) >= set(publish_by_id) - {table_builder.requirement_id}
+    assert set(builder_by_id) >= set(publish_by_id) - table_ids
     for requirement_id, publish in publish_by_id.items():
         if requirement_id == table_builder.requirement_id:
             _assert_table_requirement_matches_shared(table_builder, publish)
+            continue
+        if requirement_id in interim_builder:
+            _assert_table_requirement_matches_shared(
+                interim_builder[requirement_id], publish
+            )
             continue
         built = builder_by_id[requirement_id]
         assert built.max_abs_relative_error <= publish.max_abs_relative_error
@@ -6330,9 +6509,8 @@ def test_builder_critical_gate_matches_publish_role_aliases() -> None:
     )
     registry = TargetRegistry((alias_spec,), country="us")
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         target_registry=registry,
     )
 
@@ -6369,9 +6547,8 @@ def test_builder_critical_gate_rejects_medical_incumbent_escape() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics={
             medical_name: {
                 "target": 80_000_000_000.0,
@@ -6659,6 +6836,37 @@ def test_fiscal_target_loss_weights_apply_family_multipliers() -> None:
     with pytest.raises(ValueError, match="matches no compiled target"):
         builder._fiscal_target_loss_weights(registry, {"missing_family": 2.0})
 
+    # One row's own multiplier (--target-loss-multiplier), by its row name,
+    # on top of the family's.
+    name = builder._target_row_name(registry.specs[1])
+    both = builder._fiscal_target_loss_weights(
+        registry, {"usda_snap": 8.0}, {name: 4.0}
+    )
+    assert np.isclose(both.mean(), 1.0)
+    assert np.isclose(both[0] / both[1], 2.0 * base_weights[0] / base_weights[1])
+    np.testing.assert_array_equal(
+        builder._fiscal_target_loss_weights(registry, {"usda_snap": 8.0}, {}),
+        boosted_weights,
+    )
+
+
+def test_target_loss_multiplier_is_refused_with_exact_k(capsys) -> None:
+    builder = _load_builder_module()
+    argv = _exact_k_builder_argv("20000")
+    assert builder._parse_args(argv).target_loss_multipliers == {}
+    with pytest.raises(SystemExit):
+        builder._parse_args([*argv, "--target-loss-multiplier", "a@2024=4"])
+    assert "cannot be combined with --exact-k" in capsys.readouterr().err
+
+
+def test_target_loss_target_multipliers_are_recorded_only_when_set() -> None:
+    builder = _load_builder_module()
+    assert builder._target_loss_target_multipliers_record(None) == {}
+    assert builder._target_loss_target_multipliers_record({}) == {}
+    record = builder._target_loss_target_multipliers_record({"b@2024": 2, "a@2024": 4})
+    assert record == {"target_loss_target_multipliers": {"a@2024": 4.0, "b@2024": 2.0}}
+    assert list(record["target_loss_target_multipliers"]) == ["a@2024", "b@2024"]
+
 
 def test_fiscal_target_loss_weights_split_evenly_between_amount_and_count() -> None:
     builder = _load_builder_module()
@@ -6833,7 +7041,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
         details={"population": 334_200_000.0},
     )
 
-    builder._write_release_calibration_diagnostics(
+    writer_kwargs = dict(
         result=result,
         target_surface={"sha256": "b" * 64, "n_targets": 1},
         release_dir=tmp_path,
@@ -6851,6 +7059,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
             "calibration_seconds": 2.5,
         },
     )
+    builder._write_release_calibration_diagnostics(**writer_kwargs)
 
     assert captured["path"] == tmp_path / "calibration_diagnostics.json"
     assert captured["target_surface"] == {"sha256": "b" * 64, "n_targets": 1}
@@ -6858,6 +7067,8 @@ def test_release_calibration_diagnostics_include_gate_failures(
     assert build["base_dataset_sha256"] == "base-sha"
     assert build["target_loss_weighting"].endswith("_cap_100pct")
     assert build["target_loss_cap"] == 1.0
+    # Recorded only when --target-loss-multiplier is set.
+    assert "target_loss_target_multipliers" not in build
     assert build["release_gates"] == {
         "passed": False,
         "failures": ["ctc failed"],
@@ -6878,6 +7089,15 @@ def test_release_calibration_diagnostics_include_gate_failures(
     assert build["timing"] == {
         "target_compilation_seconds": 1.25,
         "calibration_seconds": 2.5,
+    }
+
+    builder._write_release_calibration_diagnostics(
+        **writer_kwargs,
+        target_loss_target_multipliers={"b@2024": 2.0, "a@2024": 4.0},
+    )
+    assert captured["build"]["target_loss_target_multipliers"] == {
+        "a@2024": 4.0,
+        "b@2024": 2.0,
     }
 
 
@@ -7033,12 +7253,19 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
     at the certified tier (microcosm#1585 item 11, PR 4a). A premise failure
     is recorded too, once the H5 is written, as a failure of the written
     artifact that no tier certifies (review of #1672). Neither mints a
-    manifest.
+    manifest. Either way the check run stops at the stage of the verdict's
+    entry, and its message comes first.
     """
 
     with pytest.raises(RuntimeError) as abort:
         builder.main()
 
+    block, separator, batched = str(abort.value).partition("\nRelease gates failed: ")
+    assert separator, str(abort.value)
+    stage = (
+        "national.stored_inputs" if mode == "stored_input_refused" else "national.end"
+    )
+    assert block.startswith(f"Checks stopped the build at stage {stage!r} (results: ")
     assert captured["stored_input_gate_stages"] == ["export frame"]
     assert not (release_dir / "release_manifest.json").exists()
     assert not (release_dir / "build_manifest.json").exists()
@@ -7047,9 +7274,10 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
     # the tool writes every gate's evidence before the batched raise.
     evidence = json.loads((release_dir / "stored_inputs.json").read_text())
     if mode == "stored_input_refused":
-        assert str(abort.value) == (
-            f"Release gates failed: {STORED_INPUT_REFUSAL_FIXTURE}"
+        assert block.endswith(
+            f"\n  - [us_national_stored_inputs] {STORED_INPUT_REFUSAL_FIXTURE}"
         )
+        assert batched == STORED_INPUT_REFUSAL_FIXTURE
         assert captured["stored_input_post_write_check"] == (
             captured["written_dataset"],
             captured["written_dataset"],
@@ -7067,9 +7295,10 @@ def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
         # A green build's written file failing its premise is recorded too, so
         # its H5 never stands without a record marking it failed (review of
         # #1672); no tier certifies it, so it exits as a refusal.
-        assert str(abort.value) == (
-            f"Release gates failed: {STORED_INPUT_PREMISE_FIXTURE}"
+        assert block.endswith(
+            f"\n  - [us_national_stored_inputs_written] {STORED_INPUT_PREMISE_FIXTURE}"
         )
+        assert batched == STORED_INPUT_PREMISE_FIXTURE
         assert type(abort.value) is RuntimeError
         record = json.loads(
             (release_dir.parent / builder.US_BUILD_RECORD_FILENAME).read_text()
@@ -7098,6 +7327,30 @@ EVIDENCE_OWNED_FAILURE = (
     "SOI Table 1.4 national dollar fit failed: target 'fixture' has "
     "relative_error=-0.302, exceeding 0.25."
 )
+INFANT_SUPPORT_REASON = "weighted age-0 persons are outside the target tolerance"
+INFANT_SUPPORT_FAILURE = (
+    f"Infant support signal failed on the export frame: {INFANT_SUPPORT_REASON}"
+)
+
+
+def _assert_infant_support_manifests(
+    record, build_manifest, release_manifest, *, passed: bool
+) -> None:
+    """The terminal verdict rides the record into both build-folder manifests."""
+    verdict = {
+        "passed": passed,
+        "details": {"checked": True},
+        "failures": [] if passed else [INFANT_SUPPORT_REASON],
+    }
+    assert record["manifest"]["gates"]["infant_support_gate"] == {
+        "name": "infant_support_signal",
+        **verdict,
+    }
+    assert build_manifest["gates"]["infant_support_signal"] == verdict
+    assert release_manifest["infant_support_signal"] == {
+        "passed": passed,
+        "details": verdict["details"],
+    }
 
 
 def _assert_release_certification(
@@ -7236,7 +7489,7 @@ def _certify_a_failed_build_as_evidence(
     refusal. Certification refuses it at the certified tier before scoring
     anything, then certifies it at the evidence tier: the evidence release's
     directory, the build ID with its '-evidence-' segment, and the failure
-    with its standing owner in known_failures, which the evidence contract
+    with its owner in known_failures, which the evidence contract
     accepts. The weight evidence stays with the build.
     """
     from microcosm.data.contract import (
@@ -7249,8 +7502,16 @@ def _certify_a_failed_build_as_evidence(
         _check_us_stored_input_evidence,
     )
 
-    with pytest.raises(builder._BuildFailedReleaseGatesError, match=re.escape(failure)):
-        builder.main()
+    if failure == INFANT_SUPPORT_FAILURE:
+        with pytest.raises(SystemExit) as exited:
+            builder._run_as_script()
+        assert exited.value.code == 3
+        assert captured["diagnostics"]["gate_failures"] == [failure]
+    else:
+        with pytest.raises(
+            builder._BuildFailedReleaseGatesError, match=re.escape(failure)
+        ):
+            builder.main()
     build_dir = out / builder.US_BUILD_FILES_DIRECTORY
     record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
     assert record["terminal_gate_failures"] == [failure]
@@ -7262,9 +7523,21 @@ def _certify_a_failed_build_as_evidence(
         builder.certify_main([str(out)])
     assert "scorer_opened_on" not in captured
     assert not (out / "releases").exists()
-    builder.certify_main(
-        [str(out), "--evidence-release", "--allow-incomplete-reform-validation"]
-    )
+    evidence_args = [
+        str(out),
+        "--evidence-release",
+        "--allow-incomplete-reform-validation",
+    ]
+    owner = "PolicyEngine/microcosm#487"
+    owners_digest = None
+    if failure == INFANT_SUPPORT_FAILURE:
+        # Exercise the real per-run owner path for this synthetic failure.
+        owner = "PolicyEngine/microcosm#1888"
+        owners_file = out.parent / "owners.json"
+        owners_file.write_text(json.dumps({failure: owner}))
+        owners_digest = hashlib.sha256(owners_file.read_bytes()).hexdigest()
+        evidence_args.extend(["--evidence-failure-owners", str(owners_file)])
+    builder.certify_main(evidence_args)
 
     release_dir = out / "releases" / builder.US_EVIDENCE_RELEASE_ID
     evidence_build = builder._evidence_build_id(release_id)
@@ -7285,8 +7558,14 @@ def _certify_a_failed_build_as_evidence(
         overrides=["--allow-incomplete-reform-validation"],
     )
     assert certification["tier"] == "evidence"
+    _assert_infant_support_manifests(
+        record,
+        build_manifest,
+        release_manifest,
+        passed=failure != INFANT_SUPPORT_FAILURE,
+    )
     owners = certification["us"]["evidence_failure_owners"]
-    assert owners["per_run_file_sha256"] is None
+    assert owners["per_run_file_sha256"] == owners_digest
     assert owners["standing_register"] == {
         "path": builder.US_EVIDENCE_FAILURE_OWNERS_REGISTER,
         "sha256": builder.US_EVIDENCE_FAILURE_OWNERS_SHA256,
@@ -7295,9 +7574,7 @@ def _certify_a_failed_build_as_evidence(
     assert release_manifest["schema_version"] == (
         EVIDENCE_RELEASE_MANIFEST_SCHEMA_VERSION
     )
-    assert release_manifest["known_failures"] == [
-        {"failure": failure, "owner": "PolicyEngine/microcosm#487"}
-    ]
+    assert release_manifest["known_failures"] == [{"failure": failure, "owner": owner}]
     holdout = json.loads(
         (release_dir / "us_ssi_social_security_holdout.json").read_text()
     )
@@ -7325,7 +7602,7 @@ def _certify_a_failed_build_as_evidence(
     assert failures == []
     # A build is certified once, at either tier.
     with pytest.raises(RuntimeError, match="already carries a certified release"):
-        builder.certify_main([str(out), "--evidence-release"])
+        builder.certify_main(evidence_args)
 
 
 def _run_dry_run_release(
@@ -7645,6 +7922,7 @@ def _run_green_register_release(
     skipped_smoke: bool,
     stored_input_mode: str | None = None,
     evidence_failure: str | None = None,
+    infant_support_sample: bool = False,
     checks_refused: bool = False,
 ) -> None:
     """Drive the harness's green register run through main() and check that
@@ -7694,13 +7972,16 @@ def _run_green_register_release(
             "torch": "2.12.0",
         },
     )
-    reference_frame = object()
-
-    def fake_load_us_frame(path):
-        captured["export_reference_loaded"] = Path(path)
-        return reference_frame
-
-    monkeypatch.setattr(builder, "load_us_frame", fake_load_us_frame)
+    # The export check reads the record the run loaded at start, and no
+    # reference frame (microcosm#2088). The release imports no frame loader
+    # since the base-frame check went (microcosm#1585 item 11), so the guard
+    # sets one, which no site may call.
+    monkeypatch.setattr(
+        builder,
+        "load_us_frame",
+        lambda path: pytest.fail(f"the export check loaded a frame from {path}"),
+        raising=False,
+    )
 
     class WrittenH5Scorer:
         """The household-batched post-export scorer (#956) without an engine:
@@ -7874,6 +8155,26 @@ def _run_green_register_release(
         _assert_stored_input_abort(
             builder, captured=captured, release_dir=build_dir, mode=stored_input_mode
         )
+        return
+
+    if infant_support_sample:
+        builder.main()
+        record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
+        assert record["terminal_gate_failures"] == []
+        # The check results carry the failure and why it was let through.
+        assert "informational_checks" not in record["sample"]
+        assert record["sample"]["size_dependent_lines"] == []
+        (part,) = json.loads((out / "check_results.json").read_text())["parts"]
+        assert part["run"]["reduced_build"]["sample_fraction"] == 0.05
+        (verdict,) = [
+            outcome
+            for stage in part["stages"]
+            for outcome in stage["outcomes"]
+            if outcome["entry"] == "us_national_infant_support"
+        ]
+        assert verdict["status"] == "failed"
+        assert verdict["failures"] == [INFANT_SUPPORT_REASON]
+        assert verdict["reduced_build_record"]["classification"] == "size_dependent"
         return
 
     # The build leaves the release contract to its certification, which runs
@@ -8092,6 +8393,9 @@ def _run_green_register_release(
     assert ("reform_coverage_smoke" in certification["checks"]) is not skipped_smoke
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
+    _assert_infant_support_manifests(
+        build_record, build_manifest, release_manifest, passed=True
+    )
     assert build_manifest["runtime"] == build_record["runtime"]
     assert build_manifest["code"]["git_commit"] == build_record["code"]["git_commit"]
     assert (
@@ -8193,8 +8497,8 @@ def _run_green_register_release(
     }
     expected_reference = {
         "path": str(export_mass_reference),
-        "sha256": hashlib.sha256(b"reference h5").hexdigest(),
-        "reference_name": export_mass_reference.name,
+        "sha256": hashlib.sha256(export_mass_reference.read_bytes()).hexdigest(),
+        "reference_name": _US_EXPORT_INPUT_MASS_RECORD["label"],
         "evaluated": True,
     }
     # Whether the coverage file carries the PR-1 receipt depends on merge
@@ -8277,11 +8581,13 @@ def _run_green_register_release(
         assert block["stored_inputs"] == stored_input_evidence_manifest_block(
             stored_inputs_evidence, dataset_sha256=build_manifest["dataset"]["sha256"]
         )
-    # The manifests pin the reference the export-mass gate compared against.
-    assert captured["export_reference_loaded"] == export_mass_reference
-    parity_kwargs = captured["export_input_mass_kwargs"]
-    assert parity_kwargs["reference_frame"] is reference_frame
-    assert parity_kwargs["reference_name"] == export_mass_reference.name
+    # The manifests pin the record the export check compared with, read at
+    # start, and the check got the receipts the packaged register holds for
+    # its build (none).
+    reference = captured["export_input_mass_reference"]
+    assert reference.label == _US_EXPORT_INPUT_MASS_RECORD["label"]
+    assert dict(reference.totals) == _US_EXPORT_INPUT_MASS_RECORD["totals"]
+    assert captured["export_input_mass_receipts"] == {}
 
     # The publisher contract accepts both manifests, verifies every gate
     # evidence hash against the local bytes, and uploads the files.
@@ -8310,10 +8616,14 @@ def _run_green_register_release(
     [
         "merge",
         "integrity",
+        "ssi_retry",
         "retirement",
         "crash",
         "telemetry",
         "puf_tail",
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
         "spm_missing_pool",
         "qrf_tail_register",
         "qrf_tail_register_clean",
@@ -8321,6 +8631,8 @@ def _run_green_register_release(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "infant_support",
+        "infant_support_sample",
         "certification_checks_refused",
         "stored_input_refused",
         "stored_input_premise",
@@ -8342,6 +8654,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     Bernoulli-law violation; that failure reaches the written diagnostics
     and the single terminal batch while the delivery gate passes and every
     later terminal group still runs.
+    ``ssi_retry``: real SSI assignment replaces the artifact's stale child
+    capacity and floor. The release measurement preserves that assignment
+    basis after refitting the weights.
     ``retirement``: an incomplete consume-only retirement surface reports its
     missing leaves through the same written diagnostics and terminal batch,
     while later terminal groups still run.
@@ -8356,6 +8671,20 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ``puf_tail``: exact-k selection loses the original PUF capital-gains tail;
     the failure is batched while diagnostics and final-weight evidence remain,
     every later terminal group runs, and release artifacts stay suppressed.
+    ``immigration_drift``: the source-frame immigration composition passes, then
+    calibrated weights make the same selected status mix fail on the final
+    export-frame recheck; that final verdict reaches diagnostics and aborts
+    publication.
+    ``health_input_then_immigration_crash``: the export health-input gate
+    returns a blocking verdict (with no earlier failures in
+    ``early_terminal_gate_failures``) and the delivered-weight immigration
+    recheck then crashes; degraded mode must preserve both the crash line and
+    the health-input failure while still writing diagnostics.
+    ``immigration_drift_then_other_health_crash``: the delivered-weight
+    immigration recheck returns a blocking drift verdict (with no earlier
+    failures in ``early_terminal_gate_failures``) and the export other-health
+    check then crashes; degraded mode must preserve both the crash line and the
+    immigration drift while still writing diagnostics.
     ``spm_missing_pool``: a prepared pool without the source role fails at
     the real SPM signal gate before calibration or terminal coverage checks.
     ``qrf_tail_register``: the per-run tail register carries a stale and an
@@ -8389,6 +8718,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     it records the failure, writes its H5 and record and exits with its
     refusal; certification refuses it at the certified tier and certifies it
     at the evidence tier, into the evidence release.
+    In ``infant_support`` the failed verdict joins the terminal batch. The CLI
+    exits 3 after writing the build record. Certification requires the
+    evidence tier and an owner. In ``infant_support_sample`` a sample build
+    records the same failure and goes on.
     ``stored_input_refused``: the green run, except that the stored-input gate
     (microcosm#1026) refuses ``would_claim_wic``. Its line must be the batched
     pre-export raise's only failure, and no H5 may be written.
@@ -8416,21 +8749,27 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     # The two stored-input modes (microcosm#1026) are green register runs in
     # every other respect, so their only failure is the one they inject.
     stored_input_modes = {"stored_input_refused", "stored_input_premise"}
-    green_run = terminal_mode in {
+    infant_support_sample = terminal_mode == "infant_support_sample"
+    ssi_retry = terminal_mode == "ssi_retry"
+    green_modes = {
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "infant_support",
+        "infant_support_sample",
         "certification_checks_refused",
         *stored_input_modes,
     }
+    green_run = terminal_mode in green_modes
     qrf_tail_register_modes = {
         "qrf_tail_register",
         "qrf_tail_register_clean",
-        "qrf_tail_register_green",
-        "qrf_tail_register_green_skipped_smoke",
-        "evidence_certification",
-        "certification_checks_refused",
-        *stored_input_modes,
+        *green_modes,
+    }
+    immigration_export_modes = {
+        "immigration_drift",
+        "health_input_then_immigration_crash",
+        "immigration_drift_then_other_health_crash",
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
     dry_run_modes = {
@@ -8463,7 +8802,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     acs_household_zip = tmp_path / "csv_hus.zip"
     facts = tmp_path / "facts.jsonl"
     out = tmp_path / "out"
-    base_h5.write_bytes(b"h5")
+    if infant_support_sample:
+        release_id = "populace-us-2024-sample-infant-support"
+        base_h5, receipt = _sample_receipt_fixture(tmp_path, households=4)
+    else:
+        base_h5.write_bytes(b"h5")
     pool_manifest.write_text("fixture", encoding="utf-8")
     facts.write_text("{}\n")
     target_spec = TargetSpec(
@@ -8503,11 +8846,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     class FakeFrame:
-        # Household-only, shaped like the real ``Frame`` contract: ``schema``
-        # is always present, and ``table`` raises ``ValueError`` for an entity
-        # the schema does not declare (``Frame.table``). That is what lets the
-        # pre-calibration SPM composition advisory degrade to a notice here
-        # instead of aborting the run before the gate under test.
+        # Household and person only, shaped like the real ``Frame`` contract:
+        # ``schema`` is always present, and ``table`` raises ``ValueError`` for
+        # an entity the schema does not declare (``Frame.table``). That is what
+        # lets the pre-calibration SPM composition advisory degrade to a notice
+        # here instead of aborting the run before the gate under test; the
+        # person table carries the immigration statuses the composition gate
+        # reads.
         schema = EntitySchema(group_entities=("household",))
 
         def n(self, entity):
@@ -8516,16 +8861,45 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
         def table(self, entity):
             if terminal_mode == "spm_missing_pool" and entity == "person":
+                # A prepared pool carries its immigration statuses; only the
+                # SPM source role is missing.
                 return pd.DataFrame(
-                    {"person_id": [1, 2, 3, 4], "age": [30, 40, 16, 17]}
+                    {
+                        "person_id": [1, 2, 3, 4],
+                        "age": [30, 40, 16, 17],
+                        "immigration_status_str": [
+                            "REFUGEE",
+                            "LEGAL_PERMANENT_RESIDENT",
+                            "ASYLEE",
+                            "LEGAL_PERMANENT_RESIDENT",
+                        ],
+                    }
                 )
-            if entity != "household":
+            if entity not in self.schema.entities:
                 raise ValueError(
                     f"Unknown entity {entity!r}; schema declares "
                     f"{list(self.schema.entities)}."
                 )
             size = self.n("household")
-            return pd.DataFrame({"household_id": np.arange(1, size + 1, dtype="int64")})
+            if entity == "household":
+                households = pd.DataFrame(
+                    {"household_id": np.arange(1, size + 1, dtype="int64")}
+                )
+                if infant_support_sample:
+                    households["household_source_id"] = [1, 1, 2, 2]
+                return households
+            assert entity == "person"
+            return pd.DataFrame(
+                {
+                    "household_id": np.arange(1, size + 1, dtype="int64"),
+                    "immigration_status_str": [
+                        "REFUGEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                        "ASYLEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                    ][:size],
+                }
+            )
 
         def weights_for(self, entity):
             assert entity == "household"
@@ -8535,8 +8909,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
     class FakeExportFrame:
-        # Household-only, shaped like the real ``Frame`` contract for the same
-        # reason ``FakeFrame`` above is: ``schema`` is always present and
+        # Household and person only, shaped like the real ``Frame`` contract for
+        # the same reason ``FakeFrame`` above is: ``schema`` is always present and
         # ``table`` raises ``ValueError`` for an entity the schema does not
         # carry. That is what lets the batched SPM composition gate contribute
         # one "cannot be classified" failure line to this run's report — the
@@ -8556,12 +8930,25 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
 
         def table(self, entity):
-            if entity != "household":
+            if entity not in self.schema.entities:
                 raise ValueError(
                     f"Unknown entity {entity!r}; schema declares "
                     f"{list(self.schema.entities)}."
                 )
-            return pd.DataFrame({"household_id": np.asarray([10, 20], dtype="int64")})
+            if entity == "household":
+                return pd.DataFrame(
+                    {"household_id": np.asarray([10, 20], dtype="int64")}
+                )
+            assert entity == "person"
+            return pd.DataFrame(
+                {
+                    "household_id": np.asarray([10, 20], dtype="int64"),
+                    "immigration_status_str": [
+                        "REFUGEE",
+                        "LEGAL_PERMANENT_RESIDENT",
+                    ],
+                }
+            )
 
     if prepared_pool:
         loss_basis = builder._fiscal_target_loss_basis(registry, np.ones(1))
@@ -8642,6 +9029,21 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ]
     if terminal_mode != "telemetry" and not prepared_pool:
         argv.append("--no-staging")
+    if infant_support_sample:
+        argv += ["--sample-receipt", str(receipt)]
+    if ssi_retry:
+        artifact = _ssi_prior_final_artifact_payload()
+        artifact["age_bands"][0].update(
+            target=6.0, candidate_capacity=1.0, reporter_candidate_floor=0.0
+        )
+        prior_path = tmp_path / "prior_ssi.json"
+        prior_path.write_text(json.dumps(artifact))
+        argv += [
+            "--ssi-take-up-prior-weight-basis",
+            str(prior_path),
+            "--ssi-take-up-prior-weight-basis-sha256",
+            hashlib.sha256(prior_path.read_bytes()).hexdigest(),
+        ]
     if terminal_mode == "merge":
         argv.append("--audit-export-targets")
     argv += [
@@ -8675,12 +9077,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             )
         )
         argv += ["--qrf-tail-concentration-exclusions", str(tail_register)]
+    # A build reads its export check's reference record at start, so every
+    # run but a dry run names one (microcosm#2088).
+    export_mass_reference = tmp_path / "reference.json"
+    export_mass_reference.write_text(json.dumps(_US_EXPORT_INPUT_MASS_RECORD))
+    if terminal_mode not in dry_run_modes:
+        argv += ["--export-input-mass-reference-record", str(export_mass_reference)]
     if green_run:
-        export_mass_reference = tmp_path / "reference_populace_us_2024.h5"
-        export_mass_reference.write_bytes(b"reference h5")
         argv += [
-            "--export-input-mass-reference-h5",
-            str(export_mass_reference),
             "--skip-reform-validation",
             "--skip-demographics",
         ]
@@ -8698,6 +9102,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
 
     def fake_sha256(path):
+        if infant_support_sample and Path(path) == base_h5:
+            return hashlib.sha256(base_h5.read_bytes()).hexdigest()
         if prepared_pool and Path(path) == pool_manifest:
             return "a" * 64
         if Path(path) == weeks_source:
@@ -8802,17 +9208,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         )
     if terminal_mode in {
         "integrity",
+        "ssi_retry",
         "retirement",
         "telemetry",
         "puf_tail",
+        *immigration_export_modes,
         "spm_missing_pool",
-        "qrf_tail_register",
-        "qrf_tail_register_clean",
-        "qrf_tail_register_green",
-        "qrf_tail_register_green_skipped_smoke",
-        "evidence_certification",
-        "certification_checks_refused",
-        *stored_input_modes,
+        *qrf_tail_register_modes,
     }:
 
         def fake_write_dataset(frame, path, *, period):
@@ -8843,16 +9245,19 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 == '{"stale": true}'
             )
             return builder.GateResult(
-                name="input_coverage",
+                name="us_release_input_coverage",
                 passed=True,
                 details={"checked": True},
             )
 
-        def fake_export_input_mass_gate(export_frame, base_frame, **kwargs):
+        def fake_export_input_mass_gate(
+            export_frame, reference, *, reviewed_exclusions
+        ):
             captured["terminal_gate_events"].append("input_mass_parity")
-            captured["export_input_mass_kwargs"] = kwargs
+            captured["export_input_mass_reference"] = reference
+            captured["export_input_mass_receipts"] = dict(reviewed_exclusions)
             return builder.GateResult(
-                name="export_input_mass_parity",
+                name="input_mass_parity",
                 passed=True,
                 details={"checked": True},
             )
@@ -8899,7 +9304,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 )
             return (
                 builder.GateResult(
-                    name="qrf_tail_concentration",
+                    name="tail_concentration",
                     passed=True,
                     details={"reviewed_exclusions": []},
                 ),
@@ -9009,10 +9414,24 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "us_esi_premiums_anchor_feed_mismatches", lambda facts: []
     )
+
+    def fake_compile_registry(facts, **kwargs):
+        captured["source_stage_events"].append("compile_target_registry")
+        # Keep the initial registry distinct from the materialized registry
+        # the export gate must receive.
+        return TargetRegistry((target_spec,), country="us")
+
     monkeypatch.setattr(
-        builder,
-        "compile_us_fiscal_target_registry",
-        lambda facts, **kwargs: registry,
+        builder, "compile_us_fiscal_target_registry", fake_compile_registry
+    )
+    mark_build_incomplete = builder._mark_build_incomplete
+
+    def recorded_mark_build_incomplete(*args, **kwargs):
+        captured["source_stage_events"].append("mark_build_incomplete")
+        return mark_build_incomplete(*args, **kwargs)
+
+    monkeypatch.setattr(
+        builder, "_mark_build_incomplete", recorded_mark_build_incomplete
     )
     monkeypatch.setattr(
         builder,
@@ -9041,11 +9460,22 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         return FakeFrame()
 
     monkeypatch.setattr(builder, "_load_frame", fake_load_frame)
+
+    def fake_refuse_base_without_snap_fill_inputs(frame, *, pooled_base):
+        captured["source_stage_events"].append("snap_fill_base_check")
+        captured["snap_fill_base_check_pooled"] = pooled_base
+
+    monkeypatch.setattr(
+        builder,
+        "_refuse_base_without_snap_fill_inputs",
+        fake_refuse_base_without_snap_fill_inputs,
+    )
     if prepared_pool:
 
         def fake_load_pool(path, *, expected_manifest_sha256):
             assert path == pool_manifest
             assert expected_manifest_sha256 == "a" * 64
+            captured["source_stage_events"].append("load_pool")
             return (
                 FakeFrame(),
                 {
@@ -9099,7 +9529,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["weeks_unemployed_stage_source"] = asec_2023_source
         return frame
 
-    def fake_weeks_unemployed_signal_gate(frame):
+    def fake_weeks_unemployed_signal_gate(frame, **_thresholds):
         captured["source_stage_events"].append("weeks_gate")
         captured["weeks_unemployed_gate_called"] = True
         return builder.GateResult(
@@ -9183,14 +9613,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_qbi_inputs_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="qbi_inputs_signal",
             passed=True,
             details={"checked": True},
         ),
     )
 
-    def fake_farm_business_income_signal_gate(frame):
+    def fake_farm_business_income_signal_gate(frame, **_thresholds):
         captured["farm_business_income_gate_called"] = True
         return builder.GateResult(
             name="farm_business_income_signal",
@@ -9206,7 +9636,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_domestic_production_ald_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="domestic_production_ald_signal",
             passed=True,
             details={"checked": True},
@@ -9250,7 +9680,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_educator_expense_signal_gate(frame):
+    def fake_educator_expense_signal_gate(frame, **_thresholds):
         captured["educator_expense_gate_called"] = True
         return builder.GateResult(
             name="educator_expense_signal",
@@ -9264,7 +9694,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_educator_expense_signal_gate,
     )
 
-    def fake_form_4952_election_signal_gate(frame):
+    def fake_form_4952_election_signal_gate(frame, **_thresholds):
         captured["form_4952_election_gate_called"] = True
         return builder.GateResult(
             name="form_4952_election_signal",
@@ -9278,7 +9708,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_form_4952_election_signal_gate,
     )
 
-    def fake_salt_refund_income_signal_gate(frame):
+    def fake_salt_refund_income_signal_gate(frame, **_thresholds):
         captured["salt_refund_income_gate_called"] = True
         return builder.GateResult(
             name="salt_refund_income_signal",
@@ -9292,7 +9722,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_salt_refund_income_signal_gate,
     )
 
-    def fake_capital_gain_details_signal_gate(frame):
+    def fake_capital_gain_details_signal_gate(frame, **_thresholds):
         captured["capital_gain_details_gate_called"] = True
         return builder.GateResult(
             name="capital_gain_details_signal",
@@ -9342,7 +9772,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_alimony_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="alimony_inputs_signal",
             passed=True,
             details={"checked": True},
@@ -9351,7 +9781,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_casualty_loss_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="casualty_loss_signal",
             passed=True,
             details={"checked": True},
@@ -9360,7 +9790,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_misc_itemized_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="misc_itemized_signal",
             passed=True,
             details={"checked": True},
@@ -9385,14 +9815,65 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "with_us_immigration_inputs",
         lambda frame, *, seed, time_period: frame,
     )
+
+    def fake_immigration_composition_gate(frame, *, time_period):
+        assert time_period == builder.PERIOD
+        if "immigration_status_str" not in frame.table("person"):
+            # The SSI retry case exports a two-state SPM frame with no
+            # immigration labels, so there is no composition to drift.
+            return builder.GateResult(
+                name="immigration_composition",
+                passed=True,
+                details={"checked": True},
+            )
+        statuses = frame.table("person")["immigration_status_str"].astype(str)
+        household_weights = frame.weights_for("household")
+        weights = np.asarray(household_weights.values, dtype=np.float64)
+        assert len(statuses) == len(weights)
+        humanitarian = statuses.isin(
+            {"REFUGEE", "ASYLEE", "DEPORTATION_WITHHELD", "CUBAN_HAITIAN_ENTRANT"}
+        ).to_numpy(dtype=bool)
+        humanitarian_share = float(np.average(humanitarian, weights=weights))
+        calls = captured.setdefault("immigration_gate_calls", [])
+        if (
+            terminal_mode == "health_input_then_immigration_crash"
+            and household_weights.kind == WeightKind.CALIBRATED
+        ):
+            raise RuntimeError("immigration exploded [imm-crash-sentinel]")
+        is_final_drift = (
+            terminal_mode
+            in {"immigration_drift", "immigration_drift_then_other_health_crash"}
+            and household_weights.kind == WeightKind.CALIBRATED
+        )
+        calls.append(
+            {
+                "weight_kind": household_weights.kind.value,
+                "weights": weights.tolist(),
+                "statuses": statuses.tolist(),
+                "humanitarian_share": humanitarian_share,
+                "passed": not is_final_drift,
+            }
+        )
+        failure = (
+            "weighted humanitarian status share drifted from 0.500000 to "
+            f"{humanitarian_share:.6f} after calibration "
+            "[final-immigration-sentinel]"
+        )
+        return builder.GateResult(
+            name="immigration_composition",
+            passed=not is_final_drift,
+            failures=(failure,) if is_final_drift else (),
+            details={
+                "checked": True,
+                "weight_kind": household_weights.kind.value,
+                "humanitarian_share": humanitarian_share,
+            },
+        )
+
     monkeypatch.setattr(
         builder,
         "us_immigration_composition_gate",
-        lambda frame: builder.GateResult(
-            name="immigration_composition",
-            passed=True,
-            details={"checked": True},
-        ),
+        fake_immigration_composition_gate,
     )
     monkeypatch.setattr(
         builder,
@@ -9463,7 +9944,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "us_take_up_signal_gate",
         lambda frame: builder.GateResult(
-            name="us_take_up_signal",
+            name="take_up_signal",
             passed=True,
             details={"checked": True},
         ),
@@ -9478,8 +9959,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "gate": {"passed": True},
         },
     )
+    from microcosm.build.us_runtime import hours_worked as hours_worked_module
+
+    # The ``us_hours_worked_signal`` binding calls the function on its own
+    # module, not on the tool.
     monkeypatch.setattr(
-        builder,
+        hours_worked_module,
         "us_hours_worked_signal_gate",
         lambda frame: builder.GateResult(
             name="hours_worked_signal",
@@ -9499,7 +9984,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_eligibility_inputs_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="eligibility_inputs_signal",
             passed=True,
             details={"checked": True},
@@ -9508,7 +9993,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_relationship_inputs_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="relationship_inputs_signal",
             passed=True,
             details={"checked": True},
@@ -9517,8 +10002,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode == "spm_missing_pool":
         real_spm_gate = builder.us_spm_independence_role_signal_gate
 
-        def recording_spm_gate(frame):
-            gate = real_spm_gate(frame)
+        def recording_spm_gate(frame, **thresholds):
+            gate = real_spm_gate(frame, **thresholds)
             captured["spm_signal_gate"] = gate
             return gate
 
@@ -9529,7 +10014,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         monkeypatch.setattr(
             builder,
             "us_spm_independence_role_signal_gate",
-            lambda frame: builder.GateResult(
+            lambda frame, **_thresholds: builder.GateResult(
                 name="spm_independence_role_signal",
                 passed=True,
                 details={"checked": True},
@@ -9538,7 +10023,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_medicare_take_up_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="medicare_take_up_input_signal",
             passed=True,
             details={"checked": True},
@@ -9547,7 +10032,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_prior_year_income_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="prior_year_income_signal",
             passed=True,
             details={"checked": True},
@@ -9563,7 +10048,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
 
-    def fake_retirement_distributions_signal_gate(frame):
+    def fake_retirement_distributions_signal_gate(frame, **_thresholds):
         missing = terminal_mode == "retirement"
         return builder.GateResult(
             name="retirement_distributions_signal",
@@ -9598,16 +10083,48 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_pregnancy_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="pregnancy_signal",
             passed=True,
             details={"checked": True},
         ),
     )
+
+    def fake_infant_support_signal_gate(
+        frame,
+        *,
+        target_registry,
+        starting_frame,
+        period,
+        age_0_target_relative_tolerance,
+    ):
+        # Called once, on the export frame after the solve, with the
+        # calibrated target surface, the pre-calibration base frame and the
+        # tolerance the entry declares.
+        captured.setdefault("infant_support_signal_gate_calls", []).append(
+            {
+                "target_registry": target_registry,
+                "starting_frame": starting_frame,
+                "export_frame": frame,
+                "period": period,
+                "age_0_target_relative_tolerance": age_0_target_relative_tolerance,
+            }
+        )
+        failed = terminal_mode in {"infant_support", "infant_support_sample"}
+        return builder.GateResult(
+            name="infant_support_signal",
+            passed=not failed,
+            failures=(INFANT_SUPPORT_REASON,) if failed else (),
+            details={"checked": True},
+        )
+
+    monkeypatch.setattr(
+        builder, "us_infant_support_signal_gate", fake_infant_support_signal_gate
+    )
     monkeypatch.setattr(
         builder,
         "us_reported_coverage_vintage_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="reported_coverage_vintage_signal",
             passed=True,
             details={"checked": True},
@@ -9617,7 +10134,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "us_wic_claim_signal_gate",
         lambda frame: builder.GateResult(
-            name="wic_claim_signal",
+            name="wic_claim_input_signal",
             passed=True,
             details={"checked": True},
         ),
@@ -9625,7 +10142,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_snap_discretionary_exemption_signal_gate",
-        lambda frame: builder.GateResult(
+        lambda frame, **_thresholds: builder.GateResult(
             name="snap_discretionary_exemption_signal",
             passed=True,
             details={"checked": True},
@@ -9721,11 +10238,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_read_sipp_december_person_rows,
     )
 
+    snap_propensity = object()
+
     def fake_snap_fill_asset_propensity(person_rows):
         captured["snap_fill_propensity_measured_from_shared_rows"] = (
             person_rows is captured["sipp_person_rows_reference"]()
         )
-        return None
+        return snap_propensity
 
     monkeypatch.setattr(
         builder, "_snap_fill_asset_propensity", fake_snap_fill_asset_propensity
@@ -9734,6 +10253,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("build_sipp_2023_financial_asset_donor", "financial_assets"),
         ("build_sipp_2023_ssi_disability_donor", "ssi_disability"),
         ("build_sipp_2023_head_start_donor", "head_start"),
+        ("build_sipp_2023_child_disability_donor", "child_disability"),
         ("build_sipp_2023_vehicle_donor", "vehicles"),
         ("build_sipp_2023_voluntary_filing_donor", "voluntary_filing"),
     ):
@@ -9756,7 +10276,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_with_scf_wealth_inputs,
     )
 
-    def fake_scf_wealth_signal_gate(frame, *, require_sipp_blend=False):
+    def fake_scf_wealth_signal_gate(frame, *, require_sipp_blend=False, **_thresholds):
         captured["sipp_scf_wealth_blend_gate_required"] = require_sipp_blend
         return builder.GateResult(
             name="scf_wealth_signal",
@@ -9820,7 +10340,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["sipp_vehicle_seed"] = seed
         return frame
 
-    def fake_sipp_vehicles_signal_gate(frame):
+    def fake_sipp_vehicles_signal_gate(frame, **_thresholds):
         captured["sipp_vehicle_gate_called"] = True
         return builder.GateResult(
             name="sipp_vehicles_signal",
@@ -9844,7 +10364,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["ssi_disability_seed"] = seed
         return frame
 
-    def fake_ssi_disability_signal_gate(frame):
+    def fake_ssi_disability_signal_gate(frame, **_thresholds):
         captured["ssi_disability_gate_called"] = True
         return builder.GateResult(
             name="ssi_disability_criteria_signal",
@@ -9895,6 +10415,84 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_sipp_head_start_signal_gate,
     )
 
+    child_diagnostics = {
+        "reference": {
+            "capacity": 1_000.0,
+            "reporter_floor": 100.0,
+            "eligible_under_18": 1_010.0,
+        }
+    }
+    child_delivery = {"capacity": 1_200.0, "implied_rate": 0.65}
+    probe_amounts = np.arange(4, dtype=float)
+    fixed_criteria = np.array([True, False, True, False])
+    fixed_amounts = np.where(fixed_criteria, probe_amounts, 0.0)
+
+    def fake_child_probe(frame, criteria=None, *, maximum_microsim_batch_size):
+        assert captured["ssi_disability_gate_called"]
+        captured.setdefault("child_probe_batch_sizes", []).append(
+            maximum_microsim_batch_size
+        )
+        if criteria is not None:
+            assert frame is captured["child_probe_frame"]
+            assert criteria is fixed_criteria
+            return fixed_amounts
+        captured["child_probe_frame"] = frame
+        return probe_amounts
+
+    def fake_with_child_disability(
+        frame,
+        *,
+        seed,
+        sipp_donor,
+        probe_uncapped_ssi,
+        fixed_uncapped_ssi,
+        target,
+        reporter_source_ids,
+        prior_basis,
+    ):
+        assert frame is captured["child_probe_frame"]
+        # The stage takes the build seed: 0 by default, --seed when given.
+        args = sys.argv
+        assert seed == (int(args[args.index("--seed") + 1]) if "--seed" in args else 0)
+        assert isinstance(sipp_donor, pd.DataFrame)
+        assert probe_uncapped_ssi is probe_amounts
+        assert fixed_uncapped_ssi(fixed_criteria) is fixed_amounts
+        assert target == fake_band_targets["under_18"]
+        assert reporter_source_ids == frozenset({"asec-reporter"})
+        if ssi_retry:
+            assert prior_basis.band("under_18").candidate_capacity == 1.0
+            assert prior_basis.band("under_18").reporter_candidate_floor == 0.0
+            captured["retry_basis"] = prior_basis
+            # One child and one adult per household. Only the first child
+            # reports SSI, giving a floor of 2 and capacity of 2 + 7.
+            current = _spm_state_frame(["06", "36"]).with_columns(
+                "person",
+                age=[8, 35, 10, 72],
+                person_source_id=["asec-reporter", "worker", "child", "retiree"],
+                person_support_channel=np.repeat(["asec", "puf_tax_detail"], 2),
+                SSI_VAL=[100.0, 0.0, 0.0, 0.0],
+            )
+            current = current.with_weights(
+                "household",
+                Weights(np.array([2.0, 7.0]), WeightKind.IMPORTANCE),
+                mass=builder.MassChange(factor=9 / 2, reason="SSI retry fixture"),
+            )
+            return current, child_diagnostics
+        assert prior_basis is None
+        captured["child_frame"] = FakeFrame()
+        return captured["child_frame"], child_diagnostics
+
+    def fake_child_delivery(frame, *, uncapped_ssi, target):
+        assert frame is captured["final_ssi_frame"]
+        assert uncapped_ssi is captured["ssi_final_uncapped"]
+        assert target == fake_band_targets["under_18"]
+        return child_delivery
+
+    monkeypatch.setattr(builder, "_child_ssi_probe_amounts", fake_child_probe)
+    monkeypatch.setattr(builder, "with_us_child_disability", fake_with_child_disability)
+    if not ssi_retry:
+        monkeypatch.setattr(builder, "us_child_ssi_delivery", fake_child_delivery)
+
     def fake_ssi_uncapped_amount(
         frame,
         *,
@@ -9909,12 +10507,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured.setdefault("ssi_input_run_requests", []).append(input_run_workers)
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
-        values = np.zeros(4, dtype=np.float64)
+        assert captured["child_probe_batch_sizes"] == [maximum_microsim_batch_size] * 2
+        values = np.ones(4) if ssi_retry else np.zeros(4, dtype=np.float64)
         captured.setdefault("ssi_uncapped_calls", []).append((frame, values))
         return values
 
     fake_band_targets = {
-        "under_18": 1_001_922.0,
+        "under_18": 6.0 if ssi_retry else 1_001_922.0,
         "18_64": 3_905_779.0,
         "65_plus": 2_382_142.0,
     }
@@ -9940,6 +10539,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             {
                 "age_band": key,
                 "assignment_prior": prior,
+                "candidate_capacity": 1_050.0,
+                "reporter_candidate_floor": 105.0,
                 "prior_basis_candidate_capacity": 1_000.0,
                 "prior_basis_reporter_candidate_floor": 100.0,
             }
@@ -9955,7 +10556,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         targets,
         reporter_source_ids,
         prior_basis=None,
+        under_18_current_frame=False,
     ):
+        assert frame is captured["child_frame"]
+        assert frame is captured["ssi_uncapped_calls"][0][0]
+        assert uncapped_ssi is captured["ssi_uncapped_calls"][0][1]
+        assert under_18_current_frame is True
         captured["ssi_take_up_stage_called"] = True
         captured["ssi_take_up_seed"] = seed
         captured["ssi_take_up_uncapped"] = np.asarray(uncapped_ssi)
@@ -10063,7 +10669,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     monkeypatch.setattr(builder, "_household_pass_record", fake_household_pass_record)
     monkeypatch.setattr(builder, "_reuse_household_pass", fake_reuse_household_pass)
-    monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
+    if not ssi_retry:
+        monkeypatch.setattr(builder, "with_us_ssi_take_up", fake_with_ssi_take_up)
     monkeypatch.setattr(builder, "us_ssi_take_up_gate", fake_ssi_take_up_gate)
     # The digest reads the persisted flag column, which the stub above never
     # writes; the sentinel keeps the checkpoint/cache-identity threading
@@ -10079,7 +10686,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         captured["voluntary_filing_seed"] = seed
         return frame
 
-    def fake_voluntary_filing_signal_gate(frame):
+    def fake_voluntary_filing_signal_gate(frame, **_thresholds):
         captured["voluntary_filing_gate_called"] = True
         return builder.GateResult(
             name="voluntary_filing_signal",
@@ -10166,7 +10773,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "_ecps_parity_gate",
         lambda frame: builder.GateResult(
-            name="ecps_parity",
+            name="parity",
             passed=True,
             details={"checked": True},
         ),
@@ -10200,6 +10807,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # corridor call exercises the #547 degraded-mode guard.
         if terminal_mode == "crash" and calls > 1:
             raise RuntimeError("health-input exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash" and calls > 1:
+            return builder.GateResult(
+                name="health_input_signal",
+                passed=False,
+                failures=("health input flattened [health-block-sentinel]",),
+                details={"checked": True},
+            )
         return builder.GateResult(
             name="health_input_signal",
             passed=True,
@@ -10231,7 +10845,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             eligibility_recorder(frame, eligibility)
         return frame, {}
 
-    def fake_medicaid_gate(diagnostics):
+    def fake_medicaid_gate(diagnostics, *, tolerance):
         captured["health_stage_events"].append("medicaid_gate")
         return builder.GateResult(
             name="medicaid_take_up",
@@ -10275,6 +10889,17 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # Staging call on the base frame passes: the pre-solve gate
             # fails fast by design (nothing to preserve yet). The clean run
             # passes the export-frame call too.
+            return builder.GateResult(
+                name="other_health_insurance_premiums_signal",
+                passed=True,
+                details={"checked": True},
+            )
+        if terminal_mode == "immigration_drift_then_other_health_crash":
+            raise RuntimeError("other-health exploded [other-health-crash-sentinel]")
+        if terminal_mode in {
+            "immigration_drift",
+            "health_input_then_immigration_crash",
+        }:
             return builder.GateResult(
                 name="other_health_insurance_premiums_signal",
                 passed=True,
@@ -10337,6 +10962,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         input_run_workers=None,
         fill_propensity=None,
     ):
+        assert fill_propensity is snap_propensity
         captured["snap_input_run_request"] = input_run_workers
         return frame, {}
 
@@ -10348,7 +10974,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder,
         "us_snap_state_take_up_gate",
-        lambda diagnostics: builder.GateResult(
+        lambda diagnostics, *, tolerance: builder.GateResult(
             name="snap_state_take_up",
             passed=True,
             details={"checked": True},
@@ -10458,6 +11084,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                             if "calibration_runtime" in build
                             else {}
                         ),
+                        **(
+                            {
+                                "immigration_composition": build[
+                                    "immigration_composition"
+                                ]
+                            }
+                            if "immigration_composition" in build
+                            else {}
+                        ),
                     }
                 },
                 allow_nan=False,
@@ -10518,6 +11153,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
 
     def fake_l0_refit_weights(frame, refit_result):
         captured["export_frame_from_l0_refit"] = True
+        if ssi_retry:
+            return frame.with_weights(
+                "household",
+                Weights(refit_result.weights, WeightKind.CALIBRATED),
+                mass=builder.MassChange(factor=47 / 9, reason="SSI retry refit"),
+            )
         return FakeExportFrame()
 
     def fake_final_ssi_diagnostics(
@@ -10560,11 +11201,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "_with_calibrated_weights",
             lambda frame, weights: FakeExportFrame(),
         )
-    monkeypatch.setattr(
-        builder,
-        "us_ssi_take_up_diagnostics",
-        fake_final_ssi_diagnostics,
-    )
+    if not ssi_retry:
+        monkeypatch.setattr(
+            builder,
+            "us_ssi_take_up_diagnostics",
+            fake_final_ssi_diagnostics,
+        )
 
     def fake_ssi_delivery_gate(diagnostics, *, targets, enforcement_fences=None):
         captured["ssi_delivery_gate_called"] = True
@@ -10579,12 +11221,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "integrity",
             "retirement",
             "puf_tail",
+            *immigration_export_modes,
             "qrf_tail_register_clean",
-            "qrf_tail_register_green",
-            "qrf_tail_register_green_skipped_smoke",
-            "evidence_certification",
-            "certification_checks_refused",
-            *stored_input_modes,
+            *green_modes,
         }
         return builder.GateResult(
             name="ssi_take_up_delivery",
@@ -10627,13 +11266,33 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             return []
         if terminal_mode == "crash":
             raise RuntimeError("release-gate evaluation exploded [crash-sentinel]")
+        if terminal_mode == "health_input_then_immigration_crash":
+            health_input_gate = kwargs["health_input_gate"]
+            assert health_input_gate is not None
+            assert not health_input_gate.passed
+            assert kwargs["immigration_gate"] is None
+            return [
+                f"Health input signal failed: {failure}"
+                for failure in health_input_gate.failures
+            ]
+        if terminal_mode in {
+            "immigration_drift",
+            "immigration_drift_then_other_health_crash",
+        }:
+            final_immigration_gate = kwargs["immigration_gate"]
+            assert final_immigration_gate.name == "immigration_composition"
+            assert not final_immigration_gate.passed
+            return [
+                f"Immigration composition failed: {failure}"
+                for failure in final_immigration_gate.failures
+            ]
         if terminal_mode == "retirement":
             # The degraded pre-solve contract (PR #557 round 3): the failing
             # degenerate gate is NOT raised early — the gate object itself
             # must arrive here, failures intact, and ride the single
             # terminal batch. Emitting from the argument (the real
             # function's contract) proves the un-raised object reached us.
-            degenerate_gate = args[8]
+            degenerate_gate = kwargs["degenerate_input_gate"]
             assert degenerate_gate is not None
             assert not degenerate_gate.passed
             return [
@@ -10650,6 +11309,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_release_gate_failures",
         fake_release_gate_failures,
     )
+    # The harness's solve has none of the rows the three target-fit checks
+    # read; their own tests drive them.
+    for target_fit in (
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        monkeypatch.setattr(builder, target_fit, lambda *args, **kwargs: [])
     monkeypatch.setattr(
         builder,
         "_write_release_calibration_diagnostics",
@@ -10704,13 +11371,22 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             stored_input_mode=(
                 terminal_mode if terminal_mode in stored_input_modes else None
             ),
-            evidence_failure=(
-                EVIDENCE_OWNED_FAILURE
-                if terminal_mode == "evidence_certification"
-                else None
-            ),
+            evidence_failure={
+                "evidence_certification": EVIDENCE_OWNED_FAILURE,
+                "infant_support": INFANT_SUPPORT_FAILURE,
+            }.get(terminal_mode),
+            infant_support_sample=infant_support_sample,
             checks_refused=terminal_mode == "certification_checks_refused",
         )
+        (call,) = captured["infant_support_signal_gate_calls"]
+        # A sample filters the registry after materialization.
+        assert call["target_registry"] is captured["diagnostics"]["registry"]
+        if not infant_support_sample:
+            assert call["target_registry"] is registry
+        assert call["starting_frame"] is captured["materialize_frame"]
+        assert call["export_frame"] is captured["final_ssi_frame"]
+        assert call["period"] == 2024
+        assert call["age_0_target_relative_tolerance"] == 0.02
         return
 
     try:
@@ -10723,10 +11399,26 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         # coverage/parity evaluation errors on the fake frame may append
         # further lines after them.
         message = str(exc)
+        assert captured["snap_fill_base_check_pooled"] is prepared_pool
+        if prepared_pool:
+            # A prepared pool is checked as it loads, before the target
+            # compilation and before the build marks its output incomplete.
+            assert captured["source_stage_events"][:4] == [
+                "load_pool",
+                "snap_fill_base_check",
+                "compile_target_registry",
+                "mark_build_incomplete",
+            ]
         if terminal_mode == "spm_missing_pool":
-            assert message == (
-                "Release gates failed: SPM independence role signal failed: "
-                "person columns missing: ['is_spm_independent_minor_role']."
+            # The check run stops the build at the check's stage
+            # (microcosm#1585 item 11), with its message.
+            assert message.startswith(
+                "Checks stopped the build at stage "
+                "'national.spm_independence_role' (results: "
+            )
+            assert message.endswith(
+                "\n  - [us_national_spm_independence_role] person columns "
+                "missing: ['is_spm_independent_minor_role']."
             )
             assert not captured["spm_signal_gate"].passed
             assert captured["spm_signal_gate"].details == {
@@ -10739,7 +11431,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert captured["spm_stage_calls"] == (
             [] if prepared_pool else [{"seed": 0, "time_period": builder.PERIOD}]
         )
+        # The check run's block leads the refusal (microcosm#1585 item 11):
+        # the stage it stopped at, each blocking entry's lines and its
+        # results. The batched lines follow it, as before.
+        block, separator, batched = message.partition("\nRelease gates failed: ")
+        assert block.startswith("Checks stopped the build at stage "), message
+        assert separator, message
+        message = "Release gates failed: " + batched
         if terminal_mode == "puf_tail":
+            assert "\n  - [us_national_exact_k_puf_capital_gains_tail] " in block
             assert message.startswith(
                 "Release gates failed: Exact-k PUF capital-gains tail failed: "
                 "fixture PUF own-tail donor missing"
@@ -10764,6 +11464,39 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Bernoulli-law violation [final-integrity-sentinel]"
             )
             assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift":
+            # The drift leads; the only other line is the SPM composition
+            # gate's degraded-mode refusal on the household/person-only fake
+            # export frame, which this cofailure contract expects.
+            assert message == (
+                "Release gates failed: Immigration composition failed: weighted "
+                "humanitarian status share drifted from 0.500000 to 0.255319 "
+                "after calibration [final-immigration-sentinel]; SPM measurement "
+                "composition failed (export frame): the export frame cannot be "
+                "classified, so the rule the engine applies to it cannot be "
+                "checked: Unknown entity 'spm_unit'; schema declares "
+                "['person', 'household']."
+            )
+        elif terminal_mode == "health_input_then_immigration_crash":
+            assert message.startswith(
+                "Release gates failed: Immigration composition evaluation at "
+                "delivered weights crashed in degraded mode; recorded instead "
+                "of masking earlier failures: immigration exploded "
+                "[imm-crash-sentinel]; Health input signal failed: health "
+                "input flattened [health-block-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            assert message.startswith(
+                "Release gates failed: Other-health signal evaluation crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: other-health exploded "
+                "[other-health-crash-sentinel]; Immigration composition "
+                "failed: weighted humanitarian status share drifted from "
+                "0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            )
+            assert "SSI take-up delivery failed:" not in message
         elif clean_run:
             # The register mismatch is the run's only terminal failure, yet
             # it reaches the batched raise (the old register raise escaped
@@ -10781,14 +11514,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Release gates failed: SSI take-up delivery failed: "
                 "18_64 delivered over envelope [cofailure-sentinel]"
             )
-        if not clean_run:
+        if terminal_mode not in immigration_export_modes and not clean_run:
             assert (
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]" in message
             )
         if clean_run:
             pass
-        elif terminal_mode != "crash":
+        elif terminal_mode not in {"crash", *immigration_export_modes}:
             assert "ctc failed" in message
             if terminal_mode == "telemetry":
                 assert (
@@ -10796,7 +11529,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                     "attach_artifact('calibration_diagnostics') crashed" in message
                 )
                 assert "telemetry-crash-sentinel" in message
-        else:
+        elif terminal_mode == "crash":
             assert "health-input exploded [crash-sentinel]" in message
             assert "release-gate evaluation exploded [crash-sentinel]" in message
             assert "ctc failed" not in message
@@ -10816,8 +11549,58 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     else:  # pragma: no cover - defensive assertion
         raise AssertionError("Expected post-calibration gate failure.")
 
+    if terminal_mode in {
+        "immigration_drift",
+        "immigration_drift_then_other_health_crash",
+    }:
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 2
+        source_call, final_call = immigration_calls
+        assert source_call["weight_kind"] == "importance"
+        assert source_call["weights"] == [1.0, 1.0, 1.0, 1.0]
+        assert source_call["statuses"] == [
+            "REFUGEE",
+            "LEGAL_PERMANENT_RESIDENT",
+            "ASYLEE",
+            "LEGAL_PERMANENT_RESIDENT",
+        ]
+        assert source_call["humanitarian_share"] == pytest.approx(0.5)
+        assert source_call["passed"] is True
+        assert final_call["weight_kind"] == "calibrated"
+        assert final_call["weights"] == [12.0, 35.0]
+        assert final_call["statuses"] == ["REFUGEE", "LEGAL_PERMANENT_RESIDENT"]
+        assert final_call["humanitarian_share"] == pytest.approx(12.0 / 47.0)
+        assert final_call["passed"] is False
+    elif terminal_mode == "health_input_then_immigration_crash":
+        immigration_calls = captured["immigration_gate_calls"]
+        assert len(immigration_calls) == 1
+        assert immigration_calls[0]["weight_kind"] == "importance"
+        assert immigration_calls[0]["passed"] is True
+
     # A failed build's files are in its own directory (microcosm#1585 item 11).
     release_dir = out / builder.US_BUILD_FILES_DIRECTORY
+    if ssi_retry:
+        assignment, final = captured["ssi_take_up_gate_calls"]
+        stage = assignment["diagnostics"]
+        recorded = json.loads((release_dir / "us_ssi_take_up.json").read_text())
+        assert recorded == final["diagnostics"]
+        assert recorded["child_disability"]["release_weights"]["capacity"] == 47.0
+        basis = builder.ssi_take_up_prior_basis_from_diagnostics(stage)
+        assert basis.band("under_18").candidate_capacity == 9.0
+        assert basis.band("under_18").reporter_candidate_floor == 2.0
+        assert basis.provenance() == captured["retry_basis"].provenance()
+        priors = builder._ssi_assignment_priors_from_diagnostics(stage)
+        assert priors["under_18"] == 4 / 7
+        for key in ("18_64", "65_plus"):
+            delivered = captured["retry_basis"].band(key)
+            assert basis.band(key) == delivered
+            floor = delivered.reporter_candidate_floor
+            assert priors[key] == (fake_band_targets[key] - floor) / (
+                delivered.candidate_capacity - floor
+            )
+        assert builder.ssi_take_up_prior_basis_from_diagnostics(recorded) == basis
+        assert builder._ssi_assignment_priors_from_diagnostics(recorded) == priors
+        return
     written_diagnostics = json.loads(
         (release_dir / "calibration_diagnostics.json").read_text()
     )
@@ -10846,9 +11629,46 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "Bernoulli-law violation [final-integrity-sentinel]"
             in written_diagnostics["build"]["release_gates"]["failures"]
         )
+    elif terminal_mode == "immigration_drift":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]"
+        ]
+    elif terminal_mode == "health_input_then_immigration_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Immigration composition evaluation at delivered weights crashed "
+            "in degraded mode; recorded instead of masking earlier failures: "
+            "immigration exploded [imm-crash-sentinel]",
+            "Health input signal failed: health input flattened "
+            "[health-block-sentinel]",
+        ]
+        assert written_diagnostics["build"]["immigration_composition"] is None
+    elif terminal_mode == "immigration_drift_then_other_health_crash":
+        assert written_diagnostics["build"]["release_gates"]["failures"] == [
+            "Other-health signal evaluation crashed in degraded mode; "
+            "recorded instead of masking earlier failures: other-health "
+            "exploded [other-health-crash-sentinel]",
+            "Immigration composition failed: weighted humanitarian status share "
+            "drifted from 0.500000 to 0.255319 after calibration "
+            "[final-immigration-sentinel]",
+        ]
     # The SSI retry-basis artifact is written even though the run fails
     # terminally — it IS the remedy input for the next attempt.
-    assert (release_dir / "us_ssi_take_up.json").exists()
+    recorded_child = {
+        **child_diagnostics,
+        "assignment_basis": {
+            "candidate_capacity": 1_050.0,
+            "reporter_candidate_floor": 105.0,
+            "assignment_prior": fake_stage_priors["under_18"],
+            "implied_rate": fake_band_targets["under_18"] / 1_050.0,
+            "capacity_minus_probe": 40.0,
+            "reporter_floor_minus_probe": 5.0,
+        },
+        "release_weights": child_delivery,
+    }
+    recorded_ssi = json.loads((release_dir / "us_ssi_take_up.json").read_text())
+    assert recorded_ssi["child_disability"] == recorded_child
     final_weights_path = release_dir / "final_household_weights.npy"
     final_ids_path = release_dir / "final_household_weight_ids.npy"
     final_weights_metadata = json.loads(
@@ -10870,6 +11690,15 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     cache_context = captured["materialize_kwargs"][
         "target_materialization_cache_context"
     ]
+    active_specs = captured["ssi_band_targets_specs"]
+    assert any(
+        spec.metadata.get("target_role") == "humanitarian_immigration_stock"
+        for spec in active_specs
+    )
+    assert (
+        cache_context["target_registry_version"]
+        == TargetRegistry(active_specs, country="us").version
+    )
     expected_evidence_identity = builder._target_frame_checkpoint_identity(
         base_dataset_sha256=cache_context["base_dataset_sha256"],
         policyengine_us_version=cache_context["policyengine_us_version"],
@@ -10995,6 +11824,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "retirement",
         "telemetry",
         "puf_tail",
+        *immigration_export_modes,
         "qrf_tail_register",
         "qrf_tail_register_clean",
     }:
@@ -11037,6 +11867,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "Other health insurance signal failed on the export frame: "
                 "premiums signal flattened [cofailure-sentinel]",
                 "ctc failed",
+            ]
+        elif terminal_mode == "immigration_drift":
+            expected_gate_failures = [
+                "Immigration composition failed: weighted humanitarian status share "
+                "drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]"
+            ]
+        elif terminal_mode == "health_input_then_immigration_crash":
+            expected_gate_failures = [
+                "Immigration composition evaluation at delivered weights crashed "
+                "in degraded mode; recorded instead of masking earlier "
+                "failures: immigration exploded [imm-crash-sentinel]",
+                "Health input signal failed: health input flattened "
+                "[health-block-sentinel]",
+            ]
+        elif terminal_mode == "immigration_drift_then_other_health_crash":
+            expected_gate_failures = [
+                "Other-health signal evaluation crashed in degraded mode; "
+                "recorded instead of masking earlier failures: other-health "
+                "exploded [other-health-crash-sentinel]",
+                "Immigration composition failed: weighted humanitarian status "
+                "share drifted from 0.500000 to 0.255319 after calibration "
+                "[final-immigration-sentinel]",
             ]
         elif clean_run:
             # Nothing failed before the terminal tail gate.
@@ -11193,10 +12046,21 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ("financial_assets", True, {}),
         ("ssi_disability", True, {"time_period": builder.PERIOD}),
         ("head_start", True, {}),
+        ("child_disability", True, {}),
         ("vehicles", True, {}),
         ("voluntary_filing", True, {}),
     ]
     assert captured["sipp_person_rows_alive_at_tip_stage"] is False
+    # A base the SNAP fill can't read stops before any source stage: a legacy
+    # base is checked right after it loads.
+    events = captured["source_stage_events"]
+    loaded = events.index("load_frame")
+    assert set(events[:loaded]) == {"compile_target_registry", "mark_build_incomplete"}
+    assert events[loaded : loaded + 3] == [
+        "load_frame",
+        "snap_fill_base_check",
+        "load_weeks_source",
+    ]
     # The SNAP fill propensity is measured from the one shared SIPP read
     # (microcosm#1712 part 2).
     assert captured["snap_fill_propensity_measured_from_shared_rows"] is True
@@ -11230,7 +12094,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     gate_calls = captured["ssi_take_up_gate_calls"]
     assert [call["diagnostics"] for call in gate_calls] == [
         fake_stage_diagnostics,
-        {"checked": True},
+        {"checked": True, "child_disability": recorded_child},
     ]
     assert all(call["targets"] == fake_band_targets for call in gate_calls)
     # One-shot regime (microcosm#469): the frozen flags are measured on the
@@ -11298,7 +12162,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         np.testing.assert_array_equal(
             checkpoint_write["household_weights"].values, staged_weights.values
         )
-        assert isinstance(checkpoint_write["rows"], TargetRows)
+        assert isinstance(checkpoint_write["rows"], StoredTargetRows)
         assert checkpoint_write["identity"] == dict(expected_materializer_identity)
         assert checkpoint_write["build_commit"] == harness_full_commit
         assert checkpoint_payload == {
@@ -11332,7 +12196,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "integrity_gate",  # persisted-flag recheck on the export frame
         "delivery_gate",  # enforced-band delivery, after the artifact exists
     ]
-    if terminal_mode not in {"integrity", "retirement", "qrf_tail_register_clean"}:
+    if terminal_mode not in {
+        "integrity",
+        "retirement",
+        *immigration_export_modes,
+        "qrf_tail_register_clean",
+    }:
         # A delivery miss rewrites the final measurement as the retry basis.
         expected_ssi_event_order.append("write:us_ssi_take_up.json")
     assert captured["ssi_event_order"] == expected_ssi_event_order
@@ -11546,9 +12415,8 @@ def test_release_gate_failures_reject_bad_national_credit_and_ss_fits() -> None:
             final_loss=5.0,
         )
 
-        failures = builder._release_gate_failures(
+        failures = builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
         )
 
         assert len(failures) == 1
@@ -11581,7 +12449,12 @@ def test_critical_gate_allows_eitc_amount_within_credit_tolerance() -> None:
         final_loss=5.0,
     )
 
-    assert builder._release_gate_failures(result, {"dropped_target_names": []}) == []
+    assert (
+        builder._release_critical_target_fit_failures(
+            result,
+        )
+        == []
+    )
 
 
 def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
@@ -11613,9 +12486,8 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
     }
 
     assert (
-        builder._release_gate_failures(
+        builder._release_critical_target_fit_failures(
             result,
-            {"dropped_target_names": []},
             incumbent_diagnostics=incumbent,
         )
         == []
@@ -12174,6 +13046,45 @@ def test_legacy_pe_flat_h5_loads_entity_frame(
     )
 
 
+@pytest.mark.parametrize(
+    "draws, reason",
+    [([[0.1, 0.2]], "not one-dimensional"), ([0.1, 0.2], "expects 1 rows, found 2")],
+)
+def test_legacy_pe_flat_h5_reports_an_unreadable_aca_input(
+    tmp_path, draws, reason
+) -> None:
+    """A failed read must be distinguishable from an absent price response."""
+    scorer = _load_scorer_module()
+    h5_path = tmp_path / "legacy.h5"
+    one = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
+    columns = {
+        "person_id": [1, 2],
+        **{f"person_{entity}_id": [1, 1] for entity in one},
+        **{f"{entity}_id": [1] for entity in one},
+        "household_weight": [100.0],
+    }
+    with h5py.File(h5_path, "w") as h5:
+        for name, values in columns.items():
+            h5[f"{name}/{scorer.release.PERIOD}"] = np.asarray(values)
+    entities = {"aca_take_up_draw": "tax_unit"}
+    _, layout = scorer._load_legacy_pe_flat_frame(
+        h5_path, variable_entity_by_name=entities
+    )
+    assert layout["absent_aca_price_response_inputs"] == sorted(
+        scorer.ACA_PRICE_RESPONSE_INPUTS
+    )
+    with h5py.File(h5_path, "a") as h5:
+        h5[f"aca_take_up_draw/{scorer.release.PERIOD}"] = np.asarray(draws)
+    _, layout = scorer._load_legacy_pe_flat_frame(
+        h5_path, variable_entity_by_name=entities
+    )
+    assert layout["unreadable_aca_price_response_inputs"] == ["aca_take_up_draw"]
+    assert "aca_take_up_draw" not in layout["absent_aca_price_response_inputs"]
+    [skipped] = layout["skipped_columns"]
+    assert skipped["column"] == "aca_take_up_draw"
+    assert reason in skipped["reason"]
+
+
 def test_legacy_pe_flat_h5_drops_zero_weight_households(
     tmp_path,
 ) -> None:
@@ -12241,9 +13152,8 @@ def test_critical_gate_rejects_improved_miss_past_hard_stop() -> None:
         }
     }
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics=incumbent,
     )
 
@@ -12282,9 +13192,8 @@ def test_critical_gate_rejects_miss_when_incumbent_is_better() -> None:
         }
     }
 
-    failures = builder._release_gate_failures(
+    failures = builder._release_critical_target_fit_failures(
         result,
-        {"dropped_target_names": []},
         incumbent_diagnostics=incumbent,
     )
 
@@ -13126,8 +14035,10 @@ def test_aca_source_runtime_uses_bronze_targets_when_available(
     monkeypatch.setattr(builder, "run_source_stage", fake_run_source_stage)
     monkeypatch.setattr(
         builder,
-        "Frame",
-        lambda tables, schema, weights, strata: SimpleNamespace(tables=tables),
+        "_frame_with_replaced_tables",
+        lambda frame, changed_tables, *, weights, strata, mass_log=(): SimpleNamespace(
+            tables=changed_tables
+        ),
     )
 
     specs = (
@@ -13747,6 +14658,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
@@ -13998,6 +14910,46 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
                 "itemized_only": "true",
             },
         ),
+        # The returns with itemized deductions (microcosm#1731), a state row
+        # and a district row: the tax units that itemize with positive
+        # itemized deductions.
+        TargetSpec(
+            name="itemized_deductions_returns_06",
+            entity="household",
+            measure="itemized_deductions_returns_06",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+            },
+        ),
+        TargetSpec(
+            name="cd_0601_itemized_deductions_returns",
+            entity="household",
+            measure="cd_0601_itemized_deductions_returns",
+            value=1.0,
+            source="fixture",
+            family="irs_soi",
+            metadata={
+                "variable": "itemized_taxable_income_deductions",
+                "agi_lower_bound": "-inf",
+                "agi_upper_bound": "inf",
+                "filing_status": "All",
+                "source_measure_id": "itemized_deductions_returns",
+                "measure_mode": "indicator_sum",
+                "itemized_only": "true",
+                "state_fips": "06",
+                "congressional_district_geoid": "0601",
+            },
+        ),
         TargetSpec(
             name="total_itemized_deductions_amount",
             entity="household",
@@ -14208,6 +15160,13 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
     assert np.array_equal(
         household["total_itemized_deductions_amount"], np.asarray([2_000.0, 0.0])
     )
+    # Only the second tax unit of the first household itemizes.
+    assert np.array_equal(
+        household["itemized_deductions_returns_06"], np.asarray([1.0, 0.0])
+    )
+    assert np.array_equal(
+        household["cd_0601_itemized_deductions_returns"], np.asarray([1.0, 0.0])
+    )
     assert np.array_equal(household["charitable_amount"], np.asarray([20.0, 0.0]))
     assert np.array_equal(
         household["interest_paid_deduction_amount"],
@@ -14226,7 +15185,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
         household["home_mortgage_interest_amount"],
         household["interest_paid_deduction_amount"],
     )
-    assert len(registry) == 21
+    assert len(registry) == 23
     assert compilation["dropped_target_names"] == []
 
 
@@ -14261,6 +15220,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
                 {
                     "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
                     "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
                 }
             ),
             "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
@@ -14393,6 +15353,183 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
     assert np.array_equal(household["actc_claims"], np.asarray([2.0, 0.0]))
     assert len(registry) == 4
     assert compilation["dropped_target_names"] == []
+
+
+def test_soi_income_tax_after_credits_targets_materialize_line_22(
+    monkeypatch,
+) -> None:
+    """A06500 and N06500 use Form 1040 line 22 for the selected population.
+
+    Each tax unit contributes ``income_tax_before_credits`` less
+    ``income_tax_non_refundable_credits``, floored at zero and rounded to whole
+    dollars. Nonfiler 10's $3,000.40 counts as $3,000 only when scoring all
+    units. Filer 20 shares the household with unit 10, but its credits
+    exceed its tax, so it adds no tax and no return. Filer 30 alone gives
+    $270,000 and 3 weighted returns. Including unit 10 adds $6,000 and 2
+    returns for a total of $276,000 and 5 returns. The engine's ``income_tax``,
+    which also subtracts refundable credits and adds net investment income
+    tax, would give $281,400 and 3 returns in either population.
+    """
+
+    from microcosm.build.us_runtime import compile_us_fiscal_target_registry
+    from test_support.microcosm_build.us_fiscal_targets import (
+        _soi_income_tax_fact,
+        packaged_reference_facts,
+    )
+
+    builder = _load_builder_module()
+    _installed_variable_metadata_index(builder)
+    amount_fact = _soi_income_tax_fact(2023, value=2_100_000_000_000)
+    returns_fact = json.loads(json.dumps(amount_fact))
+    for key in ("aggregate_fact_key", "semantic_fact_key", "legacy_fact_key"):
+        returns_fact[key] = f"{returns_fact[key]}-returns"
+    returns_fact["label"] = "Returns with income tax after credits"
+    returns_fact["lineage"]["source_record_id"] = returns_fact["lineage"][
+        "source_record_id"
+    ].replace("_amount", "_returns")
+    returns_fact["value"] = 113_000_000
+    returns_fact["layout"]["measure_id"] = "income_tax_liability_returns"
+    returns_fact["observed_measure"].update(
+        source_measure_id="income_tax_liability_returns",
+        source_concept="irs_soi.income_tax_liability_returns",
+        unit="count",
+    )
+    compiled = {
+        spec.metadata["ledger_source_record_id"]: spec
+        for spec in compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), amount_fact, returns_fact],
+            allow_unaged_dollar_targets=True,
+        ).specs
+    }
+    amount = compiled["irs_soi.ty2023.table_3_3.us.all.income_tax_liability_amount"]
+    returns = compiled["irs_soi.ty2023.table_3_3.us.all.income_tax_liability_returns"]
+    assert returns.metadata["measure_mode"] == "indicator_sum"
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.asarray([1, 2, 3], dtype="int64"),
+                    "person_household_id": np.asarray([1, 1, 2], dtype="int64"),
+                    "person_tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "person_spm_unit_id": np.asarray([100, 100, 200], dtype="int64"),
+                    "person_family_id": np.asarray([1000, 1000, 2000], dtype="int64"),
+                    "person_marital_unit_id": np.asarray(
+                        [10000, 20000, 30000], dtype="int64"
+                    ),
+                }
+            ),
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2], dtype="int64"),
+                    "state_fips": np.asarray([6, 6], dtype="int64"),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30], dtype="int64"),
+                    "would_file_taxes_voluntarily": False,
+                    **ACA_INPUTS,
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": np.asarray([100, 200])}),
+            "family": pd.DataFrame({"family_id": np.asarray([1000, 2000])}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": np.asarray([10000, 20000, 30000])}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([2.0, 3.0]), kind=WeightKind.DESIGN
+            )
+        },
+    )
+    tax_unit_arrays = {
+        "income_tax_before_credits": np.asarray([5_000.4, 1_000.0, 90_000.0]),
+        "income_tax_non_refundable_credits": np.asarray([2_000.0, 1_500.0, 0.0]),
+        # Unit 10's refundable credits exceed its line 22 tax, and unit 30
+        # owes 3,800 of net investment income tax.
+        "income_tax": np.asarray([-1_200.0, -3_000.0, 93_800.0]),
+    }
+
+    class FakeVariable:
+        entity = SimpleNamespace(key="tax_unit")
+
+    class FakeSystem:
+        variables = {
+            name: FakeVariable()
+            for name in (
+                "income_tax",
+                "taxable_income",
+                "adjusted_gross_income",
+                "filing_status",
+                "files_return_for_aca_ptc",
+                "state_income_tax",
+                "income_tax_before_credits",
+                "income_tax_non_refundable_credits",
+            )
+        }
+
+        def __init__(self, reform=None):
+            self.reform = reform
+
+    class FakeMicrosimulation:
+        default_tax_benefit_system = FakeSystem
+
+        def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
+            self.dataset = dataset
+            self.reform = reform
+            self.tax_benefit_system = tax_benefit_system
+
+        def calculate(self, variable, *, period, **kwargs):
+            assert period == builder.PERIOD
+            assert kwargs == {}
+            arrays = {
+                **tax_unit_arrays,
+                "taxable_income": np.asarray([0.0, 0.0, 0.0]),
+                "adjusted_gross_income": np.asarray([60_000.0, 30_000.0, 400_000.0]),
+                "files_return_for_aca_ptc": np.asarray([False, True, True]),
+                "filing_status": np.asarray(["SINGLE", "SINGLE", "SINGLE"]),
+                "state_income_tax": np.asarray([0.0, 0.0, 0.0]),
+            }
+            return arrays[variable]
+
+        def _invalidate_all_caches(self):
+            return None
+
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(
+            CountryTaxBenefitSystem=FakeSystem,
+            Microsimulation=FakeMicrosimulation,
+        ),
+    )
+    monkeypatch.setattr(builder, "_dataset_from_frame", lambda *args, **kwargs: {})
+    monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
+    monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", ())
+
+    household_weights = np.asarray([2.0, 3.0])
+    for population, first_amount, first_count in (
+        ("filers", 0, 0),
+        ("all-tax-units", 3_000, 1),
+    ):
+        target_frame, target_rows, registry, compilation = (
+            builder._materialize_target_frame_and_rows(
+                frame, (amount, returns), soi_population=population
+            )
+        )
+        assert len(registry) == 2
+        assert compilation["dropped_target_names"] == []
+        household = _household_with_target_rows(target_frame, target_rows)
+        assert np.array_equal(household[amount.measure], [first_amount, 90_000])
+        assert np.array_equal(household[returns.measure], [first_count, 1])
+        assert np.dot(household_weights, household[amount.measure]) == (
+            2 * first_amount + 3 * 90_000
+        )
+        assert np.dot(household_weights, household[returns.measure]) == (
+            2 * first_count + 3
+        )
 
 
 @pytest.mark.parametrize("restatement", ["none", "agreeing", "disagreeing"])
@@ -14628,6 +15765,284 @@ def test_population_age_targets_materialize_person_age_counts(
     assert compilation["dropped_target_names"] == []
 
 
+def test_humanitarian_stock_specs_follow_positive_manifest_draws(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    draws = (
+        SimpleNamespace(
+            label="paroled_one_year:afghanistan",
+            category="paroled_one_year",
+            origin="afghanistan",
+            status="PAROLED_ONE_YEAR",
+            target=75_000.0,
+            source="https://example.test/parole",
+        ),
+        SimpleNamespace(
+            label="refugee",
+            category="refugee",
+            origin=None,
+            status="REFUGEE",
+            target=160_000.0,
+            source="https://example.test/refugee",
+        ),
+        SimpleNamespace(
+            label="deportation_withheld",
+            category="deportation_withheld",
+            origin=None,
+            status="DEPORTATION_WITHHELD",
+            target=0.0,
+            source="https://example.test/withheld",
+        ),
+        SimpleNamespace(
+            label="tps:venezuela",
+            category="tps",
+            origin="venezuela",
+            status="TPS",
+            target=344_335.0,
+            source="https://example.test/tps",
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_immigration_controls",
+        lambda: SimpleNamespace(humanitarian=draws),
+    )
+
+    specs = builder._humanitarian_immigration_stock_specs(time_period=2024)
+
+    assert [spec.name for spec in specs] == [
+        "humanitarian_immigration_stock.paroled_one_year.afghanistan",
+        "humanitarian_immigration_stock.refugee",
+        "humanitarian_immigration_stock.tps.venezuela",
+    ]
+    assert [spec.value for spec in specs] == [75_000.0, 160_000.0, 344_335.0]
+    assert [spec.source for spec in specs] == [
+        "https://example.test/parole",
+        "https://example.test/refugee",
+        "https://example.test/tps",
+    ]
+    assert all(spec.period == 2024 for spec in specs)
+    assert all(
+        spec.metadata["materializer"] == "humanitarian_immigration_stock"
+        for spec in specs
+    )
+    assert specs[0].metadata["humanitarian_origin"] == "afghanistan"
+    assert "humanitarian_origin" not in specs[1].metadata
+    # The active-registry content hash therefore binds the manifest controls;
+    # removing even one draw produces a different checkpoint registry id.
+    assert (
+        TargetRegistry(specs, country="us").version
+        != TargetRegistry(specs[:-1], country="us").version
+    )
+
+
+def test_humanitarian_stock_materializer_collapses_source_aware_person_masks(
+    monkeypatch,
+    small_frame,
+) -> None:
+    from microcosm.calibrate import build_constraint_matrix
+
+    builder = _load_builder_module()
+    draws = (
+        SimpleNamespace(
+            label="paroled_one_year:afghanistan",
+            category="paroled_one_year",
+            origin="afghanistan",
+            status="PAROLED_ONE_YEAR",
+            target=1.0,
+            source="fixture",
+        ),
+        SimpleNamespace(
+            label="refugee",
+            category="refugee",
+            origin=None,
+            status="REFUGEE",
+            target=2.0,
+            source="fixture",
+        ),
+    )
+    controls = SimpleNamespace(humanitarian=draws)
+    monkeypatch.setattr(builder, "us_immigration_controls", lambda: controls)
+    observed: list[tuple[str, int]] = []
+
+    def draw_mask(frame, draw, *, time_period):
+        assert frame is small_frame
+        observed.append((draw.label, time_period))
+        return {
+            "paroled_one_year:afghanistan": np.asarray([True, False, False, False]),
+            "refugee": np.asarray([False, True, True, False]),
+        }[draw.label]
+
+    monkeypatch.setattr(builder, "us_immigration_humanitarian_draw_mask", draw_mask)
+    specs = builder._humanitarian_immigration_stock_specs(time_period=2024)
+    household = small_frame.table("household").copy()
+
+    builder._materialize_humanitarian_immigration_stock_targets(
+        frame=small_frame,
+        household=household,
+        target_specs=specs,
+        time_period=2024,
+    )
+
+    np.testing.assert_array_equal(
+        household[
+            "humanitarian_immigration_stock.paroled_one_year.afghanistan"
+        ].to_numpy(),
+        np.asarray([1.0, 0.0]),
+    )
+    np.testing.assert_array_equal(
+        household["humanitarian_immigration_stock.refugee"].to_numpy(),
+        np.asarray([1.0, 1.0]),
+    )
+    assert observed == [
+        ("paroled_one_year:afghanistan", 2024),
+        ("refugee", 2024),
+    ]
+
+    target_frame = Frame(
+        {
+            "person": small_frame.table("person"),
+            "household": household,
+        },
+        small_frame.schema,
+        {"household": small_frame.weights_for("household")},
+        small_frame.strata,
+    )
+    registry, compilation = builder._compile_materialized_target_registry(
+        household.columns,
+        specs,
+    )
+    target_set = registry.to_target_set()
+
+    assert compilation["dropped_target_names"] == []
+    assert tuple(target.row_name for target in target_set) == (
+        "humanitarian_immigration_stock.paroled_one_year.afghanistan@2024",
+        "humanitarian_immigration_stock.refugee@2024",
+    )
+    problem = build_constraint_matrix(target_frame, target_set)
+    assert problem.names == tuple(target.row_name for target in target_set)
+    assert problem.skipped == ()
+    np.testing.assert_array_equal(
+        problem.matrix.toarray(),
+        np.asarray([[1.0, 0.0], [1.0, 1.0]]),
+    )
+    np.testing.assert_array_equal(
+        problem.target_vector,
+        np.asarray([1.0, 2.0]),
+    )
+
+
+def test_dense_and_l0_solvers_consume_compiled_registry_target_set() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    tree = ast.parse(Path(builder.__file__).read_text())
+    main_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+
+    for solver_name in ("calibrate", "calibrate_l0_refit"):
+        calls = [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == solver_name
+        ]
+        assert len(calls) == 1
+        assert ast.unparse(calls[0].args[0]) == "target_frame"
+        assert ast.unparse(calls[0].args[1]) == "registry.to_target_set()"
+
+
+def test_main_rechecks_immigration_composition_on_export_for_terminal_gates() -> None:
+    import ast
+
+    builder = _load_builder_module()
+    tree = ast.parse(Path(builder.__file__).read_text())
+    main_fn = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    stage = "national.immigration_composition_export"
+
+    def calls_naming_the_stage(helper: str) -> list[ast.Call]:
+        return [
+            node
+            for node in ast.walk(main_fn)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == helper
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == stage
+        ]
+
+    # The run checks the recheck at the delivered weights as its own stage,
+    # which waits for the end of the build like every other export-frame
+    # check.
+    (site,) = calls_naming_the_stage("_national_waiting_check")
+    assert ast.unparse(site.args[1]) == (
+        "EvidenceContext(frame=export_frame, artifacts={'time_period': PERIOD})"
+    )
+    assert not [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "us_immigration_composition_gate"
+    ]
+    # The release checks read the verdict only when its entry blocks; the
+    # diagnostics and manifests record the measured verdict.
+    (enforced,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "enforced_final_immigration_gate"
+    ]
+    assert ast.unparse(enforced.value) == (
+        "None if final_immigration_gate is None "
+        "else immigration_composition_export.enforced"
+    )
+    # The release checks' parts (beside the target registry) take the
+    # enforced verdict and the build record's gates (beside the SSI delivery
+    # result) the measured one; the dry run grades the pre-solve verdict.
+    by_mapping = {
+        (
+            "release checks"
+            if "target_registry" in keys
+            else "build record"
+            if "ssi_take_up_delivery_gate_result" in keys
+            else "dry run"
+        ): [
+            ast.unparse(value)
+            for key, value in zip(node.keys, node.values, strict=True)
+            if isinstance(key, ast.Constant) and key.value == "immigration_gate"
+        ]
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Dict)
+        and "immigration_gate"
+        in (keys := {key.value for key in node.keys if isinstance(key, ast.Constant)})
+    }
+    assert by_mapping == {
+        "dry run": ["immigration_gate"],
+        "release checks": ["enforced_final_immigration_gate"],
+        "build record": ["final_immigration_gate"],
+    }
+    (diagnostics,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "_write_release_calibration_diagnostics"
+    ]
+    assert [
+        ast.unparse(keyword.value)
+        for keyword in diagnostics.keywords
+        if keyword.arg == "immigration_gate"
+    ] == ["final_immigration_gate"]
+
+
 def test_unknown_ledger_filter_metadata_fails_closed() -> None:
     builder = _load_builder_module()
     target = TargetSpec(
@@ -14700,6 +16115,23 @@ RELEASE_RESOURCE_PLANS = {
         "cores": 4,
         "post_export_workers": {"mode": "serial"},
     },
+}
+
+
+#: An infant-support verdict's details as the 2026-11-27 national build
+#: (3b3de63) measured them without the age-0 target (microcosm#1888).
+INFANT_SUPPORT_DETAILS = {
+    "age_bounds": [0.0, 1.0],
+    "age_0_records": 7_540,
+    "age_0_records_positive_weight": 7_540,
+    "age_0_records_weight_at_least_one": 7_264,
+    "weighted_age_0_persons": 3_175_697.64,
+    "age_0_target": {"status": "absent", "relative_tolerance": 0.02},
+    "age_0_effective_sample_size": 1_476.49,
+    "age_0_records_holding_half_weight": 517,
+    "starting_weights": "present",
+    "starting_age_0_effective_sample_size": 5_022.82,
+    "age_0_effective_sample_size_ratio": 0.294,
 }
 
 
@@ -14814,6 +16246,11 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
                 }
             },
         ),
+        infant_support_gate=builder.GateResult(
+            name="infant_support_signal",
+            passed=True,
+            details=INFANT_SUPPORT_DETAILS,
+        ),
         timing={
             "target_compilation_seconds": 3.0,
             "calibration_seconds": 4.0,
@@ -14878,6 +16315,16 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
         build_manifest["gates"]["base_population_scale"]["details"]["relative_error"]
         == 0.0
     )
+    # microcosm#1888: the infant-support signal rides both manifests.
+    assert build_manifest["gates"]["infant_support_signal"] == {
+        "passed": True,
+        "failures": [],
+        "details": INFANT_SUPPORT_DETAILS,
+    }
+    assert manifest["infant_support_signal"] == {
+        "passed": True,
+        "details": INFANT_SUPPORT_DETAILS,
+    }
     assert (
         build_manifest["gates"]["base_population_scale"]["details"]["mass_repair"][
             "method"
@@ -15576,8 +17023,15 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     assert failures == []
 
 
-def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize(
+    ("key", "variable"),
+    [
+        ("us_aca_take_up", "takes_up_aca_if_eligible"),
+        ("us_medicaid_take_up", "takes_up_medicaid_if_eligible"),
+    ],
+)
+def test_build_manifests_and_staging_wire_take_up_artifact(
+    monkeypatch, tmp_path, key, variable
 ) -> None:
     from microcosm.data.contract import (
         _check_local_artifact_hashes,
@@ -15585,41 +17039,41 @@ def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
     )
 
     builder = _load_builder_module()
-    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
-    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+    filename = f"{key}.json"
+    assert key in builder.US_STAGING_RESULT_FILES
+    assert filename in builder.US_CERTIFICATION_OUTPUT_FILES
+    assert builder.US_CERTIFICATION_CHECK_FILES[key] == filename
 
-    # When us_aca_take_up.json is absent (e.g. legacy build record without
-    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    # When certification wrote no such report (e.g. a legacy build record
+    # without take_up.aca), _build_manifests succeeds and omits the artifact.
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
-        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+        builder, monkeypatch, tmp_path / "without_report", coverage={}
     )
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
     )
     manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
-    assert "us_aca_take_up" not in manifest_without["artifacts"]
+    assert key not in manifest_without["artifacts"]
 
-    # When us_aca_take_up.json is written during certification, _build_manifests
-    # pins its SHA-256 and contract/publication helpers recognize it.
+    # When certification wrote the report, _build_manifests pins its SHA-256
+    # and the contract and publication helpers recognize it.
     release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
-        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+        builder, monkeypatch, tmp_path / "with_report", coverage={}
     )
-    aca_path = release_dir2 / "us_aca_take_up.json"
-    aca_path.write_text(
-        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
-    )
+    report_path = release_dir2 / filename
+    report_path.write_text(f'{{"schema_version": 1, "variable": "{variable}"}}\n')
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
     )
     manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
-    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+    assert manifest_with["artifacts"][key] == {
         "kind": "diagnostics",
-        "path": "us_aca_take_up.json",
+        "path": filename,
         "repo_id": builder.REPO_ID,
         "revision": release_id2,
-        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+        "sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
     }
-    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    assert filename in _declared_artifacts_in_build_directory(release_dir2)
     failures: list[str] = []
     _check_release_manifest(manifest_with, release_id2, failures)
     _check_local_artifact_hashes(release_dir2, manifest_with, failures)
@@ -16671,6 +18125,12 @@ def test_gate_evidence_files_are_the_files_their_gates_write() -> None:
     source = Path(builder.__file__).read_text()
     for filename in builder.US_RELEASE_GATE_EVIDENCE_FILES.values():
         assert f'release_dir / "{filename}"' in source, filename
+    # US certification reads the export check's evidence back through the
+    # shared constant, so the constant must name the bound file.
+    assert (
+        builder.US_INPUT_MASS_PARITY_FILE
+        == builder.US_RELEASE_GATE_EVIDENCE_FILES["input_mass_parity"]
+    )
     tree = ast.parse(source)
     main_fn = next(
         node
@@ -16799,6 +18259,189 @@ def test_calibration_runtime_records_the_solve_thread_geometry(monkeypatch) -> N
         "omp_num_threads": "7",
     }
     json.dumps(runtime, allow_nan=False)
+
+
+def test_the_snap_fill_base_check_runs_where_each_base_loads() -> None:
+    """A prepared pool loads at the top of the build, so its SNAP fill inputs
+    are checked right there, before the target compilation and the build's
+    incomplete mark. A legacy base loads later and is checked right after."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = _builder_function(builder, "_main")
+    checks = {
+        ast.unparse(call): call.lineno
+        for call in _calls_named(main_fn, "_refuse_base_without_snap_fill_inputs")
+    }
+    assert set(checks) == {
+        "_refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)",
+        "_refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)",
+    }
+    pooled = checks[
+        "_refuse_base_without_snap_fill_inputs(pool_frame, pooled_base=True)"
+    ]
+    legacy = checks[
+        "_refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)"
+    ]
+    pool_loads = [
+        call.lineno
+        for name in (
+            "load_simulation_ready_us_multispine_pool",
+            "_load_base_pool_if_identified",
+        )
+        for call in _calls_named(main_fn, name)
+    ]
+    [compiled] = _calls_named(main_fn, "compile_us_fiscal_target_registry")
+    [marked] = _calls_named(main_fn, "_mark_build_incomplete")
+    [loaded] = _calls_named(main_fn, "_load_frame")
+    assert len(pool_loads) == 2
+    assert max(pool_loads) < pooled < min(compiled.lineno, marked.lineno)
+    assert loaded.lineno < legacy
+
+
+def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(
+    monkeypatch, tmp_path
+) -> None:
+    """A prepared pool can also arrive through ``--base-h5``, identified by its
+    sibling manifest. It gets the pooled check as it loads, with no allowance
+    for the stages a pooled base skips, before the target compilation, the
+    build's incomplete mark and the generic loader."""
+
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+        SNAP_FILL_PERSON_INPUT_COLUMNS,
+    )
+
+    builder = _load_builder_module()
+    pool_h5 = tmp_path / "pool.h5"
+    pool_h5.write_bytes(b"pool identity comes from its sibling manifest")
+    out = tmp_path / "out"
+    columns = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    # A stage a legacy base runs supplies keogh_distributions; a pool skips it.
+    pool = SimpleNamespace(
+        table={
+            "person": pd.DataFrame(columns=sorted(columns - {"keogh_distributions"}))
+        }.__getitem__
+    )
+    identity = SimpleNamespace(
+        path=pool_h5.resolve(), verified_digest=lambda *, consumer: "a" * 64
+    )
+    loads = []
+
+    def identified(path, *, allow_gate_failed_base_pool):
+        loads.append(Path(path))
+        return pool, {"status": "simulation_ready"}, identity
+
+    monkeypatch.setattr(builder, "_git_dirty", lambda: False)
+    monkeypatch.setattr(
+        builder, "_refuse_certified_release_dir_reuse", lambda path: None
+    )
+    monkeypatch.setattr(builder, "_load_base_pool_if_identified", identified)
+    for name in (
+        "compile_us_fiscal_target_registry",
+        "_mark_build_incomplete",
+        "_load_frame",
+    ):
+        monkeypatch.setattr(
+            builder,
+            name,
+            lambda *args, _name=name, **kwargs: pytest.fail(
+                f"{_name} ran before the SNAP fill check"
+            ),
+        )
+
+    with pytest.raises(ValueError, match=r"\['keogh_distributions'\]"):
+        builder.main(
+            [
+                "--base-h5",
+                str(pool_h5),
+                "--ledger-facts",
+                str(tmp_path / "facts.jsonl"),
+                "--out",
+                str(out),
+                "--release-id",
+                "populace-us-2024-base-h5-pool-fixture",
+                "--no-staging",
+                *_export_mass_record_argv(tmp_path),
+            ]
+        )
+
+    assert loads == [pool_h5]
+    assert not out.exists()
+
+
+def test_snap_fill_base_check_skips_only_what_later_stages_supply() -> None:
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+        SNAP_FILL_PERSON_INPUT_COLUMNS,
+    )
+
+    builder = _load_builder_module()
+
+    def check(columns, *, pooled_base):
+        person = pd.DataFrame(columns=sorted(columns))
+        builder._refuse_base_without_snap_fill_inputs(
+            SimpleNamespace(table={"person": person}.__getitem__),
+            pooled_base=pooled_base,
+        )
+
+    complete = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
+    # Outputs of the relationship, retirement-distribution and eligibility
+    # stages, the only stages before the fill that can add a missing input.
+    later = {
+        "is_household_head",
+        "veterans_benefits",
+        "taxable_401k_distributions",
+        "taxable_403b_distributions",
+        "tax_exempt_ira_distributions",
+        "taxable_ira_distributions",
+        "keogh_distributions",
+        "taxable_sep_distributions",
+    }
+    older = {
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
+        "strike_benefits",
+    }
+    check(complete - later - older, pooled_base=False)
+    check(complete - older, pooled_base=True)
+    for column in sorted(later):
+        with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+            check(complete - {column}, pooled_base=True)
+    for column in sorted(complete - later - older):
+        for pooled_base in (False, True):
+            with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+                check(complete - {column}, pooled_base=pooled_base)
+
+
+def test_snap_take_up_reads_fill_inputs_before_eligibility_batches(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    calls: list[str] = []
+    monkeypatch.setattr(
+        builder, "_snap_state_target_table", lambda specs: pd.DataFrame({"x": [1]})
+    )
+
+    def fill_inputs(frame, propensity):
+        calls.append("fill_inputs")
+        raise ValueError("SNAP fill income needs the person inputs ['age'].")
+
+    def eligibility(*args, **kwargs):
+        calls.append("eligibility")
+        raise AssertionError("eligibility batches ran before the fill's inputs")
+
+    monkeypatch.setattr(builder, "us_snap_unit_fill_propensity", fill_inputs)
+    monkeypatch.setattr(builder, "_snap_spm_unit_eligibility", eligibility)
+    with pytest.raises(ValueError, match="age"):
+        builder._with_snap_state_take_up_outputs(
+            object(), (), seed=0, fill_propensity=object()
+        )
+    assert calls == ["fill_inputs"]
 
 
 def test_pool_owned_fiscal_transforms_are_guarded_for_prepared_pool_input() -> None:
@@ -17149,7 +18792,7 @@ def test_export_frame_rejects_generated_formula_owned_columns(
 
     generated = ("AK", "ar_agi", "mi_surtax")
     for column in generated:
-        small_frame.table("person")[column] = 0.0
+        small_frame = small_frame.with_columns("person", **{column: 0.0})
     monkeypatch.setattr(builder, "_FORMULA_OWNED_GATE_ADAPTER", index)
 
     with pytest.raises(
@@ -17336,21 +18979,84 @@ def test_post_export_sanity_rejects_dropped_export_targets(
         raise AssertionError("Expected dropped-target post-export sanity failure.")
 
 
-def test_short_term_parity_exclusion_is_reviewed_and_scoped() -> None:
-    """microcosm#567 dense-P3: short_term_capital_gains is an UNTARGETED
-    signed dimension measured against the incumbent's incidental $118B —
-    the #432/#433 rental_income class, called in advance by the preflight.
-    The entry must exist with the adjudication and its lift condition, and
-    the combined-CG surface (which IS pinned) must not be excluded."""
+def test_the_export_input_mass_receipts_are_a_packaged_register() -> None:
+    """The export check's receipts are the packaged US register, keyed to the
+    current build the check compares with (microcosm#2088), not a dict in the
+    tool. The gates file names it, the package declares it, and no receipt
+    names a column of a sum, which a target pins only as the sum (the combined
+    capital gains surface)."""
+    from importlib.resources import files
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.us_runtime.input_mass_reference import (
+        US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
+        US_INPUT_MASS_TERMS_DECLARATION,
+        load_us_input_mass_exclusion_register,
+    )
+
     builder = _load_builder_module()
-    register = builder.US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS
-    assert "short_term_capital_gains" in register
-    reason = register["short_term_capital_gains"]
-    assert "#432" in reason or "rental_income class" in reason
-    assert "RE-ADJUDICATES" in reason and "Table 1.4A" in reason
-    assert "long_term_capital_gains_before_response" not in register
-    assert "capital_gains" not in register
-    assert "long_term_capital_gains" not in register
+    assert not hasattr(builder, "US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS")
+    declared = json.loads(
+        files("microcosm.build.us").joinpath("checks.json").read_text()
+    )
+    (entry,) = (
+        entry
+        for entry in declared["checks"]
+        if entry["id"] == "us_national_export_input_mass"
+    )
+    assert entry["parameters"]["reviewed_exclusions_resource"] == (
+        US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE
+    )
+    assert any(
+        resource.endswith(US_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE)
+        for resource in load_country_spec("us").resources
+    )
+    register = load_us_input_mass_exclusion_register()
+    summed = {
+        column
+        for name, term in US_INPUT_MASS_TERMS_DECLARATION["summed"].items()
+        for column in (name, *(() if term["members_alone"] else term["columns"]))
+    }
+    for reference, receipts in register.items():
+        assert reference.startswith(f"{builder.US_NATIONAL_RELEASE_ID}@")
+        assert not summed & set(receipts)
+
+
+def test_table_1_4_partnership_loss_row_has_its_interim_bound() -> None:
+    """The partnership net loss row is held to its interim bound (ruling of 15
+    December 2026, microcosm#2088), and every other Table 1.4 dollar row to the
+    blanket's 0.25. Fixed examples from the 5% sample of the build at d005d5cfe
+    (-44.9%, and S corporation losses at -19.3%) and from the current
+    release's level (-65.8%)."""
+    builder = _load_builder_module()
+    (interim,) = builder.US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+    (loss_row,) = interim.accepted_names
+    other_row = "irs_soi.ty2023.table_1_4.all.s_corporation_net_loss_amount@2024"
+
+    def table_failures(loss_error: float, other_error: float) -> list[str]:
+        result = SimpleNamespace(
+            initial_loss=2.0,
+            final_loss=1.0,
+            diagnostics=[
+                SimpleNamespace(
+                    name=name,
+                    target=100.0,
+                    initial_estimate=50.0,
+                    final_estimate=100.0 * (1.0 + error),
+                    relative_error=error,
+                )
+                for name, error in ((loss_row, loss_error), (other_row, other_error))
+            ],
+            problem=None,
+            skipped=(),
+        )
+        return builder._release_soi_table_1_4_national_dollar_fit_failures(result)
+
+    assert table_failures(-0.449, -0.193) == []
+    (failure,) = table_failures(-0.658, -0.193)
+    assert loss_row in failure and f"({interim.requirement_id})" in failure
+    (failure,) = table_failures(-0.449, -0.30)
+    assert other_row in failure and "(soi_table_1_4_national_dollar_rows)" in failure
 
 
 def test_reviewed_exclusions_are_exact_for_fiscal_refresh() -> None:
@@ -18764,157 +20470,95 @@ def test__given_only_build_commit_changed__then_reform_cache_is_reused(
     assert compilation["target_materialization_cache"]["writes"] == 0
 
 
-def _sentinel_frame(label: str):
-    """A stand-in frame whose only role is object identity.
+def _current_build_record(totals):
+    """A current-build reference record holding ``totals``, one carrier each."""
+    from microcosm.build.us_runtime.input_mass_reference import USInputMassReference
 
-    The export-gate tests patch ``us_input_mass_totals`` to key off ``id(frame)``
-    and the line 32 carriers reader to check which frames it gets, and never
-    touch the schema, so a bare tagged object suffices — building a real
-    US-schema Frame (which needs the engine + every entity table) is
-    unnecessary to exercise the #327 reference-selection logic.
+    return USInputMassReference(
+        totals=totals,
+        filename="microcosm_us_2024.h5",
+        revision="populace-us-2024-fixture-current",
+        sha256="9" * 64,
+        vintage="2024",
+        label="microcosm-us-2024-national@populace-us-2024-fixture-current",
+        carriers={name: 1 for name in totals},
+    )
+
+
+def _export_check(monkeypatch, builder, export_totals, record):
+    """The export check on stubbed export totals, with no frame or engine.
+
+    The check totals the export's engine input columns and reads the split
+    terms' carriers from the export and the record; these tests total no
+    split column, so the carriers do not change the verdict.
     """
-    return SimpleNamespace(label=label)
-
-
-def _expect_line_32_carriers_from(monkeypatch, builder, candidate, reference):
-    """Patch the line 32 carriers reader to check the frames the gate passes.
-
-    The gate reads carriers from the frames whose totals it compares, so the
-    reference it passes follows the same #327 selection as the totals. These
-    tests total no line 32 column, so the carriers don't change the verdict.
-    """
-
-    def carriers(candidate_frame, reference_frame):
-        assert candidate_frame is candidate
-        assert reference_frame is reference
-        return UsLine32Carriers(
-            candidate_partnership_income=False, reference_s_corp_income=False
-        )
-
-    monkeypatch.setattr(builder, "us_line_32_carriers", carriers)
-
-
-def test_export_input_mass_gate_defaults_to_base_reference(monkeypatch) -> None:
-    """#327: with no reference_frame, the export gate compares vs the raw base.
-
-    This is the historical behaviour, preserved: a PUF-imputed column that
-    calibration scales far above its raw-base mass (capital gains here) fails
-    the ±50% band against the raw base.
-    """
-    builder = _load_builder_module()
-
-    export = _sentinel_frame("export")
-    base = _sentinel_frame("base")
-
-    totals = {
-        id(export): {"long_term_capital_gains": 7.02e11, "employment_income": 1.1e13},
-        id(base): {"long_term_capital_gains": 2.12e11, "employment_income": 1.1e13},
-    }
+    export = SimpleNamespace(label="export")
     monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
-    monkeypatch.setattr(
-        builder,
-        "us_input_mass_totals",
-        lambda frame, columns=None: totals[id(frame)],
-    )
-    _expect_line_32_carriers_from(monkeypatch, builder, export, base)
 
-    gate = builder._export_input_mass_gate(
-        export,
-        base,
-        relative_tolerance=0.5,
-        minimum_reference_total=1e9,
-    )
-    assert not gate.passed
-    assert any("long_term_capital_gains" in f for f in gate.failures)
-    # employment_income (unchanged) does not fail.
-    assert not any("employment_income" in f for f in gate.failures)
+    def totals(frame, columns=None):
+        assert frame is export
+        return export_totals
+
+    def carriers(candidate, reference):
+        assert candidate is export and reference is record
+        return TermCarriers(candidate={}, reference={})
+
+    monkeypatch.setattr(builder, "us_input_mass_totals", totals)
+    monkeypatch.setattr(builder, "us_term_carriers", carriers)
+    return builder._export_input_mass_gate(export, record, reviewed_exclusions={})
 
 
-def test_export_input_mass_gate_passes_against_certified_reference(monkeypatch) -> None:
-    """#327: with the live-default reference, calibration gains are in-band.
-
-    The export mass (capital gains scaled up toward SOI/CBO) is far above the
-    raw base but ~equal to the certified live-default reference — so against the
-    reference the gate passes, vindicating the 11/14 mis-referenced columns.
-    """
+def test_export_input_mass_gate_has_no_default_reference() -> None:
+    """The export check compares with the record the run resolved, never with
+    the base: a build without a record stops at start (microcosm#2088)."""
     builder = _load_builder_module()
-
-    export = _sentinel_frame("export")
-    base = _sentinel_frame("base")
-    reference = _sentinel_frame("reference")
-
-    totals = {
-        # export >> raw base (the +230% the raw-base gate flagged), but export
-        # is within ±50% of the certified reference (per #327: -18.8%).
-        id(export): {"long_term_capital_gains": 7.02e11},
-        id(base): {"long_term_capital_gains": 2.12e11},
-        id(reference): {"long_term_capital_gains": 8.64e11},
-    }
-    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
-    monkeypatch.setattr(
-        builder,
-        "us_input_mass_totals",
-        lambda frame, columns=None: totals[id(frame)],
+    parameters = inspect.signature(builder._export_input_mass_gate).parameters
+    assert list(parameters) == ["export_frame", "reference", "reviewed_exclusions"]
+    assert all(
+        parameter.default is inspect.Parameter.empty
+        for parameter in parameters.values()
     )
-    _expect_line_32_carriers_from(monkeypatch, builder, export, reference)
 
-    gate = builder._export_input_mass_gate(
-        export,
-        base,
-        relative_tolerance=0.5,
-        minimum_reference_total=1e9,
-        reference_frame=reference,
-        reference_name="populace_us_2024.h5",
+
+def test_export_input_mass_gate_passes_against_the_current_build(monkeypatch) -> None:
+    """#327: calibration lifts capital gains far above the raw base (2.12e11),
+    toward the level the released build carries, so against that build the
+    check passes (-18.8%)."""
+    builder = _load_builder_module()
+    record = _current_build_record({"long_term_capital_gains": 8.64e11})
+
+    gate = _export_check(
+        monkeypatch, builder, {"long_term_capital_gains": 7.02e11}, record
     )
     assert gate.passed, gate.failures
+    assert gate.details["reference_label"] == record.label
 
 
 def test_export_input_mass_gate_still_fails_genuine_drift_vs_reference(
     monkeypatch,
 ) -> None:
-    """#327: the loss/zeroing arm stays strict against the reference.
+    """#327: the loss and zeroing arms stay strict against the current build.
 
-    A genuine #278 zeroing (a sparse selection dropping an untargeted input the
-    reference carries) still fails even when the reference — not the raw base —
-    is the yardstick.
+    A genuine #278 zeroing (a sparse selection dropping an untargeted input
+    the reference carries) fails, and so does a column that loses more of its
+    reference than the declared drop limit allows.
     """
-    builder = _load_builder_module()
-
-    export = _sentinel_frame("export")
-    base = _sentinel_frame("base")
-    reference = _sentinel_frame("reference")
-
-    totals = {
-        # traditional_ira_contributions zeroed in the export (the #278 signature);
-        # health_savings_account halved (drift beyond ±50% vs the reference).
-        id(export): {
-            "traditional_ira_contributions": 0.0,
-            "health_savings_account_ald": 5.0e9,
-        },
-        id(base): {
-            "traditional_ira_contributions": 3.0e10,
-            "health_savings_account_ald": 1.4e10,
-        },
-        id(reference): {
-            "traditional_ira_contributions": 3.1e10,
-            "health_savings_account_ald": 1.38e10,
-        },
-    }
-    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ())
-    monkeypatch.setattr(
-        builder,
-        "us_input_mass_totals",
-        lambda frame, columns=None: totals[id(frame)],
+    from microcosm.build.us_runtime.input_mass_reference import (
+        US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
     )
-    _expect_line_32_carriers_from(monkeypatch, builder, export, reference)
 
-    gate = builder._export_input_mass_gate(
-        export,
-        base,
-        relative_tolerance=0.5,
-        minimum_reference_total=1e9,
-        reference_frame=reference,
-        reference_name="populace_us_2024.h5",
+    builder = _load_builder_module()
+    record = _current_build_record(
+        {"traditional_ira_contributions": 3.1e10, "health_savings_account_ald": 1.38e10}
+    )
+    # Half of what the drop limit lets the column keep.
+    kept = 1.38e10 * (1.0 - US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP) / 2.0
+
+    gate = _export_check(
+        monkeypatch,
+        builder,
+        {"traditional_ira_contributions": 0.0, "health_savings_account_ald": kept},
+        record,
     )
     assert not gate.passed
     assert any("traditional_ira_contributions" in f for f in gate.failures)
@@ -18932,22 +20576,19 @@ def test_main_runs_cross_register_and_take_up_contract_preflights() -> None:
     """
     builder = _load_builder_module()
     code = builder._main.__code__
-    # A preflight may run inside the lambda its gate battery shadow site
-    # evaluates at once (microcosm#1585 item 11), so main's lambdas count.
-    called = set(code.co_names).union(
-        *(
-            constant.co_names
-            for constant in code.co_consts
-            if isinstance(constant, CodeType) and constant.co_name == "<lambda>"
-        )
-    )
+    called = set(code.co_names)
     for preflight in (
         "assert_release_input_coverage_manifest_current",
-        "us_register_consistency_gate",
         "assert_take_up_contract_current",
         "assert_take_up_treatments_consistent",
     ):
         assert preflight in called, f"main() no longer calls {preflight}"
+    # The register-consistency preflight is a stage (microcosm#1585 item 11):
+    # main runs it, and its entry's binding calls the gate.
+    assert "national.register_consistency" in code.co_consts
+    assert _national_entry_gate("us_national_register_consistency") == (
+        "tool:us_register_consistency_gate"
+    )
 
 
 def _spm_state_frame(states: list[str], *, split_unit: bool = False):
@@ -19307,7 +20948,9 @@ def test_release_gate_failures_block_table_1_4_dollar_breaches() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert len(failures) == 2
     assert all(
@@ -19335,7 +20978,9 @@ def test_release_gate_failures_block_table_1_4_row_outside_irs_prefix() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert failures == [
         "SOI Table 1.4 national dollar fit failed: "
@@ -19362,7 +21007,9 @@ def test_release_gate_failures_require_recorded_table_1_4_relative_error() -> No
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert failures == [
         "SOI Table 1.4 national dollar fit failed: "
@@ -19390,7 +21037,12 @@ def test_release_gate_failures_ignore_table_1_4_returns_rows() -> None:
         final_loss=5.0,
     )
 
-    assert builder._release_gate_failures(result, {"dropped_target_names": []}) == []
+    assert (
+        builder._release_soi_table_1_4_national_dollar_fit_failures(
+            result,
+        )
+        == []
+    )
 
 
 def test_release_gate_failures_require_a_table_1_4_dollar_surface() -> None:
@@ -19407,7 +21059,9 @@ def test_release_gate_failures_require_a_table_1_4_dollar_surface() -> None:
         final_loss=5.0,
     )
 
-    failures = builder._release_gate_failures(result, {"dropped_target_names": []})
+    failures = builder._release_soi_table_1_4_national_dollar_fit_failures(
+        result,
+    )
 
     assert any("soi_table_1_4_national_dollar_rows" in failure for failure in failures)
 
@@ -20296,17 +21950,37 @@ class _RecordingTelemetry:
         self.events.append(("attach_artifact", name, {"path": Path(path)}))
 
 
-def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
+def _record_qrf_tail(
+    builder,
+    tmp_path,
+    frame,
+    *,
+    register,
+    allow,
+    failures,
+    sample=None,
+    size_dependent_lines=None,
+):
+    """The tail check at the end of the build, under the run's check run:
+    ``allow`` is the run's --allow-qrf-tail-concentration, which waives the entry, and
+    ``sample`` a sample build's, whose let-through lines
+    ``size_dependent_lines`` collects."""
     recorder = _RecordingTelemetry()
-    register_failures = builder._record_qrf_tail_concentration_gate(
-        frame,
-        base_frame=frame,
-        exclusions_path=register,
-        allow_concentration=allow,
-        terminal_gate_failures=failures,
-        release_dir=tmp_path,
-        telemetry=builder._TerminalBatchProgress(recorder, failures),
-    )
+    with open_national_check_run(
+        builder, tmp_path / "out", allow_qrf_tail_concentration=allow, sample=sample
+    ):
+        register_failures = builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            exclusions_path=register,
+            allow_concentration=allow,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(recorder, failures),
+            size_dependent_lines=(
+                [] if size_dependent_lines is None else size_dependent_lines
+            ),
+        )
     return register_failures, recorder
 
 
@@ -20331,15 +22005,17 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     failures: list[str] = []
     recorder = _RecordingTelemetry()
 
-    register_failures = builder._record_qrf_tail_concentration_gate(
-        export,
-        base_frame=base,
-        exclusions_path=None,
-        allow_concentration=False,
-        terminal_gate_failures=failures,
-        release_dir=tmp_path,
-        telemetry=builder._TerminalBatchProgress(recorder, failures),
-    )
+    with open_national_check_run(builder, tmp_path / "out"):
+        register_failures = builder._record_qrf_tail_concentration_gate(
+            export,
+            base_frame=base,
+            exclusions_path=None,
+            allow_concentration=False,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(recorder, failures),
+            size_dependent_lines=[],
+        )
 
     assert register_failures == []
     assert failures == []
@@ -20670,279 +22346,6 @@ def test_qrf_tail_register_refusal_is_wired_into_the_evidence_certification() ->
     [placed] = _calls_named(certify, "_place_build_for_certification")
     [scored] = _calls_named(certify, "_certify_us_build")
     assert checked.lineno < placed.lineno < scored.lineno
-
-
-# --- SSI take-up delivered-weight prior basis + delivery gate (#507/#508) ---
-
-_SSI_BAND_TARGETS = {
-    "under_18": 1_001_922.0,
-    "18_64": 3_905_779.0,
-    "65_plus": 2_382_142.0,
-}
-
-
-def _ssi_prior_final_artifact_payload() -> dict:
-    """A prior attempt's final us_ssi_take_up.json, schema 2 (Build N shape).
-
-    Contract strings are frozen LITERALS on purpose: this fixture documents
-    what Build N's certified artifact actually carries, so drift in the
-    module constants cannot silently redefine what the loader accepts
-    (microcosm#507 sol review finding 10).
-    """
-
-    bands = [
-        ("under_18", 1_001_922.0, 177_582.0, 60_000.0),
-        ("18_64", 3_905_779.0, 6_000_000.0, 2_500_000.0),
-        ("65_plus", 2_382_142.0, 3_995_000.0, 900_000.0),
-    ]
-    return {
-        "schema_version": 2,
-        "classification": "release_diagnostics",
-        "variable": "takes_up_ssi_if_eligible",
-        "candidate_definition": "uncapped_ssi > 0 at 2024-12",
-        "target_table": "ssa_ssi_federal_payment_recipients_by_age",
-        "target_source": (
-            "https://www.ssa.gov/policy/docs/statcomps/ssi_monthly/2024-12/table01.html"
-        ),
-        "target_period": "2024-12",
-        "target_measure": "Total with—Federal payment",
-        "age_bands": [
-            {
-                "age_band": key,
-                "target": target,
-                "candidate_capacity": capacity,
-                "reporter_candidate_floor": floor,
-            }
-            for key, target, capacity, floor in bands
-        ],
-    }
-
-
-def test_ssi_prior_weight_basis_loads_a_prior_final_artifact(tmp_path) -> None:
-    import hashlib
-
-    builder = _load_builder_module()
-    path = tmp_path / "us_ssi_take_up.json"
-    path.write_text(json.dumps(_ssi_prior_final_artifact_payload()))
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-
-    basis = builder._load_ssi_take_up_prior_weight_basis(
-        path, targets=_SSI_BAND_TARGETS, expected_sha256=sha
-    )
-
-    assert basis.kind == "release_artifact"
-    assert basis.source_schema_version == 2
-    assert basis.source_sha256 == sha
-    aged = basis.band("65_plus")
-    assert aged.candidate_capacity == pytest.approx(3_995_000.0)
-    assert aged.reporter_candidate_floor == pytest.approx(900_000.0)
-    assert (
-        builder._load_ssi_take_up_prior_weight_basis(
-            None, targets=_SSI_BAND_TARGETS, expected_sha256=None
-        )
-        is None
-    )
-
-
-def test_ssi_prior_weight_basis_fails_fast_on_bad_artifacts(tmp_path) -> None:
-    import hashlib
-
-    builder = _load_builder_module()
-    valid = tmp_path / "us_ssi_take_up.json"
-    valid.write_text(json.dumps(_ssi_prior_final_artifact_payload()))
-    valid_sha = hashlib.sha256(valid.read_bytes()).hexdigest()
-
-    # The sha256 pin is the trust receipt (microcosm#507 sol review
-    # finding 1): no pin, wrong pin, and a pin without a path all fail fast.
-    with pytest.raises(RuntimeError, match="companion"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            valid, targets=_SSI_BAND_TARGETS, expected_sha256=None
-        )
-    with pytest.raises(RuntimeError, match="not the pinned"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            valid, targets=_SSI_BAND_TARGETS, expected_sha256="ab" * 32
-        )
-    with pytest.raises(RuntimeError, match="requires"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            None, targets=_SSI_BAND_TARGETS, expected_sha256=valid_sha
-        )
-
-    with pytest.raises(RuntimeError, match="does not exist"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            tmp_path / "missing.json",
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=valid_sha,
-        )
-
-    invalid = tmp_path / "invalid.json"
-    invalid.write_text("{not json")
-    with pytest.raises(RuntimeError, match="not valid JSON"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            invalid,
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=hashlib.sha256(invalid.read_bytes()).hexdigest(),
-        )
-
-    # A basis measured against a different SSA band target contract must be
-    # refused — one coherent target system (microcosm#508).
-    drifted_payload = _ssi_prior_final_artifact_payload()
-    drifted_payload["age_bands"][2]["target"] = 2_000_000.0
-    drifted = tmp_path / "drifted.json"
-    drifted.write_text(json.dumps(drifted_payload))
-    with pytest.raises(RuntimeError, match="target contract"):
-        builder._load_ssi_take_up_prior_weight_basis(
-            drifted,
-            targets=_SSI_BAND_TARGETS,
-            expected_sha256=hashlib.sha256(drifted.read_bytes()).hexdigest(),
-        )
-
-
-def test_ssi_prior_weight_basis_flag_defaults_to_none(monkeypatch, tmp_path) -> None:
-    builder = _load_builder_module()
-    base_argv = [
-        "build_us_fiscal_refresh_release.py",
-        "--ledger-facts",
-        "facts.jsonl",
-        "--out",
-        "release",
-    ]
-    monkeypatch.setattr(sys, "argv", base_argv)
-    assert builder._parse_args().ssi_take_up_prior_weight_basis is None
-
-    basis_path = tmp_path / "us_ssi_take_up.json"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            *base_argv,
-            "--ssi-take-up-prior-weight-basis",
-            str(basis_path),
-            "--ssi-take-up-prior-weight-basis-sha256",
-            "ab" * 32,
-        ],
-    )
-    args = builder._parse_args()
-    assert args.ssi_take_up_prior_weight_basis == basis_path
-    assert args.ssi_take_up_prior_weight_basis_sha256 == "ab" * 32
-
-
-def _ssi_delivery_diagnostics(selected: dict[str, float]) -> dict:
-    return {
-        "schema_version": 4,
-        "measurement_phase": "release_final",
-        "age_bands": [
-            {
-                "age_band": key,
-                "target": _SSI_BAND_TARGETS[key],
-                "selected_recipient_weight": selected[key],
-            }
-            for key in _SSI_BAND_TARGETS
-        ],
-    }
-
-
-def test_enforce_ssi_delivery_returns_batch_failures_and_writes_the_basis(
-    tmp_path,
-) -> None:
-    """A delivery miss returns batchable failures instead of raising.
-
-    microcosm#547: the old in-place raise destroyed the failed run's
-    calibration diagnostics and skipped every other terminal gate group.
-    The failures now join the #437 batch; the basis artifact write — the
-    retry remedy — is unchanged.
-    """
-    builder = _load_builder_module()
-    # Build N's measured delivery: 65+ landed 0.98M against 2.38M — the
-    # microcosm#507 collapse — while under-18 stays fenced (#453/#509).
-    diagnostics = _ssi_delivery_diagnostics(
-        {"under_18": 120_000.0, "18_64": 4_100_000.0, "65_plus": 984_000.0}
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
-
-    assert failures
-    # The returned gate result is the manifest receipt for this run.
-    assert not gate_result.passed
-    assert all(failure.startswith("SSI take-up deliver") for failure in failures)
-    assert any("--ssi-take-up-prior-weight-basis" in failure for failure in failures)
-    written_path = release_dir / "us_ssi_take_up.json"
-    written = json.loads(written_path.read_text())
-    assert written == diagnostics
-    # The failure itself hands the operator BOTH halves of the retry remedy:
-    # the artifact path and its sha256 pin (a failed attempt never reaches
-    # the release manifest that would otherwise carry the hash).
-    import hashlib
-
-    written_sha = hashlib.sha256(written_path.read_bytes()).hexdigest()
-    assert any(written_sha in failure for failure in failures)
-
-
-def test_enforce_ssi_delivery_passes_in_tolerance_and_writes_nothing(
-    tmp_path,
-) -> None:
-    builder = _load_builder_module()
-    diagnostics = _ssi_delivery_diagnostics(
-        {
-            "under_18": 120_000.0,  # fenced: an 88% miss must not fail
-            "18_64": 3_900_000.0,
-            "65_plus": 2_350_000.0,
-        }
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
-
-    assert failures == []
-    assert gate_result.passed
-    # No fences on this sparse-shaped call: full enforcement documented.
-    assert gate_result.details["adjudication_fenced_band_keys"] == []
-    assert not (release_dir / "us_ssi_take_up.json").exists()
-
-
-def test_enforce_ssi_delivery_survives_unwritable_retry_artifact(
-    tmp_path,
-) -> None:
-    """A nonfinite delivery fails the gate AND breaks the retry writer.
-
-    The strict-JSON basis writer (allow_nan=False) raises on the very
-    diagnostics that fail the gate; the reporting crash must not mask the
-    gate failure or destroy the diagnostics artifact downstream
-    (microcosm#547, confirm round 2 finding 1). The failure line tells the
-    retry it must recompute delivery itself.
-    """
-    builder = _load_builder_module()
-    diagnostics = _ssi_delivery_diagnostics(
-        {"under_18": 120_000.0, "18_64": float("nan"), "65_plus": 984_000.0}
-    )
-    release_dir = tmp_path / "release"
-    release_dir.mkdir()
-
-    failures, gate_result = builder._enforce_ssi_take_up_delivery(
-        diagnostics,
-        targets=_SSI_BAND_TARGETS,
-        release_dir=release_dir,
-        telemetry=None,
-    )
-
-    assert failures
-    assert not gate_result.passed
-    assert failures[0].startswith("SSI take-up delivery failed:")
-    assert any("could NOT be written" in failure for failure in failures)
-    # json.dumps runs before write_text, so no partial artifact exists.
-    assert not (release_dir / "us_ssi_take_up.json").exists()
 
 
 def test_final_medicaid_quarantines_on_ssi_law_violation() -> None:
@@ -21522,12 +22925,12 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     )
     assert "args.evidence_release" in _ancestor_if_tests(owned_assignments[0], parents)
 
-    # Every owner-resolution site in certification: the reform-smoke and
-    # take-up recordings, the coverage-gate recording, and the final
-    # assignment before the manifest write; and certify_main's check of the
-    # recorded failures before anything is scored. A dropped site weakens the
-    # unowned-failure refusal.
-    assert len(_calls_named(certify_fn, "_evidence_known_failures")) == 4
+    # Every owner-resolution site in certification: the take-up recording,
+    # the coverage-gate recording, and the final assignment before the
+    # manifest write; and certify_main's check of the recorded failures before
+    # anything is scored. The smoke is a diagnostic and records no failure
+    # (microcosm#2088). A dropped site weakens the unowned-failure refusal.
+    assert len(_calls_named(certify_fn, "_evidence_known_failures")) == 3
     early = _builder_function(builder, "_refuse_an_unowned_evidence_certification")
     assert len(_calls_named(early, "_evidence_known_failures")) == 1
 
@@ -21706,28 +23109,29 @@ def _b4923c_facts(values: dict[int, int]) -> list[dict]:
     ]
 
 
-def test_the_esi_anchor_feed_check_passes_on_the_banked_series() -> None:
+def test_the_esi_anchor_feed_check_passes_on_the_banked_series(tmp_path) -> None:
     builder = _load_builder_module()
     facts = _b4923c_facts(
         {2023: 923_195_000_000, 2024: 977_034_000_000, 2025: 1_027_929_000_000}
     )
-    assert (
-        builder._check_us_esi_anchor_against_feed(
-            facts, allow_unpinned_feed=False, allow_esi_premium_gaps=False
-        )
-        == []
-    )
+    with open_national_check_run(builder, tmp_path / "out"):
+        assert builder._check_us_esi_anchor_against_feed(facts) == []
 
 
-def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees() -> None:
-    """A revised or missing B4923C fact stops a release build."""
+def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees(tmp_path) -> None:
+    """A revised or missing B4923C fact stops a release build at the check's
+    stage, with the flags that waive it."""
     builder = _load_builder_module()
     # BEA's pre-revision 2024 value, and no 2025 fact.
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    with pytest.raises(SystemExit, match="anchor differs from the Chronicle feed"):
-        builder._check_us_esi_anchor_against_feed(
-            facts, allow_unpinned_feed=False, allow_esi_premium_gaps=False
-        )
+    with (
+        open_national_check_run(builder, tmp_path / "out"),
+        pytest.raises(
+            RuntimeError, match=re.escape("[us_national_esi_anchor_feed]")
+        ) as stopped,
+    ):
+        builder._check_us_esi_anchor_against_feed(facts)
+    assert "--allow-unpinned-feed or --allow-esi-premium-gaps" in str(stopped.value)
 
 
 @pytest.mark.parametrize(
@@ -21735,16 +23139,18 @@ def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees() -> None:
     [(True, False), (False, True), (True, True)],
 )
 def test_a_waived_esi_anchor_feed_mismatch_stays_on_the_record(
-    allow_unpinned_feed, allow_esi_premium_gaps
+    tmp_path, allow_unpinned_feed, allow_esi_premium_gaps
 ) -> None:
     """A diagnostic flag lets the build go on; the difference is recorded."""
     builder = _load_builder_module()
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    mismatches = builder._check_us_esi_anchor_against_feed(
-        facts,
+    with open_national_check_run(
+        builder,
+        tmp_path / "out",
         allow_unpinned_feed=allow_unpinned_feed,
         allow_esi_premium_gaps=allow_esi_premium_gaps,
-    )
+    ):
+        mismatches = builder._check_us_esi_anchor_against_feed(facts)
     assert len(mismatches) == 2
     evidence = builder._esi_anchor_feed_evidence(mismatches, enforced=False)
     assert evidence == {
@@ -21944,12 +23350,24 @@ def test__spm_composition_report__frame_without_spm_units__raises_for_the_adviso
         builder._spm_composition_report(frame)
 
 
+def _names_stage(call, stage: str) -> bool:
+    """Whether ``call``'s first argument is the stage ``stage``."""
+
+    import ast
+
+    return bool(call.args) and (
+        isinstance(call.args[0], ast.Constant) and call.args[0].value == stage
+    )
+
+
 def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
     """Pin the WIRING, not just the helper.
 
     Every other test here calls ``_spm_composition_gate_failures`` directly, so
     deleting its call from ``_main()`` would leave them all green while the
-    release stopped refusing anything. This is the same AST ordering idiom
+    release stopped refusing anything. The call runs the
+    ``national.spm_composition`` stage, whose entry's binding calls the gate
+    (microcosm#1585 item 11). This is the same AST ordering idiom
     ``test_release_h5_write_sits_between_batched_raise_and_smoke`` uses, and it
     pins the three properties the placement exists for: the gate is evaluated
     exactly once, its verdict joins the single batched pre-export failure list,
@@ -21984,7 +23402,9 @@ def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
                 if isinstance(func, ast.Attribute)
                 else getattr(func, "id", None)
             )
-            if name == "_spm_composition_gate_failures":
+            if name == "_national_waiting_check" and _names_stage(
+                node, "national.spm_composition"
+            ):
                 gate_calls.append(node.lineno)
             elif name == "write_dataset":
                 writes.append(node.lineno)
@@ -22055,16 +23475,20 @@ def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None
     assert guarded_lines(certify_source), (
         "expected at least one --skip-reform-validation guard"
     )
-    assert not _calls_named(
-        _builder_function(builder, "_certify_us_build"),
-        "_spm_composition_gate_failures",
-    )
+    certify = _builder_function(builder, "_certify_us_build")
+    assert not _calls_named(certify, "_spm_composition_gate_failures")
+    assert not [
+        node
+        for node in ast.walk(certify)
+        if isinstance(node, ast.Call) and _names_stage(node, "national.spm_composition")
+    ]
     skipped_lines = guarded_lines(source)
     gate_calls = [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and getattr(node.func, "id", None) == "_spm_composition_gate_failures"
+        and getattr(node.func, "id", None) == "_national_waiting_check"
+        and _names_stage(node, "national.spm_composition")
     ]
     assert gate_calls and not skipped_lines.intersection(gate_calls), (
         "--skip-reform-validation must not disable the SPM composition gate; "
@@ -22620,7 +24044,7 @@ def test_main_reports_actual_dry_run_outcome(
         assert run_events[0]["details"]["failure_class"] == "build_failure"
 
 
-def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch() -> None:
+def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch(tmp_path) -> None:
     """microcosm#454: a dry run stops before esi_premiums.json, so the report
     carries a B4923C difference that --allow-unpinned-feed let through."""
 
@@ -22648,9 +24072,10 @@ def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch() -> None:
         "mismatches": [],
     }
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    dry_run.esi_anchor_feed_mismatches = builder._check_us_esi_anchor_against_feed(
-        facts, allow_unpinned_feed=True, allow_esi_premium_gaps=False
-    )
+    with open_national_check_run(builder, tmp_path / "out", allow_unpinned_feed=True):
+        dry_run.esi_anchor_feed_mismatches = builder._check_us_esi_anchor_against_feed(
+            facts
+        )
     inputs = dry_run.inputs()
     assert inputs["waivers"]["allow_unpinned_feed"] is True
     assert inputs["esi_anchor_feed"]["enforced"] is False
@@ -22944,11 +24369,13 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 6
+    assert payload["schema_version"] == 7
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
     # added the feed's path and its target-period options (microcosm#1889);
-    # schema 6 added the cps_educational_attainment setting (microcosm#297).
+    # schema 6 added the cps_educational_attainment setting (microcosm#297);
+    # schema 7 the infant-support gate's verdict (microcosm#1888).
+    assert "infant_support_gate" in payload["manifest"]["gates"]
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert payload["settings"]["cps_educational_attainment"] is False
@@ -23918,7 +25345,7 @@ def test_a_rerun_into_an_out_awaiting_certification_stops_before_any_work(
 ) -> None:
     """main refuses an --out holding a build awaiting certification with its
     first refusals, before the base download, any output directory or the
-    gate shadow's files, and leaves the build as it was (review of #1672)."""
+    check results, and leaves the build as it was (review of #1672)."""
     builder = _load_builder_module()
     path, _ = _build_record_fixture(builder, tmp_path)
     out = path.parent
@@ -23930,6 +25357,7 @@ def test_a_rerun_into_an_out_awaiting_certification_stops_before_any_work(
             if file.is_file()
         }
 
+    record_argv = _export_mass_record_argv(tmp_path)
     before = files()
     monkeypatch.setattr(builder, "_git_dirty", lambda: False)
     monkeypatch.setattr(
@@ -23950,6 +25378,7 @@ def test_a_rerun_into_an_out_awaiting_certification_stops_before_any_work(
                 "--release-id",
                 "populace-us-2024-rerun",
                 "--no-staging",
+                *record_argv,
             ]
         )
     assert files() == before
@@ -24077,18 +25506,18 @@ def test_a_build_its_certification_checks_refused_is_no_reference(
 @pytest.mark.parametrize(
     ("flag", "role"),
     [
-        ("--input-mass-reference-h5", "dataset"),
-        ("--export-input-mass-reference-h5", "dataset"),
         ("--incumbent-diagnostics", "calibration_diagnostics"),
     ],
 )
-def test_a_failed_build_is_no_input_mass_reference(
+def test_a_failed_build_is_no_reference(
     tmp_path: Path, capsys, flag: str, role: str
 ) -> None:
-    """An input-mass reference is the certified yardstick a gate judges the
-    build against, and so are the incumbent diagnostics a critical target may
-    improve on, so a failed build's file is refused there and a green build's
-    is read as before (review of #1672)."""
+    """The incumbent diagnostics a critical target may improve on are a
+    yardstick a gate judges the build against, so a failed build's file is
+    refused there and a green build's is read as before (review of #1672).
+    Neither input-mass check reads a file a build wrote: the base-frame check
+    is gone (microcosm#1585 item 11), and the export check's reference is the
+    national line's current build (microcosm#2088)."""
     builder = _load_builder_module()
     path, payload = _build_record_fixture(builder, tmp_path)
     file = path.parent / payload["files"][role]["path"]
@@ -24127,7 +25556,9 @@ def test_a_failed_build_may_start_a_later_build(
 ) -> None:
     """A failed build's H5 and calibration weights may start a later build, as
     its base, selection source or warm start, which cuts a rerun's time while
-    its data is fixed: that build's own gates judge its result."""
+    its data is fixed: that build's own gates judge its result. The export
+    check compares with the national line's current build, never with the
+    base, so no reference stands beside a failed base (microcosm#2088)."""
     builder = _load_builder_module()
     path, payload = _build_record_fixture(
         builder, tmp_path, terminal_gate_failures=["Input coverage failed: x"]
@@ -24142,57 +25573,15 @@ def test_a_failed_build_may_start_a_later_build(
         "--no-staging",
         flag,
         str(file),
-        # As the base, beside the export reference the export gate then
-        # judges against (test_a_failed_build_is_a_base_only_beside_a_reference).
-        "--export-input-mass-reference-h5",
-        str(tmp_path / "certified" / "populace_us_2024.h5"),
     ]
 
     assert getattr(builder._parse_args(argv), flag[2:].replace("-", "_")) == file
 
 
-def test_a_failed_build_is_a_base_only_beside_a_reference(
-    tmp_path: Path, capsys
-) -> None:
-    """Without --export-input-mass-reference-h5, the export input-mass gate
-    judges the export against the base frame, so a failed build's H5 is
-    refused there as --base-h5, and starts the build beside a reference
-    (review of #1681)."""
-    builder = _load_builder_module()
-    path, payload = _build_record_fixture(
-        builder, tmp_path, terminal_gate_failures=["Input coverage failed: x"]
-    )
-    h5 = path.parent / payload["files"]["dataset"]["path"]
-    argv = [
-        "--ledger-facts",
-        str(tmp_path / "facts.jsonl"),
-        "--out",
-        str(tmp_path / "next"),
-        "--no-staging",
-        "--base-h5",
-        str(h5),
-    ]
-
-    with pytest.raises(SystemExit):
-        builder._parse_args(argv)
-    error = capsys.readouterr().err
-    assert f"--base-h5 {h5} belongs to build populace-us-2024-test-build" in error
-    assert "pass the reference too" in error
-    reference = tmp_path / "certified" / "populace_us_2024.h5"
-    args = builder._parse_args(
-        [*argv, "--export-input-mass-reference-h5", str(reference)]
-    )
-    assert (args.base_h5, args.export_input_mass_reference_h5) == (h5, reference)
-    # A green build's H5 is a base with or without one.
-    payload["terminal_gate_failures"] = []
-    builder._write_us_build_record(path.parent, payload)
-    assert builder._parse_args(argv).base_h5 == h5
-
-
 def test_a_build_that_failed_certification_is_no_reference(tmp_path: Path) -> None:
     """A build that passed its own release gates and then failed
-    certification's (the smoke, source coverage, a stale count-calibrated
-    take-up column) is held as a failed build, at either tier, until a
+    certification's (source coverage, a stale count-calibrated take-up
+    column) is held as a failed build, at either tier, until a
     certification ships it (review of #1681)."""
     from types import SimpleNamespace
 
@@ -24397,9 +25786,9 @@ def test_the_build_marks_its_out_incomplete_until_its_record_is_written() -> Non
 def test_certification_records_each_gate_failure_before_its_tier_decides() -> None:
     """Every failure certification finds is added to the build's register
     before the certified tier refuses it or the evidence tier checks its
-    owner, and the certified tier refuses a failed source-coverage gate, as
-    it refuses a failed smoke, before either manifest is written (review of
-    #1681). Read by structure, not line numbers, so a refusal moved out of
+    owner, and the certified tier refuses a failed source-coverage gate
+    before either manifest is written (review of #1681); the smoke is a
+    diagnostic and refuses nothing (microcosm#2088). Read by structure, not line numbers, so a refusal moved out of
     its tier's branch fails here (review of #1676)."""
     import ast
 
@@ -24422,9 +25811,10 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
         and ast.unparse(statement.test) == "not args.evidence_release"
         and any(refuses(child) for child in statement.body)
     ]
-    # The smoke, source coverage and a stale count-calibrated take-up column.
-    assert len(branches) == 3
-    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 3
+    # Source coverage and a stale count-calibrated take-up column. The smoke
+    # is a diagnostic and refuses nothing (microcosm#2088).
+    assert len(branches) == 2
+    assert len([node for node in ast.walk(certify_fn) if refuses(node)]) == 2
     for block, index, branch in branches:
         # The certified tier refuses at once: the refusal is the whole branch.
         assert len(branch.body) == 1 and refuses(branch.body[0])
@@ -24887,12 +26277,11 @@ def test_build_progress_hands_over_its_emitter_s_completed_stages() -> None:
 _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
-#: The checks a sample build records as information (tracker task 1.9 · 2):
-#: the 25 whose verdict depends on the number of households and the 10 whose
-#: dependence the code does not settle, less the two exact-k checks (a sample
-#: build cannot run --exact-k) and the reform-coverage smoke (certification's,
-#: which refuses a sample build).
-_SAMPLE_SIZE_DEPENDENT_CHECKS = (
+#: The entries whose failure a sample build lets through, by the class each
+#: declares: 23 whose verdict depends on the number of households, and 10
+#: whose dependence the code does not settle. The two exact-k entries declare
+#: nothing, since a sample build cannot run --exact-k.
+_SAMPLE_SIZE_DEPENDENT_ENTRIES = (
     "us_national_farm_business_income",
     "us_national_domestic_production_ald",
     "us_national_child_support",
@@ -24904,22 +26293,20 @@ _SAMPLE_SIZE_DEPENDENT_CHECKS = (
     "us_national_ssi_take_up",
     "us_national_medicaid_take_up",
     "us_national_snap_state_take_up",
-    "us_national_input_mass_reference",
     "us_national_degenerate_input",
     "us_national_ecps_parity",
     "us_national_ssi_take_up_final",
     "us_national_ssi_take_up_delivery",
-    "medicaid_final_diagnostics_not_evaluated",
     "us_national_reported_coverage_vintage_export",
-    "us_national_release_gates.zero_support_targets",
-    "us_national_release_gates.critical_target_fit",
-    "us_national_release_gates.soi_table_1_4_national_dollar_fit",
+    "us_national_release_zero_support_targets",
+    "us_national_release_critical_target_fit",
+    "us_national_release_soi_table_1_4_national_dollar_fit",
     "us_national_release_input_coverage",
     "us_national_export_input_mass",
     "us_national_qrf_tail_concentration",
-    "us_national_qrf_tail_concentration.register_mismatch",
+    "us_national_infant_support",
 )
-_SAMPLE_UNSETTLED_CHECKS = (
+_SAMPLE_UNSETTLED_ENTRIES = (
     "us_national_qbi_inputs",
     "us_national_disability_benefits",
     "us_national_workers_compensation",
@@ -24933,7 +26320,9 @@ _SAMPLE_UNSETTLED_CHECKS = (
 )
 
 
-def _sample_receipt_fixture(tmp_path: Path) -> tuple[Path, Path]:
+def _sample_receipt_fixture(
+    tmp_path: Path, *, households: int = _SAMPLED_HOUSEHOLDS
+) -> tuple[Path, Path]:
     """A sampled base H5 (its bytes only) and the base sampler's receipt."""
 
     sampled_h5 = tmp_path / "base-sample" / "base_populace_us_2024_puf_support.h5"
@@ -24948,8 +26337,8 @@ def _sample_receipt_fixture(tmp_path: Path) -> tuple[Path, Path]:
                 "source": {"path": "/bases/full.h5", "sha256": "b" * 64},
                 "design": {"unit": "source_household", "fraction": 0.05, "seed": 0},
                 "selection": {
-                    "households": _SAMPLED_HOUSEHOLDS,
-                    "source_households": _SAMPLED_HOUSEHOLDS // 2,
+                    "households": households,
+                    "source_households": households // 2,
                 },
                 "output": {
                     "path": str(sampled_h5),
@@ -25259,7 +26648,7 @@ def _state_target(name: str, measure: str) -> TargetSpec:
     )
 
 
-def _stored_rows(household_ids: np.ndarray, columns: dict) -> TargetRows:
+def _stored_rows(household_ids: np.ndarray, columns: dict) -> StoredTargetRows:
     """Target rows holding ``columns`` for the households ``household_ids``."""
 
     return target_rows_from_household_columns(
@@ -25346,7 +26735,6 @@ def _two_measure_frame() -> Frame:
 
 
 def test_stored_target_rows_compile_like_the_frame_columns() -> None:
-    builder = _load_builder_module()
     frame = _two_measure_frame()
     registry = TargetRegistry(
         (
@@ -25358,16 +26746,16 @@ def test_stored_target_rows_compile_like_the_frame_columns() -> None:
     )
 
     rows = _checkpoint_rows(frame, ("snap", "eitc"))
-    stored = builder._stored_target_rows(rows)
 
-    assert stored.row_names == rows.names
-    # The kernel reads the same matrix object; nothing is copied.
-    assert stored.matrix is rows.matrix
+    # The rows target compilation stores are the rows the kernel reads.
+    assert isinstance(rows, StoredTargetRows)
+    assert rows.weight_entity == "household"
+    assert rows.row_names == ("snap", "eitc")
     np.testing.assert_array_equal(
-        stored.record_ids, frame.table("household")["household_id"]
+        rows.record_ids, frame.table("household")["household_id"]
     )
     targets = registry.to_target_set()
-    from_rows = build_constraint_matrix_from_rows(frame, targets, stored)
+    from_rows = build_constraint_matrix_from_rows(frame, targets, rows)
     from_columns = build_constraint_matrix(frame, targets)
     assert from_rows.names == from_columns.names
     assert [skip.target.name for skip in from_rows.skipped] == ["eitc_tx"]
@@ -25408,32 +26796,23 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
         and isinstance(node.func, ast.Name)
         and node.func.id == "_sample_supported_targets"
     ]
-    # One wrapper, built in a statement of its own: a solve call whose result
-    # _main keeps past the constraint-matrix drop names no function that
-    # reads the matrix (test_us_release_frees_after_last_use).
-    wrappers_built = [
-        node
-        for node in ast.walk(main_fn)
-        if isinstance(node, ast.Assign)
-        and ast.unparse(node) == "stored_target_rows = _stored_target_rows(target_rows)"
-    ]
-
-    assert len(wrappers_built) == 1
-    [wrapper_built] = wrappers_built
+    # Target compilation returns StoredTargetRows, the type the solves take,
+    # so each solve gets the rows themselves: no wrapper is built, and a solve
+    # call whose result _main keeps past the constraint-matrix drop names no
+    # function that reads the matrix (test_us_release_frees_after_last_use).
+    assert not hasattr(builder, "_stored_target_rows")
     assert len(solves) == 3
     for solve in solves:
         keywords = {
             keyword.arg: ast.unparse(keyword.value) for keyword in solve.keywords
         }
-        assert keywords.get("target_rows") == "stored_target_rows", solve.func.id
-        assert "_stored_target_rows" not in ast.unparse(solve), solve.func.id
+        assert keywords.get("target_rows") == "target_rows", solve.func.id
     assert [ast.unparse(target) for target in rows_loaded.targets] == [
         "(target_frame, target_rows, registry, compilation)"
     ]
     assert (
         rows_loaded.lineno
         < sample_narrowing.lineno
-        < wrapper_built.lineno
         < min(solve.lineno for solve in solves)
     )
     sample_keywords = {
@@ -25442,96 +26821,42 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
     assert sample_keywords.get("target_rows") == "target_rows"
 
 
-def test_a_sample_run_records_its_household_count_checks_instead_of_failing() -> None:
-    builder = _load_builder_module()
-    farm = builder.GateResult(
-        name="farm_business_income_signal",
-        passed=False,
-        failures=("no negative farm rent record",),
-        details={},
-    )
-    casualty = builder.GateResult(
-        name="casualty_loss_signal", passed=True, failures=(), details={}
-    )
-    pregnancy = builder.GateResult(
-        name="pregnancy_signal", passed=False, failures=("share 0.1",), details={}
-    )
-    zero_support = ["2 positive fiscal targets have zero materialized support."]
+def test_a_sample_run_lets_through_the_entries_the_survey_found_size_dependent() -> (
+    None
+):
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
-    checks = builder._SampleInformationalChecks(enabled=True)
-
-    assert checks.fails("us_national_farm_business_income", farm) is False
-    assert checks.fails("us_national_casualty_loss", casualty) is False
-    assert checks.fails("us_national_pregnancy", pregnancy) is True
-    assert (
-        checks.enforced("us_national_release_gates.zero_support_targets", zero_support)
-        == []
-    )
-    assert checks.enforced("us_national_pregnancy", ["share 0.1"]) == ["share 0.1"]
-    assert checks.is_informational("us_national_input_mass_reference") is True
-    assert checks.is_informational("us_national_pregnancy") is False
-    record = checks.record()
-    farm_reason = builder.US_SAMPLE_INFORMATIONAL_CHECKS[
-        "us_national_farm_business_income"
-    ].reason
-    assert record["checks"]["us_national_farm_business_income"] == {
-        "passed": False,
-        "failures": ["no negative farm rent record"],
-        "reason": farm_reason,
+    declared = {
+        entry.id: entry
+        for entry in us_part_manifest("national").gates
+        if entry.size_dependent is not None
     }
-    assert record["checks"]["us_national_casualty_loss"]["passed"] is True
-    assert "us_national_pregnancy" not in record["checks"]
-    assert record["failed"] == [
-        "us_national_farm_business_income",
-        "us_national_release_gates.zero_support_targets",
-    ]
-    assert "us_national_qbi_inputs" in record["not_run"]
-    assert "us_national_farm_business_income" not in record["not_run"]
-    with pytest.raises(RuntimeError, match="recorded twice"):
-        checks.fails("us_national_farm_business_income", farm)
-    # Without the flag every check fails the build as before.
-    plain = builder._SampleInformationalChecks(enabled=False)
-    assert plain.fails("us_national_farm_business_income", farm) is True
-    assert (
-        plain.enforced("us_national_release_gates.zero_support_targets", zero_support)
-        == zero_support
-    )
-    assert plain.is_informational("us_national_input_mass_reference") is False
-    assert plain.record() is None
 
-
-def test_a_sample_run_records_the_checks_the_survey_found_size_dependent() -> None:
-    from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-
+    assert sorted(
+        entry_id
+        for entry_id, entry in declared.items()
+        if entry.size_dependent.classification == "size_dependent"
+    ) == sorted(_SAMPLE_SIZE_DEPENDENT_ENTRIES)
+    assert sorted(
+        entry_id
+        for entry_id, entry in declared.items()
+        if entry.size_dependent.classification == "unclear"
+    ) == sorted(_SAMPLE_UNSETTLED_ENTRIES)
+    # The declaration is the only list: the tool keeps none of its own, and
+    # an entry is waivable only where an --allow-* flag waives it.
     builder = _load_builder_module()
-    declared = {entry.id for entry in us_scoped_gate_manifest("us_national").gates}
-    checks = builder.US_SAMPLE_INFORMATIONAL_CHECKS
-
-    assert sorted(checks) == sorted(
-        (*_SAMPLE_SIZE_DEPENDENT_CHECKS, *_SAMPLE_UNSETTLED_CHECKS)
+    assert not hasattr(builder, "US_SAMPLE_INFORMATIONAL_CHECKS")
+    flags = {
+        entry_id
+        for _, _, entry_ids in builder._NATIONAL_GATE_WAIVERS
+        for entry_id in entry_ids
+    }
+    assert {entry_id for entry_id, entry in declared.items() if entry.waivable} == (
+        flags & set(declared)
     )
-    assert sorted(
-        key for key, check in checks.items() if check.classification == "size_dependent"
-    ) == sorted(_SAMPLE_SIZE_DEPENDENT_CHECKS)
-    assert sorted(
-        key for key, check in checks.items() if check.classification == "unclear"
-    ) == sorted(_SAMPLE_UNSETTLED_CHECKS)
-    for key, check in checks.items():
-        assert check.reason.strip(), key
-        if check.entry is not None:
-            assert check.entry in declared, key
-            assert key == check.entry or key.startswith(f"{check.entry}."), key
-    # Every one is routed through the sample record where the build runs it.
-    source = (
-        _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
-    ).read_text()
-    for key in checks:
-        assert re.search(
-            r"sample_checks\.(?:fails|enforced)\(\s*" + re.escape(f'"{key}"'), source
-        ), key
 
 
-def test_the_release_gates_target_fit_part_is_what_the_release_gates_report() -> None:
+def test_each_target_fit_entry_reports_its_part_of_the_release_checks() -> None:
     builder = _load_builder_module()
     result = SimpleNamespace(
         initial_loss=2.0,
@@ -25554,40 +26879,56 @@ def test_the_release_gates_target_fit_part_is_what_the_release_gates_report() ->
         "diagnostic_only_dropped_target_names": [],
     }
 
-    parts = builder._release_gate_target_fit_failures(result, compilation)
-
-    assert list(parts) == [
-        "zero_support_targets",
-        "critical_target_fit",
-        "soi_table_1_4_national_dollar_fit",
-    ]
-    assert parts["zero_support_targets"] == [
+    assert builder._release_zero_support_target_failures(result, compilation) == [
         "1 positive fiscal targets have zero materialized support "
         "(examples: snap_ak@2024)."
     ]
-    reported = builder._release_gate_failures(result, compilation)
-    in_order = [line for lines in parts.values() for line in lines]
-    start = reported.index(in_order[0])
-    assert reported[start : start + len(in_order)] == in_order
-
-
-def test_the_gate_shadow_names_the_sample_receipt_beside_each_entry_it_waives(
-    tmp_path: Path,
-) -> None:
-    builder = _load_builder_module()
-    entries = {
-        check.entry
-        for check in builder.US_SAMPLE_INFORMATIONAL_CHECKS.values()
-        if check.entry is not None
-    }
-
-    waivers = builder._national_gate_waivers(
-        SimpleNamespace(sample_receipt=tmp_path / "sample_receipt.json")
+    critical = builder._release_critical_target_fit_failures(result)
+    assert critical
+    assert all(line.startswith("Critical fiscal target ") for line in critical)
+    table_1_4 = builder._release_soi_table_1_4_national_dollar_fit_failures(result)
+    assert table_1_4
+    assert all(
+        line.startswith("SOI Table 1.4 national dollar fit failed: ")
+        for line in table_1_4
     )
+    # The rest of the release checks name none of them.
+    assert builder._release_gate_failures(result, compilation) == []
 
-    assert entries and set(waivers) == entries
-    assert all(flags == ["--sample-receipt"] for flags in waivers.values())
-    assert builder._national_gate_waivers(SimpleNamespace(sample_receipt=None)) == {}
+
+def test_the_medicaid_quarantine_follows_the_final_ssi_take_up_entry() -> None:
+    """A failed final SSI take-up law leaves the Medicaid measurement
+    unevaluated. Its line fails the build where that entry's failure does, so
+    a sample build lets both through; a crashed evaluation always fails."""
+    import ast
+
+    builder = _load_builder_module()
+    main_fn = next(
+        node
+        for node in ast.parse(Path(builder.__file__).read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    )
+    followed = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_enforced_lines_of"
+    ]
+    assert [ast.unparse(call) for call in followed] == [
+        "_enforced_lines_of('us_national_ssi_take_up_final', "
+        "medicaid_guard_failures, let_through=size_dependent_lines)"
+    ]
+    (guard,) = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.If)
+        and any(call is followed[0] for call in ast.walk(node))
+    ]
+    assert ast.unparse(guard.test) == "ssi_law_degraded"
+    assert [ast.unparse(statement) for statement in guard.orelse] == [
+        "early_terminal_gate_failures.extend(medicaid_guard_failures)"
+    ]
 
 
 def test_a_sample_builds_record_names_its_sample_and_no_tier_certifies_it(
@@ -25642,15 +26983,8 @@ def test_a_sample_builds_files_start_no_later_build_and_judge_none(
         "--no-staging",
     ]
     refusals = (
-        # Even beside an export input-mass reference: its households are a sample.
-        [
-            "--base-h5",
-            str(sample_h5),
-            "--export-input-mass-reference-h5",
-            str(tmp_path / "reference.h5"),
-        ],
-        ["--input-mass-reference-h5", str(sample_h5)],
-        ["--export-input-mass-reference-h5", str(sample_h5)],
+        # Its households are a sample of a base.
+        ["--base-h5", str(sample_h5)],
         ["--incumbent-diagnostics", str(diagnostics)],
     )
     for extra in refusals:
@@ -25862,28 +27196,91 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
     tmp_path: Path,
 ) -> None:
     """--allow-qrf-tail-concentration keeps the tail check's failure off the
-    build's failures; the sample record still names its verdict."""
+    build's failures; the sample build's check results still name its
+    verdict and why the build went on past it."""
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_build_m_values())
 
     for allow in (False, True):
-        checks = builder._SampleInformationalChecks(enabled=True)
         failures: list[str] = []
-        builder._record_qrf_tail_concentration_gate(
-            frame,
-            base_frame=frame,
-            exclusions_path=None,
-            allow_concentration=allow,
-            terminal_gate_failures=failures,
-            release_dir=tmp_path,
-            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
-            sample_checks=checks,
-        )
-        recorded = checks.record()["checks"]["us_national_qrf_tail_concentration"]
+        with open_national_check_run(
+            builder,
+            tmp_path / "out",
+            sample={"households": 3000, "fraction": 0.05},
+            sample_receipt=tmp_path / "sample_receipt.json",
+            allow_qrf_tail_concentration=allow,
+        ) as check_run:
+            builder._record_qrf_tail_concentration_gate(
+                frame,
+                base_frame=frame,
+                exclusions_path=None,
+                allow_concentration=allow,
+                terminal_gate_failures=failures,
+                release_dir=tmp_path,
+                telemetry=builder._TerminalBatchProgress(
+                    _RecordingTelemetry(), failures
+                ),
+                size_dependent_lines=[],
+            )
+            outcome = check_run.outcome("us_national_qrf_tail_concentration")
+        payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
 
         assert failures == [], allow
-        assert recorded["passed"] is False, allow
-        assert recorded["failures"], allow
+        assert outcome.status.value == "failed", allow
+        assert outcome.result.failures, allow
+        assert payload["enforced"] is False, allow
+
+
+def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
+    tmp_path: Path,
+) -> None:
+    """The register is written for full builds and names columns a sample
+    leaves unchecked. Its mismatch follows the tail check's entry: a sample
+    build records the line with that entry's reason, and a full build fails
+    on the same line."""
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_dispersed_values())
+    register = _qrf_tail_register(
+        tmp_path, {"short_term_capital_gains": "absent from this export"}
+    )
+    (declared,) = [
+        entry.size_dependent
+        for entry in us_part_manifest("national").gates
+        if entry.id == "us_national_qrf_tail_concentration"
+    ]
+    outcomes = {}
+    for sample in (None, {"households": 3000, "fraction": 0.05}):
+        failures: list[str] = []
+        let_through: list[dict] = []
+        register_failures, _ = _record_qrf_tail(
+            builder,
+            tmp_path,
+            frame,
+            register=register,
+            allow=False,
+            failures=failures,
+            sample=sample,
+            size_dependent_lines=let_through,
+        )
+        outcomes[sample is not None] = (register_failures, failures, let_through)
+
+    (line,), full_failures, full_let_through = outcomes[False]
+    assert line.startswith(builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX)
+    assert line in full_failures
+    assert full_let_through == []
+    assert outcomes[True] == (
+        [],
+        [],
+        [
+            {
+                "line": line,
+                "entry": "us_national_qrf_tail_concentration",
+                **declared.to_payload(),
+            }
+        ],
+    )
 
 
 def test_a_sample_build_has_no_incumbent_to_compare_against(

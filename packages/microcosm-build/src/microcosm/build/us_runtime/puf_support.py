@@ -13,11 +13,14 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
 
+from microcosm.build.donor_aging import (
+    RECEIPT_MIN_RECORDS as DONOR_AGING_RECEIPT_MIN_RECORDS,
+)
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime.acs_income_universe import (
     ACS_PUMS_EARNINGS_MINIMUM_AGE,
@@ -27,6 +30,7 @@ from microcosm.build.us_runtime.acs_income_universe import (
 from microcosm.build.us_runtime.eligibility_inputs import (
     US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
 )
+from microcosm.build.us_runtime.pension_source import validate_federal_pension
 from microcosm.build.us_runtime.puf_e01000_reconciliation import (
     PUF_SCHEDULE_D_JOINT_COLUMNS,
     puf_capital_gains_joint_metrics,
@@ -63,8 +67,19 @@ from microcosm.build.us_runtime.support_provenance import (
     support_source_id_column,
     validate_assembly_provenance,
 )
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, wquantile
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+    wquantile,
+)
 from microcosm.frame.schema import EntitySchema
+
+if TYPE_CHECKING:
+    from microcosm.build.us_runtime.puf_donor_aging import UsPufDonorAging
 
 QRF: Any | None = None
 
@@ -84,6 +99,8 @@ __all__ = [
     "PUF_TAX_DETAIL_EARNINGS_COMPONENTS",
     "PUF_TAX_DETAIL_EARNINGS_INDICATOR_SOURCE",
     "PUF_TAX_DETAIL_INCOME_RANK_SOURCE",
+    "PUF_TAX_DETAIL_PERSON_LEAVES",
+    "PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE",
     "PUF_TAX_DETAIL_RECIPIENT_SHARE_BOUND_RULE",
     "PufTaxDetailChainInputs",
     "PUF_ABSENT_CELLS_LEGACY_ZERO_FILL",
@@ -107,6 +124,7 @@ __all__ = [
     "impute_us_puf_tax_detail_support",
     "puf_tax_detail_clone_mask",
     "puf_recipient_predictor_universe_receipt",
+    "puf_tax_detail_donor_level_pin_identity",
     "puf_tax_detail_recipient_share_bound_identity",
     "puf_tax_detail_tail_bound_quantiles_identity",
     "puf_tax_unit_donor_from_arrays",
@@ -342,6 +360,12 @@ PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS = (
     *US_QBI_OUTPUT_COLUMNS,
 )
 
+# The finalizer derives the federal subset after allocating the QRF outputs.
+PUF_TAX_DETAIL_PERSON_LEAVES = (
+    *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
+    "taxable_federal_pension_income",
+)
+
 PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS = (
     "taxable_private_pension_income",
     "taxable_public_pension_income",
@@ -393,11 +417,12 @@ _PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS = frozenset(
 
 # Interim weight-reintroduction at the finalize seam: the root fix
 # (weight-aware leaf draws) is #481, and the dead manifest support_clip is
-# #482. Tail bounds are defined for passthrough outputs and for sparse snapped
-# amount outputs. A sparse output's bound is lowered onto its donor snap grid,
-# as the recipient-share bound's cap is, so snapping cannot carry a value past
-# it, and the donor-rate sparsification after it only zeroes values. Discrete,
-# boolean and signed-mass-calibrated outputs stay excluded.
+# #482. Tail bounds are defined for amount outputs. A sparse output's bound is
+# lowered onto its donor snap grid, as the recipient-share bound's cap is, so
+# snapping cannot carry a value past it. The donor-rate sparsification and the
+# donor-level pin after it scale a column or leg by one factor, so the bound
+# limits a draw's share and the donor sets the level. Discrete and boolean
+# outputs stay excluded.
 _PUF_TAX_DETAIL_TAIL_BOUND_QUANTILES: dict[str, float] = {
     "non_sch_d_capital_gains": 0.999,
     # Collectibles gains are the one QRF output whose top-100 weighted share is
@@ -479,30 +504,78 @@ def _recipient_share_bound_amount_outputs(outputs: Sequence[str]) -> tuple[str, 
 # half is unaffected by the ordinary all-channel sparsification loop.
 _PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS = frozenset({"alimony_income"})
 
-# Sparse, sign-mixed, heavy-tailed person outputs whose imputed *signed* mass
-# must be pinned to the donor instrument. The regime-gated QRF imputes such a
-# column as an independent sign gate (a HistGradientBoostingClassifier) times
-# per-sign magnitude forests. On a rare loss-mixed column the gate regresses the
-# positive/negative/zero shares toward balance (it over-predicts the rarer
-# leg) and the magnitude forests inflate each leg, so nothing pins the aggregate
-# signed total: the imputed net -- a small difference of two large legs --
-# regresses toward a fixed balance point that is nearly independent of the
-# donor's true net. A loss-heavy source (SOI Schedule F, net-negative
-# nationally) is then dragged toward or past zero, flipping the export sign
-# (farm_operations_income) or manufacturing a spurious cancelling leg
-# (partnership_self_employment_net_earnings, microcosm #432). These columns get
-# a per-leg mass calibration in finalization -- the signed generalization of the
-# donor-positive-rate sparsification -- so the imputed per-unit-weight positive
-# and negative leg masses match the donor's and the net sign tracks the source.
-_PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS = frozenset(
-    {
-        "farm_operations_income",
-        "partnership_self_employment_net_earnings",
-        # Two percent of donor returns carry a passive amount, of both signs
-        # (microcosm#1239), the same sparse sign-mixed shape as the others.
-        "passive_partnership_s_corp_income",
-    }
+# Donor-level pin at the end of finalization (microcosm#1248, ruling R13). The
+# donor build ages every donor dollar column to the build year by one declared
+# plan (``us/puf_donor_aging.json``), but the transfer to the PUF clone arm does
+# not keep that level: the donor-rate sparsification cuts carriers and restores
+# the drawn mass on the rest, the regime-gated QRF regresses a sign-mixed
+# column's legs toward balance, and the bounds clip draws. On the 16 Dec
+# measure, with the donor aged, the arm's level per carrier was 0.31 to 2.59
+# times the 2024 level on the anchored rows.
+# The pin scales each sign leg of every amount output so its weighted level per
+# carrier equals the donor's: the level is the aging's, the shape is the draw's.
+# It generalizes the signed-mass calibration that held three sparse sign-mixed
+# outputs (farm operations, partnership self-employment earnings and the passive
+# subset, microcosm#432 and #1239) to their donor's leg mass per unit of weight.
+PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE = "donor_level_per_carrier"
+_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION = 1
+
+# Outputs that the build splits again after the draw keep one level as a total.
+# Finalization splits the drawn Social Security and pension totals by CPS
+# shares, and the QBI reconciliation moves the self-employment total between
+# its two leaves by ``business_is_sstb``. The pin acts on each total and scales
+# its members by one factor, so the split inside a unit is kept.
+_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS: tuple[
+    tuple[str, tuple[str, ...]], ...
+] = (
+    ("social_security", PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS),
+    ("taxable_pensions", PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS),
+    (
+        "self_employment",
+        (
+            "self_employment_income_before_lsr",
+            "sstb_self_employment_income_before_lsr",
+        ),
+    ),
 )
+
+# A pin receipt gives no donor level or donor carrier rate: the donor-aging
+# receipt gives them, under one disclosure rule. It withholds a leg's factor,
+# level ratio and arm carrier rate when the donor or the arm has fewer carriers
+# in it than the donor-aging receipt floor, so no record or small group of
+# donor records can be read from a published receipt.
+_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS = DONOR_AGING_RECEIPT_MIN_RECORDS
+
+
+def puf_tax_detail_donor_level_pin_identity() -> dict[str, object]:
+    """Return the exact identity of the finalization donor-level pin."""
+
+    return {
+        "rule": PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE,
+        "schema_version": _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_SCHEMA_VERSION,
+        "scope": "every_amount_output_of_the_invocation",
+        "excluded_output_classes": [
+            "boolean_person_outputs",
+            "discrete_tax_unit_outputs",
+        ],
+        "joint_outputs": {
+            name: list(members)
+            for name, members in _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS
+        },
+        "unit": "tax_unit",
+        "legs": "sign_of_the_tax_unit_total",
+        "level": "weighted_amount_per_weighted_carrier",
+        "weights": {
+            "donor": "donor_weight",
+            "arm": "household_design_weight",
+        },
+        "leg_the_donor_lacks": "zeroed_on_the_arm",
+        "leg_the_arm_lacks": "left_unchanged_and_recorded",
+        "channel": "puf_clone_arm_only",
+        "seam": "after_placement_and_sparsification_before_cps_social_security_restore",
+        "receipt_min_carriers": _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS,
+    }
+
 
 # Known formula-owned outputs the PUF tax-detail donor must never carry as
 # persistable leaves. This is a documented *seed* set, not the whole story:
@@ -987,13 +1060,15 @@ def _attach_clone_arm_to_seeded_sample(
         }
     }
     trimmed_metadata = {**trimmed.metadata, **manifest}
-    trimmed_mass_log = trimmed.mass_log
-    return Frame(
+    # ``trimmed`` is the frame ``select`` just built for this function, and it
+    # is discarded here, so the result stores its tables without copying
+    # them, with the restored household weights.
+    return Frame.adopt(
         {entity: trimmed.table(entity) for entity in trimmed.entities},
         trimmed.schema,
         weights,
         trimmed.strata,
-        mass_log=trimmed_mass_log,
+        mass_log=trimmed.mass_log,
         metadata=trimmed_metadata,
     )
 
@@ -1097,12 +1172,7 @@ def bind_puf_clone_attachment_tail_descendant(
             "tail_household_source_ids_sha256": _source_ids_sha256(record_source_ids),
         },
     }
-    descendant = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    descendant = frame.replace_tables(
         metadata={
             **frame.metadata,
             PUF_CLONE_ATTACHMENT_MANIFEST_KEY: descendant_manifest,
@@ -1452,6 +1522,7 @@ def puf_tax_unit_donor_from_arrays(
     person_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     donor_build_summary: dict[str, object] | None = None,
+    donor_aging: UsPufDonorAging | None = None,
 ) -> pd.DataFrame:
     """Build a tax-unit donor table from processed PUF array columns.
 
@@ -1478,7 +1549,15 @@ def puf_tax_unit_donor_from_arrays(
         tax_unit_outputs: Tax-unit-grain PE input variables to carry or derive.
         donor_build_summary: Optional mutable sink for donor-construction
             provenance. When supplied, receives the field-local mortgage
-            quarantine cohort and per-field removed masses.
+            quarantine cohort and per-field removed masses, and the aging
+            receipt under ``donor_aging``.
+        donor_aging: The declared aging to the build year
+            (:func:`~microcosm.build.us_runtime.puf_donor_aging.prepare_us_puf_donor_aging`,
+            microcosm#1248). It runs after the E19200 split and before every
+            step that reads donor levels: the capital-gains metrics, the
+            mortgage quarantine's removed masses and the predictors. The
+            mortgage screen keeps the stored value. ``None`` keeps the stored
+            levels (unit tests of the table's construction).
 
     Returns:
         A tax-unit donor DataFrame with numeric predictors, requested outputs,
@@ -1639,6 +1718,16 @@ def puf_tax_unit_donor_from_arrays(
     # column (aliases skip already-present columns, so a post-alias split would
     # leave a stale total-interest predictor copy).
     _split_us_puf_e19200_components(tax_unit)
+    if donor_aging is not None:
+        # Age every output once, to the build year, before any step reads a
+        # donor level (microcosm#1248). The aging reads the two E19200
+        # components after the split, at the stored level its gate checks.
+        # The mortgage mask above keeps the stored value.
+        tax_unit = donor_aging.apply(
+            tax_unit,
+            columns=required_outputs,
+            donor_build_summary=donor_build_summary,
+        )
     if donor_build_summary is not None and set(PUF_SCHEDULE_D_JOINT_COLUMNS).issubset(
         tax_unit.columns
     ):
@@ -1853,6 +1942,7 @@ def impute_us_puf_tax_detail_support(
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
+    donor_level_pin_outputs: Sequence[str] | None = None,
     predictor_universe_receipts: list[dict[str, object]] | None = None,
     require_complete_recipient_predictors: bool = False,
     absent_cells: str = PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
@@ -1888,6 +1978,9 @@ def impute_us_puf_tax_detail_support(
             recipient-share bound (see
             :func:`finalize_us_puf_tax_detail_predictions`). Production callers
             leave it unset, which bounds every amount output.
+        donor_level_pin_outputs: Test-only narrowing of the donor-level pin
+            (see :func:`finalize_us_puf_tax_detail_predictions`). Production
+            callers leave it unset, which pins every amount output.
         predictor_universe_receipts: Optional output sink for the exact
             recipient predictor source-universe receipt. Stacked callers bind
             this receipt into the PUF-pass provenance; legacy callers omit it.
@@ -1989,6 +2082,7 @@ def impute_us_puf_tax_detail_support(
         tail_bound_diagnostics=tail_bound_diagnostics,
         tail_bound_quantiles=tail_bound_quantiles,
         recipient_share_bound_outputs=recipient_share_bound_outputs,
+        donor_level_pin_outputs=donor_level_pin_outputs,
         absent_cells=absent_cells,
     )
 
@@ -2082,6 +2176,7 @@ def prepare_us_puf_tax_detail_chain_inputs(
     )
 
 
+@fragmentation_warnings_silenced()
 def finalize_us_puf_tax_detail_predictions(
     frame: Frame,
     donor: pd.DataFrame,
@@ -2092,6 +2187,7 @@ def finalize_us_puf_tax_detail_predictions(
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
+    donor_level_pin_outputs: Sequence[str] | None = None,
     absent_cells: str = PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
 ) -> Frame:
     """Finalize a complete raw PUF QRF chain onto its support channel.
@@ -2118,13 +2214,19 @@ def finalize_us_puf_tax_detail_predictions(
     per bounded output, including outputs it leaves unchanged. It holds on the
     raw tax-unit draws and, for snapped outputs, after snapping; a snapped
     output's cap is never below its smallest positive donor value, so the
-    bound moves no draw to zero. Three later
-    steps move bounded values without adding mass. The donor-rate
+    bound moves no draw to zero. Three later steps move bounded values, and
+    each keeps every value's share of its column or leg. The donor-rate
     sparsification of sparse outputs restores the column's mass after zeroing
-    carriers, and the signed-mass calibration scales each leg of its outputs;
-    both lift every kept value of the column or leg by one common factor. The
-    Social Security reconciliation re-splits the four components' bounded
-    total by the CPS shares, keeping the total.
+    carriers. The Social Security reconciliation re-splits the four
+    components' bounded total by the CPS shares, keeping the total. Last, the
+    donor-level pin (see :func:`puf_tax_detail_donor_level_pin_identity`)
+    multiplies each sign leg of every amount output by one factor, so the PUF
+    arm's weighted level per carrier equals the donor's; it can add or remove
+    mass, and a snapped value leaves its grid. So the bounds limit a draw's
+    share of its leg, and the donor sets the leg's level. An explicit
+    ``donor_level_pin_outputs`` narrows the pin for tests to the units that
+    hold the named amount outputs; the pin writes one diagnostics record per
+    unit.
 
     ``absent_cells`` selects the finalization policy for cells outside the PUF
     clone arm (microcosm#578 audit item 1).  The legacy default reproduces the
@@ -2212,6 +2314,11 @@ def finalize_us_puf_tax_detail_predictions(
                 "PUF recipient-share bound outputs must be distinct amount "
                 f"outputs of this invocation; got {not_amounts or 'duplicates'}."
             )
+    pin_units = _donor_level_pin_units(
+        person_outputs,
+        tax_unit_outputs,
+        donor_level_pin_outputs,
+    )
     if (resolved_tail_bounds or share_bound_outputs) and tail_bound_diagnostics is None:
         raise ValueError(
             "PUF tax-detail tail-bound finalization requires a diagnostics sink; "
@@ -2340,7 +2447,9 @@ def finalize_us_puf_tax_detail_predictions(
             )
 
     _zero_passive_partnership_s_corp_without_line_32(predictions)
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     tax_unit_ids = tables["tax_unit"].loc[puf_mask, "tax_unit_id"].to_numpy()
     _reconcile_puf_social_security_components(
         predictions,
@@ -2349,18 +2458,24 @@ def finalize_us_puf_tax_detail_predictions(
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
     )
+    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_pension_components(
         predictions,
         tables["person"],
         person_clone_index=person_clone_index,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
-        person_weights=frame.resolve_weights("person").values,
+        person_weights=person_weights,
     )
     person_puf_mask = puf_tax_detail_clone_mask(
         tables["person"],
         entity="person",
     )
+    federal_shares = None
+    if "taxable_public_pension_income" in person_outputs:
+        federal_shares = _puf_federal_pension_shares(
+            tables["person"], person_puf_mask, person_weights
+        )
     homeowner_eligible_mask: pd.Series | None = None
     mortgaged_eligible_mask: pd.Series | None = None
     if set(person_outputs) & _PUF_HOMEOWNER_UNIVERSE_PERSON_OUTPUTS:
@@ -2496,30 +2611,44 @@ def finalize_us_puf_tax_detail_predictions(
                 tax_unit_clone_index=tax_unit_clone_index,
                 puf_role_only=preserve_nulls,
             )
-    for column in person_outputs:
-        if column in _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS:
-            _calibrate_tax_unit_person_output_signed_mass_to_donor(
-                tables,
-                column=column,
-                donor_values=donor[column],
-                donor_weights=donor["weight"],
-                household_weights=frame.weights_for("household").values,
-                person_clone_index=person_clone_index,
-                tax_unit_clone_index=tax_unit_clone_index,
+    if pin_units:
+        _pin_puf_arm_levels_to_donor(
+            tables,
+            donor=donor,
+            units=pin_units,
+            household_weights=frame.weights_for("household").values,
+            person_clone_index=person_clone_index,
+            tax_unit_clone_index=tax_unit_clone_index,
+            diagnostics=tail_bound_diagnostics,
+        )
+    if federal_shares is not None:
+        # Only the allocated person amount can be split by that person's
+        # federal share. A third QRF target would count these dollars twice.
+        # The split runs after the donor-level pin, which scales the private
+        # and public pension leaves by one factor, so the federal subset
+        # follows the public amount the frame finally holds.
+        person = tables["person"]
+        public = person.loc[person_puf_mask, "taxable_public_pension_income"].to_numpy(
+            dtype=np.float64
+        )
+        federal = public * federal_shares
+        validate_federal_pension(public, federal)
+        if "taxable_federal_pension_income" not in person:
+            # Synthetic sources without codes have no measured federal basis.
+            person["taxable_federal_pension_income"] = np.where(
+                person["taxable_public_pension_income"].notna(), 0.0, np.nan
             )
+        else:
+            _ensure_float_output_column(
+                person, "taxable_federal_pension_income", preserve_nulls=preserve_nulls
+            )
+        person.loc[person_puf_mask, "taxable_federal_pension_income"] = federal
     _preserve_cps_reported_social_security(
         tables["person"],
         source_person=frame.table("person"),
         requested_components=person_outputs,
     )
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(**tables)
 
 
 def _require_signed_subset_outputs_after_their_basis(
@@ -3009,7 +3138,6 @@ def _validated_tail_bound_quantiles(
     transformed_outputs = (
         _PUF_TAX_DETAIL_DISCRETE_TAX_UNIT_OUTPUTS
         | _PUF_TAX_DETAIL_BOOLEAN_PERSON_OUTPUTS
-        | _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
     )
     requested = set(outputs)
     active: dict[str, float] = {}
@@ -3034,7 +3162,7 @@ def _validated_tail_bound_quantiles(
         if output in transformed_outputs:
             raise ValueError(
                 f"PUF tax-detail output {output!r}: tail bound is defined for "
-                "passthrough and sparse snapped amount outputs only."
+                "amount outputs only."
             )
         active[output] = quantile
     return active
@@ -4802,56 +4930,216 @@ def _sparsify_tax_unit_person_output_to_donor_positive_rate(
         )
 
 
-def _weighted_signed_leg_masses(
-    values: pd.Series, weights: pd.Series
-) -> tuple[float, float, float]:
-    """Return donor-scale (positive, negative, total) weighted leg masses.
+@dataclass(frozen=True)
+class _DonorLevelPinLeg:
+    """One sign leg of a pinned output: the factor and its receipt."""
 
-    The two legs are reported separately so a signed calibration can pin each
-    one; the total weight is returned so callers can work in donor-invariant
-    per-unit-weight leg masses rather than population-scaled totals.
+    factor: float
+    receipt: dict[str, object]
+
+
+def _donor_level_pin_legs(
+    arm_values: np.ndarray,
+    arm_weights: np.ndarray,
+    donor_values: np.ndarray,
+    donor_weights: np.ndarray,
+) -> dict[str, _DonorLevelPinLeg]:
+    """Return the factor that sets each sign leg's level per carrier to the donor's.
+
+    A leg is the set of units whose total has that sign, and its level is the
+    weighted amount per weighted carrier. A leg on both sides takes the donor's
+    level over the arm's. A leg the donor lacks takes 0, so the arm keeps the
+    donor's sign. Scaling cannot make a leg the arm lacks, so that leg keeps
+    factor 1 and its receipt says so (for example a leg the nonnegative clip
+    removed, microcosm#1248 ruling R14).
+
+    The receipt gives a leg's factor, its level ratio before the pin and the
+    arm's carrier rate only when the donor and the arm each have at least the
+    donor-aging receipt floor of carriers in it. It gives no donor level or
+    donor carrier rate. The donor-aging receipt gives those under its own
+    rule: synthetic records do not count toward its floor, and where one sign
+    is below the floor it withholds both signs' levels. A donor level per sign
+    here, beside that receipt's net level, would give the other sign back by
+    difference.
     """
 
-    numeric_values = (
-        pd.to_numeric(values, errors="coerce").fillna(0.0).to_numpy(dtype=np.float64)
-    )
-    numeric_weights = (
-        pd.to_numeric(weights, errors="coerce")
-        .fillna(0.0)
-        .clip(lower=0.0)
-        .to_numpy(dtype=np.float64)
-    )
-    positive_mass = float((np.maximum(numeric_values, 0.0) * numeric_weights).sum())
-    negative_mass = float((np.minimum(numeric_values, 0.0) * numeric_weights).sum())
-    return positive_mass, negative_mass, float(numeric_weights.sum())
+    sides = {
+        "arm": (
+            np.asarray(arm_values, dtype=np.float64),
+            np.asarray(arm_weights, dtype=np.float64),
+        ),
+        "donor": (
+            np.asarray(donor_values, dtype=np.float64),
+            np.asarray(donor_weights, dtype=np.float64),
+        ),
+    }
+    for side, (values, weights) in sides.items():
+        if values.ndim != 1 or values.shape != weights.shape:
+            raise ValueError(
+                f"The donor-level pin needs one {side} weight per {side} value."
+            )
+        if not (
+            np.isfinite(values).all()
+            and np.isfinite(weights).all()
+            and (weights >= 0.0).all()
+        ):
+            raise ValueError(
+                f"The donor-level pin needs finite {side} values and finite, "
+                f"nonnegative {side} weights."
+            )
+    arm_values_array, arm_weights_array = sides["arm"]
+    donor_values_array, donor_weights_array = sides["donor"]
+    arm_weight_total = float(arm_weights_array.sum())
+    legs: dict[str, _DonorLevelPinLeg] = {}
+    for leg, sign in (("positive", 1.0), ("negative", -1.0)):
+        arm_in_leg = (np.sign(arm_values_array) == sign) & (arm_weights_array > 0.0)
+        donor_in_leg = (np.sign(donor_values_array) == sign) & (
+            donor_weights_array > 0.0
+        )
+        arm_carrier_weight = float(arm_weights_array[arm_in_leg].sum())
+        donor_carrier_weight = float(donor_weights_array[donor_in_leg].sum())
+        receipt: dict[str, object] = {
+            "status": "absent",
+            "factor": 1.0,
+            "arm_over_donor_level_before": None,
+            "arm_carrier_rate": None,
+            "withheld": False,
+        }
+        factor = 1.0
+        if arm_carrier_weight > 0.0 and donor_carrier_weight > 0.0:
+            arm_level = (
+                float(
+                    (arm_values_array[arm_in_leg] * arm_weights_array[arm_in_leg]).sum()
+                )
+                / arm_carrier_weight
+            )
+            donor_level = (
+                float(
+                    (
+                        donor_values_array[donor_in_leg]
+                        * donor_weights_array[donor_in_leg]
+                    ).sum()
+                )
+                / donor_carrier_weight
+            )
+            factor = donor_level / arm_level
+            if not np.isfinite(factor) or factor <= 0.0:
+                raise ValueError(
+                    f"The donor-level pin found no finite positive factor for the "
+                    f"{leg} leg."
+                )
+            disclosed = (
+                min(int(arm_in_leg.sum()), int(donor_in_leg.sum()))
+                >= _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
+            )
+            receipt["status"] = "pinned"
+            if disclosed:
+                receipt.update(
+                    {
+                        "factor": factor,
+                        "arm_over_donor_level_before": arm_level / donor_level,
+                        "arm_carrier_rate": arm_carrier_weight / arm_weight_total,
+                    }
+                )
+            else:
+                receipt.update({"factor": None, "withheld": True})
+        elif arm_carrier_weight > 0.0:
+            factor = 0.0
+            receipt.update({"status": "zeroed_donor_lacks_leg", "factor": 0.0})
+        elif donor_carrier_weight > 0.0:
+            receipt["status"] = "left_arm_lacks_leg"
+        legs[leg] = _DonorLevelPinLeg(factor=factor, receipt=receipt)
+    return legs
 
 
-def _calibrate_tax_unit_person_output_signed_mass_to_donor(
+def _donor_level_pin_units(
+    person_outputs: Sequence[str],
+    tax_unit_outputs: Sequence[str],
+    selected: Sequence[str] | None = None,
+) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """Return the pinned units as (name, entity, members), in chain order.
+
+    Every amount output is its own unit, except the members of a joint output
+    in :data:`_PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS`, which form one
+    unit of the members this invocation imputes. ``selected`` narrows the pin
+    for tests to the units that hold one of the named amount outputs.
+    """
+
+    amount_outputs = _recipient_share_bound_amount_outputs(
+        (*person_outputs, *tax_unit_outputs)
+    )
+    if selected is not None:
+        selected = tuple(selected)
+        not_amounts = [output for output in selected if output not in amount_outputs]
+        if not_amounts or len(set(selected)) != len(selected):
+            raise ValueError(
+                "PUF donor-level pin outputs must be distinct amount outputs of "
+                f"this invocation; got {not_amounts or 'duplicates'}."
+            )
+    joint_of = {
+        member: (name, members)
+        for name, members in _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_JOINT_OUTPUTS
+        for member in members
+    }
+    person_amounts = [output for output in person_outputs if output in amount_outputs]
+    units: list[tuple[str, str, tuple[str, ...]]] = []
+    placed: set[str] = set()
+    for output in person_amounts:
+        if output not in joint_of:
+            units.append((output, "person", (output,)))
+            continue
+        name, members = joint_of[output]
+        if name in placed:
+            continue
+        placed.add(name)
+        units.append(
+            (
+                name,
+                "person",
+                tuple(member for member in members if member in person_amounts),
+            )
+        )
+    for output in tax_unit_outputs:
+        if output not in amount_outputs:
+            continue
+        if output in joint_of:
+            raise ValueError(
+                f"PUF output {output!r} is pinned with {joint_of[output][0]!r} "
+                "as a person output, not as a tax-unit output."
+            )
+        units.append((output, "tax_unit", (output,)))
+    if selected is None:
+        return tuple(units)
+    chosen = set(selected)
+    return tuple(unit for unit in units if chosen.intersection(unit[2]))
+
+
+def _pin_puf_arm_levels_to_donor(
     tables: Mapping[str, pd.DataFrame],
     *,
-    column: str,
-    donor_values: pd.Series,
-    donor_weights: pd.Series,
+    donor: pd.DataFrame,
+    units: Sequence[tuple[str, str, tuple[str, ...]]],
     household_weights: np.ndarray,
     person_clone_index: str,
     tax_unit_clone_index: str,
+    diagnostics: list[dict[str, object]] | None,
 ) -> None:
-    """Pin a signed person output's per-leg mass to the donor instrument.
+    """Set the PUF arm's level per carrier, by sign leg, to the donor's.
 
-    Scales the imputed positive and negative legs on the PUF support channel by
-    separate scalars so each leg's per-unit-weight weighted mass equals the
-    donor's. The gate's sign assignment (which rows are positive, negative, or
-    zero) and each leg's relative shape are untouched; only the two leg totals
-    move, restoring the net signed mass that the regime-gated QRF regresses
-    toward balance on a sparse, sign-mixed, heavy-tailed column. This is the
-    signed generalization of
-    :func:`_sparsify_tax_unit_person_output_to_donor_positive_rate`.
-
-    Applied to the PUF support channel only: the ASEC channel carries measured
-    source observations (Schedule F operations income is measured on ASEC as
-    ``FRSE_VAL``) that must never be rescaled.
+    Each unit's value is its tax-unit total (a person output's total over the
+    unit's people), weighted by the household design weight. Every value of a
+    leg is multiplied by that leg's factor from :func:`_donor_level_pin_legs`,
+    and every member of a joint unit by the same factor, so each value keeps
+    its share of its leg and each person keeps its share of the unit. Signs,
+    zeros and carriers do not change, except that a leg the donor lacks goes
+    to zero. Only the PUF clone arm moves: the ASEC arm holds measured source
+    values. When a sink is given, one diagnostics record per unit gives each
+    leg's factor and its level ratio before the pin; build callers always give
+    one, because the recipient-share bound needs it.
     """
 
+    if not units:
+        return
     person = tables["person"]
     household = tables["household"]
     tax_unit = tables["tax_unit"]
@@ -4860,74 +5148,85 @@ def _calibrate_tax_unit_person_output_signed_mass_to_donor(
             "household_weights must align with household rows, got "
             f"{len(household_weights)} weights for {len(household)} households."
         )
-
-    donor_positive, donor_negative, donor_weight_total = _weighted_signed_leg_masses(
-        donor_values, donor_weights
+    arm_tax_unit = (
+        tax_unit[tax_unit_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX
+    ).to_numpy(dtype=bool)
+    arm_tax_unit_ids = pd.Index(tax_unit.loc[arm_tax_unit, "tax_unit_id"].to_numpy())
+    arm_person = (person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX).to_numpy(
+        dtype=bool
     )
-    if donor_weight_total <= 0.0:
-        return
-    donor_positive_per_weight = donor_positive / donor_weight_total
-    donor_negative_per_weight = donor_negative / donor_weight_total
-
-    household_weight = pd.Series(
-        np.asarray(household_weights, dtype=np.float64),
-        index=household["household_id"],
+    person_position = arm_tax_unit_ids.get_indexer(
+        person.loc[arm_person, "person_tax_unit_id"].to_numpy()
     )
-    tax_unit_household_id = (
-        person.groupby("person_tax_unit_id", sort=False)["person_household_id"]
-        .first()
-        .astype("int64")
+    household_position = pd.Index(household["household_id"].to_numpy()).get_indexer(
+        person.loc[arm_person, "person_household_id"].to_numpy()
     )
-    tax_unit_weight = tax_unit_household_id.map(household_weight).fillna(0.0)
-    tax_unit_amount = (
-        pd.to_numeric(person[column], errors="coerce")
-        .fillna(0.0)
-        .groupby(person["person_tax_unit_id"], sort=False)
-        .sum()
-    )
-
-    channel_tax_unit_ids = tax_unit.loc[
-        tax_unit[tax_unit_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX,
-        "tax_unit_id",
+    if (person_position < 0).any() or (household_position < 0).any():
+        raise ValueError(
+            "The donor-level pin needs every PUF-arm person in a PUF-arm tax "
+            "unit and a household."
+        )
+    tax_unit_weight = np.zeros(len(arm_tax_unit_ids), dtype=np.float64)
+    tax_unit_weight[person_position] = np.asarray(household_weights, dtype=np.float64)[
+        household_position
     ]
-    amounts = tax_unit_amount.reindex(channel_tax_unit_ids).fillna(0.0)
-    weights = tax_unit_weight.reindex(channel_tax_unit_ids).fillna(0.0)
-    channel_weight_total = float(weights.sum())
-    if channel_weight_total <= 0.0:
-        return
-
-    values_array = amounts.to_numpy(dtype=np.float64)
-    weights_array = weights.to_numpy(dtype=np.float64)
-    positive = values_array > 0.0
-    negative = values_array < 0.0
-    imputed_positive_per_weight = (
-        float((values_array[positive] * weights_array[positive]).sum())
-        / channel_weight_total
+    donor_weights = (
+        pd.to_numeric(donor["weight"], errors="coerce")
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
     )
-    imputed_negative_per_weight = (
-        float((values_array[negative] * weights_array[negative]).sum())
-        / channel_weight_total
-    )
-
-    calibrated = values_array.copy()
-    # A leg with imputed mass can be rescaled to the donor's; a leg the gate
-    # produced but the donor lacks is scaled to zero (a one-sided donor pins the
-    # sign). A donor leg the gate produced no rows for cannot be injected by
-    # scaling, so it is left untouched rather than fabricated.
-    if imputed_positive_per_weight > 0.0:
-        calibrated[positive] *= donor_positive_per_weight / imputed_positive_per_weight
-    if imputed_negative_per_weight < 0.0:
-        calibrated[negative] *= donor_negative_per_weight / imputed_negative_per_weight
-
-    calibrated_totals = pd.Series(calibrated, index=amounts.index)
-    mask = person[person_clone_index] == PUF_TAX_DETAIL_CLONE_INDEX
-    _write_person_tax_unit_totals(
-        person,
-        mask=mask,
-        column=column,
-        totals=calibrated_totals,
-        nonnegative=False,
-    )
+    for name, entity, members in units:
+        donor_values = (
+            donor.loc[:, list(members)]
+            .apply(pd.to_numeric, errors="coerce")
+            .fillna(0.0)
+            .sum(axis=1)
+            .to_numpy(dtype=np.float64)
+        )
+        if entity == "person":
+            table, rows = person, arm_person
+        else:
+            table, rows = tax_unit, arm_tax_unit
+        member_values = table.loc[rows, list(members)].apply(
+            pd.to_numeric, errors="coerce"
+        )
+        row_totals = member_values.fillna(0.0).sum(axis=1).to_numpy(dtype=np.float64)
+        if entity == "person":
+            arm_values = np.bincount(
+                person_position,
+                weights=row_totals,
+                minlength=len(arm_tax_unit_ids),
+            )
+        else:
+            arm_values = row_totals
+        legs = _donor_level_pin_legs(
+            arm_values,
+            tax_unit_weight,
+            donor_values,
+            donor_weights,
+        )
+        unit_factor = np.ones(len(arm_values), dtype=np.float64)
+        unit_factor[arm_values > 0.0] = legs["positive"].factor
+        unit_factor[arm_values < 0.0] = legs["negative"].factor
+        if (unit_factor != 1.0).any():
+            row_factor = (
+                unit_factor[person_position] if entity == "person" else unit_factor
+            )
+            for member in members:
+                table.loc[rows, member] = (
+                    member_values[member].to_numpy(dtype=np.float64) * row_factor
+                )
+        if diagnostics is None:
+            continue
+        diagnostics.append(
+            {
+                "output": name,
+                "outputs": list(members),
+                "rule": PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RULE,
+                "entity": entity,
+                "legs": {leg: pin.receipt for leg, pin in legs.items()},
+            }
+        )
 
 
 def _preserve_cps_reported_social_security(
@@ -5074,7 +5373,7 @@ def _reconcile_puf_pension_components(
     requested_components: Sequence[str],
     person_weights: np.ndarray | None = None,
 ) -> None:
-    """Split predicted PUF total taxable pensions across private/public leaves.
+    """Split taxable pensions into private and public components.
 
     The PUF reports only total taxable pensions (``E01700``). When both
     ``taxable_private_pension_income`` and ``taxable_public_pension_income``
@@ -5171,6 +5470,35 @@ def _reconcile_puf_pension_components(
     )
     for index, component in enumerate(components):
         predictions[component] = shares[:, index] * total
+
+
+def _puf_federal_pension_shares(
+    person: pd.DataFrame, person_puf_mask: np.ndarray, person_weights: np.ndarray
+) -> np.ndarray:
+    """Keep each person's share in allocation order, including string clone indices."""
+
+    if "taxable_federal_pension_income" not in person:
+        return np.zeros(person_puf_mask.sum(), dtype=np.float64)
+    federal = person.loc[person_puf_mask, "taxable_federal_pension_income"]
+    if "taxable_public_pension_income" in person:
+        # Before ACS transfer, both amounts can be absent on ACS clones.
+        basis = person.loc[person_puf_mask, "taxable_public_pension_income"]
+        federal = federal.mask(basis.isna() & federal.isna(), 0.0)
+        public = _numeric_array(basis)
+    else:
+        public = np.zeros(len(federal), dtype=np.float64)
+    federal_values = federal.to_numpy(dtype=np.float64)
+    validate_federal_pension(public, federal_values)
+    clone_weights = np.clip(person_weights[person_puf_mask], 0.0, None)
+    weighted_public = (public * clone_weights).sum()
+    fallback = (
+        (federal_values * clone_weights).sum() / weighted_public
+        if weighted_public > 0.0
+        else 0.0
+    )
+    return np.divide(
+        federal_values, public, out=np.full_like(public, fallback), where=public > 0.0
+    )
 
 
 # Schedule E line 28 column fields by entity (2014 SOI PUF General Description

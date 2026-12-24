@@ -1,0 +1,1 @@
+The US Chronicle feed now includes ACS S1501 counts of adults aged 25 and over by educational attainment for the 50 states and DC (microcosm#297). Builds with `--cps-educational-attainment` bind all 357 state and class targets. Default builds keep the same targets and values.

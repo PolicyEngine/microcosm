@@ -17,6 +17,7 @@ __all__ = [
     "US_CRITICAL_TARGET_FIT_REQUIREMENTS",
     "US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR",
     "US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS",
+    "US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS",
     "US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT",
     "USCriticalTargetFitRequirement",
     "is_congressional_district_target",
@@ -25,7 +26,13 @@ __all__ = [
 
 @dataclass(frozen=True)
 class USCriticalTargetFitRequirement:
-    """One shared critical-target row class and its publication tolerance."""
+    """One shared critical-target row class and its publication tolerance.
+
+    ``excluded_names`` are rows the selectors would match that another
+    requirement holds instead, with a bound of its own. A requirement with
+    ``required`` false passes a release that has no row it matches; the
+    publication contract fails a release that has no row of a required one.
+    """
 
     requirement_id: str
     label: str
@@ -36,14 +43,18 @@ class USCriticalTargetFitRequirement:
     name_substrings: tuple[str, ...] = ()
     name_suffixes: tuple[str, ...] = ()
     allow_incumbent_improvement: bool = True
+    excluded_names: tuple[str, ...] = ()
+    required: bool = True
 
     def matches(self, *, name: str, family: str = "", target_role: str = "") -> bool:
         """Return whether a diagnostic row belongs to this requirement.
 
         Exact names, name patterns, and the family/role pair are alternative
         selectors. Pattern fields are conjunctive across fields and
-        disjunctive within a field.
+        disjunctive within a field. A name in ``excluded_names`` never matches.
         """
+        if name in self.excluded_names:
+            return False
         exact_match = name in self.names
         has_name_pattern = bool(self.name_substrings or self.name_suffixes)
         pattern_match = (
@@ -97,7 +108,7 @@ US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR = 0.25
 US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
     USCriticalTargetFitRequirement(
         requirement_id="federal_income_tax_amount",
-        label="federal income tax liability amount",
+        label="federal income tax after nonrefundable credits (Form 1040 line 22)",
         max_abs_relative_error=0.05,
         names=(
             "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024",
@@ -195,7 +206,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         # Decision d3800 / microcosm#168/#232: new 2024 builds target CMS 2024
         # OEP annualized APTC outlays ($127.04B) instead of stale TY2022 IRS
         # SOI PTC ($53.9B -> $60.4B AGI-aged); the legacy TY2022 SOI name stays
-        # listed so previously published releases still pass recertification.
+        # listed so previously published releases still pass their contract.
         names=(
             "cms_aca.oep2024.state_marketplace.us.annualized_aptc_outlays@2024",
             "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount@2024",
@@ -209,7 +220,7 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
         # Decision d3800 / microcosm#168/#232: new 2024 builds target CMS 2024
         # OEP APTC recipients (19.74M people) instead of stale TY2022 IRS SOI
         # PTC returns (7.84M); keep the legacy requirement_id, label, and TY2022
-        # SOI name so existing release contracts and recertification stay intact.
+        # SOI name so existing release contracts stay intact.
         names=(
             "cms_aca.oep2024.state_marketplace.us.aptc_recipients@2024",
             "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_returns@2024",
@@ -334,10 +345,35 @@ US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS = (
     ),
 )
 
+#: Table 1.4 dollar rows that the frame cannot yet fit within the blanket's
+#: 0.25, each with a wider bound of its own until its tracked fix lands. The
+#: blanket below excludes these names, so each row has exactly one bound. An
+#: entry is a ruling, and it names the issue whose fix removes it. An entry is
+#: not required, because releases published before the row was a target do
+#: not have it.
+US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS = (
+    USCriticalTargetFitRequirement(
+        requirement_id="soi_table_1_4_partnership_net_loss_amount_interim",
+        label="SOI Pub 1304 Table 1.4 partnership net loss amount (interim bound)",
+        # microcosm#2118 (ruling of 15 December 2026, microcosm#2088): the
+        # frame has too little partnership loss for each loss return. On the
+        # 5% household sample of the build at d005d5cfe, the 2.10 million loss
+        # returns fit, but the amount reached $101.2B of $183.6B (-44.9%),
+        # from $51.1B at base weights. The current national release reads
+        # $62.8B (-65.8%) on the same row, so 0.60 still fails a build at
+        # that level. Back to the blanket when microcosm#2118 is fixed.
+        max_abs_relative_error=0.60,
+        names=("irs_soi.ty2023.table_1_4.all.partnership_net_loss_amount@2024",),
+        allow_incumbent_improvement=False,
+        required=False,
+    ),
+)
+
 # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
 # within-tolerance-blocking by name pattern, not enumeration. The Build M live
 # default shipped capital-gain-distributions at +634.8% because no exact-name
 # entry covered it. There is no incumbent-improvement escape for this blanket.
+# The rows of US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS have their own bound.
 US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT = USCriticalTargetFitRequirement(
     requirement_id="soi_table_1_4_national_dollar_rows",
     label="SOI Pub 1304 Table 1.4 national dollar rows",
@@ -345,9 +381,15 @@ US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT = USCriticalTargetFitRequiremen
     name_substrings=(".table_1_4.",),
     name_suffixes=("_amount@2024",),
     allow_incumbent_improvement=False,
+    excluded_names=tuple(
+        name
+        for requirement in US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS
+        for name in requirement.names
+    ),
 )
 
 US_CRITICAL_TARGET_FIT_REQUIREMENTS = (
     *US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
     US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
+    *US_SOI_TABLE_1_4_INTERIM_FIT_REQUIREMENTS,
 )

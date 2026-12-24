@@ -20,7 +20,8 @@ Properties these tests check for generated inputs:
 - A household counts its members in a group's half-open age range, and only
   in its own state, so the fifteen groups count each person once.
 - The materialize stage binds the groups, and the compile's population rows
-  are their sums and the ladder's district shares of them.
+  are their sums and, for each district, the sum of its ACS age bands nested
+  in them (microcosm#2036).
   ``test_us_national_soi_nesting.py`` and ``test_us_target_nesting_county.py``
   test the population tier itself.
 """
@@ -45,11 +46,13 @@ from microcosm.build.us_runtime.fiscal_targets import (
     is_us_state_age_band_fact,
     us_state_age_band_population_totals,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
+from test_support.microcosm_build import us_population_tier
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    passing_self_employment_identity,
+    serve_staging_frame,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
@@ -57,7 +60,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
@@ -65,6 +68,10 @@ from test_support.paths import paths_for
 hypothesis = pytest.importorskip("hypothesis")
 from hypothesis import given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 _SETTINGS = settings(max_examples=60, deadline=None)
 #: Each example compiles the packaged reference feed, so fewer examples.
@@ -748,7 +755,9 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     The stub compile keeps the population tier real (decision 4 of
     microcosm#1760): the fixture's Vintage 2024 stand-in rows give each state
     its ladder total, and the Vintage 2025 age groups are the newer estimate,
-    so each state's total is the sum of its groups.
+    so each state's total is the sum of its groups. Each district has one ACS
+    age band of its ladder population, nested in its state's groups as the
+    compile nests them, and its row is the sum of its band (microcosm#2036).
     """
 
     from microcosm.build import ledger_artifact
@@ -777,8 +786,11 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
 
     def compile_registry(*_args, **kwargs):
         asked.append(kwargs)
+        nested = us_population_tier.with_nested_district_bands(
+            [*fixtures._input_specs(), *age_specs], {101: 30.0, 601: 40.0, 602: 60.0}
+        )
         return fiscal_targets._nest_soi_levels(
-            TargetRegistry([*fixtures._input_specs(), *age_specs], country="us"),
+            TargetRegistry(nested, country="us"),
             (),
             crosswalk=kwargs["congressional_district_vintage_crosswalk"],
             population_ladder=kwargs.get("population_ladder"),
@@ -810,19 +822,28 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     )
     for name in (
         "_require_local_hours",
-        "_require_acs_self_employment_identity",
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
+        "_require_local_spm_units",
+        # This state age fixture has no pension columns.
+        "_require_local_pensions",
         # The fixture's staging summary records no engine, which materialize
         # refuses (microcosm#1661); the release-tool tests cover that refusal.
         "_require_staging_engine",
         "log",
     ):
         monkeypatch.setattr(module, name, lambda *_a, **_k: None)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
+    monkeypatch.setattr(
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
+    )
+    # Materialize reads the staging H5 in parts (tracker task 3.1 · 7); this
+    # fixture's frame stands for each.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(
         module,
         "_with_local_take_up",
@@ -845,6 +866,14 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_: "stub")
     household_states = np.asarray([6, 6, 1, 6])
 
     def materialize(_frame, specs, **_kwargs):
@@ -866,7 +895,7 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     captured = {}
 
     def checkpoint(_struct, _matrix, specs, roles, _directory):

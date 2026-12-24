@@ -1,0 +1,1 @@
+The US child tax credit audit now names the source record when a national target is missing, nonnumeric or nonfinite. It checks both CSVs for UTF-8 encoding errors before replacing any output. Head-to-head scorecards cite functions and constants by name so the references survive line changes.

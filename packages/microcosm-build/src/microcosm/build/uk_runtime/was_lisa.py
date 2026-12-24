@@ -69,6 +69,10 @@ import pandas as pd
 from microcosm.build.gates import EXPLICIT_KIND, FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.uk_runtime.donor_aging import (
+    age_uk_donor,
+    declared_plan_name,
+)
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.hmrc_isa_statistics import (
@@ -97,7 +101,11 @@ from microcosm.build.uk_runtime.was_wealth import (
 from microcosm.build.uk_runtime.was_wealth import (
     recipient_predictors as was_household_predictors,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -790,6 +798,45 @@ def clean_was_lisa_donor(
         ),
     }
     return WASLISADonor(person=person, receipt=receipt)
+
+
+def age_was_lisa_donor(donor: WASLISADonor, stage: SourceStageSpec) -> WASLISADonor:
+    """Age the cleaned donor adults by the stage's declared plan.
+
+    The donor ages after its credibility rule, whose ceiling screens round-8
+    balances. Every column but the weight must be declared. A holder above the
+    ceiling keeps no balance (it is left out of the balance fit) before and
+    after. The receipt's credible-holder balance quantiles and mean are taken
+    again on the aged balances, so the realised receipt compares like with
+    like, and the aging receipt is added under ``donor_aging``.
+    """
+
+    plan = declared_plan_name(stage)
+    if plan is None:
+        return donor
+    person = donor.person
+    excluded = person[BALANCE_COLUMN].isna().to_numpy()
+    weight = person["weight"].to_numpy(dtype=float)
+    aged, aging_receipt = age_uk_donor(
+        person.assign(**{BALANCE_COLUMN: person[BALANCE_COLUMN].fillna(0.0)}),
+        plan=plan,
+        weights=weight,
+        columns=[column for column in person.columns if column != "weight"],
+    )
+    aged.loc[excluded, BALANCE_COLUMN] = np.nan
+    balance = aged[BALANCE_COLUMN].to_numpy(dtype=float)
+    credible = (aged["holds"].to_numpy() == 1) & ~excluded
+    receipt = dict(donor.receipt)
+    receipt["credible_holder_balance_quantiles"] = _weighted_quantiles(
+        balance[credible], weight[credible], (0.1, 0.25, 0.5, 0.75, 0.9)
+    )
+    receipt["credible_holder_weighted_mean_balance"] = (
+        float(np.average(balance[credible], weights=weight[credible]))
+        if credible.any()
+        else None
+    )
+    receipt["donor_aging"] = aging_receipt
+    return WASLISADonor(person=aged, receipt=receipt)
 
 
 def was_lisa_support_ranges(donor: pd.DataFrame) -> dict[str, tuple[float, float]]:
@@ -1544,6 +1591,7 @@ class UKWASLISAStageTransform:
             columns=columns,
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         columns = WASLISAColumns.from_parameters(
@@ -1595,6 +1643,7 @@ class UKWASLISAStageTransform:
             ),
             columns=columns,
         )
+        donor = age_was_lisa_donor(donor, self.stage)
         recipient = recipient_predictors(
             frame, self.engine, age_band_edges=columns.age_band_edges
         )
@@ -1652,11 +1701,11 @@ class UKWASLISAStageTransform:
             household_weights=household_weights,
         )
         holds = capped > 0.0
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         # Declared output order (the graph's cell order).
         person[OWNERSHIP_COLUMN] = holds
         person[BALANCE_COLUMN] = capped
-        household = household_table.copy()
+        household = copy_for_pandas_writes(household_table)
         household[HOUSEHOLD_BALANCE_COLUMN] = _household_totals(
             recipient["person_household_id"].to_numpy(), capped, household_ids
         )
@@ -1720,7 +1769,7 @@ class UKWASLISAStageTransform:
         }
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

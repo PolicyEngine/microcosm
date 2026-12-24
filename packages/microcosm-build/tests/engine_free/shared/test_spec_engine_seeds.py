@@ -10,6 +10,7 @@ import pytest
 
 from microcosm.build.spec_engine.canonical import canonical_json_bytes
 from microcosm.build.spec_engine.seeds import (
+    LEGACY_V1_1_PROTOCOL,
     LEGACY_V1_PROTOCOL,
     SeedProtocol,
     source_inventory_sha256,
@@ -89,6 +90,30 @@ EXPECTED_LEGACY_V1_SITES = {
     "workers_compensation_training_cap",
 }
 
+EXPECTED_HUMANITARIAN_LABELS = (
+    "paroled_one_year:afghanistan",
+    "paroled_one_year:ukraine",
+    "paroled_one_year:nicaragua",
+    "paroled_one_year:venezuela",
+    "refugee",
+    "asylee",
+    "deportation_withheld",
+    "tps:venezuela",
+    "tps:el_salvador",
+    "tps:honduras",
+    "tps:nicaragua",
+    "tps:nepal",
+    "tps:other_designated",
+)
+EXPECTED_LEGACY_V1_1_ADDITIONS = {
+    "immigration_arrival_year_draw",
+    *(
+        f"immigration_humanitarian_{label.replace(':', '_')}_{phase}"
+        for label in EXPECTED_HUMANITARIAN_LABELS
+        for phase in ("assignment", "reconciliation")
+    ),
+}
+
 # Independent audit oracle: each ledger id must retain a current source home.
 # Paths are repository-relative, not copied from the protocol implementation.
 AUDITED_SOURCE_BY_SITE = {
@@ -146,8 +171,13 @@ AUDITED_SOURCE_BY_SITE = {
         (
             "immigration_ead_workers_assignment",
             "immigration_ead_students_assignment",
+            *sorted(EXPECTED_LEGACY_V1_1_ADDITIONS),
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
+    ),
+    **dict.fromkeys(
+        ("child_disability_donor_draw", "child_disability_tie_draw"),
+        "packages/microcosm-build/src/microcosm/build/us_runtime/child_disability_donor.py",
     ),
     "ssi_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/ssi_take_up.py",
     "medicaid_take_up_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/medicaid_take_up.py",
@@ -259,10 +289,17 @@ def test_f0_legacy_protocol_contains_no_block_first_draw_site() -> None:
 
 
 def test_audited_source_manifest_is_independent_and_total() -> None:
-    assert set(AUDITED_SOURCE_BY_SITE) == EXPECTED_LEGACY_V1_SITES
-    assert set(AUDITED_SOURCE_BY_SITE) == {site.id for site in LEGACY_V1_PROTOCOL.sites}
+    assert set(AUDITED_SOURCE_BY_SITE) == (
+        EXPECTED_LEGACY_V1_SITES
+        | EXPECTED_LEGACY_V1_1_ADDITIONS
+        | {"child_disability_donor_draw", "child_disability_tie_draw"}
+    )
+    assert set(AUDITED_SOURCE_BY_SITE) == {
+        site.id
+        for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL)
+        for site in protocol.sites
+    }
     root = _TEST_PATHS.repository
-    kernel_by_id = {kernel.id: kernel for kernel in LEGACY_V1_PROTOCOL.kernels}
     stochastic_anchors = (
         "default_rng",
         "SeedSequence",
@@ -280,13 +317,70 @@ def test_audited_source_manifest_is_independent_and_total() -> None:
         module = (
             relative.split("/src/", maxsplit=1)[1].removesuffix(".py").replace("/", ".")
         )
-        site = LEGACY_V1_PROTOCOL.site(site_id)
+        protocol = (
+            LEGACY_V1_PROTOCOL
+            if site_id in EXPECTED_LEGACY_V1_SITES
+            else LEGACY_V1_1_PROTOCOL
+        )
+        kernel_by_id = {kernel.id: kernel for kernel in protocol.kernels}
+        site = protocol.site(site_id)
         source_modules = kernel_by_id[site.kernel].source_modules
         assert module in source_modules, site_id
         if "stable_identity_uniforms" in source:
             # The shared helper computes the site's draw, so the kernel
             # attests its source too (microcosm#1585).
             assert "microcosm.build.stochastic_assignment" in source_modules, site_id
+
+
+def test_immigration_status_keys_and_arrival_clock_are_independent() -> None:
+    status_sites = {
+        site.id
+        for site in LEGACY_V1_1_PROTOCOL.sites
+        if site.id.startswith(("immigration_humanitarian_", "immigration_ead_"))
+        and site.id.endswith("_assignment")
+    }
+    assert len(status_sites) == 13 + 2
+    for site_id in status_sites:
+        assert LEGACY_V1_1_PROTOCOL.site(site_id).seed_material[2:] == (
+            "acs_2024_1yr:SERIALNO:SPORDER_if_explicit_acs_local_keys",
+            "source_year:source_household_id:source_person_id_if_complete",
+            "else_source_year:source_person_id_if_complete",
+            "else_person_id",
+        )
+    pair_key = ("source_year:source_person_id_if_present", "else_person_id")
+    clock = LEGACY_V1_1_PROTOCOL.site("immigration_arrival_year_draw")
+    assert clock.seed_material == (
+        "build_model_seed",
+        "literal_salt=immigration:arrival_year",
+        *pair_key,
+    )
+    for site_id in (
+        "immigration_ead_workers_assignment",
+        "immigration_ead_students_assignment",
+    ):
+        assert LEGACY_V1_PROTOCOL.site(site_id).seed_material[2:] == pair_key
+
+
+def test_humanitarian_transfer_draws_use_lineage_and_positive_residuals() -> None:
+    for label in EXPECTED_HUMANITARIAN_LABELS:
+        prefix = f"immigration_humanitarian_{label.replace(':', '_')}"
+        assignment = LEGACY_V1_1_PROTOCOL.site(f"{prefix}_assignment")
+        assert assignment.seed_material[1] == f"literal_salt=immigration:{label}"
+        assert assignment.draw_condition == "only_when_target_is_positive"
+
+        transfer = LEGACY_V1_1_PROTOCOL.site(f"{prefix}_reconciliation")
+        assert transfer.seed_material == (
+            "build_model_seed",
+            f"literal_salt=acs_transfer:immigration:{label}",
+            "source_year:source_household_id:source_person_id_if_complete",
+            "else_source_year:source_person_id_if_complete",
+            "else_person_id",
+        )
+        assert transfer.consumption_order == (
+            "all_person_rows_then_mutable_unselected_category_origin_window_pool_mask",
+            "one_stateless_hash_per_row",
+        )
+        assert transfer.draw_condition == "select_only_when_residual_target_is_positive"
 
 
 def test_exact_blake2b_salts_keys_candidates_and_absence_conditions() -> None:
@@ -403,9 +497,16 @@ def test_acs_family_pattern_seed_and_label_golden_vectors() -> None:
 
 
 def test_kernel_attestations_are_recomputed_from_logical_source_inventory() -> None:
-    for kernel in LEGACY_V1_PROTOCOL.kernels:
-        assert all("/" not in module for module in kernel.source_modules)
-        assert source_inventory_sha256(kernel.source_modules) == kernel.source_sha256
+    for protocol in (LEGACY_V1_PROTOCOL, LEGACY_V1_1_PROTOCOL):
+        for kernel in protocol.kernels:
+            assert all("/" not in module for module in kernel.source_modules)
+            assert (
+                source_inventory_sha256(kernel.source_modules) == kernel.source_sha256
+            )
+        direct = next(k for k in protocol.kernels if k.id == "legacy_v1_direct_draws")
+        assert (
+            "microcosm.build.us_runtime.acs_local_immigration" in direct.source_modules
+        ) == (protocol is LEGACY_V1_1_PROTOCOL)
     assert all(site.rng_version for site in LEGACY_V1_PROTOCOL.sites)
     qrf_sites = [
         site for site in LEGACY_V1_PROTOCOL.sites if site.kernel == "regime_gated_qrf"
@@ -490,24 +591,58 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
-    None
-):
-    from microcosm.build.spec_engine.seeds import (
-        F0_SEED_PROTOCOLS,
-        LEGACY_V1_1_PROTOCOL,
-        LEGACY_V1_PROTOCOL,
-    )
+def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
+    from microcosm.build.spec_engine.seeds import F0_SEED_PROTOCOLS
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
+    assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_PROTOCOL.sites
+    } == child_draws | EXPECTED_LEGACY_V1_1_ADDITIONS
+    assert {
+        LEGACY_V1_1_PROTOCOL.site(site).seed_material[1:] for site in child_draws
+    } == {
+        ("literal_salt=child_disability:donor", "person_source_id"),
+        ("literal_salt=child_disability:tie", "person_source_id"),
+    }
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
+    # Any byte edit to a module the protocol attests moves this digest: last,
+    # microcosm#2040's gate probability in microcosm.fit.qrf, the SNAP state
+    # stage's supplied anchor, draw keys and rates for units outside the
+    # domain (microcosm#1712 part B), and the PUF donor aging (microcosm#1248),
+    # whose donor-level pin receipt gives no donor level since 17 Dec.
+    # Taking the national gates' thresholds from us/checks.json alone
+    # (microcosm#1585 item 11) moves it again: eight attested modules'
+    # bytes change.
+    # microcosm#2040's regularised sign gate in microcosm.fit.qrf, with the
+    # shared classifier's settings in microcosm.fit.categorical, moves it
+    # again.
+    # microcosm#453's fixed-cutoff callback for the child SSI stage in
+    # source_runtime and the under-18 band's exact capacity and reporter
+    # floor in ssi_take_up move it again.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again.
+    # The capital-gains tail reading its input tables without copying them
+    # moves it again: its bytes change, and no draw does.
+    # One check file per country (microcosm#2174) moves it again: attested
+    # modules name us/checks.json.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again: each
+    # QRF seed site's rng_version names the installed scikit-learn.
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves it again through its attested bytes. No
+    # draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "0cd33ffdf18e8392f092c8ee770c1bbbf45c7da8994341929cdba5c26bcc16c1"
+        == "6adc39ef13d70cc41cbc532b193bd1cf758d6dcc71bea1ca7f5462544b060021"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
@@ -521,7 +656,6 @@ def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]

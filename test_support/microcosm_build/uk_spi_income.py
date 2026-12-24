@@ -54,7 +54,7 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 
 _REPO_ROOT = _TEST_PATHS.repository
-_PINNED_SPI_DONOR_PATH = _REPO_ROOT / "inputs" / "spi" / "put2223uk.tab"
+_PINNED_SPI_DONOR_PATH = _REPO_ROOT / "inputs" / "spi" / SPI_DONOR_FILENAME
 
 
 @dataclass(frozen=True)
@@ -388,31 +388,39 @@ def _write_donor(path: Path, *, drop: str | None = None) -> None:
             "SPA": [0, 0, 1, 1],
         }
     )
-    employment = (
-        (donor["PAY"] + donor["EPB"] - donor["EXPS"]).clip(lower=0.0)
-        + donor["INCPBEN"]
-        + donor["OSSBEN"]
-        + donor["TAXTERM"]
-        + donor["UBISJA"]
-        + donor["MOTHINC"]
-    )
-    self_employment = (donor["PROFITS"] - donor["CAPALL"] - donor["LOSSBF"]).clip(
-        lower=0.0
-    )
-    donor["TEI"] = (
-        employment
-        + donor["OTHERINC"]
-        + donor["SRP"]
-        + donor["PENSION"]
-        + self_employment
-    )
-    donor["TII"] = (
-        donor["OTHERINV"] + donor["DIVIDENDS"] + donor["INCPROP"] + donor["INCBBS"]
-    )
-    donor["TI"] = donor["TEI"] + donor["TII"]
+    donor = _with_exact_spi_totals(donor)
     if drop is not None:
         donor = donor.drop(columns=[drop])
     donor.to_csv(path, sep="\t", index=False)
+
+
+def _with_exact_spi_totals(frame: pd.DataFrame) -> pd.DataFrame:
+    """The tape with Annex A's TEI, TII and TI set from each record's leaves."""
+
+    frame = frame.copy()
+    employment = (
+        (frame["PAY"] + frame["EPB"] - frame["EXPS"]).clip(lower=0.0)
+        + frame["INCPBEN"]
+        + frame["OSSBEN"]
+        + frame["TAXTERM"]
+        + frame["UBISJA"]
+        + frame["MOTHINC"]
+    )
+    self_employment = (frame["PROFITS"] - frame["CAPALL"] - frame["LOSSBF"]).clip(
+        lower=0.0
+    )
+    frame["TEI"] = (
+        employment
+        + frame["OTHERINC"]
+        + frame["SRP"]
+        + frame["PENSION"]
+        + self_employment
+    )
+    frame["TII"] = (
+        frame["OTHERINV"] + frame["DIVIDENDS"] + frame["INCPROP"] + frame["INCBBS"]
+    )
+    frame["TI"] = frame["TEI"] + frame["TII"]
+    return frame
 
 
 def _bypass_reviewed_donor_identity(monkeypatch: pytest.MonkeyPatch) -> None:

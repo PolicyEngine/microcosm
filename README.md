@@ -227,13 +227,35 @@ whose `--release-role` builds either the national or the dense line;
 `tools/build_uk_rowwise_candidate.py` is a stub over the same driver) stage
 version 2 staging run files to `policyengine/populace-uk-staging` under the
 same switch. The build command also **stages the finished dataset bundle** it built,
-national, dense or exact-count, under `staged/<run_id>/` in the
-private `policyengine/populace-uk-private` repository so the team can inspect
-it without publishing it (the build's emitter uploads it): `releases/` and `releases.json` are untouched, the
+national, dense or exact-count, under `staged/<run_id>/` in the repository
+its release's dataset registry entry names (`DatasetSpec.staged_bundle_repo`)
+so the team can inspect it without publishing it (the build's emitter uploads
+it): `releases/` and `releases.json` are untouched, the
 release contract is not consulted, and a `releasable: false` size run stages
-like any other. Fetch a bundle with `tools/fetch_uk_staged_dataset.py`;
-re-stage a finished run directory with `tools/stage_uk_rowwise_candidate.py`.
+like any other. Re-stage a finished run directory with
+`tools/stage_uk_rowwise_candidate.py`.
 See [docs/uk-staging-operations.md](docs/uk-staging-operations.md).
+
+A build folder of any release, as the US national, US local-area and UK
+builders write it (`<out>/releases/<release>/`), is staged as one bundle
+with `microcosm-stage-release-build`:
+
+```bash
+uv run microcosm-stage-release-build <out>/releases/<release> \
+  [--artifact-root <artifact-root>] [--run-id <run ID>] [--local-only]
+```
+
+It hands every file the folder's release manifest lists, with its role, to a
+short-lived emitter of its own, under `staged/<run ID>/` (the run ID is the
+build's name unless `--run-id` names another) in the release's
+`staged_bundle_repo`, or the repository `--repo-id` names. No check runs, and
+the build folder is never written: `staged_manifest.json`, `sha256sums.txt`
+and the delivery record `staged_dataset.json` go to `<out>/staged/<run ID>/`
+(or `--sidecar-dir`). The emitter uploads with the machine's Hugging Face
+credential, which must be able to write the destination; the command checks
+that first. Fetch a staged bundle of any release, checking every digest, with
+`tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
+(`--repo-id` names the repository directly).
 
 See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the measured memory,
 disk, and CPU footprint of developing and building locally (and what to budget
@@ -251,7 +273,7 @@ knowable defect surfaces:
 uv run python tools/preflight_us_release_gates.py \
   --base-h5 out/base-m/base_populace_us_2024_puf_support.h5 \
   --selection-source-manifest inputs/buildm_keogh_swap_selection_source.json \
-  --export-input-mass-reference-h5 forensics/populace_us_2024.h5
+  --export-input-mass-reference-record runs/<run>/reference/input_mass_reference.json
 ```
 
 It is read-only against the H5 artifacts and reports, per check, `PASS` /
@@ -265,11 +287,13 @@ AT-RISK only, `0` clean):
    structural zero after the solve. Direct-column targets are checked;
    engine-derived measures are marked *not statically checkable* (pass
    `--ledger-facts` to compile the target surface).
-3. **Export-mass parity risk** — each export-mass column's pool mass at *base*
-   weights against its reference band, honoring the release tool's
-   `US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS` register (reused, never
-   re-declared). A column out of band pre-solve is flagged for review. Against
-   a reference where no record holds `s_corp_income`, the pool's
+3. **Export-mass parity risk** — the release's export input-mass check, run
+   with the pool at *base* weights as its candidate, against the run's
+   reference record: the national line's current build, which route A
+   resolves at `--resolve` (microcosm#2088). It uses the values `us/checks.json`
+   pins and the receipts `us/input_mass_reviewed_exclusions.json` holds for
+   that build. A column the check fails pre-solve is flagged for review.
+   Against a reference where no record holds `s_corp_income`, the pool's
    `partnership_income` counts both columns when a pool record with nonzero
    weight holds it, as the export gate's candidate does, and the check's
    details then name both columns.
@@ -374,9 +398,12 @@ never as a release refusal. The checks:
   is AT-RISK when an owner matches the build's degraded-mode line, because
   with other terminal failures on record an evidence certification ships it.
 - **`export_input_mass`** runs the export input-mass gate with the staged
-  frame standing in for the export. It classifies the
-  `US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS` register as the gate does: `used`,
-  `below_reference_floor` or `unused`. The gate and this check read a reference
+  frame standing in for the export, against the run's current-build record
+  (`--export-input-mass-reference-record`; without one the check is SKIPPED).
+  Each column's verdict comes from the gate's drift table. It classifies the
+  receipts `us/input_mass_reviewed_exclusions.json` holds for that build as the
+  gate does: `used`, `below_reference_floor` or `unused`. The gate and this
+  check read a reference
   where no record holds `s_corp_income` as one from before microcosm#1261 split
   Schedule E line 32: they count `partnership_income` plus `s_corp_income` as
   the candidate's `partnership_income`, and the gate's details name both
@@ -502,15 +529,13 @@ as a donor for the ACS local chain, as a build of
 `microcosm-us-2024-receipt-donor`, a release that is never the repository's
 default.
 
-A [compatibility recertification](docs/us-compatibility-recertification.md)
-republishes a published US calibration build byte for byte as a new build of
-the national release,
-with a measured `compatible_model_packages` claim for a newer policyengine-us:
-a loader replay under the tested country, Core and calculator wheels, the engine's reviewed column
-changes, and the drift of the critical rows and headline totals between the
-built-with and tested engines. It never recalibrates. Publication refuses a
-child until the Hub serves the carried manifest bytes for its parent: from the
-parent's build folder, or from its tag for a parent that keeps only its tag.
+Microcosm no longer makes or publishes
+[US compatibility recertifications](docs/us-compatibility-recertification.md),
+builds that republished a published US calibration build byte for byte with a
+measured claim for a newer policyengine-us. policyengine.py's
+`scripts/bundle.py check-compatibility` replaces them, and
+`microcosm-publish-release-build` refuses one. The one published
+recertification still loads by name with `microcosm.data.load("us", build=...)`.
 
 The non-default ACS local-area chain (`tools/build_us_acs_local_release.py`)
 calibrates to the SOI `state` surface by default, the 4,459-target contract of
@@ -554,7 +579,10 @@ is report-only: it passes, and records what it measured in `gate_summary.json`,
 the build manifest's `gates` and the reviewed limitation
 `district_effective_sample_size_gate`. With `--district-ess-gate-blocking`, a
 failing gate stops finalize, and package refuses a gate report that finalize
-did not block on at the same floors.
+did not block on at the same floors. When the calibration summary records the
+districts' Kish ESS over distinct source households, the gate also reports
+both floors on it (`distinct_households`) and the limitation says what it
+found; that report never changes whether the gate passes.
 
 Current UK national and rowwise builders use that same schema and writer. The
 UK extension is fully typed: weight summaries, zero-weight strata,
@@ -627,8 +655,7 @@ annual build) on a sample of 2,000 households chosen with a seed fixed in
 `microcosm.build.release_simulation`, with their weights scaled to the
 file's total weight, for the year the file stores. It runs in a throwaway
 `uv` environment with the model package, policyengine-core and Python
-(major and minor) versions the build records (the versions a compatibility
-recertification's loader receipt tested; Python from the build manifest's
+(major and minor) versions the build records (Python from the build manifest's
 `runtime.python`, else `code.runtime.python`, else, for a build that records
 none, such as a UK dense build, the command's own), and refuses the build when
 the simulation fails or when `household_net_income`, `income_tax` or one of the
@@ -721,17 +748,17 @@ for the collector to accept it (`collector_submission`). A release left with
 no current build sends nothing (`NO_CURRENT_BUILD`), which the command
 reports as a warning. The publish and promote commands' JSON
 carries `"change"` too, and `"withdrawn": null`: they cannot tell. `microcosm.data.load` loads a withdrawn build only when `build=`
-pins it, with a warning. A compatibility recertification or an annual
-projection whose parent or base is a build-folder build is refused before
-anything is handed over when `releases.json` withdrew or no longer lists that
-build, and the UK cut reference refuses a withdrawn build.
+pins it, with a warning. An annual projection whose base is a build-folder
+build is refused before anything is handed over when `releases.json` withdrew
+or no longer lists that build, and the UK cut reference refuses a withdrawn
+build.
 
 **The US releases.** `policyengine/populace-us` has six releases
 (`microcosm.data.contract.US_RELEASES`):
 
 | Release | Role in `releases.json` | Builds | Dataset file a new build declares |
 | --- | --- | --- | --- |
-| `microcosm-us-2024-national` | `national`, the repository's default | calibrated national builds, SPM source enrichments, compatibility recertifications, exact-k builds | `microcosm_us_2024.h5` |
+| `microcosm-us-2024-national` | `national`, the repository's default | calibrated national builds, SPM source enrichments, exact-k builds, and the one compatibility recertification published before Microcosm stopped making them | `microcosm_us_2024.h5` |
 | `microcosm-us-2024-local` | `local_area` | ACS local-area builds | `microcosm_us_2024_acs_local.h5` |
 | `microcosm-us-2024-receipt-donor` | `national`, never the default | receipt-qualified donors | `microcosm_us_2024_receipt_qualified.h5` |
 | `microcosm-us-2024-evidence` | `national`, never the default | evidence-tier builds | `microcosm_us_2024.h5` |
@@ -744,8 +771,7 @@ alike. The seven builds the switch moved into
 folders keep their `populace_us_2024…` file names. `microcosm.data.load("us")`
 accepts either dataset name for a build listed in `releases.json`
 (`DatasetSpec.build_folder_filename`), while the release contract requires the
-new name of every new build. A recertification renames only its H5: the
-calibration file it carries keeps its parent's name. Promoting a national
+new name of every new build. Promoting a national
 build makes it the US default, the build `microcosm.data.load("us")` loads.
 
 Every US writer writes its build to `releases/<release>/` under its output
@@ -755,24 +781,22 @@ them into the build-folder layout with
 `microcosm.data.build_folder_manifests.rewrite_release_dir`. The national
 builder (which the exact-k launcher runs) and the ACS package stage print
 `publish_command` and `promote_command`, the two commands above for
-`policyengine/populace-us`. A source enrichment or a recertification is
-certified before it is published, so its builder prints no commands; its
-runbook gives them. For a US build, `microcosm-publish-release-build` also:
+`policyengine/populace-us`. A source enrichment is certified before it is
+published, so its builder prints no commands; its runbook gives them. For a
+US build, `microcosm-publish-release-build` also:
 
-- runs the release contract, which checks an ACS local-area build, a source
-  enrichment and a recertification by their own rules, or, for a build of
+- refuses a compatibility recertification before any other check;
+- runs the release contract, which checks an ACS local-area build and a source
+  enrichment by their own rules, or, for a build of
   `microcosm-us-2024-evidence`, the evidence contract;
 - refuses a build whose `dataset_role` gives a different role from its
   release's, so an ACS local-area build can't be published into the national
   release, or a national build into the local-area one;
-- takes `--parent-h5` and `--compatibility-wheel` for a source enrichment, and
-  `--compatibility-wheel` alone for a recertification, and refuses them for
-  any other build;
-- hands a recertification to the emitter only once the Hub shows its parent
-  published with the manifest the recertification carries.
+- takes `--parent-h5` and `--compatibility-wheel` for a source enrichment,
+  and refuses them for any other build.
 
-A build that names another build (an SPM enrichment or a recertification its
-parent, an ACS build its donor) names a build in a folder by `repo_id`,
+A build that names another build (an SPM enrichment its parent, an ACS build
+its donor) names a build in a folder by `repo_id`,
 `release` and `build`, with its digests and no `revision`. A tag reference
 (`revision` with `build_id` or `release_id`) stays valid for a build that keeps
 only its tag, so existing builds' references keep working.
@@ -976,4 +1000,4 @@ the SHA-256 of every local file the release manifest lists and refuses a
 mismatch; it also refuses a national release whose manifest omits one of
 those five files, or whose certification's `candidate.sha256` differs from the
 SHA-256 the manifest records for the national dataset. Exact-k releases
-accept only the schema-4 check report.
+accept only the schema-5 check report.

@@ -8,7 +8,7 @@ Gate evaluation and persistence use the shared battery and graph artifacts.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -17,7 +17,7 @@ import numpy as np
 from scipy import sparse
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.gate_battery import EvidenceContext, GateOutcome, part_manifest
 from microcosm.build.uk_runtime.calibration_run import (
     uk_aggregate_admin_totals,
     uk_cgt_projection_artifact,
@@ -37,6 +37,13 @@ _LOCAL_FIT_GATES = frozenset(
     {"uk_local_target_fit", "uk_local_per_family_fit", "uk_local_area_support"}
 )
 _LOCAL_LEVELS = frozenset({"constituency", "local_authority", "la", "brma"})
+#: The stages a full build's report leaves out: ``calibration.household_base``,
+#: which runs before the graph, the certifier's ``national_release.final``, and
+#: ``local_release.final``, which the candidate pre-flight decides on the
+#: finished build.
+_OUTSIDE_THE_FULL_BUILD = frozenset(
+    {"calibration.household_base", "national_release.final", "local_release.final"}
+)
 
 
 def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str, str]]:
@@ -72,19 +79,84 @@ def _scope(selection_receipt: Mapping[str, Any] | None) -> tuple[bool, dict[str,
     return has_local, excluded
 
 
+#: The run condition the three local fit entries apply under
+#: (``uk/checks.json``): whether the build's target selection includes local
+#: targets.
+UK_LOCAL_TARGETS_SELECTED = "uk_local_targets_selected"
+#: The run condition the two checks of a household-base file apply under:
+#: whether the build reads its household base from a file (``--input-h5``,
+#: and every national build) rather than composing it (``--spine-request``).
+UK_HOUSEHOLD_BASE_FROM_FILE = "uk_household_base_from_file"
+#: The run condition the national build's own household-base entries apply
+#: under; a local-area build states it false.
+UK_NATIONAL_ROLE = "uk_national_role"
+
+
 def uk_full_gate_manifest(
     selection_receipt: Mapping[str, Any] | None = None,
     *,
     source: GatesManifest | None = None,
 ) -> GatesManifest:
-    """Return every declared UK gate, except explicitly inapplicable fit checks."""
+    """Return every UK gate the full build's graph evaluates, the same
+    manifest for every build: each declared entry except those of the stages
+    the build runs outside its graph, or that a later tool runs
+    (:data:`_OUTSIDE_THE_FULL_BUILD`).
+
+    A build whose selection has no local targets runs the three local fit
+    entries under :func:`uk_full_gate_conditions`, where they record
+    ``not_applicable``; the selection is still checked here.
+    """
     source = load_country_spec("uk").gates if source is None else source
-    _, exclusions = _scope(selection_receipt)
+    _scope(selection_receipt)
+    phases = tuple(
+        stage for stage in source.phases if stage not in _OUTSIDE_THE_FULL_BUILD
+    )
     return replace(
         source,
         policy=f"{source.policy}; full_build_scope",
-        gates=tuple(entry for entry in source.gates if entry.id not in exclusions),
+        phases=phases,
+        gates=tuple(entry for entry in source.gates if entry.phase in phases),
     )
+
+
+def uk_full_gate_conditions(
+    selection_receipt: Mapping[str, Any] | None = None,
+) -> dict[str, bool]:
+    """The run conditions of a full build's checks: the local fit entries
+    apply only when the selection includes local targets."""
+    has_local, _ = _scope(selection_receipt)
+    return {UK_LOCAL_TARGETS_SELECTED: has_local}
+
+
+def uk_full_build_part_conditions(
+    part: str,
+    selection_receipt: Mapping[str, Any] | None = None,
+    *,
+    household_base_from_file: bool,
+) -> dict[str, bool] | None:
+    """The run conditions every run of one part of a local-area build states.
+
+    Exactly the conditions the part's entries apply under, each with the
+    build's value, or ``None`` for a part whose entries use none: a run
+    refuses a condition no entry uses (``gate_battery.run_conditions``), and
+    carrying a saved stage into a part needs the same conditions in every run
+    of it (``check_run``). A local-area build is never the national one, its
+    selection decides whether local targets are selected, and
+    ``household_base_from_file`` says whether it reads its household base
+    from a file.
+    """
+    has_local, _ = _scope(selection_receipt)
+    values = {
+        UK_LOCAL_TARGETS_SELECTED: has_local,
+        UK_HOUSEHOLD_BASE_FROM_FILE: bool(household_base_from_file),
+        UK_NATIONAL_ROLE: False,
+    }
+    used = {
+        entry.applies_when.condition
+        for entry in part_manifest(load_country_spec("uk").gates, part).gates
+        if entry.applies_when is not None
+    }
+    return {name: values[name] for name in sorted(used)} or None
 
 
 def uk_full_gate_scope_receipt(
@@ -310,37 +382,45 @@ def build_full_gate_context(
 
 
 def classify_full_gate_outcomes(
-    report,
+    outcomes: Iterable[GateOutcome],
     *,
     sample_fraction: float,
     release_candidate: bool,
 ) -> dict[str, object]:
     """Preserve declaration enforcement and the existing local export exception.
 
-    The combined driver exports a diagnostic candidate after failures of its
-    five local fit/support/weight checks, but stops on a non-passing geography
-    ladder check. Below f100 those five checks are recorded without
-    enforcement. The local BRMA domain recheck retired when the dense line
-    took its areas from the spine, whose transferred gate checks the column
-    (``uk_brma_enum_domain``, microcosm#931).
+    ``outcomes`` are the outcomes of one or more stages, as a stage run
+    returns them. The combined driver exports a diagnostic candidate after
+    failures of its five local fit/support/weight checks, but stops on a
+    non-passing geography ladder check. Below f100 those five checks are
+    recorded without enforcement. The local BRMA domain recheck retired when
+    the dense line took its areas from the spine, whose transferred gate
+    checks the column (``uk_brma_enum_domain``, microcosm#931).
     All newly included national/source checks keep the shared battery's own
     BLOCKS_ARTIFACT policy, including its declared missing-evidence rules.
     """
-    from microcosm.build.gate_battery import GatePhaseReport, GateStatus
-    from microcosm.build.uk_runtime.gate_scopes import UK_LOCAL_GATE_SCOPE
+    from microcosm.build.gate_battery import (
+        GateStatus,
+        blocking_outcomes,
+        part_manifest,
+    )
 
-    if not isinstance(report, GatePhaseReport):
-        raise TypeError("Classify a validated GatePhaseReport, not unbound JSON.")
+    outcomes = tuple(outcomes)
+    if not all(isinstance(outcome, GateOutcome) for outcome in outcomes):
+        raise TypeError("Classify validated GateOutcome objects, not unbound JSON.")
     if not 0.0 < sample_fraction <= 1.0:
         raise ValueError("sample_fraction must be in (0, 1].")
     structural_local = {"uk_local_geography_ladder_post_calibration"}
-    local_export_exception = set(UK_LOCAL_GATE_SCOPE) - structural_local
+    local_export_exception = {
+        entry.id
+        for entry in part_manifest(load_country_spec("uk").gates, "local").gates
+    } - structural_local
     blocking = {
         outcome.entry.id
-        for outcome in report.blocking_outcomes(release_candidate=release_candidate)
+        for outcome in blocking_outcomes(outcomes, release_candidate=release_candidate)
     }
     stop, exported_failures, unenforced, diagnostic = [], [], [], []
-    for outcome in report.outcomes:
+    for outcome in outcomes:
         gate_id = outcome.entry.id
         if gate_id in structural_local and outcome.status is not GateStatus.PASSED:
             stop.append(gate_id)

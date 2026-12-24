@@ -213,6 +213,7 @@ class _TargetKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
+        from .. import reviewed_exclusions
         from . import (
             full_targets,
             high_value_homes,
@@ -253,9 +254,11 @@ class _TargetKernel(KernelBase):
             # directly, not listed: the module also loads the registers only
             # the validation checks read, which no listed module may. Its
             # input-mass gate counts source households with receipt_counts
-            # (microcosm#1095), hashed beside it.
+            # (microcosm#1095), hashed beside it, and its receipts' windows
+            # are the shared reviewed exclusions' (microcosm#2088).
             weighted_integrity,
             receipt_counts,
+            reviewed_exclusions,
             *uk_target_compile_modules(),
             # The canonical encoding of the artifacts all four kernels store
             # and read (microcosm#931). What only one of them computes

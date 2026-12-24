@@ -1,0 +1,664 @@
+"""Belgium's income comparisons, with roles, labels and overlaps."""
+
+import json
+from copy import deepcopy
+from hashlib import sha256
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.build.transport.artifact_types import COMPARISON_TYPE
+from microcosm.build.transport.target_kernels import TAKEUP_COMPARE
+from microcosm.frame import WeightKind, Weights
+from microcosm.graph import ArtifactOutput, KernelContext, Node, Slice
+from test_support.microcosm_build.be_pay_off import turn_pay_off
+from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
+from tools import report_be_work_income as report
+
+FACTS = paths_for("microcosm-build").tests / "fixtures/be_work_income_comparators.jsonl"
+#: Every compared row but the two RSZ rows, whose facts aren't in the fixture.
+COMPARED = {
+    "holdout_references": [
+        "eurostat_d51a_c1_individual_income_tax",
+        "fpb_net_mixed_income",
+        "onss_worker_personal_contributions",
+    ],
+    "diagnostic_references": ["fpb_gross_wages_and_salaries"],
+}
+PUBLISHED = {
+    "eurostat_d51a_c1_individual_income_tax": 75_791_100_000,
+    "fpb_net_mixed_income": 39_834_000_000,
+    "onss_worker_personal_contributions": 21_671_032_608.14,
+    "fpb_gross_wages_and_salaries": 240_536_000_000,
+}
+
+
+READ = builder.read
+
+
+@pytest.fixture
+def switch_on():
+    """The packaged pay rows and exemptions, which hold the switch on."""
+    references, selection = READ("precal_references"), READ("reference_selection")
+    assert builder.pay_step_released(references, selection) is True
+    return {"precal_references": references, "reference_selection": selection}
+
+
+@pytest.fixture
+def references():
+    """Copies with only the compared rows active."""
+    documents = {name: builder.read(name) for name in builder.COMPARISON_NODES}
+    for resource, document in documents.items():
+        for row in document["target_references"]:
+            active = row["name"] in COMPARED[resource]
+            row["metadata"]["activation_status"] = "active" if active else "parked"
+    return documents
+
+
+NOTHING_EXEMPT = {"schema_version": 1, "resources": {}}
+
+
+def _compare(row, person):
+    node = Node(
+        row["id"],
+        row["kernel"],
+        population=row["population"],
+        sources=("facts",),
+        inputs=tuple(Slice(i["entity"], tuple(i["columns"])) for i in row["inputs"]),
+        params={
+            **row["params"],
+            "references_sha256": "a" * 64,
+            "entities": tuple(row["params"]["entities"]),
+        },
+        artifact_outputs=(ArtifactOutput("comparison", COMPARISON_TYPE),),
+    )
+    result = TAKEUP_COMPARE.run(
+        KernelContext(
+            node=node,
+            tables={
+                "person": person,
+                "household": pd.DataFrame(
+                    {"household_id": [1, 2], "source_household_id": ["a", "b"]}
+                ),
+            },
+            weights={
+                "household": Weights(
+                    np.array([1_000.0, 2_000.0]), WeightKind.CALIBRATED
+                )
+            },
+            strata=pd.Series(["s"] * 3, name="stratum"),
+            params=node.params,
+            rng=np.random.default_rng(0),
+            sources={"facts": FACTS},
+            artifacts={},
+        )
+    )
+    return json.loads(result.artifacts["comparison"])
+
+
+def test_the_facts_match_their_provenance_and_the_feed():
+    provenance = json.loads(
+        FACTS.with_name(FACTS.name + ".provenance.json").read_text()
+    )
+    raw = FACTS.read_bytes()
+    assert sha256(raw).hexdigest() == provenance["output_sha256"]
+    # Each recorded hash leaves out the line's newline.
+    assert [
+        (json.loads(line)["aggregate_fact_key"], sha256(line).hexdigest())
+        for line in raw.splitlines()
+    ] == [(row["aggregate_fact_key"], row["sha256"]) for row in provenance["lines"]]
+    # A feed repin fails here until the facts are extracted again.
+    feed = READ("chronicle_feed")
+    for key in ("facts_sha256", "manifest_sha256"):
+        assert provenance["source"][key] == feed[key]
+
+
+def test_each_role_compares_its_own_rows(references):
+    nodes = builder.comparison_nodes(references, NOTHING_EXEMPT)
+    assert [row["id"] for row in nodes] == [
+        "be.evidence.work_income_holdouts",
+        "be.evidence.work_income_diagnostics",
+    ]
+    documents = []
+    for row, names in zip(nodes, COMPARED.values(), strict=True):
+        person = pd.DataFrame(
+            {
+                "person_id": [1, 2, 3],
+                "person_household_id": [1, 1, 2],
+                **{
+                    name: [10_000.0, -500.0, 20_000.0]
+                    for name in row["inputs"][0]["columns"]
+                },
+            }
+        )
+        document = _compare(row, person)
+        assert {item["name"] for item in document["comparisons"]} == set(names)
+        documents.append(document)
+    rows = report.comparison_rows(*documents)
+    # 1,000 x (10,000 - 500) + 2,000 x 20,000.
+    model = 49_500_000
+    for row in rows:
+        published = PUBLISHED[row["name"]]
+        assert row["published"] == pytest.approx(published, abs=0.01)
+        assert row["modelled"] == pytest.approx(model)
+        assert row["difference"] == pytest.approx(model - published)
+        assert row["ratio"] == pytest.approx(model / published)
+        assert row["label"] and row["overlaps"] and row["caveats"]
+    assert [row["role"] for row in rows] == ["holdout"] * 3 + ["dependent diagnostic"]
+    assert "reuses our inputs" in rows[-1]["label"]
+    with pytest.raises(ValueError, match="has no report entry as a holdout"):
+        report.comparison_rows(documents[1], documents[0])
+
+
+def test_no_active_row_means_no_node(references):
+    for document in references.values():
+        for row in document["target_references"]:
+            row["metadata"]["activation_status"] = "parked"
+    assert builder.comparison_nodes(references, NOTHING_EXEMPT) == []
+
+
+def test_an_active_exempt_row_is_refused(references):
+    selection = builder.read("reference_selection")
+    name = "eurostat_d51a_c1_individual_income_tax"
+    changed = deepcopy(references)
+    (row,) = (
+        row
+        for row in changed["holdout_references"]["target_references"]
+        if row["name"] == name
+    )
+    assert row["metadata"]["activation_status"] == "active"
+    held = selection["resources"]["holdout_references"]["exempt"]
+    assert name not in {entry["name"] for entry in held}
+    held.append({"name": name, "activation_status": "active", "reason": "test"})
+    with pytest.raises(
+        ValueError, match="holdout_references rows are active and exempt"
+    ):
+        builder.comparison_nodes(changed, selection)
+
+
+def test_a_household_row_is_refused_by_name(references):
+    name = "nbb_household_gross_disposable_income"
+    for row in references["holdout_references"]["target_references"]:
+        if row["name"] == name:
+            row["metadata"]["activation_status"] = "active"
+    with pytest.raises(ValueError, match=f"must measure a person column.*{name}"):
+        builder.comparison_nodes(references, NOTHING_EXEMPT)
+
+
+@pytest.mark.parametrize("resource", builder.COMPARISON_NODES)
+def test_no_compared_row_is_active_while_the_switch_is_off(
+    monkeypatch, tmp_path, resource
+):
+    # The builder reads whatever this dictionary holds.
+    off = turn_pay_off(monkeypatch, tmp_path)
+    builder.documents()
+    row = off[resource]["target_references"][0]
+    assert row["metadata"]["activation_status"] != "active"
+    row["metadata"]["activation_status"] = "active"
+    with pytest.raises(
+        ValueError,
+        match=f"{resource} rows are active while the pay switch is off.*{row['name']}",
+    ):
+        builder.documents()
+
+
+def test_every_compared_row_has_a_report_entry():
+    roles = {
+        "holdout_references": "holdout",
+        "diagnostic_references": "dependent diagnostic",
+    }
+    names = {
+        row["name"]: roles[resource]
+        for resource in roles
+        for row in builder.read(resource)["target_references"]
+        # Five household-account rows stay parked and unreported.
+        if row["entity"] == "person"
+    }
+    assert names == {name: row["role"] for name, row in report.ROWS.items()}
+
+
+def test_the_tax_row_says_what_it_leaves_out():
+    made = {
+        "name": "eurostat_d51a_c1_individual_income_tax",
+        "measure": report.TAX,
+        "comparator": 100.0,
+        "model": 40.0,
+        "difference": -60.0,
+        "ratio": 0.4,
+    }
+    (row,) = report.comparison_rows({"comparisons": [made]}, {"comparisons": []})
+    assert row["label"] == "income tax on work income, each person assessed alone"
+    assert row["leaves_out"] == [
+        "pensions, unemployment, sickness and other replacement income",
+        "couples: the marital quotient and transfers between spouses",
+        "children, dependants and disability",
+        "movable income, savings, and regional reductions and credits",
+        "the refundable credits for low self-employment income and for own funds",
+        "part-time and part-year work, beyond one average number of paid days",
+        "the 108% base of manual workers with a holiday fund, and civil servants' lower rate",
+        "the special social security contribution",
+        "double holiday pay",
+        "self-employed starters, students and helping spouses",
+    ]
+    assert any("rulespec-be#162" in text for text in row["caveats"])
+    texts = json.dumps([report.ROWS, report.TOTALS, report.RUNS])
+    assert "belgian income tax" not in texts.lower()
+
+
+@pytest.fixture
+def person():
+    return pd.DataFrame(
+        {
+            "person_id": [1, 2, 3],
+            "age": [40, 41, 12],
+            "employment_income": [40_000.0, 0.0, 0.0],
+            "people_with_pay": [1, 0, 0],
+            report.BEFORE: [5_228.0, 0.0, 0.0],
+            report.BONUS: [0.0, 0.0, 0.0],
+            report.SELF_EMPLOYED: [0.0, 100.0, 50.0],
+            report.SELF_EMPLOYMENT: [0.0, 500.0, 250.0],
+            report.TAX: [6_819.66, 0.0, 10.0],
+            "partner_person_id": pd.array([2, 1, None], "Int64"),
+            "legal_marital_status": ["married", "married", "never_married"],
+        }
+    )
+
+
+def test_totals_without_a_published_row(person):
+    rows = report.work_income_totals(person, [2.0, 2.0, 2.0])
+    assert rows.keys() == report.TOTALS.keys()
+    assert all(row["label"] and row["caveats"] for row in rows.values())
+    minimum = " ".join(rows["self_employed_contributions"]["caveats"])
+    assert report.DONOR in minimum
+    assert (
+        "For someone under pension age with no pay, the model treats any positive "
+        "donor profit as main-activity income." in minimum
+    )
+    assert "it assigns them at least the main minimum, EUR 3,486.82" in minimum
+    assert "a child doesn't owe it" in minimum
+    assert " owes " not in minimum
+    for name in ("partner_couples", "married_couples", "one_sided_marriages"):
+        text = " ".join(rows[name]["caveats"])
+        assert "Neither couple count sees legal cohabitation" in text
+        assert "not bounds" in text
+    totals = {name: row["value"] for name, row in rows.items()}
+    assert totals["contributions_before_bonus_over_pay"] == pytest.approx(0.1307)
+    assert totals["mean_pay_per_person_with_pay"] == 40_000
+    assert totals["self_employed_contributions"] == 300
+    assert totals["under_18"][report.SELF_EMPLOYMENT] == 500
+    assert totals["partner_couples"] == totals["married_couples"] == 2
+    assert totals["one_sided_marriages"] == 0
+
+
+def test_each_person_carries_their_own_weight(person):
+    rows = report.work_income_totals(person, [2.0, 2.0, 7.0])
+    totals = {name: row["value"] for name, row in rows.items()}
+    assert totals["self_employed_contributions"] == 2 * 100 + 7 * 50
+    assert totals["under_18"] == {
+        report.SELF_EMPLOYMENT: 7 * 250,
+        report.SELF_EMPLOYED: 7 * 50,
+        report.TAX: 7 * 10,
+    }
+
+
+@pytest.mark.parametrize(
+    ("weights", "message"),
+    [
+        (
+            [[1.0], [1.0], [1.0]],
+            r"The weights must hold one number .*\(3, 1\), not \(3,\)",
+        ),
+        ([[1.0, 1.0, 1.0]], r"The weights must hold one number .*\(1, 3\)"),
+        ([1.0, 1.0], r"The weights must hold one number .*\(2,\)"),
+        (1.0, r"The weights must hold one number .*\(\)"),
+        ([1.0, 1.0, np.nan], "The weights holds a value that isn't finite"),
+        ([1.0, 1.0, np.inf], "The weights holds a value that isn't finite"),
+        ([1.0, 1.0, -1.0], "The weights holds a negative value"),
+    ],
+)
+def test_weights_are_one_finite_number_per_person(person, weights, message):
+    with pytest.raises(ValueError, match=message):
+        report.work_income_totals(person, weights)
+
+
+_MULTIPLIED = [
+    report.PAY,
+    "people_with_pay",
+    report.BEFORE,
+    report.BONUS,
+    report.SELF_EMPLOYED,
+    report.SELF_EMPLOYMENT,
+    report.TAX,
+]
+
+
+@pytest.mark.parametrize("column", _MULTIPLIED)
+def test_each_column_is_one_finite_number_per_person(person, column):
+    weights = [2.0, 2.0, 2.0]
+    # Two columns of one name come back as a table.
+    twice = pd.concat([person, person[[column]]], axis=1)
+    with pytest.raises(ValueError, match=rf"{column} must hold .*\(3, 2\)"):
+        report.work_income_totals(twice, weights)
+    person[column] = person[column].astype(float)
+    for value in (np.nan, np.inf):
+        broken = person.copy()
+        broken.loc[2, column] = value
+        with pytest.raises(ValueError, match=f"{column} holds a value that isn't"):
+            report.work_income_totals(broken, weights)
+
+
+@pytest.mark.parametrize("column", _MULTIPLIED)
+def test_only_a_loss_and_a_refund_may_be_negative(person, column):
+    person[column] = person[column].astype(float)
+    person.loc[2, column] = -5.0
+    if column in (report.SELF_EMPLOYMENT, report.TAX):
+        rows = report.work_income_totals(person, [2.0, 2.0, 3.0])
+        assert rows["under_18"]["value"][column] == -15
+    else:
+        with pytest.raises(ValueError, match=f"{column} holds a negative value"):
+            report.work_income_totals(person, [2.0, 2.0, 3.0])
+
+
+def _couple(person, *statuses):
+    person["legal_marital_status"] = [*statuses, "never_married"]
+    rows = report.work_income_totals(person, [2.0, 2.0, 5.0])
+    return [
+        rows[name]["value"]
+        for name in ("partner_couples", "married_couples", "one_sided_marriages")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("statuses", "counts"),
+    [
+        (("married", "married"), [2, 2, 0]),
+        (("married", "never_married"), [2, 0, 2]),
+        (("never_married", "married"), [2, 0, 2]),
+        (("married", None), [2, 0, 2]),
+        # Two people who live together, neither of them married.
+        (("never_married", "divorced"), [2, 0, 0]),
+    ],
+)
+def test_a_couple_counts_once_and_never_as_half_a_marriage(person, statuses, counts):
+    assert _couple(person, *statuses) == counts
+
+
+def test_the_count_of_couples_follows_the_ids_not_the_rows(person):
+    person = person.iloc[[2, 1, 0]].reset_index(drop=True)
+    rows = report.work_income_totals(person, [5.0, 2.0, 2.0])
+    assert rows["married_couples"]["value"] == 2
+
+
+def test_partners_name_each_other_and_share_a_weight(person):
+    with pytest.raises(ValueError, match="have different weights"):
+        report.work_income_totals(person, [2.0, 3.0, 2.0])
+    for partners in ([2, None, None], [2, 3, 2], [1, None, None], [9, None, None]):
+        person["partner_person_id"] = pd.array(partners, "Int64")
+        with pytest.raises(ValueError, match="doesn't name them back"):
+            report.work_income_totals(person, [2.0, 2.0, 2.0])
+
+
+def test_each_comparator_names_its_accounts_and_its_people():
+    def text(name):
+        return " ".join(report.ROWS[name]["caveats"])
+
+    tax = text("eurostat_d51a_c1_individual_income_tax")
+    assert "general government revenue in the national accounts" in tax
+    assert "includes tax on holding gains" in tax
+    assert "tax assessed on residents' work income" in tax
+    contributions = text("onss_worker_personal_contributions")
+    assert "employers declare for the workers it covers" in contributions
+    assert "residents who have pay" in contributions
+    # As in the packaged binding's notes: a condition on the 108%, and the excluded contribution.
+    assert "holiday pay comes through a holiday fund pay on 108%" in contributions
+    assert "a line of its own: EUR 1,333.3m in 2025" in contributions
+    assert "special social security contribution is in neither figure" in contributions
+    assert "we don't expect it" not in contributions
+    mixed = text("fpb_net_mixed_income")
+    assert "From an equal 2024 base" in mixed
+    assert "4.98% below the mixed-income-indexed one" in mixed
+    assert "short of published growth" not in mixed
+    for name in ("fpb_net_mixed_income", "fpb_gross_wages_and_salaries"):
+        assert "national accounts" in text(name)
+        assert "households and" in text(name)
+        assert "non-profit institutions" in text(name)
+    pay = text("rsz_pay")
+    assert "pinned RSZ figures are a pre-publication version" in pay
+    assert "published on 3 December 2026 give the same figures" in pay
+
+
+@pytest.mark.parametrize("column", ["employment_income", "people_with_pay"])
+def test_a_table_without_pay_is_refused(person, column):
+    person[column] = 0
+    with pytest.raises(ValueError, match="holds no pay"):
+        report.work_income_totals(person, [2.0, 2.0, 2.0])
+
+
+_RUNS = {
+    # Run: the documents it changes, and the days behind reference pay.
+    "q4_classes": (
+        {"precal_references.json", "earnings_bands.json", "transport_graph.json"},
+        260 / 224.1,
+    ),
+    "unknown_low": ({"precal_references.json"}, 260 / 224.1),
+    "residents_low": ({"precal_references.json"}, 260 / 224.1),
+    "residents_high": ({"precal_references.json"}, 260 / 224.1),
+    "tail_150": ({"earnings_bands.json"}, 260 / 224.1),
+    "uneven_work_time": (
+        {"precal_references.json", "earnings_bands.json", "concept_mapping.json"},
+        260 / 256.1,
+    ),
+    "known_pay_days": (
+        {"earnings_bands.json", "concept_mapping.json"},
+        260 / 235.7,
+    ),
+    "reference_pay_251": ({"concept_mapping.json"}, 251 / 224.1),
+    "no_pension_receipt": ({"transport_graph.json"}, 260 / 224.1),
+    "no_ageing": ({"transport_graph.json"}, 260 / 224.1),
+}
+
+
+@pytest.mark.parametrize("run", _RUNS)
+def test_each_run_makes_its_one_change(switch_on, run):
+    main = builder.documents()
+    changed = builder.run_documents(run)
+    differ = {
+        name
+        for name, document in changed.items()
+        if document
+        != (main[name] if name in main else builder.read(name.removesuffix(".json")))
+    }
+    documents, factor = _RUNS[run]
+    assert differ == documents
+    # be.facts.precal runs before calibration, so only the pay rows may change,
+    # and the text and the operations that describe them.
+    if "precal_references.json" in changed:
+        before, after = (
+            {
+                **document,
+                "target_references": [
+                    row
+                    for row in document["target_references"]
+                    if row["metadata"].get("precal_use") != builder.PAY_USE
+                ],
+            }
+            for document in (
+                switch_on["precal_references"],
+                changed["precal_references.json"],
+            )
+        )
+        if "precal_references.json" in documents:
+            assert after["description"].startswith(f"Sensitivity run {run}. ")
+            assert after["description"].endswith(before["description"])
+            before["description"] = after["description"]
+        if run in _COMBINED:
+            assert before["allowed_value_operations"] == ["identity", "sum"]
+            before["allowed_value_operations"] = [
+                "identity",
+                "sum",
+                "linear_combination",
+            ]
+        if run == "q4_classes":
+            labels = before["hierarchy"]["target_labels"]
+            pay = "rsz_employed_workers_by_daily_wage_class"
+            assert "31 March 2025" in labels[pay]
+            labels[pay] = labels[pay].replace("31 March 2025", "31 December 2025")
+        assert before == after
+    mapping = changed.get("concept_mapping.json", main["concept_mapping.json"])
+    assert {
+        row["transform"]["factor"]
+        for row in mapping["bindings"]
+        if row["engine_input"] == builder.REFERENCE_PAY
+    } == {factor}
+    if "transport_graph.json" in differ:
+        before, after = (
+            {row["id"]: row for row in document["transport_graph.json"]["nodes"]}
+            for document in (main, changed)
+        )
+        assert list(before) == list(after)
+        assert [name for name in before if before[name] != after[name]] == [
+            {
+                "no_ageing": "be.money.normalize",
+                "no_pension_receipt": "be.work.flags",
+                "q4_classes": "be.earnings.cents",
+            }[run]
+        ]
+
+
+#: Runs whose pay rows weigh their operands.
+_COMBINED = {"unknown_low", "uneven_work_time", "residents_low", "residents_high"}
+
+
+@pytest.mark.parametrize("run", _RUNS)
+def test_a_run_declares_the_operations_its_rows_use(switch_on, run):
+    documents = builder.run_documents(run)
+    references = documents.get("precal_references.json", switch_on["precal_references"])
+    used = {
+        row.get("value_operation", "identity")
+        for row in references["target_references"]
+    }
+    assert used <= set(references["allowed_value_operations"])
+    assert ("linear_combination" in used) == (run in _COMBINED)
+    # The packaged list stays restricted.
+    assert READ("precal_references")["allowed_value_operations"] == ["identity", "sum"]
+
+
+@pytest.mark.parametrize("run", _RUNS)
+def test_a_run_names_its_own_period_and_measurement(switch_on, run):
+    documents = builder.run_documents(run)
+    quarter = "Q4" if run == "q4_classes" else "Q1"
+    bands = documents.get("earnings_bands.json") or builder.read("earnings_bands")
+    assert bands["source_period"] == f"2025-{quarter}"
+    graph = (
+        documents.get("transport_graph.json")
+        or builder.documents()["transport_graph.json"]
+    )
+    (cents,) = (row for row in graph["nodes"] if row["id"] == "be.earnings.cents")
+    assert (
+        cents["params"]["measurement_id"]
+        == f"rsz_daily_wage_class_2025{quarter.lower()}_v1"
+    )
+
+
+@pytest.mark.parametrize("run", _RUNS)
+def test_a_run_describes_its_own_reference_pay(switch_on, run):
+    """The note gives the days and the factor that the transform uses."""
+    main = builder.documents()["concept_mapping.json"]
+    mapping = builder.run_documents(run).get("concept_mapping.json", main)
+    days, factor = {
+        "known_pay_days": (260, 235.7),
+        "uneven_work_time": (260, 256.1),
+        "reference_pay_251": (251, 224.1),
+    }.get(run, (260, 224.1))
+    rows = [
+        row
+        for row in mapping["bindings"]
+        if row["engine_input"] == builder.REFERENCE_PAY
+    ]
+    assert rows
+    for row in rows:
+        assert row["transform"]["factor"] == days / factor
+        assert f"pay x {days} / {factor}. " in row["note"]
+        if (days, factor) != (260, 224.1):
+            assert f"in the {run} run" in row["note"]
+            assert "pay x 260 / 224.1" not in row["note"]
+
+
+def test_the_no_ageing_run_says_its_money_stays_at_2024_values(switch_on):
+    main = builder.documents()["transport_graph.json"]["pending_outputs"]
+    run = builder.run_documents("no_ageing")["transport_graph.json"]["pending_outputs"]
+    aged = f"are normalized to {builder.policy_year()} euros"
+    assert sum(aged in line for line in main) == 1
+    assert not any(aged in line for line in run)
+    changed = [line for line in run if line not in main]
+    assert len(changed) == 1
+    assert "are in euros at 2024 values" in changed[0]
+    with pytest.raises(ValueError, match="Exactly one pending line must say"):
+        builder.unaged_pending(run, builder.policy_year())
+
+
+def test_a_run_explains_its_own_annual_factor(switch_on):
+    main = builder.read("earnings_bands")
+    explained = {}
+    for run in _RUNS:
+        bands = builder.run_documents(run).get("earnings_bands.json", main)
+        if bands["annual_factor"] == main["annual_factor"]:
+            assert bands["annual_factor_basis"] == main["annual_factor_basis"]
+        else:
+            explained[run] = bands["annual_factor_basis"]
+    assert explained.keys() == builder.RUN_FACTOR_BASIS.keys()
+    assert "3,923,849.5 workers with known pay" in explained["known_pay_days"]
+    assert "224.1113 / 0.875 = 256.127" in explained["uneven_work_time"]
+    for text in explained.values():
+        assert "over 4,126,003" not in text
+    fte = 611_652_552 + 1_887_231.3e3 / 7.6
+    paid = fte * (1 + 12_873_048 / 171_074_878.6)
+    assert round(paid / 3_923_849.5, 3) == 235.657
+    assert round(paid / 4_126_003 / 0.875, 3) == 256.127
+
+
+def test_each_run_has_its_text():
+    assert report.RUNS.keys() == _RUNS.keys()
+    for name, run in report.RUNS.items():
+        assert run["change"] and run["caveat"], name
+    # The three weak spots that card d4552 names.
+    assert {name: run["weak_spot"] for name, run in report.RUNS.items()} == {
+        **dict.fromkeys(_RUNS),
+        "uneven_work_time": "part-time and part-year work",
+        "unknown_low": "the 5.0% of workers with unknown pay",
+        "residents_low": "people who work in Belgium and live abroad",
+        "residents_high": "people who work in Belgium and live abroad",
+    }
+    for name in ("residents_low", "residents_high"):
+        caveat = report.RUNS[name]["caveat"]
+        assert "1% of the 3,926,862 workers with known pay" in caveat
+        assert "73,630" in caveat and "1.8% of all 4,133,126 employees" in caveat
+        assert "couldn't place another 26,218" in caveat
+        assert round(100 * 73_630 / 4_133_126, 1) == 1.8
+    uneven = report.RUNS["uneven_work_time"]
+    assert "bonus is too high" in uneven["caveat"]
+    assert "regroups the half-time workers into whole pay bands" in uneven["change"]
+    assert "changes the distribution" in uneven["change"]
+    # test_be_pay_map.py computes these figures.
+    assert "synthetic example" in uneven["caveat"]
+    assert "not a population estimate" in uneven["caveat"]
+    assert (
+        "equally weighted earners who all start with different pay"
+        in (uneven["caveat"])
+    )
+    for figure in ("43,730.97", "42,847.63", "2.02%", "43,728.53", "0.01%"):
+        assert figure in uneven["caveat"]
+    assert "not bounds" in report.RUNS_BASIS
+
+
+def test_a_run_needs_the_switch(monkeypatch, tmp_path):
+    turn_pay_off(monkeypatch, tmp_path)
+    with pytest.raises(ValueError, match="refused while the pay switch is off"):
+        builder.run_documents("no_ageing")
+
+
+def test_an_unknown_run_is_refused(switch_on):
+    with pytest.raises(ValueError, match="Unknown pay run 'nope'"):
+        builder.run_documents("nope")

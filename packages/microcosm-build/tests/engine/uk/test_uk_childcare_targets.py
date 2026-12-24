@@ -84,9 +84,9 @@ def test_childcare_activation_preserves_existing_calibration_gates() -> None:
 
     gates = json.loads(
         importlib_resources.files("microcosm.build.uk")
-        .joinpath("gates.json")
+        .joinpath("checks.json")
         .read_text()
-    )["gates"]
+    )["checks"]
     by_id = {gate["id"]: gate for gate in gates}
 
     assert by_id["uk_target_fit"]["criticality"] == "release_blocking"
@@ -95,5 +95,5 @@ def test_childcare_activation_preserves_existing_calibration_gates() -> None:
         "release_blocking"
     )
     # María's rulings (2026-09-20, microcosm#965; 2026-11-25, microcosm#1710): the
-    # doctrine rule is loss_family_equal, family_equal over loss families.
-    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_equal"
+    # doctrine weighs loss families; their shares are sized by row count.
+    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_sized"

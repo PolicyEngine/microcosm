@@ -69,17 +69,19 @@ def test_stage_orders_after_every_universal_credit_report_writer() -> None:
     # Y1's limited capability status (microcosm#1095), the housing costs
     # element claim (microcosm#1710), the Universal Credit redraw
     # (microcosm#1334), the Move to UC claim draw (microcosm#1095), the Pension
-    # Credit take-up redraw (microcosm#1069 c7) and the Child Benefit redraw
-    # (microcosm#1063 c8) sit between the coherence stage and the deduction
-    # attributes; none writes a UC report.
+    # Credit take-up redraw (microcosm#1069 c7), the TV licence draw
+    # (microcosm#2040) and the Child Benefit redraw (microcosm#1063 c8) sit
+    # between the coherence stage and the deduction attributes; none writes a
+    # UC report.
     assert [
-        stage.stage for stage in stages[coherence_index + 1 : coherence_index + 8]
+        stage.stage for stage in stages[coherence_index + 1 : coherence_index + 9]
     ] == [
         "uc_limited_capability",
         "uc_housing_costs_claim",
         "uc_take_up",
         "uc_legacy_closure_take_up",
         "pension_credit_take_up",
+        "tv_licence_holding",
         "child_benefit_take_up",
         "uc_deduction_attributes",
     ]
@@ -134,6 +136,7 @@ def test_capital_donor_cells_use_claimant_partnership_and_preserve_marital_statu
     # unit must use the couple and single donor cells respectively.
     benunit.loc[benunit["benunit_id"] == 1007, "is_married"] = False
     benunit.loc[benunit["benunit_id"] == 1005, "is_married"] = True
+    frame = frame.replace_tables(benunit=benunit)
     marital_before = benunit["is_married"].copy()
 
     result = cohere_uc_capital(frame, minimum_cell_donors=1).frame.table("benunit")
@@ -150,17 +153,21 @@ def test_graph_scoped_capital_redraw_receives_claimant_roles() -> None:
     frame = _frame()
     person = frame.table("person")
     benunit = frame.table("benunit")
-    frame.table("household")["region"] = "LONDON"
+    frame = frame.with_columns("household", region="LONDON")
     # The node reads the household's clone index, since the stage folds
     # geographic clones (microcosm#931); this frame is one clone.
-    frame.table("household")[ladder_clone_index_column("household")] = 0
+    frame = frame.with_columns(
+        "household", **{ladder_clone_index_column("household"): 0}
+    )
     person["age"] = np.where(person["is_benunit_head"] | person["is_parent"], 40, 5)
     person[support_channel_column("person")] = person["person_benunit_id"].map(
         benunit.set_index("benunit_id")[support_channel_column("benunit")]
     )
+    frame = frame.replace_tables(person=person)
     # Legal marriage disagrees with the intended donor cells in both directions.
     benunit.loc[benunit["benunit_id"] == 1007, "is_married"] = False
     benunit.loc[benunit["benunit_id"] == 1005, "is_married"] = True
+    frame = frame.replace_tables(benunit=benunit)
     node = uk_spine_graph(source_mode="split").node("uc_capital_coherence")
     context = _project_context(
         node,
@@ -271,7 +278,7 @@ def test_stage_refuses_the_undefined_negative_interval() -> None:
     # regions. A carrier value of -0.5 (finite, above the old bare floor,
     # not the sentinel) must refuse at the stage boundary, not flow on.
     frame = _frame()
-    frame.table("benunit")["frs_benunit_capital"] = -0.5
+    frame = frame.with_columns("benunit", frs_benunit_capital=-0.5)
     with pytest.raises(ValueError, match="sentinel or nonnegative"):
         cohere_uc_capital(frame)
 
@@ -281,7 +288,7 @@ def test_stage_refuses_near_sentinel_values_exactly() -> None:
     # sentinel", silently reclassifying a corrupted value as a declared
     # absence. Sentinel equality is exact; the near-sentinel sliver refuses.
     frame = _frame()
-    frame.table("benunit")["frs_benunit_capital"] = -1.000005
+    frame = frame.with_columns("benunit", frs_benunit_capital=-1.000005)
     with pytest.raises(ValueError, match="sentinel or nonnegative"):
         cohere_uc_capital(frame)
 
@@ -303,7 +310,7 @@ def _with_investment_income(frame, income_by_benunit):
     for benunit_id, amount in income_by_benunit.items():
         rows = heads & person["person_benunit_id"].eq(benunit_id)
         person.loc[rows, "dividend_income"] = amount
-    return frame
+    return frame.replace_tables(person=person)
 
 
 def test_investment_income_bands_follow_the_implied_capital_edges() -> None:
@@ -325,7 +332,7 @@ def test_spi_capital_follows_the_units_own_investment_income() -> None:
     assert benunit.loc[1005, "frs_benunit_capital"] == 200.0
     # Property income is not financial capital's income.
     frame = _frame()
-    frame.table("person")["property_income"] = 50_000.0
+    frame = frame.with_columns("person", property_income=50_000.0)
     np.testing.assert_array_equal(
         benunit_financial_investment_income(
             frame.table("person"), frame.table("benunit")
@@ -352,6 +359,7 @@ def test_coarsening_widens_in_the_declared_order_and_keeps_reporter_status() -> 
     benunit_table.loc[
         benunit_table["benunit_id"].isin([401, 501]), "frs_benunit_capital"
     ] = -1.0
+    frame = frame.replace_tables(benunit=benunit_table)
     with pytest.raises(ValueError, match="reporter status False"):
         cohere_uc_capital(frame, minimum_cell_donors=1)
 
@@ -545,6 +553,7 @@ def test_stage_records_capital_with_property_on_both_channels() -> None:
             "other_residential_property_value",
         ] = value
     household.loc[household["household_id"].eq(4), "owned_land"] = 30_000.0
+    frame = frame.replace_tables(household=household)
 
     result = cohere_uc_capital(frame, minimum_cell_donors=1)
     benunit = result.frame.table("benunit").set_index("benunit_id")
@@ -601,10 +610,12 @@ def test_stage_passes_the_unavailable_sentinel_through_property() -> None:
     frame = _frame()
     benunit_table = frame.table("benunit")
     benunit_table.loc[benunit_table["benunit_id"].eq(501), "frs_benunit_capital"] = -1.0
+    frame = frame.replace_tables(benunit=benunit_table)
     household = frame.table("household")
     household.loc[
         household["household_id"].eq(5), "other_residential_property_value"
     ] = 80_000.0
+    frame = frame.replace_tables(household=household)
 
     benunit = (
         cohere_uc_capital(frame, minimum_cell_donors=1)

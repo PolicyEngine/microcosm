@@ -21,9 +21,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime.target_rows import household_values
+from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    staging_households_of,
+)
 from test_support.microcosm_build.us_batched_target_materialization import (
+    ACA_INPUTS,
     _load_builder_module,
     _soi,
 )
@@ -83,6 +87,7 @@ def _frame(*, with_nulls: bool) -> Frame:
     for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
         ids = np.unique(persons[f"person_{entity}_id"].to_numpy())
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    tables["tax_unit"] = tables["tax_unit"].assign(**ACA_INPUTS)
     tables["tax_unit"]["would_file_taxes_voluntarily"] = tables["tax_unit"][
         "tax_unit_id"
     ].isin([10, 60])
@@ -487,7 +492,13 @@ def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
         )
     )
 
-    agi = release._household_agi(_frame(with_nulls=True), summary, hh_chunk=2)
+    # The pass reads each chunk's other columns from the staging H5 (tracker
+    # task 3.1 · 8); the frame holds every column it stores.
+    frame = _frame(with_nulls=True)
+    with staging_households_of(release, frame, tmp_path) as (staging, staging_h5):
+        agi = release._household_agi(
+            frame, staging, summary, staging_h5=staging_h5, hh_chunk=2
+        )
 
     np.testing.assert_array_equal(agi, _EXPECTED_AGI)
 
@@ -511,8 +522,11 @@ def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
         )
     summary = tmp_path / "summary.json"
     summary.write_text("{}")
-    with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
-        release._household_agi(frame, summary)
+    with (
+        staging_households_of(release, frame, tmp_path) as (staging, staging_h5),
+        pytest.raises(RuntimeError, match=rf"{missing}.*#1644"),
+    ):
+        release._household_agi(frame, staging, summary, staging_h5=staging_h5)
     with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
         check.household_agi(frame, summary, release=release)
 

@@ -146,6 +146,12 @@ and no age row.
 **Recommended: (a).** It changes the local state totals. Which vintage and
 which age groups is the decision of PR #1531, not of this rule.
 
+**Ruled 15 December 2026, on microcosm#2036: the district rows move to ACS
+2024.** (a) holds for the state rows and the counties. A district's row is
+no longer the ladder's share: it is the sum of the district's ACS 2024
+1-year age bands (S0101) as they nest in the state's Census age groups, so
+the district's row and its age rows agree.
+
 ### Decision 5. County households, row 7
 
 - **(a) Keep.** The state target is the sum of the county values. It is the
@@ -448,14 +454,15 @@ selected: country, state, the state AGI bands and the districts always; the
 county SOI rows and the ACS households when a run passes the county facts;
 and the district and county population when a run passes the 2020 ladder
 (decision 4: the Census state total holds the level, and the ladder gives
-the shares). An optional input only adds a tier below the state level, so no
-row that exists without it moves. A mode only selects, and the matrix row of
-a selected district row is its state parent's row, restricted to its
-households. Each quantity at one geography has one target (fixes 1, 3 and 4,
-ruled 4 Dec 2026). One shared check ends the compile (I1 to I3), each target
-holds its source value and its rescales as typed data, and a property
-compiles generated feeds. [US target nesting](us-target-nesting.md) has the
-numbers.
+the shares; since microcosm#2036 only those of the counties, and each
+district's row is the sum of its nested ACS age bands). An optional input
+only adds a tier below the state level, so no row that exists without it
+moves. A mode only selects, and the matrix row of a selected district row is
+its state parent's row, restricted to its households. Each quantity at one
+geography has one target (fixes 1, 3 and 4, ruled 4 Dec 2026). One shared
+check ends the compile (I1 to I3), each target holds its source value and
+its rescales as typed data, and a property compiles generated feeds. [US
+target nesting](us-target-nesting.md) has the numbers.
 
 Two points to settle when the code is written:
 

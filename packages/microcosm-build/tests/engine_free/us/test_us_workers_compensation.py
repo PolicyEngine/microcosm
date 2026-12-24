@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_us_workers_compensation.py."""
 
 # ruff: noqa: F403, F405
+import re
+
 from test_support.microcosm_build.us_workers_compensation import *
 
 
@@ -304,9 +306,11 @@ def test_signal_gate_rejects_missing_default_and_invalid_surfaces() -> None:
     ):
         candidate = with_us_workers_compensation(_frame(), seed=0, time_period=2024)
         if replacement is None:
-            candidate.table("person").drop(columns=[_OUTPUT], inplace=True)
+            candidate = candidate.replace_tables(
+                person=candidate.table("person").drop(columns=[_OUTPUT])
+            )
         else:
-            candidate.table("person")[_OUTPUT] = replacement
+            candidate = candidate.with_columns("person", **{_OUTPUT: replacement})
         candidates.append(candidate)
 
     assert all(
@@ -322,7 +326,9 @@ def test_signal_gate_rejects_either_dead_support_channel(dead_channel: str) -> N
     assert us_workers_compensation_signal_gate(expanded).passed
 
     channel = expanded.table("person")["person_support_channel"]
-    expanded.table("person").loc[channel == dead_channel, _OUTPUT] = 0.0
+    person = expanded.table("person")
+    person.loc[channel == dead_channel, _OUTPUT] = 0.0
+    expanded = expanded.replace_tables(person=person)
     gate = us_workers_compensation_signal_gate(expanded)
 
     assert not gate.passed
@@ -343,6 +349,7 @@ def test_signal_gate_reconciles_physical_asec_rows_in_stacked_pool() -> None:
         "person_support_clone_index"
     ].eq(1)
     person.loc[asec_clone.idxmax(), _OUTPUT] = 1.0
+    frame = frame.replace_tables(person=person)
     transferred_clone = us_workers_compensation_signal_gate(frame)
     assert transferred_clone.passed, transferred_clone.failures
     assert transferred_clone.details["source_mismatch_count"] == 0
@@ -351,6 +358,7 @@ def test_signal_gate_reconciles_physical_asec_rows_in_stacked_pool() -> None:
         "person_support_clone_index"
     ].eq(0)
     person.loc[asec_native.idxmax(), _OUTPUT] = 1.0
+    frame = frame.replace_tables(person=person)
     mismatch = us_workers_compensation_signal_gate(frame)
     assert not mismatch.passed
     assert mismatch.details["source_mismatch_count"] == 1
@@ -359,6 +367,7 @@ def test_signal_gate_reconciles_physical_asec_rows_in_stacked_pool() -> None:
         asec_native.idxmax(), "WC_VAL"
     ]
     person.loc[asec_clone.idxmax(), "WC_VAL"] = np.nan
+    frame = frame.replace_tables(person=person)
     invalid_source = us_workers_compensation_signal_gate(frame)
     assert not invalid_source.passed
     assert invalid_source.details["source_invalid"] == 1
@@ -370,6 +379,7 @@ def test_signal_gate_preserves_legacy_asec_puf_source_scope() -> None:
     person = legacy.table("person")
     puf = person["person_support_channel"].eq("puf_tax_detail")
     person.loc[puf, "WC_VAL"] = np.nan
+    legacy = legacy.replace_tables(person=person)
 
     gate = us_workers_compensation_signal_gate(legacy)
 
@@ -418,8 +428,14 @@ def test_release_promotion_plan_builders_and_probe_are_wired() -> None:
     fiscal_builder = (ROOT / "tools/build_us_fiscal_refresh_release.py").read_text()
     cache_driver = (ROOT / "experiments/build_j_recert/buildj_base.sh").read_text()
     assert support_builder.count("with_us_workers_compensation(") == 4
-    assert "us_workers_compensation_signal_gate(" in support_builder
-    assert "us_workers_compensation_signal_gate(" in fiscal_builder
+    # The base runs the check's stage (microcosm#1585 item 11) in the
+    # single-process and the checkpointed pipelines.
+    assert support_builder.count('"base.workers_compensation"') == 2
+    # The national release runs its stage on the base frame (microcosm#1585
+    # item 11).
+    assert re.search(
+        r'_national_check\(\s*"national.workers_compensation",', fiscal_builder
+    )
     assert f'"{_OUTPUT}"' in cache_driver
 
 

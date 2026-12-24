@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import dataclasses
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime.etb_services import (
     UK_ETB_SERVICES_FIT_NAME,
     UKETBServicesResult,
@@ -17,6 +21,19 @@ from microcosm.build.uk_runtime.etb_services import (
     parse_nhs_age_bounds,
     rail_fare_index_denominator_key,
     support_clip_to_donor,
+)
+from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
 )
 
 
@@ -395,7 +412,7 @@ def test_the_support_clip_receipt_gives_the_frames_clone_count(
             "nhs_budget": 1.0,
         },
     )
-    monkeypatch.setattr(module, "etb_donor_uprating", lambda _stage: ({}, {}))
+    monkeypatch.setattr(module, "etb_donor_aging_plan", lambda _stage: None)
     monkeypatch.setattr(module, "clean_etb_services_table", lambda raw, **_: raw)
     monkeypatch.setattr(module, "recipient_predictors", lambda *_: pd.DataFrame())
     monkeypatch.setattr(module, "_qrf_seed", lambda _stage: 0)
@@ -471,7 +488,7 @@ def test_stage_transform_records_its_mass_conservation_receipt(
             "nhs_budget": 1.0,
         },
     )
-    monkeypatch.setattr(module, "etb_donor_uprating", lambda _stage: ({}, {}))
+    monkeypatch.setattr(module, "etb_donor_aging_plan", lambda _stage: None)
     monkeypatch.setattr(module, "clean_etb_services_table", lambda raw, **_: raw)
     monkeypatch.setattr(module, "recipient_predictors", lambda *_: pd.DataFrame())
     monkeypatch.setattr(module, "_qrf_seed", lambda _stage: 0)
@@ -540,3 +557,173 @@ def test_etb_draws_move_only_for_the_households_whose_inputs_move() -> None:
         perturbed_column="hbai_household_net_income",
         perturbed_value=54_321.0,
     )
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+#: The engine variables the stand-in engine below answers per household; it
+#: answers every other one per person.
+_SHARING_HOUSEHOLD_VARIABLES = frozenset(
+    {"hbai_household_net_income_before_reset_to_zero"}
+)
+_SHARING_REGIONS = np.array(
+    ["LONDON", "SOUTH_EAST", "NORTH_WEST", "SCOTLAND", "WALES", "NORTHERN_IRELAND"]
+)
+_SHARING_EDUCATION = np.array(
+    ["NOT_IN_EDUCATION", "PRIMARY", "LOWER_SECONDARY", "UPPER_SECONDARY", "TERTIARY"]
+)
+
+
+class _SharingEngine:
+    """Answers the stage's predictors from the frame's own columns."""
+
+    country = "uk"
+
+    def variable_metadata(self, name):
+        entity = "household" if name in _SHARING_HOUSEHOLD_VARIABLES else "person"
+        return SimpleNamespace(entity=entity)
+
+    def materialize(self, frame, variables, period):
+        person = frame.table("person")
+        household = frame.table("household")
+        person_ids = person["person_id"].to_numpy()
+        answers = {
+            "is_SP_age": person["age"].to_numpy() >= 66,
+            "dla": np.where(person_ids % 7 == 0, 1_500.0, 0.0),
+            "pip": np.where(person_ids % 5 == 0, 2_500.0, 0.0),
+            "hbai_household_net_income_before_reset_to_zero": (
+                8_000.0 + 1_500.0 * (household["household_id"].to_numpy() % 17)
+            ),
+            "current_education": _SHARING_EDUCATION[person_ids % 5],
+        }
+        return {name: answers[name] for name in variables}
+
+
+def _sharing_stage():
+    """The committed stage without its donor aging, which needs policyengine-uk."""
+
+    committed = load_country_spec("uk").sources.stage_map()["etb_services"]
+    return dataclasses.replace(
+        committed,
+        operations=tuple(
+            operation
+            for operation in committed.operations
+            if operation.kind != "age_donor_columns"
+        ),
+    )
+
+
+def _sharing_donor() -> pd.DataFrame:
+    """Sixty ETB households of 2024, and one of 2023 the cleaning leaves out."""
+
+    rows = np.arange(61)
+    return pd.DataFrame(
+        {
+            "year": np.where(rows == 60, 2023, 2024),
+            "adults": 1 + rows % 3,
+            "childs": rows % 4 % 3,
+            "disinc": 150.0 + 25.0 * (rows % 20),
+            "educ": np.where(rows % 4 % 3 > 0, 40.0 + 5.0 * (rows % 7), 0.0),
+            "rail": 1.0 + (rows % 6),
+            "bussub": 0.5 + (rows % 5) / 2.0,
+            "hhold_adj_weight": 1.0 + (rows % 4) / 4.0,
+            "noretd": (rows % 5 == 0).astype(int),
+            "primed": (rows % 4 == 1).astype(int),
+            "secoed": (rows % 4 == 2).astype(int),
+            "furted": (rows % 6 == 3).astype(int),
+            "disliv": np.where(rows % 7 == 0, 30.0, 0.0),
+            "pips": np.where(rows % 5 == 0, 50.0, 0.0),
+        }
+    )
+
+
+def _sharing_frame():
+    """Forty-two households of two people each, the first of them a claimant.
+
+    The people carry the nts_bus_travel stage's journeys and concessionary
+    eligibility, which the bus support pricing reads.
+    """
+
+    households = 42
+    household_ids = np.arange(1, households + 1)
+    members = np.arange(2 * households)
+    regions = _SHARING_REGIONS[household_ids % len(_SHARING_REGIONS)]
+    ages = np.where(members % 2 == 0, 25 + members % 60, members % 17)
+    in_london = np.repeat(regions, 2) == "LONDON"
+    person = pd.DataFrame(
+        {
+            "person_id": members + 1,
+            "person_benunit_id": np.repeat(household_ids, 2),
+            "person_household_id": np.repeat(household_ids, 2),
+            "age": ages,
+            "gender": np.where(members % 2 == 0, "MALE", "FEMALE"),
+            "is_uc_claimant": (members % 2 == 0) | (members % 6 == 1),
+            "employment_income": 1_000.0 * (members % 23),
+            "bus_in_london_trips": np.where(in_london, 4.0 * (members % 30), 0.0),
+            "other_local_bus_trips": np.where(in_london, 0.0, 3.0 * (members % 25)),
+            "bus_pass_eligible": ages >= 66,
+        }
+    )
+    benunit = pd.DataFrame(
+        {"benunit_id": household_ids, "is_married": household_ids % 3 == 0}
+    )
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "region": regions,
+            "council_tax": 900.0 + 50.0 * (household_ids % 9),
+        }
+    )
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person,
+                benunit=benunit,
+                household=household,
+                household_weights=100.0 + 10.0 * (household_ids % 7),
+                time_period="2024",
+            )
+        )
+    )
+
+
+def _impute_services(frame):
+    return UKETBServicesStageTransform(
+        stage=_sharing_stage(), engine=_SharingEngine(), donor=_sharing_donor()
+    )(frame)
+
+
+#: The stage, which fits a model, so its digest is recorded per machine. It
+#: adds the services' spending to the household table and the NHS use to the
+#: person table.
+_SHARING_STEPS = {
+    "etb_services.UKETBServicesStageTransform.__call__": SharingStep(
+        run=_impute_services,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "e3a5b4bdb421f1675ff87be5ed12148ece3947067e99056e75347d1f9637d43b"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

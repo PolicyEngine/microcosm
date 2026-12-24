@@ -59,6 +59,7 @@ from .local_doctrine import (
     UK_LOCAL_SOLVE_EPOCHS,
     UK_LOCAL_TARGET_WEIGHT_RULES,
 )
+from .national_doctrine import UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
 
 SIZE_SEARCH_TYPE = ArtifactType("microcosm.uk.size-search", 1)
 SIZE_DRAW_TYPE = ArtifactType("microcosm.uk.size-draw", 1)
@@ -122,7 +123,14 @@ class UKGraphCalibrationConfig:
                 )
             if self.dataset_households is None:
                 raise ValueError(f"A {stage} L2 penalty requires a dataset size.")
-        admitted = (*UK_LOCAL_TARGET_WEIGHT_RULES, "family_equal", "loss_family_equal")
+        admitted = (
+            *UK_LOCAL_TARGET_WEIGHT_RULES,
+            *(
+                rule
+                for rule in UK_NATIONAL_TARGET_WEIGHT_RULE_DECLARATIONS
+                if rule not in UK_LOCAL_TARGET_WEIGHT_RULES
+            ),
+        )
         if self.target_weight_rule not in admitted:
             raise ValueError(
                 f"Unknown target_weight_rule {self.target_weight_rule!r}; admitted: "
@@ -230,11 +238,8 @@ def restore_uk_graph_result(
     )
     if tuple(_axis(selected)) != problem.entity_ids:
         raise ValueError("Completed result is not an ordered subset of the pool.")
-    initial_frame = Frame(
-        {e: selected.table(e) for e in selected.entities},
-        selected.schema,
-        {"household": problem.problem.initial_weights},
-        selected.strata,
+    initial_frame = selected.replace_tables(
+        weights={"household": problem.problem.initial_weights},
         mass_log=pool.mass_log,
         metadata=pool.metadata,
     )
@@ -252,11 +257,8 @@ def restore_uk_graph_result(
         or not np.isclose(records[-1].new_total, float(result.weights.sum()))
     ):
         raise ValueError("Completed result mass evidence differs from its boundary.")
-    final_frame = Frame(
-        {e: selected.table(e) for e in selected.entities},
-        selected.schema,
-        {"household": result.frame.weights_for("household")},
-        selected.strata,
+    final_frame = selected.replace_tables(
+        weights={"household": result.frame.weights_for("household")},
         mass_log=(*pool.mass_log, *records),
         metadata=pool.metadata,
     )
@@ -271,7 +273,13 @@ def _size_solve_modules() -> tuple[object, ...]:
     import microcosm.calibrate.geography_constants as geography_constants
     import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
 
-    from . import local_doctrine, local_targets, national_doctrine, target_weights
+    from . import (
+        local_doctrine,
+        local_targets,
+        loss_families,
+        national_doctrine,
+        target_weights,
+    )
 
     return (
         target_weights,
@@ -280,8 +288,9 @@ def _size_solve_modules() -> tuple[object, ...]:
         national_doctrine,
         geography_constants,
         # target_weights and national_doctrine compute every weight with the
-        # shared rules (microcosm#1729).
+        # shared rules (microcosm#1729), on the loss families the UK declares.
         calibrate_target_loss_rules,
+        loss_families,
     )
 
 
@@ -516,11 +525,13 @@ class UKDenseSolveKernel(_ObservedSolveKernel):
             raise ValueError(
                 "Dense calibration requires its source preflight artifact."
             )
-        report, classification = decode_full_gate_report(
+        stage_reports, classification = decode_full_gate_report(
             context.artifacts["preflight"].payload
         )
-        if report.phase != "preflight":
-            raise ValueError("Dense calibration requires a preflight phase report.")
+        if [report.phase for report in stage_reports] != ["national.preflight"]:
+            raise ValueError(
+                "Dense calibration requires the one national.preflight stage report."
+            )
         if not classification["artifact_permitted"]:
             raise ValueError("Dense calibration refused by the source preflight.")
 

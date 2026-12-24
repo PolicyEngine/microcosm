@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "kind": "be_rulespec_bound_modules_fixture",
-  "use": "test_be_family_benefits_run.py extracts these modules and runs Belgium's family-benefit rules on them.",
+  "use": "test_be_family_benefits_run.py extracts these modules and runs Belgium's family-benefit rules on them. test_be_work_income.py runs the three income modules on made-up people where the engine is installed; CI has no engine and skips that.",
   "source": {
     "repository": "TheAxiomFoundation/rulespec-be",
     "commit": "632e1da1110ba881c68165e0cd3c2287b5b8ab08"
   },
-  "selection": "The twelve modules that be/axiom_rules_bindings.json binds, copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
+  "selection": "The fourteen modules that be/axiom_rules_bindings.json binds, eleven for family benefits and three for income; the eight modules that the income modules import; and the federal regional router (be/statutes/family_benefits/regional_routing.yaml). It binds neither the eight nor the router. All are copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
   "members": [
     "LICENSE",
     "NOTICE",
@@ -20,9 +20,20 @@
     "be-vlg/statutes/family_benefits/eligibility.yaml",
     "be-wal/statutes/family_benefits/amounts.yaml",
     "be-wal/statutes/family_benefits/eligibility.yaml",
+    "be/regulations/social_security/self_employed/contributions.yaml",
+    "be/regulations/social_security/workers/employee_contributions.yaml",
+    "be/regulations/social_security/workers/work_bonus.yaml",
     "be/statutes/family_benefits/lgaf_amounts.yaml",
-    "be/statutes/family_benefits/regional_routing.yaml"
+    "be/statutes/family_benefits/regional_routing.yaml",
+    "be/statutes/income_tax/individual/communal_additions.yaml",
+    "be/statutes/income_tax/individual/pilot_worker_oracle_pipeline.yaml",
+    "be/statutes/income_tax/individual/rate_scale.yaml",
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+    "be/statutes/income_tax/individual/tax_free_amount.yaml",
+    "be/statutes/income_tax/individual/tax_free_amount_tax.yaml",
+    "be/statutes/income_tax/professional_expenses/article_51_forfaits.yaml",
+    "be/statutes/social_security/workers/article_38_ordinary_worker_rates.yaml"
   ],
   "licence": "The encodings are CC BY 4.0, as the archive's LICENSE and NOTICE state, not MIT like this repository.",
-  "integrity": "be/axiom_rules_bindings.json records each module's SHA-256 at the pinned commit, and the bindings loader refuses a module whose bytes differ."
+  "integrity": "At the pinned commit, be/axiom_rules_bindings.json records the SHA-256 of the eleven family-benefit modules and of the three income modules. The bindings loader refuses a bound module whose bytes differ. No binding names the eight imported modules or the router: packages/microcosm-frame/tests/fixtures/axiom_input_surfaces/be.json records their SHA-256."
 }

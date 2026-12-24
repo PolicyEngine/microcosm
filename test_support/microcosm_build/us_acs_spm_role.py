@@ -12,7 +12,13 @@ import pandas as pd
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
-__all__ = ["OTHER_MEMBER_CODES", "ROLE_CODES", "acs_frame", "role_by_person"]
+__all__ = [
+    "OTHER_MEMBER_CODES",
+    "ROLE_CODES",
+    "acs_frame",
+    "role_by_person",
+    "split_spm_units",
+]
 
 ROLE_CODES = frozenset({20, 21, 23, 37, 38})
 OTHER_MEMBER_CODES = (22, 24, *range(25, 37))
@@ -68,6 +74,31 @@ def acs_frame(
             )
         },
     )
+
+
+def split_spm_units(
+    households: list[list[tuple[int, float]]],
+    movers: set[tuple[int, int]],
+    *,
+    order: list[int] | None = None,
+) -> list[int]:
+    """SPM unit ids that leave each ``(household, member)`` in ``movers`` alone.
+
+    Everyone else shares their household's id, as on the household partition,
+    so the result is the shape of the ACS local lane's split (microcosm#1023).
+    ``order`` permutes the ids as :func:`acs_frame` permutes its rows.
+    """
+
+    ids = []
+    next_id = len(households) + 1
+    for index, members in enumerate(households):
+        for member in range(len(members)):
+            if (index, member) in movers:
+                ids.append(next_id)
+                next_id += 1
+            else:
+                ids.append(index + 1)
+    return ids if order is None else [ids[row] for row in order]
 
 
 def role_by_person(frame: Frame) -> pd.Series:

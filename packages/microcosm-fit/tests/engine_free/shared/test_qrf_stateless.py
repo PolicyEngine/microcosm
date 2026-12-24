@@ -619,3 +619,45 @@ def test_sign_classes_follow_the_regime(model):
     assert model.regimes()["positive"] == Regime.POSITIVE_ONLY
     with pytest.raises(ValueError, match="unknown target"):
         model.sign_classes("missing")
+
+
+def test_positive_probability_is_the_probability_the_draw_uses(model):
+    """``positive_probability`` is the positive class's probability the sign
+    draw reads: at any sign uniform, a row is drawn positive exactly where the
+    uniform is at or above one minus it, up to rounding at that edge, on every
+    regime and at every place in the chain (a later target reads the earlier
+    targets' values from the input). Ungated regimes give one or zero, the
+    model's RNG is untouched, and a chained target without its earlier
+    targets' columns is refused."""
+    rows = 240
+    recipient = pd.DataFrame({"x": np.tile(np.arange(30, dtype=float), rows // 30)})
+    rng = np.random.default_rng(11)
+    signs = {t: rng.random(rows) for t in model.targets}
+    drawn = model.predict_from_uniforms(
+        recipient,
+        quantiles={t: rng.random(rows) for t in model.targets},
+        sign_uniforms=signs,
+    )
+    features = pd.concat([recipient, drawn], axis=1)
+    before = copy.deepcopy(model._rng.bit_generator.state)
+    for target in model.targets:
+        probability = model.positive_probability(features, target)
+        assert probability.shape == (rows,)
+        assert ((probability >= 0) & (probability <= 1)).all()
+        clear = np.abs(signs[target] - (1.0 - probability)) > 1e-9
+        assert clear.sum() > rows // 2, target
+        np.testing.assert_array_equal(
+            (drawn[target].to_numpy() > 0)[clear],
+            (signs[target] >= 1.0 - probability)[clear],
+            err_msg=target,
+        )
+    assert model._rng.bit_generator.state == before
+    assert (model.positive_probability(features, "positive") == 1.0).all()
+    for target in ("negative", "zero", "negative_inflated"):
+        assert (model.positive_probability(features, target) == 0.0).all(), target
+    gated = model.positive_probability(features, "inflated")
+    assert 0.0 < gated.min() <= gated.max() < 1.0
+    with pytest.raises(ValueError, match="earlier chain target"):
+        model.positive_probability(recipient, "inflated")
+    with pytest.raises(ValueError, match="unknown target"):
+        model.positive_probability(features, "missing")

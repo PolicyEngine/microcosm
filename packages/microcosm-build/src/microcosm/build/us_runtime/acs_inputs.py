@@ -34,11 +34,19 @@ from microcosm.build.us_runtime.spm_role_source import (
     SPM_ADULT_RULE,
     SPM_ROLE_RULE,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
+from microcosm.frame.table_rows import selected_rows
 
 __all__ = [
     "ACS_SPM_ROLE_PARTITION",
     "ACS_SPM_ROLE_RULE",
+    "ACS_SPM_ROLE_SPLIT_PARTITION",
+    "ACS_SPM_ROLE_SPLIT_RULE",
     "ACS_UNRESOLVED_PARENT_ID_MAPPINGS",
     "ACS_WEEKS_WORKED_REFERENCE",
     "ACS_WORK_EXPERIENCE_NATIVE_MAPPINGS",
@@ -164,6 +172,38 @@ ACS_SPM_ROLE_RULE = (
 #: so ``assign_us_unit_structure`` makes each household one SPM unit.
 ACS_SPM_ROLE_PARTITION = "household (ACS PUMS carries no SPM_ID)"
 
+#: Who the ACS local lane's split moves into a unit of their own
+#: (microcosm#1023): ``RELSHIPP`` 34 (roommate or housemate) and 36 (other
+#: nonrelative), aged 15 or over. The split's module,
+#: :mod:`~microcosm.build.us_runtime.acs_local_spm_units`, holds the same values
+#: (a test keeps them equal); this module does not import it, so the stacked
+#: pool, which maps ACS rows through here, reaches no split code.
+_ACS_SPLIT_OFF_RELATIONSHIPS = (34, 36)
+_ACS_SPLIT_OFF_MIN_AGE = 15
+_ACS_SPLIT_ISSUE = "microcosm#1023"
+_ACS_SPLIT_OFF_CODES = " or ".join(str(code) for code in _ACS_SPLIT_OFF_RELATIONSHIPS)
+
+#: The other partition the rule accepts: the ACS local lane's split
+#: (:mod:`~microcosm.build.us_runtime.acs_local_spm_units`), where adult
+#: roommates and other nonrelatives leave the reference person's unit. The
+#: check reads structure only: every SPM unit of a housing unit but the
+#: reference person's is one person, coded 34 or 36 and aged 15 or over.
+ACS_SPM_ROLE_SPLIT_PARTITION = (
+    "household, with each split-off ACS roommate or other nonrelative "
+    f"(RELSHIPP {_ACS_SPLIT_OFF_CODES}, aged {_ACS_SPLIT_OFF_MIN_AGE} or "
+    f"over) the only person of their own SPM unit ({_ACS_SPLIT_ISSUE})"
+)
+
+#: The rule on the split partition. The reference person's unit keeps the
+#: household rule (microcosm#1264). A split-off unit's head is its only person,
+#: the ASEC rule's ``SPM_HEAD`` branch, which reads no age, so a split-off
+#: 15-to-17-year-old is an independent minor.
+ACS_SPM_ROLE_SPLIT_RULE = (
+    "RELSHIPP == 20 OR RELSHIPP in {21, 23} OR RELSHIPP in {37, 38}, OR the "
+    f"only person of a split-off SPM unit (RELSHIPP {_ACS_SPLIT_OFF_CODES}, aged "
+    f"{_ACS_SPLIT_OFF_MIN_AGE} or over), on the split partition"
+)
+
 
 @dataclass(frozen=True)
 class AcsNativeInputResult:
@@ -181,12 +221,15 @@ class AcsSpmRoleResult:
     provenance: Mapping[str, Any]
 
 
+@fragmentation_warnings_silenced()
 def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
     """Map measured ACS values without filling blanks or splitting totals."""
 
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS native input mapping requires the US schema.")
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables = {
+        entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
+    }
     person = tables["person"]
     household = tables["household"]
     spm_unit = tables["spm_unit"]
@@ -314,14 +357,7 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
             f"column(s): {forbidden}."
         )
 
-    mapped = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    mapped = frame.replace_tables(**tables)
     return AcsNativeInputResult(mapped, native)
 
 
@@ -343,6 +379,21 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
     (income years 2022 to 2025;
     ``experiments/acs-spm-role-asec-validation.md``).
 
+    The ACS local lane splits that partition (microcosm#1023,
+    :data:`ACS_SPM_ROLE_SPLIT_PARTITION`): adult roommates and other
+    nonrelatives leave the reference person's unit, each alone in a unit of
+    their own. The role accepts that partition too
+    (:data:`ACS_SPM_ROLE_SPLIT_RULE`). The reference person's unit keeps the
+    household rule, and a split-off unit's head is its only person, as the
+    ASEC's ``SPM_HEAD`` is for the only member of a one-person unit. The rule
+    reads no age, so a split-off person aged 15 to 17 is an independent minor.
+    The check reads structure, not the split's rule: a split-off unit is any
+    unit of a household that holds several, other than the reference
+    person's, and it must be one person coded 34 or 36 and aged 15 or over.
+    The household partition's receipt is unchanged; the split's names its
+    partition and counts the split-off units and the 15-to-17-year-olds who
+    head them.
+
     This is deliberately not part of :func:`map_acs_native_inputs`. That
     mapping also feeds the stacked pool, whose ASEC arm carries no role and
     whose ACS-row rule is an open decision (``docs/us-spm-role-stage.md``
@@ -352,10 +403,13 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
     Refuses rather than deriving (a refusal about units names up to five
     example unit ids, the others give counts) when: the frame already
     carries the role; ``RELSHIPP`` is missing, blank or outside the ACS codes
-    20 to 38; ``age`` is missing or not finite (no age range is checked);
-    the SPM partition is not the household partition; a unit has other than
-    exactly one head, more than one spouse, or a group-quarters person beside
-    anyone else; ``TYPEHUGQ`` (when present) disagrees with ``RELSHIPP`` about
+    20 to 38; ``age`` is missing or not finite (no other age range is
+    checked); the SPM partition is neither the household partition nor its
+    split (an SPM unit spans households; a household of several units has
+    other than exactly one unit holding its reference person; or a split-off
+    unit is not one person coded 34 or 36 and aged 15 or over); a unit has
+    other than exactly one head, more than one spouse, or a group-quarters
+    person beside anyone else; ``TYPEHUGQ`` (when present) disagrees with ``RELSHIPP`` about
     group quarters; or a housing-unit SPM unit is left with no classified
     adult. A group-quarters person under 15 is a one-person unit with no
     classified adult under any role; the source places group quarters outside
@@ -401,23 +455,14 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
 
     household_id = person["person_household_id"].to_numpy()
     unit_id = person["person_spm_unit_id"].to_numpy()
-    membership = pd.DataFrame({"unit": unit_id, "household": household_id})
-    households_per_unit = membership.groupby("unit", sort=False)["household"].nunique()
-    units_per_household = membership.groupby("household", sort=False)["unit"].nunique()
-    if (households_per_unit != 1).any() or (units_per_household != 1).any():
-        raise ValueError(
-            "ACS SPM independence role is defined only on the household SPM "
-            f"partition ({ACS_SPM_ROLE_PARTITION}); "
-            f"{int((households_per_unit != 1).sum())} SPM unit(s) span households "
-            f"and {int((units_per_household != 1).sum())} household(s) hold "
-            "several SPM units. A reconstructed ACS SPM partition must supply its "
-            "own role."
-        )
-
     reference = relationship == _ACS_REFERENCE_PERSON
     spouse = np.isin(relationship, _ACS_SPOUSE_OF_REFERENCE)
     group_quarters = np.isin(relationship, _ACS_GROUP_QUARTERS_PERSON)
-    head = reference | group_quarters
+    # Empty on the household partition, so every value below is as it was.
+    split_off = _acs_split_off_persons(
+        unit_id, household_id, reference=reference, relationship=relationship, age=age
+    )
+    head = reference | group_quarters | split_off
     units = pd.DataFrame(
         {
             "unit": unit_id,
@@ -488,12 +533,15 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
     total_weight = float(weights.sum())
     minor_weight = float(weights[minor].sum())
+    # The household partition's receipt is exactly what it was before the
+    # split existed; the split's names its partition and counts its heads.
+    split = bool(split_off.any())
     provenance = {
         "column": NATIVE_SPM_ROLE,
         "entity": "person",
         "source_columns": ["RELSHIPP"],
-        "rule": ACS_SPM_ROLE_RULE,
-        "partition": ACS_SPM_ROLE_PARTITION,
+        "rule": ACS_SPM_ROLE_SPLIT_RULE if split else ACS_SPM_ROLE_RULE,
+        "partition": ACS_SPM_ROLE_SPLIT_PARTITION if split else ACS_SPM_ROLE_PARTITION,
         "asec_rule": SPM_ROLE_RULE,
         "adult_rule": SPM_ADULT_RULE,
         "provenance": "acs_2024_1yr_native",
@@ -504,7 +552,16 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
             "reference_person": int(reference.sum()),
             "spouse_of_reference_person": int(spouse.sum()),
             "group_quarters_sole_person": int(group_quarters.sum()),
+            **({"split_off_sole_person": int(split_off.sum())} if split else {}),
         },
+        **(
+            {
+                "split_off_spm_units": int(split_off.sum()),
+                "split_off_persons_aged_15_to_17": int((split_off & minor).sum()),
+            }
+            if split
+            else {}
+        ),
         "persons_aged_15_to_17": int(minor.sum()),
         "independent_minor_persons": int((role & minor).sum()),
         "housing_units_classified_only_by_role": int(
@@ -525,16 +582,7 @@ def with_acs_spm_independence_role(frame: Frame) -> AcsSpmRoleResult:
         ),
     }
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["person"][NATIVE_SPM_ROLE] = role
-    derived = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    derived = frame.with_columns("person", **{NATIVE_SPM_ROLE: role})
     return AcsSpmRoleResult(derived, provenance)
 
 
@@ -754,16 +802,8 @@ def acs_self_employment_identity_gate(
     selected = np.asarray(rows, dtype=bool)
     if selected.shape != (len(person),):
         raise ValueError("rows must be a one-dimensional mask aligned to person.")
-    missing = [
-        column
-        for column in (
-            "SEMP",
-            "ADJINC",
-            *_SELF_EMPLOYMENT_LEAVES,
-            *_LINE_32_GATE_COLUMNS,
-        )
-        if column not in person.columns
-    ]
+    read = ("SEMP", "ADJINC", *_SELF_EMPLOYMENT_LEAVES, *_LINE_32_GATE_COLUMNS)
+    missing = [column for column in read if column not in person.columns]
     if missing:
         return GateResult(
             name=name,
@@ -775,7 +815,10 @@ def acs_self_employment_identity_gate(
             details={"missing_columns": missing},
         )
 
-    subset = person.loc[selected]
+    # The age counts read ``age`` when the table has it.
+    subset = selected_rows(
+        person, selected, (*read, *(("age",) if "age" in person.columns else ()))
+    )
 
     def numeric(column: str) -> np.ndarray:
         return pd.to_numeric(subset[column], errors="coerce").to_numpy(
@@ -993,6 +1036,80 @@ def acs_self_employment_identity_gate(
     )
 
 
+def _acs_split_off_persons(
+    unit_id: np.ndarray,
+    household_id: np.ndarray,
+    *,
+    reference: np.ndarray,
+    relationship: np.ndarray,
+    age: np.ndarray,
+) -> np.ndarray:
+    """Each person's membership of a split-off SPM unit, or a refusal.
+
+    The role is defined on two partitions: the household partition, where
+    nothing is split off, and its split (:data:`ACS_SPM_ROLE_SPLIT_PARTITION`).
+    A split-off unit is any SPM unit of a household that holds several, other
+    than the one with the household's reference person. Refuses an SPM unit
+    that spans households, a household of several units in which other than
+    exactly one unit holds a ``RELSHIPP`` 20 reference person, and a split-off
+    unit that is not one person coded 34 or 36 and aged 15 or over. It reads
+    the partition's structure only, never the split's own rule (the code-36
+    age gap), which the split's gate checks.
+    """
+
+    membership = pd.DataFrame(
+        {"unit": unit_id, "household": household_id, "reference": reference}
+    )
+    households_per_unit = membership.groupby("unit", sort=False)["household"].nunique()
+    if (households_per_unit != 1).any():
+        raise ValueError(
+            "ACS SPM independence role is defined only on the household SPM "
+            f"partition ({ACS_SPM_ROLE_PARTITION}) and its split "
+            f"({ACS_SPM_ROLE_SPLIT_PARTITION}); "
+            f"{int((households_per_unit != 1).sum())} SPM unit(s) span "
+            "households. Any other ACS SPM partition must supply its own role."
+        )
+    units = membership.groupby("unit", sort=False).agg(
+        household=("household", "first"),
+        reference=("reference", "any"),
+        persons=("reference", "size"),
+    )
+    households = units.groupby("household", sort=False).agg(
+        units=("reference", "size"),
+        reference_units=("reference", "sum"),
+    )
+    split_households = households.index[households["units"] > 1]
+    unanchored = households.index[
+        (households["units"] > 1) & (households["reference_units"] != 1)
+    ]
+    _refuse_units(
+        units.index[units["household"].isin(unanchored)],
+        "a household of several SPM units in which other than exactly one unit "
+        "holds its RELSHIPP=20 reference person",
+    )
+    split_units = units.index[
+        units["household"].isin(split_households) & ~units["reference"]
+    ]
+    _refuse_units(
+        split_units[units.loc[split_units, "persons"].to_numpy() != 1],
+        "a split-off SPM unit of more than one person (each split-off ACS "
+        "person heads a unit of their own)",
+    )
+    split_off = np.isin(unit_id, split_units.to_numpy())
+    _refuse_units(
+        pd.Index(
+            unit_id[split_off & ~np.isin(relationship, _ACS_SPLIT_OFF_RELATIONSHIPS)]
+        ),
+        "a split-off SPM unit whose person is not an ACS roommate or other "
+        f"nonrelative (RELSHIPP {_ACS_SPLIT_OFF_CODES})",
+    )
+    _refuse_units(
+        pd.Index(unit_id[split_off & (age < _ACS_SPLIT_OFF_MIN_AGE)]),
+        f"a split-off SPM unit whose person is under {_ACS_SPLIT_OFF_MIN_AGE}",
+    )
+    return split_off
+
+
 def _refuse_units(offending: pd.Index, problem: str) -> None:
     if len(offending):
         examples = [
@@ -1096,6 +1213,7 @@ def _map_usual_hours(
     }
 
 
+@fragmentation_warnings_silenced()
 def map_acs_weeks_worked(frame: Frame) -> AcsNativeInputResult:
     """Map ACS ``WKWN`` to ``weeks_worked`` under the ``WKHP`` universe rules.
 
@@ -1109,7 +1227,7 @@ def map_acs_weeks_worked(frame: Frame) -> AcsNativeInputResult:
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS weeks-worked mapping requires the US schema.")
     tables = {entity: frame.table(entity) for entity in frame.entities}
-    person = tables["person"].copy()
+    person = copy_for_pandas_writes(tables["person"])
     tables["person"] = person
     native: dict[str, Mapping[str, Any]] = {}
     if "WKWN" in person:
@@ -1134,14 +1252,7 @@ def map_acs_weeks_worked(frame: Frame) -> AcsNativeInputResult:
             **counts,
             "reference": ACS_WEEKS_WORKED_REFERENCE,
         }
-    mapped = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    mapped = frame.replace_tables(**tables)
     return AcsNativeInputResult(mapped, native)
 
 

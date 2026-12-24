@@ -395,7 +395,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
         )
     )
     | _GEOGRAPHIC_CLONE_LINEAGE,
-    "frs_household_draws": _GEOGRAPHIC_CLONE_LINEAGE,
+    # One identity-keyed uniform: the stage reads the household id alone.
+    "frs_household_draws": frozenset(),
     # The BRMA, in frs_brma's place: one engine materialization of
     # LHA_category over the whole frame, as frs_brma's, so its surface is
     # open (microcosm#931).
@@ -418,6 +419,8 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "property_wealth"),
             ("household", "owned_land"),
             ("household", "other_residential_property_value"),
+            # Scaled with its total (microcosm#1521).
+            ("household", "buy_to_let_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "household_support_channel"),
             ("household", "household_clone_index"),
@@ -459,6 +462,12 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             # Each geographic clone's purchases are fitted on their own
             # (microcosm#1815).
             ("household", "household_clone_index"),
+            # The main home's purchase probability reads the owner's home
+            # and the reference person's age (microcosm#1521).
+            ("household", "tenure_type"),
+            ("household", "main_residence_value"),
+            ("person", "age"),
+            ("person", "is_household_head"),
         }
     ),
     # The NTS band model materializes an engine predictor (household gross
@@ -660,6 +669,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # One temporary engine materialization of Pension Credit entitlement over
     # the whole frame: an open surface, like the UC award screen.
     "pension_credit_take_up": None,
+    # One temporary engine materialization of the free TV licence share and the
+    # HBAI income over the whole frame, which also hands the stage the source
+    # lineage its receipt counts by: an open surface (microcosm#2040).
+    "tv_licence_holding": None,
     # One temporary engine materialization of Child Benefit eligibility and
     # adjusted net income over the whole frame: an open surface.
     "child_benefit_take_up": None,
@@ -793,7 +806,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     # wealth (microcosm#1014) and keys its placement receipts on the support
     # split's family count (microcosm#1045); all are context carriers,
     # declared here so the ownership record names them. Its rank-key receipt
-    # counts a band's persons in true source households (microcosm#931).
+    # counts a band's persons in true source households (microcosm#931). The
+    # income proxy takes the losses brought forward off the trading profit
+    # when the frame carries them (microcosm#1095), so loss relief is read
+    # with the proxy's components.
     "hmrc_cgt_gains_spine": _GEOGRAPHIC_CLONE_LINEAGE
     | frozenset(
         {
@@ -812,6 +828,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "property_income",
                     "state_pension_reported",
                     "individual_savings_account_interest_income",
+                    "loss_relief",
                     "age",
                 )
             ),
@@ -856,7 +873,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
     ),
     # The incidence anchor reads the redrawn gains, the carrier income proxy
     # and the clone/donor flags; it writes no cell and only moves household
-    # weight between paired rows (microcosm#970).
+    # weight between paired rows (microcosm#970). The proxy takes the losses
+    # brought forward off the trading profit (microcosm#1095), so loss relief
+    # is read with its components (microcosm#1879).
     "cgt_incidence_anchor": frozenset(
         {
             *(
@@ -872,6 +891,7 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
                     "individual_savings_account_interest_income",
                     "dividend_income",
                     "miscellaneous_income",
+                    "loss_relief",
                 )
             ),
             ("household", "household_is_capital_gains_clone"),
@@ -1225,16 +1245,6 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("person", "is_apprentice", "bool"),
     ),
     "frs_household_draws": (
-        *_cells(
-            "household",
-            (
-                "household_owns_tv",
-                "would_evade_tv_licence_fee",
-                "main_residential_property_purchased_is_first_home",
-                "property_purchased",
-            ),
-            "bool",
-        ),
         # The Warm Home Discount receipt draw the engine reads as a stored
         # input (microcosm#1815).
         _Cell("household", "warm_home_discount_random_draw", "float64"),
@@ -1270,7 +1280,8 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         *_cells("household", ("cash_isa", "stocks_and_shares_isa")),
         *_cells("household", ("mortgage_debt", "consumer_debt")),
         _Cell("person", "student_loan_balance", "float64"),
-        # The share split and the secured debts (microcosm#1095).
+        # The share split and the secured debts (microcosm#1095), and the
+        # buy-to-let part of other residential property (microcosm#1521).
         *_cells(
             "household",
             (
@@ -1278,6 +1289,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
                 "unit_and_investment_trusts",
                 "other_residential_property_secured_debt",
                 "non_residential_property_secured_debt",
+                "buy_to_let_property_value",
             ),
         ),
     ),
@@ -1303,6 +1315,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
             "property_wealth",
             "owned_land",
             "other_residential_property_value",
+            "buy_to_let_property_value",
             "non_residential_property_value",
         ),
     ),
@@ -1313,12 +1326,17 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ("property_income", "property_finance_costs", "property_rental_income"),
     ),
     # Annual purchases from each kind of property stock (uk-data#573).
-    "property_purchases": _cells(
-        "household",
-        (
-            "additional_residential_property_purchased",
-            "non_residential_property_purchased",
+    # The main home's two rates and the two flags drawn from them
+    # (microcosm#1521).
+    "property_purchases": (
+        _Cell("household", "additional_residential_property_purchased", "float64"),
+        _Cell("household", "main_residence_first_purchase_share", "float64"),
+        _Cell("household", "main_residence_purchase_probability", "float64"),
+        _Cell(
+            "household", "main_residential_property_purchased_is_first_home", "bool"
         ),
+        _Cell("household", "non_residential_property_purchased", "float64"),
+        _Cell("household", "property_purchased", "bool"),
     ),
     "lcfs_consumption": (
         *_cells(
@@ -1349,6 +1367,9 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         ),
         _Cell("household", "has_fuel_consumption", "bool"),
         _Cell("household", "uses_energy_prepayment_meter", "bool"),
+        # The licence gate's probability, the carrier tv_licence_holding draws
+        # the TV licence inputs from (microcosm#2040).
+        _Cell("household", "tv_licence_holding_probability", "float64"),
         # The annual kWh the stored spend is priced from, for the energy
         # dashboards; no policyengine-uk input reads them.
         *_cells("household", ("electricity_kwh", "gas_kwh")),
@@ -1590,6 +1611,13 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
     "pension_credit_take_up": (
         _Cell("benunit", "would_claim_pc", "bool"),
         _Cell("benunit", "has_mixed_age_couple_pension_credit_saving", "bool"),
+    ),
+    # The TV licence inputs, drawn from the LCFS gate after Pension Credit
+    # take-up and levelled to the BBC (microcosm#2040).
+    "tv_licence_holding": _cells(
+        "household",
+        ("household_owns_tv", "would_evade_tv_licence_fee"),
+        "bool",
     ),
     "child_benefit_take_up": (
         _Cell("benunit", "would_claim_child_benefit", "bool"),
@@ -2446,7 +2474,7 @@ def uk_spine_operation_inventory(
                 "artifact_outputs": [output.name for output in node.artifact_outputs],
                 "randomness": "Existing literal/child seeds and draw order are preserved inside the registered transform.",
                 "coupling": (
-                    "Donor and recipient region and tenure encoding, eleven segmented fit/draw chains with their child seeds, the tenure and holder strata and the totals derived from drawn components remain coupled."
+                    "Donor and recipient region and tenure encoding, twelve segmented fit/draw chains with their child seeds, the tenure and holder strata and the totals derived from drawn components remain coupled."
                     if stage.stage == "was_wealth"
                     else "Source assembly, declared household sample selection and same-kind mass normalization execute once in CREATE."
                     if stage.stage == "frs_spine"

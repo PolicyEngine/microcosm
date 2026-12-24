@@ -175,16 +175,20 @@ def _uk_release_manifest(
 
 
 def _uk_local_spec() -> DatasetSpec:
+    """The entry a UK local-area release gets, keyed by its own variant as
+    ``uk_local_release_spec`` keys it; ``("us", 2024, "local")`` is the US
+    local-area release's key."""
     return DatasetSpec(
         country="uk",
         year=2025,
-        variant="local",
+        variant="local-k15",
         hf_repo=UK_REPO_ID,
         filename="microcosm_uk_2024_25_local_k15.h5",
         engine_module="policyengine_uk.data",
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release=UK_LOCAL_RELEASE_ID,
+        staged_bundle_repo=UK_REPO_ID,
     )
 
 
@@ -850,6 +854,313 @@ def test_a_us_build_with_another_dataset_name_is_refused(tmp_path: Path) -> None
         loader._resolve_certified_release(resolve("us", 2024), hub_download=hub)
 
 
+#: The one US compatibility recertification published (2026-11-15). Microcosm
+#: no longer makes or publishes them; the published one still loads by name.
+PUBLISHED_RECERTIFICATION = "populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9"
+#: The newer policyengine-us its wider claim names.
+RECERTIFIED_MODEL_VERSION = "1.800.0"
+
+
+def _us_hub_with_a_recertification(tmp_path: Path) -> FakeHubDownload:
+    """The US national release: its current build, and a published
+    compatibility recertification of it whose claim adds a newer
+    policyengine-us, in a folder of its own with its own copy of the H5."""
+    hub = _build_folder_hub(
+        tmp_path,
+        manifest=_us_build_folder_manifest(),
+        record=_releases_record(
+            US_NATIONAL_RELEASE_ID,
+            current=RELEASE_ID,
+            builds={RELEASE_ID: False, PUBLISHED_RECERTIFICATION: False},
+        ),
+        artifact_content=US_DATASET_BYTES,
+        repo_id=US_REPO_ID,
+    )
+    manifest = {
+        **_us_build_folder_manifest(),
+        "build": PUBLISHED_RECERTIFICATION,
+        "release_type": "compatibility_recertification",
+    }
+    manifest["compatible_model_packages"] = [
+        *manifest["compatible_model_packages"],
+        {
+            "name": "policyengine-us",
+            "specifier": f"=={RECERTIFIED_MODEL_VERSION}",
+            "basis": "publisher_claim",
+        },
+    ]
+    folder = f"releases/{US_NATIONAL_RELEASE_ID}/{PUBLISHED_RECERTIFICATION}"
+    hub._add(
+        tmp_path,
+        US_REPO_ID,
+        f"{folder}/release_manifest.json",
+        None,
+        json.dumps(manifest).encode(),
+    )
+    hub._add(
+        tmp_path, US_REPO_ID, f"{folder}/microcosm_us_2024.h5", None, US_DATASET_BYTES
+    )
+    return hub
+
+
+def test_published_recertification_loads_by_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A published compatibility recertification loads when ``build=`` names
+    it, under the newer policyengine-us its claim adds, and is never chosen
+    when no build is named. The loader has no recertification-specific code,
+    so this passes before and after Microcosm stopped making them; it guards
+    that removing them left loading alone."""
+    hub = _us_hub_with_a_recertification(tmp_path)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hub)
+    constructed = _patch_engine(monkeypatch, model_version=RECERTIFIED_MODEL_VERSION)
+
+    dataset = load("us", 2024, build=PUBLISHED_RECERTIFICATION)
+
+    folder = f"releases/{US_NATIONAL_RELEASE_ID}/{PUBLISHED_RECERTIFICATION}"
+    assert dataset.file_path == constructed[0]
+    assert Path(dataset.file_path).read_bytes() == US_DATASET_BYTES
+    assert hub.calls[-1] == (US_REPO_ID, f"{folder}/microcosm_us_2024.h5", None)
+
+    unnamed = loader._resolve_certified_release(resolve("us", 2024), hub_download=hub)
+    assert unnamed.build == RELEASE_ID
+
+
+US_LOCAL_RELEASE_ID = "microcosm-us-2024-local"
+#: A US local-area build served by the hub fixtures. As for ``RELEASE_ID``,
+#: nothing here says which build is current on the live Hub.
+US_LOCAL_BUILD = "populace-us-2024-buildo-acs-local-0000000-20261201T000000Z"
+US_LOCAL_DATASET = "populace_us_2024_acs_local.h5"
+US_LOCAL_DATASET_BYTES = b"certified US local-area artifact"
+#: The versions every US fixture manifest says the build was built with.
+US_BUILT_MODEL_VERSION = "1.764.6"
+US_BUILT_CORE_VERSION = "3.26.11"
+COMPATIBILITY_LISTS = ("compatible_model_packages", "compatible_core_packages")
+
+
+def _us_local_build_folder_manifest(*, path: str = US_LOCAL_DATASET) -> dict:
+    """A US local-area build's release manifest in its own folder, as the
+    published ones are: one microdata artifact, no default dataset, and
+    neither compatibility list, which the local-area contract does not ask
+    for (``_check_local_area_release_manifest``)."""
+    manifest = _release_manifest(artifact_content=US_LOCAL_DATASET_BYTES)
+    for field in COMPATIBILITY_LISTS:
+        del manifest[field]
+    entry = manifest["artifacts"].pop("populace_us_2024")
+    manifest["artifacts"][path.removesuffix(".h5")] = {**entry, "path": path}
+    manifest["default_datasets"] = {}
+    manifest["dataset_role"] = NON_DEFAULT_LOCAL_AREA_DATASET_ROLE
+    return build_folder_release_manifest(
+        manifest, release=US_LOCAL_RELEASE_ID, build=US_LOCAL_BUILD
+    )
+
+
+def _us_local_build_folder_hub(tmp_path: Path, manifest: dict) -> FakeHubDownload:
+    return _build_folder_hub(
+        tmp_path,
+        manifest=manifest,
+        record=_releases_record(
+            US_LOCAL_RELEASE_ID,
+            role="local_area",
+            current=US_LOCAL_BUILD,
+            builds={US_LOCAL_BUILD: False},
+        ),
+        artifact_content=US_LOCAL_DATASET_BYTES,
+        repo_id=US_REPO_ID,
+    )
+
+
+def test_resolve_certified_reads_the_us_local_area_releases_current_build(
+    tmp_path: Path,
+) -> None:
+    """``resolve_certified("us", 2024, variant="local")`` reads only
+    releases.json and the current build's release manifest, and certifies a
+    build without compatibility lists for exactly the versions it was built
+    with."""
+    hub = _us_local_build_folder_hub(tmp_path, _us_local_build_folder_manifest())
+
+    certified = loader.resolve_certified("us", 2024, variant="local", hub_download=hub)
+
+    folder = f"releases/{US_LOCAL_RELEASE_ID}/{US_LOCAL_BUILD}"
+    assert certified.release_id == US_LOCAL_RELEASE_ID
+    assert certified.build == US_LOCAL_BUILD
+    assert certified.artifact_repo_id == US_REPO_ID
+    assert certified.artifact_path == f"{folder}/{US_LOCAL_DATASET}"
+    assert certified.model == loader._PackageCertification(
+        "policyengine-us", (f"=={US_BUILT_MODEL_VERSION}",), US_BUILT_MODEL_VERSION
+    )
+    assert certified.core == loader._PackageCertification(
+        "policyengine-core", (f"=={US_BUILT_CORE_VERSION}",), US_BUILT_CORE_VERSION
+    )
+    assert hub.calls == [
+        (US_REPO_ID, "releases.json", None),
+        (US_REPO_ID, f"{folder}/release_manifest.json", None),
+    ]
+
+
+def test_a_us_local_area_build_with_the_newer_dataset_name_loads(
+    tmp_path: Path,
+) -> None:
+    """The newest published build declares ``microcosm_us_2024_acs_local.h5``;
+    the older ones ``populace_us_2024_acs_local.h5``."""
+    hub = _us_local_build_folder_hub(
+        tmp_path, _us_local_build_folder_manifest(path="microcosm_us_2024_acs_local.h5")
+    )
+
+    certified = loader.resolve_certified("us", 2024, variant="local", hub_download=hub)
+
+    assert certified.artifact_path.endswith(
+        f"/{US_LOCAL_BUILD}/microcosm_us_2024_acs_local.h5"
+    )
+
+
+def test_a_us_local_area_build_without_compatibility_lists_loads_with_its_built_with_versions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hub = _us_local_build_folder_hub(tmp_path, _us_local_build_folder_manifest())
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hub)
+    constructed = _patch_engine(
+        monkeypatch,
+        model_version=US_BUILT_MODEL_VERSION,
+        core_version=US_BUILT_CORE_VERSION,
+    )
+
+    dataset = load("us", 2024, variant="local")
+
+    folder = f"releases/{US_LOCAL_RELEASE_ID}/{US_LOCAL_BUILD}"
+    assert dataset.file_path == constructed[0]
+    assert Path(dataset.file_path).read_bytes() == US_LOCAL_DATASET_BYTES
+    assert hub.calls[-1] == (US_REPO_ID, f"{folder}/{US_LOCAL_DATASET}", None)
+
+
+@pytest.mark.parametrize(
+    ("model_version", "core_version", "package", "installed", "required"),
+    [
+        ("1.764.7", US_BUILT_CORE_VERSION, "policyengine-us", "1.764.7", "==1.764.6"),
+        ("1.764.5", US_BUILT_CORE_VERSION, "policyengine-us", "1.764.5", "==1.764.6"),
+        (
+            US_BUILT_MODEL_VERSION,
+            "3.26.12",
+            "policyengine-core",
+            "3.26.12",
+            "==3.26.11",
+        ),
+    ],
+    ids=["newer-model", "older-model", "other-core"],
+)
+def test_a_us_local_area_build_without_compatibility_lists_is_refused_with_other_versions(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    model_version: str,
+    core_version: str,
+    package: str,
+    installed: str,
+    required: str,
+) -> None:
+    hub = _us_local_build_folder_hub(tmp_path, _us_local_build_folder_manifest())
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hub)
+    constructed = _patch_engine(
+        monkeypatch, model_version=model_version, core_version=core_version
+    )
+
+    with pytest.raises(
+        loader._CertifiedPackageCompatibilityError,
+        match=rf"{package} {re.escape(installed)}.*requires {re.escape(required)}\.",
+    ):
+        load("us", 2024, variant="local")
+
+    assert constructed == []
+
+
+@pytest.mark.parametrize("absent", COMPATIBILITY_LISTS)
+def test_an_absent_list_certifies_only_its_own_packages_built_version(
+    tmp_path: Path, absent: str
+) -> None:
+    """Each list is read on its own: the other, present, keeps its entries."""
+    manifest = _us_build_folder_manifest()
+    del manifest[absent]
+    present = next(field for field in COMPATIBILITY_LISTS if field != absent)
+    manifest[present] = [
+        *manifest[present],
+        {
+            "name": manifest[present][0]["name"],
+            "specifier": ">=0.1,<99",
+            "basis": "publisher_claim",
+            "declared_by": "a reviewer",
+        },
+    ]
+    hub = _us_build_folder_hub(tmp_path, manifest)
+
+    certified = loader._resolve_certified_release(resolve("us", 2024), hub_download=hub)
+
+    by_field = {
+        "compatible_model_packages": certified.model,
+        "compatible_core_packages": certified.core,
+    }
+    assert by_field[absent].specifiers == (f"=={by_field[absent].built_version}",)
+    assert by_field[present].specifiers[-1] == ">=0.1,<99"
+    assert len(by_field[present].specifiers) == 2
+
+
+@pytest.mark.parametrize(
+    "built_field", ["built_with_model_package", "built_with_core_package"]
+)
+def test_an_absent_list_without_a_built_with_version_is_refused(
+    tmp_path: Path, built_field: str
+) -> None:
+    """With no list, the built-with version is the only certified one, so a
+    manifest without it certifies nothing."""
+    manifest = _us_local_build_folder_manifest()
+    del manifest[built_field]
+    hub = _us_local_build_folder_hub(tmp_path, manifest)
+
+    with pytest.raises(ValueError, match=rf"no valid '{built_field}' object"):
+        loader.resolve_certified("us", 2024, variant="local", hub_download=hub)
+
+
+#: Each compatibility list's package, and the version every US fixture
+#: manifest says the build was built with.
+LIST_PACKAGES = {
+    "compatible_model_packages": ("policyengine-us", US_BUILT_MODEL_VERSION),
+    "compatible_core_packages": ("policyengine-core", US_BUILT_CORE_VERSION),
+}
+
+
+@pytest.mark.parametrize("field", COMPATIBILITY_LISTS)
+@pytest.mark.parametrize(
+    "value_kind", ["null", "object", "empty", "other-package", "excludes-built"]
+)
+def test_a_list_that_is_present_keeps_todays_rules(
+    tmp_path: Path, field: str, value_kind: str
+) -> None:
+    """Only a manifest without the key at all certifies the built-with
+    version alone; a key that is present, whatever it holds, is read as
+    before."""
+    package, built = LIST_PACKAGES[field]
+    other_package = next(
+        name for name, _version in LIST_PACKAGES.values() if name != package
+    )
+    value, message = {
+        "null": (None, f"has no {field!r} certification list"),
+        "object": ({}, f"has no {field!r} certification list"),
+        "empty": ([], f"does not certify compatibility with {package}"),
+        "other-package": (
+            [{"name": other_package, "specifier": "==1.0"}],
+            f"does not certify compatibility with {package}",
+        ),
+        "excludes-built": (
+            [{"name": package, "specifier": "==99.0.0"}],
+            f"does not include its built version {built}",
+        ),
+    }[value_kind]
+    manifest = _us_build_folder_manifest()
+    manifest[field] = value
+    hub = _us_build_folder_hub(tmp_path, manifest)
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        loader._resolve_certified_release(resolve("us", 2024), hub_download=hub)
+
+
 def test_a_build_pin_is_refused_in_a_repository_without_releases_json(
     tmp_path: Path,
 ) -> None:
@@ -962,6 +1273,7 @@ def test_load_constructs_dataset_after_release_verification(
     ("country", "year", "variant"),
     [
         ("us", 2024, DEFAULT_VARIANT),
+        ("us", 2024, "local"),
         ("uk", 2023, DEFAULT_VARIANT),
         ("uk", 2025, DEFAULT_VARIANT),
     ],

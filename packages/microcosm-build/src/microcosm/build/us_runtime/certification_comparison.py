@@ -1,4 +1,5 @@
-"""The build a US certification compares a new build with.
+"""The build a US certification compares a new build with, and the current
+build the export input-mass check compares the export with.
 
 Certification scores the build it certifies and one build of the US national
 release on one target registry, compiled from the new build's feed with its
@@ -23,14 +24,22 @@ failure to download, check or score stops certification before the
 manifests are written.
 
 The scorecard is kept beside the build record, outside the release
-directory a rerun clears, so a rerun reuses it when it names the same two
-builds, feed, crosswalk, target-period options and commit.
+directory a rerun clears. A rerun reuses it only when it records an SOI
+population of ``filers`` and names the same two builds, feed, crosswalk,
+target-period options and commit.
+
+The release's export input-mass check compares the export with the same
+build (microcosm#2088, the UK design of microcosm#1095): route A resolves it
+once per run with ``tools/resolve_us_reference.py``, on the same checks,
+less the refusal of the build being certified, which a build does not have
+yet.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -46,10 +55,13 @@ __all__ = [
     "US_CERTIFICATION_COMPARISON_STEM",
     "US_COMPARISON_RELEASE_ID",
     "USComparisonBuild",
+    "check_us_current_build",
     "checked_crosswalk",
     "checked_feed_facts",
     "comparison_summary",
+    "input_mass_comparison",
     "resolve_us_comparison_build",
+    "resolve_us_current_build",
     "reusable_scorecard",
     "scorecard_identity",
 ]
@@ -151,56 +163,83 @@ def _withdrawal_reason(
     return None
 
 
-def resolve_us_comparison_build(
-    *,
-    candidate_build: str,
-    candidate_sha256: str,
-    build: str | None = None,
-    hub_download: _HubDownload | None = None,
-    now: Callable[[], datetime] | None = None,
-) -> tuple[Path, USComparisonBuild]:
-    """Download and check the build a certification compares with.
+@dataclass(frozen=True)
+class _Caller:
+    """How a refusal names the step that reads a build of the national line."""
 
-    The national release's current build, or with ``build`` that listed
-    build, SHA-256-verified against the release record. Refuses a release the
-    Hub does not record, a named build that is withdrawn, and the build being
-    certified itself (the same build ID or the same H5 bytes): a build
-    compared with itself shows no change. Refuses offline mode before
-    anything is read.
+    compares: str
+    unset_to: str
+    name: str
+    pin_option: str
+
+
+_CERTIFICATION = _Caller(
+    compares="Certification compares the build with",
+    unset_to="certify",
+    name="certification",
+    pin_option="--reference-build",
+)
+_EXPORT_INPUT_MASS = _Caller(
+    compares="The export input-mass check compares the export with",
+    unset_to="resolve its reference",
+    name="the export input-mass check",
+    pin_option="--build",
+)
+
+
+def _national_build(
+    *,
+    build: str | None,
+    hub_download: _HubDownload | None,
+    caller: _Caller,
+    fetch: bool,
+) -> tuple[Path | None, Any]:
+    """The national release's current build, or ``build``, as the Hub records it.
+
+    With ``fetch`` the dataset is downloaded and SHA-256-verified against the
+    release record; without it only the record and the build's manifest are
+    read. Refuses offline mode before anything is read, a release the Hub
+    does not record, and a named build that is withdrawn.
     """
 
     from microcosm.build.staging_dataset import hub_offline
-    from microcosm.data.loader import download_certified
+    from microcosm.data.loader import download_certified, resolve_certified
 
     if hub_offline():
         raise RuntimeError(
-            f"Certification compares the build with a build of "
+            f"{caller.compares} a build of "
             f"{US_COMPARISON_RELEASE_ID}, which only the Hub's releases.json can "
-            "name, and HF_HUB_OFFLINE is set; unset it to certify."
+            f"name, and HF_HUB_OFFLINE is set; unset it to {caller.unset_to}."
         )
 
     with warnings.catch_warnings():
         # The loader only warns on a withdrawn pin; it is refused below.
         warnings.simplefilter("ignore", UserWarning)
         try:
-            path, certified = download_certified(
-                "us", _REGISTRY_YEAR, build=build, hub_download=hub_download
-            )
+            if fetch:
+                path, certified = download_certified(
+                    "us", _REGISTRY_YEAR, build=build, hub_download=hub_download
+                )
+            else:
+                path = None
+                certified = resolve_certified(
+                    "us", _REGISTRY_YEAR, build=build, hub_download=hub_download
+                )
         except ValueError as error:
             advice = (
                 ""
                 if build is not None
-                else " Name a listed build to compare with by --reference-build."
+                else (f" Name a listed build to compare with by {caller.pin_option}.")
             )
             raise RuntimeError(
-                f"Certification compares the build with a build of "
+                f"{caller.compares} a build of "
                 f"{US_COMPARISON_RELEASE_ID}, and none could be read: {error}"
                 f"{advice}"
             ) from error
     if certified.release_id != US_COMPARISON_RELEASE_ID or certified.build is None:
         raise RuntimeError(
             f"{US_COMPARISON_RELEASE_ID} is not recorded in the Hub's "
-            "releases.json, so it has no build for certification to compare with."
+            f"releases.json, so it has no build for {caller.name} to compare with."
         )
     if build is not None:
         withdrawn = _withdrawal_reason(
@@ -211,20 +250,20 @@ def resolve_us_comparison_build(
         )
         if withdrawn:
             raise RuntimeError(
-                f"{withdrawn}; certification never compares with a build that is."
+                f"{withdrawn}; {caller.name} never compares with a build that is."
             )
-    if (
-        certified.build == candidate_build
-        or certified.artifact_sha256 == candidate_sha256
-    ):
-        raise RuntimeError(
-            f"{certified.release_id}@{certified.build} is the build being "
-            f"certified ({candidate_build}, H5 SHA-256 {candidate_sha256}); "
-            "certification compares it with another build. Name one with "
-            "--reference-build."
-        )
+    return path, certified
+
+
+def _comparison_build(
+    path: Path,
+    certified: Any,
+    *,
+    build: str | None,
+    now: Callable[[], datetime] | None,
+) -> USComparisonBuild:
     resolved_at = (now or (lambda: datetime.now(UTC)))().strftime("%Y-%m-%dT%H:%M:%SZ")
-    return path, USComparisonBuild(
+    return USComparisonBuild(
         release=certified.release_id,
         build=certified.build,
         repo_id=certified.artifact_repo_id,
@@ -243,6 +282,83 @@ def resolve_us_comparison_build(
         resolved_at=resolved_at,
         selection="current" if build is None else "pinned",
     )
+
+
+def resolve_us_comparison_build(
+    *,
+    candidate_build: str,
+    candidate_sha256: str,
+    build: str | None = None,
+    hub_download: _HubDownload | None = None,
+    now: Callable[[], datetime] | None = None,
+) -> tuple[Path, USComparisonBuild]:
+    """Download and check the build a certification compares with.
+
+    The national release's current build, or with ``build`` that listed
+    build, SHA-256-verified against the release record. Refuses a release the
+    Hub does not record, a named build that is withdrawn, and the build being
+    certified itself (the same build ID or the same H5 bytes): a build
+    compared with itself shows no change. Refuses offline mode before
+    anything is read.
+    """
+
+    path, certified = _national_build(
+        build=build, hub_download=hub_download, caller=_CERTIFICATION, fetch=True
+    )
+    if (
+        certified.build == candidate_build
+        or certified.artifact_sha256 == candidate_sha256
+    ):
+        raise RuntimeError(
+            f"{certified.release_id}@{certified.build} is the build being "
+            f"certified ({candidate_build}, H5 SHA-256 {candidate_sha256}); "
+            "certification compares it with another build. Name one with "
+            "--reference-build."
+        )
+    assert path is not None
+    return path, _comparison_build(path, certified, build=build, now=now)
+
+
+def resolve_us_current_build(
+    *,
+    build: str | None = None,
+    hub_download: _HubDownload | None = None,
+    now: Callable[[], datetime] | None = None,
+) -> tuple[Path, USComparisonBuild]:
+    """Download and check the build the export input-mass check compares with.
+
+    The national release's current build, or with ``build`` that listed
+    build, recorded as pinned, SHA-256-verified against the release record,
+    on the checks certification makes (microcosm#2088). Refuses offline mode
+    before anything is read: a cached ``releases.json`` can name a build that
+    is no longer current.
+    """
+
+    path, certified = _national_build(
+        build=build, hub_download=hub_download, caller=_EXPORT_INPUT_MASS, fetch=True
+    )
+    assert path is not None
+    return path, _comparison_build(path, certified, build=build, now=now)
+
+
+def check_us_current_build(
+    *,
+    build: str | None = None,
+    hub_download: _HubDownload | None = None,
+) -> dict[str, Any]:
+    """Name the build :func:`resolve_us_current_build` would download, without it."""
+
+    _, certified = _national_build(
+        build=build, hub_download=hub_download, caller=_EXPORT_INPUT_MASS, fetch=False
+    )
+    return {
+        "release": certified.release_id,
+        "build": certified.build,
+        "selection": "current" if build is None else "pinned",
+        "repo_id": certified.artifact_repo_id,
+        "path_in_repo": certified.artifact_path,
+        "sha256": certified.artifact_sha256,
+    }
 
 
 def checked_feed_facts(ledger_facts: Path, *, facts_sha256: str) -> Path:
@@ -292,7 +408,8 @@ def checked_crosswalk(recorded: Mapping[str, Any] | None, *, default: Path) -> P
 
 
 def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """What a scorecard scored: the two H5s, the registry's inputs and the code."""
+    """What a scorecard scored: the two H5s, the registry's inputs, the tax units
+    its IRS SOI rows count, and the code."""
 
     registry = payload["yardstick"]["fiscal_registry"]
     artifacts = payload["artifacts"]
@@ -305,6 +422,7 @@ def scorecard_identity(payload: Mapping[str, Any]) -> dict[str, Any]:
         ],
         "age_targets": registry["age_targets"],
         "allow_unaged_dollar_targets": registry["allow_unaged_dollar_targets"],
+        "soi_population": payload["yardstick"]["soi_population"],
         "microcosm_commit": registry["environment"]["microcosm_commit"],
     }
 
@@ -328,6 +446,66 @@ def reusable_scorecard(
     if not isinstance(payload.get("comparison"), Mapping):
         return None
     return payload
+
+
+#: The build's own evidence file of its input-mass checks, and the key of the
+#: export check in it (a name kept from when the export was compared with
+#: its base frame; it holds the comparison with the current build since
+#: microcosm#2088).
+US_INPUT_MASS_PARITY_FILE = "input_mass_parity.json"
+US_EXPORT_INPUT_MASS_CHECK_KEY = "export_vs_base_frame"
+
+
+def input_mass_comparison(
+    evidence: Mapping[str, Any] | None, *, comparison: USComparisonBuild
+) -> dict[str, Any]:
+    """The build's export input-mass drift, as certification records it.
+
+    The build's export check compared the export with the national line's
+    current build when the build started (microcosm#2088), and kept its drift
+    table: each engine input column's class and drift, as ratios, with no
+    totals. Certification records that table beside the comparison, with the
+    build it was measured against and whether that is the build
+    certification compares with: it is, unless the line's current build
+    changed between the build and its certification. It applies no
+    threshold, and a build that kept no table is recorded as not evaluated,
+    so this never stops certification.
+    """
+
+    check = None if evidence is None else evidence.get(US_EXPORT_INPUT_MASS_CHECK_KEY)
+    details = check.get("details") if isinstance(check, Mapping) else None
+    table = details.get("drift_table") if isinstance(details, Mapping) else None
+    if not isinstance(table, list):
+        return {
+            "evaluated": False,
+            "no_threshold_applied": True,
+            "reason": (
+                f"the build's {US_INPUT_MASS_PARITY_FILE} holds no export drift "
+                "table (a build from before microcosm#2088, or one whose export "
+                "check was not evaluated)"
+            ),
+        }
+    reference = details.get("reference_label")
+    rows = []
+    for row in table:
+        drift = row.get("drift")
+        finite = isinstance(drift, (int, float)) and math.isfinite(drift)
+        rows.append(
+            {
+                "column": str(row["column"]),
+                "class": str(row["class"]),
+                "drift": float(drift) if finite else None,
+            }
+        )
+    return {
+        "evaluated": True,
+        "no_threshold_applied": True,
+        "reference": reference,
+        "reference_is_comparison_build": (
+            reference == f"{comparison.release}@{comparison.build}"
+        ),
+        "drift_table": rows,
+    }
 
 
 def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:

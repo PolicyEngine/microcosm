@@ -133,10 +133,12 @@ def test_puf_support_channel_refuses_duplicate_or_missing_puf_channel() -> None:
 
 def test_puf_support_channel_rejects_fractional_ids_without_truncation() -> None:
     frame = _minimal_us_frame()
-    frame.table("person")["person_id"] = frame.table("person")["person_id"].astype(
-        np.float64
+    frame = frame.with_columns(
+        "person", person_id=frame.table("person")["person_id"].astype(np.float64)
     )
-    frame.table("person").loc[0, "person_id"] = 1.5
+    person = frame.table("person")
+    person.loc[0, "person_id"] = 1.5
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="integral"):
         clone_us_frame_for_puf_support(frame)
@@ -907,6 +909,137 @@ def test_cps_carried_derivations_create_leaf_inputs_not_aggregates() -> None:
     assert pd.api.types.is_bool_dtype(person["receives_wic"])
 
 
+def test_cps_carried_medicaid_at_interview_reads_now_caid_not_now_mcaid() -> None:
+    """Microcosm #1412: NOW_MCAID includes CHIP (NOW_PCHIP) and other means-tested
+    coverage (NOW_OTHMT); Medicaid at interview must map from NOW_CAID alone."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4, 5], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4, 5], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40, 50], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400, 500], dtype="int64"),
+            "person_family_id": np.asarray(
+                [1000, 2000, 3000, 4000, 5000], dtype="int64"
+            ),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000, 50000], dtype="int64"
+            ),
+            "A_AGE": [30, 8, 45, 6, 40],
+            "A_SEX": [2, 1, 2, 2, 1],
+            "OI_VAL": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "OI_OFF": [0, 0, 0, 0, 0],
+            # Row 1: Medicaid only; Row 2: CHIP only; Row 3: other means-tested only;
+            # Row 4: both Medicaid and CHIP; Row 5: none.
+            "NOW_CAID": [1, 2, 2, 1, 2],
+            "NOW_PCHIP": [2, 1, 2, 1, 2],
+            "NOW_OTHMT": [2, 2, 1, 2, 2],
+            "NOW_MCAID": [1, 1, 1, 1, 2],
+        }
+    )
+    ids = person["person_household_id"].to_numpy()
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": ids}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": ids * 10}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": ids * 100}),
+            "family": pd.DataFrame({"family_id": ids * 1000}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": ids * 10000}),
+        },
+        US_SCHEMA,
+        {"household": Weights(np.ones(len(ids), dtype=np.float64), WeightKind.DESIGN)},
+    )
+
+    derived = derive_us_cps_carried_inputs(frame).table("person")
+
+    assert derived["has_medicaid_health_coverage_at_interview"].tolist() == [
+        True,
+        False,
+        False,
+        True,
+        False,
+    ]
+    assert derived["has_other_means_tested_health_coverage_at_interview"].tolist() == [
+        False,
+        False,
+        True,
+        False,
+        False,
+    ]
+
+
+def test_cps_carried_medicaid_at_interview_refuses_now_mcaid_without_now_caid() -> None:
+    """Fail closed when NOW_MCAID is present without NOW_CAID, while preserving
+    minimal frames, post-#1412 pooled frames, and idempotent re-entry."""
+
+    def _frame_from(extra: dict[str, object]) -> Frame:
+        n = len(next(iter(extra.values())))
+        ids = np.arange(1, n + 1, dtype="int64")
+        person = pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids,
+                "person_tax_unit_id": ids * 10,
+                "person_spm_unit_id": ids * 100,
+                "person_family_id": ids * 1000,
+                "person_marital_unit_id": ids * 10000,
+                "OI_VAL": np.zeros(n, dtype=np.float64),
+                "OI_OFF": np.zeros(n, dtype="int64"),
+                **extra,
+            }
+        )
+        return Frame(
+            {
+                "person": person,
+                "household": pd.DataFrame({"household_id": ids}),
+                "tax_unit": pd.DataFrame({"tax_unit_id": ids * 10}),
+                "spm_unit": pd.DataFrame({"spm_unit_id": ids * 100}),
+                "family": pd.DataFrame({"family_id": ids * 1000}),
+                "marital_unit": pd.DataFrame({"marital_unit_id": ids * 10000}),
+            },
+            US_SCHEMA,
+            {"household": Weights(np.ones(n, dtype=np.float64), WeightKind.DESIGN)},
+        )
+
+    # Stale frame carrying NOW_MCAID without NOW_CAID must fail closed.
+    with pytest.raises(ValueError, match="NOW_CAID"):
+        derive_us_cps_carried_inputs(_frame_from({"NOW_MCAID": [1, 2]}))
+
+    # Pre-#1412 pooled frame: older vintage has NOW_MCAID with NaN NOW_CAID.
+    with pytest.raises(ValueError, match="NOW_CAID"):
+        derive_us_cps_carried_inputs(
+            _frame_from({"NOW_MCAID": [1, 2, 1], "NOW_CAID": [np.nan, np.nan, 1]})
+        )
+
+    # Post-#1412 pooled frame: older vintage restored NOW_CAID (no NOW_MCAID),
+    # newer vintage carries both.
+    pooled = derive_us_cps_carried_inputs(
+        _frame_from({"NOW_MCAID": [np.nan, np.nan, 1], "NOW_CAID": [1, 2, 2]})
+    )
+    assert pooled.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [True, False, False]
+
+    # Minimal synthetic frame with neither column still defaults to False.
+    minimal = derive_us_cps_carried_inputs(_frame_from({"A_AGE": [30, 40]}))
+    assert minimal.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [False, False]
+
+    # Pre-existing derived flag is preserved even if NOW_MCAID is present.
+    idempotent = derive_us_cps_carried_inputs(
+        _frame_from(
+            {
+                "NOW_MCAID": [1, 2],
+                "has_medicaid_health_coverage_at_interview": [False, True],
+            }
+        )
+    )
+    assert idempotent.table("person")[
+        "has_medicaid_health_coverage_at_interview"
+    ].tolist() == [False, True]
+
+
 def test_cps_carried_derives_reported_enrollment_by_spm_unit() -> None:
     derived = derive_us_cps_carried_inputs(_raw_asec_predictor_frame())
     spm_unit = derived.table("spm_unit")
@@ -1028,7 +1161,7 @@ def test_cps_carried_derivations_reject_formula_owned_input_columns() -> None:
 
 def test_cps_carried_derives_spm_unit_childcare_from_replicated_asec_column() -> None:
     frame = _raw_asec_predictor_frame()
-    frame.table("person")["SPM_CHILDCAREXPNS"] = [800.0, 800.0, 0.0]
+    frame = frame.with_columns("person", SPM_CHILDCAREXPNS=[800.0, 800.0, 0.0])
 
     derived = derive_us_cps_carried_inputs(frame)
 
@@ -1039,11 +1172,14 @@ def test_cps_carried_derives_spm_unit_childcare_from_replicated_asec_column() ->
 
 def test_cps_carried_preserves_existing_spm_unit_childcare_values() -> None:
     frame = _raw_asec_predictor_frame()
-    frame.table("person")["SPM_CHILDCAREXPNS"] = [800.0, 800.0, 0.0]
-    frame.table("spm_unit")["spm_unit_pre_subsidy_childcare_expenses"] = [
-        111.0,
-        222.0,
-    ]
+    frame = frame.with_columns("person", SPM_CHILDCAREXPNS=[800.0, 800.0, 0.0])
+    frame = frame.with_columns(
+        "spm_unit",
+        spm_unit_pre_subsidy_childcare_expenses=[
+            111.0,
+            222.0,
+        ],
+    )
 
     derived = derive_us_cps_carried_inputs(frame)
 
@@ -1158,6 +1294,8 @@ def test_puf_tax_detail_snaps_sparse_taxable_interest_to_observed_zero(
         n_estimators=4,
         seed=0,
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
         # The snapped column keeps the recipient-share bound, which must not
         # zero its carrier. The dividends column is this test's untouched
         # passthrough control, and on a two-unit frame the bound would cap it.
@@ -1238,6 +1376,8 @@ def test_puf_tax_detail_preserves_sparse_educator_rate_and_earnings_allocation(
         # the sparsification together are covered in
         # test_us_puf_recipient_share_bound.py.
         recipient_share_bound_outputs=(),
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
 
     person = imputed.table("person")
@@ -1936,11 +2076,14 @@ def test_puf_tax_detail_imputation_writes_only_puf_channel() -> None:
 
 def test_puf_tax_detail_imputation_distributes_contributions_by_earnings() -> None:
     frame = _minimal_us_frame()
-    frame.table("person")["self_employment_income_before_lsr"] = [
-        0.0,
-        40_000.0,
-        10_000.0,
-    ]
+    frame = frame.with_columns(
+        "person",
+        self_employment_income_before_lsr=[
+            0.0,
+            40_000.0,
+            10_000.0,
+        ],
+    )
     expanded = clone_us_frame_for_puf_support(frame)
     donor = pd.DataFrame(
         {
@@ -2039,6 +2182,7 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
     person["social_security_disability"] = [0.0, 100.0, 0.0]
     person["social_security_dependents"] = [0.0, 0.0, 0.0]
     person["social_security_survivors"] = [0.0, 0.0, 0.0]
+    base = base.replace_tables(person=person)
     expanded = clone_us_frame_for_puf_support(base)
     donor = pd.DataFrame(
         {
@@ -2069,6 +2213,8 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
         n_estimators=4,
         seed=0,
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
 
     person = imputed.table("person")
@@ -2164,15 +2310,6 @@ def test_puf_tax_detail_imputation_snaps_origination_years_to_donor_values(
     ]
 
 
-def test_passive_partnership_s_corp_income_is_signed_mass_calibrated() -> None:
-    """A sparse two-signed leaf, pinned to the donor's legs like its peers."""
-
-    assert (
-        "passive_partnership_s_corp_income"
-        in _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
-    )
-
-
 @pytest.mark.parametrize(
     "column",
     [
@@ -2180,16 +2317,15 @@ def test_passive_partnership_s_corp_income_is_signed_mass_calibrated() -> None:
         "partnership_self_employment_net_earnings",
     ],
 )
-def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
+def test_finalize_pins_signed_person_leg_levels_to_loss_heavy_donor(
     monkeypatch: pytest.MonkeyPatch, column: str
 ) -> None:
-    """A sign-flipped QRF draw is recalibrated to the donor's signed leg masses.
+    """A sign-flipped QRF draw takes the donor's level per carrier on each leg.
 
-    Both columns run through the one signed-mass-calibration code path, so a
-    single fix restores the net sign for the farm defect and #432 alike.
+    The sparse sign-mixed columns of the farm defect and #432 run through the
+    donor-level pin like every amount output, so each leg keeps the loss-heavy
+    donor's level per carrier.
     """
-
-    assert column in _PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
 
     # The fake QRF returns a sign-flipped draw (net positive, both legs) for the
     # six PUF recipients, reproducing the regime-gated QRF's regression toward a
@@ -2239,6 +2375,7 @@ def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
     raw_pos, raw_neg = _per_weight_legs(raw_prediction, [0.5, 0.5, 0.5, 1.5, 1.5, 1.5])
     assert raw_pos + raw_neg > 0.0  # the raw QRF draw flips the net sign
 
+    diagnostics: list[dict[str, object]] = []
     imputed = impute_us_puf_tax_detail_support(
         frame,
         donor,
@@ -2247,24 +2384,28 @@ def test_finalize_pins_signed_person_leg_masses_to_loss_heavy_donor(
         tax_unit_outputs=(),
         n_estimators=4,
         seed=0,
-        tail_bound_diagnostics=[],
+        tail_bound_diagnostics=diagnostics,
     )
 
-    final_pos, final_neg = _puf_channel_person_legs(imputed, column)
-    # Each leg's per-unit-weight mass now equals the donor's, so the net sign
-    # tracks the loss-heavy source instead of the QRF's flipped draw.
-    assert final_pos == pytest.approx(donor_pos)
-    assert final_neg == pytest.approx(donor_neg)
-    assert final_pos + final_neg == pytest.approx(donor_pos + donor_neg)
-    assert final_pos + final_neg < 0.0
+    values, weights = _puf_channel_tax_unit_totals(imputed, (column,))
+    donor_levels = _per_carrier_levels(donor[column], donor["weight"])
+    final_levels = _per_carrier_levels(values, weights)
+    # Each leg's level per carrier now equals the donor's: the positive leg
+    # falls to the donor's small gains and the loss leg takes its large losses.
+    assert final_levels[0] == pytest.approx(donor_levels[0])
+    assert final_levels[1] == pytest.approx(donor_levels[1])
+    (pin,) = [
+        record for record in diagnostics if record["rule"] == "donor_level_per_carrier"
+    ]
+    assert pin["output"] == column
+    assert {leg["status"] for leg in pin["legs"].values()} == {"pinned"}
 
 
-def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sign() -> (
-    None
-):
+def test_regime_gated_qrf_farm_draw_is_restored_to_the_source_legs() -> None:
     """End-to-end: fit the chain's real QRF on a faithful loss-heavy Schedule-F
-    donor, show the raw draw flips the national net sign, and confirm the
-    signed-mass calibration restores the source's net-negative mass."""
+    donor, show the raw draw misses the donor's signed legs, and confirm the
+    donor-level pin restores each leg's level per carrier. The legs' carrier
+    rates stay the draw's: calibration sets counts (microcosm#1248, R13)."""
 
     column = "farm_operations_income"
     seed = 7
@@ -2350,24 +2491,25 @@ def test_regime_gated_qrf_farm_net_flips_and_calibration_restores_the_source_sig
     raw_pos, raw_neg = _per_weight_legs(
         raw_holder["raw"], tax_unit_weight[puf_tax_unit]
     )
-    raw_net = raw_pos + raw_neg
-    # The defect: the raw QRF draw regresses the net toward a balance point far
-    # from the loss-heavy source. The dominant loss leg collapses and the
-    # positive leg inflates, so the imputed net badly mis-tracks the donor --
-    # it flips outright on base-m, and here it lands near or past zero. These
-    # are mechanism properties (robust across solver builds); the exact draw is
-    # not, which is why the fix pins the mass rather than trusting the draw.
-    assert raw_neg > donor_neg  # the loss leg collapses (less negative)
-    assert raw_pos > donor_pos  # the positive leg inflates
-    assert abs(raw_net) < 0.5 * abs(donor_net)  # net regresses toward balance
+    # The raw QRF draw misses the donor's legs. By how much, and in which
+    # direction, is no property of the draw: here the sign does not depend on
+    # the predictors, the weights are very unequal and both legs are
+    # heavy-tailed, so each leg moves by tens of percent from one seed or sign
+    # gate to the next (microcosm#2180). That is why the fix pins each leg's
+    # level per carrier rather than trusting the draw. The test needs only that
+    # the pin has work to do.
+    assert raw_pos != pytest.approx(donor_pos, rel=0.1) or raw_neg != pytest.approx(
+        donor_neg, rel=0.1
+    )
 
-    final_pos, final_neg = _puf_channel_person_legs(imputed, column)
-    # The fix: each PUF-channel leg is pinned to the donor's per-unit-weight
-    # mass, so the imputed national net tracks the source's net-negative sign.
-    assert final_pos == pytest.approx(donor_pos, rel=1e-6)
-    assert final_neg == pytest.approx(donor_neg, rel=1e-6)
-    assert final_pos + final_neg == pytest.approx(donor_net, rel=1e-6)
-    assert final_pos + final_neg < 0.0
+    values, weights = _puf_channel_tax_unit_totals(imputed, (column,))
+    donor_levels = _per_carrier_levels(farm, donor_weight)
+    final_levels = _per_carrier_levels(values, weights)
+    # The fix: each PUF-channel leg takes the donor's level per carrier, so the
+    # gains are small and the losses large, as in the source.
+    assert final_levels[0] == pytest.approx(donor_levels[0], rel=1e-6)
+    assert final_levels[1] == pytest.approx(donor_levels[1], rel=1e-6)
+    assert abs(final_levels[1]) > final_levels[0]
 
 
 def _tenure_puf_frame(
@@ -2477,6 +2619,8 @@ def test_puf_housing_deductions_respect_spm_and_household_tenure() -> None:
             "first_home_mortgage_origination_year",
         ),
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
 
     person = result.table("person")
@@ -2539,6 +2683,8 @@ def test_puf_housing_deductions_fall_back_to_household_tenure_and_fail_closed() 
         person_outputs=("real_estate_taxes", "home_mortgage_interest"),
         tax_unit_outputs=(),
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
     person = result.table("person")
     puf_person = person.loc[
@@ -2559,6 +2705,8 @@ def test_puf_housing_deductions_fall_back_to_household_tenure_and_fail_closed() 
             person_outputs=("real_estate_taxes",),
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
+            # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+            donor_level_pin_outputs=(),
         )
 
 
@@ -2573,6 +2721,7 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     # row 4 housing unit (1).
     hh = expanded.table("household")
     hh["TYPEHUGQ"] = np.resize(np.array([1.0, 2.0, 3.0, 1.0]), len(hh))
+    expanded = expanded.replace_tables(household=hh)
     puf_tu = expanded.table("tax_unit").loc[
         puf_support_module.puf_tax_detail_clone_mask(
             expanded.table("tax_unit"), entity="tax_unit"
@@ -2602,6 +2751,8 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
         person_outputs=("real_estate_taxes", "home_mortgage_interest"),
         tax_unit_outputs=("first_home_mortgage_balance",),
         tail_bound_diagnostics=[],
+        # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+        donor_level_pin_outputs=(),
     )
     person = result.table("person")
     puf_person = person.loc[
@@ -2627,6 +2778,7 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     bad_hh = bad_hu.table("household")
     bad_hh["TYPEHUGQ"] = np.ones(len(bad_hh), dtype=np.float64)
+    bad_hu = bad_hu.replace_tables(household=bad_hh)
     with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             bad_hu,
@@ -2635,6 +2787,8 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
             person_outputs=("real_estate_taxes",),
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
+            # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+            donor_level_pin_outputs=(),
         )
 
     # A missing household.tenure_type must fail closed even when SPM tenure
@@ -2651,6 +2805,9 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
     )
     null_hh_table = null_hh_with_spm_owner.table("household")
     null_hh_table["TYPEHUGQ"] = np.ones(len(null_hh_table), dtype=np.float64)
+    null_hh_with_spm_owner = null_hh_with_spm_owner.replace_tables(
+        household=null_hh_table
+    )
     with pytest.raises(ValueError, match="missing household.tenure_type"):
         puf_support_module.finalize_us_puf_tax_detail_predictions(
             null_hh_with_spm_owner,
@@ -2659,4 +2816,6 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
             person_outputs=("real_estate_taxes",),
             tax_unit_outputs=(),
             tail_bound_diagnostics=[],
+            # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
+            donor_level_pin_outputs=(),
         )

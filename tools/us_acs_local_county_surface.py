@@ -1103,7 +1103,8 @@ def assign_target_roles(
     """Hold out whole state/concept-family blocks to prevent sibling leakage.
 
     The shared :func:`microcosm.build.target_holdouts.assign_holdout_roles`
-    runs the declared county pass over the county rows (microcosm#1728).
+    runs the declared county pass over the county rows (microcosm#1728). Its
+    cap holds at most one family of each state (microcosm#1982).
     """
 
     return target_holdouts.assign_holdout_roles(
@@ -2061,19 +2062,7 @@ def apply_support_moves(
 
 def with_household_table(frame, households):
     """The same frame with its household table replaced."""
-    from microcosm.frame import Frame
-
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = households
-    tables.update({name: frame.link(name) for name in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(household=households)
 
 
 def apply_recorded_support(frame, identity, checkpoint_dir):

@@ -71,7 +71,12 @@ from microcosm.build.us_runtime.geography_ladder import (
     UsBlockLadder,
     load_us_block_ladder,
 )
-from microcosm.frame import Frame, Weights
+from microcosm.frame import (
+    Frame,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 #: The rule id every build records when it locates households this way; also
 #: the salt of the keyed uniforms.
@@ -1230,6 +1235,7 @@ def clone_frame_for_location(
     )
 
 
+@fragmentation_warnings_silenced()
 def with_household_us_block_location(
     frame: Frame,
     ladder: UsLocationLadder,
@@ -1280,8 +1286,7 @@ def with_household_us_block_location(
     located = clone_frame_for_location(
         frame, draw.clones, person_reference_columns=person_reference_columns
     )
-    tables = {entity: located.table(entity).copy() for entity in located.entities}
-    target = tables["household"]
+    target = copy_for_pandas_writes(located.table("household"))
     expected_ids = (
         table["household_id"] if draw.clones == 1 else table[LOCATION_CLONE_ID_COLUMN]
     ).to_numpy(dtype=np.int64)
@@ -1291,8 +1296,6 @@ def with_household_us_block_location(
         raise AssertionError("internal error: cloned household order drifted.")
     for column in location_geography_columns(ladder):
         target[column] = table[column].to_numpy()
-    for link_name in located.links:
-        tables[link_name] = located.link(link_name).copy()
     location_receipt = {
         "rule": US_BLOCK_LOCATION_RULE_ID,
         "seed": int(seed),
@@ -1300,12 +1303,8 @@ def with_household_us_block_location(
         "ladder_sha256": ladder.sha256,
         **dict(receipt or {}),
     }
-    result = Frame(
-        tables,
-        located.schema,
-        {entity: located.weights_for(entity) for entity in located.weighted_entities},
-        located.strata,
-        mass_log=located.mass_log,
+    result = located.replace_tables(
+        household=target,
         metadata={**located.metadata, US_BLOCK_LOCATION_METADATA_KEY: location_receipt},
     )
     return result, table

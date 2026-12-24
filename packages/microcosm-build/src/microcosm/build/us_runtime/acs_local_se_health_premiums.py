@@ -50,7 +50,11 @@ from microcosm.build.us_runtime.other_health_insurance import (
     US_SE_HEALTH_SELF_EMPLOYMENT_INCOME_SOURCES,
     attribute_us_se_health_premiums,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -195,6 +199,7 @@ def _cow_agreement(person: pd.DataFrame, flag: np.ndarray) -> dict[str, Any]:
     }
 
 
+@fragmentation_warnings_silenced()
 def with_acs_local_se_health_premiums(
     frame: Frame,
 ) -> tuple[Frame, dict[str, Any]]:
@@ -217,9 +222,7 @@ def with_acs_local_se_health_premiums(
 
     if frame.schema != US_SCHEMA:
         raise ValueError("ACS self-employed health premiums require the US schema.")
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    person = tables["person"]
+    person = copy_for_pandas_writes(frame.table("person"))
     view, under_age_blanks = _rule_view(person)
     try:
         attributed = attribute_us_se_health_premiums(view)
@@ -279,14 +282,7 @@ def with_acs_local_se_health_premiums(
         },
         "cow_agreement": _cow_agreement(person, flag),
     }
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(person=person)
     return result, _json_ready(receipt)
 
 

@@ -81,7 +81,7 @@ from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHAN
 from microcosm.build.us_runtime.weeks_unemployed import (
     postprocess_us_weeks_unemployed_predictions,
 )
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import US_SCHEMA, Frame, copy_for_pandas_writes
 
 __all__ = [
     "ACS_LOCAL_RETIREMENT_DEFERRAL_COLUMNS",
@@ -291,7 +291,7 @@ def _postprocessed(
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """Apply the donor's post-processing to the cells this pass filled."""
 
-    person = person.copy()
+    person = copy_for_pandas_writes(person)
     changed: dict[str, int] = {}
     weeks_rows = filled[ACS_LOCAL_WEEKS_UNEMPLOYED_COLUMN]
     if weeks_rows.any():
@@ -328,20 +328,6 @@ def _postprocessed(
             )
             person[column] = values
     return person, changed
-
-
-def _with_person(frame: Frame, person: pd.DataFrame) -> Frame:
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["person"] = person
-    tables.update({name: frame.link(name) for name in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
 
 
 def _column_receipts(
@@ -420,7 +406,7 @@ def with_acs_local_weeks_deferrals(
         person_predictor_extensions=ACS_LOCAL_WEEKS_DEFERRALS_PREDICTOR_EXTENSIONS,
     )
     person, changed = _postprocessed(transfer.frame.table("person"), filled)
-    result = _with_person(transfer.frame, person)
+    result = transfer.frame.replace_tables(person=person)
     weights = np.asarray(result.resolve_weights("person").values, dtype=np.float64)
     uc = _unemployment_compensation(person)
     weeks = _amounts(person, ACS_LOCAL_WEEKS_UNEMPLOYED_COLUMN)

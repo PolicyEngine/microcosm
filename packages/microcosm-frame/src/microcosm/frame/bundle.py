@@ -17,16 +17,20 @@ construction:
 - every provided link table carries both linked entities' id columns, and
   every id it references exists in the linked entity's table.
 
-Frame operations return new frames. Entity-table access follows a read-only
-caller convention; integrity-critical receipts belong in the frame's private,
-immutable metadata rather than in mutable table columns.
+Frame operations return new frames. The tables, link tables, strata and weights
+a frame returns are read-only: a pandas write into one changes only the object it
+is made on, and an item write into the memory of a column or a weight vector
+raises ``ValueError`` (:mod:`microcosm.frame.read_only`). Code that changes a
+frame's table puts it back with :meth:`Frame.with_columns` or
+:meth:`Frame.replace_tables`. Integrity-critical receipts belong in the frame's
+private, immutable metadata rather than in table columns.
 
 The constructor deep-copies every table it is given. :meth:`Frame.replace_tables`,
 :meth:`Frame.with_columns`, :meth:`Frame.with_weights`, :meth:`Frame.place` and
 :meth:`Frame.select` instead build a frame that shares the memory of every
 unchanged column with its source frame when pandas copy-on-write is on, and
 deep-copy when it is off (see :meth:`Frame.adopt`). Those operations record a
-digest of each column of this frame they start sharing, and
+digest of each column and weight vector of this frame they start sharing, and
 :meth:`Frame.check_shared_columns` compares the digests, which finds a raw write
 into memory the checked frame still holds (see
 :mod:`microcosm.frame.shared_columns`).
@@ -34,13 +38,19 @@ into memory the checked frame still holds (see
 
 import re
 import warnings
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from microcosm.frame.read_only import (
+    read_only_strata,
+    read_only_table,
+    taken_copy,
+)
 from microcosm.frame.schema import EntitySchema
 from microcosm.frame.shared_columns import (
     check_columns_leaving,
@@ -55,7 +65,13 @@ from microcosm.frame.weights import (
     assert_kind_transition,
 )
 
-__all__ = ["Frame", "DEFAULT_STRATUM", "validate_entity_column_names"]
+__all__ = [
+    "Frame",
+    "DEFAULT_STRATUM",
+    "copy_for_pandas_writes",
+    "fragmentation_warnings_silenced",
+    "validate_entity_column_names",
+]
 
 #: Stratum label assigned when a frame is constructed without explicit strata.
 DEFAULT_STRATUM = "default"
@@ -79,6 +95,15 @@ class Frame:
     linkage, typed weights with conservation invariants, and per-person
     strata recording how each record entered the frame. Every operator in
     the microcosm stack takes a frame and returns a frame.
+
+    :meth:`table`, :meth:`link`, :attr:`person` and :attr:`strata` return a new
+    pandas object on each call, over read-only views of the stored columns,
+    which are built once. A pandas write into one changes only that object, and
+    an item write into a column's memory raises ``ValueError``. The weights
+    that :meth:`weights_for` and :meth:`resolve_weights` return refuse writes
+    too. ``np.<ufunc>.at`` and private attributes still reach the stored
+    memory, and so do the few other paths that :mod:`microcosm.frame.read_only`
+    lists.
 
     Args:
         tables: One :class:`pandas.DataFrame` per entity declared by
@@ -108,6 +133,7 @@ class Frame:
         "_link_tables",
         "_mass_log",
         "_metadata",
+        "_read_only_views",
         "_schema",
         "_strata",
         "_tables",
@@ -157,10 +183,13 @@ class Frame:
         DataFrame objects afterwards: a write to the same object changes this
         frame.
 
-        Copy-on-write does not protect raw writes into the shared memory, for
-        example through ``Series.array``, the ``.base`` of a read-only view,
-        ``.asi8``, private pandas attributes, an array made writable,
-        ``ufunc.at``, ``np.copyto`` or ``out=``
+        The tables this frame returns refuse raw writes into that memory,
+        apart from ``np.<ufunc>.at`` (:mod:`microcosm.frame.read_only`). The
+        DataFrames the caller handed over, and the arrays they were built
+        from, do not. Copy-on-write does not protect a raw write through
+        those, for example through ``Series.array``, the ``.base`` of a
+        read-only view, ``.asi8``, private pandas attributes, an array made
+        writable, ``ufunc.at``, ``np.copyto`` or ``out=``
         (``test_shared_buffer_writes.py`` refuses the direct forms of some of
         these in ``packages/*/src/`` and ``tools/``), and through what
         ``.values`` and ``to_numpy()`` return for extension-typed columns.
@@ -257,6 +286,9 @@ class Frame:
             target[name] = frame.copy() if copy_data else frame
         self._weights = dict(weights)
         self._strata = self._validated_strata(strata, deep=copy_data)
+        #: The read-only views the accessors return copies of, by table name,
+        #: with the strata's under ``None``. Each is built on first access.
+        self._read_only_views: dict[str | None, pd.DataFrame | pd.Series] = {}
         self._validate_tables()
         self._validate_linkage()
         self._validate_links()
@@ -267,28 +299,55 @@ class Frame:
     def check_shared_columns(self) -> None:
         """Refuse this frame if a raw write changed a column it shares.
 
-        Every table, link table and the strata are compared with the digests
-        recorded when frame operations started sharing their columns. Writers
-        of checkpoints and outputs call this first. Columns that were never
-        shared have no digest and cost nothing here.
+        Every table, link table, the strata and every weight vector are
+        compared with the digests recorded when frame operations started
+        sharing them. Writers of checkpoints and outputs call this first.
+        Columns and weights that were never shared have no digest and cost
+        nothing here.
 
         Raises:
-            SharedColumnChangedError: Naming each changed table and column.
+            SharedColumnChangedError: Naming each changed table and column. A
+                changed weight vector is named ``("weights", entity)``.
         """
         check_shared_columns(
             {**self._tables, **self._link_tables},
             strata=self._strata,
+            weights={
+                entity: weights.values for entity, weights in self._weights.items()
+            },
         )
+
+    def __getstate__(self) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """The state that pickle and :mod:`copy` store, without the read-only views.
+
+        A pickled view would hold all its data a second time. A frame rebuilt
+        from this state builds its own views on first access.
+        """
+
+        attributes, slots = object.__getstate__(self)
+        return attributes, {
+            name: value for name, value in slots.items() if name != "_read_only_views"
+        }
+
+    def __setstate__(self, state: tuple[dict[str, Any] | None, dict[str, Any]]) -> None:
+        attributes, slots = state
+        if attributes:  # a subclass without __slots__
+            self.__dict__.update(attributes)
+        for name, value in slots.items():
+            setattr(self, name, value)
+        self._read_only_views = {}
 
     def revalidate(self) -> None:
         """Re-run every constructor invariant against the current state.
 
-        :meth:`table` and :attr:`person` return the stored tables, not
-        copies, so a caller that mutates them in place can silently break
-        the invariants construction proved. Seams that hand a long-lived
-        bundle across trust boundaries (a build loop between stages, a
-        writer before export) call this to fail closed on post-construction
-        corruption instead of shipping it.
+        The tables and weights this frame returns are read-only, so only a
+        raw write that read-only memory does not stop (``np.<ufunc>.at``, or
+        one through a private attribute) or a write into a DataFrame handed
+        over to :meth:`adopt` can break the invariants construction proved.
+        Seams that hand a long-lived bundle across trust boundaries (a build
+        loop between stages, a writer before export) call this to fail closed
+        on post-construction corruption instead of shipping it. It drops the
+        read-only views the frame keeps, because it may replace the strata.
 
         Raises:
             TypeError, ValueError: Exactly as construction would on the
@@ -299,6 +358,7 @@ class Frame:
         """
 
         self._strata = self._validated_strata(self._strata)
+        self._read_only_views = {}
         self._validate_tables()
         self._validate_linkage()
         self._validate_links()
@@ -531,8 +591,8 @@ class Frame:
 
     @property
     def person(self) -> pd.DataFrame:
-        """The person table. Treat as read-only; mutating it breaks invariants."""
-        return self._tables[self._schema.person_entity]
+        """The person table, read-only as :meth:`table` returns it."""
+        return self.table(self._schema.person_entity)
 
     @property
     def entities(self) -> tuple[str, ...]:
@@ -541,8 +601,16 @@ class Frame:
 
     @property
     def strata(self) -> pd.Series:
-        """Per-person stratum labels, index-aligned to the person table."""
-        return self._strata
+        """Per-person stratum labels, index-aligned to the person table.
+
+        A new series on each call, read-only as the tables :meth:`table`
+        returns.
+        """
+        if None not in self._read_only_views:
+            self._read_only_views[None] = read_only_strata(
+                self._strata, contiguous=False
+            )
+        return taken_copy(self._read_only_views[None])
 
     @property
     def weighted_entities(self) -> tuple[str, ...]:
@@ -589,7 +657,8 @@ class Frame:
                 carries.
 
         Returns:
-            The link table. Treat as read-only.
+            A new DataFrame over read-only views of the link table, as
+            :meth:`table` returns.
 
         Raises:
             ValueError: If ``name`` is not a declared link, or the frame
@@ -605,29 +674,69 @@ class Frame:
                 f"No table provided for link {name!r}; provided links: "
                 f"{list(self.links)}."
             )
-        return self._link_tables[name]
+        return self._taken_table(name, self._link_tables[name])
 
     def table(self, entity: str) -> pd.DataFrame:
-        """Return the table for ``entity``.
+        """Return the table for ``entity``, read-only.
+
+        Each call returns a new DataFrame over read-only views of the stored
+        columns. The views are built on the first call and kept, so a later
+        call costs microseconds, whatever the table's size. A pandas write
+        into the result changes only the result, and an item write into the
+        memory of one of its columns raises ``ValueError``. To change the
+        frame, put the table back with :meth:`replace_tables`, or set columns
+        with :meth:`with_columns`. In a loop over rows or columns, take the
+        table once before the loop.
 
         Args:
             entity: An entity declared by the schema.
 
         Returns:
-            The entity's table. Treat as read-only.
+            A new DataFrame with the entity's table.
 
         Raises:
             ValueError: If ``entity`` is not declared by the schema.
         """
+        return self._taken_table(entity, self._stored_table(entity))
+
+    def _stored_table(self, entity: str) -> pd.DataFrame:
+        """The table this frame stores for ``entity``, for the frame's own reads."""
+
         if entity not in self._tables:
             raise ValueError(
                 f"Unknown entity {entity!r}; schema declares {list(self.entities)}."
             )
         return self._tables[entity]
 
+    @property
+    def _stored_person(self) -> pd.DataFrame:
+        return self._tables[self._schema.person_entity]
+
+    def _taken_table(self, name: str, stored: pd.DataFrame) -> pd.DataFrame:
+        """A new DataFrame over the read-only view of one stored table."""
+
+        if name not in self._read_only_views:
+            self._read_only_views[name] = read_only_table(stored, contiguous=False)
+        return taken_copy(self._read_only_views[name])
+
+    def _keep_views_of(self, source: "Frame", names: Iterable[str | None]) -> None:
+        """Keep the views ``source`` has built of tables this frame shares with it.
+
+        Args:
+            source: The frame this one was derived from.
+            names: The entities and links whose tables are unchanged, and
+                ``None`` if the strata are.
+        """
+
+        if not _pandas_copy_on_write():
+            return  # adopt copied the tables, so nothing is shared
+        for name in names:
+            if name in source._read_only_views:
+                self._read_only_views[name] = source._read_only_views[name]
+
     def n(self, entity: str) -> int:
         """Number of rows in the ``entity`` table."""
-        return len(self.table(entity))
+        return len(self._stored_table(entity))
 
     def weights_for(self, entity: str) -> Weights:
         """Return the explicit weight vector stored for ``entity``.
@@ -642,7 +751,7 @@ class Frame:
             ValueError: If no weights are stored for ``entity``. The message
                 names the entities that do carry weights.
         """
-        self.table(entity)  # validates the entity name
+        self._stored_table(entity)  # validates the entity name
         if entity not in self._weights:
             raise ValueError(
                 f"No weights stored for entity {entity!r}; weighted entities: "
@@ -683,7 +792,7 @@ class Frame:
                 names them), or a group's members carry unequal person-level
                 weights.
         """
-        self.table(entity)  # validates the entity name
+        self._stored_table(entity)  # validates the entity name
         if entity in self._weights:
             return self._weights[entity]
         values = self._effective_weights(entity)
@@ -785,7 +894,7 @@ class Frame:
 
     def _group_positions(self, group: str) -> np.ndarray:
         """Position of each person's group id within the (sorted) group table."""
-        person = self.person
+        person = self._stored_person
         membership = person[self._schema.membership_column(group)].to_numpy()
         ids = self._tables[group][self._schema.id_column(group)].to_numpy()
         return np.searchsorted(ids, membership)
@@ -869,19 +978,26 @@ class Frame:
                 changed total (the message carries both totals), or a
                 :class:`MassChange` whose declared ``factor`` does not match
                 the realized ratio.
+            SharedColumnChangedError: If a raw write changed the weight vector
+                that ``weights`` replaces, after frames began sharing it.
         """
         record = self._checked_weight_change(entity, weights, mass=mass)
         new_weights = dict(self._weights)
         new_weights[entity] = weights
         new_mass_log = self._mass_log if record is None else (*self._mass_log, record)
-        return Frame.adopt(
-            self._shallow_table_copies(),
+        kept_weights = {
+            name: values for name, values in self._weights.items() if name != entity
+        }
+        frame = Frame.adopt(
+            self._shallow_table_copies(kept_weights),
             self._schema,
             new_weights,
             self._strata,
             mass_log=new_mass_log,
             metadata=self._metadata,
         )
+        frame._keep_views_of(self, (*self._tables, *self._link_tables, None))
+        return frame
 
     def _checked_weight_change(
         self,
@@ -894,7 +1010,10 @@ class Frame:
 
         Runs every check :meth:`with_weights` makes on the new weights before
         it builds the new frame, with the same errors: the entity name, the
-        argument types, the kind transition, and the mass policy. A caller
+        argument types, that no raw write changed the weights being replaced
+        since frames began sharing them (the new frame no longer holds them
+        for a later check to see), the kind transition, and the mass policy.
+        A caller
         that needs only the checked weights, such as
         ``calibrate(return_frame=False)``, calls this instead of building a
         frame it would discard. The constructor's checks, which
@@ -909,9 +1028,10 @@ class Frame:
             under :data:`CONSERVE_MASS`.
 
         Raises:
-            TypeError, ValueError: As :meth:`with_weights` raises them.
+            TypeError, ValueError, SharedColumnChangedError: As
+                :meth:`with_weights` raises them.
         """
-        self.table(entity)  # validates the entity name
+        self._stored_table(entity)  # validates the entity name
         if not isinstance(weights, Weights):
             raise TypeError(
                 f"weights must be a Weights instance, got {type(weights).__name__}."
@@ -923,6 +1043,7 @@ class Frame:
                 f"reason=...); got {mass!r}."
             )
         existing = self._weights.get(entity)
+        self._check_weights_leaving([entity])
         if existing is not None:
             assert_kind_transition(existing.kind, weights.kind)
 
@@ -945,17 +1066,42 @@ class Frame:
             record = self._mass_change_record(entity, existing, weights, mass)
         return record
 
-    def _shallow_table_copies(self) -> dict[str, pd.DataFrame]:
+    def _check_weights_leaving(self, entities: Iterable[str]) -> None:
+        """Refuse a raw write into this frame's weight vectors of ``entities``
+        made after frames began sharing them.
+
+        A frame that replaces them no longer holds them for a later
+        :meth:`check_shared_columns` to see, so :meth:`with_weights` and
+        :meth:`replace_tables` compare them first.
+
+        Raises:
+            SharedColumnChangedError: Naming ``("weights", entity)`` for each
+                vector that changed.
+        """
+
+        leaving = {
+            entity: self._weights[entity].values
+            for entity in entities
+            if entity in self._weights
+        }
+        if leaving:
+            check_shared_columns({}, weights=leaving)
+
+    def _shallow_table_copies(
+        self, kept_weights: Mapping[str, Weights]
+    ) -> dict[str, pd.DataFrame]:
         """A shallow copy of every entity and link table, keyed by name.
 
         Each copy is a new DataFrame object over the same data. A frame built
         from them through :meth:`adopt` therefore shares this frame's column
         memory under copy-on-write but never its DataFrame objects, so a
         write made through pandas to either frame cannot reach the other.
-        The columns are recorded for :meth:`check_shared_columns`.
+        The columns, and ``kept_weights``, the weight vectors that the new
+        frame holds too, are recorded for :meth:`check_shared_columns`.
         """
         tables = {**self._tables, **self._link_tables}
         _record_columns_being_shared(tables, strata=self._strata)
+        _record_weights_being_shared(kept_weights)
         return {name: table.copy(deep=False) for name, table in tables.items()}
 
     @staticmethod
@@ -987,7 +1133,15 @@ class Frame:
             reason=change.reason,
         )
 
-    def replace_tables(self, /, **changed_tables: pd.DataFrame) -> "Frame":
+    def replace_tables(
+        self,
+        /,
+        *,
+        weights: Mapping[str, Weights] | None = None,
+        mass_log: Sequence[MassChangeRecord] | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        **changed_tables: pd.DataFrame,
+    ) -> "Frame":
         """Return a new frame with some entity or link tables replaced or added.
 
         The new frame holds a shallow copy of each replacement and of every
@@ -1000,13 +1154,35 @@ class Frame:
         for :meth:`check_shared_columns` only once a later operation shares
         them. Each recorded column of a replaced table that the replacement
         drops or replaces is compared first, because the new frame no longer
-        holds it for a later check to see. Weights, strata, the mass log and
-        metadata are carried unchanged. When copy-on-write is off, every
-        table is deep-copied instead.
+        holds it for a later check to see, and so is each weight vector that
+        ``weights`` replaces. The strata are carried unchanged,
+        and so are the weights, the mass log and the metadata unless given;
+        the weights are recorded too. When copy-on-write is off, every table
+        is deep-copied instead.
+
+        ``weights`` and ``mass_log`` rebuild a frame under weights or a log
+        read from elsewhere, such as a saved result. Neither is checked as
+        :meth:`with_weights` checks a change of weights: the kind may go from
+        calibrated back to design, the total may change, and no mass change
+        is recorded. A step that reweights a frame uses :meth:`with_weights`.
+        Only the comparison of a replaced weight vector is the same: a raw
+        write into it after frames began sharing it is refused.
+
+        Because their names are taken, no entity or link named ``weights``,
+        ``mass_log`` or ``metadata`` can be replaced here.
 
         Args:
+            weights: Typed weight vectors that replace those of the entities
+                they name; the other entities keep theirs. ``None`` carries
+                this frame's weights.
+            mass_log: The new frame's mass changes, in place of this frame's.
+                ``None`` carries this frame's log.
+            metadata: The new frame's metadata, in place of this frame's; it
+                is validated and frozen as the constructor does. ``None``
+                carries this frame's metadata.
             **changed_tables: Replacement tables, or declared link tables to
-                add, keyed by entity or link name.
+                add, keyed by entity or link name. None is needed when only
+                the weights, the mass log or the metadata change.
 
         Returns:
             A new validated frame.
@@ -1015,28 +1191,42 @@ class Frame:
             TypeError: If a replacement is not a :class:`pandas.DataFrame`, or
                 as construction would.
             ValueError: If a name is neither a declared entity nor a declared
-                link, or the new tables break any constructor invariant (for
-                example, the weights or strata no longer align with them).
+                link, or the new tables and weights break any constructor
+                invariant (for example, a weight vector or the strata do not
+                align with their table).
             SharedColumnChangedError: If a raw write changed a shared column
-                that the replacements drop or replace.
+                that the replacements drop or replace, or a shared weight
+                vector that ``weights`` replaces.
         """
 
         _require_dataframes(changed_tables)
         check_columns_leaving({**self._tables, **self._link_tables}, changed_tables)
-        tables = self._shallow_table_copies()
+        if weights is not None:
+            self._check_weights_leaving(weights)
+        tables = self._shallow_table_copies(self._weights)
+        kept_tables = [name for name in tables if name not in changed_tables]
         tables.update(
             {name: table.copy(deep=False) for name, table in changed_tables.items()}
         )
-        return Frame.adopt(
+        frame = Frame.adopt(
             tables,
             self._schema,
-            self._weights,
+            self._weights if weights is None else {**self._weights, **weights},
             self._strata,
-            mass_log=self._mass_log,
-            metadata=self._metadata,
+            mass_log=self._mass_log if mass_log is None else tuple(mass_log),
+            metadata=self._metadata if metadata is None else metadata,
         )
+        frame._keep_views_of(self, (*kept_tables, None))
+        return frame
 
-    def with_columns(self, entity: str, /, **columns: Any) -> "Frame":
+    def with_columns(
+        self,
+        entity: str,
+        /,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        **columns: Any,
+    ) -> "Frame":
         """Return a new frame with columns set on one entity's table.
 
         Each value is assigned with ``table[name] = values``, so a new name
@@ -1046,10 +1236,15 @@ class Frame:
         copies a NumPy array on assignment, so the frame does not alias the
         caller's array. The table's other columns and every other table are
         shared with this frame as in :meth:`replace_tables`, with the same
-        limits, and a recorded column it replaces is compared first.
+        limits, and a recorded column it replaces is compared first. pandas'
+        "highly fragmented" ``PerformanceWarning`` is silenced while the
+        columns are assigned (see :func:`fragmentation_warnings_silenced`).
 
         Args:
             entity: An entity declared by the schema (not a link).
+            metadata: The new frame's metadata, as in :meth:`replace_tables`;
+                ``None`` carries this frame's. Because this name is taken, no
+                column named ``metadata`` can be set here.
             **columns: Column values keyed by column name.
 
         Returns:
@@ -1068,10 +1263,11 @@ class Frame:
                 that ``columns`` replaces.
         """
 
-        table = self.table(entity).copy(deep=False)
-        for column_name, values in columns.items():
-            table[column_name] = values
-        return self.replace_tables(**{entity: table})
+        table = self._stored_table(entity).copy(deep=False)
+        with fragmentation_warnings_silenced():
+            for column_name, values in columns.items():
+                table[column_name] = values
+        return self.replace_tables(metadata=metadata, **{entity: table})
 
     def broadcast(self, column: str, to: str = "person") -> pd.Series:
         """Map a group-table column onto persons via membership.
@@ -1096,6 +1292,8 @@ class Frame:
                 f"{person_entity!r}, got {to!r}."
             )
         owner = self.column_entity(column)
+        # Over the read-only person table, so that the result's index, which
+        # a copy of a column shares, is not the stored one.
         person = self.person
         if owner == person_entity:
             return person[column].copy()
@@ -1211,7 +1409,8 @@ class Frame:
         else:
             placed = self._aggregate_group_to_group(column, owner, entity, values, how)
 
-        tables = self._shallow_table_copies()
+        tables = self._shallow_table_copies(self._weights)
+        kept_tables = [name for name in tables if name not in (owner, entity)]
         destination = tables[entity]
         with warnings.catch_warnings():
             # The shallow copy keeps the source table's internal blocks, and
@@ -1222,7 +1421,7 @@ class Frame:
             warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
             destination[column] = placed
         tables[owner] = self._tables[owner].drop(columns=[column])
-        return Frame.adopt(
+        frame = Frame.adopt(
             tables,
             self._schema,
             dict(self._weights),
@@ -1230,6 +1429,8 @@ class Frame:
             mass_log=self._mass_log,
             metadata=self._metadata,
         )
+        frame._keep_views_of(self, (*kept_tables, None))
+        return frame
 
     def _aggregate_positions(
         self,
@@ -1298,7 +1499,7 @@ class Frame:
                 f"'head', got {how!r}."
             )
         positions = self._group_positions(group)
-        person = self.person
+        person = self._stored_person
         if head_flag is not None:
             if head_flag not in person.columns:
                 raise ValueError(
@@ -1450,7 +1651,7 @@ class Frame:
         tables: dict[str, pd.DataFrame] = {}
         weights: dict[str, Weights] = {}
         tables[person_entity] = pd.concat(
-            [self.person, other_tables[person_entity]], ignore_index=True
+            [self._stored_person, other_tables[person_entity]], ignore_index=True
         )
         if person_entity in self._weights:
             weights[person_entity] = self._concat_weights(person_entity, other)
@@ -1500,7 +1701,7 @@ class Frame:
                 "select does not yet prune link tables (links are a "
                 "documented placeholder); drop link tables before selecting."
             )
-        person = self.person
+        person = self._stored_person
         if isinstance(person_mask, pd.Series):
             if not person_mask.index.equals(person.index):
                 raise ValueError(
@@ -1557,7 +1758,7 @@ class Frame:
         # Row selection makes new DataFrame objects, so the result can own
         # them; under copy-on-write, a table that kept every row still shares
         # the source's memory.
-        return Frame.adopt(
+        frame = Frame.adopt(
             tables,
             self._schema,
             weights,
@@ -1565,6 +1766,18 @@ class Frame:
             mass_log=self._mass_log,
             metadata=self._metadata,
         )
+        frame._keep_views_of(
+            self,
+            (
+                *(
+                    name
+                    for name, table in tables_kept_whole.items()
+                    if _same_index(tables[name].index, table.index)
+                ),
+                *((None,) if every_person_kept else ()),
+            ),
+        )
+        return frame
 
     # ------------------------------------------------------------------
     # Concat helpers
@@ -1573,7 +1786,7 @@ class Frame:
     def _entity_ids(self, entity: str) -> np.ndarray:
         """The id space of ``entity``: person ids or the group id column."""
         if entity == self._schema.person_entity:
-            return self.person[self._schema.person_id_column].to_numpy()
+            return self._stored_person[self._schema.person_id_column].to_numpy()
         return self._tables[entity][self._schema.id_column(entity)].to_numpy()
 
     def _shift_entity_ids(
@@ -1716,6 +1929,65 @@ def _record_columns_being_shared(
     """Record columns a new frame will share; nothing is shared without copy-on-write."""
     if _pandas_copy_on_write():
         record_shared_columns(tables, strata=strata)
+
+
+def _record_weights_being_shared(weights: Mapping[str, Weights]) -> None:
+    """Record weight vectors a new frame will hold too, with or without copy-on-write."""
+    record_shared_columns(
+        {}, weights={entity: vector.values for entity, vector in weights.items()}
+    )
+
+
+def _same_index(left: pd.Index, right: pd.Index) -> bool:
+    """Whether two indexes have the same type, values, dtype and names."""
+    return type(left) is type(right) and left.identical(right)
+
+
+def copy_for_pandas_writes(table: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy of ``table`` that pandas writes to it leave ``table`` unchanged.
+
+    When pandas copy-on-write is on, the copy is shallow: a new DataFrame
+    object over the same data, which costs no memory until a write made
+    through pandas (column assignment, ``.loc``, ``fillna`` and the like)
+    copies the data it changes. When copy-on-write is off (a pandas 2.x
+    default), a shallow copy would share those writes, so the copy is deep.
+    Raw writes into the arrays a column returns (for example
+    ``table[name].to_numpy()[0] = value`` on a writable array, or
+    ``np.copyto``) are not protected under copy-on-write; code that makes
+    them needs ``table.copy(deep=True)``.
+
+    Args:
+        table: The table to copy.
+
+    Returns:
+        A new DataFrame with ``table``'s columns, index and ``attrs``.
+    """
+
+    return table.copy(deep=not _pandas_copy_on_write())
+
+
+@contextmanager
+def fragmentation_warnings_silenced() -> Iterator[None]:
+    """Silence pandas' "highly fragmented" ``PerformanceWarning`` in the block.
+
+    pandas warns when a column is inserted into a table that holds more than
+    100 internal blocks. A table loaded from a checkpoint holds one block per
+    column, and a shallow copy of it keeps those blocks, so adding a column
+    to such a copy warns. Merging the blocks would copy the whole table; the
+    inserted values and dtypes are the same either way. Other
+    ``PerformanceWarning`` messages still reach the caller. The previous
+    warning filters are restored when the block ends. It also decorates a
+    function: ``@fragmentation_warnings_silenced()`` silences the warning for
+    the whole call.
+    """
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message="DataFrame is highly fragmented",
+            category=pd.errors.PerformanceWarning,
+        )
+        yield
 
 
 def _pandas_copy_on_write() -> bool:

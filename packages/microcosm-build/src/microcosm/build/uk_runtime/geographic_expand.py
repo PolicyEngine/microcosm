@@ -92,7 +92,12 @@ from microcosm.build.uk_runtime.receipt_counts import (
     record_source_households,
     rounded_count,
 )
-from microcosm.frame import Frame, WeightKind
+from microcosm.frame import (
+    Frame,
+    WeightKind,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 __all__ = [
@@ -382,10 +387,11 @@ def _with_source_year_and_key(frame: Frame, source_years: np.ndarray) -> Frame:
     this stage took the column over, as it still does on a household table
     without the clone index, with string inference off, as in the legacy
     plan, so that plan's object-string columns stay what they were. The graph
-    casts the column to its declared string dtype.
+    casts the column to its declared string dtype. Every other table and
+    column shares ``frame``'s memory.
     """
 
-    household = frame.table("household").copy()
+    household = copy_for_pandas_writes(frame.table("household"))
     ids = household[UK_NATIONAL_SCHEMA.id_column("household")].tolist()
     years = np.asarray(source_years, dtype=np.int64)
     household[SOURCE_YEAR_COLUMN] = years
@@ -394,18 +400,10 @@ def _with_source_year_and_key(frame: Frame, source_years: np.ndarray) -> Frame:
         index=household.index,
         dtype=object,
     )
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = household
-    return Frame(
-        tables,
-        frame.schema,
-        {"household": frame.weights_for("household")},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(household=household)
 
 
+@fragmentation_warnings_silenced()
 def expand_uk_geographic_clones(
     frame: Frame, *, clones: int
 ) -> UKGeographicExpandResult:

@@ -1021,6 +1021,114 @@ def test_the_loaders_accept_the_built_resources_and_their_digests_chain(built) -
         )
 
 
+def test_the_value_loader_distinguishes_the_means_and_knots_pools(built) -> None:
+    from microcosm.build.uk_runtime import stock_cells
+
+    tool, _, _, (first, _) = built
+    payload = json.loads((first / tool.RESOURCES["value"]).read_bytes())
+    means = payload["columns"].index("means_level")
+    knots = payload["columns"].index("knots_level")
+    row = payload["rows"][0]
+    row[means], row[knots] = 0, 1
+    value = stock_cells.load_uk_stock_cells_value(json.dumps(payload).encode())
+    assert value.means_level[0] == 0
+    assert value.knots_level[0] == 1
+
+    for column in (means, knots):
+        original = row[column]
+        for invalid in (-1, 0.5, len(tool.declared.POOLING.levels)):
+            row[column] = invalid
+            with pytest.raises(ValueError, match=payload["columns"][column]):
+                stock_cells.load_uk_stock_cells_value(json.dumps(payload).encode())
+        row[column] = original
+
+
+@pytest.fixture(scope="module")
+def synthetic_overlay_blocks(built):
+    from microcosm.build.uk_runtime import stock_cells
+
+    tool, _, _, (first, _) = built
+
+    def raw(name: str) -> bytes:
+        return (first / tool.RESOURCES[name]).read_bytes()
+
+    value = stock_cells.load_uk_stock_cells_value(raw("value"))
+    structure = stock_cells.load_uk_stock_cells_structure(raw("structure"), value=value)
+    authorities = stock_cells.load_uk_la_land_shares(raw("authorities"))
+    return value, structure, authorities
+
+
+def _assert_authority_land(value, authorities, per_home, social_land, variant):
+    """Each authority's land is its cells' private homes × ``per_home`` plus
+    its social homes × ``social_land``, as the synthetic builder reports."""
+    private = (
+        pd.Series(value.private_count * per_home)
+        .groupby(value.authority_of_rows())
+        .sum()
+    )
+    social = {code: value.social[code][0] * social_land(code) for code in value.social}
+    for i, code in enumerate(authorities.codes):
+        assert private.get(code, 0.0) + social[code] == pytest.approx(
+            authorities.land[variant][i], rel=1e-6, abs=2
+        ), (variant, code)
+
+
+def test_the_overlay_reproduces_the_builders_filled_bin_residuals(
+    synthetic_overlay_blocks,
+) -> None:
+    """Compare bin residuals before assigning households to empty deciles."""
+    from microcosm.build.uk_runtime import household_land_overlay as overlay
+    from microcosm.build.uk_runtime.stock_cell_declarations import RANK_BINS
+
+    value, structure, authorities = synthetic_overlay_blocks
+    shares = overlay.overlay_cells(value, structure)
+    assert shares.rank_bins == structure.value_by_rank_bin.shape[1] == RANK_BINS
+    assert np.all((shares.land_share >= 0) & (shares.land_share <= 1))
+    filled = np.isfinite(shares.land_share_by_rank_bin)
+    assert np.array_equal(filled, np.isfinite(structure.value_by_rank_bin))
+    assert np.all(shares.land_share_by_rank_bin[filled] <= 1)
+    residual = np.where(
+        filled, shares.land_share_by_rank_bin * structure.value_by_rank_bin, 0.0
+    )
+    per_home = residual.sum(axis=1) / np.maximum(filled.sum(axis=1), 1)
+    _assert_authority_land(
+        value,
+        authorities,
+        per_home,
+        lambda code: structure.social[code][3],
+        "land_at_rank",
+    )
+    assert authorities.kappa["land_at_rank"] == pytest.approx(shares.kappa)
+    # The value block states each cell's pools, so the summary can count the
+    # rows whose rank falls in two pools.
+    for level in (value.means_level, value.knots_level):
+        assert level is not None and level.shape == value.msoa.shape
+        assert level.dtype == np.int64 and np.all(level >= 0)
+    assert shares.rank_pool_differs is not None
+    # The central share gives the cell's own land per home back.
+    assert shares.land_share * value.mean_value == pytest.approx(
+        structure.land_per_home, rel=1e-9, abs=0.02
+    )
+
+
+def test_the_overlay_at_tpas_own_costs_matches_the_builders_kappa_1_variant(
+    synthetic_overlay_blocks,
+) -> None:
+    from microcosm.build.uk_runtime import household_land_overlay as overlay
+
+    value, structure, authorities = synthetic_overlay_blocks
+    shares = overlay.overlay_cells(value, structure, kappa=1.0)
+    _assert_authority_land(
+        value,
+        authorities,
+        shares.land_per_home,
+        lambda code: max(0.0, value.social[code][1] - structure.social[code][2]),
+        "kappa_1",
+    )
+    assert set(shares.region_land_share) == set(value.msoa_region.values())
+    assert all(0 <= share <= 1 for share in shares.region_land_share.values())
+
+
 def test_a_level_input_the_feed_carries_in_another_shape_is_refused() -> None:
     tool = _load_tool()
     spec = tool.declared.LEVEL_INPUTS["dwellings_gross_capital_stock"]

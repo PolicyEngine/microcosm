@@ -14,10 +14,10 @@ Invariants:
   stage output on another entity each refuse with both rows named.
 - No packaged spec (AM, BE, CA, NZ, UK, US) trips the guard, over every packaged
   reference document. The guard leaves each packaged activation outcome
-  unchanged. Belgium refuses on the missing receipt contract. Canada's
-  package loads, and activation refuses it on its parked calibration rows.
-  A separate test runs the stage guard on each country's real
-  pre-calibration stages.
+  unchanged. Belgium and NZ pass activation. The others refuse, and each
+  refusal names the missing ``axiom_rules_bindings.json``. Canada's also names
+  its parked calibration rows. A separate test runs the stage guard on each
+  country's real pre-calibration stages.
 - Branches: the guard reads the mass document when no node selects it,
   counts a parked holdout as a holdout, and reads profile-selected views.
 - A non-text ``measure`` on a non-holdout row raises no ``TypeError``;
@@ -255,7 +255,7 @@ def test_packaged_reference_documents_pass_the_guard(country):
 
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
 def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
-    """The guard preserves each packaged spec's activation outcome.
+    """The guard preserves each packaged spec's expected activation outcome.
 
     ``validate_transport_activation`` includes any guard gaps in its refusal.
     Each country succeeds or gives the same refusal with the guard patched out.
@@ -263,6 +263,11 @@ def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
 
     spec, _ = _packaged_reference_documents(country)
     guarded = _activation_error(spec)
+    if country in {"be", "nz"}:
+        assert guarded is None
+    else:
+        assert guarded is not None
+        assert "axiom_rules_bindings.json" in guarded
     monkeypatch.setattr(
         compose_module, "_holdout_separation_gaps", lambda documents: iter(())
     )
@@ -309,7 +314,15 @@ def test_packaged_precalibration_stages_pass_the_stage_guard(country):
     """
 
     stages = compose_module._precalibration_stages(load_transport_spec(country))
-    expected = {"income_tax_schedule_1", "main_benefits_rates", "nz_super"}
+    expected = {
+        "income_tax_schedule_1",
+        "main_benefits_rates",
+        "nz_super",
+        "family_tax_credits_best_start",
+        "family_tax_credits",
+        "individual_credits",
+        "winter_energy_payment",
+    }
     assert set(stages) == (expected if country == "nz" else set())
 
 
@@ -653,6 +666,7 @@ def test_specs_without_holdout_references_keep_row_level_holdouts(toy):
     ]
     folds = rotated_folds(len(rows), n_folds=2)
     held = [rows[int(index)] for index in folds[0]]
+    assert len(held) == 3
     spec["resources"]["holdout_fold_references"] = {
         **spec["resources"]["holdout_references"],
         "target_references": held,
@@ -773,6 +787,7 @@ def _guard_measures(documents):
 
 def test_belgium_helper_and_guard_agree_on_packaged_documents():
     documents = _be_documents()
+    assert all(documents[name]["target_references"] for name in BE_SETS)
     assert _belgian_measures(documents) == _guard_measures(documents) == []
     assert _be_test_module()._separation_violations(documents) == []
 

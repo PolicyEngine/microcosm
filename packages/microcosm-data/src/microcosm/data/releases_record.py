@@ -166,9 +166,8 @@ def build_refusal(record: ReleasesRecord, *, release: str, build: str) -> str | 
 
     The record must list the build, and the build must not be withdrawn. A
     withdrawn build stays in its folder and loads only when ``build=`` pins
-    it; a compatibility recertification and an annual projection refuse it
-    as their parent or base (:func:`microcosm.data.build_folder_manifests.
-    require_offered_build`).
+    it; a check that another build names it as its source refuses it
+    (:func:`microcosm.data.build_folder_manifests.require_offered_build`).
     """
     entry = record.releases.get(release)
     if entry is None:

@@ -102,7 +102,7 @@
  },
  "licensed_data": {
   "spi_public_use_tape": {
-   "study": "SN 9422",
+   "study": "SN 9638",
    "dependent": true,
    "stages": [
     "release_contract_fixture_stage"

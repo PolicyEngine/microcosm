@@ -1,5 +1,11 @@
 """ACS-row ACA take-up and plan ratio for the retained ACS local lane
-(microcosm#1720), with stubbed engine pre-pass values."""
+(microcosm#1720), with stubbed engine pre-pass values.
+
+The step hands its engine callable a person mask and the tax-unit columns to
+set, and places the table it returns by tax-unit ID (tracker task 3.1 · 4).
+The stub builds its view from the frame, the mask and the columns as the
+release tool does, and returns its rows in reverse tax-unit order.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +19,7 @@ import pytest
 
 import microcosm.build.us_runtime as us_runtime
 from microcosm.build.source_runtime import run_source_stage
+from microcosm.build.us_runtime import acs_local_aca_take_up as aca_stage
 from microcosm.build.us_runtime.aca_take_up import (
     classify_aca_fpl_band,
     load_cms_aca_oep_2024_unsubsidized_state_targets,
@@ -24,14 +31,30 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
     ACS_LOCAL_ACA_TAKE_UP_ISSUE,
     acs_local_aca_take_up_assignment,
-    acs_local_aca_take_up_signal_gate,
+    acs_local_aca_take_up_reads,
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
 from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.frame_contents import (
+    frame_columns_in_other_memory,
+    frame_contents_sha256,
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The gate at the tolerances the ACA take-up entry of us/checks.json
+#: declares, their only source.
+acs_local_aca_take_up_signal_gate = with_declared_thresholds(
+    aca_stage.acs_local_aca_take_up_signal_gate, "us_local_aca_take_up_materialize"
+)
 
 TAKE_UP = "takes_up_aca_if_eligible"
 RATIO = "selected_marketplace_plan_benchmark_ratio"
@@ -240,13 +263,20 @@ def _unit_values(frame: Frame, *, person_counts: bool = True):
     )
 
 
-def _stub(calls: list | None = None):
-    """The pre-pass callable: the stub table plus the fiscal lane's rates."""
+def _stub(frame: Frame, calls: list | None = None):
+    """The pre-pass callable over ``frame``: the stub table plus the fiscal
+    lane's rates, over the view of the persons it is handed, built as the
+    release tool builds it. Its rows come in reverse tax-unit order."""
 
-    def table(view: Frame, tables) -> pd.DataFrame:
+    def table(mask: np.ndarray, columns, tables) -> pd.DataFrame:
+        view = take_up_engine_view(frame, mask, columns, entity="tax_unit")
         if calls is not None:
             calls.append(
                 {
+                    "mask": np.array(mask, copy=True),
+                    "columns": {
+                        name: values.copy() for name, values in columns.items()
+                    },
                     "units": view.table("tax_unit").copy(),
                     "tables": {name: value.copy() for name, value in tables.items()},
                 }
@@ -274,7 +304,7 @@ def _stub(calls: list | None = None):
             )
             rate = values["state_fips"].map(rates).fillna(0.0).clip(0.0, 1.0)
         values["aca_unsubsidized_take_up_rate"] = rate
-        return values
+        return values.iloc[::-1].reset_index(drop=True)
 
     return table
 
@@ -353,7 +383,7 @@ def _assign(frame: Frame, tables=None, *, seed: int = 7, calls=None, **kwargs):
         frame,
         seed=seed,
         target_tables=_targets(frame, **kwargs) if tables is None else tables,
-        aca_tax_units=_stub(calls),
+        aca_tax_units=_stub(frame, calls),
     )
 
 
@@ -505,6 +535,20 @@ def test_the_prepass_reads_stored_donor_flags_then_acs_defaults(frame) -> None:
     tables = _targets(frame)
     _assign(frame, tables, calls=calls)
     donor_call, acs_call = calls
+    # The step hands a person mask and the tax-unit columns to set, by
+    # tax-unit ID: none for the donor households, its seven inputs for the
+    # ACS households.
+    acs_persons = (
+        frame.table("person")[spine_column("person")].eq(ACS_2024_1YR_SPINE).to_numpy()
+    )
+    assert donor_call["mask"].dtype == np.bool_
+    assert np.array_equal(donor_call["mask"], ~acs_persons)
+    assert np.array_equal(acs_call["mask"], acs_persons)
+    assert donor_call["columns"] == {}
+    assert tuple(acs_call["columns"]) == ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+    acs_unit_ids = frame.table("tax_unit")["tax_unit_id"].to_numpy()[_acs_units(frame)]
+    for values in acs_call["columns"].values():
+        assert np.array_equal(values.index.to_numpy(), acs_unit_ids)
     donor_units = donor_call["units"]
     assert donor_units[spine_column("tax_unit")].eq(ASEC_PUF_DONOR_SPINE).all()
     stored = frame.table("tax_unit").set_index("tax_unit_id")[TAKE_UP]
@@ -1044,6 +1088,89 @@ def test_malformed_inputs_are_refused(frame) -> None:
         _assign(_with_tax_unit(frame, units), tables)
 
 
+def test_a_prepass_table_that_does_not_hold_the_views_tax_units_is_refused(
+    frame,
+) -> None:
+    """The step places the callable's table by tax-unit ID, so a table that
+    lacks a tax unit, holds one the view does not, or repeats one is
+    refused."""
+
+    tables = _targets(frame)
+    stub = _stub(frame)
+
+    def without_one(mask, columns, given):
+        return stub(mask, columns, given).iloc[1:]
+
+    def unknown_one(mask, columns, given):
+        table = stub(mask, columns, given)
+        table.loc[0, "tax_unit_id"] = -1
+        return table
+
+    def repeated_one(mask, columns, given):
+        table = stub(mask, columns, given)
+        table.loc[0, "tax_unit_id"] = table.loc[1, "tax_unit_id"]
+        return table
+
+    for misaligned in (without_one, unknown_one, repeated_one):
+        with pytest.raises(ValueError, match="ACA engine pre-pass"):
+            with_acs_local_aca_take_up(
+                frame, seed=7, target_tables=tables, aca_tax_units=misaligned
+            )
+
+
+def test_the_step_reads_only_the_columns_it_names(frame) -> None:
+    """A frame of only the columns the module names, besides each table's
+    ID, the person memberships and the person and tax-unit origin tags,
+    gives the same assignment and receipt: the step reads nothing else of
+    the frame. The stub reads the whole frame, as the release tool's
+    callable builds its views from the frame it holds."""
+
+    tables = _targets(frame)
+    reads = acs_local_aca_take_up_reads()
+    memberships = {
+        US_SCHEMA.membership_column(group) for group in US_SCHEMA.group_entities
+    }
+    tags = {entity: spine_column(entity) for entity in ("person", "tax_unit")}
+
+    def read(entity: str, column: str) -> bool:
+        if column == f"{entity}_id" or column == tags.get(entity):
+            return True
+        if entity == "person" and column in memberships:
+            return True
+        return column in reads.get(entity, ())
+
+    narrow = Frame(
+        {
+            entity: frame.table(entity)[
+                [
+                    column
+                    for column in frame.table(entity).columns
+                    if read(entity, column)
+                ]
+            ]
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    # The frame holds more than the step reads, so the check removes columns.
+    assert any(
+        len(narrow.table(entity).columns) < len(frame.table(entity).columns)
+        for entity in frame.entities
+    )
+    whole, whole_receipt = with_acs_local_aca_take_up(
+        frame, seed=7, target_tables=tables, aca_tax_units=_stub(frame)
+    )
+    reduced, reduced_receipt = with_acs_local_aca_take_up(
+        narrow, seed=7, target_tables=tables, aca_tax_units=_stub(frame)
+    )
+    pd.testing.assert_frame_equal(
+        acs_local_aca_take_up_assignment(reduced),
+        acs_local_aca_take_up_assignment(whole),
+    )
+    assert reduced_receipt == whole_receipt
+
+
 def _with_reported_anchor(frame: Frame, units: set, column: str = ANCHOR) -> Frame:
     """The frame with an anchor column True for every member of ``units``."""
 
@@ -1337,3 +1464,54 @@ def test_thinning_leaves_donor_rows_and_stored_acs_true_alone(frame) -> None:
     assert sum(row["stored_true_mass"] for row in thinning["states"]) > 0
     assert receipt["anchor"]["stored_true_tax_units"] == len(stored)
     assert receipt["anchor"]["anchored_tax_units"] == len(stored)
+
+
+# ---------------------------------------------------------------------------
+# Results are built without copying the input frame's tables (2.2 · 5).
+
+#: ``frame_contents_sha256`` of the fixture's assigned and recorded results,
+#: measured before the stage stopped copying every table. The fixture's
+#: floats are rounded so the digests are the same on every platform.
+#: microcosm#2019 changes the stage's outputs, which moves both digests;
+#: main's code, which copies every table, gives the same values.
+_ACA_TAKE_UP_ASSIGNED_SHA256 = (
+    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
+)
+_ACA_TAKE_UP_RECORDED_SHA256 = (
+    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
+)
+
+
+def _aca_take_up_input() -> Frame:
+    return with_receipts(with_platform_independent_floats(_frame()))
+
+
+def _aca_take_up_input_and_results() -> tuple[Frame, Frame, Frame]:
+    """The input frame, the assigned result and the recorded result."""
+
+    frame = _aca_take_up_input()
+    assigned, receipt = _assign(frame, excess_state="48")
+    recorded = with_recorded_acs_local_aca_take_up(
+        frame,
+        acs_local_aca_take_up_assignment(assigned),
+        assigned_sha256=receipt["assigned_sha256"],
+    )
+    return frame, assigned, recorded
+
+
+def test_aca_take_up_results_share_the_inputs_unchanged_columns() -> None:
+    frame, assigned, recorded = _aca_take_up_input_and_results()
+
+    for result in (assigned, recorded):
+        assert frame_columns_in_other_memory(result, frame) == {}
+        assert result.mass_log == frame.mass_log
+        assert result.metadata == frame.metadata
+    # The steps leave their input as a fresh build of the same fixture.
+    assert frame_contents_sha256(frame) == frame_contents_sha256(_aca_take_up_input())
+
+
+def test_aca_take_up_result_contents_are_unchanged() -> None:
+    _, assigned, recorded = _aca_take_up_input_and_results()
+
+    assert frame_contents_sha256(assigned) == _ACA_TAKE_UP_ASSIGNED_SHA256
+    assert frame_contents_sha256(recorded) == _ACA_TAKE_UP_RECORDED_SHA256

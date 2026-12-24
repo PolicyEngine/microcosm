@@ -106,29 +106,43 @@ def test_a_build_whose_own_checks_ran_is_not_refused_for_its_reform_validation(
     assert publication_refusal(tmp_path) is None
 
 
-def test_a_recertification_is_not_refused_for_its_parent_s_reform_validation(
-    tmp_path,
-):
-    """A compatibility recertification carries its parent's release files
-    byte for byte, reform_validation.json among them, and records no checks
-    of its own. Its parent passed these refusals, or recorded the override it
-    was given, before it was published, and upload publishes a recertification
-    only of a published parent; upload must not refuse the child for the
-    parent's file."""
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {"allow_incomplete_reform_validation": True, "allow_missing_staging": True}],
+    ids=["no-overrides", "overrides"],
+)
+def test_a_recertification_is_refused_before_any_check(tmp_path, overrides):
+    """Microcosm no longer publishes US compatibility recertifications, so
+    upload refuses one first, whatever its files and overrides, and names
+    policyengine.py's compatibility check, which replaces them. The build is
+    also marked as smoke output, which the next check refuses, so the
+    refusal shows which check ran first."""
     from microcosm.data.compatibility_recertification import (
         RECERTIFICATION_RELEASE_TYPE,
     )
 
-    _write_rv(tmp_path, out_of_sample_simulated=False)
+    _write_rv(tmp_path, out_of_sample_simulated=True)
     (tmp_path / "release_manifest.json").write_text(
         json.dumps({"release_type": RECERTIFICATION_RELEASE_TYPE, "build": "x"})
     )
     _write_bm(
         tmp_path,
-        {"build": "x", "staging": {"enabled": False, "reason": "recertification"}},
+        _checked(
+            {
+                "non_release": True,
+                "release_posture": "non_release_smoke",
+                "staging": {"enabled": False, "reason": "x"},
+            }
+        ),
     )
+    assert _non_release_artifact(tmp_path) is True
 
-    assert publication_refusal(tmp_path) is None
+    refusal = publication_refusal(tmp_path, **overrides)
+
+    assert refusal is not None
+    assert refusal.startswith("refusing to publish: ")
+    assert "scripts/bundle.py check-compatibility" in refusal
+    assert "smoke" not in refusal
 
 
 @pytest.mark.parametrize("release_type", [None, "untyped", "calibration"])
@@ -215,30 +229,11 @@ def test_a_release_without_reform_validation_is_not_refused_for_it(tmp_path):
     "override",
     ["allow_incomplete_reform_validation", "allow_missing_staging"],
 )
-@pytest.mark.parametrize("build", ["checked", "recertification"])
-def test_upload_refuses_an_override_of_a_check_it_does_not_run(
-    tmp_path, override, build
-):
+def test_upload_refuses_an_override_of_a_check_it_does_not_run(tmp_path, override):
     """Upload runs these checks only for a build without a record of its
     own. A build whose checks ran when it finished recorded its overrides
-    there, and a recertification carries its published parent's files, so
-    an override given to upload for either would lift nothing."""
-    if build == "checked":
-        _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
-        reason = "build_checks"
-    else:
-        from microcosm.data.compatibility_recertification import (
-            RECERTIFICATION_RELEASE_TYPE,
-        )
-
-        (tmp_path / "release_manifest.json").write_text(
-            json.dumps({"release_type": RECERTIFICATION_RELEASE_TYPE, "build": "x"})
-        )
-        _write_bm(
-            tmp_path,
-            {"build": "x", "staging": {"enabled": False, "reason": "x"}},
-        )
-        reason = "recertification"
+    there, so an override given to upload would lift nothing."""
+    _write_bm(tmp_path, _checked({"staging": {"enabled": False, "reason": "x"}}))
     assert publication_refusal(tmp_path) is None
 
     refusal = publication_refusal(tmp_path, **{override: True})
@@ -246,7 +241,7 @@ def test_upload_refuses_an_override_of_a_check_it_does_not_run(
     assert refusal is not None
     assert refusal.startswith("refusing to publish")
     assert "--" + override.replace("_", "-") in refusal
-    assert reason in refusal
+    assert "build_checks" in refusal
 
 
 def test_a_retried_upload_may_repeat_the_overrides_it_recorded(tmp_path):

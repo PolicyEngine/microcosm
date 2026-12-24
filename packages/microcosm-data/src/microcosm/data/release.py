@@ -21,9 +21,9 @@ build (one made before builds recorded their own checks, or a US
 certification whose final checks refused it after scoring) is refused here
 for either, unless given the same override, and gets the data checks too. A
 US national or evidence calibration build without that record is refused for
-a missing reform validation too, as certification refuses it. A
-compatibility recertification, which carries its published parent's files,
-is not refused for them. For a build whose certification record
+a missing reform validation too, as certification refuses it. Upload
+refuses a US compatibility recertification before any of these checks:
+Microcosm no longer publishes them. For a build whose certification record
 (``release_certification.json``) certifies it but whose build manifest
 records no checks (a US certification its final checks refused),
 :func:`complete_build_checks_at_upload` runs those checks before the files
@@ -93,6 +93,7 @@ __all__ = [
     "BuildFolderRelease",
     "TAGGED_RELEASE_ADVICE",
     "UNREGISTERED_UK_LOCAL_RELEASE_ADVICE",
+    "build_folder_files",
     "build_folder_identity",
     "complete_build_checks_at_upload",
     "prepare_build_folder_release",
@@ -211,6 +212,64 @@ def build_folder_identity(release_dir: Path | str) -> tuple[str, str, str]:
     return repositories[0], release, build
 
 
+def build_folder_files(
+    release_dir: Path | str, *, artifact_root: Path | str | None = None
+) -> list[BuildFolderFile]:
+    """Every file a build folder publishes, each with its role and digest.
+
+    It reads ``release_manifest.json`` in ``release_dir`` and lists the
+    release manifest (role ``release_manifest``), the build manifest
+    (``build_manifest``), the checksum ledger (``checksums``) when there is
+    one, and each artifact the release manifest declares, with its own role.
+    An artifact is read from ``release_dir``, or else from ``artifact_root``
+    (the H5 and the calibration weights may live beside the folder), and
+    must match the SHA-256 the release manifest records. No release contract
+    runs here: :func:`prepare_build_folder_release` runs it first, and a
+    staged bundle (``microcosm.build.staging_dataset``) lists a build folder
+    with this function without one.
+
+    Raises:
+        FileNotFoundError: If a file is in neither directory.
+        ValueError: If an artifact's bytes differ from the release manifest,
+            or the folder names a file twice.
+    """
+    release_dir = Path(release_dir)
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    release = manifest.get("release")
+    root = Path(artifact_root) if artifact_root is not None else None
+    sources: list[tuple[str, str, Path, str | None]] = [
+        ("release_manifest.json", RELEASE_MANIFEST_FILE_ROLE, release_dir, None),
+        ("build_manifest.json", BUILD_MANIFEST_FILE_ROLE, release_dir, None),
+    ]
+    if (release_dir / CHECKSUMS_FILE).is_file():
+        sources.append((CHECKSUMS_FILE, CHECKSUMS_FILE_ROLE, release_dir, None))
+    for entry in manifest["artifacts"].values():
+        name = entry["path"]
+        directory = release_dir
+        if not (release_dir / name).is_file() and root is not None:
+            directory = root
+        sources.append((name, entry["role"], directory, entry["sha256"]))
+    files: list[BuildFolderFile] = []
+    for name, role, directory, expected_sha256 in sources:
+        local = directory / name
+        if not local.is_file():
+            raise FileNotFoundError(
+                f"{name} of release {release!r} is in neither {release_dir} nor "
+                f"the artifact root {root}."
+            )
+        digest = _sha256(local)
+        if expected_sha256 is not None and digest != expected_sha256:
+            raise ValueError(
+                f"{name} has sha256 {digest}, but release_manifest.json records "
+                f"{expected_sha256}."
+            )
+        files.append(BuildFolderFile(name, role, local, digest, local.stat().st_size))
+    names = [item.name for item in files]
+    if len(set(names)) != len(names):
+        raise ValueError(f"release {release!r} names a file twice: {sorted(names)}.")
+    return files
+
+
 def _refuse_misplaced_parent_inputs(
     release_dir: Path,
     parent_h5: Path | str | None,
@@ -219,14 +278,10 @@ def _refuse_misplaced_parent_inputs(
     """Refuse a parent H5 or tested wheels for a build whose contract takes none.
 
     A source enrichment's contract replays its parent's H5 and the tested
-    wheels; a recertification replays its loader under its tested wheels too,
-    but its H5 is its parent's, so it takes no parent H5.
+    wheels; no other build's contract takes them.
     """
     if parent_h5 is None and not compatibility_wheels:
         return
-    from microcosm.data.compatibility_recertification import (
-        RECERTIFICATION_RELEASE_TYPE,
-    )
     from microcosm.data.source_enrichment import SOURCE_ENRICHMENT_RELEASE_TYPE
 
     manifest_path = release_dir / "release_manifest.json"
@@ -234,14 +289,9 @@ def _refuse_misplaced_parent_inputs(
     release_type = (
         manifest.get("release_type") if isinstance(manifest, Mapping) else None
     )
-    if not (
-        release_type == SOURCE_ENRICHMENT_RELEASE_TYPE
-        or (release_type == RECERTIFICATION_RELEASE_TYPE and parent_h5 is None)
-    ):
+    if release_type != SOURCE_ENRICHMENT_RELEASE_TYPE:
         raise ValueError(
-            "parent_h5 and compatibility_wheels require a source_enrichment "
-            "release; compatibility_wheels alone also serve a "
-            "compatibility_recertification release."
+            "parent_h5 and compatibility_wheels require a source_enrichment release."
         )
 
 
@@ -261,8 +311,8 @@ def prepare_build_folder_release(
     weights live beside the candidate), and must match the SHA-256 its
     manifest records. ``repository``, when given, must be the one the
     artifacts name. A source enrichment's contract also takes its parent's
-    H5 (``parent_h5``) and the tested wheels (``compatibility_wheels``), and a
-    recertification's the wheels; any other build refuses them. A build
+    H5 (``parent_h5``) and the tested wheels (``compatibility_wheels``); any
+    other build refuses them. A build
     whose manifest records its own checks
     (:func:`~microcosm.data.build_checks.recorded_build_checks`) ran the
     contract's data checks when it finished, so only the upload checks run
@@ -315,37 +365,7 @@ def prepare_build_folder_release(
             f"this build declares dataset_role {dataset_role!r} (role "
             f"{release_role!r}); publish it into a release of its role."
         )
-    root = Path(artifact_root) if artifact_root is not None else None
-    sources: list[tuple[str, str, Path, str | None]] = [
-        ("release_manifest.json", RELEASE_MANIFEST_FILE_ROLE, release_dir, None),
-        ("build_manifest.json", BUILD_MANIFEST_FILE_ROLE, release_dir, None),
-    ]
-    if (release_dir / CHECKSUMS_FILE).is_file():
-        sources.append((CHECKSUMS_FILE, CHECKSUMS_FILE_ROLE, release_dir, None))
-    for entry in manifest["artifacts"].values():
-        name = entry["path"]
-        directory = release_dir
-        if not (release_dir / name).is_file() and root is not None:
-            directory = root
-        sources.append((name, entry["role"], directory, entry["sha256"]))
-    files: list[BuildFolderFile] = []
-    for name, role, directory, expected_sha256 in sources:
-        local = directory / name
-        if not local.is_file():
-            raise FileNotFoundError(
-                f"{name} of release {release!r} is in neither {release_dir} nor "
-                f"the artifact root {root}."
-            )
-        digest = _sha256(local)
-        if expected_sha256 is not None and digest != expected_sha256:
-            raise ValueError(
-                f"{name} has sha256 {digest}, but release_manifest.json records "
-                f"{expected_sha256}."
-            )
-        files.append(BuildFolderFile(name, role, local, digest, local.stat().st_size))
-    names = [item.name for item in files]
-    if len(set(names)) != len(names):
-        raise ValueError(f"release {release!r} names a file twice: {sorted(names)}.")
+    files = build_folder_files(release_dir, artifact_root=artifact_root)
     # Always check publication evidence, including already-checked builds and
     # retries. Reading an old published build does not call this boundary.
     validate_transport_donor_evidence(
@@ -422,15 +442,14 @@ def publication_refusal(
     """Why a release must not be published, read from its local files, or None.
 
     The checks ``microcosm-publish-release-build`` runs before a build's
-    release contract: non-release smoke output is refused. A build whose
+    release contract. A US compatibility recertification is refused first:
+    Microcosm no longer publishes them, and policyengine.py's
+    ``scripts/bundle.py check-compatibility`` replaces them. Non-release
+    smoke output is refused. A build whose
     manifest records its own checks refused, or recorded the override it was
     given for, a reform validation that skipped its out-of-sample reforms and
-    progress uploads that never arrived when it finished. A compatibility
-    recertification carries its parent's release files, whose publication
-    passed these refusals, and upload publishes it only once its parent is
-    published
-    (:func:`~microcosm.data.compatibility_recertification.require_parent_publication`).
-    Upload checks either only for a build without that record: one made
+    progress uploads that never arrived when it finished. Upload checks
+    either only for a build without that record: one made
     before builds recorded their own checks, or a US certification whose
     final checks refused it after scoring, which keeps its manifests. A US
     national or evidence calibration build among them is refused for a
@@ -447,13 +466,18 @@ def publication_refusal(
     Raises:
         ValueError: If the record of the build's own checks is malformed.
     """
+    from microcosm.data.compatibility_recertification import (
+        NO_LONGER_PUBLISHED,
+        is_recertification,
+    )
+
+    if is_recertification(release_dir):
+        return f"refusing to publish: {NO_LONGER_PUBLISHED}"
     if _non_release_artifact(release_dir):
         return (
             "refusing to publish: build_manifest.json identifies this as "
             "non-release smoke output."
         )
-    from microcosm.data.compatibility_recertification import is_recertification
-
     overrides = [
         option
         for option, given in (
@@ -479,11 +503,6 @@ def publication_refusal(
         checked_by = (
             "this build's own checks ran when it finished and recorded their "
             "overrides (build_checks in build_manifest.json)"
-        )
-    elif is_recertification(release_dir):
-        checked_by = (
-            "this compatibility recertification carries its published "
-            "parent's files, which passed these checks"
         )
     if checked_by is not None:
         if not overrides:

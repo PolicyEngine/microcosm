@@ -66,6 +66,7 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
+    fragmentation_warnings_silenced,
     materialize_nullable_booleans_for_pytables,
     put_frame_table,
     read_frame_table,
@@ -78,6 +79,7 @@ __all__ = [
     "AuthenticatedPoolH5MismatchError",
     "DENIED_POOL_PUBLICATIONS",
     "DeniedPoolPublication",
+    "H5RefusalError",
     "POOL_CONTENT_IDENTITY_VERSION",
     "content_identity_of_household_weights",
     "frame_content_identity",
@@ -130,7 +132,9 @@ US_MULTISPINE_POOL_H5_ARTIFACT_KIND = "populace_us_multispine_input_pool"
 US_MULTISPINE_AGREEMENT_DIAGNOSTICS_ARTIFACT_KIND = (
     "populace_us_multispine_agreement_diagnostics"
 )
-# 10 binds the portable authenticated primary-QRF worker identity.
+# 10 binds the humanitarian-immigration composition gate into the stacked
+# operator order and authenticated terminal-gate surface, and the portable
+# authenticated primary-QRF worker identity.
 # 9 binds the post-assembly household-geography assignment receipt and its
 # authenticated release-vintage authorities.
 # 8 binds the nullable-boolean-capable physical H5 materializer in both the
@@ -160,6 +164,30 @@ _STACKED_SAMPLE_RUNG_TOKENS: Mapping[float, str] = {
     1.00: "f100",
 }
 US_STACKED_POOL_OPERATOR_ORDER = (
+    "assemble_stacked_spine",
+    "assign_us_puma_ladder",
+    "prepare_multispine_source_inputs_for_clone",
+    "gap_fill_stacked_spine",
+    "run_stacked_late_producer_dag",
+    "prepare_stacked_tail_derivation",
+    "derive_multispine_pool_inputs",
+    "seed_multispine_pool_inputs",
+    "materialize_multispine_agreement_outputs",
+    "stacked_completeness_gate",
+    "by_origin_battery",
+    "us_immigration_composition_gate",
+)
+_STACKED_TERMINAL_GATE_NAMES = frozenset(
+    {
+        "us_stacked_completeness",
+        "us_by_origin_battery",
+        "immigration_composition",
+    }
+)
+#: The stacked operator order attested schema-9 pools sealed, before the
+#: humanitarian-immigration composition gate joined it. A literal, not a
+#: function of the current order: history must not move when the present does.
+_SCHEMA9_STACKED_POOL_OPERATOR_ORDER = (
     "assemble_stacked_spine",
     "assign_us_puma_ladder",
     "prepare_multispine_source_inputs_for_clone",
@@ -233,11 +261,15 @@ _LEGACY_POOL_CHECKPOINT_SCHEMA_VERSION = 1
 # 5: ACS pre-subsidy rent QRF and PUF housing deductions condition strictly on
 # housing tenure. Earlier transferred and simulated checkpoints must rebuild on
 # resume.
-US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 5
+# 6: The immigration stage draws the humanitarian statuses under pooled
+# control scaling and reconciles them (microcosm#767). Earlier checkpoints
+# must rebuild on resume, so none carries the earlier statuses forward.
+US_LEGACY_MULTISPINE_POOL_CHECKPOINT_MATERIALIZER_VERSION = 6
 # Finished schema-4 publications retain the same reading contract. Keep this
 # allowlist independent of the current resume version so future producer bumps
-# require an explicit publication-compatibility review.
-_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5})
+# require an explicit publication-compatibility review. Version 6 (#767)
+# changes stage values, not the publication's reading contract.
+_LEGACY_READABLE_CHECKPOINT_MATERIALIZER_VERSIONS = frozenset({3, 4, 5, 6})
 _LEGACY_REQUIRED_STAGE_RECEIPTS = frozenset({"impute", "derive", "seed", "simulate"})
 _STACKED_ONLY_MANIFEST_FIELDS = frozenset(
     {
@@ -533,6 +565,10 @@ class AuthenticatedPoolH5MismatchError(RuntimeError):
     """A pool H5 no longer matches the bytes authenticated by its manifest."""
 
 
+class H5RefusalError(ValueError):
+    """A deny-list or changed-file refusal that can be displayed to the caller."""
+
+
 def _file_sha256_stream(path: str | Path) -> str:
     """Stream a file's SHA-256 (a pool H5 is gigabytes)."""
 
@@ -632,7 +668,7 @@ def frame_content_identity(frame: Frame) -> str:
 def _refuse_denied_content_identity(identity: str, *, consumer: str, how: str) -> None:
     for denied_run_id, denied_publication in DENIED_POOL_PUBLICATIONS.items():
         if identity == denied_publication.content_identity_sha256:
-            raise ValueError(
+            raise H5RefusalError(
                 f"{consumer}: content identity {identity} ({how}) is the pool of "
                 f"denied publication {denied_run_id!r} (release_id="
                 f"{denied_publication.release_id!r}) and is refused even after "
@@ -666,7 +702,7 @@ def refuse_denied_pool_h5_digest(sha256: str, *, consumer: str) -> None:
 
     for denied_run_id, denied_publication in DENIED_POOL_PUBLICATIONS.items():
         if sha256 == denied_publication.pool_h5_sha256:
-            raise ValueError(
+            raise H5RefusalError(
                 f"{consumer}: H5 bytes (SHA-256 {sha256}) are the pool of denied "
                 f"publication {denied_run_id!r} (release_id="
                 f"{denied_publication.release_id!r}) and are refused even without "
@@ -697,7 +733,7 @@ def assert_h5_unchanged(path: str | Path, sha256: str, *, consumer: str) -> None
 
     observed = _file_sha256_stream(path)
     if observed != sha256:
-        raise ValueError(
+        raise H5RefusalError(
             f"{consumer}: {path} changed while being read (SHA-256 {sha256} before, "
             f"{observed} after); the read is refused."
         )
@@ -1097,11 +1133,10 @@ def load_legacy_calibrated_us_h5(
         tables = {
             entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
         }
-    tables["household"] = tables["household"].copy()
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {
@@ -1328,11 +1363,10 @@ def load_legacy_calibrated_us_h5_columns(
             tables[entity] = with_unloaded_columns(
                 stored.read_table(entity, loaded), unloaded
             )
-        tables["household"] = tables["household"].copy()
         household_weights = (
             tables["household"].pop(_HOUSEHOLD_WEIGHT_COLUMN).to_numpy(dtype=np.float64)
         )
-        frame = Frame(
+        frame = Frame.adopt(
             tables,
             US_SCHEMA,
             {"household": Weights(household_weights, WeightKind.CALIBRATED)},
@@ -1360,7 +1394,11 @@ def _columns_of_the_whole_load(
     *,
     expected_sha256: str | None = None,
 ) -> Frame:
-    """The whole load, limited to the wanted columns afterwards."""
+    """The whole load, limited to the wanted columns afterwards.
+
+    The wanted columns are copied out of the whole load, so the frame holds
+    none of its arrays and they are freed when this returns.
+    """
 
     whole = load_legacy_calibrated_us_h5(path, expected_sha256=expected_sha256)
     tables = {}
@@ -1368,9 +1406,9 @@ def _columns_of_the_whole_load(
         table = whole.table(entity)
         loaded = _wanted_columns(table.columns, entity, columns, column_prefixes)
         tables[entity] = with_unloaded_columns(
-            table[loaded], set(table.columns) - set(loaded)
+            table[loaded].copy(), set(table.columns) - set(loaded)
         )
-    return Frame(tables, US_SCHEMA, {"household": whole.weights_for("household")})
+    return Frame.adopt(tables, US_SCHEMA, {"household": whole.weights_for("household")})
 
 
 class LegacyCalibratedUSH5Households:
@@ -1446,7 +1484,7 @@ class LegacyCalibratedUSH5Households:
                 .pop(_HOUSEHOLD_WEIGHT_COLUMN)
                 .to_numpy(dtype=np.float64)
             )
-            whole_structure = Frame(
+            whole_structure = Frame.adopt(
                 structure,
                 US_SCHEMA,
                 {"household": Weights(weights, WeightKind.CALIBRATED)},
@@ -1586,18 +1624,31 @@ class LegacyCalibratedUSH5Households:
             # ... and renumbers the group rows from zero.
             index = pd.RangeIndex(len(rows))
         # Built with a copy, so pandas groups the columns into one array per
-        # NumPy dtype, as in a whole-loaded table.
-        table = pd.DataFrame(
-            {
-                column: (
-                    _whole_column_rows(whole[column], rows, index)
-                    if column in whole
-                    else pd.Series(by_rows[column], index=index, copy=False)
-                )
-                for column in columns
-            },
-            columns=columns,
-        )
+        # NumPy dtype, as in a whole-loaded table. pandas stacks the columns
+        # of one dtype into one array only where they are next to each
+        # other, and joins those arrays in a second copy, so the table is
+        # built with each dtype's columns together and then put in stored
+        # order: two copies of the columns read by row are held at once, not
+        # three (tracker task 3.1 · 7).
+        data = {
+            column: (
+                _whole_column_rows(whole[column], rows, index)
+                if column in whole
+                else by_rows.pop(column)
+            )
+            for column in columns
+        }
+        del by_rows
+        dtype_names = {column: str(values.dtype) for column, values in data.items()}
+        dtype_order = {
+            name: place
+            for place, name in enumerate(dict.fromkeys(dtype_names.values()))
+        }
+        grouped = sorted(columns, key=lambda column: dtype_order[dtype_names[column]])
+        table = pd.DataFrame(data, index=index, columns=grouped)
+        del data
+        if grouped != list(columns):
+            table = table.reindex(columns=columns)
         table.columns.name = reader.columns_name
         return table
 
@@ -2069,6 +2120,7 @@ def _load_authenticated_us_multispine_pool_manifest(
         diagnostics_path=diagnostics_path,
         manifest_agreement_gate=manifest_agreement_gate,
         diagnostics_agreement_gate=diagnostics_agreement_gate,
+        require_canonical_gate_set=legacy_worker_authentication is None,
     )
     if diagnostics_agreement_gate != manifest_agreement_gate:
         raise ValueError(
@@ -2113,7 +2165,15 @@ def _validate_stacked_late_dag_manifest_binding(
 
     if manifest.get("pipeline") != "us-stacked-pool":
         return
-    if manifest.get("operator_order") != list(us_stacked_pool_operator_order(manifest)):
+    # A current pool binds the order its geography rule selects. An attested
+    # schema-9 pool binds the literal order it sealed, which predates both
+    # the immigration composition gate and the block_v1 rule.
+    expected_operator_order = (
+        us_stacked_pool_operator_order(manifest)
+        if legacy_worker_authentication is None
+        else _SCHEMA9_STACKED_POOL_OPERATOR_ORDER
+    )
+    if manifest.get("operator_order") != list(expected_operator_order):
         raise ValueError(
             f"US stacked pool manifest {manifest_path} does not bind the "
             "canonical late-DAG operator order."
@@ -3167,7 +3227,7 @@ def _validate_stacked_geography_h5_binding(
     manifest_path: Path,
     pool_path: Path,
 ) -> None:
-    """Bind schema-9 manifest geography claims to the authenticated H5."""
+    """Bind current-schema manifest geography claims to the authenticated H5."""
 
     if manifest.get("pipeline") != _STACKED_PIPELINE:
         return
@@ -4179,7 +4239,10 @@ def _export_table(frame: Frame, entity: str) -> pd.DataFrame:
     if entity != "household":
         return table
     household = table.copy(deep=False)
-    household["household_weight"] = frame.weights_for("household").values
+    # The household table keeps one block for each column the stages added,
+    # so pandas would warn that it is highly fragmented.
+    with fragmentation_warnings_silenced():
+        household["household_weight"] = frame.weights_for("household").values
     return household
 
 
@@ -4277,6 +4340,7 @@ def _require_matching_terminal_gate_aliases(
     diagnostics_path: Path,
     manifest_agreement_gate: Mapping[str, object],
     diagnostics_agreement_gate: Mapping[str, object],
+    require_canonical_gate_set: bool = True,
 ) -> None:
     """Bind stacked terminal gates to the legacy compatibility aliases.
 
@@ -4319,6 +4383,29 @@ def _require_matching_terminal_gate_aliases(
             f"US stacked pool diagnostics {diagnostics_path} terminal_gates do "
             "not match agreement_gate."
         )
+    manifest_gates = _mapping(
+        manifest_terminal_gates.get("gates"),
+        label=f"US stacked pool manifest {manifest_path}.terminal_gates.gates",
+    )
+    diagnostics_gates = _mapping(
+        diagnostics_terminal_gates.get("gates"),
+        label=(f"US stacked pool diagnostics {diagnostics_path}.terminal_gates.gates"),
+    )
+    # The canonical gate set arrived with manifest schema 10. Attested
+    # schema-9 pools sealed whatever terminal gates their build ran, so only
+    # the alias equalities above apply to them.
+    if not require_canonical_gate_set:
+        return
+    for label, gates in (
+        (f"US stacked pool manifest {manifest_path}", manifest_gates),
+        (f"US stacked pool diagnostics {diagnostics_path}", diagnostics_gates),
+    ):
+        if set(gates) != _STACKED_TERMINAL_GATE_NAMES:
+            raise ValueError(
+                f"{label} does not carry the canonical terminal gate set; "
+                f"expected={sorted(_STACKED_TERMINAL_GATE_NAMES)}, "
+                f"observed={sorted(gates)}."
+            )
 
 
 def _publication_run_id(value: object, *, label: str) -> str:

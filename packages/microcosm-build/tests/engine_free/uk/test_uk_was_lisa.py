@@ -13,6 +13,7 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime import donor_aging as uk_donor_aging
 from microcosm.build.uk_runtime.hmrc_isa_statistics import (
     HMRCISAStatisticsError,
     load_hmrc_isa_statistics,
@@ -43,6 +44,7 @@ from microcosm.build.uk_runtime.was_lisa import (
     UKWASLISAStageTransform,
     WASLISAColumns,
     WASLISAError,
+    age_was_lisa_donor,
     cap_lifetime_isa_to_financial_wealth,
     clean_was_lisa_donor,
     fit_ownership_model,
@@ -56,6 +58,22 @@ from microcosm.build.uk_runtime.was_wealth import (
 )
 from microcosm.build.uk_runtime.was_wealth import (
     recipient_predictors as was_household_predictors,
+)
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
+from test_support.microcosm_build.uk_donor_aging import (
+    install_invented_engine_indices,
+    step_engine_indices,
 )
 from test_support.microcosm_build.uk_isa_statistics import (
     ISA_FACTS_VERIFY_OPERATION,
@@ -154,6 +172,14 @@ CAP = {
     "method": "pro_rata_within_household",
     "ownership_output": "has_lifetime_isa",
 }
+
+
+@pytest.fixture(autouse=True)
+def _invented_engine_indices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The packaged stage ages its donor on the engine's indices; these tests
+    read invented ones, as engine-free CI has no engine."""
+
+    install_invented_engine_indices(monkeypatch)
 
 
 class _FakeEngine:
@@ -549,6 +575,47 @@ def test_cap_scales_a_household_over_its_financial_wealth_pro_rata() -> None:
 # --------------------------------------------------------------------------
 # Stage transform
 # --------------------------------------------------------------------------
+
+
+def test_the_donor_ages_after_its_credibility_rule(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every money column of the cleaned donor moves by its declared index,
+    a holder above the ceiling keeps no balance, and the credible holders'
+    balance receipt is taken again on the aged balances."""
+
+    monkeypatch.setattr(
+        uk_donor_aging, "engine_indices", lambda: step_engine_indices(1.5)
+    )
+    donor = _donor()
+    aged = age_was_lisa_donor(donor, _committed_stage())
+
+    before, after = donor.person, aged.person
+    for column in (
+        BALANCE_COLUMN,
+        "gross_financial_wealth",
+        "savings",
+        "employment_income",
+        UK_HBAI_NET_INCOME_PREDICTOR,
+    ):
+        np.testing.assert_allclose(after[column], before[column] * 1.5)
+    np.testing.assert_array_equal(
+        after[BALANCE_COLUMN].isna(), before[BALANCE_COLUMN].isna()
+    )
+    for column in ("holds", "age_floor", "num_adults", "weight"):
+        pd.testing.assert_series_equal(after[column], before[column])
+    receipt = aged.receipt
+    assert receipt["donor_aging"]["plan"] == "uk:was_lisa"
+    for name, value in donor.receipt["credible_holder_balance_quantiles"].items():
+        assert receipt["credible_holder_balance_quantiles"][name] == pytest.approx(
+            1.5 * value
+        )
+    assert receipt["credible_holder_weighted_mean_balance"] == pytest.approx(
+        1.5 * donor.receipt["credible_holder_weighted_mean_balance"]
+    )
+    # The cleaned donor is left as it was.
+    assert receipt is not donor.receipt
+    assert "donor_aging" not in donor.receipt
 
 
 def _statistics(lifetime_accounts: float = 0.0):
@@ -947,3 +1014,50 @@ def test_committed_support_bounds_match_the_stage_pins() -> None:
     assert low == 0.0
     # Outward-rounded to one significant figure: no unit-record value.
     assert high == float(f"{high:.0e}")
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    return with_receipts(with_platform_independent_floats(_recipient_frame()))
+
+
+def _impute_lifetime_isas(frame):
+    return _transform()(frame)
+
+
+#: The stage, which adds its columns to the person and household tables and
+#: passes the benefit unit table on. It fits an ownership model and a
+#: quantile forest, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "was_lisa.UKWASLISAStageTransform.__call__": SharingStep(
+        run=_impute_lifetime_isas,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "c4ade1919b46ded47a5b79590c2cc83b0cfec251377deefff8b6721e1123be35"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

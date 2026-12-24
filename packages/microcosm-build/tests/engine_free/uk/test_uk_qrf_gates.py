@@ -26,7 +26,7 @@ CROSS_FITTED_OPERATIONS = frozenset(
         ("etb_services", "fit_weighted_qrf_chain"),
         ("hmrc_spi_income_spine", "fit_weighted_qrf_stage1"),
         ("hmrc_spi_income_spine", "fit_weighted_qrf_stage2"),
-        ("lcfs_consumption", "impute_prepayment_meter"),
+        ("lcfs_consumption", "impute_lcfs_flag"),
         ("lcfs_consumption", "redraw_zero_road_fuel"),
         ("nts_bus_travel", "impute_bus_use_band"),
         ("salary_sacrifice", "fit_weighted_qrf"),
@@ -74,19 +74,26 @@ def _report(fit: str, levels, references, thin) -> dict[str, object]:
 def test_the_gated_uk_fits_declare_the_cross_fitted_gate() -> None:
     stages = load_country_spec("uk").sources.stage_map()
     declared = {
-        (stage.stage, operation.kind): operation.parameters["gate_calibration"]
+        (stage.stage, operation.kind)
         for stage in stages.values()
         for operation in stage.operations
         if "gate_calibration" in operation.parameters
     }
-    assert set(declared) == CROSS_FITTED_OPERATIONS
+    assert declared == CROSS_FITTED_OPERATIONS
     for stage, kind in CROSS_FITTED_OPERATIONS:
         expected = (
             "cross_fitted_balanced"
             if (stage, kind) in BALANCED_OPERATIONS
             else "cross_fitted"
         )
-        assert declared[(stage, kind)] == expected
+        # Every operation of the kind, where a stage declares it more than
+        # once (the LCFS flag steps, microcosm#2040).
+        calibrations = [
+            operation.parameters.get("gate_calibration")
+            for operation in stages[stage].operations
+            if operation.kind == kind
+        ]
+        assert calibrations and set(calibrations) == {expected}
         assert declared_gate_calibration(stages[stage], kind) == expected
 
 

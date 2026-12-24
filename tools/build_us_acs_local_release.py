@@ -25,7 +25,8 @@ package; each is separately resumable):
                 stage (microcosm#1021), no passing ACS local income
                 transfer or no passing ACS local SSI disability-criteria
                 stage (microcosm#1022), seed ACS-row SNAP/TANF take-up on
-                the full staging frame (microcosm#1019) and fill the ACS
+                the full staging frame (microcosm#1019; the SNAP draw is a
+                first value, for the SNAP pre-pass below) and fill the ACS
                 rows' discretionary ABAWD exemption (a cap-based
                 upper-bound proxy), housing-assistance receipt, Medicare
                 take-up and Head Start take-up without the engine (native
@@ -34,14 +35,22 @@ package; each is separately resumable):
                 values), assign the
                 ACS rows' SSI and Medicaid take-up after a
                 household-batched engine pre-pass over the drawn rung's
-                ACS households (microcosm#1022; the consumer export
-                applies the recorded assignment), run the
+                ACS households (microcosm#1022), their ACA take-up after
+                one more (microcosm#1720), and their SNAP take-up with the
+                national state stage, per-state recalibrated to the FNS
+                households the donor rows leave, after one more
+                (``--donor-snap-take-up`` gives the donor's liquid-asset
+                factors; microcosm#1712 part B) (the consumer export
+                applies each recorded assignment), run the
                 household-chunked
                 engine pass under the nullable-artifact contract (input-schema
-                projection + reviewed-null fill), add PUMA-ladder population
-                marginals (state + congressional district; with ``age``, the
-                states at the Vintage 2025 totals and each state's districts
-                scaled to match), assign the CD
+                projection + reviewed-null fill), add the population
+                marginals (state and congressional district, and county when
+                ``--geographies`` names it: each state at the sum of its
+                Census Vintage 2025 age groups, with or without ``age``, each
+                district at the sum of its ACS age bands nested in them
+                (microcosm#2036), and each county at the PUMA ladder's share
+                of its state; decision 4 of microcosm#1760), assign the CD
                 holdout, and write the lean checkpoint: a structure-only H5,
                 target_registry.json, a sparse (targets x households) float32
                 CSR target matrix row-aligned with it (target_matrix.npz) and
@@ -156,10 +165,11 @@ import dataclasses
 import functools
 import gc
 import hashlib
-import io
+import itertools
 import json
 import math
 import os
+import pickle
 import resource
 import shlex
 import shutil
@@ -167,17 +177,34 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 
 from microcosm.build import host_resources
-from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.check_run import (
+    CHECK_RESULTS_FILENAME,
+    STEP_CHECK_RESULTS_DIRECTORY,
+    CheckRun,
+    StageBlockedError,
+    StageResult,
+    current_check_run,
+    open_check_run,
+    run_stage,
+)
+from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
+from microcosm.build.gates import GateResult
+from microcosm.build.pool_planner import (
+    LOCAL_AREA_STAGES,
+    PooledStagePlan,
+    PoolPlanError,
+    requested_workers,
+)
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
@@ -188,7 +215,15 @@ from microcosm.build.resource_plan import (
     read_invocation_plans,
     resource_plan,
 )
-from microcosm.build.stage_resource_use import stage_resource_use_block
+from microcosm.build.stage_cost_model import (
+    StageCostModel,
+    StageCostModelError,
+    load_stage_cost_model,
+)
+from microcosm.build.stage_resource_use import (
+    StageResourceFile,
+    stage_resource_use_block,
+)
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -199,6 +234,7 @@ from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_TAKE_UP_METHOD,
     ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN,
     acs_local_aca_take_up_assignment,
+    acs_local_aca_take_up_reads,
     acs_local_aca_take_up_signal_gate,
     with_acs_local_aca_take_up,
     with_recorded_acs_local_aca_take_up,
@@ -255,6 +291,22 @@ from microcosm.build.us_runtime.acs_local_se_health_premiums import (
     ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
     ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE,
 )
+from microcosm.build.us_runtime.acs_local_snap_take_up import (
+    ACS_LOCAL_SNAP_TAKE_UP_COLUMN,
+    ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
+    ACS_LOCAL_SNAP_TAKE_UP_ISSUE,
+    ACS_LOCAL_SNAP_TAKE_UP_METHOD,
+    acs_local_snap_take_up_assignment,
+    acs_local_snap_take_up_signal_gate,
+    with_acs_local_snap_take_up,
+    with_recorded_acs_local_snap_take_up,
+)
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_GATE_NAME,
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    ACS_LOCAL_SPM_UNIT_METHOD,
+    acs_local_spm_unit_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_COLUMN,
     ACS_LOCAL_SSI_DISABILITY_GATE_NAME,
@@ -267,7 +319,7 @@ from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE,
     ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD,
-    ACS_LOCAL_SSI_TAKE_UP_COLUMN,
+    ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS,
     acs_local_ssi_medicaid_take_up_assignment,
     acs_local_ssi_medicaid_take_up_signal_gate,
     with_acs_local_ssi_medicaid_take_up,
@@ -323,28 +375,22 @@ from microcosm.build.us_runtime.acs_transfer import (
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.battery_bindings import (
-    us_flag_overrides,
-    us_gate_registry,
-    us_gate_specs,
+    us_declared_thresholds,
+    us_part_manifest,
 )
 from microcosm.build.us_runtime.esi_premiums import (
     US_ESI_PREMIUMS_OUTPUT_COLUMNS,
-    refuse_unassigned_us_esi_premiums,
-)
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
-from microcosm.build.us_runtime.gate_shadow import (
-    GATE_BATTERY_SHADOW_DIRECTORY,
-    GateBatteryShadow,
-    LegacyVerdict,
-    active_gate_shadow,
-    shadow_file_paths,
-    shadow_gate,
-    shadow_not_run,
-    shadow_value,
-    tool_gate_shadows_enabled,
+    refuse_us_esi_premium_nulls,
 )
 from microcosm.build.us_runtime.hours_worked import (
     US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+)
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+    new_household_batch_directory,
+    remove_household_batch_directory,
+    remove_leftover_batch_directories,
 )
 from microcosm.build.us_runtime.household_batches import (
     INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
@@ -352,11 +398,17 @@ from microcosm.build.us_runtime.household_batches import (
     assert_medicaid_claiming_tax_units_local,
     automatic_gc_suspended,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     household_batch_plan,
     household_position_batches,
     select_households_by_position,
+)
+from microcosm.build.us_runtime.input_run_pool import (
+    ACA_SOURCE_INPUT_RUN,
+    DECEMBER_SSI_RUN,
+    INPUT_RUN_LABELS,
+    MEDICAID_ELIGIBILITY_RUN,
+    SNAP_ELIGIBILITY_RUN,
+    InputRunUnit,
 )
 from microcosm.build.us_runtime.medicare_take_up import (
     US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
@@ -370,21 +422,32 @@ from microcosm.build.us_runtime.retired_stored_inputs import (
     RETIRED_PART_B_INPUT,
     RETIRED_WIC_INPUT,
 )
+from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
+    SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES,
+    SNAP_SATURATION_THRESHOLD,
+    snap_caseload_composition_holdout_payload,
+    snap_caseload_composition_holdout_unavailable,
+)
 from microcosm.build.us_runtime.snap_discretionary_exemption import (
     US_SNAP_DISCRETIONARY_EXEMPTION_OUTPUT_COLUMN,
+)
+from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SNAP_FILL_LIQUID_ASSET_COLUMNS,
+    SNAP_FILL_NULL_AS_DEFAULT_COLUMNS,
+    SNAP_FILL_PERSON_INPUT_COLUMNS,
+    SnapFillAssetPropensity,
+    snap_fill_asset_propensity_from_record,
 )
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
-from microcosm.build.us_runtime.target_rows import TargetRows, household_values
+from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
+from microcosm.calibrate import StoredTargetRows
+from microcosm.calibrate.target_rows import household_values
 from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
-)
-from microcosm.data.compatibility_recertification import (
-    SOI_FILER_VARIABLE,
-    require_soi_filer_inputs,
 )
 from microcosm.data.contract import (
     US_EVIDENCE_RELEASE_ID,
@@ -397,21 +460,25 @@ from microcosm.data.contract import (
     US_STORED_INPUTS_EVIDENCE_KEY,
     us_engine_scopes_spm_universe,
 )
+from microcosm.data.us_engine_variables import (
+    ACA_PRICE_RESPONSE_INPUTS,
+    SOI_FILER_INPUTS,
+    SOI_FILER_VARIABLE,
+    require_soi_filer_inputs,
+)
+from microcosm.frame.adapters.engine_release import (
+    collect_batch_garbage,
+    collect_pass_garbage,
+)
 
 if TYPE_CHECKING:
     from types import ModuleType
 
-    from microcosm.build.us_runtime.household_batches import HouseholdBatchPlan
+    from microcosm.build.us_runtime.h5_io import LegacyCalibratedUSH5Households
     from microcosm.build.us_runtime.local_materialize_pool import (
         LocalMaterializeChunkResult,
-        LocalMaterializeWorkerPlan,
-        MaterializeChunkFiles,
     )
-    from microcosm.build.us_runtime.local_take_up_pool import (
-        LocalTakeUpBatch,
-        LocalTakeUpBatchResult,
-        LocalTakeUpWorkerPlan,
-    )
+    from microcosm.build.worker_pool import WorkerPoolSettings
     from microcosm.calibrate.registry import TargetSpec
     from microcosm.frame import Frame
 
@@ -493,9 +560,12 @@ CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX = "irs_soi.congressional_district_
 #: The ``--families`` member that binds the Census Vintage 2025 state age
 #: groups (microcosm#1528): single years 0 to 5, then 6 to 11, 12 to 17, 18 to
 #: 24, ten-year groups to 64, 65 to 74, and 75 and over, in every state and DC
-#: at July 1, 2024. With it, each state's population target becomes the same
-#: estimates' state total and the state's district targets scale with it, so
-#: a state's age groups, its total and its districts all agree.
+#: at July 1, 2024; in ``full`` and ``state_cd`` it also turns on the ACS
+#: district age bands (``FAMILY_OF_CLAUSE``, microcosm#1731). Each state's
+#: population target is the same estimates' state total, and each of its
+#: districts' is the sum of the district's ACS age bands nested in those groups,
+#: with or without the family (decision 4 of microcosm#1760, microcosm#2036),
+#: so a state's age groups, its total and its districts agree.
 AGE_FAMILY = "age"
 #: The ``--families`` member that binds the CMS 2024 Marketplace open
 #: enrollment APTC recipients of each state and DC (microcosm#1994): the
@@ -503,6 +573,10 @@ AGE_FAMILY = "age"
 #: (:func:`acs_local_aca_take_up_targets`), so the solve targets them too,
 #: also where the stage misses one.
 ACA_FAMILY = "aca"
+#: The ``--families`` member that binds SSA's state rows of SSI recipients and
+#: federal SSI payments (microcosm#1973). Not in the default: a run asks for
+#: it, as the County Files runbook does.
+SSA_FAMILY = "ssa"
 DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
@@ -513,6 +587,10 @@ STATE_AGE_GROUPS_PER_STATE = 15
 #: The ``source`` of the population targets of a run before the compile made
 #: them (microcosm#1528 receipts): the PUMA ladder's 2020 counts.
 LADDER_POPULATION_SOURCE = "US Census Bureau 2020 PUMA population ladder"
+#: What the ``district_source`` of a run between decision 4 of microcosm#1760
+#: and microcosm#2036 says: its district rows were the PUMA ladder's shares of
+#: the state's Census estimate.
+LADDER_DISTRICT_SHARE_SOURCE = "PUMA ladder district share"
 
 #: The kernel's ``l2_basis`` and ``mass_parametrization`` values
 #: (``microcosm.calibrate.L2_BASES`` / ``MASS_PARAMETRIZATIONS``), spelled here
@@ -908,7 +986,10 @@ def _compiled_fiscal_registry(
     Vintage 2025 state age groups (``state_age_band_targets``, microcosm#1528),
     whether or not the mode selects them: they are each state's newest
     estimate, and the population rows' state total is their sum
-    (microcosm#1760). ``facts`` are the feed's facts, which
+    (microcosm#1760). It also holds the ACS district age bands as shares of
+    them (``district_age_band_targets``, microcosm#1731), which the modes
+    ``full`` and ``state_cd`` select with the age clause. ``facts`` are the
+    feed's facts, which
     :func:`state_admin_surface` has already loaded; by default this function
     loads them from ``feed``.
     """
@@ -943,6 +1024,7 @@ def _compiled_fiscal_registry(
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
         state_age_band_targets=True,
+        district_age_band_targets=True,
         county_facts=county_facts,
         population_ladder=population_ladder,
     )
@@ -1013,7 +1095,11 @@ class AdminSurface:
 #: A mode's other compiled clauses are always on: the county rows of
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
-FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY)
+FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
+#: The compiled clauses that ``--families`` turns on with another clause's
+#: id: the district age bands of ``full`` and ``state_cd`` go with ``age``
+#: (microcosm#1731).
+FAMILY_OF_CLAUSE = {"age_cd": AGE_FAMILY}
 #: The population clause of each ``--geographies`` level: a run with the
 #: ladder turns on the clauses of its geographies (microcosm#1760).
 POPULATION_CLAUSES = {
@@ -1036,13 +1122,15 @@ def state_admin_surface(
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
     ``apply_us_medicaid_enrollment_substitutions`` (RI FIPS-44) -> state-level
     {usda_snap, cms_medicaid[enrollment], irs_soi}, with ``age`` the Census
-    Vintage 2025 state age groups, and with ``aca`` the CMS 2024 APTC
-    recipients (cms_aca[aca_ptc_recipients], microcosm#1994). The clauses
-    ``snap``, ``medicaid``, ``soi``, ``age`` and ``aca`` of the mode's
-    declaration in ``us/spec/target_sets.yaml`` (product ``local``,
-    microcosm#1728) pick them, in that order; ``families`` turns clauses on by
-    id. The SOI slice follows :func:`soi_surface_predicate`. The compile
-    reconciled every level before the mode selects (microcosm#1760): a
+    Vintage 2025 state age groups, with ``aca`` the CMS 2024 APTC recipients
+    (cms_aca[aca_ptc_recipients], microcosm#1994), and with ``ssa`` SSA's
+    state SSI rows (microcosm#1973). The clauses ``snap``, ``medicaid``,
+    ``soi``, ``age``, ``aca`` and ``ssa`` of the mode's declaration in
+    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick
+    them, in that order; ``families`` turns clauses on by id, and an id that
+    names no family clause of the mode is refused before the compile
+    (microcosm#1973). The SOI slice follows :func:`soi_surface_predicate`.
+    The compile reconciled every level before the mode selects (microcosm#1760): a
     district row that a mode keeps is already nested in its Historic Table 2
     state row, and the SOI receipt of a mode that keeps district rows is the
     compile's receipt of the district surface, with the counts of the mode's
@@ -1063,8 +1151,9 @@ def state_admin_surface(
 
     ``population_ladder`` is the ladder's populations
     (:func:`population_ladder_input`), with which the compile makes each
-    state's Census total and the ladder's district and county rows as its
-    shares (decision 4 of microcosm#1760). The mode then selects the
+    state's Census total, its districts' rows as the sums of their nested ACS
+    age bands (microcosm#2036), and the ladder's county rows as its shares
+    (decision 4 of microcosm#1760). The mode then selects the
     population clauses of ``geographies`` (:data:`POPULATION_CLAUSES`), and
     the surface keeps those rows apart (``population_specs``).
     """
@@ -1086,6 +1175,18 @@ def state_admin_surface(
     from microcosm.calibrate.target_sets import select_target_set
 
     declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
+    # A --families id that no family clause of the mode has would turn
+    # nothing on, and the run would calibrate without the family it names
+    # (microcosm#1973).
+    family_clauses = [
+        clause_id for clause_id in declaration.clause_ids if clause_id in FAMILY_CLAUSES
+    ]
+    unknown = sorted(set(families) - set(family_clauses))
+    if unknown:
+        raise ValueError(
+            f"--families names {unknown}, which no family clause of --soi-mode "
+            f"{soi_mode} has; its family clauses are {family_clauses}."
+        )
     population_clauses = (
         set()
         if population_ladder is None
@@ -1100,7 +1201,10 @@ def state_admin_surface(
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        if (
+            FAMILY_OF_CLAUSE.get(clause_id, clause_id) in families
+            or FAMILY_OF_CLAUSE.get(clause_id, clause_id) not in FAMILY_CLAUSES
+        )
         and (
             clause_id not in POPULATION_CLAUSES.values()
             or clause_id in population_clauses
@@ -1365,10 +1469,12 @@ def state_population_receipt(surface: AdminSurface) -> dict:
     """Where a run's state, district and county population levels come from.
 
     The compile's population rows name it (decision 4 of microcosm#1760): each
-    state's total is the newest Census estimate that the feed gives, and its
-    districts and counties are the 2020 PUMA ladder's shares of it. The
-    receipt adds the age surface's receipt (microcosm#1528). A run without
-    the ladder has no population rows, and its receipt names no source.
+    state's total is the newest Census estimate that the feed gives, each of
+    its districts' is the sum of the district's ACS age bands nested in the
+    estimate's age groups (microcosm#2036), and its counties are the 2020
+    PUMA ladder's shares of it. The receipt adds the age surface's receipt
+    (microcosm#1528). A run without the ladder has no population rows, and
+    its receipt names no source.
     """
 
     compiled = (
@@ -1467,6 +1573,94 @@ def acs_local_aca_take_up_targets(
             "ACA stage needs it too."
         )
     return {"target_tables": tables}
+
+
+def acs_local_snap_take_up_targets(
+    feed: str | Path,
+    *,
+    donor_snap_take_up: str | Path | None,
+    compiled: tuple | None = None,
+) -> dict[str, object]:
+    """What the ACS SNAP take-up stage reads (microcosm#1712 part B).
+
+    Two things, both read before the staging frame is loaded:
+
+    - each state's FNS FY2024 average-monthly households, from the registry
+      :func:`acs_local_ssi_medicaid_take_up_targets` compiles (``compiled``),
+      exactly as the fiscal lane's SNAP stage reads them
+      (``_snap_state_target_table``: the ``snap_households`` rows at state
+      level, the rows the release calibrates to);
+    - the fill propensity the donor release's SNAP stage divided its draws
+      by (its joint income-by-asset table, or the asset-only factors of a
+      donor built before it): the ``fill_propensity`` record of the donor's
+      ``us_snap_state_take_up.json`` (``--donor-snap-take-up``), with the
+      file's name and sha256 for the receipt.
+
+    A feed without the rows, or a file without the record, stops
+    materialize: the ACS rows would keep the engine-free stage's
+    national-rate draw.
+    """
+
+    import build_us_fiscal_refresh_release as release_tool
+
+    if donor_snap_take_up is None:
+        raise SystemExit(
+            "--donor-snap-take-up is required for materialize "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the ACS rows' SNAP take-up "
+            "divides its draws by the fill factors the donor release "
+            "measured, from the fill_propensity record of its "
+            "us_snap_state_take_up.json."
+        )
+    registry, _substitutions = (
+        _compiled_fiscal_registry(feed) if compiled is None else compiled
+    )
+    try:
+        table = release_tool._snap_state_target_table(tuple(registry.specs))
+    except RuntimeError as exc:
+        raise SystemExit(
+            "The ledger feed cannot supply the ACS local SNAP take-up counts "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    if table.empty:
+        raise SystemExit(
+            "The ledger feed cannot supply the ACS local SNAP take-up counts "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): it holds no state "
+            f"{release_tool.US_SNAP_HOUSEHOLDS_TARGET_ROLE} rows. The fiscal "
+            "lane's SNAP stage needs them too."
+        )
+    path = Path(donor_snap_take_up)
+    try:
+        payload = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise SystemExit(
+            f"Cannot read the donor's SNAP take-up file {path} "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    record = payload.get("fill_propensity") if isinstance(payload, dict) else None
+    if record is None:
+        raise SystemExit(
+            f"{path} holds no fill_propensity record "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): it is not a donor release's "
+            "us_snap_state_take_up.json, or the donor was built before its SNAP "
+            "stage ordered the fill by household liquid assets. The ACS rows' "
+            "SNAP take-up needs the factors that donor measured."
+        )
+    try:
+        propensity = snap_fill_asset_propensity_from_record(record)
+    except ValueError as exc:
+        raise SystemExit(
+            f"{path}'s fill_propensity record cannot be read "
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    return {
+        "state_targets": table,
+        "fill_propensity": propensity,
+        "fill_propensity_source": {
+            "name": path.name,
+            "sha256": _sha256(path),
+            "entry": "fill_propensity",
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1740,6 +1934,8 @@ NEVER_DEFAULT_FILLED = frozenset(_NEVER_DEFAULT_FILLED_REASONS)
 ACS_SSI_MEDICAID_TAKE_UP_FILENAME = "acs_local_ssi_medicaid_take_up.npz"
 #: Likewise the ACS tax units' ACA take-up and plan ratio (microcosm#1720).
 ACS_ACA_TAKE_UP_FILENAME = "acs_local_aca_take_up.npz"
+#: Likewise the ACS SPM units' SNAP take-up (microcosm#1712 part B).
+ACS_SNAP_TAKE_UP_FILENAME = "acs_local_snap_take_up.npz"
 
 
 def _formula_owned_columns(base_frame) -> set[str]:
@@ -1775,8 +1971,10 @@ class DeclaredSourceInputNullError(UnregisteredNullError):
 _DECLARED_SOURCE_INPUT_REMEDY = (
     "Rebuild the ACS multispine staging (tools/build_us_acs_multispine_base.py): "
     "it derives is_spm_independent_minor_role for ACS persons from RELSHIPP on "
-    "the household SPM partition "
-    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role) "
+    "the staged SPM partition, the household partition with each split-off "
+    "adult roommate or other nonrelative heading a unit of their own "
+    f"({ACS_LOCAL_SPM_UNIT_ISSUE}) "
+    "(microcosm.build.us_runtime.acs_inputs.with_acs_spm_independence_role), "
     "and refuses to register it as a reviewed null. Staging built before that "
     "carries the role only on donor rows."
 )
@@ -1804,31 +2002,26 @@ def _without_columns(base_frame, formula_owned: set[str]):
     ``formula_owned`` its tables hold, and which each table lost.
     """
 
-    from microcosm.frame import Frame
+    from microcosm.frame import copy_for_pandas_writes
 
     dropped: dict[str, list[str]] = {}
     if not formula_owned:
         return base_frame, dropped
-    new_tables = {}
+    reduced = {}
     for entity in base_frame.entities:
         table = base_frame.table(entity)
         held = sorted(set(table.columns) & formula_owned)
         if held:
             dropped[entity] = held
-            new_tables[entity] = table.drop(columns=held)
-        else:
-            new_tables[entity] = table
-    weights = {
-        entity: base_frame.weights_for(entity)
-        for entity in base_frame.weighted_entities
-    }
-    projected = Frame(
-        new_tables,
-        base_frame.schema,
-        weights,
-        base_frame.strata,
-        mass_log=base_frame.mass_log,
-    )
+            # DataFrame.drop copies each internal block it removes a column
+            # from the middle of; deleting from a shallow copy splits the
+            # block into views of the same memory instead.
+            kept = copy_for_pandas_writes(table)
+            for column in held:
+                del kept[column]
+            reduced[entity] = kept
+    # The projection keeps the weights, strata and mass log, but not the metadata.
+    projected = base_frame.replace_tables(metadata={}, **reduced)
     return projected, dropped
 
 
@@ -1872,74 +2065,50 @@ def fill_reviewed_nulls(
     PolicyEngine-US adapter and tax-benefit system. ``quiet`` logs nothing,
     for a pass over one household chunk of the frame, whose null counts
     never match the register's.
+
+    Returns the frame with the filled columns, the fills recorded in the
+    manifest and the warnings about null counts that differ from the
+    register's. ``frame`` itself is unchanged.
+
+    A caller that holds the frame in household batches can run its steps
+    itself: read the register and the engine's inputs once
+    (:func:`read_reviewed_null_rules`), count the nulls of each table or part
+    of one (:func:`count_reviewed_nulls`), decide the fills from all the
+    counts (:func:`decide_reviewed_fills`), and fill each table or part
+    (:func:`apply_reviewed_fills`), putting each filled table back in its
+    frame (``Frame.replace_tables``). Passed the parts in row order, the
+    decision raises what the whole-frame fill raises, with the same message.
+    A refusal changes no table.
     """
 
-    _refuse_denied_default_fills(
-        {
-            (entity, column): int(frame.table(entity)[column].isna().sum())
-            for entity, column in sorted(NEVER_DEFAULT_FILLED)
-            if column in frame.table(entity)
-        }
+    rules = read_reviewed_null_rules(summary_path, engine=engine, system=system)
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    counts = [
+        count_reviewed_nulls(
+            entity, table, reviewed_null_origin_tags(entity, table), rules
+        )
+        for entity, table in tables.items()
+    ]
+    decision = decide_reviewed_fills(
+        counts, rules, manifest_path=manifest_path, period=period, quiet=quiet
     )
-
-    # microcosm#454: the staging build transfers the ESI employer premium onto
-    # the ACS spine and holds it to the donor rows' scale, so every row of a
-    # current staging frame carries it. A null means a staging H5 built before
-    # that, or a diagnostic one that waived it (--allow-esi-premium-gaps).
-    # Refuse before any fill: a registered null here would become a silent
-    # zero on the ACS spine.
-    refuse_unassigned_us_esi_premiums(
-        frame, consumer="ACS local release (fill_reviewed_nulls)"
-    )
-
-    from microcosm.build.us_runtime.base_pool import spine_column
-
-    context = _reviewed_null_context(summary_path, engine=engine, system=system)
-    fills, drift_warnings, violations = [], [], []
-    for entity in frame.entities:
-        table = frame.table(entity)
-        tag = spine_column(entity)
-        tags = table[tag] if tag in table.columns else None
-        for column in sorted(set(table.columns) & context.input_names):
-            missing = table[column].isna().to_numpy(dtype=bool)
-            n_missing = int(missing.sum())
-            if n_missing == 0:
-                continue
-            outcome = _reviewed_null_outcome(
-                entity,
-                column,
-                n_missing=n_missing,
-                rows=len(table),
-                by_spine=_missing_rows_by_spine(missing, tags),
-                context=context,
-            )
-            if outcome.violation is not None:
-                violations.append(outcome.violation)
-                continue
-            table[column] = _filled_values(
-                table[column], outcome.fill_value, outcome.value_type
-            )
-            fills.append(outcome.entry)
-            if outcome.drift is not None:
-                drift_warnings.append(outcome.drift)
-
-    _finish_reviewed_null_fills(
-        fills,
-        drift_warnings,
-        violations,
-        register_entries=len(context.register),
-        manifest_path=manifest_path,
-        period=period,
-        quiet=quiet,
-    )
-    return fills, drift_warnings
+    filled_tables = {}
+    for entity, table in tables.items():
+        fills = decision.fills_of(entity)
+        if fills:
+            apply_reviewed_fills(table, fills)
+            filled_tables[entity] = table
+    if filled_tables:
+        frame = frame.replace_tables(**filled_tables)
+    return frame, decision.entries, decision.drift_warnings
 
 
 def _refuse_denied_default_fills(null_rows: dict[tuple[str, str], int]) -> None:
     """Refuse nulls in a :data:`NEVER_DEFAULT_FILLED` column, registered or not.
 
-    ``null_rows`` maps each such (entity, column) the tables hold to its null
-    count.
+    ``null_rows`` maps (entity, column) pairs to their null counts; it may
+    hold other columns, which are left out, and lack a column the tables
+    don't hold.
     """
 
     denied = [
@@ -2017,6 +2186,38 @@ def _reviewed_null_context(
     return _ReviewedNullContext(register, declared, set(engine.variables()), system)
 
 
+class ReviewedNullRules(NamedTuple):
+    """What counting reviewed nulls and deciding their fills read.
+
+    ``context`` is the staging register with the engine's inputs, defaults and
+    value types. If reading them was refused, it is ``None`` and ``refusal``
+    is the exception, which :func:`decide_reviewed_fills` raises after the
+    refusals that come before it.
+    """
+
+    context: _ReviewedNullContext | None
+    refusal: Exception | None
+
+
+def read_reviewed_null_rules(
+    summary_path: Path, *, engine=None, system=None
+) -> ReviewedNullRules:
+    """Read the register and the engine's inputs, and refuse nothing yet."""
+
+    try:
+        context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    except Exception as refusal:
+        return ReviewedNullRules(context=None, refusal=refusal)
+    return ReviewedNullRules(context=context, refusal=None)
+
+
+def reviewed_null_origin_tags(entity: str, table):
+    """The table's origin tag column, or ``None`` when it has none."""
+
+    tag = spine_column(entity)
+    return table[tag] if tag in table.columns else None
+
+
 def _missing_rows_by_spine(missing: np.ndarray, tags) -> dict[str, int]:
     """Null rows per origin tag, sorted by tag, nonzero counts only.
 
@@ -2036,72 +2237,310 @@ def _missing_rows_by_spine(missing: np.ndarray, tags) -> dict[str, int]:
     return counts
 
 
-class _ReviewedNullOutcome:
-    """What the fill does with one engine-input column that has nulls."""
+class ReviewedNullCount(NamedTuple):
+    """One column's null rows, in one table or summed over parts of it."""
 
-    def __init__(
-        self,
-        *,
-        violation=None,
-        entry=None,
-        drift=None,
-        fill_value=None,
-        value_type=None,
-    ) -> None:
-        self.violation = violation
-        self.entry = entry
-        self.drift = drift
-        self.fill_value = fill_value
-        self.value_type = value_type
+    rows: int
+    missing_rows: int
+    #: Null rows per origin tag, sorted by tag, nonzero counts only.
+    missing_rows_by_spine: dict[str, int]
+    #: The first exception that filling the column raised, if any.
+    fill_failure: Exception | None
 
-
-def _reviewed_null_outcome(
-    entity: str,
-    column: str,
-    *,
-    n_missing: int,
-    rows: int,
-    by_spine: dict[str, int],
-    context: _ReviewedNullContext,
-) -> _ReviewedNullOutcome:
-    """A violation for an unregistered or declared column; otherwise the fill."""
-
-    declared = column in context.declared
-    if declared or (entity, column) not in context.register:
-        return _ReviewedNullOutcome(
-            violation={
-                "entity": entity,
-                "column": column,
-                "missing_rows": n_missing,
-                "rows": rows,
-                "missing_rows_by_spine": by_spine,
-                "declared_dataset_source_input": declared,
-            }
+    def plus(self, later: ReviewedNullCount) -> ReviewedNullCount:
+        tags = sorted({*self.missing_rows_by_spine, *later.missing_rows_by_spine})
+        return ReviewedNullCount(
+            rows=self.rows + later.rows,
+            missing_rows=self.missing_rows + later.missing_rows,
+            missing_rows_by_spine={
+                tag: self.missing_rows_by_spine.get(tag, 0)
+                + later.missing_rows_by_spine.get(tag, 0)
+                for tag in tags
+            },
+            fill_failure=(
+                later.fill_failure if self.fill_failure is None else self.fill_failure
+            ),
         )
+
+
+def count_reviewed_nulls(
+    entity: str,
+    columns: pd.DataFrame | Mapping[str, object],
+    tags,
+    rules: ReviewedNullRules,
+) -> dict[tuple[str, str], ReviewedNullCount]:
+    """Count the nulls of one table, or of some of its rows or columns.
+
+    ``columns`` is a table, or a mapping of column names to values, and
+    ``tags`` is the origin tag column for the same rows, or ``None``. Counts
+    each column that :func:`decide_reviewed_fills` reads: the engine inputs,
+    and the columns whose nulls it refuses before anything else (the
+    :data:`NEVER_DEFAULT_FILLED` and ESI premium columns). Each registered
+    column's fill is also tried on these rows, whether or not they hold a
+    null, because the column is filled on every row once any row of the
+    table has one. Changes nothing and refuses nothing.
+    """
+
+    context = rules.context
+    counts = {}
+    for column in columns:
+        if not (
+            (entity, column) in NEVER_DEFAULT_FILLED
+            or (entity == "person" and column in US_ESI_PREMIUMS_OUTPUT_COLUMNS)
+            or (context is not None and column in context.input_names)
+        ):
+            continue
+        values = columns[column]
+        if not isinstance(values, pd.Series):
+            values = pd.Series(values, copy=False)
+        missing = values.isna().to_numpy(dtype=bool)
+        missing_rows = int(missing.sum())
+        counts[(entity, column)] = ReviewedNullCount(
+            rows=len(values),
+            missing_rows=missing_rows,
+            missing_rows_by_spine=(
+                _missing_rows_by_spine(missing, tags) if missing_rows else {}
+            ),
+            fill_failure=_reviewed_fill_failure(entity, column, values, context),
+        )
+    return counts
+
+
+def _reviewed_fill_failure(
+    entity: str, column: str, values, context: _ReviewedNullContext | None
+) -> Exception | None:
+    """The exception a registered column's fill raises on ``values``, if any.
+
+    The tracebacks of it and of every exception chained to it are dropped,
+    because their frames would keep the rows being counted in memory until
+    the decision; a note names the column instead.
+    """
+
+    if (
+        context is None
+        or column not in context.input_names
+        or column in context.declared
+        or (entity, column) not in context.register
+    ):
+        return None
+    try:
+        fill, _kind = _registered_fill(column, context)
+        _reviewed_filled_values(values, fill)
+    except Exception as error:
+        error.add_note(f"Raised by the reviewed-null fill of {entity}.{column}.")
+        return _without_tracebacks(error)
+    return None
+
+
+def _without_tracebacks(error: BaseException) -> BaseException:
+    """``error``, with its traceback and those of every exception chained to
+    it dropped, for an error kept to be raised later: their frames would keep
+    what the raising code held in memory until then."""
+
+    pending, seen = [error], set()
+    while pending:
+        chained = pending.pop()
+        if chained is None or id(chained) in seen:
+            continue
+        seen.add(id(chained))
+        chained.__traceback__ = None
+        pending += [chained.__cause__, chained.__context__]
+    return error
+
+
+class ReviewedFill(NamedTuple):
+    """The engine default a column's nulls take, and the type it is cast to.
+
+    ``value_type`` is ``bool``, ``int``, ``float``, or ``None`` for a variable
+    of another type, whose column keeps the type the fill gives it.
+    """
+
+    fill_value: object
+    value_type: type | None
+
+
+class ReviewedFillDecision(NamedTuple):
+    """The decided fills of every table, and what the manifest records."""
+
+    #: Entity -> column -> fill, for each table with a column to fill.
+    fills: dict[str, dict[str, ReviewedFill]]
+    entries: list[dict]
+    drift_warnings: list[dict]
+
+    def fills_of(self, entity: str) -> Mapping[str, ReviewedFill]:
+        """One table's fills, empty for a table with nothing to fill."""
+
+        return self.fills.get(entity, {})
+
+
+def _registered_fill(
+    column: str, context: _ReviewedNullContext
+) -> tuple[ReviewedFill, str]:
+    """The fill of an engine input, and the kind of its default."""
+
     fill_value, kind = _resolve_engine_default(context.system, column)
     value_type = getattr(context.system.variables[column], "value_type", None)
-    recorded = int(context.register[(entity, column)]["missing_rows"])
-    entry = {
-        "entity": entity,
-        "column": column,
-        "filled_rows": n_missing,
-        "rows": rows,
-        "fill_value": repr(fill_value),
-        "fill_kind": kind,
-        "register_missing_rows": recorded,
-        "missing_rows_by_spine": by_spine,
-    }
-    drift = None
-    if n_missing != recorded:
-        drift = {**entry, "warning": "actual null count differs from register"}
-    return _ReviewedNullOutcome(
-        entry=entry, drift=drift, fill_value=fill_value, value_type=value_type
+    if value_type not in (bool, int, float):
+        value_type = None
+    return ReviewedFill(fill_value, value_type), kind
+
+
+def decide_reviewed_fills(
+    counts: Iterable[Mapping[tuple[str, str], ReviewedNullCount]],
+    rules: ReviewedNullRules,
+    *,
+    manifest_path: Path | None = None,
+    period: int = PERIOD,
+    quiet: bool = False,
+) -> ReviewedFillDecision:
+    """Decide every table's fills at once, or refuse.
+
+    ``counts`` holds what :func:`count_reviewed_nulls` returned for each table
+    or part of one; a column's counts are summed here. The tables are taken
+    in the order the counts first name them, and each table's columns by
+    name. Refuses, in this order: a null in a :data:`NEVER_DEFAULT_FILLED`
+    column; an unassigned ESI premium; the error, if any, that reading the
+    rules raised (a missing or unreadable summary, a summary without a
+    register, a register naming a declared source input, or an engine that
+    fails to list its variables); and then, among the registered columns with
+    nulls in that order, the first whose variable the tax-benefit system
+    lacks (``KeyError``), whose register entry has no ``missing_rows`` that
+    converts to an integer (``KeyError`` or ``ValueError``), or whose fill
+    fails. Then it writes the manifest, if given a path, and refuses a null in
+    an unregistered or declared input.
+    """
+
+    totals: dict[tuple[str, str], ReviewedNullCount] = {}
+    for part in counts:
+        for key, count in part.items():
+            totals[key] = totals[key].plus(count) if key in totals else count
+    null_rows = {key: count.missing_rows for key, count in totals.items()}
+
+    _refuse_denied_default_fills(null_rows)
+    # microcosm#454: the staging build transfers the ESI employer premium onto
+    # the ACS spine and holds it to the donor rows' scale, so every row of a
+    # current staging frame carries it. A null means a staging H5 built before
+    # that, or a diagnostic one that waived it (--allow-esi-premium-gaps).
+    # Refuse before any fill: a registered null here would become a silent
+    # zero on the ACS spine.
+    refuse_us_esi_premium_nulls(
+        {
+            column: null_rows.get(("person", column), 0)
+            for column in US_ESI_PREMIUMS_OUTPUT_COLUMNS
+        },
+        consumer="ACS local release (fill_reviewed_nulls)",
     )
+    if rules.refusal is not None:
+        raise rules.refusal
+
+    context = rules.context
+    fills: dict[str, dict[str, ReviewedFill]] = {}
+    entries, drift_warnings, violations = [], [], []
+    for entity in dict.fromkeys(table for table, _column in totals):
+        for column in sorted(name for table, name in totals if table == entity):
+            count = totals[(entity, column)]
+            if column not in context.input_names or not count.missing_rows:
+                continue
+            declared = column in context.declared
+            if declared or (entity, column) not in context.register:
+                violations.append(
+                    {
+                        "entity": entity,
+                        "column": column,
+                        "missing_rows": count.missing_rows,
+                        "rows": count.rows,
+                        "missing_rows_by_spine": count.missing_rows_by_spine,
+                        "declared_dataset_source_input": declared,
+                    }
+                )
+                continue
+            fill, kind = _registered_fill(column, context)
+            recorded = int(context.register[(entity, column)]["missing_rows"])
+            if count.fill_failure is not None:
+                raise count.fill_failure
+            fills.setdefault(entity, {})[column] = fill
+            entry = {
+                "entity": entity,
+                "column": column,
+                "filled_rows": count.missing_rows,
+                "rows": count.rows,
+                "fill_value": repr(fill.fill_value),
+                "fill_kind": kind,
+                "register_missing_rows": recorded,
+                "missing_rows_by_spine": count.missing_rows_by_spine,
+            }
+            entries.append(entry)
+            if count.missing_rows != recorded:
+                drift_warnings.append(
+                    {**entry, "warning": "actual null count differs from register"}
+                )
+    _finish_reviewed_null_fills(
+        entries,
+        drift_warnings,
+        violations,
+        register_entries=len(context.register),
+        manifest_path=manifest_path,
+        period=period,
+        quiet=quiet,
+    )
+    return ReviewedFillDecision(fills, entries, drift_warnings)
+
+
+def apply_reviewed_fills(table, fills: Mapping[str, ReviewedFill]) -> None:
+    """Fill the decided columns of one table, or of some of its rows, in place.
+
+    ``fills`` is the entity's part of the decision
+    (:meth:`ReviewedFillDecision.fills_of`). Each filled column is assigned to
+    ``table`` itself. A table taken from a frame (``Frame.table``) is a new
+    DataFrame that such an assignment changes without changing the frame, so
+    put the filled table back with ``Frame.replace_tables``.
+    Each column ends as it does when the whole table is filled, also where
+    these rows hold no null (:func:`_reviewed_filled_values`), so that every
+    household batch ends with the same values and types.
+    """
+
+    for column, fill in fills.items():
+        table[column] = _reviewed_filled_values(table[column], fill)
+
+
+def _reviewed_filled_values(values, fill: ReviewedFill):
+    """``values`` filled and converted as in the whole column that holds them.
+
+    Filling a column that holds a null can change its type, for example a
+    number column to object for a text or Boolean default, before the
+    conversion to the variable's type. Values without a null, such as one
+    household batch of that column, first take the type a filled null of the
+    column gets, so that they convert, or fail to, as the whole column does.
+    NumPy floats converted to a Boolean or float variable skip that step and
+    its null check: they give the same values either way, and the object type
+    costs about 20 times as much to convert.
+    """
+
+    same_either_way = (
+        fill.value_type in (bool, float)
+        and not isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+        and values.dtype.kind == "f"
+    )
+    if not same_either_way and not values.isna().any():
+        null = values.iloc[:0].reset_index(drop=True).reindex([0])
+        filled_type = _filled_values(null, fill.fill_value, None).dtype
+        if filled_type != values.dtype:
+            values = values.astype(filled_type)
+    return _filled_values(values, fill.fill_value, fill.value_type)
 
 
 def _filled_values(values, fill_value, value_type):
     """``values`` with nulls set to ``fill_value``, cast to the variable's type."""
 
+    if (
+        isinstance(fill_value, bool | np.bool_)
+        and isinstance(values.dtype, pd.api.extensions.ExtensionDtype)
+        and values.dtype.kind in "iuf"
+    ):
+        # A nullable integer or float column refuses a fill with False or True,
+        # so the default fills as the number it equals. The cast to the
+        # variable's type below then gives what a NumPy float column gets.
+        fill_value = int(fill_value)
     filled = values.fillna(fill_value)
     if value_type is bool:
         filled = filled.astype(bool)
@@ -2223,29 +2662,81 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
-    """Mask each tax unit before the same household sum as the state SOI row."""
+def _soi_filed_agi(simulation, period: int) -> tuple[np.ndarray, np.ndarray]:
+    """Each tax unit's ID and its AGI where it files a return, 0 where it does
+    not, as the state SOI row masks it."""
 
-    import build_us_fiscal_refresh_release as fiscal
-
-    ids = np.asarray(simulation.calculate("tax_unit_id", period))
-    if not np.array_equal(ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()):
-        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
+    tax_unit_ids = np.asarray(simulation.calculate("tax_unit_id", period))
     filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
     agi = np.asarray(
         simulation.calculate("adjusted_gross_income", period), dtype=np.float64
     )
+    return tax_unit_ids, agi * filers
+
+
+def _household_soi_agi(
+    frame, tax_unit_ids: np.ndarray, filed_agi: np.ndarray
+) -> np.ndarray:
+    """Sum each tax unit's filed AGI into its household, as the state SOI row
+    does; refuse tax units in another order than the frame's."""
+
+    import build_us_fiscal_refresh_release as fiscal
+
+    if not np.array_equal(
+        tax_unit_ids, frame.table("tax_unit")["tax_unit_id"].to_numpy()
+    ):
+        raise RuntimeError("The AGI pass's tax_unit_id order differs from the frame.")
     return fiscal._collapse_tax_unit(
-        agi * filers,
+        filed_agi,
         fiscal._tax_unit_to_household_positions(frame),
         frame.n("household"),
     )
 
 
+def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+    """Mask each tax unit before the same household sum as the state SOI row."""
+
+    return _household_soi_agi(frame, *_soi_filed_agi(simulation, period))
+
+
+def _soi_agi_batch(
+    part, *, period: int, batch: int, batches: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """One household batch of the county AGI pass on policyengine-us.
+
+    Returns the household IDs and tax-unit IDs the engine read, in its order,
+    and each tax unit's filed AGI (:func:`_soi_filed_agi`). The engine is
+    checked for population aggregates and released before this returns.
+    :func:`_chunked_soi_agi` checks both ID orders against the batch frame.
+    """
+
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import Microsimulation
+
+    simulation = Microsimulation(
+        dataset=fiscal._dataset_from_frame(
+            part, assert_no_formula_owned_columns=False, period_only=True
+        )
+    )
+    with checked_batch_engine(
+        simulation,
+        refuse_population_aggregates=True,
+        batch=batch,
+        batches=batches,
+        work="county SOI AGI",
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        household_ids = np.asarray(simulation.calculate("household_id", period))
+        tax_unit_ids, filed_agi = _soi_filed_agi(simulation, period)
+    return household_ids, tax_unit_ids, filed_agi
+
+
 def _household_agi(
     frame,
+    staging,
     summary_path: Path,
     *,
+    staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
@@ -2254,8 +2745,13 @@ def _household_agi(
     engine pass (microcosm#1661).
 
     Sum AGI over filed returns, including PTC-only filers (microcosm#1644).
-    Project and fill each chunk as in :func:`materialize_chunked` before
-    computing its batches, in household table order.
+    ``frame`` holds the columns materialize loads (:func:`_materialize_columns`),
+    and ``staging`` is the staging H5 ``staging_h5``, open to be read some
+    households at a time (:func:`_open_staging_households`). Each chunk of up
+    to ``hh_chunk`` households, in household table order, is given every
+    column the file stores for its rows (:func:`_with_stored_columns`,
+    tracker task 3.1 · 8), then projected and filled on its own, as the
+    engine pass projects and fills it, before its batches are computed.
 
     Minimum support uses these sums before moving households. The reviewed
     local sales tax and refundable CTC paths through tax liability affect
@@ -2273,8 +2769,10 @@ def _household_agi(
     require_soi_filer_inputs(system, frame.table("tax_unit"))
 
     def prepare(chunk):
+        chunk = _with_stored_columns(staging, chunk, staging_h5=staging_h5)
         projected, _held = project_input_only(chunk, period=period)
-        fill_reviewed_nulls(
+        del chunk
+        projected, _fills, _drift = fill_reviewed_nulls(
             projected,
             summary_path,
             manifest_path=None,
@@ -2298,9 +2796,12 @@ def _household_agi(
 
 
 def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
-    """Run bounded simulations for R2 or the pre-check's already filled frame."""
-    import build_us_fiscal_refresh_release as fiscal
-    from policyengine_us import Microsimulation
+    """Run bounded simulations for R2 or the pre-check's already filled frame.
+
+    Each batch runs in :func:`_soi_agi_batch`; this checks that the engine
+    read the batch's households and tax units in the frame's order before
+    summing each tax unit's filed AGI into its household.
+    """
 
     if min(hh_chunk, batch) <= 0:
         raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
@@ -2333,26 +2834,15 @@ def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
                 if len(batches) == 1
                 else select_households_by_position(chunk, rows)
             )
-            simulation = Microsimulation(
-                dataset=fiscal._dataset_from_frame(
-                    part, assert_no_formula_owned_columns=False, period_only=True
-                )
+            batch_household_ids, tax_unit_ids, filed_agi = _soi_agi_batch(
+                part, period=period, batch=number, batches=len(batches)
             )
-            with checked_batch_engine(
-                simulation,
-                refuse_population_aggregates=True,
-                batch=number,
-                batches=len(batches),
-                work="county SOI AGI",
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                got = np.asarray(simulation.calculate("household_id", period))
-                if not np.array_equal(got, household_ids[low + rows]):
-                    raise RuntimeError(
-                        "The AGI pass's household_id order differs from the frame."
-                    )
-                agi[low + rows] = _soi_agi_by_household(part, simulation, period)
-            del simulation, part
+            if not np.array_equal(batch_household_ids, household_ids[low + rows]):
+                raise RuntimeError(
+                    "The AGI pass's household_id order differs from the frame."
+                )
+            agi[low + rows] = _household_soi_agi(part, tax_unit_ids, filed_agi)
+            del batch_household_ids, tax_unit_ids, filed_agi, part
             collect_batch_garbage()
         del chunk
         collect_pass_garbage()
@@ -2365,7 +2855,7 @@ def _check_split_district_rows(
     plan,
     children,
     split,
-    target_rows: TargetRows,
+    target_rows: StoredTargetRows,
     target_households,
     *,
     index_of,
@@ -2425,8 +2915,8 @@ def _check_split_district_rows(
 
 
 #: The SHA-256 of the bytes this tool runs. A materialize pool worker loads
-#: the tool itself and refuses one whose bytes differ
-#: (``local_materialize_pool.local_release_tool``).
+#: the tool itself, with the release tools' shared worker loader, and refuses
+#: one whose bytes differ (``target_compilation_pool.start_release_tool_worker``).
 _LOCAL_TOOL_SHA256 = (
     globals().get("__loaded_sha256__")
     or hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -2645,115 +3135,180 @@ class _ChunkAssembly:
         )
 
 
-def _household_chunk(
-    projected, household_ids, person_position, chunk_index, low, hh_chunk
-):
-    """Chunk ``chunk_index``: the households from position ``low``, with their
-    persons and groups."""
-
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        LocalMaterializeChunk,
-    )
-
-    high = min(low + hh_chunk, len(household_ids))
-    mask = (person_position >= low) & (person_position < high)
-    return LocalMaterializeChunk(
-        chunk_index=chunk_index,
-        low=low,
-        household_ids=household_ids[low:high],
-        frame=projected.select(mask),
-    )
+#: The start of the name of each materialize run's chunk directory in the
+#: checkpoint directory; the fixed directory of runs before tracker task
+#: 3.1 · 4a has this name.
+MATERIALIZE_CHUNK_DIRECTORY_PREFIX = "materialize_chunks"
+#: How the chunk files name the work and the process that wrote them in a
+#: refusal (``HouseholdBatchFiles``).
+_MATERIALIZE_CHUNK_FILE_LABEL = "The materialize stage's engine pass"
+_MATERIALIZE_CHUNK_FILE_WRITER = "materialize process"
 
 
 class _MaterializeChunks:
-    """Prepared household chunks of one materialize run.
+    """The household chunks of one materialize run, in files (tracker task
+    3.1 · 8).
 
-    Made by :func:`prepare_materialize_chunks`. A context manager: entering it
-    removes chunk files an earlier run left in the chunk directory and, in a
-    pooled run, writes this run's chunk files and drops the prepared frame;
-    leaving it removes the chunk files, also when the run fails. So a chunk
-    file exists only inside the context.
+    Made by :func:`prepare_materialize_chunks`. A context manager. Entering
+    it writes each chunk of up to ``hh_chunk`` of the frame's households,
+    with every column the open staging H5 stores for its rows and without
+    the formula-owned columns, to a household batch file of its own
+    (:class:`_StagingBatchFiles`), in a new directory inside
+    ``batch_parent`` whose name starts with
+    :data:`MATERIALIZE_CHUNK_DIRECTORY_PREFIX`. The same read counts every
+    chunk's nulls in every column and tries each registered column's fill
+    on it; then the reviewed-null fills are decided from the summed counts
+    (:func:`decide_reviewed_fills`, which writes ``fills_manifest_path`` and
+    refuses what the whole-frame fill refused, a fill that fails first, in
+    fill order), a refusal of the chunks' nesting checks is raised, and the
+    frame and the reader are dropped. :meth:`materialize` then plans the
+    chunks' pool, and each chunk, in a pool worker or in this process, is
+    read from its file and filled before policyengine-us runs
+    (:class:`_LocalMaterializeWorker`). Leaving the context removes the
+    directory, also when the run fails, and so does a failure while
+    entering it, so a chunk file exists only inside the context.
+    (``do_materialize`` removes the directories a killed run left before its
+    first step.)
     """
 
     def __init__(
         self,
         *,
-        projected: Frame,
-        pooled: bool,
-        chunk_directory: Path | None,
-        household_ids: np.ndarray,
-        person_position: np.ndarray,
+        frame,
+        staging,
+        staging_h5: Path,
+        formula_owned: set[str],
+        summary_path: Path,
+        fills_manifest_path: Path | None,
+        period: int,
         plan: cd_surface.DistrictSplitPlan,
         specs: Sequence[TargetSpec],
         hh_chunk: int,
         batch: int,
-        workers: LocalMaterializeWorkerPlan | None,
+        workers: _LocalPoolPlanning | None,
+        batch_parent: Path,
         worker_setup: Callable[[ModuleType], None] | None,
+        report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
-        self._projected: Frame | None = projected
-        self._pooled = pooled
-        self._chunk_directory = chunk_directory
-        self._files: MaterializeChunkFiles | None = None
-        self._household_ids = household_ids
-        self._person_position = person_position
+        self._frame = frame
+        self._staging = staging
+        self._staging_h5 = Path(staging_h5)
+        self._formula_owned = formula_owned
+        self._summary_path = summary_path
+        self._fills_manifest_path = fills_manifest_path
+        self._period = period
         self._plan = plan
         self._specs = specs
         self._hh_chunk = hh_chunk
         self._batch = batch
         self._workers = workers
+        self._batch_parent = Path(batch_parent)
         self._worker_setup = worker_setup
-        n_households = len(household_ids)
-        self._n_chunks = (n_households + hh_chunk - 1) // hh_chunk
-        self._refuse = True if self._n_chunks > 1 else None
+        self._report_pool = report_pool
+        # A copy: a view would keep the frame's household columns in memory
+        # after the frame is dropped.
+        self._household_ids = frame.table("household")["household_id"].to_numpy().copy()
+        self._n_chunks = (len(self._household_ids) + hh_chunk - 1) // hh_chunk
+        self._files: HouseholdBatchFiles | None = None
+        self._directory: tuple[Path, Path | None] | None = None
+        self._fills: dict[str, dict[str, tuple[object, type | None]]] | None = None
+        self._refuse: bool | None = None
 
     def __enter__(self) -> _MaterializeChunks:
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-            remove_chunk_files,
-        )
+        import build_us_fiscal_refresh_release as release_tool
 
-        if self._chunk_directory is None:
-            return self
-        if not self._pooled:
-            remove_chunk_files(self._chunk_directory)
-            return self
-        # ``write`` removes earlier chunk files first, and its own if it fails.
-        self._files = MaterializeChunkFiles.write(
-            self._chunk_directory,
-            (
-                _household_chunk(
-                    self._projected,
-                    self._household_ids,
-                    self._person_position,
-                    chunk_index,
-                    low,
-                    self._hh_chunk,
-                )
-                for chunk_index, low in enumerate(
-                    range(0, len(self._household_ids), self._hh_chunk)
-                )
-            ),
-        )
+        frame, self._frame = self._frame, None
+        staging, self._staging = self._staging, None
+        if frame is None:
+            raise RuntimeError("A materialize run's chunks are written once.")
         try:
+            rules = read_reviewed_null_rules(self._summary_path)
+            chunk_set = _StagingBatchFiles(
+                staging,
+                frame,
+                staging_h5=self._staging_h5,
+                mask=np.ones(frame.n("person"), dtype=bool),
+                hh_chunk=self._hh_chunk,
+                batch_parent=self._batch_parent,
+                formula_owned=self._formula_owned,
+                rules=rules,
+                work=release_tool.TARGET_MATERIALIZATION_PASS,
+                label=_MATERIALIZE_CHUNK_FILE_LABEL,
+                writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+                directory_prefix=MATERIALIZE_CHUNK_DIRECTORY_PREFIX,
+                # As the engine pass has always run its chunks: refusing
+                # population aggregates for more than one chunk, and else
+                # leaving the chunk's engine batches to decide.
+                refuse_population_aggregates=None,
+                keep_row_positions=False,
+                item=self._chunk,
+            )
+            del frame, staging
+            self._directory = chunk_set.directory
+            self._files = chunk_set.files
+            written_bytes = sum(
+                Path(path).stat().st_size for path, _sha256 in self._files.files
+            )
             log(
                 f"materialize: wrote {len(self._files)} chunk file(s) of up to "
-                f"{self._hh_chunk:,} households to {self._chunk_directory}"
+                f"{self._hh_chunk:,} households, every stored column, "
+                f"{written_bytes:,} bytes, to {self._directory[0]}"
             )
-            self._projected = None
+            decision = decide_reviewed_fills(
+                [
+                    table_counts
+                    for chunk_counts in chunk_set.counts
+                    for table_counts in chunk_counts
+                ],
+                rules,
+                manifest_path=self._fills_manifest_path,
+                period=self._period,
+            )
+            if chunk_set.plan_refusal is not None:
+                raise chunk_set.plan_refusal
+            self._refuse = True if len(chunk_set.batches) > 1 else None
+            self._fills = {
+                entity: {
+                    column: (fill.fill_value, fill.value_type)
+                    for column, fill in table_fills.items()
+                }
+                for entity, table_fills in decision.fills.items()
+            }
+            del chunk_set, decision, rules
             gc.collect()
         except BaseException:
             self.close()
             raise
         return self
 
+    def _chunk(self, chunk_index: int, household_positions: np.ndarray, frame):
+        """What chunk ``chunk_index``'s file holds: its households, at
+        ``household_positions`` of the frame, and their frame."""
+
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            LocalMaterializeChunk,
+        )
+
+        return LocalMaterializeChunk(
+            chunk_index=chunk_index,
+            low=int(household_positions[0]),
+            household_ids=self._household_ids[household_positions],
+            frame=frame,
+        )
+
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
     def close(self) -> None:
-        """Drop the prepared frame and remove the chunk files."""
-        self._projected = None
-        if self._files is not None:
-            self._files.remove()
+        """Drop the frame and the reader, and remove the chunk files'
+        directory."""
+        self._frame = None
+        self._staging = None
+        self._files = None
+        if self._directory is not None:
+            directory, made_parent = self._directory
+            self._directory = None
+            remove_household_batch_directory(directory, made_parent)
 
     @staticmethod
     def frame_after_chunks(frame):
@@ -2761,40 +3316,55 @@ class _MaterializeChunks:
         return frame_for_later_steps(frame)
 
     def materialize(self) -> MaterializedSurface:
-        """Run every chunk and assemble the target matrix, in chunk order."""
-        if not self._pooled:
-            return self._materialize_here()
+        """Plan the chunks' pool, then run every chunk and assemble the
+        target matrix, in chunk order.
+
+        With the stage's request to plan its pools, the plan is made now, by
+        the pooled-stage planner's ``materialize_chunks`` stage (tracker task
+        3.1 · 2, :func:`_plan_materialize_chunks`), from this process's
+        memory footprint at this moment: the caller drops the staging
+        reader first (``do_materialize``). ``report_pool`` is handed the
+        plan before any chunk runs."""
         if self._files is None:
             raise RuntimeError(
-                "A pooled run's chunks run inside their context: "
+                "A materialize run's chunks run inside their context: "
                 "`with prepare_materialize_chunks(...) as chunks:`."
             )
-        return self._materialize_in_pool()
-
-    def _materialize_here(self) -> MaterializedSurface:
-        import build_us_fiscal_refresh_release as release_tool
-
-        assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
-        n_households = len(self._household_ids)
-        for chunk_index, low in enumerate(range(0, n_households, self._hh_chunk)):
-            started = time.time()
-            chunk = _household_chunk(
-                self._projected,
-                self._household_ids,
-                self._person_position,
-                chunk_index,
-                low,
-                self._hh_chunk,
-            )
-            result = _materialize_chunk(
-                release_tool,
-                self._plan,
-                chunk,
+        chunk_plan = (
+            None
+            if self._workers is None
+            else _plan_materialize_chunks(
+                self._workers,
+                households=len(self._household_ids),
+                hh_chunk=self._hh_chunk,
                 batch=self._batch,
-                refuse_population_aggregates=self._refuse,
-                expected_compiled_names=assembly.compiled_names,
             )
-            del chunk
+        )
+        if chunk_plan is not None and self._report_pool is not None:
+            self._report_pool(MATERIALIZE_CHUNKS_STAGE, {"plan": chunk_plan.record()})
+        if chunk_plan is None or chunk_plan.serial:
+            return self._materialize_here(chunk_plan)
+        return self._materialize_in_pool(chunk_plan)
+
+    def _materialize_here(
+        self, chunk_plan: PooledStagePlan | None
+    ) -> MaterializedSurface:
+        """Run each chunk in this process, one after another, from its file,
+        as a pool worker runs it."""
+        worker = _LocalMaterializeWorker(
+            self._files.files,
+            self._specs,
+            self._batch,
+            self._refuse,
+            None,
+            self._fills,
+        )
+        assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
+        for chunk_index in range(len(self._files)):
+            started = time.time()
+            result = worker.run(
+                chunk_index, expected_compiled_names=assembly.compiled_names
+            )
             gc.collect()
             assembly.add(
                 result,
@@ -2806,42 +3376,52 @@ class _MaterializeChunks:
                     "peak_rss_gb": round(rss(), 2),
                 },
             )
-        self._projected = None
+            del result
+        del worker
         gc.collect()
-        return assembly.surface(
-            None if self._workers is None else self._workers.record()
-        )
+        return assembly.surface(None if chunk_plan is None else chunk_plan.record())
 
-    def _materialize_in_pool(self) -> MaterializedSurface:
+    def _materialize_in_pool(self, chunk_plan: PooledStagePlan) -> MaterializedSurface:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            materialize_local_chunk,
-            start_local_materialize_worker,
+        from microcosm.build.us_runtime.target_compilation_pool import (
+            run_release_tool_unit,
+            start_release_tool_worker,
         )
-        from microcosm.build.worker_pool import WorkerPool, process_memory_bytes
+        from microcosm.build.worker_pool import (
+            WorkerPool,
+            pool_report_record,
+            process_memory_bytes,
+        )
 
         n_chunks = len(self._files)
         assembly = _ChunkAssembly(self._plan, len(self._household_ids), n_chunks)
-        settings = self._workers.pool_settings(chunks=n_chunks)
+        settings = _local_pool_settings(chunk_plan, units=n_chunks)
         parent_footprint = process_memory_bytes(os.getpid())
         log(
             f"materialize: {n_chunks} chunk(s) in up to {settings.workers} pool "
             "worker(s)"
         )
+        # Each worker loads this tool with the release tools' shared loader,
+        # which refuses other bytes, and builds its _LocalMaterializeWorker;
+        # the worker calls the run's worker_setup with the national release
+        # tool, so the loader is given none.
         with WorkerPool(
             settings,
-            unit_function=materialize_local_chunk,
-            initializer=start_local_materialize_worker,
+            unit_function=run_release_tool_unit,
+            initializer=start_release_tool_worker,
             initargs=(
                 __name__,
                 str(Path(__file__).resolve()),
                 _LOCAL_TOOL_SHA256,
+                None,
+                "_LocalMaterializeWorker",
                 self._files.files,
                 self._specs,
                 self._batch,
                 self._refuse,
                 self._worker_setup,
+                self._fills,
             ),
             describe_unit=lambda _position, chunk_index: (
                 f"materialize chunk {chunk_index + 1}/{n_chunks}"
@@ -2871,9 +3451,14 @@ class _MaterializeChunks:
                 )
                 del result
             report = pool.report()
+        if self._report_pool is not None:
+            self._report_pool(
+                MATERIALIZE_CHUNKS_STAGE,
+                {"plan": chunk_plan.record(), "pool": pool_report_record(report)},
+            )
         return assembly.surface(
             {
-                **self._workers.record(),
+                **chunk_plan.record(),
                 "chunks": n_chunks,
                 "pool_workers": settings.workers,
                 "parent_footprint_bytes_at_pool_start": parent_footprint,
@@ -2883,8 +3468,16 @@ class _MaterializeChunks:
 
 
 class _LocalMaterializeWorker:
-    """A materialize pool worker's state: its chunk files, the district split
-    plan and the engine settings (``start_local_materialize_worker`` makes it)."""
+    """A materialize chunk worker's state: its chunk files, the district
+    split plan, the engine settings and the reviewed-null fills. The release
+    tools' shared worker loader
+    (``target_compilation_pool.start_release_tool_worker``) builds one in
+    each pool worker, and a run without a pool builds one in this process;
+    each chunk is one :meth:`run`. ``worker_setup``, an importable function
+    or ``None``, is called with the national release tool, whose functions
+    the chunks run, before the first chunk. ``fills`` holds, per table, each
+    column's fill value and value type as :class:`ReviewedFill` holds them,
+    decided from every chunk's null counts (tracker task 3.1 · 8)."""
 
     def __init__(
         self,
@@ -2893,33 +3486,75 @@ class _LocalMaterializeWorker:
         batch: int,
         refuse_population_aggregates: bool | None,
         worker_setup: Callable[[ModuleType], None] | None,
+        fills: Mapping[str, Mapping[str, tuple[object, type | None]]],
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
-
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
-        )
 
         if worker_setup is not None:
             worker_setup(release_tool)
         self._release_tool = release_tool
-        self._chunks = MaterializeChunkFiles(files)
+        self._chunks = HouseholdBatchFiles.written(
+            files,
+            label=_MATERIALIZE_CHUNK_FILE_LABEL,
+            writer=_MATERIALIZE_CHUNK_FILE_WRITER,
+        )
         self._plan = cd_surface.plan_district_split(specs)
         self._batch = batch
         self._refuse = refuse_population_aggregates
+        self._fills = {
+            entity: {
+                column: ReviewedFill(fill_value, value_type)
+                for column, (fill_value, value_type) in columns.items()
+            }
+            for entity, columns in fills.items()
+        }
 
-    def materialize(self, chunk_index: int) -> LocalMaterializeChunkResult:
-        """Read chunk ``chunk_index``'s file, and only it, and materialize it."""
+    def run(
+        self, chunk_index: int, *, expected_compiled_names=None
+    ) -> LocalMaterializeChunkResult:
+        """Read chunk ``chunk_index``'s file, and only it, fill its reviewed
+        nulls (:func:`apply_reviewed_fills`) and materialize it.
+
+        A file whose bytes changed, or that holds another chunk, is refused
+        (``HouseholdBatchFileError``). ``expected_compiled_names``, for a
+        run without a pool, is the first chunk's compiled targets
+        (:func:`_materialize_chunk`)."""
+        from microcosm.build.us_runtime.local_materialize_pool import (
+            LocalMaterializeChunk,
+        )
         from microcosm.build.worker_pool import process_memory_bytes
 
         started = time.time()
         chunk = self._chunks[chunk_index]
+        if (
+            not isinstance(chunk, LocalMaterializeChunk)
+            or chunk.chunk_index != chunk_index
+        ):
+            path = self._chunks.files[chunk_index][0]
+            raise HouseholdBatchFileError(
+                f"{_MATERIALIZE_CHUNK_FILE_LABEL} file {path} does not hold "
+                f"chunk {chunk_index}; the chunk is refused."
+            )
+        # A table taken from a frame may be a copy of the frame's
+        # (PolicyEngine/microcosm#2234), so the filled tables go back into a
+        # new frame for the chunk.
+        filled_tables = {}
+        for entity, fills in self._fills.items():
+            table = chunk.frame.table(entity)
+            apply_reviewed_fills(table, fills)
+            filled_tables[entity] = table
+        if filled_tables:
+            chunk = dataclasses.replace(
+                chunk, frame=chunk.frame.replace_tables(**filled_tables)
+            )
+        del filled_tables
         result = _materialize_chunk(
             self._release_tool,
             self._plan,
             chunk,
             batch=self._batch,
             refuse_population_aggregates=self._refuse,
+            expected_compiled_names=expected_compiled_names,
         )
         del chunk
         gc.collect()
@@ -2934,55 +3569,97 @@ def prepare_materialize_chunks(
     base_frame,
     specs,
     *,
+    staging,
+    staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers: LocalMaterializeWorkerPlan | None = None,
-    chunk_directory: Path | None = None,
+    workers: _LocalPoolPlanning | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
-    """Prepare the frame for the engine pass and divide it into household chunks.
+    """Divide the frame's households into chunks for the engine pass, to be
+    written to files from the staging H5 (tracker task 3.1 · 8).
 
-    The input projection, the reviewed-null fill and, for several chunks, the
-    nesting checks run here, on the whole frame. Then:
+    ``base_frame`` holds the columns materialize loads
+    (:func:`_materialize_columns`), as its steps left them; ``staging`` is
+    the staging H5 ``staging_h5``, open to be read some households at a time
+    (:func:`_open_staging_households`). The columns the engine pass holds
+    back, the formula-owned columns of every column the file stores or the
+    frame holds (:func:`_formula_owned_column_names`), are written to
+    ``dropped_manifest_path`` here. Then, in the returned context
+    (:class:`_MaterializeChunks`):
 
-    - with ``workers`` a pooled plan
-      (:func:`microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-      entering the returned context writes each chunk's households, persons
-      and groups to a file of its own in ``chunk_directory``
-      (``MaterializeChunkFiles``) and drops the prepared frame;
-      ``materialize()`` runs the chunks in the shared worker pool, each worker
-      reading only its chunks' files;
-    - otherwise (``None``, or a serial plan) the prepared frame is kept and
-      ``materialize()`` runs the chunks in this process, as before.
+    - entering it writes each chunk of up to ``hh_chunk`` households, with
+      every column the file stores for its rows, the frame's columns taking
+      the frame's cells, to a household batch file of its own in a new
+      directory inside ``batch_parent`` (the checkpoint directory in a
+      build), decides the reviewed-null fills from every chunk's null counts,
+      writing ``fills_manifest_path``, and refuses what the whole-frame fill
+      and the nesting checks refused;
+    - ``materialize()`` plans the chunks' pool with ``workers``, the
+      materialize stage's request to plan its pools
+      (:class:`_LocalPoolPlanning`), by the pooled-stage planner's
+      ``materialize_chunks`` stage (tracker task 3.1 · 2,
+      :func:`_plan_materialize_chunks`), from this process's memory
+      footprint at that moment, the chunks and the largest engine batch's
+      households; it runs the chunks in the shared worker pool, each worker
+      reading only its chunks' files, or, with no ``workers`` or a plan that
+      runs the chunks in this process (the setting's ``serial``, one chunk,
+      or no room for one worker), in this process from the same files.
 
-    Returns a context manager. Entering it first removes chunk files an
-    earlier run left in ``chunk_directory``; leaving it removes this run's,
-    also when the run fails. Inside it, the caller replaces its own frame
-    with ``frame_after_chunks(frame)``, so only the columns the steps after
-    the engine pass read stay in memory while the chunks run::
+    Every run writes its chunk files, so ``batch_parent`` is required.
+    Leaving the context removes the chunk files' directory, also when the
+    run fails. Inside it, the caller replaces its own frame with
+    ``frame_after_chunks(frame)``, so only the columns the steps after the
+    engine pass read stay in memory while the chunks run, and closes and
+    drops the staging reader before ``materialize()``::
 
-        with prepare_materialize_chunks(frame, specs, ...) as chunks:
+        with prepare_materialize_chunks(frame, specs, staging=staging, ...) as chunks:
             frame = chunks.frame_after_chunks(frame)
+            ...  # close the reader and drop every reference to it
             materialized = chunks.materialize()
 
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first chunk; tests install a
     fake engine with it.
+
+    With ``workers`` and ``report_pool``, the chunks hand ``report_pool``
+    their stage's name (``materialize_chunks``) and ``{"plan": ...}`` once
+    the pool is planned, before any chunk runs, and, for a pooled plan, their
+    plan and the pool's report (``pool_report_record``) once the pool has
+    closed, as ``{"plan": ..., "pool": ...}`` (tracker task 3.1 · 2).
     """
 
-    import build_us_fiscal_refresh_release as release_tool
-
-    pooled = workers is not None and not workers.serial
-    if pooled and chunk_directory is None:
+    if batch_parent is None:
         raise ValueError(
-            "A pooled materialize run needs a chunk_directory for its chunk files."
+            "Materialize chunks need a batch_parent for the directory of their "
+            "chunk files."
         )
-    projected, dropped = project_input_only(base_frame, period=period)
-    del base_frame
+    if summary_path is None:
+        raise ValueError(
+            "materialize_chunked requires the staging summary; the "
+            "nullable-artifact engine-pass contract needs its "
+            "reviewed_engine_input_nulls register."
+        )
+    if base_frame.n("household") == 0:
+        raise ValueError("The engine pass has no household to materialize.")
+    columns_by_entity = {
+        entity: list(
+            dict.fromkeys([*staging.columns(entity), *base_frame.table(entity).columns])
+        )
+        for entity in base_frame.entities
+    }
+    formula_owned = _formula_owned_column_names(columns_by_entity)
+    dropped = {
+        entity: held
+        for entity, columns in columns_by_entity.items()
+        if (held := sorted(set(columns) & formula_owned))
+    }
     total_held = sum(len(columns) for columns in dropped.values())
     log(f"input-schema projection held back {total_held} formula-owned column(s)")
     if dropped_manifest_path is not None:
@@ -2996,52 +3673,22 @@ def prepare_materialize_chunks(
                 indent=2,
             )
         )
-    if summary_path is not None:
-        fill_reviewed_nulls(
-            projected,
-            summary_path,
-            manifest_path=fills_manifest_path,
-            period=period,
-        )
-    else:
-        raise ValueError(
-            "materialize_chunked requires the staging summary; the "
-            "nullable-artifact engine-pass contract needs its "
-            "reviewed_engine_input_nulls register."
-        )
-
-    n_households = projected.n("household")
-    # A copy: a view would keep the prepared frame's household columns in
-    # memory after the prepared frame is dropped.
-    household_ids = projected.table("household")["household_id"].to_numpy().copy()
-    position_by_id = pd.Series(np.arange(n_households), index=household_ids)
-    person_household = projected.table("person")["person_household_id"].to_numpy()
-    person_position = position_by_id.reindex(person_household).to_numpy()
-    if np.isnan(person_position).any():
-        raise RuntimeError(
-            "person rows reference household ids absent from the household "
-            "table; frame is invalid."
-        )
-
-    plan = cd_surface.plan_district_split(specs)
-    n_chunks = (n_households + hh_chunk - 1) // hh_chunk
-    if n_chunks > 1:
-        assert_group_entities_nest_in_households(projected)
-        assert_medicaid_claiming_tax_units_local(
-            projected, work=release_tool.TARGET_MATERIALIZATION_PASS
-        )
     return _MaterializeChunks(
-        projected=projected,
-        pooled=pooled,
-        chunk_directory=None if chunk_directory is None else Path(chunk_directory),
-        household_ids=household_ids,
-        person_position=person_position,
-        plan=plan,
+        frame=base_frame,
+        staging=staging,
+        staging_h5=staging_h5,
+        formula_owned=formula_owned,
+        summary_path=summary_path,
+        fills_manifest_path=fills_manifest_path,
+        period=period,
+        plan=cd_surface.plan_district_split(specs),
         specs=specs,
         hh_chunk=hh_chunk,
         batch=batch,
         workers=workers,
+        batch_parent=Path(batch_parent),
         worker_setup=worker_setup,
+        report_pool=report_pool,
     )
 
 
@@ -3049,14 +3696,16 @@ def materialize_chunked(
     base_frame,
     specs,
     *,
+    staging,
+    staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     dropped_manifest_path: Path | None = None,
     summary_path: Path | None = None,
     fills_manifest_path: Path | None = None,
-    workers: LocalMaterializeWorkerPlan | None = None,
-    chunk_directory: Path | None = None,
+    workers: _LocalPoolPlanning | None = None,
+    batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
 ) -> MaterializedSurface:
     """Household-chunked production materialization into a sparse matrix.
@@ -3080,14 +3729,20 @@ def materialize_chunked(
     household's state and district. The first chunk also materializes one
     district row of each concept directly and refuses any difference.
 
-    With ``workers`` a pooled plan, the chunks run in the shared worker pool
-    (:func:`prepare_materialize_chunks`) and give the same matrix and check
-    counts, added in chunk order.
+    The chunks are written to files from ``staging``, the open staging H5
+    ``staging_h5``, and run in this process or, when ``workers``, the
+    materialize stage's request to plan its pools, plans a pool for them, in
+    the shared worker pool (:func:`prepare_materialize_chunks`); either way
+    they give the same matrix and check counts, added in chunk order. The
+    reader stays open while the chunks run: ``do_materialize`` closes it
+    before it plans the pool.
     """
 
     with prepare_materialize_chunks(
         base_frame,
         specs,
+        staging=staging,
+        staging_h5=staging_h5,
         hh_chunk=hh_chunk,
         batch=batch,
         period=period,
@@ -3095,7 +3750,7 @@ def materialize_chunked(
         summary_path=summary_path,
         fills_manifest_path=fills_manifest_path,
         workers=workers,
-        chunk_directory=chunk_directory,
+        batch_parent=batch_parent,
         worker_setup=worker_setup,
     ) as chunks:
         del base_frame
@@ -3229,9 +3884,11 @@ def population_ladder_input(
 ):
     """The compile's ladder input: the district populations, and the county ones.
 
-    The compile divides each state's Census total by them (decision 4 of
-    microcosm#1760). A run with ``county`` in ``geographies`` passes its
-    county populations on ``county_column``.
+    The compile holds the ladder's districts to the current plan, and divides
+    each state's Census total among its counties by their ladder populations
+    (decision 4 of microcosm#1760); its district rows are the sums of the
+    districts' ACS age bands (microcosm#2036). A run with ``county`` in
+    ``geographies`` passes its county populations on ``county_column``.
     """
 
     from microcosm.build.us_runtime.target_nesting import LadderPopulations
@@ -3546,13 +4203,335 @@ def load_lean_frame(checkpoint_h5: Path):
             tables[key] = read_frame_table(store, key)
     design_weights = tables["household"].pop("household_weight").to_numpy(np.float64)
     return (
-        Frame(
+        Frame.adopt(
             tables,
             US_SCHEMA,
             {"household": Weights(design_weights, WeightKind.CALIBRATED)},
         ),
         design_weights,
     )
+
+
+# ---------------------------------------------------------------------------
+# The check run (the local part of us/checks.json)
+# ---------------------------------------------------------------------------
+
+
+#: This tool's part of us/checks.json. One check run of the part decides the
+#: tool's checks (``microcosm.build.check_run``): each place where the tool has
+#: made what a stage's checks read runs that stage, and the run stops the tool
+#: only when an entry blocks under the run's release-candidate status,
+#: condition and waivers.
+US_LOCAL_PART = "local"
+#: The stage of us/checks.json, without entries, where finalize's stages are
+#: decided together, once finalize has written its summary and gate report.
+_FINALIZE_STAGE = "local.finalize"
+#: The tool's steps (``--stage``) that run stages of the part, in order. Each
+#: opens its own check run, which first carries the stages the earlier steps
+#: saved; each but package saves its own when it completes. qa runs none.
+_LOCAL_GATE_STAGES = ("materialize", "calibrate", "finalize", "package")
+#: The gate functions the part's bindings call through this module's globals
+#: (``tool:<name>`` in ``us_runtime.battery_bindings``). A binding looks its
+#: name up when it evaluates, so a stand-in a test puts in its place is the
+#: gate it calls; this tuple only keeps every one of them imported now that no
+#: place calls them by name.
+_BATTERY_GATE_FUNCTIONS = (
+    acs_local_aca_take_up_signal_gate,
+    acs_local_esi_premium_anchor_gate,
+    acs_local_esi_premium_signal_gate,
+    acs_local_immigration_signal_gate,
+    acs_local_income_transfer_signal_gate,
+    acs_local_receipt_anchor_signal_gate,
+    acs_local_snap_take_up_signal_gate,
+    acs_local_spm_unit_signal_gate,
+    acs_local_ssi_disability_signal_gate,
+    acs_local_ssi_medicaid_take_up_signal_gate,
+    acs_local_take_up_signal_gate,
+    acs_local_work_disability_signal_gate,
+    require_us_occupation_and_work_experience_inputs,
+)
+#: The name ``acs_self_employment_identity_gate`` gives its result: package
+#: records its check of the bytes it ships under it in the gate summary.
+ACS_SELF_EMPLOYMENT_IDENTITY_GATE_NAME = "acs_self_employment_identity"
+#: Finalize's gates by their names in the gate summary, each with the entry
+#: of us/checks.json that decides it.
+_FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
+    {
+        "acs_local_hours_signal": "us_local_hours_finalize",
+        "us_puma_ladder_gate": "us_local_puma_ladder",
+        "us_block_location_gate": "us_local_block_location",
+        "hours_worked_signal": "us_local_hours_worked",
+        ACS_LOCAL_TAKE_UP_GATE_NAME: "us_local_take_up",
+        ACS_LOCAL_IMMIGRATION_GATE_NAME: "us_local_immigration",
+        ACS_LOCAL_WORK_DISABILITY_GATE_NAME: "us_local_work_disability",
+        ACS_LOCAL_INCOME_TRANSFER_GATE_NAME: "us_local_income_transfer",
+        ACS_LOCAL_SSI_DISABILITY_GATE_NAME: "us_local_ssi_disability",
+        ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME: (
+            "us_local_ssi_medicaid_take_up_finalize"
+        ),
+        ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME: "us_local_receipt_anchors",
+        "esi_premiums_signal": "us_local_esi_premiums_signal",
+        "esi_premiums_anchor": "us_local_esi_premiums_anchor",
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: "us_local_spm_units",
+        ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: (
+            "us_local_reviewed_fill_consumers_finalize"
+        ),
+    }
+)
+#: The --allow-* flags that waive one of this part's entries, by argparse
+#: destination: (destination, flag, entry ids), each entry declared
+#: ``waivable`` in us/checks.json. A waived entry's failure that its gate
+#: measured is recorded ``failed``, beside the flag, and does not stop the
+#: stage; a gate that could not measure still stops it. Each stage process
+#: applies the flags it runs with.
+_LOCAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "allow_esi_premium_gaps",
+        "--allow-esi-premium-gaps",
+        ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"),
+    ),
+)
+
+
+def _local_gate_waivers(args) -> dict[str, tuple[str, ...]]:
+    """The run's waivers: each entry its allow flags waive, with the flags."""
+
+    waivers: dict[str, tuple[str, ...]] = {}
+    for destination, flag, entry_ids in _LOCAL_GATE_WAIVERS:
+        if getattr(args, destination, False):
+            for entry_id in entry_ids:
+                waivers[entry_id] = (*waivers.get(entry_id, ()), flag)
+    return waivers
+
+
+def _local_gate_conditions(args) -> dict[str, bool]:
+    """The run's value of the condition the part's entries apply under.
+
+    The block location applies when the staging run drew household blocks:
+    its summary records the ``block_v1`` location rule. A summary that is
+    missing or cannot be read counts as legacy here; the stages refuse it
+    where they read it.
+    """
+
+    try:
+        summary = _load_json(_staging_summary_path(args))
+    except (OSError, ValueError):
+        summary = {}
+    rule = staging_location_rule(summary) if isinstance(summary, dict) else "legacy"
+    return {"staging_location_rule_block_v1": rule == BLOCK_V1_LOCATION_RULE}
+
+
+def _local_gate_sample(args, step: str) -> tuple[float | None, int | None]:
+    """The run's sample fraction and its staging file's household cap, each
+    ``None`` where the run has none.
+
+    A sample build draws a development rung (``--sample-fraction`` below 1,
+    which the steps after materialize read from the checkpoint's run
+    identity, as the resource plan does), runs on a staging file built with
+    ``--max-households``, or both.
+    """
+
+    known, sample = (
+        (False, None)
+        if step == "materialize"
+        else _checkpoint_sample(Path(args.checkpoint_dir))
+    )
+    if known:
+        fraction = None if sample is None else sample.fraction
+    else:
+        fraction = getattr(args, "sample_fraction", None)
+        if fraction is not None and fraction >= 1:
+            fraction = None
+    return fraction, _staging_household_cap(args)
+
+
+def _local_gate_reduced_build(args, step: str) -> ReducedBuild | None:
+    """The run's reduction, and ``None`` for a full build.
+
+    The reduction states the fraction and the cap
+    (:func:`_local_gate_sample`), never how many households were drawn, so
+    every step of one run states the same one. It leaves out a recorded cap
+    below 1, which no reduction can state: package refuses the staging file.
+    """
+
+    fraction, household_cap = _local_gate_sample(args, step)
+    if household_cap is not None and household_cap < 1:
+        household_cap = None
+    if fraction is None and household_cap is None:
+        return None
+    return ReducedBuild(sample_fraction=fraction, household_cap=household_cap)
+
+
+def _local_gate_release_candidate(args, step: str) -> bool:
+    """Whether the run may ship: a full build is a release candidate, and a
+    sample build (:func:`_local_gate_sample`) is not. Package refuses a
+    sample build before its checks."""
+
+    return _local_gate_sample(args, step) == (None, None)
+
+
+def _local_check_results_path(args) -> Path:
+    """``<checkpoint dir>/check_results.json``, beside ``gate_summary.json``.
+
+    Never the release directory, whose files its checksum ledger and release
+    manifest take in.
+    """
+
+    return Path(args.checkpoint_dir) / CHECK_RESULTS_FILENAME
+
+
+def _local_step_check_results_path(args, step: str) -> Path:
+    """``<checkpoint dir>/check_results/<step>.json``: the stages one step
+    recorded, for the steps after it."""
+
+    return Path(args.checkpoint_dir) / STEP_CHECK_RESULTS_DIRECTORY / f"{step}.json"
+
+
+def _local_entry_thresholds(entry_id: str) -> dict[str, object]:
+    """The thresholds one ``local`` entry declares in us/checks.json.
+
+    The check file is the only source of the lane's own thresholds: a stage
+    that records one in its receipt reads it here, from the entry whose gate
+    grades against it, and the check run hands that gate the same value.
+    """
+
+    return us_declared_thresholds(entry_id)
+
+
+def _open_local_check_run(args, step: str) -> CheckRun:
+    """One step's check run of the ``local`` part.
+
+    The run first carries the stages each earlier step saved, so a step that
+    stops records every earlier stage, and package records the last ones. An
+    earlier step whose file is missing or cannot be read is noted: its
+    entries are then ``evidence_absent``, which stops a release candidate.
+    Opening the run removes an earlier run's results, so the file beside the
+    checkpoint is always the latest run's, and the stages an earlier run saved
+    for this step and every later one: a step that runs again and stops leaves
+    none for a later step to take as this run's.
+    """
+
+    index = _LOCAL_GATE_STAGES.index(step)
+    return open_check_run(
+        us_part_manifest(US_LOCAL_PART),
+        US_LOCAL_PART,
+        release_id=US_LOCAL_RELEASE_ID,
+        results_path=_local_check_results_path(args),
+        save_path=_local_step_check_results_path(args, step),
+        carry_from=[
+            (earlier, _local_step_check_results_path(args, earlier))
+            for earlier in _LOCAL_GATE_STAGES[:index]
+        ],
+        missing_file_advice="run that step again",
+        discard=[
+            _local_step_check_results_path(args, later)
+            for later in _LOCAL_GATE_STAGES[index + 1 :]
+        ],
+        tool=globals(),
+        release_candidate=_local_gate_release_candidate(args, step),
+        reduced_build=_local_gate_reduced_build(args, step),
+        conditions=_local_gate_conditions(args),
+        waivers=_local_gate_waivers(args),
+    )
+
+
+def _local_gate_stage(step: str):
+    """Run the decorated step with its own check run open
+    (:func:`_open_local_check_run`), and save the stages it recorded when it
+    returns, so a step that stops saves none. Package, the last step, saves
+    none: the part's check results hold them."""
+
+    def decorate(function):
+        @functools.wraps(function)
+        def run_step(args, *positional, **keywords):
+            with _open_local_check_run(args, step) as check_run:
+                result = function(args, *positional, **keywords)
+                if step != _LOCAL_GATE_STAGES[-1]:
+                    check_run.save()
+            return result
+
+        return run_step
+
+    return decorate
+
+
+def _local_stage(
+    stage: str, evidence: object, *, hint: str | None = None
+) -> StageResult:
+    """Run ``stage``'s checks here; the run stops the step when one blocks.
+
+    Returns the stage's result, for the step's own records. A stop writes the
+    check results, then exits with the stop's message, followed by ``hint``
+    when ``stage`` itself blocked.
+    """
+
+    try:
+        return run_stage(stage, evidence)
+    except StageBlockedError as blocked:
+        raise SystemExit(blocked.message_at(stage, hint)) from blocked
+
+
+def _local_check(
+    stage: str, evidence: object, *, hint: str | None = None
+) -> GateResult:
+    """The verdict of the one entry of ``stage``, run as :func:`_local_stage`."""
+
+    (verdict,) = _local_stage(stage, evidence, hint=hint).verdicts.values()
+    return verdict
+
+
+def _finalize_check(
+    stage: str, evidence: object, results: list[StageResult]
+) -> GateResult:
+    """Run ``stage``'s check here without deciding it: finalize decides all of
+    its stages together (:func:`_decide_finalize_stages`).
+
+    Appends the stage's result to ``results`` and returns its one entry's
+    verdict, for finalize's own records.
+    """
+
+    result = run_stage(stage, evidence, decide_at=_FINALIZE_STAGE)
+    results.append(result)
+    (verdict,) = result.verdicts.values()
+    return verdict
+
+
+def _decide_finalize_stages(*, hint: str) -> None:
+    """Decide the stages :func:`_finalize_check` ran, and stop finalize when
+    one blocks.
+
+    A stop writes the check results, then exits with the stop's message,
+    followed by ``hint``.
+    """
+
+    try:
+        run_stage(_FINALIZE_STAGE)
+    except StageBlockedError as blocked:
+        raise SystemExit(f"{blocked}\n{hint}") from blocked
+
+
+def _gate_entry_mapping(verdict: GateResult) -> dict[str, object]:
+    """A package check's verdict as the gate entry its check returns, which
+    the release's gate summary records."""
+
+    return {
+        "passed": verdict.passed,
+        "failures": list(verdict.failures),
+        **{key: value for key, value in verdict.details.items() if key != "passed"},
+    }
+
+
+def _finish_check_run() -> None:
+    """Decide the part's remaining stages and write its check results.
+
+    Package calls it after its last place and before it writes the release,
+    so a release its checks stop leaves no directory behind.
+    """
+
+    try:
+        current_check_run(US_LOCAL_PART).finish()
+    except StageBlockedError as blocked:
+        raise SystemExit(str(blocked)) from blocked
 
 
 # ---------------------------------------------------------------------------
@@ -3611,21 +4590,30 @@ def _open_calibrated_households(path: Path):
 
 
 def _load_staging_columns(
-    path: Path, columns: dict[str, tuple[str, ...]], *, expected_sha256: str
+    path: Path,
+    columns: dict[str, tuple[str, ...]],
+    *,
+    expected_sha256: str,
+    column_prefixes: dict[str, tuple[str, ...]] | None = None,
 ):
     """The staging H5 with only ``columns`` of each table, every row.
 
-    Ids, memberships and household weights are always loaded; a listed column
-    the file does not store is absent, as in the whole load. Asking the frame
-    for a stored column that is not listed raises ``KeyError``. The file is
-    refused exactly as the whole load refuses it, and so is a file whose
-    bytes are not ``expected_sha256``.
+    Every stored column a ``column_prefixes`` entry starts is loaded too: the
+    empty prefix loads every column of its table. Ids, memberships and
+    household weights are always loaded; a listed column the file does not
+    store is absent, as in the whole load. Asking the frame for a stored
+    column that is not listed raises ``KeyError``. The file is refused
+    exactly as the whole load refuses it, and so is a file whose bytes are
+    not ``expected_sha256``.
     """
 
     from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5_columns
 
     return load_legacy_calibrated_us_h5_columns(
-        Path(path), columns, expected_sha256=expected_sha256
+        Path(path),
+        columns,
+        column_prefixes=column_prefixes,
+        expected_sha256=expected_sha256,
     )
 
 
@@ -3640,18 +4628,49 @@ def _open_staging_households(path: Path, *, expected_sha256: str):
     return LegacyCalibratedUSH5Households(Path(path), expected_sha256=expected_sha256)
 
 
-def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
-    """The staging H5 columns materialize's steps before the draw read.
+#: The stored columns materialize loads by the start of their names, besides
+#: those :func:`_materialize_columns` lists: every household column (the
+#: empty prefix starts every name). The county support check reads the
+#: household table's list of columns, so a column left out would change
+#: its result without an error (tracker task 3.1 · 8).
+_MATERIALIZE_COLUMN_PREFIXES: dict[str, tuple[str, ...]] = {"household": ("",)}
 
-    A reduced-size run (``--sample-fraction`` below 1) loads these columns of
-    every row, runs the hours and self-employment refusals, ACS take-up and
-    the development-rung draw on them, and only then reads the drawn
-    households' other columns (:func:`_staging_rung`). The second evaluation
-    of the two refusals through the check registry calls the same functions
-    on the same frame. Take-up keys its draws on the source-identity columns
-    and the SPM unit's source id, and cross-tabulates ``receives_tanf``, only
-    when the file stores them: they are loaded when stored and absent
-    otherwise, as in the whole load. Ids, memberships and the household
+
+def _materialize_columns() -> dict[str, tuple[str, ...]]:
+    """The staging H5 columns materialize loads for every row, at every
+    size, besides every household column (:data:`_MATERIALIZE_COLUMN_PREFIXES`):
+    those its steps read in the frame.
+
+    ``do_materialize`` runs the hours and self-employment refusals, ACS
+    take-up and the development-rung draw on these columns
+    (:func:`_staging_rung`), then the SSI and Medicaid, ACA and SNAP take-up
+    steps, whose engine runs read every other column from the staging H5 in
+    household batches (:class:`_TakeUpEngineRuns`, tracker task 3.1 · 7).
+    The county income pass and the engine pass's chunks read every other
+    column from the file too, a chunk of households at a time
+    (:func:`_household_agi` and :func:`prepare_materialize_chunks`, tracker
+    task 3.1 · 8); the steps after the engine pass read the household table,
+    each person's memberships and the county validation's person columns
+    (:func:`frame_for_later_steps`). No step holds every column of every
+    household. The second evaluation of the two refusals through the check
+    registry calls the same functions on the same frame.
+
+    Some steps decide by whether the file stores a column: take-up keys its
+    draws on the source-identity columns and the SPM unit's source id, and
+    cross-tabulates ``receives_tanf``; the ACA step reads each observed
+    Marketplace coverage column or its deprecated alias, and an absent
+    anchor as False; the SNAP fill adds up an older base's pension and
+    strike-benefit groups only when stored, reads each Social Security
+    component under its ``_reported`` name when stored, and reads a
+    registered income column's null at the type the frame holds it in.
+    Each such column is listed, so it is loaded when stored and absent
+    otherwise, as in the whole load. The batch plans check that Medicaid
+    claims stay in their households when ``medicaid_claiming_tax_unit_id``
+    is stored, the pension check reads two pension columns, the county
+    income pass's filer check reads which of the SOI filer and ACA
+    price-response inputs the tax-unit table holds
+    (``require_soi_filer_inputs``), and the county validation reads its
+    person earnings and income columns. Ids, memberships and the household
     weights are always loaded.
     """
 
@@ -3696,6 +4715,24 @@ def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
         *_SOURCE_IDENTITY_COLUMNS,
         # ACS take-up refuses an incomplete WIC flag (microcosm#1154).
         US_WIC_TAKE_UP_COLUMN,
+        # The SSI and Medicaid step and the ACA step (their declared reads).
+        *ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS["person"],
+        *acs_local_aca_take_up_reads()["person"],
+        # The SNAP step's fill: the income inputs and the head flag, each
+        # Social Security component under either name, and the liquid assets.
+        *SNAP_FILL_PERSON_INPUT_COLUMNS,
+        *sorted(SNAP_FILL_NULL_AS_DEFAULT_COLUMNS),
+        *SNAP_FILL_LIQUID_ASSET_COLUMNS,
+        # The take-up runs' batch plan and fill decision: the Medicaid claims'
+        # tax units and the ESI employer premium.
+        "medicaid_claiming_tax_unit_id",
+        *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
+        # The local pension check (_require_local_pensions).
+        "taxable_public_pension_income",
+        "taxable_federal_pension_income",
+        # The county validation's earnings and income (frame_for_later_steps
+        # keeps them for county_surface.attach_surface).
+        *county_surface.VALIDATION_PERSON_COLUMNS,
     )
     household = (
         spine_column("household"),
@@ -3705,6 +4742,10 @@ def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
         "SERIALNO",
         ACS_VEHICLES_AVAILABLE,
         "TYPEHUGQ",
+        # The SSI and Medicaid step and the ACA step (their declared reads):
+        # the state, which the SNAP step reads too.
+        *ACS_LOCAL_SSI_MEDICAID_TAKE_UP_READS["household"],
+        *acs_local_aca_take_up_reads()["household"],
     )
     spm_unit = (
         spine_column("spm_unit"),
@@ -3727,33 +4768,35 @@ def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
         spine_column("tax_unit"),
         US_EITC_TAKE_UP_OUTPUT_COLUMN,
         support_source_id_column("tax_unit"),
+        # The ACA step's seven columns.
+        *acs_local_aca_take_up_reads()["tax_unit"],
+        # The county income pass's filer check (require_soi_filer_inputs).
+        *SOI_FILER_INPUTS,
+        *ACA_PRICE_RESPONSE_INPUTS,
     )
     return {
         "person": tuple(dict.fromkeys(person)),
         "household": tuple(dict.fromkeys(household)),
         "spm_unit": tuple(dict.fromkeys(spm_unit)),
-        "tax_unit": tax_unit,
+        "tax_unit": tuple(dict.fromkeys(tax_unit)),
     }
 
 
 def _checked_staging_rung(frame, args, staging_summary: dict):
     """Materialize's steps before the draw on ``frame``, then the draw.
 
-    The hours and self-employment refusals (each also evaluated through the
-    check registry), ACS take-up and the development-rung draw, in that
-    order. Returns the drawn frame and the take-up and sampling receipts.
+    The hours and self-employment checks (each a stage of us/checks.json,
+    which stops the step when its entry blocks), ACS take-up and the
+    development-rung draw, in that order. Returns the drawn frame and the
+    take-up and sampling receipts.
     """
 
-    _shadow_local_refusal(
-        "us_local_hours_materialize",
-        lambda frame=frame: _require_local_hours(frame, staging_summary),
-        frame,
-        staging_summary=staging_summary,
+    _local_check(
+        "local.hours_materialize",
+        EvidenceContext(frame=frame, artifacts={"staging_summary": staging_summary}),
     )
-    _shadow_local_refusal(
-        "us_local_self_employment_identity_materialize",
-        lambda frame=frame: _require_acs_self_employment_identity(frame),
-        frame,
+    _local_check(
+        "local.self_employment_identity_materialize", EvidenceContext(frame=frame)
     )
     # microcosm#1019: seed ACS take-up on every staging row, before any
     # development rung is drawn, so a rung keeps the flags the full build
@@ -3766,113 +4809,98 @@ def _checked_staging_rung(frame, args, staging_summary: dict):
 
 
 def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
-    """The staging frame materialize works on, and its take-up and sampling receipts.
+    """The staging frame materialize's take-up steps work on, and its take-up
+    and sampling receipts.
 
-    A full-size run loads the whole staging frame. A reduced-size run reads
-    the staging H5 twice, so that it never holds the whole frame: first the
-    columns the steps before the draw read (:func:`_materialize_columns_before_draw`)
-    of every row, on which the refusals, ACS take-up and the draw run exactly
-    as on the whole frame; then every column of the drawn households' rows
-    only (:func:`_with_drawn_households`). Every read, the full-size load
-    among them, refuses every file the whole load refuses, including one that
-    changes while that read runs, and a file whose bytes when it opens it are
-    not the ones hashed for the run identity (``staging_sha256``). So a file
-    replaced before the first read, or between the two, is refused rather
-    than mixed into one frame or named wrongly by the run identity.
+    At every size, full size included, the staging H5 is read as the columns
+    materialize's steps read in the frame (:func:`_materialize_columns`) and
+    every household column, of every row; the refusals, ACS take-up and the
+    draw run on them exactly as on the whole frame. The take-up steps'
+    engine runs, the county income pass and the engine pass's chunks read
+    every other column from the file a batch or chunk of households at a
+    time (:class:`_TakeUpEngineRuns`, :func:`_household_agi` and
+    :func:`prepare_materialize_chunks`, tracker tasks 3.1 · 7 and 3.1 · 8),
+    so no frame holds every column of every household. The read refuses
+    every file the whole load refuses, including one that changes while it
+    runs, and a file whose bytes when it opens it are not the ones hashed
+    for the run identity (``staging_sha256``), so a file replaced before the
+    read is refused rather than named wrongly by the run identity.
 
-    Memory: the listed columns are held for every row while the steps before
-    the draw run, and during the second read the household reader keeps
-    every string column, every object column and every nullable-Boolean
-    column holding a missing value, for every row (it can only decode those
-    whole); the drawn households' other columns grow with the fraction. Read
-    time does not shrink with the fraction: each read passes over the stored
-    arrays it needs and hashes the whole file when it opens and when it
-    closes it.
-    A file with a table the reader cannot read in parts is loaded whole by
-    both reads.
+    Memory: the listed columns and every household column are held for
+    every row. Read time does not shrink with the fraction: the read passes
+    over the stored arrays it needs and hashes the whole file when it opens
+    and when it closes it. A file with a table the reader cannot read in
+    parts is loaded whole.
     """
 
-    if cd_surface.rung_token(args.sample_fraction) == "f100":
-        return _checked_staging_rung(
-            _load_staging_frame(args.staging_h5, expected_sha256=staging_sha256),
-            args,
-            staging_summary,
-        )
-    drawn, take_up, sampling = _checked_staging_rung(
+    return _checked_staging_rung(
         _load_staging_columns(
             args.staging_h5,
-            _materialize_columns_before_draw(),
+            _materialize_columns(),
             expected_sha256=staging_sha256,
+            column_prefixes=_MATERIALIZE_COLUMN_PREFIXES,
         ),
         args,
         staging_summary,
     )
-    gc.collect()
-    frame = _with_drawn_households(
-        args.staging_h5, drawn, expected_sha256=staging_sha256
-    )
-    del drawn
-    return frame, take_up, sampling
 
 
-def _with_drawn_households(path: Path, drawn, *, expected_sha256: str):
-    """``drawn`` with every stored column of its households' rows.
+def _with_stored_columns(staging, selected, *, staging_h5: Path):
+    """``selected`` with every stored column of its households' rows.
 
-    ``drawn`` is the development rung drawn from the column subset. The
-    result keeps its rows, row labels, weights, strata, mass log and
-    metadata, and its columns' values (ACS take-up's filled cells among
-    them); every other stored column comes from ``path``, in stored column
-    order and exactly as the whole load holds it. Number and Boolean columns
-    are read for the drawn rows; string, object and nullable-Boolean columns
-    are decoded whole by the household reader, which keeps only the drawn
-    rows. A file whose bytes are not ``expected_sha256`` is refused.
+    ``staging`` is the staging H5 ``staging_h5``, open to be read some
+    households at a time (:func:`_open_staging_households`), and
+    ``selected`` some of its households, in stored order, with some of its
+    columns: the columns materialize loads, as its steps left them, of the
+    drawn households or of a household batch. The result keeps
+    ``selected``'s rows, row labels, weights, strata, mass log and metadata,
+    and its columns' values (ACS take-up's filled cells among them); every
+    other stored column comes from the file, in stored column order and
+    exactly as the whole load holds it, and a column ``selected`` holds that
+    the file does not store follows them, in ``selected``'s order, as when a
+    step adds it to the whole load. Number and Boolean columns are read for
+    the selected rows; string, object and nullable-Boolean columns are
+    decoded whole when the file is opened, and only the selected rows are
+    kept (tracker task 3.1 · 7).
     """
 
     from microcosm.frame import Frame
 
-    household_ids = drawn.table("household")["household_id"].to_numpy()
-    with _open_staging_households(path, expected_sha256=expected_sha256) as staging:
-        positions = np.searchsorted(staging.household_ids, household_ids)
-        found = positions < staging.n_households
-        if not found.all() or not np.array_equal(
-            staging.household_ids[positions], household_ids
-        ):
-            raise SystemExit(
-                f"The staging H5 {path} does not hold every household the "
-                "development rung drew; refusing to read it again."
-            )
-        selected = staging.select(positions)
+    household_ids = selected.table("household")["household_id"].to_numpy()
+    positions = np.searchsorted(staging.household_ids, household_ids)
+    found = positions < staging.n_households
+    if not found.all() or not np.array_equal(
+        staging.household_ids[positions], household_ids
+    ):
+        raise SystemExit(
+            f"The staging H5 {staging_h5} does not hold every household "
+            "materialize selected; refusing to read it again."
+        )
+    stored = staging.select(positions)
     tables = {}
-    for entity in drawn.entities:
-        table = selected.table(entity)
-        drawn_table = drawn.table(entity)
-        id_column = drawn.schema.entity_id_column(entity)
-        if not table.index.equals(drawn_table.index) or not np.array_equal(
-            table[id_column].to_numpy(), drawn_table[id_column].to_numpy()
+    for entity in selected.entities:
+        table = stored.table(entity)
+        selected_table = selected.table(entity)
+        id_column = selected.schema.entity_id_column(entity)
+        if not table.index.equals(selected_table.index) or not np.array_equal(
+            table[id_column].to_numpy(), selected_table[id_column].to_numpy()
         ):
             raise SystemExit(
-                f"The staging H5 {path} read for the drawn households gives "
-                f"other {entity} rows than the development rung drew."
-            )
-        unknown = [
-            column for column in drawn_table.columns if column not in table.columns
-        ]
-        if unknown:
-            raise SystemExit(
-                f"The drawn {entity} table holds column(s) {unknown} the staging "
-                f"H5 {path} does not store."
+                f"The staging H5 {staging_h5} read for the selected households "
+                f"gives other {entity} rows than materialize selected."
             )
         table = table.copy(deep=False)
-        for column in drawn_table.columns:
-            table[column] = drawn_table[column]
+        for column in selected_table.columns:
+            table[column] = selected_table[column]
         tables[entity] = table
+    del stored
     return Frame.adopt(
         tables,
-        drawn.schema,
-        {entity: drawn.weights_for(entity) for entity in drawn.weighted_entities},
-        drawn.strata,
-        mass_log=drawn.mass_log,
-        metadata=drawn.metadata,
+        selected.schema,
+        {entity: selected.weights_for(entity) for entity in selected.weighted_entities},
+        selected.strata,
+        mass_log=selected.mass_log,
+        metadata=selected.metadata,
     )
 
 
@@ -3880,11 +4908,11 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     """The calibrated H5 columns finalize's checks read, per entity table.
 
     Every check finalize runs reads only these columns, ids and memberships
-    (always loaded) and the household weights; the second evaluation of the
-    same checks through the check registry calls the same functions. Some
-    columns are read only when the file stores them (``weeks_worked``,
-    ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``, ``state_fips``):
-    loaded when stored, absent otherwise, as in the whole load. The
+    (always loaded) and the household weights. The loader includes
+    ``weeks_worked``, ``AGEP``, ``ssi_reported``, ``tract_geoid``, ``VEH``,
+    ``state_fips`` and the survey evidence (``PRCITSHP``, ``PENATVTY``,
+    ``PEINUSYR``, ``A_AGE``, ``CIT``, ``POBP``, ``YOEP``) when stored,
+    leaving them absent otherwise, as in the whole load. The
     block-location columns are listed whether or not the staging run used the
     block rule, so the list does not depend on the ladder.
     """
@@ -3918,9 +4946,15 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
             if entity == "person"
         ),
         "HINS3",
-        # Immigration labels, entry clock and measured citizenship.
+        # Immigration labels, entry clock and ASEC and ACS cohort evidence.
         *ACS_LOCAL_IMMIGRATION_COLUMNS,
+        "PRCITSHP",
+        "PENATVTY",
+        "PEINUSYR",
+        "A_AGE",
         "CIT",
+        "POBP",
+        "YOEP",
         # Work disability: flags, ACS difficulty items and SSI amounts.
         *ACS_LOCAL_DISABILITY_COLUMNS,
         *ACS_DISABILITY_ITEMS,
@@ -4061,9 +5095,17 @@ def _package_columns() -> dict[str, tuple[str, ...]]:
 
 def _with_local_take_up(frame, *, seed: int):
     """Seed ACS-row SNAP/TANF take-up (#1019) and the engine-free fills
-    (#1022) before any reviewed-null fill."""
+    (#1022) before any reviewed-null fill. The receipt records the take-up
+    entry's thresholds for the fills."""
 
-    frame, receipt = with_acs_local_take_up_inputs(frame, seed=seed)
+    thresholds = _local_entry_thresholds("us_local_take_up")
+    frame, receipt = with_acs_local_take_up_inputs(
+        frame,
+        seed=seed,
+        discretionary_share_factors=thresholds["discretionary_share_factors"],
+        medicare_aged_share_floor=thresholds["medicare_aged_share_floor"],
+        head_start_share_factors=thresholds["head_start_share_factors"],
+    )
     for column, entry in receipt["programs"].items():
         log(
             f"ACS take-up {column}: filled {entry['filled_rows']:,} rows, "
@@ -4157,511 +5199,1083 @@ def _recorded_take_up(identity: dict) -> dict:
     return receipt
 
 
-def _acs_engine_values(
-    view, *, variable: str, summary_path: Path, hh_chunk: int
-) -> np.ndarray:
-    """One household-batched engine pass over a pre-pass view (microcosm#1022).
+class _TakeUpRun:
+    """What a take-up step's engine run is, besides its name.
 
-    The stage calls this on the donor households first, to measure the donor
-    rows' pooled contribution that sets each ACS residual target, then on the
-    ACS households. The view gets materialize's own engine-pass contract
-    (input-schema projection plus reviewed-null fill), then the fiscal lane's
-    batched helper evaluates ``variable`` in chunks of ``hh_chunk``
-    households, so the pre-pass holds one chunk's simulation at a time. The
-    view is the stage's own copy of those households, so both contract steps
-    edit it in place (the classifier of :func:`project_input_only`, without
-    its copy): the pre-pass never holds a second copy of the rows, and the
-    donor view (about 5% of persons) is freed before the ACS view is built.
-    """
-
-    import build_us_fiscal_refresh_release as release_tool
-
-    helper = getattr(release_tool, _TAKE_UP_ENGINE_FUNCTIONS[variable][0])
-    started = time.time()
-    _prepass_view_contract(view, summary_path=summary_path)
-    # The view holds the donor households or the ACS households, never the
-    # whole population, so a population-aggregate variable (a sum or rank
-    # over everyone in the engine) would cover only this view even when it
-    # fits in one chunk. The refusal is therefore on for every view, not only
-    # for views split into several chunks; switching it on also refuses a
-    # view whose groups or Medicaid claims cross households before any
-    # engine is built.
-    values = helper(
-        view,
-        maximum_microsim_batch_size=hh_chunk,
-        refuse_population_aggregates=True,
-    )
-    gc.collect()
-    log(
-        f"Engine pre-pass {variable}: {len(values):,} persons "
-        f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
-    )
-    return values
-
-
-#: The take-up step's engine runs, by the variable they compute: the national
-#: release tool's batch loop over a whole view, its per-batch function (which
-#: returns the batch's person IDs and their values), the name of its pass in
-#: refusals, and the dtype of its values.
-_TAKE_UP_ENGINE_FUNCTIONS = {
-    "uncapped_ssi": (
-        "_ssi_person_uncapped_amount",
-        "_december_ssi_batch",
-        "_DECEMBER_SSI_PASS",
-        np.float64,
-    ),
-    "is_medicaid_eligible": (
-        "_medicaid_person_eligibility",
-        "_medicaid_eligibility_batch",
-        "_MEDICAID_ELIGIBILITY_PASS",
-        np.bool_,
-    ),
-}
-
-#: The directory in the checkpoint directory that holds the take-up step's
-#: batch files while its pooled runs read them.
-TAKE_UP_BATCH_DIRECTORY = "ssi_medicaid_take_up_batches"
-
-
-class _WrittenTakeUpView:
-    """What the take-up step's batch files were written from.
-
-    A later run reuses the files only for a view with the same persons,
-    households, columns and dtypes, divided into the same batches. Every
-    array is a copy, so it keeps no table of the view in memory. (A plain
-    class, not a dataclass: the tests load this tool by path without
-    registering it in ``sys.modules``, where ``dataclasses`` looks up
-    annotations.)
+    ``entity`` is the table of its view that the step hands columns of and
+    that its results are placed on; ``pass_name`` the national release tool's
+    name of its pass in refusals; ``dtype`` the dtype of a run that gives one
+    value for each row of ``entity`` (``None`` for the ACA run, which gives a
+    tax-unit table); ``arguments`` what every batch of the run is called
+    with, besides the batch. (A plain class, not a dataclass: the tests load
+    this tool by path without registering it in ``sys.modules``, where
+    ``dataclasses`` looks up annotations.)
     """
 
     def __init__(
         self,
+        entity: str,
+        pass_name: str,
+        dtype=None,
         *,
-        person_ids: np.ndarray,
-        household_ids: np.ndarray,
-        columns: dict[str, tuple[tuple[str, str], ...]],
-        batches: tuple[np.ndarray, ...],
-        batch_person_positions: tuple[np.ndarray, ...],
+        arguments: Mapping[str, object] | None = None,
     ) -> None:
-        self.person_ids = person_ids
-        self.household_ids = household_ids
-        self.columns = columns
-        self.batches = batches
-        self.batch_person_positions = batch_person_positions
+        self.entity = entity
+        self.pass_name = pass_name
+        self.dtype = dtype
+        self.arguments = MappingProxyType(dict(arguments or {}))
 
-    @staticmethod
-    def columns_of(view) -> dict[str, tuple[tuple[str, str], ...]]:
-        return {
-            entity: tuple(
-                (str(column), str(dtype))
-                for column, dtype in view.table(entity).dtypes.items()
+
+#: The take-up steps' engine runs, by the national input run each runs as
+#: (tracker tasks 2.5 · 2 and 3.1 · 5). A run's name is also the stage of the
+#: pooled-stage planner that plans its pool, and the name its records and
+#: pool reports carry (``LOCAL_AREA_STAGES`` in
+#: ``microcosm.build.pool_planner``).
+_TAKE_UP_RUNS: Mapping[str, _TakeUpRun] = MappingProxyType(
+    {
+        DECEMBER_SSI_RUN: _TakeUpRun("person", "_DECEMBER_SSI_PASS", np.float64),
+        MEDICAID_ELIGIBILITY_RUN: _TakeUpRun(
+            "person", "_MEDICAID_ELIGIBILITY_PASS", np.bool_
+        ),
+        ACA_SOURCE_INPUT_RUN: _TakeUpRun("tax_unit", "_ACA_SOURCE_INPUT_PASS"),
+        # microcosm#1712 part B: each SPM unit's share of 2024's twelve months
+        # with a positive snap_if_takes_up, the national SNAP stage's basis
+        # (microcosm#1713).
+        SNAP_ELIGIBILITY_RUN: _TakeUpRun(
+            "spm_unit",
+            "_SNAP_ELIGIBILITY_PASS",
+            np.float64,
+            arguments={"benefit_month_share": True},
+        ),
+    }
+)
+
+#: The start of the name of each pooled take-up run's batch directory in the
+#: checkpoint directory (tracker task 3.1 · 5).
+TAKE_UP_BATCH_DIRECTORY = "take_up_batches"
+#: The start of the name of every batch directory materialize's steps make in
+#: the checkpoint directory, or made there before: ``do_materialize`` removes
+#: the directories with these names that a killed run left. Before tracker
+#: task 3.1 · 5 the SSI and Medicaid runs' directories and the SNAP runs'
+#: had names of their own; the first is also the fixed directory of runs
+#: before tracker task 3.1 · 4a.
+MATERIALIZE_BATCH_DIRECTORY_PREFIXES = (
+    TAKE_UP_BATCH_DIRECTORY,
+    "ssi_medicaid_take_up_batches",
+    "snap_take_up_batches",
+    MATERIALIZE_CHUNK_DIRECTORY_PREFIX,
+)
+
+
+#: The label the take-up steps' batch files carry in refusals about their
+#: writing (tracker task 3.1 · 7); each run's workers read them with their
+#: run's own label.
+_TAKE_UP_BATCH_FILE_LABEL = "The local-area take-up"
+#: The columns the take-up steps assign, which every run's units carry, in
+#: each batch's row order, from the frame the step handed the run (tracker
+#: task 3.1 · 7): the cells the batch files hold for them are those of the
+#: steps' first run.
+_TAKE_UP_CARRIED_COLUMNS: tuple[tuple[str, str], ...] = (
+    *(("person", column) for column in ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS),
+    *(("tax_unit", column) for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
+)
+#: How many times its estimated size a batch file set asks to find free on
+#: the disk of its directory before its first file is written.
+_TAKE_UP_BATCH_FREE_DISK_FACTOR = 1.5
+
+
+#: Each table's fills as a take-up run hands them to its batches' workers:
+#: per column, the fill value and value type of its :class:`ReviewedFill`.
+_UnitFills = dict[str, dict[str, tuple[object, object]]]
+
+
+class _StagingBatchFiles:
+    """Household batch files read from the staging H5 (tracker tasks 3.1 · 7
+    and 3.1 · 8).
+
+    ``view`` holds some households of the frame materialize works on, with
+    only the columns materialize loads (:func:`_materialize_columns`).
+    Each batch of up to ``hh_chunk`` of its households, in its order, is
+    given every column ``staging``, the open staging H5, stores for its rows,
+    the view's columns taking the view's cells (:func:`_with_stored_columns`);
+    the columns in ``formula_owned`` are dropped; its nulls are counted
+    (:func:`count_reviewed_nulls` with ``rules``, which also tries each
+    registered column's conversion), and it is written to a file of its own
+    (``HouseholdBatchFiles``, labelled ``label`` and naming ``writer``, by
+    default the national release tool's input-run writer) in a new directory
+    inside ``batch_parent`` whose name starts with ``directory_prefix``. With
+    ``item``, the file holds what ``item`` returns for the batch's number,
+    its household positions in the view and its frame, instead of the frame.
+    The batches are those the national batch plan gives the view
+    (``household_batch_plan``, its refusal naming ``work``), refusing
+    population aggregates unless ``refuse_population_aggregates`` says
+    otherwise (``None``: refusing them only for more than one batch); if its
+    checks refuse the view, the batches are the plain household batches and
+    the refusal is kept in ``plan_refusal``, for the caller to raise before
+    its first engine call, where the engine-pass contract raised it. Before
+    its first file the store asks for :data:`_TAKE_UP_BATCH_FREE_DISK_FACTOR`
+    times the files' estimated size free (:func:`_estimated_batch_file_bytes`).
+    A write that fails removes the directory.
+
+    ``mask`` is the person mask of the view over the frame; ``ids`` each
+    table's IDs in the view's order; ``batches`` each batch's household
+    positions in the view; ``refuse_population_aggregates`` whether the plan
+    refuses population aggregates; ``row_positions``, kept only when
+    ``keep_row_positions`` is true (the take-up runs set their units' cells
+    by them), each batch's positions of its rows of each table in the view,
+    in the batch's order; ``counts`` each batch's null counts, one mapping
+    per table in the frame's table order; ``files`` the files; ``directory``
+    the directory and the parent it made. :meth:`remove` removes the
+    directory. (A plain class, for the reason :class:`_TakeUpRun` gives.)
+    """
+
+    def __init__(
+        self,
+        staging,
+        view,
+        *,
+        staging_h5: Path,
+        mask: np.ndarray,
+        hh_chunk: int,
+        batch_parent: Path,
+        formula_owned: set[str],
+        rules: ReviewedNullRules,
+        work: str,
+        label: str = _TAKE_UP_BATCH_FILE_LABEL,
+        writer: str | None = None,
+        directory_prefix: str = TAKE_UP_BATCH_DIRECTORY,
+        refuse_population_aggregates: bool | None = True,
+        keep_row_positions: bool = True,
+        item: Callable[[int, np.ndarray, Frame], object] | None = None,
+    ) -> None:
+        import build_us_fiscal_refresh_release as release_tool
+
+        self.mask = mask
+        self.ids = {
+            entity: view.table(entity)[view.schema.entity_id_column(entity)].to_numpy(
+                copy=True
             )
             for entity in view.entities
         }
-
-    def matches(self, view, batches) -> bool:
-        return (
-            np.array_equal(
-                self.person_ids, view.table("person")["person_id"].to_numpy()
+        try:
+            plan = household_batch_plan(
+                view,
+                hh_chunk,
+                refuse_population_aggregates=refuse_population_aggregates,
+                work=work,
             )
-            and np.array_equal(
-                self.household_ids, view.table("household")["household_id"].to_numpy()
+            self.batches, self.plan_refusal = plan.batches, None
+            self.refuse_population_aggregates = plan.refuse_population_aggregates
+        except ValueError as error:
+            self.batches = tuple(
+                household_position_batches(view.n("household"), hh_chunk)
             )
-            and self.columns == self.columns_of(view)
-            and len(self.batches) == len(batches)
-            and all(
-                np.array_equal(written, planned)
-                for written, planned in zip(self.batches, batches, strict=True)
+            # Kept without its traceback, whose frames would keep the staging
+            # reader and this view in memory until the run raises it.
+            self.plan_refusal = _without_tracebacks(error)
+            self.refuse_population_aggregates = (
+                len(self.batches) > 1
+                if refuse_population_aggregates is None
+                else bool(refuse_population_aggregates)
             )
+        self.row_positions: list[dict[str, np.ndarray]] | None = (
+            [] if keep_row_positions else None
         )
+        self.counts: list[list[dict]] = []
+        self.directory = new_household_batch_directory(
+            batch_parent, prefix=directory_prefix
+        )
+        try:
+            batch_items = self._batch_items(
+                staging,
+                view,
+                staging_h5=staging_h5,
+                formula_owned=formula_owned,
+                rules=rules,
+                item=item,
+            )
+            # The first batch is built before the store, for the estimate;
+            # the list hands the store the only reference to it.
+            first = [next(batch_items)]
+            estimate = _estimated_batch_file_bytes(
+                first[0], view, households=len(self.batches[0])
+            )
+            self.files = HouseholdBatchFiles(
+                self.directory[0],
+                itertools.chain(_handed_once(first), batch_items),
+                label=label,
+                writer=(
+                    release_tool._INPUT_RUN_BATCH_FILE_WRITER
+                    if writer is None
+                    else writer
+                ),
+                required_free_bytes=int(_TAKE_UP_BATCH_FREE_DISK_FACTOR * estimate),
+            )
+        except BaseException:
+            self.remove()
+            raise
+
+    def _batch_items(
+        self,
+        staging: LegacyCalibratedUSH5Households,
+        view: Frame,
+        *,
+        staging_h5: Path,
+        formula_owned: set[str],
+        rules: ReviewedNullRules,
+        item: Callable[[int, np.ndarray, Frame], object] | None,
+    ) -> Iterator[object]:
+        """Each batch's frame, or what ``item`` makes of it, in batch order."""
+
+        position_of = (
+            {
+                entity: pd.Index(
+                    view.table(entity)[view.schema.entity_id_column(entity)].to_numpy()
+                )
+                for entity in view.entities
+            }
+            if self.row_positions is not None
+            else None
+        )
+        for number, household_positions in enumerate(self.batches):
+            selected = select_households_by_position(view, household_positions)
+            if position_of is not None:
+                positions = {}
+                for entity in selected.entities:
+                    ids = selected.table(entity)[
+                        selected.schema.entity_id_column(entity)
+                    ].to_numpy()
+                    found = position_of[entity].get_indexer(ids)
+                    if (found < 0).any():
+                        raise RuntimeError(
+                            f"A household batch holds {entity} rows its view "
+                            "does not hold."
+                        )
+                    positions[entity] = found.astype(np.int64)
+                self.row_positions.append(positions)
+            batch_frame = _with_stored_columns(staging, selected, staging_h5=staging_h5)
+            del selected
+            counts = []
+            projected_tables = {}
+            for entity in batch_frame.entities:
+                table = batch_frame.table(entity)
+                held = sorted(set(table.columns) & formula_owned)
+                for column in held:
+                    del table[column]
+                if held:
+                    projected_tables[entity] = table
+                counts.append(
+                    count_reviewed_nulls(
+                        entity, table, reviewed_null_origin_tags(entity, table), rules
+                    )
+                )
+            if projected_tables:
+                # A frame's tables are read-only: the batch written is the
+                # frame with the projected tables put back.
+                batch_frame = batch_frame.replace_tables(**projected_tables)
+            del projected_tables
+            self.counts.append(counts)
+            batch_item = (
+                batch_frame
+                if item is None
+                else item(number, household_positions, batch_frame)
+            )
+            del batch_frame
+            yield batch_item
+            del batch_item
+
+    def remove(self) -> None:
+        """Remove the directory and drop the files."""
+
+        self.files = None
+        remove_household_batch_directory(*self.directory)
+
+
+def _handed_once(items: list) -> Iterator:
+    """Yield each of ``items``, removing it from the list first, so the
+    consumer holds the only reference."""
+
+    while items:
+        yield items.pop(0)
+
+
+class _CountedBytes:
+    """A file that only counts the bytes written to it."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def write(self, data) -> int:
+        size = memoryview(data).nbytes
+        self.count += size
+        return size
+
+
+def _estimated_batch_file_bytes(
+    first_batch, view, *, households: int | None = None
+) -> float:
+    """About how many bytes the batch files of ``view`` take: its first
+    batch (``first_batch``, with every stored column) pickled as a batch file
+    is (``HouseholdBatchFiles``), counted without being held, times the
+    view's households over the batch's. The other batches differ only in
+    their households. ``first_batch`` may also be what a file holds for the
+    batch in its place (a materialize chunk, tracker task 3.1 · 8), with
+    ``households`` its households."""
+
+    counted = _CountedBytes()
+    pickle.dump(first_batch, counted, protocol=pickle.HIGHEST_PROTOCOL)
+    if households is None:
+        households = first_batch.n("household")
+    return counted.count * view.n("household") / max(households, 1)
+
+
+class _StagingBatchWorker:
+    """One take-up run's worker over a batch file set (tracker task 3.1 · 7).
+
+    The release tools' shared worker loader
+    (``target_compilation_pool.start_release_tool_worker``) builds one in
+    each pool worker; a run without pool workers builds one in this process
+    and calls :meth:`run` on each unit in turn. It holds the national release
+    tool's ``_InputRunWorker`` over the run's batch files, which reads each
+    unit's batch, sets the unit's cells (``InputRunUnit.columns``: the
+    columns the steps assign, as the step handed them to the run), then
+    fills the batch's reviewed nulls (``fills``: per table, each column's
+    fill value and value type as :class:`ReviewedFill` holds them, decided
+    over the whole view before the run, :func:`apply_reviewed_fills`) and
+    runs the run's per-batch function on it. ``worker_setup``, an importable
+    function or ``None``, is called with the national release tool first;
+    tests install stand-in engines with it.
+
+    ``national_tool`` names the national release tool as the build process
+    loaded it: its module name, path and SHA-256 (``_RELEASE_TOOL_SHA256``).
+    A pool worker loads it through the shared loader, which refuses a tool
+    whose bytes differ, as the national input runs' workers do, since its
+    per-batch functions compute every take-up value. ``None``, which only a
+    run in the build process passes, imports the tool it already holds;
+    every caller names one or the other.
+    """
+
+    def __init__(
+        self,
+        batch_files: Sequence[tuple[str, str]],
+        run: str,
+        arguments: Mapping[str, object],
+        worker_setup: Callable[[ModuleType], None] | None,
+        fills: Mapping[str, Mapping[str, tuple[object, object]]],
+        national_tool: tuple[str, str, str] | None,
+    ) -> None:
+        if national_tool is None:
+            import build_us_fiscal_refresh_release as release_tool
+        else:
+            from microcosm.build.us_runtime.post_export_pool import (
+                release_tool as loaded_release_tool,
+            )
+
+            module_name, path, sha256 = national_tool
+            release_tool = loaded_release_tool(module_name, path, sha256=sha256)
+        if worker_setup is not None:
+            worker_setup(release_tool)
+        self._fills = {
+            entity: {
+                column: ReviewedFill(fill_value, value_type)
+                for column, (fill_value, value_type) in columns.items()
+            }
+            for entity, columns in fills.items()
+        }
+        self._worker = release_tool._InputRunWorker(
+            batch_files, run, arguments, prepare_batch=self._fill_reviewed_nulls
+        )
+
+    def _fill_reviewed_nulls(self, batch_frame: Frame, _unit: InputRunUnit) -> Frame:
+        """The batch with its reviewed nulls filled: each filled table put
+        back in a new frame (``Frame.replace_tables``), since a frame's
+        tables are read-only."""
+
+        filled_tables = {}
+        for entity, fills in self._fills.items():
+            if fills:
+                table = batch_frame.table(entity)
+                apply_reviewed_fills(table, fills)
+                filled_tables[entity] = table
+        if not filled_tables:
+            return batch_frame
+        return batch_frame.replace_tables(**filled_tables)
+
+    def run(self, unit: InputRunUnit):
+        """The batch's values, or the failure that stopped it, as the
+        national tool's worker gives them."""
+
+        return self._worker.run(unit)
+
+    def compute(self, unit: InputRunUnit):
+        """The unit's values, computed in this process; what its batch
+        raises is raised as it is (``_InputRunWorker.compute``)."""
+
+        return self._worker.compute(unit)
 
 
 class _TakeUpEngineRuns:
-    """The engine runs of the SSI and Medicaid take-up step (tracker task 2.5 · 2).
+    """The engine runs of the take-up steps (tracker tasks 2.5 · 2, 3.1 · 5
+    and 3.1 · 7), and the household batch files they read.
 
-    ``values(view, variable=...)`` is what the step's two engine callables
-    call. Each call prepares the view in place, as a serial run does, and
-    computes ``variable`` for each of its persons:
+    One context serves the SSI and Medicaid step, the ACA step and the SNAP
+    step: eight runs of policyengine-us, the December SSI and Medicaid
+    eligibility runs over the donor households and then over the ACS
+    households, and the ACA source-input run and the SNAP month-share run
+    over each. Each step hands it the frame it was given (:meth:`with_frame`),
+    which holds only the columns the steps read
+    (:func:`_materialize_columns`); the callables of that block compute each
+    run from batch files (:class:`_TakeUpFrameRuns`).
 
-    - with no ``workers`` plan (as in tests of the step), the national release
-      tool's batch loop runs in this process (:func:`_acs_engine_values`);
-    - otherwise each run plans its own workers once its view is prepared,
-      before any batch file is written
-      (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`,
-      from materialize's plan, this process's footprint at that moment and
-      ``hh_chunk``). A serial plan runs the batch loop here. A pooled plan
-      writes each household batch of the view to a file of its own in
-      ``batch_directory`` (``MaterializeChunkFiles``), unless the files of the
-      last view written hold the same view, divided the same way: the
-      Medicaid run reuses the files its view's SSI run wrote, and its jobs
-      carry each batch's SSI take-up cells as the view holds them now. The
-      batches run in the shared worker pool; their values are placed by
-      person, as the batch loop places them.
+    The steps' first run reads the staging H5 ``staging_h5`` once, refusing
+    a file whose bytes are not ``staging_sha256``, and writes two batch file
+    sets (:class:`_StagingBatchFiles`) in new directories inside
+    ``batch_parent`` whose names start with :data:`TAKE_UP_BATCH_DIRECTORY`:
+    the households of its person mask and those of the other persons, each
+    with every stored column, the frame's columns taking the frame's cells,
+    in batches of up to ``hh_chunk`` households, without the formula-owned
+    columns; then it closes the file. Every run reads the set of its mask.
+    Before a set's first file, its directory's disk must have
+    :data:`_TAKE_UP_BATCH_FREE_DISK_FACTOR` times the set's estimated size
+    free (``HouseholdBatchFiles``'s ``required_free_bytes``). Leaving the
+    context (:meth:`close`) removes both directories.
 
-    A context manager: entering it removes batch files an earlier run left in
-    ``batch_directory``, and leaving it removes this run's, also when the step
-    fails. ``records`` holds, as run metadata, each run's variable, households,
-    persons, plan and wall time, and for a pooled run its batch count, whether
-    it wrote or reused the batch files, the pool's report, each batch's
-    figures and each worker's peak.
+    ``workers`` is the materialize stage's request to plan its pools
+    (:class:`_LocalPoolPlanning`). Without it (the steps' tests, and the
+    county AGI pre-check) every run computes its batches in this process.
+    With it, each run's pool is planned once its view is prepared, by the
+    pooled-stage planner's local-area stage of the run (:data:`_TAKE_UP_RUNS`,
+    tracker tasks 3.1 · 2 and 3.1 · 5), from this process's footprint at
+    that moment, the set's batches and the largest batch's households.
+    ``worker_setup``, a module-level function, is called in each pool worker
+    with the national release tool before its first batch; tests install
+    stand-in engines with it. With ``workers`` and ``report_pool``, each run
+    hands ``report_pool`` its stage's name and ``{"plan": ...}`` once it is
+    planned, and, for a pooled plan, its plan and the pool's report
+    (``pool_report_record``) once the pool has closed (tracker task 3.1 · 2).
     """
 
     def __init__(
         self,
         *,
+        staging_h5: Path,
+        staging_sha256: str,
         summary_path: Path,
         hh_chunk: int,
-        workers: LocalMaterializeWorkerPlan | None = None,
-        batch_directory: Path | None = None,
+        batch_parent: Path,
+        workers: _LocalPoolPlanning | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
+        report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
-        if workers is not None and not workers.serial and batch_directory is None:
-            raise ValueError(
-                "Pooled take-up engine runs need a batch_directory for their "
-                "batch files."
-            )
-        self._summary_path = summary_path
-        self._hh_chunk = hh_chunk
-        self._workers = workers
-        self._batch_directory = (
-            None if batch_directory is None else Path(batch_directory)
-        )
-        self._worker_setup = worker_setup
-        self._files: MaterializeChunkFiles | None = None
-        self._written: _WrittenTakeUpView | None = None
-        self.records: list[dict[str, object]] = []
+        self.staging_h5 = Path(staging_h5)
+        self.staging_sha256 = staging_sha256
+        self.summary_path = summary_path
+        self.hh_chunk = hh_chunk
+        self.batch_parent = Path(batch_parent)
+        self.workers = workers
+        self.worker_setup = worker_setup
+        self.report_pool = report_pool
+        self._sets: list[_StagingBatchFiles] | None = None
+        self._frame_person_ids: np.ndarray | None = None
+        self._formula_owned: set[str] = set()
+        self._system = None
+        self._rules: ReviewedNullRules | None = None
 
     def __enter__(self) -> _TakeUpEngineRuns:
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            remove_chunk_files,
-        )
-
-        if self._batch_directory is not None:
-            remove_chunk_files(self._batch_directory)
         return self
 
-    def __exit__(self, *exc_info: object) -> None:
-        self._remove_files()
+    def __exit__(self, *_exception) -> None:
+        self.close()
 
-    def _remove_files(self) -> None:
-        if self._files is not None:
-            self._files.remove()
-        self._files = None
-        self._written = None
+    def close(self) -> None:
+        """Remove the batch file sets' directories and drop what the runs
+        read; a later run writes the sets again."""
 
-    def values(self, view, *, variable: str) -> np.ndarray:
-        """``variable`` for each of ``view``'s persons, in its person order."""
+        sets, self._sets = self._sets or [], None
+        self._frame_person_ids = None
+        self._system = None
+        self._rules = None
+        # Last written first: only the first set can have made the batch
+        # parent, which it removes only once the other set's directory is
+        # gone.
+        for staging_set in reversed(sets):
+            staging_set.remove()
 
-        if self._workers is None:
-            return _acs_engine_values(
-                view,
-                variable=variable,
-                summary_path=self._summary_path,
-                hh_chunk=self._hh_chunk,
+    @contextmanager
+    def with_frame(self, frame):
+        """The engine runs of one take-up step over ``frame``, the frame the
+        step was given (:class:`_TakeUpFrameRuns`). Leaving the block drops
+        the frame; the batch files stay for the next step's runs."""
+
+        runs = _TakeUpFrameRuns(self, frame)
+        try:
+            yield runs
+        finally:
+            runs.close()
+
+    def tax_benefit_system(self):
+        """The policyengine-us tax-benefit system a run reads an ACA input's
+        engine default from (:func:`_with_prepass_pending_defaults`): the one
+        the reviewed-null rules read, or one built for it, once."""
+
+        if self._system is None:
+            rules = self._rules
+            read = (
+                rules.context.system
+                if rules is not None and rules.context is not None
+                else None
             )
+            self._system = read if read is not None else _default_reviewed_null_system()
+        return self._system
+
+    def reviewed_null_rules(self) -> ReviewedNullRules:
+        """The staging register and the engine's inputs, read once
+        (:func:`read_reviewed_null_rules`); a refusal is kept in the rules
+        and raised by each run's fill decision."""
+
+        if self._rules is None:
+            self._rules = read_reviewed_null_rules(
+                self.summary_path, system=self._system
+            )
+        return self._rules
+
+    @property
+    def formula_owned(self) -> set[str]:
+        """The formula-owned columns the batch files leave out."""
+
+        return self._formula_owned
+
+    def staging_set(
+        self, frame: Frame, mask: np.ndarray, *, work: str
+    ) -> tuple[_StagingBatchFiles, bool]:
+        """The batch file set of ``mask``'s households, and whether this call
+        wrote it: the steps' first run writes both sets (``work`` names its
+        pass in a batch plan's refusal). A frame whose persons are not the
+        first run's, or a mask that is neither the first run's nor its
+        complement, is refused."""
+
+        written = self._sets is None
+        if written:
+            self._write_sets(frame, mask, work=work)
+        if not np.array_equal(
+            frame.table("person")["person_id"].to_numpy(), self._frame_person_ids
+        ):
+            raise RuntimeError(
+                "A take-up step handed its engine runs a frame whose persons "
+                "are not those of the frame the steps' batch files were "
+                "written from."
+            )
+        for staging_set in self._sets:
+            if np.array_equal(staging_set.mask, mask):
+                return staging_set, written and staging_set is self._sets[0]
+        raise RuntimeError(
+            "A take-up engine run's person mask is neither the steps' first "
+            "run's nor its complement, so no batch file set holds its "
+            "households."
+        )
+
+    def _write_sets(self, frame: Frame, mask: np.ndarray, *, work: str) -> None:
+        mask = np.array(mask, dtype=bool, copy=True)
+        self._frame_person_ids = frame.table("person")["person_id"].to_numpy(copy=True)
+        self._sets = []
+        try:
+            rules = self.reviewed_null_rules()
+            with _open_staging_households(
+                self.staging_h5, expected_sha256=self.staging_sha256
+            ) as staging:
+                self._formula_owned = _formula_owned_column_names(
+                    {
+                        entity: [
+                            *staging.columns(entity),
+                            *frame.table(entity).columns,
+                        ]
+                        for entity in frame.entities
+                    }
+                )
+                for set_mask in (mask, ~mask):
+                    if not set_mask.any():
+                        continue
+                    staging_set = _StagingBatchFiles(
+                        staging,
+                        frame.select(set_mask),
+                        staging_h5=self.staging_h5,
+                        mask=set_mask,
+                        hh_chunk=self.hh_chunk,
+                        batch_parent=self.batch_parent,
+                        formula_owned=self._formula_owned,
+                        rules=rules,
+                        work=work,
+                    )
+                    self._sets.append(staging_set)
+                    written_bytes = sum(
+                        Path(path).stat().st_size
+                        for path, _sha256 in staging_set.files.files
+                    )
+                    log(
+                        "take-up engine pre-pass: wrote "
+                        f"{len(staging_set.files)} batch file(s) of up to "
+                        f"{self.hh_chunk:,} households, every stored column, "
+                        f"{written_bytes:,} bytes, to {staging_set.directory[0]}"
+                    )
+        except BaseException:
+            self.close()
+            raise
+        gc.collect()
+
+
+class _TakeUpFrameRuns:
+    """One take-up step's engine runs over the frame it handed
+    :meth:`_TakeUpEngineRuns.with_frame`.
+
+    :meth:`values` and :meth:`aca_tax_units` give the step's engine
+    callables. Each call builds the view of the masked persons' households
+    from the frame with the columns the step hands it
+    (:func:`take_up_engine_view`): the frame holds only the columns the
+    steps read, so the view is narrow. As the engine-pass contract prepares
+    a view (:func:`_prepass_view_contract`), the formula-owned columns are
+    dropped and a column a later step assigns reads its engine default where
+    it is still null (:func:`_with_prepass_pending_defaults`), in a new frame
+    that replaces the view, so only the prepared view is kept while the
+    engine runs (microcosm#2198);
+    the reviewed-null fills are decided from the null counts of the run's
+    batch file set, the columns the steps assign counted on the view
+    instead (:func:`decide_reviewed_fills`, which refuses what the
+    whole-view fill refused), and a batch plan's refusal is raised. Each
+    batch of the run's set (:meth:`_TakeUpEngineRuns.staging_set`) is then
+    read from its file, given the view's cells of the columns the steps
+    assign (:data:`_TAKE_UP_CARRIED_COLUMNS`) and of those the step handed,
+    filled, and handed to the national release tool's per-batch function of
+    the run (:class:`_StagingBatchWorker`):
+
+    - in this process, one batch after another, with no request to plan a
+      pool, and when the plan keeps the run here (the setting's ``serial``,
+      one batch, or no room for one worker);
+    - otherwise in the national release tool's pooled runner
+      (``_run_input_batches_in_pool``), in pool workers of this tool's
+      :class:`_StagingBatchWorker`. The runner hands every batch the run's
+      arguments: an ACA run's target tables, a SNAP run's month-share option.
+
+    So each batch is the one the whole view gave before (tracker task
+    3.1 · 7). Results are placed by ID, as the national release tool's runs
+    place theirs: the value of each person, or for a SNAP run of each SPM
+    unit, in the view's order of that table, and for an ACA run each batch's
+    columns in a tax-unit table that the national tool's helpers set up from
+    the view and give their state take-up rates
+    (``_new_aca_source_tax_unit_table``, ``_aca_source_batch_placer``,
+    ``_with_state_take_up_rates``). An ID that is not in the view is refused,
+    as is a person, SPM unit or tax unit that no batch gave a value or row
+    (:meth:`_new_aca_table`). ``records`` holds, as run metadata, each run's
+    name, households, persons, plan, batch count, whether it wrote or reused
+    the batch files and wall time, for a run whose results are not by person
+    also their table (``entity``) and its row count, and for a pooled run its
+    pool's worker count and the pool's report.
+
+    :meth:`close` (leaving the ``with_frame`` block) drops the frame.
+    """
+
+    def __init__(self, engine: _TakeUpEngineRuns, frame) -> None:
+        self._engine = engine
+        self._frame = frame
+        self.records: list[dict[str, object]] = []
+
+    def close(self) -> None:
+        self._frame = None
+
+    def _view(self, mask, columns, *, entity: str):
+        if self._frame is None:
+            raise RuntimeError(
+                "A take-up engine callable was called after its step's "
+                "with_frame block ended."
+            )
+        return take_up_engine_view(self._frame, mask, columns, entity=entity)
+
+    def values(self, run: str):
+        """The engine callable of ``run`` (December SSI amounts, Medicaid
+        eligibility, or the SNAP month share): given a person mask and the
+        columns to set, the run's value for each row of its table in the
+        view, indexed by that table's ID: each person, or for a SNAP run each
+        SPM unit. Only the prepared view is kept while the engine runs, and it
+        is freed when the callable returns."""
+
+        def run_values(mask, columns) -> pd.Series:
+            return self._run(run, mask, columns)
+
+        return run_values
+
+    def aca_tax_units(self):
+        """The ACA step's engine callable: given a person mask, the tax-unit
+        columns to set and the target tables, the national release tool's ACA
+        source-input table over the view, one row per tax unit with its
+        ``tax_unit_id``. Only the prepared view is kept while the engine
+        runs, and it is freed when the callable returns."""
+
+        def table(mask, columns, tables) -> pd.DataFrame:
+            return self._run(ACA_SOURCE_INPUT_RUN, mask, columns, target_tables=tables)
+
+        return table
+
+    def _prepared(self, run: str, view, staging_set: _StagingBatchFiles, handed):
+        """``view`` prepared as the engine-pass contract prepared the whole
+        view, and its fills decided. Returns the prepared view, a new frame
+        that shares every column the preparation keeps (a frame's tables are
+        read-only), the columns each batch's unit carries, by table, and the
+        decided fills."""
+
+        engine = self._engine
+        entity = _TAKE_UP_RUNS[run].entity
+        # The units' cells are taken at the set's row positions, so every
+        # table must hold the set's rows in the set's order.
+        for table_name, set_ids in staging_set.ids.items():
+            if not np.array_equal(
+                view.table(table_name)[
+                    view.schema.entity_id_column(table_name)
+                ].to_numpy(),
+                set_ids,
+            ):
+                raise RuntimeError(
+                    f"The {INPUT_RUN_LABELS[run]} take-up run's view holds "
+                    f"other {table_name} rows, or the same in another order, "
+                    "than its batch files."
+                )
+        projected_tables = {}
+        for table_name in view.entities:
+            table = view.table(table_name)
+            held = sorted(set(table.columns) & engine.formula_owned)
+            for column in held:
+                del table[column]
+            if held:
+                projected_tables[table_name] = table
+        if projected_tables:
+            view = view.replace_tables(**projected_tables)
+        del projected_tables
+        if _prepass_pending_nulls(view):
+            view, pending = _with_prepass_pending_defaults(
+                view, engine.tax_benefit_system()
+            )
+            if pending:
+                log(f"pre-pass reads pending cells at the engine default: {pending}")
+        carried: dict[str, list[str]] = {}
+        for table_name, column in (
+            *_TAKE_UP_CARRIED_COLUMNS,
+            *((entity, column) for column in handed),
+        ):
+            if column in view.table(table_name).columns and column not in carried.get(
+                table_name, ()
+            ):
+                carried.setdefault(table_name, []).append(column)
+        carried_keys = {
+            (table_name, column)
+            for table_name, columns in carried.items()
+            for column in columns
+        }
+        rules = engine.reviewed_null_rules()
+        counts = [
+            {
+                key: count
+                for key, count in table_counts.items()
+                if key not in carried_keys
+            }
+            for batch_counts in staging_set.counts
+            for table_counts in batch_counts
+        ]
+        for table_name, columns in carried.items():
+            table = view.table(table_name)
+            counts.append(
+                count_reviewed_nulls(
+                    table_name,
+                    {column: table[column] for column in columns},
+                    reviewed_null_origin_tags(table_name, table),
+                    rules,
+                )
+            )
+        decision = decide_reviewed_fills(counts, rules, period=PERIOD)
+        del counts
+        if staging_set.plan_refusal is not None:
+            raise staging_set.plan_refusal
+        return view, carried, decision
+
+    def _run(
+        self,
+        run: str,
+        mask,
+        columns,
+        *,
+        target_tables=None,
+    ):
+        """One run over the view of the masked persons' households, built
+        for the run's table with ``columns`` set
+        (:func:`take_up_engine_view`). Only the prepared view is kept once it
+        is prepared (:meth:`_prepared`). Returns the run's value for each row
+        of its table, indexed by the table's IDs, or for the ACA run its
+        source-input table."""
+
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            plan_local_take_up_workers,
-        )
-        from microcosm.build.worker_pool import process_memory_bytes
-
+        engine = self._engine
         started = time.time()
-        loop_name, _batch_name, pass_name, _dtype = _TAKE_UP_ENGINE_FUNCTIONS[variable]
-        _prepass_view_contract(view, summary_path=self._summary_path)
-        work = f"Engine pre-pass {variable}"
-        plan = plan_local_take_up_workers(
-            self._workers,
-            parent_footprint_bytes=process_memory_bytes(os.getpid()),
-            batch_size=self._hh_chunk,
+        take_up_run = _TAKE_UP_RUNS[run]
+        entity = take_up_run.entity
+        handed = tuple(columns)
+        view = self._view(mask, columns, entity=entity)
+        del columns
+        staging_set, written = engine.staging_set(
+            self._frame,
+            np.asarray(mask, dtype=bool),
+            work=getattr(release_tool, take_up_run.pass_name),
         )
-        log(plan.describe(work))
+        view, carried, decision = self._prepared(run, view, staging_set, handed)
+        batches = staging_set.batches
+        plan = (
+            None
+            if engine.workers is None
+            else engine.workers.plan(
+                run,
+                units=len(batches),
+                maximum_batch_size=max(len(batch) for batch in batches),
+            )
+        )
+        if engine.report_pool is not None and plan is not None:
+            engine.report_pool(run, {"plan": plan.record()})
         record: dict[str, object] = {
-            "variable": variable,
+            "run": run,
             "households": int(view.n("household")),
             "persons": int(view.n("person")),
-            "plan": plan.record(),
+            "plan": None if plan is None else plan.record(),
+            "batches": len(batches),
+            "batch_files": "written" if written else "reused",
         }
-        if plan.serial:
-            # The same calls as a run without a plan, after the same
-            # preparation (which leaves a prepared view as it is).
-            values = getattr(release_tool, loop_name)(
-                view,
-                maximum_microsim_batch_size=self._hh_chunk,
-                refuse_population_aggregates=True,
-            )
-            gc.collect()
+        if entity != "person":
+            record["entity"] = entity
+            record[f"{entity}s"] = int(view.n(entity))
+        arguments = dict(take_up_run.arguments)
+        row_ids = None
+        if target_tables is None:
+            result, filled, place = self._new_values(run, view)
+            row_ids = np.array(view.table(entity)[f"{entity}_id"].to_numpy(), copy=True)
         else:
-            batch_plan = household_batch_plan(
-                view,
-                self._hh_chunk,
-                refuse_population_aggregates=True,
-                work=getattr(release_tool, pass_name),
+            result, filled, place = self._new_aca_table(view)
+            arguments["target_tables"] = target_tables
+        units = []
+        for batch_index, positions in enumerate(staging_set.row_positions):
+            units.append(
+                InputRunUnit(
+                    run=run,
+                    batch=batch_index,
+                    n_batches=len(batches),
+                    refuse_population_aggregates=(
+                        staging_set.refuse_population_aggregates
+                    ),
+                    columns={
+                        table_name: {
+                            column: view.table(table_name)[column].array.take(
+                                positions[table_name]
+                            )
+                            for column in columns
+                        }
+                        for table_name, columns in carried.items()
+                    },
+                )
             )
-            values = self._values_in_pool(
-                view, variable, plan, batch_plan, work=work, record=record
+        fills: _UnitFills = {
+            table_name: {
+                column: (fill.fill_value, fill.value_type)
+                for column, fill in table_fills.items()
+            }
+            for table_name, table_fills in decision.fills.items()
+        }
+        del decision
+        if plan is None or plan.serial:
+            self._run_here(
+                run, staging_set, units, place, fills=fills, arguments=arguments
             )
+        else:
+            self._run_in_pool(
+                run,
+                staging_set,
+                plan,
+                units,
+                place,
+                fills=fills,
+                arguments=arguments,
+                record=record,
+            )
+        del units
+        if not filled.all():
+            raise RuntimeError(
+                f"The {INPUT_RUN_LABELS[run]} take-up batches returned no value "
+                f"for {int((~filled).sum()):,} of the view's {len(filled):,} "
+                f"{entity} rows."
+            )
+        if target_tables is not None:
+            result = release_tool._with_state_take_up_rates(result, target_tables)
         record["wall_s"] = round(time.time() - started, 1)
         self.records.append(record)
         log(
-            f"{work}: {len(values):,} persons "
+            f"Engine pre-pass {INPUT_RUN_LABELS[run]} run: {len(result):,} "
+            f"{entity} rows of {record['households']:,} households "
             f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
         )
-        return values
+        if row_ids is None:
+            return result
+        return pd.Series(result, index=row_ids)
 
-    def _write_files(self, view, batches) -> None:
-        """Write each batch of ``view`` to its own file; remove the last view's."""
+    @staticmethod
+    def _new_values(
+        run: str, view
+    ) -> tuple[np.ndarray, np.ndarray, Callable[[object], None]]:
+        """The array of ``run``'s values over ``view``, zeros in its table's
+        row order, a flag per row saying whether a batch gave its value, and
+        the function that writes one batch's values into the first by ID and
+        sets the second."""
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            LocalMaterializeChunk,
-            MaterializeChunkFiles,
-        )
-
-        self._remove_files()
-        person_ids = view.table("person")["person_id"].to_numpy().copy()
-        household_ids = view.table("household")["household_id"].to_numpy().copy()
-        person_positions = pd.Series(
-            np.arange(len(person_ids), dtype=np.int64), index=person_ids
-        )
-        batch_person_positions: list[np.ndarray] = []
-
-        def chunks():
-            for batch_index, household_positions in enumerate(batches):
-                batch_frame = select_households_by_position(view, household_positions)
-                positions = person_positions.reindex(
-                    batch_frame.table("person")["person_id"].to_numpy()
-                ).to_numpy()
-                if np.isnan(positions).any():
-                    raise RuntimeError(
-                        "A take-up engine batch holds person_id values not "
-                        "present in its view's person table."
-                    )
-                batch_person_positions.append(positions.astype(np.int64))
-                yield LocalMaterializeChunk(
-                    chunk_index=batch_index,
-                    low=int(household_positions[0]),
-                    household_ids=household_ids[household_positions],
-                    frame=batch_frame,
-                )
-
-        self._files = MaterializeChunkFiles.write(self._batch_directory, chunks())
-        self._written = _WrittenTakeUpView(
-            person_ids=person_ids,
-            household_ids=household_ids,
-            columns=_WrittenTakeUpView.columns_of(view),
-            batches=tuple(np.array(batch, copy=True) for batch in batches),
-            batch_person_positions=tuple(batch_person_positions),
-        )
-        log(
-            f"take-up engine pre-pass: wrote {len(self._files)} batch file(s) of "
-            f"up to {self._hh_chunk:,} households to {self._batch_directory}"
-        )
-
-    def _values_in_pool(
-        self,
-        view: Frame,
-        variable: str,
-        plan: LocalTakeUpWorkerPlan,
-        batch_plan: HouseholdBatchPlan,
-        *,
-        work: str,
-        record: dict,
-    ) -> np.ndarray:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            LocalTakeUpBatch,
-            local_take_up_batch_values,
-            start_local_take_up_worker,
+        take_up_run = _TAKE_UP_RUNS[run]
+        entity = take_up_run.entity
+        id_column = f"{entity}_id"
+        row_ids = view.table(entity)[id_column].to_numpy()
+        values = np.zeros(len(row_ids), dtype=take_up_run.dtype)
+        filled = np.zeros(len(row_ids), dtype=bool)
+        row_positions = pd.Series(
+            np.arange(len(row_ids), dtype=np.int64), index=row_ids
         )
-        from microcosm.build.worker_pool import WorkerPool
 
-        batches = batch_plan.batches
-        reused = self._written is not None and self._written.matches(view, batches)
-        if not reused:
-            self._write_files(view, batches)
-        written = self._written
-        n_batches = len(batches)
-        jobs = []
-        person = view.table("person")
-        for batch_index in range(n_batches):
-            cells = None
-            if reused and ACS_LOCAL_SSI_TAKE_UP_COLUMN in person:
-                cells = person[ACS_LOCAL_SSI_TAKE_UP_COLUMN].array.take(
-                    written.batch_person_positions[batch_index]
+        def place(batch_result) -> None:
+            batch_ids, batch_values = batch_result
+            for array, batch_array in ((values, batch_values), (filled, True)):
+                release_tool._place_batch_values_by_id(
+                    array,
+                    row_positions,
+                    batch_ids,
+                    batch_array,
+                    unknown_ids_message=(
+                        f"A {INPUT_RUN_LABELS[run]} take-up batch returned "
+                        f"{id_column} values not present in its view's {entity} "
+                        "table."
+                    ),
                 )
-            jobs.append(
-                LocalTakeUpBatch(
-                    batch_index=batch_index, batches=n_batches, ssi_take_up=cells
-                )
+
+        return values, filled, place
+
+    @staticmethod
+    def _new_aca_table(
+        view,
+    ) -> tuple[pd.DataFrame, np.ndarray, Callable[[pd.DataFrame], None]]:
+        """The ACA run's tax-unit table over ``view`` before its batches run
+        (the national release tool's ``_new_aca_source_tax_unit_table``), a
+        flag per tax unit saying whether a batch gave its row, and the
+        function that writes one batch's columns into the table by tax-unit
+        ID (``_aca_source_batch_placer``, which refuses an unknown ID) and
+        sets the flags. A tax unit no batch gives a row would otherwise keep
+        the values the table starts with, as ineligible (review of PR
+        #2236)."""
+
+        import build_us_fiscal_refresh_release as release_tool
+
+        table = release_tool._new_aca_source_tax_unit_table(view)
+        place_columns = release_tool._aca_source_batch_placer(table)
+        filled = np.zeros(len(table), dtype=bool)
+        row_positions = pd.Series(
+            np.arange(len(table), dtype=np.int64),
+            index=table["tax_unit_id"].to_numpy(),
+        )
+
+        def place(batch_tax_unit: pd.DataFrame) -> None:
+            place_columns(batch_tax_unit)
+            release_tool._place_batch_values_by_id(
+                filled,
+                row_positions,
+                batch_tax_unit["tax_unit_id"].to_numpy(),
+                True,
+                unknown_ids_message=(
+                    f"A {INPUT_RUN_LABELS[ACA_SOURCE_INPUT_RUN]} take-up batch "
+                    "returned tax_unit_id values not present in its view's "
+                    "tax_unit table."
+                ),
             )
-        del person
-        values = np.zeros(
-            len(written.person_ids), dtype=_TAKE_UP_ENGINE_FUNCTIONS[variable][3]
-        )
-        settings = plan.pool_settings(batches=n_batches)
-        batch_stats: list[dict[str, object]] = []
-        with WorkerPool(
-            settings,
-            unit_function=local_take_up_batch_values,
-            initializer=start_local_take_up_worker,
-            initargs=(
-                __name__,
-                str(Path(__file__).resolve()),
-                _LOCAL_TOOL_SHA256,
-                self._files.files,
-                variable,
-                batch_plan.refuse_population_aggregates,
-                self._worker_setup,
-            ),
-            describe_unit=lambda _position, job: (
-                f"{work} batch {job.batch_index + 1}/{n_batches}"
-            ),
-            # One line when the pool starts holding batches for lack of free
-            # memory and one when it stops, as the build's other pools print
-            # (tracker task 2.6 · 3).
-            report_hold=functools.partial(release_tool._print_pool_hold, work),
-        ) as pool:
-            for result in pool.map(jobs):
-                if result.refusal is not None:
-                    # The engine refused the batch in a worker: raised here,
-                    # as the serial loop raises it, so the step ends with its
-                    # own message.
-                    raise ValueError(result.refusal)
-                positions = written.batch_person_positions[result.batch_index]
-                if not np.array_equal(
-                    result.person_ids, written.person_ids[positions]
-                ) or len(result.values) != len(positions):
-                    raise RuntimeError(
-                        f"{work} batch {result.batch_index + 1}/{n_batches} "
-                        "returned values for other persons than its view's."
-                    )
-                values[positions] = result.values
-                batch_stats.append(
-                    {
-                        "batch": result.batch_index + 1,
-                        "of": n_batches,
-                        "persons": len(positions),
-                        "wall_s": round(result.wall_seconds, 1),
-                        "worker_pid": result.worker_pid,
-                        "worker_footprint_gb": _gigabytes(result.footprint_bytes),
-                        "worker_peak_gb": _gigabytes(result.peak_footprint_bytes),
-                    }
-                )
-                del result
-            report = pool.report()
-        collect_pass_garbage()
-        # Each worker's peak: the largest of its batches' peaks (Anthony, 7
-        # December 2026); None for a worker whose footprint cannot be read.
-        worker_peaks: dict[str, float | None] = {}
-        for stat in batch_stats:
-            worker = str(stat["worker_pid"])
-            known = [
-                peak
-                for peak in (worker_peaks.get(worker), stat["worker_peak_gb"])
-                if peak is not None
-            ]
-            worker_peaks[worker] = max(known) if known else None
-        record.update(
-            batches=n_batches,
-            batch_files="reused" if reused else "written",
-            pool_workers=settings.workers,
-            pool=dataclasses.asdict(report),
-            batch_stats=batch_stats,
-            worker_peak_gb=worker_peaks,
-        )
-        return values
 
+        return table, filled, place
 
-class _TakeUpEngineWorker:
-    """A take-up pool worker's state: one run's batch files, the variable and
-    the refusal setting (``start_local_take_up_worker`` makes it)."""
-
-    def __init__(
+    def _run_here(
         self,
-        files: Sequence[tuple[str, str]],
-        variable: str,
-        refuse_population_aggregates: bool,
-        worker_setup: Callable[[ModuleType], None] | None,
+        run: str,
+        staging_set: _StagingBatchFiles,
+        units: list[InputRunUnit],
+        place: Callable[[Any], None],
+        *,
+        fills: _UnitFills,
+        arguments: dict[str, Any],
+    ) -> None:
+        """Compute each unit in this process, one after another, as a pool
+        worker computes it, and place its values; the first batch that
+        raises stops the run with its own exception."""
+
+        # The build process's own national tool: nothing to check it against.
+        worker = _StagingBatchWorker(
+            staging_set.files.files, run, arguments, None, fills, None
+        )
+        for unit in units:
+            values = worker.compute(unit)
+            with automatic_gc_suspended():
+                place(values)
+                del values
+            collect_batch_garbage()
+        del worker
+        collect_pass_garbage()
+
+    def _run_in_pool(
+        self,
+        run: str,
+        staging_set: _StagingBatchFiles,
+        plan,
+        units: list[InputRunUnit],
+        place: Callable[[Any], None],
+        *,
+        fills: _UnitFills,
+        arguments: dict[str, Any],
+        record: dict[str, object],
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
-        from microcosm.build.us_runtime.local_materialize_pool import (
-            MaterializeChunkFiles,
+        from microcosm.build.worker_pool import pool_report_record
+
+        engine = self._engine
+        settings = _local_pool_settings(plan, units=len(units))
+        # The national runner prints the run's line, and one line when the
+        # pool starts holding batches for lack of free memory and one when it
+        # stops (tracker task 2.6 · 3), naming the national run.
+        report = release_tool._run_input_batches_in_pool(
+            staging_set.files,
+            units,
+            place,
+            run=run,
+            settings=settings,
+            worker_setup=None,
+            arguments=arguments,
+            worker=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _LOCAL_TOOL_SHA256,
+                "_StagingBatchWorker",
+                (
+                    engine.worker_setup,
+                    fills,
+                    (
+                        release_tool.__name__,
+                        str(Path(release_tool.__file__).resolve()),
+                        release_tool._RELEASE_TOOL_SHA256,
+                    ),
+                ),
+            ),
         )
-
-        if worker_setup is not None:
-            worker_setup(release_tool)
-        self._release_tool = release_tool
-        self._batches = MaterializeChunkFiles(files)
-        self._function_name = _TAKE_UP_ENGINE_FUNCTIONS[variable][1]
-        self._refuse = refuse_population_aggregates
-
-    def values(self, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
-        """Read batch ``job.batch_index``'s file, and only it, set the SSI
-        take-up cells the job carries, and compute the run's variable with
-        the national release tool's per-batch function; the result carries
-        the person IDs that function returns with its values.
-
-        A ``ValueError`` from the engine (a refusal, such as an engine that
-        computed a population-wide sum) comes back as the result's
-        ``refusal``: the materialize process raises it, so the step ends with
-        the serial step's message, and the pool does not retry a batch that
-        would be refused again.
-        """
-
-        from microcosm.build.us_runtime.local_take_up_pool import (
-            FootprintPeakSampler,
-            LocalTakeUpBatchResult,
+        if engine.report_pool is not None:
+            engine.report_pool(
+                run, {"plan": plan.record(), "pool": pool_report_record(report)}
+            )
+        record.update(
+            pool_workers=settings.workers,
+            pool=dataclasses.asdict(report),
         )
-        from microcosm.build.worker_pool import process_memory_bytes
-
-        started = time.time()
-        function = getattr(self._release_tool, self._function_name)
-        values = None
-        refusal = None
-        with FootprintPeakSampler() as footprint, automatic_gc_suspended():
-            frame = self._batches[job.batch_index].frame
-            person = frame.table("person")
-            if job.ssi_take_up is not None:
-                if len(job.ssi_take_up) != len(person):
-                    raise RuntimeError(
-                        f"Take-up batch {job.batch_index + 1}/{job.batches} "
-                        f"carries {len(job.ssi_take_up)} SSI take-up cell(s) for "
-                        f"{len(person)} person(s)."
-                    )
-                person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
-            person_ids = person["person_id"].to_numpy().copy()
-            try:
-                batch_person_ids, batch_values = function(
-                    frame,
-                    refuse_population_aggregates=self._refuse,
-                    batch=job.batch_index + 1,
-                    batches=job.batches,
-                )
-            except ValueError as error:
-                refusal = str(error)
-            else:
-                person_ids = np.asarray(batch_person_ids).copy()
-                values = np.asarray(batch_values)
-            del frame, person
-        collect_batch_garbage()
-        return LocalTakeUpBatchResult(
-            batch_index=job.batch_index,
-            person_ids=person_ids,
-            values=values,
-            wall_seconds=time.time() - started,
-            worker_pid=os.getpid(),
-            footprint_bytes=process_memory_bytes(os.getpid()),
-            peak_footprint_bytes=footprint.peak_bytes,
-            refusal=refusal,
-        )
-
-
-def _gigabytes(count: int | None) -> float | None:
-    """A byte count in gigabytes (10^9 bytes), to two decimals."""
-
-    return None if count is None else round(count / 1e9, 2)
 
 
 #: Never-default columns that a later materialize stage assigns on ACS rows:
@@ -4682,14 +6296,15 @@ def _prepass_pending_nulls(view) -> bool:
     return False
 
 
-def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
-    """Read a pending column's null cells at the engine default, in place.
+def _with_prepass_pending_defaults(view, system) -> tuple[Frame, dict[str, int]]:
+    """Read a pending column's null cells at the engine default.
 
     Only a pre-pass view gets this: the cells read what the reviewed fill
     gave them before their stage existed (for the ACA inputs, take-up
     ``True``, a ratio of ``1.0`` and no price response), and the stage fills
     them before materialize's engine pass, whose fill refuses a null there.
-    Returns the cells read so, by column. Both pre-passes read these ACS
+    Returns the view with those cells filled, and how many there were, by
+    column. Both pre-passes read these ACS
     cells at their defaults before the ACA stage assigns them; from
     policyengine-us 2.180.7 Medicaid's adult-group child-coverage test reads
     takes_up_aca_if_eligible, so the pre-passes' Medicaid read sees the
@@ -4697,6 +6312,7 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     """
 
     read: dict[str, int] = {}
+    filled_columns: dict[str, dict[str, pd.Series]] = {}
     for entity, column in _PREPASS_PENDING_COLUMNS:
         table = view.table(entity)
         if column not in table.columns:
@@ -4711,19 +6327,26 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
             filled = filled.astype(bool)
         elif value_type is float:
             filled = filled.astype(np.float64)
-        table[column] = filled
+        filled_columns.setdefault(entity, {})[column] = filled
         read[f"{entity}.{column}"] = int(missing.sum())
-    return read
+    for entity, columns in filled_columns.items():
+        view = view.with_columns(entity, **columns)
+    return view, read
 
 
-def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
-    """Materialize's engine-pass contract on a pre-pass view, in place.
+def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
+    """The frame that materialize's engine-pass contract makes of a pre-pass view.
 
     The classifier of :func:`project_input_only`, without its copy, then the
-    reviewed-null fill. The view is the stage's own copy of its households,
-    so both steps edit it in place: a pre-pass never holds a second copy of
-    the rows. A column a later materialize stage assigns reads its engine
-    default where it is still null (:func:`_with_prepass_pending_defaults`).
+    reviewed-null fill. The frame it returns shares every column that neither
+    step changes with the view, so a pre-pass never holds a second copy of
+    the rows. Its caller keeps the returned frame in place of the view, so
+    the columns the fill replaces are freed before the engine runs. (The
+    take-up steps' engine runs, :class:`_TakeUpFrameRuns`, apply the same
+    contract to their views and batches in parts instead, deciding the fills
+    from their batch files, tracker task 3.1 · 7.) A column a later
+    materialize stage assigns reads its engine default where it is still
+    null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
     ``system`` is built for it alone when not given; otherwise the
     reviewed-null fill resolves its own, as it did before the ACA stage
@@ -4733,65 +6356,35 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
     """
 
     formula_owned = _formula_owned_columns(view)
+    projected_tables = {}
     for entity in view.entities:
         table = view.table(entity)
         held = sorted(set(table.columns) & formula_owned)
+        for column in held:
+            # ``drop`` would copy the columns that stay in the same pandas
+            # block, while the stage still holds the view. ``del`` copies
+            # nothing; the dropped column's memory stays with the block's.
+            del table[column]
         if held:
-            table.drop(columns=held, inplace=True)
+            projected_tables[entity] = table
+    if projected_tables:
+        view = view.replace_tables(**projected_tables)
     if system is None and _prepass_pending_nulls(view):
         from policyengine_us import CountryTaxBenefitSystem
 
         system = CountryTaxBenefitSystem()
     if system is not None:
-        pending = _with_prepass_pending_defaults(view, system)
+        view, pending = _with_prepass_pending_defaults(view, system)
         if pending:
             log(f"pre-pass reads pending cells at the engine default: {pending}")
-    fill_reviewed_nulls(view, summary_path, period=PERIOD, system=system)
-
-
-def _acs_engine_aca_tax_units(
-    view, target_tables, *, summary_path: Path, hh_chunk: int
-) -> pd.DataFrame:
-    """The fiscal lane's ACA tax-unit table over a pre-pass view (#1720).
-
-    The ACA stage calls this on the donor households, then on the ACS
-    households, as :func:`_acs_engine_values` serves the SSI and Medicaid
-    stage: the same in-place contract, then the fiscal lane's own batched
-    ``_aca_source_tax_unit_table_batched`` in chunks of ``hh_chunk``
-    households, one chunk's simulation at a time, with the same refusal of
-    population aggregates on every view.
-    """
-
-    import build_us_fiscal_refresh_release as release_tool
-    from policyengine_us import Microsimulation
-
-    started = time.time()
-    _prepass_view_contract(view, summary_path=summary_path)
-    table = release_tool._aca_source_tax_unit_table_batched(
-        view,
-        target_tables,
-        microsimulation_cls=Microsimulation,
-        maximum_microsim_batch_size=hh_chunk,
-        refuse_population_aggregates=True,
+    view, _fills, _drift = fill_reviewed_nulls(
+        view, summary_path, period=PERIOD, system=system
     )
-    gc.collect()
-    log(
-        f"Engine pre-pass ACA tax units: {len(table):,} tax units "
-        f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
-    )
-    return table
+    return view
 
 
 def _with_local_ssi_medicaid_take_up(
-    frame,
-    *,
-    seed: int,
-    targets: dict,
-    summary_path: Path,
-    hh_chunk: int,
-    workers: LocalMaterializeWorkerPlan | None = None,
-    batch_directory: Path | None = None,
-    worker_setup: Callable[[ModuleType], None] | None = None,
+    frame, *, seed: int, targets: dict, engine: _TakeUpEngineRuns
 ):
     """Assign and gate ACS-row SSI and Medicaid take-up (microcosm#1022).
 
@@ -4802,34 +6395,29 @@ def _with_local_ssi_medicaid_take_up(
     and CMS counts on the pooled weights, measured with the same two engine
     passes over the donor households (microcosm#1060 review).
 
-    With ``workers``, materialize's plan, each engine run plans its own
-    workers and runs its batches in the shared worker pool, from batch files
-    in ``batch_directory`` (:class:`_TakeUpEngineRuns`); the receipt's
-    ``engine_prepass`` records each run's plan and pool as ``engine_runs``.
-    ``worker_setup``, a module-level function, is called in each pool worker
-    with the national release tool before its first batch; tests install a
-    stand-in engine with it.
+    The step hands each engine callable a person mask and the columns to
+    set; the callable builds its view from ``frame`` with them and runs the
+    engine as ``engine`` says, in this process or in the shared worker pool
+    (:class:`_TakeUpEngineRuns`). With a request to plan pools, the receipt's
+    ``engine_prepass`` records each of the step's runs, its plan and its pool
+    as ``engine_runs``.
     """
 
     started = time.time()
-    with _TakeUpEngineRuns(
-        summary_path=summary_path,
-        hh_chunk=hh_chunk,
-        workers=workers,
-        batch_directory=batch_directory,
-        worker_setup=worker_setup,
-    ) as engine:
+    thresholds = _local_entry_thresholds("us_local_ssi_medicaid_take_up_materialize")
+    with engine.with_frame(frame) as runs:
         try:
             frame, receipt = with_acs_local_ssi_medicaid_take_up(
                 frame,
                 seed=seed,
+                acs_local_ssi_band_relative_tolerance=thresholds[
+                    "acs_local_ssi_band_relative_tolerance"
+                ],
                 ssi_band_targets=targets["ssi_band_targets"],
                 medicaid_state_targets=targets["medicaid_state_targets"],
                 medicaid_substitutions=targets["medicaid_substitutions"],
-                uncapped_ssi=lambda view: engine.values(view, variable="uncapped_ssi"),
-                medicaid_eligibility=lambda view: engine.values(
-                    view, variable="is_medicaid_eligible"
-                ),
+                uncapped_ssi=runs.values(DECEMBER_SSI_RUN),
+                medicaid_eligibility=runs.values(MEDICAID_ELIGIBILITY_RUN),
             )
         except ValueError as exc:
             raise SystemExit(
@@ -4838,27 +6426,22 @@ def _with_local_ssi_medicaid_take_up(
             ) from exc
     receipt["engine_prepass"].update(
         stage_wall_s=round(time.time() - started, 1),
-        hh_chunk=hh_chunk,
+        hh_chunk=engine.hh_chunk,
         peak_rss_gb=round(rss(), 2),
     )
-    if workers is not None:
-        receipt["engine_prepass"]["engine_runs"] = engine.records
-    gate = shadow_gate(
-        "us_local_ssi_medicaid_take_up_materialize",
-        lambda: acs_local_ssi_medicaid_take_up_signal_gate(frame, receipt=receipt),
-        lambda: EvidenceContext(
-            frame=frame, artifacts={"ssi_medicaid_receipt": receipt}
-        ),
+    if engine.workers is not None:
+        receipt["engine_prepass"]["engine_runs"] = runs.records
+    # The check run stops the step here when the check blocks; the receipt
+    # records the verdict under the gate's own name.
+    gate = _local_check(
+        "local.ssi_medicaid_take_up_materialize",
+        EvidenceContext(frame=frame, artifacts={"ssi_medicaid_receipt": receipt}),
     )
     receipt["gate"] = {
-        "name": gate.name,
+        "name": ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
         "passed": gate.passed,
         "failures": list(gate.failures),
     }
-    if not gate.passed:
-        raise SystemExit(
-            "ACS local SSI/Medicaid take-up gate failed: " + "; ".join(gate.failures)
-        )
     for program in ("ssi", "medicaid"):
         entry = receipt[program]
         log(
@@ -4946,7 +6529,7 @@ def _with_recorded_ssi_medicaid_take_up(frame, receipt: dict, path: Path):
 
 
 def _with_local_aca_take_up(
-    frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
+    frame, *, seed: int, targets: dict, engine: _TakeUpEngineRuns
 ):
     """Assign the ACS rows' ACA inputs and grade them (#1720, #1985).
 
@@ -4959,49 +6542,52 @@ def _with_local_aca_take_up(
     pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
 
-    The grade is report-only: it goes into the receipt and the diagnostic
-    shadow entry, a failure is logged, and the stage goes on. Only an input
-    the stage cannot run on stops it.
+    The grade is report-only: its entry in us/checks.json is diagnostic, so
+    the check run records it and never stops the stage on it. It goes
+    into the receipt, a failure is logged, and the stage goes on; a grade
+    that cannot run is recorded as a failure, with the check run's line. Only
+    an input the stage cannot run on stops it.
+
+    The step hands its engine callable a person mask, the tax-unit columns to
+    set and the target tables; the callable builds its view from ``frame``
+    with them and computes the fiscal lane's ACA source-input run over it as
+    ``engine`` says, in this process or in the shared worker pool
+    (:class:`_TakeUpEngineRuns`, tracker task 3.1 · 5). With a request to
+    plan pools, the receipt's ``engine_prepass`` records both runs as
+    ``engine_runs``.
     """
 
     started = time.time()
-    try:
-        frame, receipt = with_acs_local_aca_take_up(
-            frame,
-            seed=seed,
-            target_tables=targets["target_tables"],
-            aca_tax_units=lambda view, tables: _acs_engine_aca_tax_units(
-                view, tables, summary_path=summary_path, hh_chunk=hh_chunk
-            ),
-            period=PERIOD,
-        )
-    except ValueError as exc:
-        raise SystemExit(
-            f"ACS local ACA take-up stage failed ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}): {exc}"
-        ) from exc
+    with engine.with_frame(frame) as runs:
+        try:
+            frame, receipt = with_acs_local_aca_take_up(
+                frame,
+                seed=seed,
+                target_tables=targets["target_tables"],
+                aca_tax_units=runs.aca_tax_units(),
+                period=PERIOD,
+            )
+        except ValueError as exc:
+            raise SystemExit(
+                "ACS local ACA take-up stage failed "
+                f"({ACS_LOCAL_ACA_TAKE_UP_ISSUE}): {exc}"
+            ) from exc
     receipt["engine_prepass"].update(
         stage_wall_s=round(time.time() - started, 1),
-        hh_chunk=hh_chunk,
+        hh_chunk=engine.hh_chunk,
         peak_rss_gb=round(rss(), 2),
     )
-    try:
-        # Report-only: the entry's criticality is diagnostic.
-        gate = shadow_gate(
-            "us_local_aca_take_up_materialize",
-            lambda: acs_local_aca_take_up_signal_gate(frame, receipt=receipt),
-            lambda: EvidenceContext(frame=frame, artifacts={"aca_receipt": receipt}),
-        )
-        grade = {
-            "name": gate.name,
-            "passed": gate.passed,
-            "failures": list(gate.failures),
-        }
-    except Exception as error:  # noqa: BLE001 - the grade never stops the stage
-        grade = {
-            "name": ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
-            "passed": False,
-            "failures": [f"the grade could not run: {error!r}"],
-        }
+    if engine.workers is not None:
+        receipt["engine_prepass"]["engine_runs"] = runs.records
+    gate = _local_check(
+        "local.aca_take_up_materialize",
+        EvidenceContext(frame=frame, artifacts={"aca_receipt": receipt}),
+    )
+    grade = {
+        "name": ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
+        "passed": gate.passed,
+        "failures": list(gate.failures),
+    }
     receipt["gate"] = {**grade, "report_only": True}
     if not grade["passed"]:
         log(
@@ -5127,6 +6713,237 @@ def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _snap_fill_reviewed_income_nulls(
+    summary_path: Path, *, dtypes: Mapping | None = None, engine=None, system=None
+) -> tuple[str, ...]:
+    """Person columns the engine pass fills with what the joint SNAP fill reads
+    for a null: zero, or False for ``is_household_head``.
+
+    The fill's income ratio reads a null input that way; the released file
+    holds the engine default there only for a column :func:`fill_reviewed_nulls`
+    fills. So a column is listed only if the fill reads it as a default
+    (:data:`SNAP_FILL_NULL_AS_DEFAULT_COLUMNS`) and that pass fills it: an
+    engine input the register names, neither a declared dataset source input
+    nor a :data:`NEVER_DEFAULT_FILLED` column, whose default, filled and cast
+    as that fill does it into a null of the column's type in ``dtypes`` (the
+    person table's; a float column without them), is zero (False for the head
+    flag).
+    """
+
+    context = _reviewed_null_context(summary_path, engine=engine, system=system)
+    columns = []
+    for entity, column in sorted(context.register):
+        if (
+            entity != "person"
+            or column not in SNAP_FILL_NULL_AS_DEFAULT_COLUMNS
+            or column not in context.input_names
+            or column in context.declared
+            or (entity, column) in NEVER_DEFAULT_FILLED
+            or column not in context.system.variables
+        ):
+            continue
+        fill_value, _kind = _resolve_engine_default(context.system, column)
+        value_type = getattr(context.system.variables[column], "value_type", None)
+        # A null as the column holds it (an empty column of its type, extended
+        # by one row), filled as the pass fills it.
+        dtype = (dtypes or {}).get(column, np.float64)
+        null = pd.Series([], dtype=dtype).reindex([0])
+        if _fill_reads_as_snap_null(column, null, fill_value, value_type):
+            columns.append(column)
+    return tuple(columns)
+
+
+def _fill_reads_as_snap_null(column: str, null, fill_value, value_type) -> bool:
+    """Whether the engine pass fills ``null`` with what the joint SNAP fill
+    reads for a null: False for ``is_household_head``, zero for an income
+    column."""
+
+    try:
+        filled = _filled_values(null, fill_value, value_type).iloc[0]
+    except (TypeError, ValueError):
+        # A null the pass can't fill this way isn't one it fills with that.
+        return False
+    is_bool = isinstance(filled, bool | np.bool_)
+    if column == "is_household_head":
+        return is_bool and not filled
+    return (
+        not is_bool
+        and isinstance(filled, int | float | np.integer | np.floating)
+        and filled == 0
+    )
+
+
+def _with_local_snap_take_up(
+    frame, *, seed: int, targets: dict, engine: _TakeUpEngineRuns
+):
+    """Assign and gate the ACS SPM units' SNAP take-up (microcosm#1712 part B).
+
+    Runs the national ``snap_state_take_up`` stage on the ACS rows
+    (:func:`~microcosm.build.us_runtime.acs_local_snap_take_up.with_acs_local_snap_take_up`):
+    reporters anchor, the others draw at the state's rate, ordered by the
+    donor's fill factors, and are count-calibrated to what the donor
+    rows leave of each state's FNS households on the pooled weights. Each
+    SPM unit counts by its share of 2024's months with a positive
+    ``snap_if_takes_up``, from two engine pre-passes: over the donor
+    households, then over the ACS households. It runs after the other
+    take-up stages, so the pre-pass reads the take-up they assigned, and
+    before materialize's engine pass, so the SNAP targets materialize on the
+    assignment. A failed gate stops the stage before the hours of
+    materialization.
+
+    It owns the final value of ``takes_up_snap_if_eligible`` on ACS rows:
+    the engine-free stage's national-rate draw only fills the column for the
+    pre-pass.
+
+    The step hands its engine callable a person mask and no column to set;
+    the callable builds its view from ``frame`` and runs the engine as
+    ``engine`` says, in this process or in the shared worker pool
+    (:class:`_TakeUpEngineRuns`). With a request to plan pools, the receipt's
+    ``engine_prepass`` records both runs as ``engine_runs``.
+    """
+
+    started = time.time()
+    # A joint donor's fill reads the ACS persons' income: a null there reads as
+    # zero only where the staging register fills it with that default.
+    reviewed_income_nulls = (
+        _snap_fill_reviewed_income_nulls(
+            engine.summary_path, dtypes=frame.table("person").dtypes.to_dict()
+        )
+        if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
+        else ()
+    )
+    with engine.with_frame(frame) as runs:
+        try:
+            frame, receipt = with_acs_local_snap_take_up(
+                frame,
+                seed=seed,
+                state_targets=targets["state_targets"],
+                benefit_month_share=runs.values(SNAP_ELIGIBILITY_RUN),
+                fill_propensity=targets["fill_propensity"],
+                fill_propensity_source=targets["fill_propensity_source"],
+                reviewed_income_nulls=reviewed_income_nulls,
+            )
+        except ValueError as exc:
+            raise SystemExit(
+                "ACS local SNAP take-up stage failed "
+                f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+            ) from exc
+    receipt["engine_prepass"].update(
+        stage_wall_s=round(time.time() - started, 1),
+        hh_chunk=engine.hh_chunk,
+        peak_rss_gb=round(rss(), 2),
+    )
+    if engine.workers is not None:
+        receipt["engine_prepass"]["engine_runs"] = runs.records
+    # The check run stops the step here when the check blocks; the receipt
+    # records the verdict under the gate's own name.
+    gate = _local_check(
+        "local.snap_take_up_materialize",
+        EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
+    )
+    receipt["gate"] = {
+        "name": ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
+        "passed": gate.passed,
+        "failures": list(gate.failures),
+    }
+    national = receipt["national"]
+    moved = receipt["engine_free_draw"]
+    log(
+        f"ACS take-up {ACS_LOCAL_SNAP_TAKE_UP_COLUMN}: "
+        f"{national['assigned_households']:,.0f} average-month households for "
+        f"a residual of {national['residual_target']:,.0f}; "
+        f"{moved['acs_units_changed']:,} ACS SPM unit(s) moved from the "
+        "engine-free draw, and the weighted share of ACS SPM units taking up "
+        f"went from {moved['weighted_take_up_share_before']:.3f} to "
+        f"{moved['weighted_take_up_share_after']:.3f}"
+    )
+    return frame, receipt
+
+
+def _write_snap_take_up(frame, path: Path) -> str:
+    """Record the ACS SPM units' SNAP take-up; return the file sha256."""
+
+    assignment = acs_local_snap_take_up_assignment(frame)
+    spm_unit_ids = assignment["spm_unit_id"].to_numpy()
+    if spm_unit_ids.dtype == object:
+        spm_unit_ids = spm_unit_ids.astype(str)
+    with Path(path).open("wb") as handle:
+        np.savez(
+            handle,
+            spm_unit_id=spm_unit_ids,
+            **{
+                ACS_LOCAL_SNAP_TAKE_UP_COLUMN: assignment[
+                    ACS_LOCAL_SNAP_TAKE_UP_COLUMN
+                ].to_numpy(dtype=bool)
+            },
+        )
+    return _sha256(path)
+
+
+def _recorded_snap_take_up(identity: dict, checkpoint_dir: Path):
+    """The ACS SNAP take-up materialize assigned, or refuse.
+
+    Returns the run-identity receipt and the recorded assignment file. A
+    checkpoint without a passing receipt, or whose file is missing or
+    changed, was materialized with the ACS rows' SNAP take-up at the
+    engine-free stage's national-rate draw, or cannot prove what it
+    calibrated against.
+    """
+
+    receipt = identity.get("acs_local_snap_take_up")
+    recorded = receipt.get("assignment_file") if isinstance(receipt, dict) else None
+    gate = receipt.get("gate") if isinstance(receipt, dict) else None
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("issue") != ACS_LOCAL_SNAP_TAKE_UP_ISSUE
+        or receipt.get("method") != ACS_LOCAL_SNAP_TAKE_UP_METHOD
+        or type(receipt.get("seed")) is not int
+        or not isinstance(receipt.get("assigned_sha256"), str)
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+        or not isinstance(recorded, dict)
+        or recorded.get("name") != ACS_SNAP_TAKE_UP_FILENAME
+        or not isinstance(recorded.get("sha256"), str)
+    ):
+        raise SystemExit(
+            "run_identity.json records no passing ACS local SNAP take-up "
+            f"assignment ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the checkpoint was "
+            "materialized with the ACS rows' SNAP take-up at the engine-free "
+            "national-rate draw. Re-run --stage materialize."
+        )
+    path = Path(checkpoint_dir) / ACS_SNAP_TAKE_UP_FILENAME
+    if not path.is_file() or _sha256(path) != recorded["sha256"]:
+        raise SystemExit(
+            f"The recorded ACS SNAP take-up assignment {path} is missing or "
+            f"changed since materialize ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}). Re-run "
+            "--stage materialize."
+        )
+    return receipt, path
+
+
+def _with_recorded_snap_take_up(frame, receipt: dict, path: Path):
+    """Apply the recorded ACS SNAP take-up; refuse a mismatch.
+
+    The frame holds the engine-free stage's draw on ACS rows until then,
+    re-derived from its recorded seed; this replaces it with the assignment
+    materialize calibrated against.
+    """
+
+    columns = ("spm_unit_id", ACS_LOCAL_SNAP_TAKE_UP_COLUMN)
+    try:
+        with np.load(path, allow_pickle=False) as recorded:
+            table = pd.DataFrame({column: recorded[column] for column in columns})
+        return with_recorded_acs_local_snap_take_up(
+            frame, table, assigned_sha256=receipt["assigned_sha256"]
+        )
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit(
+            "The consumer export cannot reproduce the ACS SNAP take-up "
+            f"materialize calibrated against ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): "
+            f"{exc} Re-run --stage materialize against this staging file."
+        ) from exc
+
+
 def _cd_holdout_fraction(args) -> float:
     """The CD holdout fraction this run draws (0 when there is no CD surface)."""
 
@@ -5144,8 +6961,9 @@ def _attach_pro_rata_populations(targets: list[dict], cd_populations: dict) -> N
     """Give each district SOI target its district and state populations.
 
     The pro-rata baseline allocates the state parent by these; both come
-    from the PUMA ladder's 119th-plan district overlap populations, so a
-    state's district shares sum to one. The shared
+    from the compiled district population rows, each district's ACS age bands
+    nested in its state's Census age groups (microcosm#2036), so a state's
+    district shares sum to one. The shared
     :func:`microcosm.build.target_holdouts.attach_population_shares` reads the
     district hold-out's declared fields (microcosm#1728).
     """
@@ -5176,34 +6994,158 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
     if unpopulated:
         raise SystemExit(
             f"{len(unpopulated)} district SOI target(s) have no positive "
-            "ladder district or state population for the pro-rata "
+            "compiled district or state population for the pro-rata "
             f"baseline (e.g. {unpopulated[:3]}); refusing before the solve."
         )
 
 
-def _local_materialize_workers(args):
-    """How this run's materialize chunks run, printed.
+#: The pooled-stage planner's stage for the materialize stage's household
+#: chunks (``LOCAL_AREA_STAGES``, tracker task 3.1 · 2): its records' name.
+MATERIALIZE_CHUNKS_STAGE = "materialize_chunks"
 
-    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` and the machine decide
-    (:func:`~microcosm.build.us_runtime.local_materialize_pool.plan_local_materialize_workers`),
-    for engine batches of ``--batch`` households. A setting that is not one,
-    or a machine without room for one worker, stops the stage.
+
+class _LocalPoolPlanning:
+    """The materialize stage's request to plan each of its pools when the
+    pool starts (tracker tasks 3.1 · 2 and 3.1 · 5): its household chunks, and
+    the take-up steps' engine runs.
+
+    Made when the stage starts, before anything is hashed or loaded: it
+    checks ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` in ``environment``, which
+    its pools share, and reads ``model``, the stage cost model (the
+    packaged one when ``None``), so a setting that is not one, or a model
+    that cannot be read, stops the stage there. :meth:`plan` then plans one
+    pool with the pooled-stage planner's local-area stage of that name
+    (``LOCAL_AREA_STAGES``), as the release build plans its input runs
+    (``plan_input_run_workers``): from this process's memory footprint at
+    that moment, 1 GiB for the pool's results, the pool's units and its
+    largest engine batch's households, ``environment``'s
+    ``MICROCOSM_MEMORY_BUDGET`` and ``MICROCOSM_MAX_CORES``, and the model
+    read at ``sample_fraction``, the run's sample fraction. One unit, no
+    room for one worker, or a footprint that cannot be read runs the pool's
+    units in this process, and the plan says why. ``total_memory_bytes``
+    and ``usable_cores`` replace the machine's readings, for tests. (A plain
+    class, for the reason :class:`_TakeUpRun` gives.)
     """
 
-    from microcosm.build.us_runtime.local_materialize_pool import (
-        LocalMaterializeWorkersError,
-        plan_local_materialize_workers,
+    def __init__(
+        self,
+        environment: Mapping[str, str] = os.environ,
+        *,
+        model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
+        total_memory_bytes: int | None = None,
+        usable_cores: int | None = None,
+    ) -> None:
+        stage = LOCAL_AREA_STAGES[MATERIALIZE_CHUNKS_STAGE]
+        try:
+            requested_workers(stage, environment.get(stage.workers_setting, ""))
+        except PoolPlanError as error:
+            raise SystemExit(str(error)) from None
+        if model is None:
+            try:
+                model = load_stage_cost_model()
+            except StageCostModelError as error:
+                raise SystemExit(str(error)) from None
+        self.environment = environment
+        self.model = model
+        self.sample_fraction = float(sample_fraction)
+        self.total_memory_bytes = total_memory_bytes
+        self.usable_cores = usable_cores
+
+    def plan(
+        self, stage_name: str, *, units: int, maximum_batch_size: int | None
+    ) -> PooledStagePlan:
+        """Plan the pool of ``stage_name`` for ``units`` units whose largest
+        engine batch holds ``maximum_batch_size`` households, now; printed."""
+        from microcosm.build.us_runtime.input_run_pool import plan_input_run_workers
+        from microcosm.build.worker_pool import process_memory_bytes
+
+        try:
+            plan = plan_input_run_workers(
+                stage_name,
+                self.environment,
+                footprint_bytes=process_memory_bytes(os.getpid()),
+                batches=units,
+                maximum_batch_size=maximum_batch_size,
+                total_memory_bytes=self.total_memory_bytes,
+                usable_cores=self.usable_cores,
+                model=self.model,
+                sample_fraction=self.sample_fraction,
+                stages=LOCAL_AREA_STAGES,
+            )
+        except PoolPlanError as error:
+            raise SystemExit(str(error)) from None
+        log(plan.describe())
+        return plan
+
+
+def _plan_materialize_chunks(
+    planning: _LocalPoolPlanning, *, households: int, hh_chunk: int, batch: int
+) -> PooledStagePlan | None:
+    """The pool of ``households`` households' chunks of up to ``hh_chunk``,
+    planned now: one unit per chunk, and the largest engine batch, which is
+    ``batch`` households (``--batch``) or, for ``0`` (each chunk in one
+    simulation) or a chunk smaller than that, the largest chunk's
+    households. ``None`` for no households, which make no chunk."""
+    if households < 1:
+        return None
+    largest_chunk = min(hh_chunk, households)
+    return planning.plan(
+        MATERIALIZE_CHUNKS_STAGE,
+        units=-(-households // hh_chunk),
+        maximum_batch_size=largest_chunk if batch <= 0 else min(batch, largest_chunk),
     )
 
-    try:
-        plan = plan_local_materialize_workers(batch_size=args.batch)
-    except LocalMaterializeWorkersError as error:
-        raise SystemExit(str(error)) from None
-    log(plan.describe())
-    return plan
+
+def _local_pool_settings(plan: PooledStagePlan, *, units: int) -> WorkerPoolSettings:
+    """A pooled plan's pool settings for ``units`` units: at most one worker
+    per unit, and this process's policyengine-us lock-check record in each
+    worker's environment, as the release build's pools hand them on
+    (``_release_pool_settings``). Workers otherwise inherit this process's
+    environment, its thread variables included."""
+    import build_us_fiscal_refresh_release as release_tool
+
+    settings = plan.pool_settings()
+    if settings is None:
+        raise ValueError(f"The {plan.stage.name} plan runs in this process.")
+    return release_tool._release_pool_settings(settings, units=units)
 
 
-def do_materialize(args) -> None:
+def _local_planning_sample_fraction(args) -> float:
+    """The sample fraction the stage cost model is read at for the
+    materialize stage's pools: ``--sample-fraction`` below 1, else 1.0, as
+    the run's resource plan records it (:func:`_local_resource_plan`)."""
+    fraction = getattr(args, "sample_fraction", None)
+    return 1.0 if fraction is None or fraction >= 1 else float(fraction)
+
+
+def _local_materialize_workers(args) -> _LocalPoolPlanning:
+    """The materialize stage's request to plan its pools when each starts
+    (:class:`_LocalPoolPlanning`), at the run's sample fraction. A setting
+    that is not one, or a stage cost model that cannot be read, stops the
+    stage here."""
+    return _LocalPoolPlanning(sample_fraction=_local_planning_sample_fraction(args))
+
+
+@_local_gate_stage("materialize")
+def do_materialize(
+    args,
+    *,
+    worker_setup: Callable[[ModuleType], None] | None = None,
+    report_pool: Callable[[str, dict[str, object]], None] | None = None,
+) -> None:
+    """Run the ``materialize`` stage for ``args``.
+
+    ``worker_setup``, a module-level function, goes to the take-up steps'
+    engine runs and to the engine pass's chunks: each pool worker calls it
+    with the national release tool before its first batch or chunk. A build
+    passes none; tests install stand-in engines with it.
+
+    ``report_pool``, when given, receives each of the stage's pools' plan
+    and, once the pool has closed, its report (``main`` sends them to
+    telemetry, tracker task 3.1 · 2).
+    """
+
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
@@ -5236,7 +7178,8 @@ def do_materialize(args) -> None:
         else None
     )
     # microcosm#1760, decision 4: the compile makes the population rows, each
-    # state's Census total with the ladder's district and county shares.
+    # state's Census total with its districts' ACS age band totals
+    # (microcosm#2036) and the ladder's county shares.
     population_ladder = population_ladder_input(
         args.ladder,
         geographies,
@@ -5273,14 +7216,16 @@ def do_materialize(args) -> None:
             "reviewed_engine_input_nulls register."
         )
     staging_summary = _load_json(summary_path)
-    # microcosm#1020/#1021/#1022: refuse a pre-change staging run
-    # (including one without the native SNAP receipt anchor) before hashing
-    # or loading.
+    # microcosm#1020/#1021/#1022/#1023: refuse a pre-change staging run
+    # (including one without the native SNAP receipt anchor or the ACS
+    # SPM-unit split) before hashing or loading.
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     _require_staging_engine(staging_summary)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -5295,8 +7240,16 @@ def do_materialize(args) -> None:
         args.feed, compiled=compiled
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
+    # microcosm#1712 part B: and the FNS state households the ACS SNAP
+    # take-up stage scales, with the donor's fill factors.
+    snap_targets = acs_local_snap_take_up_targets(
+        args.feed,
+        compiled=compiled,
+        donor_snap_take_up=getattr(args, "donor_snap_take_up", None),
+    )
     del compiled
-    # Tracker task 2.5 · 1: how the engine pass's household chunks run, read
+    # Tracker tasks 2.5 · 1 and 3.1 · 2: the request to plan the stage's
+    # pools when each starts, whose setting and stage cost model are read
     # before anything is hashed or loaded.
     materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
@@ -5305,6 +7258,10 @@ def do_materialize(args) -> None:
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
     )
+    # The frame holds the pension columns when the file stores them
+    # (_materialize_columns). Check the actual person schema before the
+    # first engine pass.
+    _require_local_pensions(staging_summary, frame.table("person").columns)
     gc.collect()
     log(
         f"loaded staging frame households={frame.n('household')} "
@@ -5315,44 +7272,77 @@ def do_materialize(args) -> None:
     # engine pass materializes the Medicaid enrollment targets, and record the
     # assignment for the consumer export.
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    # Tracker task 2.5 · 2: its engine runs plan their pool workers from the
-    # same setting as the chunks, with this process's footprint and
-    # --hh-chunk.
-    frame, ssi_medicaid = _with_local_ssi_medicaid_take_up(
-        frame,
-        seed=args.seed,
-        targets=ssi_medicaid_targets,
+    # Tracker task 3.1 · 4a: the take-up runs and the engine pass write their
+    # batch files in new directories in the checkpoint directory and remove
+    # them when they return or raise. A killed run leaves them; they are
+    # removed here, before the first step writes any, with those that runs
+    # before tracker tasks 3.1 · 4a and 3.1 · 5 left under their own names.
+    # Only directories are removed.
+    for prefix in MATERIALIZE_BATCH_DIRECTORY_PREFIXES:
+        for leftover in remove_leftover_batch_directories(
+            args.checkpoint_dir, prefix=prefix
+        ):
+            log(
+                f"materialize: removed the batch directory {leftover} an "
+                "earlier run left"
+            )
+    # Tracker tasks 2.5 · 2, 3.1 · 5 and 3.1 · 7: one context for the three
+    # take-up steps' engine runs, which plan their pool workers from the same
+    # setting as the chunks, with this process's footprint and --hh-chunk.
+    # Their first run reads the staging H5 hashed above once more and writes
+    # its households in batch files in the checkpoint directory, which the
+    # context removes when the steps are done.
+    with _TakeUpEngineRuns(
+        staging_h5=args.staging_h5,
+        staging_sha256=staging_sha,
         summary_path=summary_path,
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
-        batch_directory=args.checkpoint_dir / TAKE_UP_BATCH_DIRECTORY,
-    )
-    del ssi_medicaid_targets
-    ssi_medicaid["assignment_file"] = {
-        "name": ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
-        "sha256": _write_ssi_medicaid_take_up(
-            frame, args.checkpoint_dir / ACS_SSI_MEDICAID_TAKE_UP_FILENAME
-        ),
-    }
-    gc.collect()
-    # microcosm#1720: assign the ACS tax units' ACA take-up and plan ratio.
-    # Medicaid eligibility bars the credit and reads SSI receipt, so this
-    # follows the SSI assignment. Recorded for calibrate and the export.
-    frame, aca = _with_local_aca_take_up(
-        frame,
-        seed=args.seed,
-        targets=aca_targets,
-        summary_path=summary_path,
-        hh_chunk=args.hh_chunk,
-    )
-    del aca_targets
-    aca["assignment_file"] = {
-        "name": ACS_ACA_TAKE_UP_FILENAME,
-        "sha256": _write_aca_take_up(
-            frame, args.checkpoint_dir / ACS_ACA_TAKE_UP_FILENAME
-        ),
-    }
-    gc.collect()
+        batch_parent=args.checkpoint_dir,
+        worker_setup=worker_setup,
+        report_pool=report_pool,
+    ) as take_up_engine:
+        frame, ssi_medicaid = _with_local_ssi_medicaid_take_up(
+            frame, seed=args.seed, targets=ssi_medicaid_targets, engine=take_up_engine
+        )
+        del ssi_medicaid_targets
+        ssi_medicaid["assignment_file"] = {
+            "name": ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
+            "sha256": _write_ssi_medicaid_take_up(
+                frame, args.checkpoint_dir / ACS_SSI_MEDICAID_TAKE_UP_FILENAME
+            ),
+        }
+        gc.collect()
+        # microcosm#1720: assign the ACS tax units' ACA take-up and plan ratio.
+        # Medicaid eligibility bars the credit and reads SSI receipt, so this
+        # follows the SSI assignment. Recorded for calibrate and the export.
+        frame, aca = _with_local_aca_take_up(
+            frame, seed=args.seed, targets=aca_targets, engine=take_up_engine
+        )
+        del aca_targets
+        aca["assignment_file"] = {
+            "name": ACS_ACA_TAKE_UP_FILENAME,
+            "sha256": _write_aca_take_up(
+                frame, args.checkpoint_dir / ACS_ACA_TAKE_UP_FILENAME
+            ),
+        }
+        gc.collect()
+        # microcosm#1712 part B: assign the ACS SPM units' SNAP take-up with the
+        # national state stage, after its own engine pre-passes. It comes last
+        # of the take-up stages, so the pre-passes read the SSI, Medicaid and
+        # ACA take-up assigned above (SNAP's income counts SSI), and it owns the
+        # final value on ACS rows. Recorded for calibrate and the export.
+        frame, snap = _with_local_snap_take_up(
+            frame, seed=args.seed, targets=snap_targets, engine=take_up_engine
+        )
+        del snap_targets
+        snap["assignment_file"] = {
+            "name": ACS_SNAP_TAKE_UP_FILENAME,
+            "sha256": _write_snap_take_up(
+                frame, args.checkpoint_dir / ACS_SNAP_TAKE_UP_FILENAME
+            ),
+        }
+        gc.collect()
 
     started = time.time()
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -5361,41 +7351,73 @@ def do_materialize(args) -> None:
         (args.checkpoint_dir / name).unlink(missing_ok=True)
     if getattr(args, "gate_report", None) is not None:
         Path(args.gate_report).unlink(missing_ok=True)
-    # microcosm#922: a county with ladder population but no household gets a
-    # fixed number of same-PUMA households before any measure is built; the
-    # frame returned carries their rewritten county columns. On a county SOI
-    # surface, a county whose households all store an AGI of 0 gets
-    # households with an AGI too (microcosm#1661), so the AGI comes first.
-    household_agi = (
-        _household_agi(
-            frame, summary_path, period=PERIOD, hh_chunk=args.hh_chunk, batch=args.batch
+    # Tracker task 3.1 · 8: the frame keeps only the columns materialize
+    # loads. The county income pass and the engine pass's chunks read every
+    # other column of a chunk of households at a time from the staging H5
+    # hashed above, open once more here. An exit stack rather than a `with`
+    # block, so that the reader can be checked, closed and dropped once the
+    # chunk files are written, before the chunks' pool is planned; a failure
+    # before that closes it on the way out.
+    with ExitStack() as staging_reading:
+        staging = staging_reading.enter_context(
+            _open_staging_households(args.staging_h5, expected_sha256=staging_sha)
         )
-        if _needs_county_soi_support(args, geographies)
-        else None
-    )
-    frame = county_surface.check_support(
-        frame, populations, args, household_agi=household_agi
-    )
-    del household_agi
-    # The engine materializes the admin rows. The county rows' matrix rows are
-    # their parents' rows split by county, or the households' own rows
-    # (county_surface.attach_surface).
-    engine_specs, _county_specs = county_surface.engine_and_county_specs(registry.specs)
-    with prepare_materialize_chunks(
-        frame,
-        engine_specs,
-        hh_chunk=args.hh_chunk,
-        batch=args.batch,
-        period=PERIOD,
-        dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
-        summary_path=summary_path,
-        fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
-        workers=materialize_workers,
-        chunk_directory=args.checkpoint_dir / "materialize_chunks",
-    ) as chunks:
-        frame = chunks.frame_after_chunks(frame)
-        gc.collect()
-        materialized = chunks.materialize()
+        # microcosm#922: a county with ladder population but no household
+        # gets a fixed number of same-PUMA households before any measure is
+        # built; the frame returned carries their rewritten county columns.
+        # On a county SOI surface, a county whose households all store an AGI
+        # of 0 gets households with an AGI too (microcosm#1661), so the AGI
+        # comes first.
+        household_agi = (
+            _household_agi(
+                frame,
+                staging,
+                summary_path,
+                staging_h5=args.staging_h5,
+                period=PERIOD,
+                hh_chunk=args.hh_chunk,
+                batch=args.batch,
+            )
+            if _needs_county_soi_support(args, geographies)
+            else None
+        )
+        frame = county_surface.check_support(
+            frame, populations, args, household_agi=household_agi
+        )
+        del household_agi
+        # The engine materializes the admin rows. The county rows' matrix rows
+        # are their parents' rows split by county, or the households' own rows
+        # (county_surface.attach_surface).
+        engine_specs, _county_specs = county_surface.engine_and_county_specs(
+            registry.specs
+        )
+        with prepare_materialize_chunks(
+            frame,
+            engine_specs,
+            staging=staging,
+            staging_h5=args.staging_h5,
+            hh_chunk=args.hh_chunk,
+            batch=args.batch,
+            period=PERIOD,
+            dropped_manifest_path=args.checkpoint_dir / "held_back_columns.json",
+            summary_path=summary_path,
+            fills_manifest_path=args.checkpoint_dir / "reviewed_null_fills.json",
+            workers=materialize_workers,
+            batch_parent=args.checkpoint_dir,
+            report_pool=report_pool,
+            worker_setup=worker_setup,
+        ) as chunks:
+            frame = chunks.frame_after_chunks(frame)
+            # The chunk files are written. Refuse a staging H5 that changed
+            # while it was read (LegacyCalibratedUSH5Households.require_unchanged),
+            # close it and drop every reference to it, so that the pool's plan
+            # reads this process's footprint without the reader's decoded
+            # text columns; a refusal leaves through the chunks' context,
+            # which removes their files.
+            staging_reading.close()
+            del staging
+            gc.collect()
+            materialized = chunks.materialize()
     admin_matrix = materialized.matrix
     compiled_specs = materialized.compiled_specs
     chunk_stats = materialized.chunk_stats
@@ -5416,9 +7438,12 @@ def do_materialize(args) -> None:
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
     county_surface.attach_county_populations(admin_roles, populations, args)
 
+    scored_only = None
     if args.soi_mode == SOI_MODE_STATE_CD:
         _attach_pro_rata_populations(admin_roles, populations["cd"])
         _require_pro_rata_populations(admin_roles)
+        # microcosm#1731: before the draw, which then never sees these rows.
+        scored_only = cd_surface.assign_scored_only_roles(admin_roles)
     pop_roles, pop_matrix, pop_dropped = population_targets(
         frame,
         populations,
@@ -5448,6 +7473,11 @@ def do_materialize(args) -> None:
         f"CD holdout: {holdout['held_units']}/{holdout['eligible_units']} units, "
         f"{holdout['held_targets']} district targets held out of calibration"
     )
+    if scored_only is not None:
+        log(
+            f"CD scored-only: {scored_only['scored_only_targets']} district "
+            f"targets in {scored_only['scored_only_units']} units never train"
+        )
     matrix = sparse.vstack([admin_matrix, pop_matrix], format="csr")
     del admin_matrix, pop_matrix
     struct = extract_struct_tables(
@@ -5500,11 +7530,13 @@ def do_materialize(args) -> None:
                 "state_population": state_population,
                 "soi_mode": args.soi_mode,
                 "cd_holdout": holdout_identity,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "acs_local_take_up": take_up,
                 "acs_local_ssi_medicaid_take_up": ssi_medicaid,
                 "acs_local_aca_take_up": aca,
+                "acs_local_snap_take_up": snap,
             },
             indent=2,
         )
@@ -5526,6 +7558,7 @@ def do_materialize(args) -> None:
                 "target_levels_left_out": surface.levels_left_out,
                 "state_population": state_population,
                 "cd_holdout": holdout,
+                "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
                 "sampling": sampling,
                 "materialize_peak_rss_gb": round(rss(), 3),
@@ -5552,6 +7585,18 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    # microcosm#1731: older code gave no scored-only roles, so its district
+    # rows of those measures would train.
+    if (
+        identity.get("soi_mode") == SOI_MODE_STATE_CD
+        and "cd_scored_only" not in identity
+    ):
+        raise SystemExit(
+            "The run identity is a state_cd materialization without "
+            "cd_scored_only: it was materialized before the scored-only "
+            "district measures (microcosm#1731), so its district rows of those "
+            "measures would train. Re-run --stage materialize."
+        )
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -5562,6 +7607,13 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         )
     return identity
 
+
+#: The QA stage's two SNAP reports (microcosm#1712): #1714's held-out
+#: caseload composition at the release's weights, and the calibration's state
+#: SNAP rows, target against fitted. Informational, never graded.
+QA_SNAP_COMPOSITION_FILENAME = "us_snap_caseload_composition_holdout.json"
+QA_SNAP_STATE_FIT_FILENAME = "us_snap_state_fit.json"
+QA_SNAP_REPORT_FILENAMES = (QA_SNAP_COMPOSITION_FILENAME, QA_SNAP_STATE_FIT_FILENAME)
 
 #: Outputs of the calibrate stage that describe one materialization; a new
 #: materialize removes them so none can outlive the surface it described.
@@ -5574,6 +7626,7 @@ CALIBRATION_OUTPUT_FILENAMES = (
     "consumer_export.json",
     "consumer_reviewed_null_fills.json",
     "spine_qa.json",
+    *QA_SNAP_REPORT_FILENAMES,
 )
 
 
@@ -6253,19 +8306,25 @@ def calibration_evidence(
 ) -> dict:
     """The sparse-surface evidence the calibration summary adds.
 
-    The CD holdout scored against the pro-rata baseline, and ESS over rows
-    and distinct households with household-weight share by spine, at the
-    design and the calibrated weights. With the checkpoint directory and run
-    identity, a county run also scores its held-out ACS validation families
-    (microcosm#922), which never reach the loss. ``county_target_loss_cap``
-    is the cap the county evidence is scored at when the county rows have a
-    cap of their own; ``None`` scores it at ``target_loss_cap``.
+    The CD holdout and the scored-only district targets (microcosm#1731),
+    each scored against the pro-rata baseline; ESS over rows and distinct
+    households with household-weight share by spine, and what the weights do
+    to each district (``weight_origin``); and the fit of every target row by
+    family, level and role (``fit_by_family_level_role``), at the design and
+    the calibrated weights. All of it is report-only. With the checkpoint
+    directory and run identity, a county run also scores its held-out ACS
+    validation families (microcosm#922), which never reach the loss.
+    ``county_target_loss_cap`` is the cap the county evidence is scored at
+    when the county rows have a cap of their own; ``None`` scores it at
+    ``target_loss_cap``.
     """
 
     origin = _origin_columns(frame)
+    targets = np.asarray([float(record["value"]) for record in roles])
     return {
         "n_targets_on_surface": len(roles),
         "n_holdout_targets": len(cd_surface.holdout_rows(roles)),
+        "n_scored_only_targets": len(cd_surface.scored_only_rows(roles)),
         "checkpoint_matrix": {
             "format": "csr_float32",
             "shape": [int(x) for x in matrix.shape],
@@ -6275,12 +8334,29 @@ def calibration_evidence(
             "design": cd_surface.weight_origin_summary(design_weights, **origin),
             "calibrated": cd_surface.weight_origin_summary(weights, **origin),
         },
+        "fit_by_family_level_role": cd_surface.fit_by_family_level_role(
+            roles,
+            targets,
+            {
+                "design": cd_surface.row_estimates(matrix, design_weights),
+                "calibrated": cd_surface.row_estimates(matrix, weights),
+            },
+            cap=target_loss_cap,
+        ),
         "cd_holdout": cd_surface.score_cd_holdout(
             roles,
             matrix,
             design_weights=design_weights,
             final_weights=weights,
             cap=target_loss_cap,
+        ),
+        "cd_scored_only": cd_surface.score_cd_scored_only(
+            roles,
+            matrix,
+            design_weights=design_weights,
+            final_weights=weights,
+            cap=target_loss_cap,
+            receipt=(identity or {}).get("cd_scored_only"),
         ),
         **county_surface.calibration_evidence(
             frame,
@@ -6297,6 +8373,36 @@ def calibration_evidence(
     }
 
 
+def checkpoint_families(args) -> str:
+    """The ``--families`` the checkpoint was materialized with, for calibrate's records.
+
+    ``materialize_rss.json`` lists them, and package's refresh recipe reads
+    the same list. The records keep the comma-joined string ``--families``
+    takes, so a run that passes one flag at every stage records the bytes it
+    did before (microcosm#2055). A receipt that names no families gives this
+    run's ``--families``: the receipt has named them since microcosm#528 and
+    calibrate refuses a checkpoint from before microcosm#1720, so only a
+    checkpoint without its receipt takes the flag. A run whose ``--families``
+    differs is told so, not refused: an omitted flag and a typed default
+    look alike.
+    """
+
+    recorded = _load_json(Path(args.checkpoint_dir) / "materialize_rss.json").get(
+        "families"
+    )
+    if recorded is None:
+        return args.families
+    families = recorded if isinstance(recorded, str) else ",".join(recorded)
+    if families != args.families:
+        log(
+            f"calibrate: the checkpoint was materialized with --families "
+            f"{families}; the records name those, not this run's --families "
+            f"{args.families} (microcosm#2055)."
+        )
+    return families
+
+
+@_local_gate_stage("calibrate")
 def do_calibrate(args) -> None:
     # The checkout's code identity as this stage starts, before it loads or
     # solves anything. The write reads it again and refuses if the commit or
@@ -6305,6 +8411,9 @@ def do_calibrate(args) -> None:
     from microcosm.calibrate import write_calibration_diagnostics
 
     identity = _verify_run_identity(args)
+    # microcosm#2055: the records name the checkpoint's families, read before
+    # anything is solved.
+    families = checkpoint_families(args)
     # Refuse a pre-#1019 checkpoint before hours of solving, not at export.
     _recorded_take_up(identity)
     # Likewise a checkpoint materialized from a pre-#1020, pre-#1021 or
@@ -6316,6 +8425,8 @@ def do_calibrate(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     # microcosm#1661: and a donor of another lineage whose inherited
     # limitations nobody reviewed. Calibrate fixes the commit package accepts,
     # so the entry must be in the checkout before the solve starts.
@@ -6325,6 +8436,8 @@ def do_calibrate(args) -> None:
     _recorded_ssi_medicaid_take_up(identity, args.checkpoint_dir)
     # microcosm#1720: likewise the recorded ACS ACA take-up and plan ratio.
     _recorded_aca_take_up(identity, args.checkpoint_dir)
+    # microcosm#1712 part B: and the recorded ACS SNAP take-up.
+    _recorded_snap_take_up(identity, args.checkpoint_dir)
     _apply_county_solver_profile(args, identity=identity)
     frame, design_weights, registry, roles, matrix = load_checkpoint_surface(
         args.checkpoint_dir, identity
@@ -6348,7 +8461,8 @@ def do_calibrate(args) -> None:
     )
     log(
         f"calibrate: households={n_households}, targets={len(target_set)} "
-        f"trained + {len(roles) - len(target_set)} held out, "
+        f"trained + {len(cd_surface.holdout_rows(roles))} held out + "
+        f"{len(cd_surface.scored_only_rows(roles))} scored only, "
         f"nnz={matrix.nnz:,}, design_total={design_weights.sum():,.0f}"
     )
     log(
@@ -6513,7 +8627,7 @@ def do_calibrate(args) -> None:
         "weights_sha256": _weights_digest(result.weights),
         "households": n_households,
         "n_targets": result.problem.n_targets,
-        "families": args.families,
+        "families": families,
         "geographies": identity.get("geographies", args.geographies),
         "soi_mode": identity.get("soi_mode"),
         "matrix_format": result.options["matrix_format"],
@@ -6579,13 +8693,14 @@ def do_calibrate(args) -> None:
     )
 
     holdout = summary["cd_holdout"]
+    scored_only = summary.get("cd_scored_only") or {}
     outcome = write_calibration_diagnostics(
         result,
         args.checkpoint_dir / "calibration_diagnostics.json",
         target_registry=registry,
         build={
             "dataset_role": "non_default_local_area",
-            "families": args.families,
+            "families": families,
             "geographies": identity.get("geographies", args.geographies),
             "soi_mode": identity.get("soi_mode"),
             "epochs": args.epochs,
@@ -6636,6 +8751,14 @@ def do_calibrate(args) -> None:
             f"{holdout['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
             "abs rel error"
             if holdout.get("n_targets")
+            else ""
+        )
+        + (
+            f"; CD scored-only {scored_only['n_targets']} targets: calibrated "
+            f"{scored_only['calibrated']['mean_abs_rel_error']:.2%} vs pro-rata "
+            f"{scored_only['pro_rata_baseline']['mean_abs_rel_error']:.2%} mean "
+            "abs rel error"
+            if scored_only.get("n_targets")
             else ""
         )
     )
@@ -6752,7 +8875,7 @@ CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
     "source_person_id",
     # with_recorded_acs_local_ssi_medicaid_take_up.
     *ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS,
-    # refuse_unassigned_us_esi_premiums.
+    # refuse_us_esi_premium_nulls.
     *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
     # with_live_stored_inputs.
     RETIRED_WIC_INPUT,
@@ -6878,13 +9001,13 @@ def _staging_frame_for_calibrated_write(staging: _StagingRead):
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(household_weights, WeightKind.CALIBRATED)},
     )
     refuse_denied_frame(frame, consumer=_CALIBRATED_EXPORT_CONSUMER)
-    canonicalize_frame_string_dtypes(
+    frame = canonicalize_frame_string_dtypes(
         frame, boundary=_STAGING_LOAD_BOUNDARY, in_place=True
     )
     _check_unloaded_person_objects(staging.readers["person"], listed)
@@ -6960,8 +9083,8 @@ class _StreamedEntityPlan:
         self.memory = memory
         self.positions = positions
         self.window = window
-        #: Staged column name -> (fill value, variable value type).
-        self.fills: dict[str, tuple] = {}
+        #: Staged column name -> its decided reviewed-null fill.
+        self.fills: dict[str, ReviewedFill] = {}
         #: Stored dtype of every column.
         self.dtypes: dict[str, object] = {}
         self.nullable_boolean_columns: list[str] = []
@@ -7023,8 +9146,7 @@ class _StreamedEntityPlan:
         result = {}
         for column, series in self.staged_series(columns).items():
             if column in self.fills:
-                fill_value, value_type = self.fills[column]
-                series = _filled_values(series, fill_value, value_type)
+                series = _reviewed_filled_values(series, self.fills[column])
             if isinstance(series.dtype, pd.BooleanDtype):
                 raise TypeError(
                     f"Staging column {self.entity}.{column} loaded as nullable "
@@ -7059,9 +9181,8 @@ class _StreamedEntityPlan:
             for column in staged:
                 chunk = rows.pop(column)
                 if column in self.fills:
-                    fill_value, value_type = self.fills[column]
-                    chunk = _filled_values(
-                        pd.Series(chunk, copy=False), fill_value, value_type
+                    chunk = _reviewed_filled_values(
+                        pd.Series(chunk, copy=False), self.fills[column]
                     ).to_numpy()
                 values[column] = chunk
         return {column: values[column] for column in columns}
@@ -7096,44 +9217,6 @@ def _final_export_series(series: pd.Series, *, entity: str, column: str):
     return materialized.table[column], column in materialized.missing_columns
 
 
-def _copied_fill_failures(plan, *, rows: int) -> dict[str, Exception]:
-    """The first exception each copied column's fill raises, if any.
-
-    Applies each fill the plan records, a row range at a time for columns
-    read in row ranges and whole for the others, and keeps nothing else.
-    """
-
-    failures: dict[str, Exception] = {}
-    in_ranges = [column for column in plan.fills if plan.reader.is_row_readable(column)]
-    for start in range(0, rows if in_ranges else 0, plan.window):
-        stop = min(start + plan.window, rows)
-        wanted = [column for column in in_ranges if column not in failures]
-        if not wanted:
-            break
-        chunk = _staged_rows(
-            plan.reader, wanted, start, stop, plan.positions, plan.window
-        )
-        for column in wanted:
-            fill_value, value_type = plan.fills[column]
-            try:
-                _filled_values(
-                    pd.Series(chunk.pop(column), copy=False), fill_value, value_type
-                )
-            except Exception as error:
-                failures[column] = error
-    for group in plan.whole_staged_groups():
-        wanted = [column for column in group if column in plan.fills]
-        if not wanted:
-            continue
-        for column, series in plan.staged_series(wanted).items():
-            fill_value, value_type = plan.fills[column]
-            try:
-                _filled_values(series, fill_value, value_type)
-            except Exception as error:
-                failures[column] = error
-    return failures
-
-
 def _streamed_calibrated_tables(
     args,
     staging: _StagingRead,
@@ -7156,7 +9239,6 @@ def _streamed_calibrated_tables(
     the rows read or written at a time).
     """
 
-    from microcosm.build.us_runtime.base_pool import spine_column
     from microcosm.frame import WeightKind, Weights
     from microcosm.frame.units import US_SCHEMA
 
@@ -7215,124 +9297,62 @@ def _streamed_calibrated_tables(
             window=window,
         )
 
-    # Null rows per column and origin tag, over the rows the H5 keeps.
-    null_rows: dict[tuple[str, str], int] = {}
-    null_rows_by_spine: dict[tuple[str, str], dict[str, int]] = {}
+    # fill_reviewed_nulls on the whole tables, over the rows the H5 keeps. A
+    # copied column is filled as it is written, so counting, which also tries
+    # its fill, reads it in the parts it is copied in.
+    rules = read_reviewed_null_rules(_staging_summary_path(args))
+    counts = []
     for entity, plan in plans.items():
         table = projected.table(entity)
-        tag = spine_column(entity)
-        tags = table[tag] if tag in table.columns else None
-        rows = len(table)
-        for column, series in plan.memory.items():
-            missing = series.isna().to_numpy(dtype=bool)
-            null_rows[(entity, column)] = int(missing.sum())
-            null_rows_by_spine[(entity, column)] = _missing_rows_by_spine(missing, tags)
+        tags = reviewed_null_origin_tags(entity, table)
+        counts.append(count_reviewed_nulls(entity, plan.memory, tags, rules))
+        # The other columns copied in row ranges hold integers or Booleans, so
+        # they have no nulls and are never filled.
         floats = [
             column
             for column in plan.staged
             if plan.reader.is_row_readable(column)
             and plan.reader.dtype(column).kind == "f"
         ]
-        totals = {column: 0 for column in floats}
-        by_spine = {column: {} for column in floats}
-        for start in range(0, rows if floats else 0, window):
-            stop = min(start + window, rows)
-            chunk = _staged_rows(
-                plan.reader, floats, start, stop, plan.positions, window
-            )
-            chunk_tags = None if tags is None else tags.iloc[start:stop]
-            for column in floats:
-                missing = np.isnan(chunk.pop(column))
-                totals[column] += int(missing.sum())
-                for spine, count in _missing_rows_by_spine(missing, chunk_tags).items():
-                    by_spine[column][spine] = by_spine[column].get(spine, 0) + count
-        for column in floats:
-            null_rows[(entity, column)] = totals[column]
-            null_rows_by_spine[(entity, column)] = {
-                spine: by_spine[column][spine] for spine in sorted(by_spine[column])
-            }
-        for column in plan.staged:
-            if plan.reader.is_row_readable(column) and column not in floats:
-                null_rows[(entity, column)] = 0
-                null_rows_by_spine[(entity, column)] = {}
-        for group in plan.whole_staged_groups():
-            for column, series in plan.staged_series(group).items():
-                missing = series.isna().to_numpy(dtype=bool)
-                null_rows[(entity, column)] = int(missing.sum())
-                null_rows_by_spine[(entity, column)] = _missing_rows_by_spine(
-                    missing, tags
+        for start in range(0, len(table) if floats else 0, window):
+            stop = min(start + window, len(table))
+            counts.append(
+                count_reviewed_nulls(
+                    entity,
+                    _staged_rows(
+                        plan.reader, floats, start, stop, plan.positions, window
+                    ),
+                    None if tags is None else tags.iloc[start:stop],
+                    rules,
                 )
-            del series
+            )
+        for group in plan.whole_staged_groups():
+            counts.append(
+                count_reviewed_nulls(entity, plan.staged_series(group), tags, rules)
+            )
 
     # Everything the fill manifest records has been read: the whole-frame
     # load refused a changed staging file before writing any record.
     staging.require_unchanged()
 
-    # fill_reviewed_nulls, in its order, on the whole tables.
-    _refuse_denied_default_fills(
-        {
-            (entity, column): null_rows[(entity, column)]
-            for entity, column in sorted(NEVER_DEFAULT_FILLED)
-            if column in projected_columns[entity]
-        }
-    )
-    refuse_unassigned_us_esi_premiums(
-        projected, consumer="ACS local release (fill_reviewed_nulls)"
-    )
-    context = _reviewed_null_context(_staging_summary_path(args))
-    fills, drift_warnings, violations = [], [], []
-    # fill_reviewed_nulls raised the first fill that failed, in its column
-    # order, before writing the manifest. A copied column is filled as it is
-    # written, so its fill is tried here first, and the first failure in that
-    # order is raised before the manifest.
-    fill_order: dict[tuple[str, str], int] = {}
-    fill_failures: dict[tuple[str, str], Exception] = {}
-    for entity in US_SCHEMA.entities:
-        plan = plans[entity]
-        table = projected.table(entity)
-        for column in sorted(set(projected_columns[entity]) & context.input_names):
-            n_missing = null_rows[(entity, column)]
-            if n_missing == 0:
-                continue
-            outcome = _reviewed_null_outcome(
-                entity,
-                column,
-                n_missing=n_missing,
-                rows=len(table),
-                by_spine=null_rows_by_spine[(entity, column)],
-                context=context,
-            )
-            if outcome.violation is not None:
-                violations.append(outcome.violation)
-                continue
-            fill_order[(entity, column)] = len(fill_order)
-            if column in plan.memory:
-                try:
-                    table[column] = _filled_values(
-                        table[column], outcome.fill_value, outcome.value_type
-                    )
-                except Exception as error:
-                    fill_failures[(entity, column)] = error
-            else:
-                plan.fills[column] = (outcome.fill_value, outcome.value_type)
-            fills.append(outcome.entry)
-            if outcome.drift is not None:
-                drift_warnings.append(outcome.drift)
-    for entity, plan in plans.items():
-        for column, error in _copied_fill_failures(
-            plan, rows=len(projected.table(entity))
-        ).items():
-            fill_failures[(entity, column)] = error
-    if fill_failures:
-        raise fill_failures[min(fill_failures, key=fill_order.__getitem__)]
-    _finish_reviewed_null_fills(
-        fills,
-        drift_warnings,
-        violations,
-        register_entries=len(context.register),
+    decision = decide_reviewed_fills(
+        counts,
+        rules,
         manifest_path=args.checkpoint_dir / "consumer_reviewed_null_fills.json",
-        period=PERIOD,
     )
+    filled_tables = {}
+    for entity, plan in plans.items():
+        in_memory, copied = {}, {}
+        for column, fill in decision.fills_of(entity).items():
+            fills = in_memory if column in plan.memory else copied
+            fills[column] = fill
+        if in_memory:
+            table = projected.table(entity)
+            apply_reviewed_fills(table, in_memory)
+            filled_tables[entity] = table
+        plan.fills = copied
+    if filled_tables:
+        projected = projected.replace_tables(**filled_tables)
 
     # microcosm#1263: the donor's retired stored inputs, on the loaded person
     # columns, which hold every retired and live WIC and Part B column.
@@ -7380,12 +9400,11 @@ def _streamed_calibrated_tables(
                 continue
             elif column not in plan.fills:
                 plan.dtypes[column] = plan.reader.dtype(column)
-            elif plan.fills[column][1] in (bool, int, float):
+            elif plan.fills[column].value_type in (bool, int, float):
                 # The fill casts to the variable's type whatever the values.
-                fill_value, value_type = plan.fills[column]
                 probe = pd.Series([np.nan], dtype=plan.reader.dtype(column))
-                plan.dtypes[column] = _filled_values(
-                    probe, fill_value, value_type
+                plan.dtypes[column] = _reviewed_filled_values(
+                    probe, plan.fills[column]
                 ).dtype
             else:
                 # A fill without a cast (an Enum or text default) leaves the
@@ -7400,7 +9419,7 @@ def _streamed_calibrated_tables(
     return (
         plans,
         dropped,
-        fills,
+        decision.entries,
         live_inputs.provenance,
         live,
         calibrated_weights,
@@ -7450,29 +9469,31 @@ def _write_calibrated_artifact(
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    _require_local_spm_units(staging_summary)
+    _require_local_pensions(staging_summary)
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
     aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
+    snap, snap_path = _recorded_snap_take_up(identity, args.checkpoint_dir)
     staging = _open_staging_for_calibrated_write(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
     try:
+        _require_local_pensions(staging_summary, staging.columns("person"))
         frame = _staging_frame_for_calibrated_write(staging)
         loaded_columns = {
             entity: list(frame.table(entity).columns) for entity in frame.entities
         }
         loaded_person_ids = frame.table("person")["person_id"].to_numpy().copy()
-        _shadow_local_refusal(
-            "us_local_hours_calibrate",
-            lambda frame=frame: _require_local_hours(frame, staging_summary),
-            frame,
-            staging_summary=staging_summary,
+        _local_check(
+            "local.hours_calibrate",
+            EvidenceContext(
+                frame=frame, artifacts={"staging_summary": staging_summary}
+            ),
         )
-        _shadow_local_refusal(
-            "us_local_self_employment_identity_calibrate",
-            lambda frame=frame: _require_acs_self_employment_identity(frame),
-            frame,
+        _local_check(
+            "local.self_employment_identity_calibrate", EvidenceContext(frame=frame)
         )
         frame, take_up = _with_local_take_up(frame, seed=recorded_take_up["seed"])
         if take_up["assigned_sha256"] != recorded_take_up["assigned_sha256"]:
@@ -7489,6 +9510,9 @@ def _write_calibrated_artifact(
         )
         # microcosm#1720: and the ACS ACA take-up and plan ratio, likewise.
         frame = _with_recorded_aca_take_up(frame, aca, aca_path)
+        # microcosm#1712 part B: and the ACS SNAP take-up, which replaces the
+        # engine-free draw re-derived above on ACS rows.
+        frame = _with_recorded_snap_take_up(frame, snap, snap_path)
         # microcosm#922: re-apply the county support moves materialize
         # recorded, so the published file carries the county codes
         # calibration saw.
@@ -7582,6 +9606,10 @@ def _write_calibrated_artifact(
                 "acs_local_aca_take_up": {
                     "assigned_sha256": aca["assigned_sha256"],
                     "assignment_file": aca["assignment_file"],
+                },
+                "acs_local_snap_take_up": {
+                    "assigned_sha256": snap["assigned_sha256"],
+                    "assignment_file": snap["assignment_file"],
                 },
                 "live_stored_inputs": live_provenance,
                 # The code that wrote these bytes, as read when the stage
@@ -7832,13 +9860,449 @@ def snap_december_eligible_snapshot(units: pd.DataFrame) -> dict[str, object]:
     }
 
 
+#: What the composition report asks the engine for beyond the snapshot's
+#: variables, in the same pass over each chunk (microcosm#1712).
+_QA_SNAP_COMPOSITION_VARIABLES: tuple[str, ...] = tuple(
+    variable
+    for variable in SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES
+    if variable not in _QA_SNAP_VARIABLES
+)
+#: The composition report's take-up shares among eligible units, by state.
+_QA_SNAP_TAKE_UP_SHARES: tuple[str, ...] = (
+    "flagged_share_of_eligible_units",
+    "receiving_share_of_eligible_units",
+    "receiving_share_of_eligible_persons",
+)
+#: The calibration's state SNAP rows the fit table reads, by the token of
+#: their target names (the ``usda_snap`` family of the local registry).
+_QA_SNAP_STATE_FIT_MEASURES: tuple[tuple[str, str], ...] = (
+    ("households", "average_monthly_households"),
+    ("persons", "average_monthly_persons"),
+    ("benefits", "state_benefits"),
+)
+_QA_STATE_GEOGRAPHY_PREFIX = "0400000US"
+_QA_SNAP_FIT_FIELDS: tuple[str, ...] = (
+    "target",
+    "initial_estimate",
+    "final_estimate",
+    "relative_error",
+)
+
+
+def _qa_snap_composition_units(
+    sub_frame,
+    values,
+    *,
+    household_weights: np.ndarray,
+    position_by_id: pd.Series,
+) -> pd.DataFrame:
+    """Every SPM unit of a QA chunk, with the composition report's columns.
+
+    One row per unit: its spine, its household's calibrated weight and the
+    engine's values of :data:`SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES`
+    for the period, as #1714's report reads them in the national (a monthly
+    true-or-false value read for the year is December's; ``snap`` is the
+    year's total). Unlike :func:`_qa_snap_eligible_units` it keeps every
+    unit, eligible or not: the report counts eligibility itself.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+
+    person = sub_frame.table("person")
+    spm_unit = sub_frame.table("spm_unit")
+    unit_household = (
+        pd.Series(
+            person["person_household_id"].to_numpy(),
+            index=person["person_spm_unit_id"].to_numpy(),
+        )
+        .groupby(level=0)
+        .first()
+        .reindex(spm_unit["spm_unit_id"].to_numpy())
+    )
+    if unit_household.isna().any():
+        raise ValueError("QA: an SPM unit has no member person.")
+    positions = position_by_id.reindex(unit_household.to_numpy()).to_numpy()
+    units = pd.DataFrame(
+        {
+            variable: np.asarray(values[variable])
+            for variable in SNAP_CASELOAD_COMPOSITION_HOLDOUT_VARIABLES
+        }
+    )
+    units["weight"] = household_weights[positions.astype(np.int64)]
+    tag = spine_column("spm_unit")
+    units["spine"] = (
+        spm_unit[tag].astype(str).to_numpy()
+        if tag in spm_unit
+        else np.full(len(spm_unit), "unknown")
+    )
+    return units
+
+
+def _qa_snap_composition(units: pd.DataFrame | None) -> dict[str, object]:
+    """#1714's SNAP caseload composition on the local release (microcosm#1712).
+
+    The top level is the national file's payload over every row, so whatever
+    reads the national's ``us_snap_caseload_composition_holdout.json`` reads
+    this one; ``by_spine`` holds the same payload for each spine's units, and
+    each payload has its national row and one row per state. A report that
+    cannot be made (a unit's state that is no state, a weight that is not
+    finite) is recorded as unavailable, as the national records one, and QA
+    goes on. Informational, never graded.
+    """
+
+    try:
+        if units is None or units.empty:
+            raise ValueError("QA read no SPM unit.")
+        payload = snap_caseload_composition_holdout_payload(
+            units.drop(columns=["spine"]), period=PERIOD
+        )
+        payload["by_spine"] = {
+            str(spine): snap_caseload_composition_holdout_payload(
+                rows.drop(columns=["spine"]), period=PERIOD
+            )
+            for spine, rows in units.groupby("spine", sort=True)
+        }
+    except Exception as error:
+        # Observational, as in the national: no new QA refusal.
+        log(
+            f"qa: SNAP caseload composition unavailable ({type(error).__name__}: {error})"
+        )
+        payload = snap_caseload_composition_holdout_unavailable(error, period=PERIOD)
+    payload["issue"] = "microcosm#1712"
+    payload["scope"] = "every row of the local release; by_spine, each spine's rows"
+    return payload
+
+
+def _finite_or_none(value: object) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _qa_snap_state_fit(diagnostics: object, composition: dict) -> dict[str, object]:
+    """The calibration's state SNAP rows, target against fitted (microcosm#1712).
+
+    Reads the ``usda_snap`` rows of ``calibration_diagnostics.json``: FNS
+    fiscal year 2024 average monthly households and annual benefit totals
+    (and average monthly persons, should the registry hold them; the local
+    registry holds none),
+    each with its target, the estimate before the solve and after it, and
+    the relative error. The totals sum the states whose target and fitted
+    value are both finite. Beside each state are the composition report's
+    figures for it over every row: receiving units and persons, their annual
+    benefits and the take-up shares among eligible units, with the shares
+    the report lists at or above its saturation threshold, and each spine's
+    receiving units and benefits. Those count units eligible in December
+    with a positive annual benefit, which is not the measure the calibration
+    fits. Informational, never graded.
+    """
+
+    base: dict[str, object] = {
+        "schema_version": 1,
+        "issue": "microcosm#1712",
+        "period": PERIOD,
+        "graded": False,
+        "source": "calibration_diagnostics.json: the rows of the usda_snap family",
+        "fit_fields": list(_QA_SNAP_FIT_FIELDS),
+        "composition_note": (
+            "From us_snap_caseload_composition_holdout.json, every row: SPM "
+            "units eligible in December with a positive annual snap, not the "
+            "measure the calibration fits."
+        ),
+    }
+    targets = diagnostics.get("targets") if isinstance(diagnostics, dict) else None
+    if not isinstance(targets, list):
+        return {
+            **base,
+            "status": "unavailable",
+            "reason": "calibration_diagnostics.json holds no target rows.",
+        }
+    fits: dict[str, dict[str, dict[str, float | None]]] = {}
+    not_read: list[str] = []
+    for row in targets:
+        if not isinstance(row, dict):
+            continue
+        if (row.get("registry") or {}).get("family") != "usda_snap":
+            continue
+        name = str(row.get("target_name") or row.get("name") or "")
+        geography = str((row.get("hierarchy") or {}).get("geography_id") or "")
+        measure = next(
+            (label for label, token in _QA_SNAP_STATE_FIT_MEASURES if token in name),
+            None,
+        )
+        if measure is None or not geography.startswith(_QA_STATE_GEOGRAPHY_PREFIX):
+            not_read.append(name)
+            continue
+        state = geography[len(_QA_STATE_GEOGRAPHY_PREFIX) :]
+        fits.setdefault(state, {})[measure] = {
+            field: _finite_or_none(row.get(field)) for field in _QA_SNAP_FIT_FIELDS
+        }
+    beside: dict[str, dict[str, object]] = {}
+    if composition.get("status") == "available":
+        saturated = composition.get("states_at_or_above_saturation_threshold") or {}
+        spine_states = {
+            str(spine): {
+                str(row["state_fips"]): row["receiving"]
+                for row in payload.get("states") or ()
+            }
+            for spine, payload in (composition.get("by_spine") or {}).items()
+            if payload.get("status") == "available"
+        }
+        for row in composition.get("states") or ():
+            state = str(row["state_fips"])
+            take_up = row["take_up"]
+            receiving = row["receiving"]
+            beside[state] = {
+                "receiving_weighted_units": receiving["weighted_units"],
+                "receiving_weighted_persons": receiving["weighted_persons"],
+                "receiving_annual_benefits": receiving["annual_benefits"],
+                **{share: take_up.get(share) for share in _QA_SNAP_TAKE_UP_SHARES},
+                "shares_at_or_above_saturation_threshold": sorted(
+                    share for share, states in saturated.items() if state in states
+                ),
+                "receiving_by_spine": {
+                    spine: {
+                        "weighted_units": rows[state]["weighted_units"],
+                        "annual_benefits": rows[state]["annual_benefits"],
+                    }
+                    for spine, rows in sorted(spine_states.items())
+                    if state in rows
+                },
+            }
+    measures = [label for label, _token in _QA_SNAP_STATE_FIT_MEASURES]
+    totals: dict[str, dict[str, float | None]] = {}
+    for measure in measures:
+        cells = [
+            fit[measure]
+            for fit in fits.values()
+            if measure in fit
+            and fit[measure]["target"] is not None
+            and fit[measure]["final_estimate"] is not None
+        ]
+        if not cells:
+            continue
+        target = sum(cell["target"] for cell in cells)
+        final = sum(cell["final_estimate"] for cell in cells)
+        totals[measure] = {
+            "states": len(cells),
+            "target": target,
+            "final_estimate": final,
+            "relative_error": (final - target) / target if target else None,
+        }
+    return {
+        **base,
+        "status": "available",
+        "saturation_threshold": SNAP_SATURATION_THRESHOLD,
+        "composition_status": composition.get("status"),
+        "totals": totals,
+        "states": [
+            {
+                "state_fips": state,
+                **{measure: fit.get(measure) for measure in measures},
+                "composition": beside.get(state),
+            }
+            for state, fit in sorted(fits.items())
+        ],
+        "rows_not_read": sorted(not_read),
+    }
+
+
+def _write_qa_report(path: Path, payload: dict) -> str:
+    """Write one QA report as strict JSON; return the file's sha256."""
+
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    )
+    return _sha256(path)
+
+
+def _qa_snap_reports(checkpoint_dir: Path, spine_qa: dict) -> dict[str, object]:
+    """The QA stage's SNAP reports ``spine_qa.json`` records, to ship beside it.
+
+    A QA run from before microcosm#1712 records none, and the release ships
+    without them. A recorded report must still hold the bytes QA wrote.
+    """
+
+    recorded = spine_qa.get("snap_reports") or {}
+    if not isinstance(recorded, dict):
+        raise SystemExit(
+            "spine_qa.json records its SNAP reports in no mapping; re-run --stage qa."
+        )
+    reports: dict[str, object] = {}
+    for name, sha256 in recorded.items():
+        if name not in QA_SNAP_REPORT_FILENAMES:
+            raise SystemExit(
+                f"spine_qa.json records an unknown SNAP report {name!r}; re-run "
+                "--stage qa."
+            )
+        path = Path(checkpoint_dir) / name
+        if not path.is_file() or _sha256(path) != sha256:
+            raise SystemExit(
+                f"{name} is missing or changed since --stage qa wrote it; re-run "
+                "--stage qa."
+            )
+        reports[name] = _load_json(path)
+    return reports
+
+
+#: What the QA's SSI comparison with SSA is (microcosm#1973).
+SSA_SSI_COMPARISON_DEFINITION = (
+    "Weighted SSI recipients (people with a positive annual modeled ssi, the "
+    "federal payment) and SSI dollars against SSA. SSA's state figures are "
+    "the run's own SSA target rows (family ssa: roles ssi_recipients and "
+    "ssi_state_payments; none when --families leaves ssa out), and its "
+    "national figure is their sum. By age band, recipients are compared with "
+    "SSA's December counts of federal-payment recipients under 18, 18 to 64 "
+    "and 65 and over, the counts the take-up stage assigns receipt by "
+    "(run_identity.json), with each person's age as the calibrated file "
+    "gives it. Each ratio is the model's figure over SSA's. SSA's state "
+    "recipient counts include people paid only a state supplement; its age "
+    "bands do not. Recorded, never graded."
+)
+
+
+def _accumulate_qa_ssi(
+    totals: dict, sub_frame, values, *, person_weight: np.ndarray
+) -> None:
+    """Add one QA chunk's weighted SSI to ``totals``, by state and age band.
+
+    The state is the household's ``state_code_str``; the age band is one of
+    the take-up stage's SSA bands, read from the person's ``age``. A file
+    without ``age`` gives no band figures (``totals["age_missing"]``).
+    """
+
+    from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_AGE_TARGETS
+
+    person = sub_frame.table("person")
+    ssi = np.asarray(values["ssi"], dtype=np.float64)
+    receives = ssi > 0
+    state = (
+        pd.Series(
+            np.asarray(values["state_code_str"]).astype(str),
+            index=sub_frame.table("household")["household_id"].to_numpy(),
+        )
+        .reindex(person["person_household_id"].to_numpy())
+        .to_numpy()
+    )
+    sums = (
+        pd.DataFrame(
+            {
+                "state": state,
+                "recipients": np.where(receives, person_weight, 0.0),
+                "payments": np.where(receives, person_weight * ssi, 0.0),
+            }
+        )
+        .groupby("state", sort=True)[["recipients", "payments"]]
+        .sum()
+    )
+    by_state = totals.setdefault("by_state", {})
+    for code, row in sums.iterrows():
+        cell = by_state.setdefault(str(code), {"recipients": 0.0, "payments": 0.0})
+        cell["recipients"] += float(row["recipients"])
+        cell["payments"] += float(row["payments"])
+    if "age" not in person:
+        totals["age_missing"] = True
+        return
+    age = pd.to_numeric(person["age"], errors="coerce").to_numpy(dtype=np.float64)
+    by_band = totals.setdefault(
+        "by_age_band", {band.key: 0.0 for band in US_SSI_TAKE_UP_AGE_TARGETS}
+    )
+    for band in US_SSI_TAKE_UP_AGE_TARGETS:
+        by_band[band.key] += float(person_weight[band.contains(age) & receives].sum())
+
+
+def ssa_ssi_comparison(
+    totals: dict, *, ssa_rows: list[dict], bands: list[dict]
+) -> dict[str, object]:
+    """SSI recipients and payments against SSA: by state, nationally, by age.
+
+    ``totals`` is :func:`_accumulate_qa_ssi`'s sum over every QA chunk.
+    ``ssa_rows`` are the run's SSA target records (``target_roles.json``,
+    family ``ssa``), keyed by ``state_fips`` and ``source_measure_id``;
+    ``bands`` the take-up stage's band records from the run identity
+    (``age_band``, ``label``, ``national_target``). A figure SSA does not
+    give, or gives as no finite number, is ``None``, as is its ratio: the
+    record never stops QA. Recorded, never graded (microcosm#1973).
+    """
+
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    def number(value: object) -> float | None:
+        try:
+            result = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+        return result if np.isfinite(result) else None
+
+    def pair(model: float, ssa: float | None) -> dict[str, float | None]:
+        return {"model": model, "ssa": ssa, "ratio": model / ssa if ssa else None}
+
+    measures = {"recipient_count": "recipients", "payment_amount": "payments"}
+    ssa_by_state: dict[str, dict[str, float]] = {}
+    for row in ssa_rows:
+        measure = measures.get(str(row.get("source_measure_id")))
+        postal = US_STATE_FIPS_TO_POSTAL.get(str(row.get("state_fips") or ""))
+        value = number(row.get("value"))
+        if measure is not None and postal is not None and value is not None:
+            ssa_by_state.setdefault(postal, {})[measure] = value
+    model_by_state = totals.get("by_state", {})
+    by_state = {
+        postal: {
+            measure: pair(
+                float(model_by_state.get(postal, {}).get(measure, 0.0)),
+                ssa_by_state.get(postal, {}).get(measure),
+            )
+            for measure in ("recipients", "payments")
+        }
+        for postal in sorted(set(model_by_state) | set(ssa_by_state))
+    }
+    national = {}
+    for measure in ("recipients", "payments"):
+        given = [cells[measure] for cells in ssa_by_state.values() if measure in cells]
+        national[measure] = pair(
+            sum(float(cell[measure]) for cell in model_by_state.values()),
+            sum(given) if given else None,
+        )
+    record: dict[str, object] = {
+        "issue": "microcosm#1973",
+        "graded": False,
+        "definition": SSA_SSI_COMPARISON_DEFINITION,
+        "ssa_state_rows": len(ssa_rows),
+        "national": national,
+        "by_state": by_state,
+    }
+    if totals.get("age_missing"):
+        record["by_age_band"] = None
+        record["by_age_band_note"] = "The calibrated file has no person age."
+        return record
+    ssa_by_band = {
+        str(band.get("age_band")): band for band in bands if isinstance(band, dict)
+    }
+    model_by_band = totals.get("by_age_band", {})
+    record["by_age_band"] = {
+        key: {
+            "label": ssa_by_band.get(key, {}).get("label"),
+            **pair(model, number(ssa_by_band.get(key, {}).get("national_target"))),
+        }
+        for key, model in model_by_band.items()
+    }
+    record["recipients_outside_age_bands"] = national["recipients"]["model"] - sum(
+        model_by_band.values()
+    )
+    return record
+
+
 def do_qa(args) -> None:
     """Chunked engine probe on the calibrated artifact.
 
     Records per-spine SSI incidence and, informationally, a December-eligible
     SNAP take-up snapshot (unit- and person-weighted; not the FNS fiscal-year
     participation rate) by spine, state and household type (microcosm#1051
-    review). Reads the packaged artifact bytes PLAIN — no
+    review), and SSI recipients and payments against SSA by state, nationally
+    and by age band (:func:`ssa_ssi_comparison`, microcosm#1973). Reads the
+    packaged artifact bytes PLAIN — no
     private projection or fill — so the probe doubles as the proof that
     ordinary ``USSingleYearDataset``/``Microsimulation`` consumers can load
     the file (the engine-pass contract was applied at export).
@@ -7849,6 +10313,16 @@ def do_qa(args) -> None:
     whole loaded file, so the engine and the sums see what they saw then,
     in the same order. Opening the file applies the whole load's refusals;
     leaving it refuses a file that changed while qa read it.
+
+    The same engine pass over each chunk feeds two SNAP reports
+    (microcosm#1712), written before ``spine_qa.json``, which records each
+    one's sha256 so that package ships them beside it: #1714's held-out
+    caseload composition at the release's weights, for every row and each
+    spine apart (``us_snap_caseload_composition_holdout.json``,
+    :func:`_qa_snap_composition`), and the calibration's state SNAP rows,
+    target against fitted, beside the composition's figures for each state
+    (``us_snap_state_fit.json``, :func:`_qa_snap_state_fit`). Both are
+    informational and never graded.
     """
 
     from microcosm.build.us_runtime.base_pool import spine_column
@@ -7868,16 +10342,33 @@ def do_qa(args) -> None:
         adapter = PolicyEngineUSEngine()
         per_spine: dict[str, dict[str, float]] = {}
         snap_units: list[pd.DataFrame] = []
+        composition_units: list[pd.DataFrame] = []
+        ssi_totals: dict = {}
         n_chunks = (n_households + args.hh_chunk - 1) // args.hh_chunk
         for chunk_index, low in enumerate(range(0, n_households, args.hh_chunk)):
             high = min(low + args.hh_chunk, n_households)
             sub_frame = households.select(np.arange(low, high, dtype=np.int64))
             values = adapter.materialize(
-                sub_frame, ["ssi", *_QA_SNAP_VARIABLES, "state_code_str"], PERIOD
+                sub_frame,
+                [
+                    "ssi",
+                    *_QA_SNAP_VARIABLES,
+                    *_QA_SNAP_COMPOSITION_VARIABLES,
+                    "state_code_str",
+                ],
+                PERIOD,
             )
             ssi = np.asarray(values["ssi"], dtype=np.float64)
             snap_units.append(
                 _qa_snap_eligible_units(
+                    sub_frame,
+                    values,
+                    household_weights=household_weights,
+                    position_by_id=position_by_id,
+                )
+            )
+            composition_units.append(
+                _qa_snap_composition_units(
                     sub_frame,
                     values,
                     household_weights=household_weights,
@@ -7889,6 +10380,9 @@ def do_qa(args) -> None:
             ].to_numpy()
             sub_positions = position_by_id.reindex(sub_person_household).to_numpy()
             person_weight = household_weights[sub_positions.astype(np.int64)]
+            _accumulate_qa_ssi(
+                ssi_totals, sub_frame, values, person_weight=person_weight
+            )
             sub_tags = sub_frame.table("person")[spine_column("person")].to_numpy()
             for spine in np.unique(sub_tags):
                 spine_mask = sub_tags == spine
@@ -7918,14 +10412,47 @@ def do_qa(args) -> None:
         )
     # Recorded, not re-verified: finalize and package verify the identity.
     qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    run_identity_sha256 = _run_identity_digest(qa_identity) if qa_identity else None
+    artifact_sha256 = _sha256(args.out_h5)
+    # microcosm#1712: the SNAP reports first, so spine_qa.json, written last,
+    # records the bytes of each.
+    composition = _qa_snap_composition(
+        pd.concat(composition_units, ignore_index=True) if composition_units else None
+    )
+    del composition_units
+    state_fit = _qa_snap_state_fit(
+        _load_json(args.checkpoint_dir / "calibration_diagnostics.json"), composition
+    )
+    snap_reports: dict[str, str] = {}
+    for name, report in (
+        (QA_SNAP_COMPOSITION_FILENAME, composition),
+        (QA_SNAP_STATE_FIT_FILENAME, state_fit),
+    ):
+        report.update(
+            run_identity_sha256=run_identity_sha256, artifact_sha256=artifact_sha256
+        )
+        snap_reports[name] = _write_qa_report(args.checkpoint_dir / name, report)
+    log(
+        f"qa SNAP reports: composition {composition['status']}, state fit "
+        f"{state_fit['status']}"
+    )
+    roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
+    roles = json.loads(roles_path.read_text()) if roles_path.exists() else []
+    take_up = qa_identity.get("acs_local_ssi_medicaid_take_up") or {}
+    ssa_ssi = ssa_ssi_comparison(
+        ssi_totals,
+        ssa_rows=[
+            row for row in roles if isinstance(row, dict) and row.get("family") == "ssa"
+        ],
+        bands=list((take_up.get("ssi") or {}).get("bands") or []),
+    )
     payload = {
-        "run_identity_sha256": (
-            _run_identity_digest(qa_identity) if qa_identity else None
-        ),
+        "run_identity_sha256": run_identity_sha256,
         "period": PERIOD,
         "variable": "ssi",
         "artifact": str(Path(args.out_h5).resolve()),
-        "artifact_sha256": _sha256(args.out_h5),
+        "artifact_sha256": artifact_sha256,
+        "snap_reports": snap_reports,
         "plain_consumption": True,
         "per_spine": per_spine,
         "snap_december_eligible_snapshot": {
@@ -7950,6 +10477,7 @@ def do_qa(args) -> None:
                 else pd.DataFrame(columns=list(_QA_SNAP_UNIT_COLUMNS))
             ),
         },
+        "ssa_ssi_comparison": ssa_ssi,
         "note": (
             "microcosm#403 re-measure: per-spine SSI incidence and intensity, "
             "computed by loading the packaged artifact bytes PLAIN (no "
@@ -7961,6 +10489,15 @@ def do_qa(args) -> None:
         ),
     }
     (args.checkpoint_dir / "spine_qa.json").write_text(json.dumps(payload, indent=2))
+    ratios = {
+        measure: "n/a" if cell["ratio"] is None else f"{cell['ratio']:.4f}"
+        for measure, cell in ssa_ssi["national"].items()
+    }
+    log(
+        "qa SSI against SSA's state rows (model/SSA): recipients "
+        f"{ratios['recipients']}, payments {ratios['payments']} "
+        f"({ssa_ssi['ssa_state_rows']} SSA rows)"
+    )
     log(
         f"qa stage complete: {json.dumps({k: round(v['ssi_incidence'], 4) for k, v in per_spine.items()})}"
     )
@@ -8127,13 +10664,20 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. Add a donor's build ID only after checking its
-#: PUF-support CPS reporters keep their reported benefit; until then the
-#: release discloses the inherited erasure. The national built at 12693b9db
-#: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
-#: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
-#: and over receive Social Security, against 77.9% CPS-reported and 55.9%
-#: modelled on the erasing default.
+#: donor carries. Add a donor's build ID by hand, and only after
+#: ``tools/check_us_donor_social_security.py`` passes on its published H5.
+#: A pass shows that no CPS reporter is erased in any role. Once the factors
+#: inferred from native reporters are divided out, each primary PUF copy's
+#: components cover its reported amount within tolerance. A pass does not
+#: show that #1186 ran, that tail copies keep their amounts, or that the
+#: components match the CPS split. Until the donor is registered the release
+#: discloses the inherited erasure. The tool needs an H5 that marks its
+#: PUF-support rows. Other donors need other evidence. The national build at
+#: 12693b9db (after #1186) was checked on 30 Nov 2026 by #1186's own measure,
+#: build-wide since its H5 marks no PUF-support rows. Of its weighted people
+#: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
+#: and 55.9% modelled among the erasing default's PUF-support records only.
+#: The build-wide and PUF-support shares cover different records.
 DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
     {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
 )
@@ -8344,13 +10888,32 @@ def _cd_population_marginal_levels(materialize_rss: dict | None) -> tuple[str, s
 
     Returns the opening and the closing sentence of the
     ``cd_population_marginal_vintage_2020`` limitation. The materialize
-    receipt names the source of the state populations: the compile's Census
-    estimate (decision 4 of microcosm#1760), or, in a receipt from before the
-    compile made the population rows, the PUMA ladder.
+    receipt names the sources of the population rows. Since microcosm#2036 a
+    district's row is the sum of its ACS age bands nested in its state's
+    Census age groups (``district_source``). A receipt from before it names
+    the PUMA ladder's district shares of the compile's Census estimate
+    (decision 4 of microcosm#1760), and one from before the compile made the
+    population rows names the PUMA ladder as the state source.
     """
 
     state_population = (materialize_rss or {}).get("state_population") or {}
     source = state_population.get("source")
+    district_source = state_population.get("district_source")
+    if (
+        source is not None
+        and source != LADDER_POPULATION_SOURCE
+        and district_source is not None
+        and LADDER_DISTRICT_SHARE_SOURCE not in district_source
+    ):
+        return (
+            "Congressional-district population marginals are each "
+            "119th-boundary district's ACS age bands, nested in its state's "
+            f"Census age groups and summed ({district_source}; microcosm#2036), "
+            "so a state's districts sum to its Census estimate. They carry the "
+            "ACS sampling error, and a household's district within its PUMA "
+            "still comes from 2020 Census geography.",
+            "Boundaries are 2020-census-drawn.",
+        )
     if source is not None and source != LADDER_POPULATION_SOURCE:
         return (
             "Congressional-district population marginals keep each "
@@ -8458,17 +11021,20 @@ def finalize_reviewed_limitations(
             "status": "reviewed_known_gap",
             "affected_spines": ["acs_2024_1yr"],
             "reason": (
-                "SNAP and TANF take-up on ACS rows are seeded by the local "
-                "runtime and gated by acs_local_take_up_signal "
-                "(microcosm#1019; its SNAP reporters are the native household "
-                "FS anchor, acs_snap_receipt_anchor), Medicare take-up is "
-                "native ACS HINS3 and Head Start take-up a keyed draw at the "
-                "donor spine's share among ages 3-5 "
+                "TANF take-up on ACS rows is seeded by the local runtime and "
+                "gated by acs_local_take_up_signal (microcosm#1019), "
+                "Medicare take-up is native ACS HINS3 and Head Start take-up "
+                "a keyed draw at the donor spine's share among ages 3-5 "
                 "(acs_engine_free_default_fills), SSI and Medicaid take-up "
                 "are assigned after an engine pre-pass "
-                "(acs_local_ssi_medicaid_take_up), and ACA take-up with the "
+                "(acs_local_ssi_medicaid_take_up), ACA take-up with the "
                 "Marketplace plan ratio after one more "
-                f"(acs_local_aca_take_up, {ACS_LOCAL_ACA_TAKE_UP_ISSUE}). EITC "
+                f"(acs_local_aca_take_up, {ACS_LOCAL_ACA_TAKE_UP_ISSUE}), and "
+                "SNAP take-up after one more by the fiscal lane's state stage, "
+                "over the local runtime's first draw "
+                f"(acs_local_snap_take_up, {ACS_LOCAL_SNAP_TAKE_UP_ISSUE}; its "
+                "reporters are the native household FS anchor, "
+                "acs_snap_receipt_anchor). EITC "
                 "take-up is the take-up contract's seeded draw by number of "
                 "qualifying children (microcosm#1675), and WIC take-up the "
                 "national generator's draw, made in staging (microcosm#1154). "
@@ -8851,6 +11417,84 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_spm_unit_adult_nonrelatives",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "reason": (
+                "The ACS has no SPM unit id, so the loader makes each ACS "
+                "housing unit one SPM unit. Staging "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}) gives every roommate or "
+                "housemate (RELSHIPP 34) aged 15 or over an SPM unit of their "
+                "own, per the Census SPM unit definition (related people, "
+                "co-resident unrelated children cared for by the family, and "
+                "cohabiting partners and their children). An other "
+                "nonrelative (36) aged 15 or over gets their own unit unless "
+                "the household has an unmarried partner (22 or 24) whose age "
+                "differs from theirs by at least 15 years (the closest-aged "
+                "partner, if several): the ACS records relationship to the "
+                "householder only, so a partner's child or parent is coded "
+                "36, and a generation's age gap makes a 36 plausibly one "
+                "(microcosm#1061 review, C2). This generational rule is a "
+                "documented proxy, not an exact SPM partition: the ACS codes "
+                "relationship to Person 1 only, so code 36 cannot separate a "
+                "partner's kin from an unrelated adult, and no fixed age "
+                "threshold can. Known misclassifications: a 31-year-old "
+                "partner's 17-year-old child coded 36 (a gap under 15) is "
+                "wrongly split from the couple, and a 50-year-old unrelated "
+                "lodger coded 36 living with a 25-year-old partner (a gap of "
+                "15 or more) is wrongly kept with them; a partner's sibling "
+                "or cousin near the partner's age is also split. The staging "
+                "receipt counts the 36s on each side, and benefit "
+                "sensitivity is measured in the first real build "
+                "(microcosm#1093). A build with the split also changes the "
+                "transfer's SPM-unit draws in households the split does not "
+                "touch, because the QRF draws by row; there, SNAP after the "
+                "receipt anchor is set from FS and does not change. RELSHIPP "
+                "relates each person to the reference person only, so a "
+                "couple or a parent and child among the nonrelatives is not "
+                "identifiable: each mover is a one-person unit, and a 36 "
+                "moved from a household that also holds a roommate, who may "
+                "be the roommate's child, is counted in the staging receipt, "
+                "with the unit-size sensitivity under the 34-only, "
+                "34-and-every-36 and 34-and-36-with-partner-kin rules. A "
+                "mover aged 15 to 17 heads their own unit and holds the SPM "
+                "independence role, as an independent minor "
+                "(docs/us-acs-spm-role.md). Census keeps a teen whose parent "
+                "also lives in the household as a nonrelative in that "
+                "parent's unit, as a child; RELSHIPP cannot link the two, so "
+                "the staging receipt counts the movers aged 15 to 17 and, as "
+                "an upper bound on such teens, those sharing a household with "
+                "a 34 or 36 at least 15 years older. Nonrelatives under 15 "
+                "stay in the reference person's unit, whose tax unit claims "
+                "them. Unmarried partners (22, 24), foster children (35) and "
+                "every relative stay with the reference person. Foster "
+                "children stay at every age, although the Census SPM unit "
+                "includes foster children only under 22 (SPM technical "
+                "documentation, footnote 12), so a foster child aged 22 or "
+                "over is kept in a unit Census would not count them in. New "
+                "units take the "
+                "household's tenure through SPM membership; the household's "
+                "measured housing amounts stay on the reference person, and "
+                "the transferred pre_subsidy_rent is a person-level fit. "
+                "ACS families remain whole households. Related adults who "
+                "buy and prepare food apart are not split: SNAP-unit "
+                "construction is option 2 of the same issue."
+            ),
+            "treatment": (
+                "Gated by acs_local_spm_unit_signal at staging and finalize: "
+                "no ACS SPM unit holds a mover together with the reference "
+                "person (a roommate aged 15 or over, or an other nonrelative "
+                "aged 15 or over in a household with no unmarried partner or "
+                "within 15 years of the closest partner's age), no other "
+                "nonrelative aged 15 or over at least 15 years from the "
+                "closest partner's age is outside the reference person's "
+                "unit, the ACS partition is exactly the rule, ACS tax units "
+                "nest in SPM units, and the staging receipt moved and kept as "
+                "many people as the packaged ACS rows hold."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_local_aca_take_up",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -8940,7 +11584,7 @@ def finalize_reviewed_limitations(
             ),
             "treatment": (
                 "Graded by acs_local_aca_take_up_signal at materialize, "
-                "report-only: the grade and its diagnostic shadow entry "
+                "report-only: the grade and its diagnostic gate battery entry "
                 "(us_local_aca_take_up_materialize) are recorded and "
                 "materialize never stops on them. The receipt records each "
                 "table's state residuals, ACS capacity and delivery, every "
@@ -8959,6 +11603,70 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_local_snap_take_up",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": [ACS_LOCAL_SNAP_TAKE_UP_COLUMN],
+            "reason": (
+                "ACS SPM units get takes_up_snap_if_eligible from the fiscal "
+                "lane's own snap_state_take_up stage, run on them at "
+                f"materialize ({ACS_LOCAL_SNAP_TAKE_UP_ISSUE} part B) after one "
+                "more household-batched engine pre-pass over the donor "
+                "households and then the ACS households, with the ACS rows' "
+                "SSI, Medicaid and ACA take-up assigned. The engine-free "
+                "stage's national-rate draw (acs_local_take_up_signal) is the "
+                "flag's first value only, an input of that pre-pass; this "
+                "stage owns the final value on every ACS SPM unit. A unit is "
+                "in the domain when its share of 2024's twelve months with "
+                "snap_if_takes_up > 0 is positive, and counts by its weight "
+                "times that share, as on the donor (microcosm#1713). Each "
+                "state target is FNS's FY2024 average-monthly households (the "
+                "usda_snap rows the release calibrates to) minus the donor "
+                "rows' pooled take-up (stored flag x month share on the donor "
+                "households x pre-calibration SPM-unit weight), floored at "
+                "zero: the donor H5 was assigned against the full count and "
+                "pool assembly scaled its weights by 1 - acs_share. A "
+                "receives_snap reporter (the native household FS anchor, "
+                "acs_snap_receipt_anchor) always takes up, as a floor even "
+                "above the residual. Every other unit draws at the state's "
+                "rate (a unit outside the domain keeps that draw, as on the "
+                "donor), its draw divided by the fill propensity the donor "
+                "release measured for the unit's income over its poverty "
+                "threshold and its household's bank, stock and bond assets "
+                "(the assets alone for a donor built before the joint "
+                "table; the fill_propensity record of "
+                "the donor's us_snap_state_take_up.json, read through "
+                "--donor-snap-take-up and recorded by sha256), and the "
+                "manifest's greedy calibration meets the residual among the "
+                "non-anchored units in the domain; where the residual is at or "
+                "above the "
+                "state's ACS domain households, every unit in the domain "
+                "takes up (saturated, recorded). Draws are keyed on "
+                "acs_2024_1yr:SERIALNO and the unit's lowest SPORDER, with "
+                "the build seed, so each of several SPM units in a housing "
+                "unit draws on its own key and no draw moves with the pool's "
+                "ids. The targets bind the pre-calibration frame."
+            ),
+            "treatment": (
+                "Gated by acs_local_snap_take_up_signal at materialize "
+                "(us_local_snap_take_up_materialize, which stops the stage): "
+                "the ACS flags complete and equal to the recorded assignment, "
+                "every ACS receives_snap reporter taking up, every state "
+                "target equal to its FNS count minus the donor part, floored "
+                "at zero, and the donor snap_state_take_up gate passing on "
+                "the ACS state diagnostics at the residuals. The receipt "
+                "records each state's FNS count, donor part, residual, ACS "
+                "domain and anchored households, assigned households, "
+                "saturation, anchored and filled units and take-up share in "
+                "the domain, how many ACS units moved from the engine-free "
+                "draw, and the weighted share of ACS units taking up against "
+                "the band finalize's us_local_take_up gate grades. The "
+                "consumer export applies the recorded assignment and must "
+                "reproduce its digest."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_snap_receipt_anchor",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -8972,36 +11680,34 @@ def finalize_reviewed_limitations(
                 "is a constraint that at least one SPM unit of the housing "
                 "unit received SNAP (microcosm#1062 review): the only SPM "
                 "unit of a single-unit housing unit is True. The ACS loader "
-                "makes each ACS housing unit one SPM unit, so in this build "
-                "FS decides that unit directly. Known limitation: that unit "
-                "also holds any unrelated adult roommate (RELSHIPP 34/36) who "
-                "buys and prepares food apart, a SNAP household of their own "
-                "(7 U.S.C. 2012(m)(1)) and a separate Census SPM unit, so when "
-                "FS == 1 the combined unit is anchored as receiving SNAP and "
-                "takes it up, and the roommate's income and size enter the "
-                "recipient's SNAP test, which can change its eligibility and "
-                "benefit. This is the loader's household fallback "
-                "(microcosm#1023). The held adult-nonrelative split (microcosm#1061) "
-                "would give every roommate or housemate (RELSHIPP 34) aged 15+ a unit "
-                "of their own, and an other nonrelative (36) one too unless an "
-                "unmarried partner is present and the two are at least 15 years apart. "
-                "microcosm#1353 would replace that age-gap rule for code-36 adults in "
-                "partner households with an ASEC-estimated probability once a split is "
-                "restored. The size of this one-unit roommate error is unmeasured; "
-                "microcosm#1093 lists it. If a reconstructed SPM "
-                "partition puts several SPM units in a housing unit (a "
-                "roommate's own unit, say), each unit keeps its transferred "
-                "QRF value, which is conditioned on the unit's own size, "
-                "ages, income and tenure, and the reference person's unit is "
-                "set True when the QRF names none, so a roommate who buys and "
-                "prepares food apart is not forced to report the family's "
-                "receipt. Census "
+                "makes each ACS housing unit one SPM unit, and staging then "
+                "gives every roommate or housemate (RELSHIPP 34) aged 15+ a "
+                "unit of their own, and an other nonrelative (36) one too "
+                "unless an unmarried partner is present and the two are at "
+                "least 15 years apart (microcosm#1023, microcosm#1061). Where "
+                "that puts several SPM units in a housing unit, each unit "
+                "keeps its transferred QRF value, which is conditioned on the "
+                "unit's own size, ages, income and tenure, and the reference "
+                "person's unit is set True when the QRF names none, so a "
+                "roommate who buys and prepares food apart, a SNAP household "
+                "of their own (7 U.S.C. 2012(m)(1)), is not forced to report "
+                "the family's receipt. Known limitation: a 36 the split keeps "
+                "with an unmarried partner still shares the reference "
+                "person's unit, which is right for a partner's child or "
+                "parent and wrong for an unrelated lodger, whose income and "
+                "size then enter the recipient's SNAP test when FS == 1. "
+                "microcosm#1353 would replace that age-gap rule for code-36 "
+                "adults in partner households with an ASEC-estimated "
+                "probability. The size of the remaining error is unmeasured; "
+                "microcosm#1093 lists it. Census "
                 "prorates a household SNAP amount to every SPM unit (the "
                 "donor's SPM_SNAPSUB > 0) to measure poverty resources, which "
                 "does not establish that every unit enrolled. FS == 2 marks "
                 "none; group quarters, outside the FS universe, are False. FS "
-                "under-reports administrative SNAP, so the anchor is a floor "
-                "the take-up draw (microcosm#1019) fills to the FNS rate. "
+                "under-reports administrative SNAP, so the anchor is a floor: "
+                "the ACS rows' SNAP take-up stage (acs_local_snap_take_up, "
+                "microcosm#1712 part B) fills it to what the donor rows leave "
+                "of each state's FNS households. "
                 "receives_tanf keeps its QRF transfer: ACS PAP covers TANF and "
                 "general assistance together, and PAP > 0 is not TANF receipt "
                 "(microcosm#591); PAP is loaded and its overlap with the "
@@ -9321,6 +12027,7 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
         surface, where="materialize_rss.json (soi_surface)"
     )
     holdout = materialize_rss.get("cd_holdout") or {}
+    scored_only = materialize_rss.get("cd_scored_only")
     excluded = surface.get("excluded_cd_states") or {}
     exclusion = (
         " District rows of state(s) "
@@ -9370,11 +12077,10 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures whose district rows would be new "
-                "targets, or that bind no variable under their id, compile to "
-                "no target: new in the district file at Chronicle 13294b93, "
-                "read from the right IRS column since then (microcosm#1038), "
-                "or renamed there. Each entry gives its reason."
+                "District-file measures whose district rows have no state "
+                "parent on the local surface, or that bind no variable under "
+                "their id, compile to no target. Each entry gives its reason "
+                "and where it is decided (microcosm#1731)."
             ),
             "measures": dict(
                 sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
@@ -9394,6 +12100,31 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             ),
             "calibration_blocker": False,
         },
+        *(
+            [
+                {
+                    "id": "cd_soi_scored_only_measures",
+                    "status": "reviewed_construction",
+                    "reason": (
+                        f"{scored_only.get('scored_only_targets')} district SOI "
+                        "targets of the measures in the "
+                        "scored_only_district_measures register never reach the "
+                        "calibrator, whatever the draw: an open issue or pull "
+                        "request says that the district row and the household "
+                        "measure count different things (microcosm#1731). Their "
+                        "state rows train. They are scored against the pro-rata "
+                        "baseline, apart from the random holdout, in "
+                        "calibration_summary.json (cd_scored_only) and "
+                        "gate_summary.json (gates.cd_scored_only). Each entry "
+                        "gives its reason and references."
+                    ),
+                    "measures": scored_only.get("measures"),
+                    "calibration_blocker": False,
+                }
+            ]
+            if scored_only
+            else []
+        ),
         {
             "id": "cd_soi_sigma_absent",
             "status": "reviewed_data_gap",
@@ -9423,17 +12154,17 @@ DISTRICT_ESS_GATE = "district_ess_collapse"
 DISTRICT_ESS_LEVEL = "congressional_district"
 
 
-def _district_ess(weight_summary) -> dict[str, float] | None:
+def _district_ess(
+    weight_summary, key: str = "effective_sample_size_by_district"
+) -> dict[str, float] | None:
     """A weight summary's per-district Kish ESS as finite, nonnegative floats.
 
-    None when the summary records none, or any value is not such a number.
+    ``key`` names the map: ESS over rows by default, or over distinct source
+    households (``cd_surface.DISTINCT_ESS_BY_DISTRICT``). None when the
+    summary records none, or any value is not such a number.
     """
 
-    by_district = (
-        weight_summary.get("effective_sample_size_by_district")
-        if isinstance(weight_summary, dict)
-        else None
-    )
+    by_district = weight_summary.get(key) if isinstance(weight_summary, dict) else None
     if not isinstance(by_district, dict) or not by_district:
         return None
     values = {}
@@ -9450,83 +12181,23 @@ def _district_ess(weight_summary) -> dict[str, float] | None:
     return values
 
 
-def district_ess_collapse_gate(
-    weight_origin: dict | None,
-    *,
-    relative_floor: float = DISTRICT_ESS_RELATIVE_FLOOR,
-    absolute_floor: float = DISTRICT_ESS_FLOOR,
-    blocking: bool = False,
-) -> dict:
-    """The district ESS gate entry, from the calibration summary's weight origin.
+def _district_ess_floors(relative_floor: float, absolute_floor: float) -> dict:
+    """The district floors as the shared area support gate takes them.
 
-    Reads ``effective_sample_size_by_district`` at the design and the
-    calibrated weights. A district collapses when its calibrated Kish ESS is
-    below ``relative_floor`` times its design-weight Kish ESS, and is below
-    the floor when its calibrated Kish ESS is below ``absolute_floor``; a
-    floor of 0 turns its check off. ``criteria_met`` says whether no district
-    does either (None when the evidence is missing or malformed).
-
-    The release contract publishes only gates that pass, so a report-only
-    entry passes whatever it measured. Under ``blocking`` the entry passes
-    only when the criteria are met.
+    A floor of 0 is a floor that is not declared.
     """
 
-    if not 0.0 <= relative_floor <= 1.0:
-        raise ValueError(f"relative_floor must be in [0, 1], got {relative_floor!r}.")
-    if not (np.isfinite(absolute_floor) and absolute_floor >= 0.0):
-        raise ValueError(
-            f"absolute_floor must be finite and >= 0, got {absolute_floor!r}."
-        )
-    origin = weight_origin if isinstance(weight_origin, dict) else {}
-    design = _district_ess(origin.get("design"))
-    calibrated = _district_ess(origin.get("calibrated"))
-    gate = {
-        "blocking": bool(blocking),
-        "report_only": not blocking,
-        "relative_floor": float(relative_floor),
-        "absolute_floor": float(absolute_floor),
-        "note": (
-            "A congressional district collapses when its calibrated Kish ESS "
-            "is below relative_floor x its design-weight Kish ESS, and is "
-            "below the floor when its calibrated Kish ESS is below "
-            "absolute_floor (0 turns a check off); from "
-            "calibration_summary.json weight_origin."
-        ),
-    }
-    failures = []
-    if design is None or calibrated is None:
-        failures.append(
-            "calibration_summary.json weight_origin records no finite, "
-            "nonnegative effective_sample_size_by_district at both the design "
-            "and the calibrated weights"
-        )
-    elif set(design) != set(calibrated):
-        failures.append(
-            "the design and calibrated per-district ESS cover different districts"
-        )
-    if failures:
-        return {
-            **gate,
-            "passed": not blocking,
-            "criteria_met": None,
-            "failures": failures,
-        }
-
-    # The floors, the comparisons and the verdict are the shared area support
-    # gate's (microcosm#1729): this function declares the district floors to
-    # it and lays its answer out as the release's gate entry. A floor of 0 is
-    # a floor that is not declared.
-    from microcosm.build.area_support import (
-        area_support_floor_table,
-        area_support_gate,
-    )
-
-    districts = sorted(design)
-    floors = {
+    return {
         "minimum_effective_sample_size": absolute_floor or None,
         "minimum_effective_sample_size_ratio": relative_floor or None,
     }
-    support = pd.DataFrame(
+
+
+def _district_ess_support(design: dict, calibrated: dict) -> pd.DataFrame:
+    """The shared area support table of per-district ESS, districts sorted."""
+
+    districts = sorted(design)
+    return pd.DataFrame(
         {
             "geography_level": DISTRICT_ESS_LEVEL,
             "area_code": districts,
@@ -9536,13 +12207,17 @@ def district_ess_collapse_gate(
             ],
         }
     )
-    verdict = area_support_gate(
-        support,
-        area_roster={DISTRICT_ESS_LEVEL: districts},
-        geography_levels=(DISTRICT_ESS_LEVEL,),
-        **floors,
-    )
-    checked = area_support_floor_table(support, **floors)
+
+
+def _district_ess_findings(checked: pd.DataFrame) -> dict:
+    """The districts the shared floor table flags, laid out as the gate entry.
+
+    ``checked`` is :func:`microcosm.build.area_support.area_support_floor_table`
+    of :func:`_district_ess_support`: the collapsed districts worst ratio
+    first, the districts below the floor smallest first, and the smallest
+    calibrated ESS and ratio, each with its district.
+    """
+
     rows = [
         {
             "district": row.area_code,
@@ -9576,12 +12251,7 @@ def district_ess_collapse_gate(
     lowest = (
         min(rated, key=lambda row: (row["ratio"], row["district"])) if rated else None
     )
-    criteria_met = verdict.passed
     return {
-        **gate,
-        "passed": criteria_met or not blocking,
-        "criteria_met": criteria_met,
-        "failures": [],
         "n_districts": len(rows),
         "n_collapsed": len(collapsed),
         "n_below_floor": len(below_floor),
@@ -9594,13 +12264,166 @@ def district_ess_collapse_gate(
     }
 
 
+def _distinct_household_ess_entry(origin: dict, floors: dict) -> dict:
+    """The gate entry's report on district ESS over distinct source households.
+
+    ``{}`` when the calibration summary records no such ESS at either weight
+    vector (a summary written before it), so the entry is what it was.
+    Otherwise ``{"distinct_households": ...}``: the gate's own floors checked
+    on ESS over distinct source households by the shared area support
+    table, laid out as the entry lays out rows. It is report only: the
+    entry's verdict, ``passed`` and ``criteria_met`` read ESS over rows.
+    """
+
+    key = cd_surface.DISTINCT_ESS_BY_DISTRICT
+    halves = [origin.get("design"), origin.get("calibrated")]
+    if not any(isinstance(half, dict) and key in half for half in halves):
+        return {}
+    report = {
+        "report_only": True,
+        "note": (
+            "Kish ESS over distinct source households (copies of one "
+            "household_spine x household_source_id in a district pooled) "
+            "against the gate's floors. Report only: the gate's verdict reads "
+            "ESS over rows."
+        ),
+    }
+    design, calibrated = (_district_ess(half, key) for half in halves)
+    if design is None or calibrated is None:
+        return {
+            "distinct_households": {
+                **report,
+                "unavailable": (
+                    f"calibration_summary.json weight_origin records no finite, "
+                    f"nonnegative {key} at both the design and the calibrated "
+                    "weights"
+                ),
+            }
+        }
+    if set(design) != set(calibrated):
+        return {
+            "distinct_households": {
+                **report,
+                "unavailable": (
+                    "the design and calibrated per-district ESS over distinct "
+                    "households cover different districts"
+                ),
+            }
+        }
+    from microcosm.build.area_support import area_support_floor_table
+
+    checked = area_support_floor_table(
+        _district_ess_support(design, calibrated), **floors
+    )
+    return {"distinct_households": {**report, **_district_ess_findings(checked)}}
+
+
+def district_ess_collapse_gate(
+    weight_origin: dict | None,
+    *,
+    relative_floor: float = DISTRICT_ESS_RELATIVE_FLOOR,
+    absolute_floor: float = DISTRICT_ESS_FLOOR,
+    blocking: bool = False,
+) -> dict:
+    """The district ESS gate entry, from the calibration summary's weight origin.
+
+    Reads ``effective_sample_size_by_district`` at the design and the
+    calibrated weights. A district collapses when its calibrated Kish ESS is
+    below ``relative_floor`` times its design-weight Kish ESS, and is below
+    the floor when its calibrated Kish ESS is below ``absolute_floor``; a
+    floor of 0 turns its check off. ``criteria_met`` says whether no district
+    does either (None when the evidence is missing or malformed).
+
+    The release contract publishes only gates that pass, so a report-only
+    entry passes whatever it measured. Under ``blocking`` the entry passes
+    only when the criteria are met.
+
+    When the summary records ESS over distinct source households by district
+    too, the entry also reports the same floors on it
+    (``distinct_households``, :func:`_distinct_household_ess_entry`), report
+    only: it changes neither ``passed`` nor ``criteria_met``.
+    """
+
+    if not 0.0 <= relative_floor <= 1.0:
+        raise ValueError(f"relative_floor must be in [0, 1], got {relative_floor!r}.")
+    if not (np.isfinite(absolute_floor) and absolute_floor >= 0.0):
+        raise ValueError(
+            f"absolute_floor must be finite and >= 0, got {absolute_floor!r}."
+        )
+    origin = weight_origin if isinstance(weight_origin, dict) else {}
+    design = _district_ess(origin.get("design"))
+    calibrated = _district_ess(origin.get("calibrated"))
+    floors = _district_ess_floors(relative_floor, absolute_floor)
+    distinct = _distinct_household_ess_entry(origin, floors)
+    gate = {
+        "blocking": bool(blocking),
+        "report_only": not blocking,
+        "relative_floor": float(relative_floor),
+        "absolute_floor": float(absolute_floor),
+        "note": (
+            "A congressional district collapses when its calibrated Kish ESS "
+            "is below relative_floor x its design-weight Kish ESS, and is "
+            "below the floor when its calibrated Kish ESS is below "
+            "absolute_floor (0 turns a check off); from "
+            "calibration_summary.json weight_origin."
+        ),
+    }
+    failures = []
+    if design is None or calibrated is None:
+        failures.append(
+            "calibration_summary.json weight_origin records no finite, "
+            "nonnegative effective_sample_size_by_district at both the design "
+            "and the calibrated weights"
+        )
+    elif set(design) != set(calibrated):
+        failures.append(
+            "the design and calibrated per-district ESS cover different districts"
+        )
+    if failures:
+        return {
+            **gate,
+            "passed": not blocking,
+            "criteria_met": None,
+            "failures": failures,
+            **distinct,
+        }
+
+    # The floors, the comparisons and the verdict are the shared area support
+    # gate's (microcosm#1729): this function declares the district floors to
+    # it and lays its answer out as the release's gate entry. A floor of 0 is
+    # a floor that is not declared.
+    from microcosm.build.area_support import (
+        area_support_floor_table,
+        area_support_gate,
+    )
+
+    districts = sorted(design)
+    support = _district_ess_support(design, calibrated)
+    verdict = area_support_gate(
+        support,
+        area_roster={DISTRICT_ESS_LEVEL: districts},
+        geography_levels=(DISTRICT_ESS_LEVEL,),
+        **floors,
+    )
+    findings = _district_ess_findings(area_support_floor_table(support, **floors))
+    criteria_met = verdict.passed
+    return {
+        **gate,
+        "passed": criteria_met or not blocking,
+        "criteria_met": criteria_met,
+        "failures": [],
+        **findings,
+        **distinct,
+    }
+
+
 def district_ess_collapse_failures(gate: dict) -> list[str]:
     """The district ESS gate entry's failure lines; none when it passes.
 
     An entry that could not be evaluated names why. A blocking entry whose
     criteria are not met records only its counts, so its line is made from
-    them, naming each check that is on, as the reviewed limitation does. Both
-    verdicts in the gate battery's shadow (microcosm#1585 item 11) read it.
+    them, naming each check that is on, as the reviewed limitation does. The
+    entry's binding reads it (microcosm#1585 item 11).
     """
 
     if gate.get("passed"):
@@ -9624,8 +12447,57 @@ def district_ess_collapse_failures(gate: dict) -> list[str]:
     ]
 
 
+def _distinct_household_ess_sentence(gate: dict) -> str:
+    """The limitation's sentence on the gate's report over distinct households.
+
+    Empty when the entry carries no such report (a summary written before it).
+    """
+
+    report = gate.get("distinct_households")
+    if not isinstance(report, dict):
+        return ""
+    if "unavailable" in report:
+        return (
+            " Over distinct source households (report only), the district ESS "
+            f"could not be read: {report['unavailable']}."
+        )
+    n = report["n_districts"]
+    checks = []
+    if gate["relative_floor"] > 0:
+        checks.append(
+            f"below {gate['relative_floor']:g} x their design-weight Kish ESS: "
+            f"{report['n_collapsed']} of {n}"
+        )
+    if gate["absolute_floor"] > 0:
+        checks.append(
+            f"below {gate['absolute_floor']:g}: {report['n_below_floor']} of {n}"
+        )
+    ratio = report["min_ess_ratio"]
+    return (
+        (
+            " Over distinct source households (report only), congressional "
+            "districts with a calibrated Kish ESS " + "; ".join(checks) + "."
+            if checks
+            else " Over distinct source households (report only), no check is on."
+        )
+        + " Smallest calibrated district ESS over distinct households: "
+        f"{report['min_calibrated_ess']:.1f} "
+        f"({report['min_calibrated_ess_district']})"
+        + (
+            f"; smallest ratio to design: {ratio:.3f} "
+            f"({report['min_ess_ratio_district']})."
+            if ratio is not None
+            else "."
+        )
+    )
+
+
 def district_ess_collapse_limitation(gate: dict) -> dict:
-    """The reviewed-limitations entry stating the district ESS gate's result."""
+    """The reviewed-limitations entry stating the district ESS gate's result.
+
+    When the entry reports ESS over distinct source households too, a sentence
+    says what it found, before whether the gate blocks.
+    """
 
     if gate["criteria_met"] is None:
         measured = (
@@ -9679,7 +12551,7 @@ def district_ess_collapse_limitation(gate: dict) -> dict:
     return {
         "id": "district_effective_sample_size_gate",
         "status": "recorded_concentration",
-        "reason": measured + mode,
+        "reason": measured + _distinct_household_ess_sentence(gate) + mode,
         "gate": DISTRICT_ESS_GATE,
         "criteria_met": gate["criteria_met"],
         "n_collapsed": gate.get("n_collapsed"),
@@ -9839,9 +12711,9 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     the H5. A summary without both is a pre-#1020 staging run, whose ACS
     persons would all be default-filled citizens with a valid SSN and whose
     entry clocks would all be the engine default of 5 years. A receipt whose
-    worker and student targets are not the donor residual
+    targets are not the donor residuals
     (:func:`acs_local_immigration_receipt_failures`) predates the #1052
-    review and is refused too.
+    review or the microcosm#767 humanitarian residuals and is refused too.
     """
 
     receipt = staging_summary.get("acs_local_immigration")
@@ -9864,7 +12736,7 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     if failures:
         raise SystemExit(
             "The staging summary's ACS local immigration receipt does not "
-            "target the donor residual (microcosm#1052 review): "
+            "target the donor residuals (microcosm#1052 review, microcosm#767): "
             + "; ".join(failures)
             + ". Re-run staging (tools/build_us_acs_multispine_base.py) with "
             "the current builder."
@@ -9948,6 +12820,42 @@ def _require_local_income_transfer(staging_summary: dict) -> dict:
     return receipt
 
 
+def _require_local_pensions(
+    staging_summary: dict, person_columns: Sequence[str] | None = None
+) -> None:
+    """Check the shared pension transfer before loading, then the stored schema."""
+
+    coverage = staging_summary.get("transfer_coverage")
+    registered = (
+        coverage.get("registered_inputs") if isinstance(coverage, dict) else None
+    )
+    orchestration = staging_summary.get("orchestration")
+    provenance = (
+        orchestration.get("provenance") if isinstance(orchestration, dict) else None
+    )
+    inputs = provenance.get("imputed_inputs") if isinstance(provenance, dict) else None
+    transferred = {
+        entry["column"]
+        for entry in (inputs if isinstance(inputs, list) else ())
+        if isinstance(entry, dict)
+        and entry.get("entity") == "person"
+        and isinstance(entry.get("column"), str)
+        and entry.get("unmodeled_recipient_rows") == 0
+    }
+    for column in ("taxable_public_pension_income", "taxable_federal_pension_income"):
+        if (
+            not isinstance(registered, list)
+            or column not in registered
+            or column not in transferred
+            or (person_columns is not None and column not in person_columns)
+        ):
+            raise SystemExit(
+                f"ACS staging requires {column} in the person table and its "
+                "transfer receipt. Rebuild staging with "
+                "tools/build_us_acs_multispine_base.py."
+            )
+
+
 def _require_local_ssi_disability(staging_summary: dict) -> dict:
     """The staging SSI disability-criteria receipt (microcosm#1022), or refuse it.
 
@@ -10011,6 +12919,44 @@ def _require_local_receipt_anchors(staging_summary: dict) -> dict:
             "The staging summary records no passing native SNAP receipt anchor "
             f"({ACS_LOCAL_RECEIPT_ANCHOR_ISSUE}): the ACS rows' receives_snap "
             "would be the QRF transfer, not household FS. Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return receipt
+
+
+def _require_local_spm_units(staging_summary: dict) -> dict:
+    """The staging ACS SPM-unit receipt (microcosm#1023), or refuse it.
+
+    Staging gives every ACS roommate (``RELSHIPP`` 34) aged 15 or over, and
+    every other nonrelative (36) aged 15 or over unless an unmarried partner
+    (22/24) in the household is a generation (15+ years) from their age, an
+    SPM unit of their own, per the Census SPM unit definition, and gates the
+    partition before writing the H5. A summary without a passing receipt and
+    gate, or with an earlier method, is a pre-change staging run:
+    whole-household ACS SPM units, a partner's child split from the partner,
+    or an independent adult merged into a partner's household.
+    """
+
+    receipt = staging_summary.get("acs_local_spm_units")
+    gate = staging_summary.get("acs_local_spm_units_gate")
+    counted = (
+        isinstance(receipt, dict)
+        and type(receipt.get("persons_moved")) is int
+        and type(receipt.get("units_created")) is int
+        and receipt["persons_moved"] == receipt["units_created"]
+    )
+    if (
+        not counted
+        or receipt.get("issue") != ACS_LOCAL_SPM_UNIT_ISSUE
+        or receipt.get("method") != ACS_LOCAL_SPM_UNIT_METHOD
+        or not isinstance(gate, dict)
+        or gate.get("passed") is not True
+    ):
+        raise SystemExit(
+            "The staging summary records no passing ACS SPM-unit split "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}): every ACS household would be one "
+            "SPM unit, with adult roommates and other nonrelatives in the "
+            "reference person's unit. Re-run staging "
             "(tools/build_us_acs_multispine_base.py) with the current builder."
         )
     return receipt
@@ -10282,15 +13228,12 @@ def _require_esi_premium_gates(gates, *, h5_sha: str, allow_gaps: bool) -> None:
             )
 
 
+@_local_gate_stage("finalize")
 def do_finalize(args) -> None:
     from microcosm.build.us_runtime.hours_worked import (
         US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
-        us_hours_worked_signal_gate,
     )
-    from microcosm.build.us_runtime.puma_ladder import (
-        load_us_puma_ladder,
-        us_puma_ladder_gate,
-    )
+    from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
     from microcosm.calibrate import TargetRegistry
 
     staging_summary = _load_json(_staging_summary_path(args))
@@ -10349,42 +13292,41 @@ def do_finalize(args) -> None:
     frame = _load_calibrated_columns(
         args.out_h5, _finalize_columns(), _finalize_column_prefixes()
     )
-    local_hours_gate = shadow_gate(
-        "us_local_hours_finalize",
-        lambda frame=frame: _local_hours_gate(frame, staging_summary),
-        lambda frame=frame: EvidenceContext(
-            frame=frame, artifacts={"staging_summary": staging_summary}
-        ),
+    # Finalize's checks are the check run's. Each place runs its stage without
+    # deciding it; finalize writes its summary and gate report, then stops
+    # where an entry of these stages blocks (_decide_finalize_stages).
+    stage_results: list[StageResult] = []
+    local_hours_gate = _finalize_check(
+        "local.hours_finalize",
+        EvidenceContext(frame=frame, artifacts={"staging_summary": staging_summary}),
+        stage_results,
     )
     households = frame.table("household")
     weights = np.asarray(frame.weights_for("household").values, dtype=np.float64)
     load_us_puma_ladder(args.ladder)
-    ladder_gate = shadow_gate(
-        "us_local_puma_ladder",
-        lambda: us_puma_ladder_gate(households, weights),
-        lambda: EvidenceContext(
+    ladder_gate = _finalize_check(
+        "local.puma_ladder",
+        EvidenceContext(
             artifacts={"household": households, "household_weights": weights}
         ),
+        stage_results,
     )
     block_location_gate = None
     require_block_v1_targets_ladder(staging_summary, ladder_sha)
     block_ladder = load_staging_block_ladder(
         staging_summary, getattr(args, "block_ladder", None)
     )
+    # The entry applies on block_v1 staging only: its run condition, which
+    # the check run takes from the location rule the staging summary records
+    # (_local_gate_conditions). On legacy staging there is no block ladder,
+    # and the check run records the entry not_applicable.
     if block_ladder is not None:
-        from microcosm.build.us_runtime.block_location import us_block_location_gate
-
-        block_location_gate = shadow_gate(
-            "us_local_block_location",
-            lambda: us_block_location_gate(households, block_ladder),
-            lambda: EvidenceContext(
+        block_location_gate = _finalize_check(
+            "local.block_location",
+            EvidenceContext(
                 artifacts={"household": households, "location_ladder": block_ladder}
             ),
-        )
-    else:
-        shadow_not_run(
-            "us_local_block_location",
-            "the staging used the legacy location rule; no block ladder",
+            stage_results,
         )
     composition = spine_composition(households, frame.table("person"), weights)
     # microcosm#765: refuse to package an artifact whose usual-weekly-hours
@@ -10392,46 +13334,40 @@ def do_finalize(args) -> None:
     # which silently no-ops SNAP's ABAWD and general work-requirement tests.
     # weeks_worked is dropped from the pool/ACS surface, so scope the gate to
     # the two hours columns it carries.
-    hours_gate = shadow_gate(
-        "us_local_hours_worked",
-        lambda frame=frame: us_hours_worked_signal_gate(
-            frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
-        ),
-        lambda frame=frame: EvidenceContext(
+    hours_gate = _finalize_check(
+        "local.hours_worked",
+        EvidenceContext(
             frame=frame,
             artifacts={"hours_required_columns": US_HOURS_WORKED_POOL_OUTPUT_COLUMNS},
         ),
+        stage_results,
     )
     # microcosm#1019: likewise refuse SNAP/TANF take-up that is missing or
-    # constant (the engine-default universal take-up) on either spine, or
-    # unanchored or out of band on the ACS spine this tool seeds.
-    take_up_gate = _shadow_local_frame_gate(
-        "us_local_take_up",
-        lambda frame=frame: acs_local_take_up_signal_gate(frame),
-        frame,
+    # constant (the engine-default universal take-up) on either spine, or on
+    # the ACS spine this tool seeds unanchored SNAP or a TANF share out of
+    # band. It reports the ACS SNAP share: materialize's SNAP stage gate
+    # grades the counts (microcosm#1712).
+    take_up_gate = _finalize_check(
+        "local.take_up", EvidenceContext(frame=frame), stage_results
     )
     # microcosm#1020: refuse immigration labels or entry clocks that are
     # missing, all-CITIZEN or all at the engine default on either spine,
     # labels that contradict measured ACS CIT citizenship, and a file outside
-    # the non-citizen and undocumented-anchor bands.
-    immigration_gate = _shadow_local_frame_gate(
-        "us_local_immigration",
-        lambda frame=frame: acs_local_immigration_signal_gate(frame),
-        frame,
+    # the non-citizen, undocumented-anchor and humanitarian-stock bands
+    # (microcosm#767).
+    immigration_gate = _finalize_check(
+        "local.immigration",
+        EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
+        stage_results,
     )
     # microcosm#1021: refuse ACS disability flags that are missing, constant,
     # or not the native ACS difficulty items on the packaged bytes, or a
     # staging receipt that shows them imputed. weeks_worked is graded at
     # staging, where its blanks are the ACS universe's; the packaged file
     # carries it with the reviewed fill in those cells.
-    work_disability_gate = shadow_gate(
-        "us_local_work_disability",
-        lambda frame=frame: acs_local_work_disability_signal_gate(
-            frame,
-            receipt=staging_summary.get("acs_local_work_disability"),
-            require_weeks_worked=False,
-        ),
-        lambda frame=frame: EvidenceContext(
+    work_disability_gate = _finalize_check(
+        "local.work_disability",
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "work_disability_receipt": staging_summary.get(
@@ -10440,16 +13376,14 @@ def do_finalize(args) -> None:
                 "require_weeks_worked": False,
             },
         ),
+        stage_results,
     )
     # microcosm#1022: refuse transferred ACS income leaves that are missing,
     # negative or carry no signal on the packaged bytes, or a staging receipt
     # that is not the complete ASEC-channel pass.
-    income_gate = shadow_gate(
-        "us_local_income_transfer",
-        lambda frame=frame: acs_local_income_transfer_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_income_transfer")
-        ),
-        lambda frame=frame: EvidenceContext(
+    income_gate = _finalize_check(
+        "local.income_transfer",
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "income_transfer_receipt": staging_summary.get(
@@ -10457,16 +13391,14 @@ def do_finalize(args) -> None:
                 )
             },
         ),
+        stage_results,
     )
     # microcosm#1022: refuse ACS SSI disability criteria that are missing or
     # carry no working-age signal on the packaged bytes, or a staging receipt
     # that is not the complete SIPP-pinned pass.
-    ssi_disability_gate = shadow_gate(
-        "us_local_ssi_disability",
-        lambda frame=frame: acs_local_ssi_disability_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_ssi_disability")
-        ),
-        lambda frame=frame: EvidenceContext(
+    ssi_disability_gate = _finalize_check(
+        "local.ssi_disability",
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "ssi_disability_receipt": staging_summary.get(
@@ -10474,31 +13406,27 @@ def do_finalize(args) -> None:
                 )
             },
         ),
+        stage_results,
     )
     # microcosm#1022: refuse ACS SSI or Medicaid take-up that is missing,
     # constant or unanchored on the packaged bytes, or a materialize receipt
     # whose enforced SSI bands or Medicaid states miss their donor residuals.
-    ssi_medicaid_gate = shadow_gate(
-        "us_local_ssi_medicaid_take_up_finalize",
-        lambda frame=frame: acs_local_ssi_medicaid_take_up_signal_gate(
-            frame, receipt=identity.get("acs_local_ssi_medicaid_take_up")
-        ),
-        lambda frame=frame: EvidenceContext(
+    ssi_medicaid_gate = _finalize_check(
+        "local.ssi_medicaid_take_up_finalize",
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "ssi_medicaid_receipt": identity.get("acs_local_ssi_medicaid_take_up")
             },
         ),
+        stage_results,
     )
     # microcosm#1022: refuse ACS SNAP reporters that are not the native
     # household FS on the packaged bytes, or a staging receipt that counts
     # other households, units or anchors.
-    receipt_anchor_gate = shadow_gate(
-        "us_local_receipt_anchors",
-        lambda frame=frame: acs_local_receipt_anchor_signal_gate(
-            frame, receipt=staging_summary.get("acs_local_receipt_anchors")
-        ),
-        lambda frame=frame: EvidenceContext(
+    receipt_anchor_gate = _finalize_check(
+        "local.receipt_anchors",
+        EvidenceContext(
             frame=frame,
             artifacts={
                 "receipt_anchors_receipt": staging_summary.get(
@@ -10506,24 +13434,30 @@ def do_finalize(args) -> None:
                 )
             },
         ),
+        stage_results,
     )
     # microcosm#454: the lane's own verdict on the ESI employer premium, on
     # the calibrated bytes. The donor rows get the MEPS-IC recomputation, the
     # ACS rows are compared with them, and the anchor-universe total is held
     # to the stage's national anchor at the calibrated weights.
-    esi_signal_gate = _shadow_local_frame_gate(
-        "us_local_esi_premiums_signal",
-        lambda frame=frame: acs_local_esi_premium_signal_gate(frame),
-        frame,
+    esi_signal_gate = _finalize_check(
+        "local.esi_premiums_signal", EvidenceContext(frame=frame), stage_results
     )
-    esi_anchor_gate = shadow_gate(
-        "us_local_esi_premiums_anchor",
-        lambda frame=frame: acs_local_esi_premium_anchor_gate(
-            frame, time_period=PERIOD
+    esi_anchor_gate = _finalize_check(
+        "local.esi_premiums_anchor",
+        EvidenceContext(frame=frame, artifacts={"time_period": PERIOD}),
+        stage_results,
+    )
+    # microcosm#1023: refuse ACS SPM units that keep an adult roommate or
+    # other nonrelative with the reference person on the packaged bytes, or a
+    # staging receipt that did not split them.
+    spm_unit_gate = _finalize_check(
+        "local.spm_units",
+        EvidenceContext(
+            frame=frame,
+            artifacts={"spm_units_receipt": staging_summary.get("acs_local_spm_units")},
         ),
-        lambda frame=frame: EvidenceContext(
-            frame=frame, artifacts={"time_period": PERIOD}
-        ),
+        stage_results,
     )
     del frame
     gc.collect()
@@ -10537,12 +13471,12 @@ def do_finalize(args) -> None:
     # without a register entry, or a declared means-tested consumer of one
     # without a harmless or known-bias note.
     fill_manifests = _checkpoint_fill_manifests(args.checkpoint_dir)
-    reviewed_fill_gate = shadow_gate(
-        "us_local_reviewed_fill_consumers_finalize",
-        lambda: _reviewed_fill_consumer_gate(fill_manifests),
-        lambda: EvidenceContext(
+    reviewed_fill_gate = _finalize_check(
+        "local.reviewed_fill_consumers_finalize",
+        EvidenceContext(
             artifacts={"fill_manifests": fill_manifests, "fill_register": None}
         ),
+        stage_results,
     )
 
     breakdown: dict[str, int] = {}
@@ -10550,6 +13484,8 @@ def do_finalize(args) -> None:
         name = target["name"]
         if target.get("role") == cd_surface.ROLE_HOLDOUT:
             key = "cd_holdout"
+        elif target.get("role") == cd_surface.ROLE_SCORED_ONLY:
+            key = "cd_scored_only"
         elif name.startswith("irs_soi") and (
             target.get("geography_level") == cd_surface.GEOGRAPHY_CD
         ):
@@ -10642,6 +13578,12 @@ def do_finalize(args) -> None:
             "detail": dict(reviewed_fill_gate.details),
             "artifact_sha256": hours_artifact_sha,
         },
+        ACS_LOCAL_SPM_UNIT_GATE_NAME: {
+            "passed": bool(spm_unit_gate.passed),
+            "failures": list(spm_unit_gate.failures),
+            "detail": dict(spm_unit_gate.details),
+            "artifact_sha256": hours_artifact_sha,
+        },
         "calibration": {
             # The cap criterion alone is near-tautological (the solver clips
             # per-row losses at the same cap); the solve must also have
@@ -10671,6 +13613,7 @@ def do_finalize(args) -> None:
                 "n_population": materialize_rss.get("n_population"),
                 "n_trained": diagnostics.get("n_targets"),
                 "n_holdout": diagnostics.get("n_holdout_targets"),
+                "n_scored_only": diagnostics.get("n_scored_only_targets"),
                 "breakdown": breakdown,
                 "target_matrix": materialize_rss.get("target_matrix"),
                 "rung": (identity.get("sampling") or {}).get("rung"),
@@ -10688,13 +13631,28 @@ def do_finalize(args) -> None:
                 if key != "targets"
             },
         },
+        "cd_scored_only": {
+            # Report-only: the district rows of the scored-only measures never
+            # reach the solve, whatever the draw (microcosm#1731); like the
+            # holdout's, their comparison with pro-rata is evidence, not a bound.
+            "passed": True,
+            "report_only": True,
+            "detail": {
+                key: value
+                for key, value in (diagnostics.get("cd_scored_only") or {}).items()
+                if key != "targets"
+            },
+        },
         "weight_origin": {
             "passed": True,
             "report_only": True,
             "note": (
                 "Household-weight share by spine and Kish ESS over rows and "
                 "over distinct households (household_spine, "
-                "household_source_id), at design and calibrated weights."
+                "household_source_id), and by congressional district the "
+                "weight share of the 5 heaviest rows and of the heaviest 1%, "
+                "the rows holding half the weight and the donor rows' share, "
+                "at design and calibrated weights."
             ),
             "detail": diagnostics.get("weight_origin"),
         },
@@ -10786,7 +13744,14 @@ def do_finalize(args) -> None:
                 "acs_local_reviewed_fill_consumers.yaml, gated by "
                 "acs_local_reviewed_fill_consumers "
                 f"({ACS_LOCAL_REVIEWED_FILL_CONSUMERS_ISSUE}; reviewed limitation "
-                "acs_reviewed_default_fill_consumers)."
+                "acs_reviewed_default_fill_consumers). ACS SPM units are not the "
+                "loader's whole households: staging gives each ACS roommate "
+                "and other nonrelative aged 15 or over (except a 36 a "
+                "generation from an unmarried partner's age) an SPM unit of "
+                "their own before the transfer, gated by "
+                "acs_local_spm_unit_signal "
+                f"({ACS_LOCAL_SPM_UNIT_ISSUE}; reviewed limitation "
+                "acs_spm_unit_adult_nonrelatives)."
             ),
         },
         "spine_composition": {
@@ -10835,21 +13800,25 @@ def do_finalize(args) -> None:
         "artifact_sha256": spine_qa.get("artifact_sha256"),
     }
 
-    gates[DISTRICT_ESS_GATE] = shadow_value(
-        "us_local_district_ess_collapse",
-        lambda: district_ess_collapse_gate(
-            diagnostics.get("weight_origin"),
-            relative_floor=args.district_ess_relative_floor,
-            absolute_floor=args.district_ess_floor,
-            blocking=args.district_ess_gate_blocking,
-        ),
-        lambda: EvidenceContext(
+    # The district ESS entry is diagnostic: the check run records it and never
+    # stops on it. Until its blocking is decided in the check file
+    # (microcosm#1585 item 11), --district-ess-gate-blocking still makes this
+    # code stop finalize on a collapse, graded at the flags' floors (below).
+    gates[DISTRICT_ESS_GATE] = district_ess_collapse_gate(
+        diagnostics.get("weight_origin"),
+        relative_floor=args.district_ess_relative_floor,
+        absolute_floor=args.district_ess_floor,
+        blocking=args.district_ess_gate_blocking,
+    )
+    _finalize_check(
+        "local.district_ess_collapse",
+        EvidenceContext(
             artifacts={
                 "weight_origin": diagnostics.get("weight_origin"),
                 "district_ess_blocking": args.district_ess_gate_blocking,
             }
         ),
-        verdict=_legacy_district_ess_verdict,
+        stage_results,
     )
 
     limitations = finalize_reviewed_limitations(
@@ -10861,6 +13830,13 @@ def do_finalize(args) -> None:
     )
     limitations += state_cd_reviewed_limitations(materialize_rss)
     limitations.append(district_ess_collapse_limitation(gates[DISTRICT_ESS_GATE]))
+    # The summary's blockers, in the gate report's names: each entry of
+    # us/checks.json whose outcome blocks, and each check this code still
+    # decides (calibration, consumer readiness and, under
+    # --district-ess-gate-blocking, the district ESS gate).
+    blocked = frozenset(
+        entry_id for result in stage_results for entry_id in result.blocking
+    )
     hard_failures = [
         name
         for name in (
@@ -10875,22 +13851,29 @@ def do_finalize(args) -> None:
             ACS_LOCAL_SSI_MEDICAID_TAKE_UP_GATE_NAME,
             ACS_LOCAL_RECEIPT_ANCHOR_GATE_NAME,
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME,
+            ACS_LOCAL_SPM_UNIT_GATE_NAME,
             "calibration",
             "consumer_ready",
         )
-        if not gates[name]["passed"]
+        if (
+            _FINALIZE_GATE_ENTRIES[name] in blocked
+            if name in _FINALIZE_GATE_ENTRIES
+            else not gates[name]["passed"]
+        )
     ]
     # Report-only unless --district-ess-gate-blocking, so it passes otherwise.
     if not gates[DISTRICT_ESS_GATE]["passed"]:
         hard_failures.append(DISTRICT_ESS_GATE)
-    if block_location_gate is not None and not block_location_gate.passed:
+    if _FINALIZE_GATE_ENTRIES["us_block_location_gate"] in blocked:
         hard_failures.append("us_block_location_gate")
-    # microcosm#454: --allow-esi-premium-gaps records a red ESI premium gate
-    # without failing a diagnostic build; the gate entries keep what was red.
-    if not args.allow_esi_premium_gaps:
-        hard_failures += [
-            name for name in ESI_PREMIUM_GATE_NAMES if not gates[name]["passed"]
-        ]
+    # microcosm#454: --allow-esi-premium-gaps waives a failure either ESI
+    # premium gate measured, so a diagnostic build records the red gate and
+    # goes on; the gate entries keep what was red.
+    hard_failures += [
+        name
+        for name in ESI_PREMIUM_GATE_NAMES
+        if _FINALIZE_GATE_ENTRIES[name] in blocked
+    ]
     updated_summary = dict(staging_summary)
     updated_summary.update(
         {
@@ -10911,11 +13894,13 @@ def do_finalize(args) -> None:
         "reviewed_limitations": limitations,
         "generated_at": datetime.now(UTC).isoformat(),
     }
-    _write_gate_report(args, gate_report)
+    args.gate_report.write_text(json.dumps(gate_report, indent=2))
+    blocked_message = (
+        f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
+    )
+    _decide_finalize_stages(hint=blocked_message)
     if hard_failures:
-        raise SystemExit(
-            f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
-        )
+        raise SystemExit(blocked_message)
     log(f"finalize stage complete: gates green, {len(limitations)} limitations")
 
 
@@ -11160,6 +14145,7 @@ def _new_release_dir(args) -> Path:
     return release_dir
 
 
+@_local_gate_stage("package")
 def do_package(
     args, *, resource_plans: Sequence[Mapping[str, object]] | None = None
 ) -> dict:
@@ -11180,7 +14166,7 @@ def do_package(
             "calibration_summary.json has no valid calibration_diagnostics status; "
             "run --stage calibrate with the current builder."
         )
-    gate_report = _load_gate_report(args)
+    gate_report = _load_json(args.gate_report)
     staging_summary = _load_json(_staging_summary_path(args))
     final_summary = _load_json(args.out_summary)
     held_back = _load_json(args.checkpoint_dir / "held_back_columns.json")
@@ -11208,11 +14194,11 @@ def do_package(
     # microcosm#1026: the manifest below records the installed policyengine-us
     # as build.built_with_model_package, so the artifact may store no model
     # input that engine does not define. A refused artifact leaves nothing.
-    stored_inputs_gate = _shadow_local_refusal(
-        "us_local_stored_inputs",
-        lambda: _require_stored_inputs(calibrated_h5),
-        None,
-        calibrated_h5=calibrated_h5,
+    stored_inputs_gate = _gate_entry_mapping(
+        _local_check(
+            "local.stored_inputs",
+            EvidenceContext(artifacts={"calibrated_h5": calibrated_h5}),
+        )
     )
     # microcosm#1022 (review of #1058): ACS persons the SSI disability-criteria
     # stage made criteria-positive must not ship at universal SSI take-up.
@@ -11262,6 +14248,9 @@ def do_package(
         out_h5_sha256=h5_sha,
         stage="package",
     )
+    # microcosm#1712: the SNAP reports QA wrote for these bytes ship beside
+    # spine_qa.json; a QA run from before them records none.
+    qa_snap_reports = _qa_snap_reports(args.checkpoint_dir, spine_qa)
     # microcosm#454: the lane's verdict on the ESI employer premium must be
     # in the report and bound to these bytes. A refusal leaves no release
     # directory behind.
@@ -11320,6 +14309,9 @@ def do_package(
     _require_bound_finalize_gate(
         gates, ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME, h5_sha
     )
+    # microcosm#1023: nor, before the SPM-unit gate existed, for the packaged
+    # ACS SPM units.
+    _require_bound_finalize_gate(gates, ACS_LOCAL_SPM_UNIT_GATE_NAME, h5_sha)
     # Old summaries can say simulation_ready despite #765. Recheck the
     # actual artifact and the source-null evidence before packaging it, and
     # bind that result to the bytes being packaged: the finalize-time report
@@ -11335,61 +14327,37 @@ def do_package(
     artifact_frame = _load_calibrated_columns(calibrated_h5, _package_columns())
     # Historical staging can predate the donor/native work-experience gates.
     # Grade the actual final rows, even when its old summary is green.
-    try:
-        shadow_value(
-            "us_local_work_experience_inputs",
-            lambda artifact_frame=artifact_frame: (
-                require_us_occupation_and_work_experience_inputs(
-                    artifact_frame.table("person"), label="ACS local-area release"
-                )
-            ),
-            lambda artifact_frame=artifact_frame: EvidenceContext(
-                artifacts={
-                    "person": artifact_frame.table("person"),
-                    "work_experience_label": "ACS local-area release",
-                }
-            ),
-            verdict=lambda value: LegacyVerdict.from_failures(()),
-            refusals=(ValueError,),
-        )
-    except ValueError as error:
-        raise SystemExit(
-            f"Refusing to package: {error} Rebuild staging with a complete "
-            "ASEC donor and the native ACS occupation/work-experience mapping."
-        ) from error
+    work_experience_gate = _local_check(
+        "local.work_experience_inputs",
+        EvidenceContext(
+            artifacts={
+                "person": artifact_frame.table("person"),
+                "work_experience_label": "ACS local-area release",
+            }
+        ),
+        hint=(
+            "Rebuild staging with a complete ASEC donor and the native ACS "
+            "occupation/work-experience mapping."
+        ),
+    )
     work_experience_rows = artifact_frame.n("person")
     # microcosm#1263: the bytes must also be measurable by the engine the
     # release records as built-with.
-    spm_measurement_gate = _shadow_local_refusal(
-        "us_local_spm_measurement",
-        lambda artifact_frame=artifact_frame: _require_spm_measurement(artifact_frame),
-        artifact_frame,
+    spm_measurement_gate = _gate_entry_mapping(
+        _local_check("local.spm_measurement", EvidenceContext(frame=artifact_frame))
     )
-    package_hours_gate = shadow_gate(
-        "us_local_hours_package",
-        lambda artifact_frame=artifact_frame: _local_hours_gate(
-            artifact_frame, staging_summary
-        ),
-        lambda artifact_frame=artifact_frame: EvidenceContext(
+    # The local hours signal, and microcosm#1380, #1387: a checkpoint
+    # calibrated from pre-fix staging stacks donor self-employment or
+    # partnership income on SEMP; grade the bytes being packaged. Both are
+    # evaluated before either stops the stage.
+    package_hours_gate, self_employment_gate = _local_stage(
+        "local.package_frame",
+        EvidenceContext(
             frame=artifact_frame, artifacts={"staging_summary": staging_summary}
         ),
-    )
-    # microcosm#1380, #1387: a checkpoint calibrated from pre-fix staging
-    # stacks donor self-employment or partnership income on SEMP; grade the
-    # bytes being packaged.
-    self_employment_gate = _shadow_local_refusal(
-        "us_local_self_employment_identity_package",
-        lambda artifact_frame=artifact_frame: _require_acs_self_employment_identity(
-            artifact_frame
-        ),
-        artifact_frame,
-    )
+    ).verdicts.values()
     del artifact_frame
     gc.collect()
-    if not package_hours_gate.passed:
-        raise SystemExit(
-            "Local hours coverage failed: " + "; ".join(package_hours_gate.failures)
-        )
     consumer_fills = _load_json(
         args.checkpoint_dir / "consumer_reviewed_null_fills.json"
     )
@@ -11406,44 +14374,40 @@ def do_package(
         "reviewed_null_fills.json": null_fills,
         "consumer_reviewed_null_fills.json": consumer_fills,
     }
-    package_fill_gate = shadow_gate(
-        "us_local_reviewed_fill_consumers_package",
-        lambda: _reviewed_fill_consumer_gate(package_fill_manifests, fill_register),
-        lambda: EvidenceContext(
+    package_fill_gate = _local_check(
+        "local.reviewed_fill_consumers_package",
+        EvidenceContext(
             artifacts={
                 "fill_manifests": package_fill_manifests,
                 "fill_register": fill_register,
             }
         ),
     )
-    if not package_fill_gate.passed:
-        raise SystemExit(
-            "Refusing to package: reviewed default fills without their "
-            f"means-tested consumer notes ({ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME}): "
-            + "; ".join(package_fill_gate.failures)
-        )
+    # Each package entry records its verdict as the check run returned it: the
+    # run stops a release candidate on a failed one before here, and a rule
+    # that let one through would still be recorded as failed.
     gate_report = {
         **gate_report,
         "gates": {
             **gate_report.get("gates", {}),
             "work_experience_inputs": {
-                "passed": True,
-                "failures": [],
+                "passed": work_experience_gate.passed,
+                "failures": list(work_experience_gate.failures),
                 "columns": list(US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS),
                 "person_rows": work_experience_rows,
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
             },
             "acs_local_hours_signal": {
-                "passed": True,
-                "failures": [],
+                "passed": package_hours_gate.passed,
+                "failures": list(package_hours_gate.failures),
                 "detail": dict(package_hours_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
             },
-            self_employment_gate.name: {
-                "passed": True,
-                "failures": [],
+            ACS_SELF_EMPLOYMENT_IDENTITY_GATE_NAME: {
+                "passed": self_employment_gate.passed,
+                "failures": list(self_employment_gate.failures),
                 "detail": dict(self_employment_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
@@ -11464,8 +14428,8 @@ def do_package(
                 "checked_at_stage": US_LOCAL_AREA_SPM_MEASUREMENT_STAGE,
             },
             ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: {
-                "passed": True,
-                "failures": [],
+                "passed": package_fill_gate.passed,
+                "failures": list(package_fill_gate.failures),
                 "detail": dict(package_fill_gate.details),
                 "artifact_sha256": h5_sha,
                 "checked_at_stage": "package",
@@ -11558,7 +14522,7 @@ def do_package(
         else resource_plans
     )
     stage_resource_use = stage_resource_use_block(
-        _stage_resource_entries(args.checkpoint_dir)
+        _stage_resource_file(args.checkpoint_dir).entries()
     )
     build_manifest = {
         "build_id": build_id,
@@ -11622,6 +14586,7 @@ def do_package(
             ),
             "target_matrix": identity.get("target_matrix"),
             "cd_holdout": identity.get("cd_holdout"),
+            "cd_scored_only": identity.get("cd_scored_only"),
             "sampling": identity.get("sampling"),
             "peak_rss_gb": materialize_rss.get("materialize_peak_rss_gb"),
             "hh_chunk": materialize_rss.get("hh_chunk"),
@@ -11677,6 +14642,7 @@ def do_package(
         "run_identity.json": identity,
     }
     contract_files["spine_qa.json"] = spine_qa
+    contract_files.update(qa_snap_reports)
     # The county reliability CSV ships beside its JSON (microcosm#922).
     county_files = county_surface.package_reports(
         contract_files, args.checkpoint_dir, identity
@@ -11685,6 +14651,10 @@ def do_package(
     contract_files["consumer_reviewed_null_fills.json"] = consumer_fills
     # microcosm#1022: the notes the fills were graded against ship beside them.
     contract_files["reviewed_fill_consumer_register.json"] = fill_register
+    # The check run decides its last stages and writes its results, beside
+    # the checkpoint, before the release is written: a release it stops
+    # leaves no directory behind.
+    _finish_check_run()
     # Created only after every gate above has passed, so a refused artifact
     # leaves no release directory behind.
     release_dir.mkdir(parents=True, exist_ok=True)
@@ -11875,6 +14845,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Expected ledger-feed sha256; materialize refuses a mismatch.",
     )
     parser.add_argument(
+        "--donor-snap-take-up",
+        type=Path,
+        help=(
+            "The donor release's us_snap_state_take_up.json, required by "
+            "materialize: the ACS rows' SNAP take-up divides its draws by the "
+            "fill factors of its fill_propensity record, and the "
+            "receipt records the file's sha256 (microcosm#1712 part B)."
+        ),
+    )
+    parser.add_argument(
         "--ladder",
         type=Path,
         default=_REPO_ROOT / "build" / "us" / "us_puma_ladder_2020.npz",
@@ -11884,11 +14864,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_FAMILIES,
         help=(
             "Comma-separated admin target families: snap, medicaid, soi, "
-            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, with state "
-            "population targets at the same estimates' totals; microcosm#1528) "
+            f"{AGE_FAMILY} (Census Vintage 2025 state age groups, and in full "
+            "and state_cd the ACS district age bands; microcosm#1528, "
+            "microcosm#1731) "
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
-            "microcosm#1994)."
+            "microcosm#1994) by default, and "
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for. "
+            "The state population targets are the Vintage 2025 age groups' "
+            "totals whatever the families (microcosm#1760)."
         ),
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
@@ -12256,42 +15240,41 @@ STAGE_RESOURCE_USE_FILENAME = "stage_resource_use.json"
 _STAGES_IN_ORDER = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
-def _stage_resource_entries(checkpoint_dir: Path) -> list[dict]:
-    """The checkpoint's stage entries, in the order the stages ended.
+def _stage_resource_file(checkpoint_dir: Path) -> StageResourceFile:
+    """The checkpoint's figures file. A file that can't be read, or holds
+    anything but a list of entries, warns and counts as none, and no stage
+    stops for it: the entries are run metadata."""
+    return StageResourceFile(checkpoint_dir / STAGE_RESOURCE_USE_FILENAME)
 
-    They are run metadata: a file that can't be read, or holds anything but
-    a list of entries, warns and counts as none, and no stage stops for it.
-    """
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    if not path.is_file():
-        return []
+
+def _report_local_pool(telemetry, stage_name: str, record: dict[str, object]) -> None:
+    """Send one of materialize's pools' record to telemetry, as progress of
+    the ``materialize`` stage, under ``pool_records`` by the pool's stage
+    name, the detail every US pool planned when it starts reports under
+    (``stage_cost_readings.POOL_RECORDS_DETAIL``): its plan before its work
+    starts, and its plan and the pool's report once it has closed. The
+    per-stage cost model's reader takes each pool's reading from them
+    (tracker task 3.1 · 2). The record is run metadata: when telemetry
+    cannot take it, the stage goes on with a warning."""
+    message = (
+        f"Planned where the {stage_name} pool's work runs."
+        if record.get("pool") is None
+        else f"The {stage_name} pool finished."
+    )
     try:
-        entries = json.loads(path.read_text())
-    except (OSError, ValueError) as error:
-        entries = error
-    if isinstance(entries, list) and all(isinstance(entry, dict) for entry in entries):
-        return entries
-    print(
-        f"warning: {path} holds no list of stage entries "
-        f"({type(entries).__name__}: {entries}); the stages ended before this "
-        "run are not recorded.",
-        file=sys.stderr,
-    )
-    return []
-
-
-def _write_stage_resource_entries(checkpoint_dir: Path, entries: list[dict]) -> None:
-    path = checkpoint_dir / STAGE_RESOURCE_USE_FILENAME
-    staged = path.with_name(f".{path.name}.tmp")
-    staged.write_text(json.dumps(entries, indent=1))
-    staged.replace(path)
-
-
-def _add_stage_resource_entry(checkpoint_dir: Path, entry: dict) -> None:
-    """Keep an ended stage's entry in the checkpoint."""
-    _write_stage_resource_entries(
-        checkpoint_dir, [*_stage_resource_entries(checkpoint_dir), entry]
-    )
+        telemetry.transition_stage(
+            "materialize",
+            status="progress",
+            message=message,
+            pool_records={stage_name: record},
+        )
+    except Exception as error:
+        print(
+            f"warning: the {stage_name} pool's record did not reach telemetry "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _start_local_stage(telemetry, args, stage: str) -> None:
@@ -12301,461 +15284,16 @@ def _start_local_stage(telemetry, args, stage: str) -> None:
     entries of ``stage`` and of every stage after it, which this run replaces,
     are dropped first.
     """
-    replaced = set(_STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :])
-    entries = _stage_resource_entries(args.checkpoint_dir)
-    kept = [entry for entry in entries if entry.get("stage_id") not in replaced]
-    if kept != entries:
-        try:
-            _write_stage_resource_entries(args.checkpoint_dir, kept)
-        except OSError as error:
-            print(
-                f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
-                f"({type(error).__name__}: {error}); the stage runs.",
-                file=sys.stderr,
-            )
+    replaced = _STAGES_IN_ORDER[_STAGES_IN_ORDER.index(stage) :]
+    try:
+        _stage_resource_file(args.checkpoint_dir).drop_stages(replaced)
+    except OSError as error:
+        print(
+            f"warning: {STAGE_RESOURCE_USE_FILENAME} could not be rewritten "
+            f"({type(error).__name__}: {error}); the stage runs.",
+            file=sys.stderr,
+        )
     telemetry.transition_stage(stage)
-
-
-#: This tool's scope of us/gates.json, evaluated in shadow beside today's
-#: gates (microcosm#1585 item 11, PR 2 of 4).
-US_LOCAL_GATE_SCOPE = "us_local"
-_LOCAL_GATE_SHADOW_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
-
-
-def _local_gate_shadow_directory(args) -> Path:
-    """``<checkpoint dir>/gate_battery_shadow``, beside ``gate_summary.json``.
-
-    Never the release directory, whose ``*.json`` files its checksum ledger
-    and release manifest take in.
-    """
-
-    return Path(args.checkpoint_dir) / GATE_BATTERY_SHADOW_DIRECTORY
-
-
-def _local_stage_observations(args, stage: str) -> Path:
-    return _local_gate_shadow_directory(args) / f"{stage}.observations.json"
-
-
-#: The --allow-* flags that waive one of this scope's entries today, by
-#: argparse destination: (destination, flag, stage, entry ids), where the
-#: stage is the one that evaluates those entries. The shadow records them by
-#: entry id; the battery evaluates every entry as if unwaived. The stages may
-#: run as separate processes with different flags, so an entry's waiver is
-#: the one its own stage ran with (:func:`_recorded_local_gate_waivers`).
-_LOCAL_GATE_WAIVERS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
-    (
-        "allow_esi_premium_gaps",
-        "--allow-esi-premium-gaps",
-        "finalize",
-        ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"),
-    ),
-)
-
-
-def _local_gate_waivers(args, *, stage: str | None = None) -> dict[str, list[str]]:
-    """The waivers these flags apply, by entry id.
-
-    With ``stage``, only to the entries that stage evaluates.
-    """
-
-    waivers: dict[str, list[str]] = {}
-    for destination, flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS:
-        if stage is not None and evaluated_at != stage:
-            continue
-        if getattr(args, destination, False):
-            for entry_id in entry_ids:
-                waivers.setdefault(entry_id, []).append(flag)
-    return waivers
-
-
-def _local_stage_waivers(args, stage: str) -> Path:
-    return _local_gate_shadow_directory(args) / f"{stage}.waivers.json"
-
-
-#: The stage that writes the gate report package selects (``--gate-report``).
-#: Its waiver record names that report by SHA-256, so the shadow attaches the
-#: record only to the report the same finalize run wrote.
-_GATE_REPORT_STAGE = "finalize"
-
-
-def _gate_report_sha256(args) -> str | None:
-    """The SHA-256 of the gate report at ``args.gate_report``; None without one."""
-
-    path = getattr(args, "gate_report", None)
-    if path is None or not Path(path).is_file():
-        return None
-    return _sha256(Path(path))
-
-
-def _write_gate_report(args, gate_report: dict) -> None:
-    """Finalize's write of its gate report to ``args.gate_report``.
-
-    Once the write succeeds, it sets ``args.gate_report_bytes_sha256`` to the
-    SHA-256 of the bytes written, which finalize's waiver record names
-    (:func:`_local_gate_shadow_stage`).
-    """
-
-    payload = json.dumps(gate_report, indent=2).encode("utf-8")
-    Path(args.gate_report).write_bytes(payload)
-    args.gate_report_bytes_sha256 = hashlib.sha256(payload).hexdigest()
-
-
-def _load_gate_report(args) -> dict:
-    """Package's read of the gate report, parsed as :func:`_load_json` parses it.
-
-    It reads ``args.gate_report`` once and sets ``args.gate_report_bytes_sha256``
-    to the SHA-256 of the bytes it parses (None without a file), so the
-    shadow matches finalize's waiver record to those bytes, not to whatever
-    file the path holds when the stage ends.
-    """
-
-    path = Path(args.gate_report)
-    if not path.exists():
-        args.gate_report_bytes_sha256 = None
-        return {}
-    payload = path.read_bytes()
-    args.gate_report_bytes_sha256 = hashlib.sha256(payload).hexdigest()
-    # Decoded as ``Path.read_text`` decodes: default encoding, universal newlines.
-    with io.TextIOWrapper(io.BytesIO(payload)) as text:
-        return json.loads(text.read())
-
-
-def _save_local_stage_waivers(
-    args, stage: str, *, gate_report_sha256: str | None = None
-) -> None:
-    """Record the waivers ``stage`` applied to its own entries, for later stages.
-
-    The gate report stage's record also names, by SHA-256, the gate report
-    that stage wrote, or None when it wrote none.
-    """
-
-    record: dict[str, object] = {"waivers": _local_gate_waivers(args, stage=stage)}
-    if stage == _GATE_REPORT_STAGE:
-        record["gate_report_sha256"] = gate_report_sha256
-    path = _local_stage_waivers(args, stage)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    staging = path.with_name(f"{path.name}.tmp")
-    staging.write_text(
-        json.dumps(record, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    staging.replace(path)
-
-
-#: A record's ``gate_report_sha256`` when it has none: records saved before
-#: they named a gate report held only the waivers, by entry id.
-_NO_RECORDED_GATE_REPORT = object()
-
-
-def _read_local_stage_waivers(
-    path: Path, stage: str
-) -> tuple[dict[str, list[str]], object]:
-    """A stage's saved waivers by entry id, and the gate report digest it names.
-
-    Raises ``FileNotFoundError`` when there is no file, and another
-    ``OSError``, ``RecursionError`` (JSON nested past the decoder's depth) or
-    ``ValueError`` (``json.JSONDecodeError`` among them) when it cannot read
-    the file or the file is not a waiver record: a mapping of the entries
-    ``stage`` evaluates to lists of flags, under ``waivers`` with an optional
-    ``gate_report_sha256``, or bare, as earlier records were.
-    """
-
-    saved = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(saved, dict):
-        raise ValueError(f"the record is a {type(saved).__name__}, not a mapping")
-    digest: object = _NO_RECORDED_GATE_REPORT
-    waivers = saved
-    if "waivers" in saved:
-        unexpected = sorted(set(saved) - {"waivers", "gate_report_sha256"})
-        if unexpected:
-            raise ValueError(f"the record has unexpected keys {unexpected}")
-        waivers = saved["waivers"]
-        digest = saved.get("gate_report_sha256", _NO_RECORDED_GATE_REPORT)
-        if digest is not None and digest is not _NO_RECORDED_GATE_REPORT:
-            if not (
-                isinstance(digest, str)
-                and len(digest) == 64
-                and all(character in "0123456789abcdef" for character in digest)
-            ):
-                raise ValueError(
-                    f"gate_report_sha256 {digest!r} is not a SHA-256 hex digest"
-                )
-    if not isinstance(waivers, dict) or not all(
-        isinstance(flags, list) and all(isinstance(flag, str) for flag in flags)
-        for flags in waivers.values()
-    ):
-        raise ValueError("its waivers are not lists of flags by entry id")
-    evaluated = {
-        entry_id
-        for _destination, _flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS
-        if evaluated_at == stage
-        for entry_id in entry_ids
-    }
-    foreign = sorted(set(waivers) - evaluated)
-    if foreign:
-        raise ValueError(
-            f"it names entries the {stage} stage does not waive: {foreign}"
-        )
-    return {entry_id: list(flags) for entry_id, flags in waivers.items()}, digest
-
-
-#: ``args.gate_report_bytes_sha256`` before package reads the gate report.
-_GATE_REPORT_NOT_READ = object()
-
-
-def _waiver_gate_report_mismatch(args, stage: str, recorded: object) -> str | None:
-    """Why ``stage``'s waiver record does not belong to the selected gate
-    report, or None when it names that report's digest, or names none and
-    the selected path holds no file (package then refuses: no gate report).
-
-    The selected report is the bytes package parsed (:func:`_load_gate_report`).
-    A package run stopped before it read the report has none, so the shadow
-    then hashes the file at the path when the stage ends.
-    """
-
-    selected = getattr(args, "gate_report_bytes_sha256", _GATE_REPORT_NOT_READ)
-    if selected is _GATE_REPORT_NOT_READ:
-        try:
-            selected = _gate_report_sha256(args)
-        except OSError as error:
-            return (
-                f"the selected gate report {getattr(args, 'gate_report', None)} "
-                f"could not be read to match the {stage} stage's waiver record "
-                f"to it ({type(error).__name__}: {error})"
-            )
-    if recorded is _NO_RECORDED_GATE_REPORT:
-        return (
-            f"the {stage} stage's waiver record names no gate report, so it "
-            "cannot be matched to the selected gate report "
-            f"{selected or 'none (no file)'}"
-        )
-    if recorded != selected:
-        unnamed = (
-            "none (that run wrote no gate report, or its report could not be read)"
-        )
-        return (
-            f"the {stage} stage's waiver record belongs to gate report "
-            f"{recorded or unnamed}, not to the selected gate report "
-            f"{selected or 'none (no file)'}"
-        )
-    return None
-
-
-#: What the shadow records as the waiver of an entry whose stage's waiver
-#: record it cannot attach, since it then cannot know the flags that stage
-#: ran with.
-_UNKNOWN_STAGE_WAIVER = "unknown: {reason}"
-
-
-def _recorded_local_gate_waivers(args, stage: str) -> dict[str, list[str]]:
-    """Each entry's waivers as the stage that evaluated it ran, by entry id.
-
-    This stage's come from ``args``, and an earlier stage's from the record it
-    saved beside its observations (:func:`_local_gate_shadow_stage`), so a
-    later stage's flags never rewrite the waivers an earlier stage took or
-    refused. Finalize's record also names, by SHA-256, the gate report bytes
-    that run wrote, and the shadow attaches it only when those are the bytes
-    package read (:func:`_waiver_gate_report_mismatch`): a package run on
-    another finalize run's report would otherwise show that run's waiver.
-
-    Each entry an earlier stage can waive records
-    :data:`_UNKNOWN_STAGE_WAIVER`, with the reason, instead of a waiver when
-    the stage left observations without a record (as a checkpoint saved
-    before stages kept one does), when the shadow cannot open or read its
-    record (JSON nested past the decoder's depth among the causes) or it is
-    not a waiver record, or when finalize's names another gate report, names
-    none while package read a gate report, or lacks the digest (as records
-    saved before they named one do). The shadow still rebuilds the
-    comparison. An earlier stage with neither file contributes none. The
-    shadow matches only the waiver to the gate report: it reads the latest
-    saved finalize observations, whichever report package selects.
-    """
-
-    waivers = _local_gate_waivers(args, stage=stage)
-    for name in _LOCAL_GATE_SHADOW_STAGES[: _LOCAL_GATE_SHADOW_STAGES.index(stage)]:
-        path = _local_stage_waivers(args, name)
-        # The read tells an absent record from one the shadow cannot open;
-        # ``Path.is_file`` would report a stat error as no file.
-        try:
-            saved, recorded = _read_local_stage_waivers(path, name)
-        except FileNotFoundError:
-            if not _local_stage_observations(args, name).is_file():
-                continue
-            reason = f"the {name} stage saved no waiver record"
-        except (OSError, RecursionError, ValueError) as error:
-            reason = (
-                f"{path.name} could not be read as a waiver record "
-                f"({type(error).__name__}: {error})"
-            )
-        else:
-            reason = (
-                _waiver_gate_report_mismatch(args, name, recorded)
-                if name == _GATE_REPORT_STAGE
-                else None
-            )
-            if reason is None:
-                for entry_id, flags in saved.items():
-                    waivers.setdefault(entry_id, []).extend(flags)
-                continue
-        unknown = _UNKNOWN_STAGE_WAIVER.format(reason=reason)
-        for _destination, _flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS:
-            if evaluated_at == name:
-                for entry_id in entry_ids:
-                    waivers.setdefault(entry_id, []).append(unknown)
-        log(
-            f"WARNING: gate battery shadow: {reason}; it records the {name} "
-            "stage's waivers as unknown."
-        )
-    return waivers
-
-
-def _local_gate_shadow(
-    args, directory: Path, *, waivers: dict[str, list[str]] | None = None
-) -> GateBatteryShadow:
-    gates = us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE)
-    report_path, comparison_path = shadow_file_paths(directory, US_LOCAL_GATE_SCOPE)
-    return GateBatteryShadow(
-        gates,
-        scope=US_LOCAL_GATE_SCOPE,
-        release_id=US_LOCAL_RELEASE_ID,
-        report_path=report_path,
-        comparison_path=comparison_path,
-        registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
-        waivers=_local_gate_waivers(args) if waivers is None else waivers,
-        overrides=us_flag_overrides(gates, us_gate_specs(US_LOCAL_GATE_SCOPE), args),
-    )
-
-
-def _finish_local_gate_scope(args, *, stage: str, stopped_by=None) -> None:
-    """Rebuild the scope's shadow files from every stage saved so far.
-
-    Only a package stage that finished is a finished run, whose differences
-    are flagged and printed. A stage today's code stopped, or one a later
-    process follows, records and goes on. None of this fails a stage:
-    today's gates decide until the flip.
-    """
-
-    try:
-        # The stages run before this one, and this one: each should have saved.
-        stages_run = _LOCAL_GATE_SHADOW_STAGES[
-            : _LOCAL_GATE_SHADOW_STAGES.index(stage) + 1
-        ]
-        shadow = _local_gate_shadow(
-            args,
-            _local_gate_shadow_directory(args),
-            waivers=_recorded_local_gate_waivers(args, stage),
-        )
-        for name in _LOCAL_GATE_SHADOW_STAGES:
-            observations = _local_stage_observations(args, name)
-            if observations.is_file():
-                shadow.load_observations(observations)
-            elif name in stages_run:
-                # Its save failed, or it ran with the shadow off: a stopped
-                # run then never names its entries unreached.
-                shadow.note_missing_observations(
-                    f"the {name} stage saved no observations"
-                )
-    except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
-        log(f"WARNING: gate battery shadow could not be rebuilt: {error}")
-        return
-    if stopped_by is not None:
-        shadow.stop(stopped_by)
-    elif stage == "package":
-        shadow.finish()
-    else:
-        shadow.finish(stopped_at=f"after the {stage} stage")
-
-
-@contextmanager
-def _local_gate_shadow_stage(args, stage: str):
-    """Observe one stage's gates in shadow, then bring the scope's files up to date.
-
-    The stages may run as separate processes, so each saves what it observed,
-    and the waivers its flags applied to its own entries, beside the
-    checkpoint; finalize's waiver record also names, by SHA-256, the gate
-    report bytes that run wrote (:func:`_write_gate_report`), or none.
-    Rerunning a stage discards its own and every later stage's files.
-    Afterwards the scope's report and comparison are rebuilt from every stage
-    saved so far. With the switch off (the test suite) the stage runs without
-    a shadow and touches no shadow file.
-    """
-
-    if not tool_gate_shadows_enabled():
-        yield None
-        return
-    try:
-        for name in _LOCAL_GATE_SHADOW_STAGES[_LOCAL_GATE_SHADOW_STAGES.index(stage) :]:
-            _local_stage_observations(args, name).unlink(missing_ok=True)
-            _local_stage_waivers(args, name).unlink(missing_ok=True)
-        # The scope's report and comparison were built from observations just
-        # discarded, so they go too: a stage that never reaches its end, killed
-        # before it rebuilds them, must not leave an earlier run's verdict.
-        for stale in shadow_file_paths(
-            _local_gate_shadow_directory(args), US_LOCAL_GATE_SCOPE
-        ):
-            stale.unlink(missing_ok=True)
-    except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
-        log(f"WARNING: gate battery shadow could not clear earlier files: {error}")
-    # Only this stage's own write or read of the gate report counts
-    # (:func:`_write_gate_report`, :func:`_load_gate_report`): finalize's
-    # record names the bytes it wrote, none if it wrote none, and package's
-    # match uses the bytes it read.
-    try:
-        del args.gate_report_bytes_sha256
-    except AttributeError:
-        pass
-    shadow = _local_gate_shadow(args, _local_gate_shadow_directory(args) / stage)
-
-    def save() -> None:
-        try:
-            # The waiver record first, so observations this code saves always
-            # have one (:func:`_recorded_local_gate_waivers`).
-            _save_local_stage_waivers(
-                args,
-                stage,
-                gate_report_sha256=getattr(args, "gate_report_bytes_sha256", None),
-            )
-            shadow.save_observations(_local_stage_observations(args, stage))
-        except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
-            log(f"WARNING: gate battery shadow could not save {stage}: {error}")
-
-    try:
-        with active_gate_shadow(shadow):
-            yield shadow
-    except BaseException as error:
-        save()
-        _finish_local_gate_scope(args, stage=stage, stopped_by=error)
-        raise
-    save()
-    _finish_local_gate_scope(args, stage=stage)
-
-
-def _shadow_local_frame_gate(entry_id: str, evaluate, frame):
-    """Today's frame signal gate, with the battery's entry beside it."""
-
-    return shadow_gate(entry_id, evaluate, lambda: EvidenceContext(frame=frame))
-
-
-def _shadow_local_refusal(entry_id: str, evaluate, frame, **artifacts):
-    """Today's refusal-style check, observed: its SystemExit is its failure."""
-
-    return shadow_value(
-        entry_id,
-        evaluate,
-        lambda: EvidenceContext(frame=frame, artifacts=artifacts),
-        verdict=lambda value: LegacyVerdict.from_failures(()),
-        refusals=(SystemExit,),
-    )
-
-
-def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
-    """Today's verdict on the district ESS gate entry.
-
-    A blocking collapse fails it with the line made from its counts, as the
-    battery's binding does (:func:`district_ess_collapse_failures`).
-    """
-
-    return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
 def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
@@ -12857,8 +15395,9 @@ def main(argv: list[str] | None = None) -> int:
     ) as telemetry:
         args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         if telemetry.stage_resources is not None:
+            # No reading listener: the manifests hold ended stages only.
             telemetry.stage_resources.add_stage_end_listener(
-                functools.partial(_add_stage_resource_entry, args.checkpoint_dir)
+                _stage_resource_file(args.checkpoint_dir).add
             )
         invocation = InvocationPlans(
             args.checkpoint_dir / RESOURCE_PLANS_FILENAME,
@@ -12871,33 +15410,29 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if "materialize" in args.stages:
                 _start_local_stage(telemetry, args, "materialize")
-                with _local_gate_shadow_stage(args, "materialize"):
-                    do_materialize(args)
+                do_materialize(
+                    args,
+                    report_pool=functools.partial(_report_local_pool, telemetry),
+                )
                 invocation.add(["materialize"])
             if "calibrate" in args.stages:
                 _start_local_stage(telemetry, args, "calibrate")
-                with _local_gate_shadow_stage(args, "calibrate"):
-                    do_calibrate(args)
+                do_calibrate(args)
                 invocation.add(["calibrate"])
             if "qa" in args.stages:
                 _start_local_stage(telemetry, args, "qa")
-                with _local_gate_shadow_stage(args, "qa"):
-                    do_qa(args)
+                do_qa(args)
                 invocation.add(["qa"])
             if "finalize" in args.stages:
                 _start_local_stage(telemetry, args, "finalize")
-                with _local_gate_shadow_stage(args, "finalize"):
-                    do_finalize(args)
+                do_finalize(args)
                 invocation.add(["finalize"])
             if "package" in args.stages:
                 _start_local_stage(telemetry, args, "package")
                 # The manifests it writes hold its own plan with the others';
                 # the plans file takes the stage once it returns, so a package
                 # run refused before writing anything takes nothing.
-                with _local_gate_shadow_stage(args, "package"):
-                    do_package(
-                        args, resource_plans=invocation.entries_after(["package"])
-                    )
+                do_package(args, resource_plans=invocation.entries_after(["package"]))
                 invocation.add(["package"])
         finally:
             sampler.stop()

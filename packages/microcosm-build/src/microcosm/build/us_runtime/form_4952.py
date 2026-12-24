@@ -67,8 +67,6 @@ US_FORM_4952_OUTPUT_COLUMNS: tuple[str, ...] = ("investment_income_elected_form_
 US_FORM_4952_NONCONSTANT_PERSON_COLUMNS = US_FORM_4952_OUTPUT_COLUMNS
 
 _OUTPUT = US_FORM_4952_OUTPUT_COLUMNS[0]
-_OVERALL_POSITIVE_SHARE_BAND = (0.00005, 0.02)
-_PUF_POSITIVE_SHARE_BAND = (0.0001, 0.04)
 
 
 def us_form_4952_election_stage_spec() -> SourceStageSpec:
@@ -120,7 +118,9 @@ def derive_us_form_4952_election_from_puf(
     return result
 
 
-def us_form_4952_election_summary(frame: Frame) -> dict[str, object]:
+def us_form_4952_election_summary(
+    frame: Frame, *, overall_positive_share_band: tuple[float, float]
+) -> dict[str, object]:
     """Return weighted signal, channel, and validity diagnostics."""
 
     person = frame.table("person")
@@ -133,7 +133,7 @@ def us_form_4952_election_summary(frame: Frame) -> dict[str, object]:
         "positive_share": (
             float(weights[positive].sum()) / total_weight if total_weight > 0.0 else 0.0
         ),
-        "positive_share_band": list(_OVERALL_POSITIVE_SHARE_BAND),
+        "positive_share_band": list(overall_positive_share_band),
         "weighted_total": float((np.nan_to_num(values) * weights).sum()),
         "nonfinite": int(np.count_nonzero(~finite)),
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
@@ -160,7 +160,12 @@ def us_form_4952_election_summary(frame: Frame) -> dict[str, object]:
     return summary
 
 
-def us_form_4952_election_signal_gate(frame: Frame) -> GateResult:
+def us_form_4952_election_signal_gate(
+    frame: Frame,
+    *,
+    overall_positive_share_band: tuple[float, float],
+    puf_positive_share_band: tuple[float, float],
+) -> GateResult:
     """Require a finite, sparse, source-aligned Form 4952 input."""
 
     person = frame.table("person")
@@ -175,7 +180,9 @@ def us_form_4952_election_signal_gate(frame: Frame) -> GateResult:
             details={"missing": missing},
         )
 
-    summary = us_form_4952_election_summary(frame)
+    summary = us_form_4952_election_summary(
+        frame, overall_positive_share_band=overall_positive_share_band
+    )
     failures: list[str] = []
     if summary["nonfinite"]:
         failures.append(f"{_OUTPUT} nonfinite values: {int(summary['nonfinite'])}.")
@@ -208,7 +215,7 @@ def us_form_4952_election_signal_gate(frame: Frame) -> GateResult:
             )
         else:
             puf_share = float(puf["positive_share"])
-            puf_low, puf_high = _PUF_POSITIVE_SHARE_BAND
+            puf_low, puf_high = puf_positive_share_band
             if not (puf_low <= puf_share <= puf_high):
                 failures.append(
                     f"PUF Form 4952 positive share {puf_share:.6f} outside "

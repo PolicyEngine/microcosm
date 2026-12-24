@@ -49,6 +49,7 @@ from microcosm.build.target_adjustments import (
 )
 from microcosm.build.target_invariants import Block, require_target_invariants
 from microcosm.build.us_runtime.congressional_district_vintage import (
+    CENSUS_DELEGATE_DISTRICT,
     congressional_district_plan_prefix_of_id,
     prepare_congressional_district_vintage_crosswalk,
     translate_congressional_district_facts_to_current_vintage,
@@ -56,12 +57,14 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_ACS_HOUSEHOLDS,
     COUNTY_SOI,
+    DISTRICT_AGE,
     DISTRICT_POPULATION,
     DISTRICT_SOI,
     STATE_AGI_BANDS,
     NationalSoiNesting,
     NationalSoiPair,
     load_us_cross_grain_declarations,
+    us_bridge_closure_rtol,
     us_county_soi_nesting,
     us_derived_closure_rtol,
     us_district_soi_nesting,
@@ -112,9 +115,7 @@ from microcosm.calibrate import (
     calibration_variable_label,
 )
 from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
-from microcosm.data.compatibility_recertification import (
-    SOI_NET_INCOME_LESS_LOSS_VARIABLES,
-)
+from microcosm.data.us_engine_variables import SOI_NET_INCOME_LESS_LOSS_VARIABLES
 
 __all__ = [
     "US_FISCAL_MACRO_REALISM_BANDS",
@@ -128,12 +129,14 @@ __all__ = [
     "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
     "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
+    "US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES",
     "US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS",
     "US_FISCAL_LEDGER_PARITY_REGISTRY",
     "US_FISCAL_LEDGER_PARITY_REPORT",
     "US_JCT_TAX_EXPENDITURE_REFORMS",
     "US_JCT_TAX_EXPENDITURE_TARGET_SPECS",
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
+    "SOI_DIFFERENCE_CONCEPTS",
     "SOI_NET_INCOME_LESS_LOSS_VARIABLES",
     "SOI_VARIABLE_MAP",
     "UnregisteredSoiNetIncomeLessLossFamilyError",
@@ -147,6 +150,7 @@ __all__ = [
     "compile_us_fiscal_target_registry",
     "is_us_state_age_band_fact",
     "require_complete_us_s1501_attainment_cells",
+    "soi_difference_concept_values",
     "us_fiscal_target_exclusion_receipt",
     "us_state_age_band_population_totals",
 ]
@@ -209,6 +213,39 @@ SOI_VARIABLE_MAP: dict[str, str] = us_fiscal_target_register("soi_variables")
 _SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = us_fiscal_target_register(
     "soi_base_variable_overrides"
 )
+
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_difference_concepts``),
+#: with the notes on its entries: SOI concepts that no single locked
+#: PolicyEngine-US variable carries, each as ``(minuend, subtrahend)``. A tax
+#: unit's value is :func:`soi_difference_concept_values` of the two, which the
+#: release tool (``tools/build_us_fiscal_refresh_release.py``) materializes. A
+#: concept here is never also a ``SOI_VARIABLE_MAP`` key (microcosm#1539).
+SOI_DIFFERENCE_CONCEPTS: dict[str, tuple[str, str]] = us_fiscal_target_register(
+    "soi_difference_concepts"
+)
+
+
+def soi_difference_concept_values(minuend, subtrahend):
+    """A ``SOI_DIFFERENCE_CONCEPTS`` concept per tax unit.
+
+    The value is ``minuend - subtrahend`` floored at zero and rounded half up
+    to whole dollars, as Form 1040 computes line 22 from lines 18 and 21 and
+    lets filers round. Both arguments hold one value per tax unit, in the same
+    order. The release tool reads the result as every SOI column's value, so
+    a returns row counts a unit exactly when its rounded value reaches $1.
+    """
+
+    import numpy as np
+
+    minuend = np.asarray(minuend, dtype=np.float64)
+    subtrahend = np.asarray(subtrahend, dtype=np.float64)
+    if minuend.shape != subtrahend.shape:
+        raise ValueError(
+            "A SOI difference concept takes one minuend and one subtrahend value "
+            f"per tax unit; got shapes {minuend.shape} and {subtrahend.shape}."
+        )
+    return np.floor(np.maximum(minuend - subtrahend, 0.0) + 0.5)
+
 
 #: The return line each net-income-(less-loss) concept reports, stamped on its
 #: specs as ``soi_source_concept``.
@@ -337,6 +374,11 @@ US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS: dict[tuple[str, str], str] = (
 US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES: dict[str, str] = us_fiscal_target_register(
     "deferred_district_measures"
 )
+
+#: Declared in ``us/fiscal_target_registers.json`` (``scored_only_district_measures``): the measures of an IRS SOI congressional-district file whose district rows compile and nest but never train, each with its reason and references (microcosm#1731). The compile does not read it: the ACS local release's ``state_cd`` district pass gives their rows the scored-only role.
+US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES: dict[
+    str, tuple[str, tuple[str, ...]]
+] = us_fiscal_target_register("scored_only_district_measures")
 
 #: Declared in ``us/fiscal_target_registers.json`` (``partial_year_record_sets``): the prefixes of the IRS SOI record set families whose facts count a part of a year, each with its reason (microcosm#1760).
 US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS: dict[str, str] = us_fiscal_target_register(
@@ -490,6 +532,25 @@ def is_us_state_age_band_fact(fact: object) -> bool:
     )
 
 
+#: The ACS 2024 1-year age bands of each 119th-Congress district (table
+#: S0101): eighteen five-year bands, 0 to 4 up to 85 and over, for every
+#: district, DC's seat and Puerto Rico's (microcosm#1731). The ACS local-area
+#: release binds them as shares of their state's Census Vintage 2025 groups,
+#: so they bind only with ``district_age_band_targets``.
+US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID = (
+    "census_acs.s0101.congressional_district_age.v1"
+)
+
+
+def is_us_district_age_band_fact(fact: object) -> bool:
+    """Whether ``fact`` is an ACS district age-band count (S0101)."""
+
+    return (
+        _str_at(fact, "layout", "record_set_spec_id")
+        == US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID
+    )
+
+
 def us_state_age_band_population_totals(
     facts: Iterable[object], *, period: int | str
 ) -> dict[str, float]:
@@ -541,6 +602,7 @@ def compile_us_fiscal_target_registry(
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = False,
     state_age_band_targets: bool = False,
+    district_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
@@ -571,6 +633,15 @@ def compile_us_fiscal_target_registry(
             ``census_population`` targets. The ACS local-area release sets it
             (microcosm#1528); without it the compile drops those facts before
             it selects references, so the default surface stays the same.
+        district_age_band_targets: Compile the ACS 2024 1-year age bands of
+            each 119th-Congress district (S0101,
+            ``US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID``) as ``census_population``
+            targets, each a share of its state's Census Vintage 2025 age
+            groups (:func:`target_nesting.nest_district_age_bands`,
+            microcosm#1731), so it needs ``state_age_band_targets``. The ACS
+            local-area release sets it; without it the compile drops those
+            facts before it selects references, as it drops the Vintage 2025
+            groups.
         student_loan_targets: Bind Federal Student Aid's portfolio facts
             (``ed_fsa``) to the SCF education-debt stage's person balances
             (microcosm#1074; see
@@ -595,12 +666,27 @@ def compile_us_fiscal_target_registry(
             the same value with them (microcosm#1760, ruling 5).
         population_ladder: The PUMA ladder's district and county populations
             (:class:`target_nesting.LadderPopulations`), which a local run
-            passes. The one call then adds the population tier (decision 4
-            of microcosm#1760): each state's total, the sum of its Census PEP
-            age rows, and the ladder's district and county rows as shares of
-            it. These rows are children too, and a national build passes no
-            ladder.
+            passes with ``district_age_band_targets``. The one call then adds
+            the population tier (decision 4 of microcosm#1760): each state's
+            total, the sum of its Census PEP age rows; each district's row,
+            the sum of its ACS age bands as they nest in the state's age
+            groups (the ruling of 15 December 2026 on microcosm#2036); and
+            the ladder's county rows as shares of the total. These rows are
+            children too, and a national build passes no ladder.
     """
+    if district_age_band_targets and not state_age_band_targets:
+        raise ValueError(
+            "district_age_band_targets needs state_age_band_targets: the ACS "
+            "district age bands are shares of their state's Census Vintage 2025 "
+            "age groups (microcosm#1731)."
+        )
+    if population_ladder is not None and not district_age_band_targets:
+        raise ValueError(
+            "population_ladder needs district_age_band_targets: a district's "
+            "population row is the sum of its ACS age bands as they nest in its "
+            "state's Census age groups (microcosm#2036), and no district row "
+            "falls back on the ladder's populations."
+        )
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     # The crosswalk puts the district facts on the current plan, and names the
     # districts of each state, which the district rows of a state nest in.
@@ -614,12 +700,11 @@ def compile_us_fiscal_target_registry(
             materialized_facts,
             crosswalk,
         )
-    reference_facts = (
-        materialized_facts
-        if state_age_band_targets
-        else tuple(
-            fact for fact in materialized_facts if not is_us_state_age_band_fact(fact)
-        )
+    reference_facts = tuple(
+        fact
+        for fact in materialized_facts
+        if (state_age_band_targets or not is_us_state_age_band_fact(fact))
+        and (district_age_band_targets or not is_us_district_age_band_fact(fact))
     )
     student_loan_plan = (
         plan_fsa_student_loan_targets(materialized_facts, target_period=target_period)
@@ -677,6 +762,11 @@ def compile_us_fiscal_target_registry(
     # sources.
     registry = _with_typed_adjustments(registry)
     registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
+    # The district age bands nest first: with the ladder, the one call makes
+    # each district's population row as the sum of its nested bands
+    # (microcosm#2036). The call passes the bands as they are.
+    if district_age_band_targets:
+        registry = _nest_district_age_bands(registry, crosswalk=crosswalk)
     # One call reconciles the SOI country, state and district rows, and the
     # state AGI bands, which are shares of the state total as it binds: a band
     # follows its state total onto the newer national level.
@@ -950,6 +1040,12 @@ def _us_target_blocks(specs: Sequence[TargetSpec]) -> list[Block]:
             us_population_nesting().closure_rtol,
             target_nesting.population_block_closure,
             "lower_sum",
+        ),
+        (
+            "ACS district age",
+            us_bridge_closure_rtol(DISTRICT_AGE),
+            target_nesting.district_age_block_closure,
+            "district_sum",
         ),
     ):
         for entry in closure(specs, rtol=rtol):
@@ -2775,6 +2871,30 @@ class _NationalSoiPlan:
     #: copies, and for a concept bridge every other national row of the
     #: state rows' concept.
     retired: tuple[int, ...] = ()
+
+
+def _nest_district_age_bands(
+    registry: TargetRegistry, *, crosswalk: object | None
+) -> TargetRegistry:
+    """Nest the ACS district age bands in their states' Census age groups.
+
+    The district age tier of the ACS local-area release (microcosm#1731,
+    :func:`target_nesting.nest_district_age_bands`): each district's ACS
+    S0101 bands are shares of its state's Census Vintage 2025 age groups. The
+    pass records its receipt where a stage keeps the nesting receipts.
+    """
+
+    from microcosm.build.us_runtime import target_nesting
+
+    specs, receipt = target_nesting.nest_district_age_bands(
+        registry.specs,
+        crosswalk=crosswalk,
+        state_record_set_spec_id=US_STATE_AGE_BAND_RECORD_SET_SPEC_ID,
+        district_record_set_spec_id=US_DISTRICT_AGE_BAND_RECORD_SET_SPEC_ID,
+    )
+    if receipt is not None:
+        target_nesting.record_pass_receipt(DISTRICT_AGE, receipt)
+    return TargetRegistry(specs, country=registry.country)
 
 
 def _nest_soi_levels(
@@ -4889,11 +5009,25 @@ def _soi_reference_from_fact(
         and not requires_state_agi_band_rebase
     ):
         return None
+    # A district file's AGI class binds only as a share of its state, divided
+    # from the state's bands that the partition above leaves, and only from
+    # the same $100k floor up, for all filing statuses (microcosm#1731,
+    # target_nesting._nest_district_agi_classes). Every other district class
+    # is refused at every vintage.
+    requires_district_agi_class_nesting = _is_soi_district_agi_class_fact(
+        fact, measure_id
+    )
+    if (
+        _soi_district_agi_class_status(fact, measure_id) is not None
+        and not requires_district_agi_class_nesting
+    ):
+        return None
     if (
         cross_period_agi_slice
         and not requires_total_eitc_uprating
         and not requires_total_soi_uprating
         and not requires_state_agi_band_rebase
+        and not requires_district_agi_class_nesting
     ):
         return None
     status = _filing_status_label(_dimensions(fact).get("filing_status"))
@@ -5011,6 +5145,8 @@ def _soi_display_variable(variable: str) -> str:
 def _soi_base_variables(variable: str) -> tuple[str, ...]:
     if variable == "count":
         return ()
+    if variable in SOI_DIFFERENCE_CONCEPTS:
+        return SOI_DIFFERENCE_CONCEPTS[variable]
     return _SOI_BASE_VARIABLE_OVERRIDES.get(variable, (SOI_VARIABLE_MAP[variable],))
 
 
@@ -5120,6 +5256,43 @@ def _is_soi_state_agi_band_fact(fact: object, measure_id: str) -> bool:
     band (:func:`_soi_state_agi_band_status`) for all filing statuses."""
     return (
         _soi_state_agi_band_status(fact, measure_id) == "binding"
+        and _filing_status_label(_dimensions(fact).get("filing_status")) == "All"
+    )
+
+
+def _soi_district_agi_class_status(
+    fact: object, measure_id: str
+) -> Literal["binding", "below_floor"] | None:
+    """Classify an AGI class of an IRS SOI congressional-district file (#1731).
+
+    ``None`` unless the fact is a return count or AGI amount of a district
+    file, at congressional-district geography, in a bounded AGI class. Such a
+    class is ``"binding"`` when its lower edge is at or above
+    :data:`US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND`, the floor of the state
+    bands it nests in, and ``"below_floor"`` otherwise, as the state bands
+    below the floor are, until a build with the filer mask is measured
+    (microcosm#1644).
+    """
+    if measure_id not in _SOI_STATE_AGI_BAND_MEASURES:
+        return None
+    if not _is_soi_congressional_district_record_set(fact):
+        return None
+    if _geography_level(fact) != "congressional_district":
+        return None
+    if _is_all_agi_range_fact(fact):
+        return None
+    lower, _ = _agi_bounds(fact)
+    if _bound_from_metadata_value(lower) >= US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND:
+        return "binding"
+    return "below_floor"
+
+
+def _is_soi_district_agi_class_fact(fact: object, measure_id: str) -> bool:
+    """Whether a fact is a district AGI class that binds (#1731): a class from
+    the floor up (:func:`_soi_district_agi_class_status`) for all filing
+    statuses."""
+    return (
+        _soi_district_agi_class_status(fact, measure_id) == "binding"
         and _filing_status_label(_dimensions(fact).get("filing_status")) == "All"
     )
 
@@ -6023,6 +6196,12 @@ def _congressional_district_geoid(fact: object) -> str | None:
     state_fips = congressional_district_geoid[:2]
     if state_fips not in US_STATE_FIPS_TO_POSTAL:
         return None
+    # The Census Bureau numbers DC's non-voting seat 98, and the households
+    # carry it at seat 00 (congressional_district_geography). A district
+    # fact already on the current plan is not translated, so its seat 98 is
+    # read at 00 here, as the translation reads a source fact's (#1731).
+    if congressional_district_geoid[2:] == CENSUS_DELEGATE_DISTRICT:
+        congressional_district_geoid = f"{state_fips}00"
     return congressional_district_geoid
 
 
@@ -6175,11 +6354,14 @@ def _state_agi_top_tail_requirements() -> tuple[TargetCoverageRequirement, ...]:
 US_FISCAL_TARGET_COVERAGE_REQUIREMENTS: tuple[TargetCoverageRequirement, ...] = (
     TargetCoverageRequirement(
         requirement_id="federal_income_tax_total",
-        label="Federal individual income tax return liability total",
+        label=(
+            "Federal income tax after nonrefundable credits (Form 1040 line 22) total"
+        ),
         accepted_families=("irs_soi",),
         required_metadata=(("target_role", "federal_income_tax_total"),),
         notes=(
-            "Must be the IRS SOI return-level income tax liability total. "
+            "Must be the IRS SOI return-level total of income tax after "
+            "nonrefundable credits (Form 1040 line 22, column A06500). "
             "CBO individual income tax receipts are macro cash receipts and "
             "remain reference diagnostics, not hard return-level calibration "
             "targets."

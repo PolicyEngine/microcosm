@@ -40,6 +40,9 @@ FORBIDDEN_SOURCE_DEPENDENCIES = (
 
 ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
     {
+        # microcosm#1248: age a donor's money columns by a declared plan (the
+        # US PUF and every UK imputation donor).
+        "age_donor_columns",
         "aggregate_person_to_household",
         "aggregate_person_to_tax_unit",
         # microcosm#168/#232 (d3800): CMS 2024 OEP FPL-band propensity fill draws.
@@ -140,6 +143,7 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "derive_adult_care_inputs",
         "derive_annual_income_spells",
         "derive_childcare_inputs",
+        "derive_child_disability",
         "derive_child_support_inputs",
         "derive_disability_benefits",
         "disaggregate_top_coded_ages",
@@ -208,7 +212,8 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "impute_retirement_distributions_to_puf_support",
         "impute_workers_compensation_to_puf_support",
         "impute_weeks_unemployed_to_puf_support",
-        "impute_prepayment_meter",
+        "impute_lcfs_flag",
+        "level_tv_licence_holding",
         "iterative_proportional_fit",
         "level_road_fuel",
         "level_excise_quantities",
@@ -260,7 +265,6 @@ ALLOWED_SOURCE_OPERATION_KINDS = frozenset(
         "top_up_to_stock",
         "transfer_clone_mass_to_originals",
         "uprate",
-        "uprate_donor_columns",
         "uprate_to_regional_reference",
         "verify_certified_candidate",
         "verify_vendored_fact_resource",

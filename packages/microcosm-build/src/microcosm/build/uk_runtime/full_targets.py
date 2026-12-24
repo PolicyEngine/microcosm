@@ -36,6 +36,7 @@ from microcosm.build.uk_runtime.ledger_targets import (
     load_uk_local_area_crosswalk,
     load_uk_local_target_reference_membership,
     uk_cross_grain_coverage_receipt,
+    uk_fact_filter,
     uk_registry_on_calibration_line,
 )
 from microcosm.build.uk_runtime.local_target_census import _LEDGER_FACT_FEED_PIN
@@ -179,10 +180,13 @@ def load_uk_full_target_inputs(
             raise ValueError(
                 f"UK full-build {label} SHA differs from the committed national feed pin."
             )
+    # The file is read and checked whole, but only the facts the national
+    # and local-area references (and the household total) select are kept.
     artifact = load_ledger_consumer_artifact(
         Path(facts_path),
         expected_facts_sha256=pin.facts_sha256,
         expected_manifest_sha256=pin.manifest_sha256,
+        keep_fact=uk_fact_filter(national=True, local=True),
     )
     if (
         artifact.facts_sha256 != pin.facts_sha256
@@ -191,7 +195,7 @@ def load_uk_full_target_inputs(
         raise ValueError(
             "UK full-build Ledger artifact differs from the national feed pin."
         )
-    if len(artifact.facts) != pin.fact_row_count:
+    if artifact.fact_row_count != pin.fact_row_count:
         raise ValueError(
             "UK full-build Chronicle fact row count differs from the reviewed "
             "national and local feed pins."
@@ -392,10 +396,13 @@ def load_uk_national_target_inputs(
     reconciliation; ``register_completeness.calibration_line`` receipts them.
     """
 
+    # Only the facts the national references and their required diagnostics
+    # select are kept; the file is still read and checked whole.
     artifact = load_ledger_consumer_artifact(
         Path(facts_path),
         expected_facts_sha256=expected_facts_sha256,
         expected_manifest_sha256=expected_manifest_sha256,
+        keep_fact=uk_fact_filter(national=True, local=False),
     )
     pin = require_committed_uk_chronicle_feed_pin(
         artifact.facts_sha256,

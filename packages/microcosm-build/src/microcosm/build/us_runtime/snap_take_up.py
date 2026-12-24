@@ -59,7 +59,11 @@ from microcosm.build.us_runtime.cps_carried import (
     CPS_REPORTED_SNAP_RAW_COLUMN,
     reported_snap_receipt_by_spm_unit,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
@@ -239,6 +243,7 @@ def _take_up_carries_signal(spm_unit: pd.DataFrame) -> bool:
     return values.nunique() > 1
 
 
+@fragmentation_warnings_silenced()
 def with_us_snap_take_up_inputs(
     frame: Frame,
     *,
@@ -276,7 +281,7 @@ def with_us_snap_take_up_inputs(
     ):
         return frame
 
-    stage_person = frame.table("person").copy(deep=True)
+    stage_person = copy_for_pandas_writes(frame.table("person"))
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     output = run_source_stage(
         us_snap_take_up_stage_spec(),
@@ -290,17 +295,13 @@ def with_us_snap_take_up_inputs(
     if aligned[US_SNAP_TAKE_UP_OUTPUT_COLUMN].isna().any():
         raise ValueError("US SNAP take-up stage output does not cover every SPM unit.")
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["spm_unit"][US_SNAP_TAKE_UP_OUTPUT_COLUMN] = aligned[
-        US_SNAP_TAKE_UP_OUTPUT_COLUMN
-    ].to_numpy(dtype=bool)
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
+    return frame.with_columns(
+        "spm_unit",
+        **{
+            US_SNAP_TAKE_UP_OUTPUT_COLUMN: aligned[
+                US_SNAP_TAKE_UP_OUTPUT_COLUMN
+            ].to_numpy(dtype=bool)
+        },
     )
 
 

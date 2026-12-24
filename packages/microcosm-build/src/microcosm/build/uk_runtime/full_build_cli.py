@@ -15,18 +15,20 @@ the diagnostics, the frozen registries, the schema-4 national manifest;
 graph's stored artifacts. Both lines are built here through the graph. The
 role supplies every unset solve default and refuses the other role's flags
 through :mod:`microcosm.build.uk_runtime.rowwise_cli`. The dense line builds
-only on a geography-first spine: :func:`prepare_full_build` refuses any other
-before it pins an input or composes a graph
-(:mod:`microcosm.build.uk_runtime.spine_posture`, microcosm#931), and takes the
+only on a geography-first spine: stage ``calibration.household_base`` of its
+calibration part, which :func:`prepare_full_build` runs before it composes the
+build's graph, stops any other with the part file written
+(:mod:`microcosm.build.uk_runtime.spine_posture`, microcosm#931). It takes the
 spine's geographic clone count, sampling and areas as its own: its targets,
 measures and pool run on the spine's version as it stands, and the run's
 recorded clone count and rung are the spine's. Its engine blocks are one or
-the spine's K, and a release candidate needs an unsampled spine of the
+the spine's K, and a release candidate needs an unsampled spine; the same
+stage's entry ``uk_local_household_base_release_candidate`` holds it to the
 doctrine's K, built as a release candidate, whose geography binding is a
-release's (:func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_geography_binding_failures`);
-on a bound spine its recorded resource and stage artifact pins must be the
-package's and its area definition the one the conditioned supports, which the
-build then takes, compose.
+release's (:func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_geography_binding_failures`),
+and on a bound spine its recorded resource and stage artifact pins to the
+package's and its area definition to the one the conditioned supports, which
+the build then takes, compose (2.1 · 2).
 The national line builds only on a geography-first spine of one geographic
 clone, and only once the degenerate-surface register's area-basis exclusion
 is signed for the national line and in force on the build's review date:
@@ -64,11 +66,13 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
+from microcosm.build import host_resources
 from microcosm.build.artifact_files import file_artifact, materialize_bytes
+from microcosm.build.resource_plan import HouseholdRecipe, SampleSize, resource_plan
 from microcosm.build.run_outcome import (
     BuildRefusedError,
     Classified,
@@ -78,6 +82,7 @@ from microcosm.build.run_outcome import (
     classify_return,
 )
 from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
+from microcosm.data.registry import spec_for_release
 from microcosm.graph import (
     ArtifactInput,
     CompiledGraph,
@@ -126,10 +131,6 @@ from .calibration_run import (
     spine_provenance_from_sidecar,
 )
 from .chronicle_feed import load_uk_chronicle_feed
-from .country_adapter import (
-    uk_spine_definition_failures,
-    uk_spine_geography_binding_failures,
-)
 from .dataset_size import (
     UK_SIZE_L2_ANCHORS,
     UK_SIZE_L2_BASES,
@@ -137,10 +138,6 @@ from .dataset_size import (
 )
 from .frs_pool import parse_frs_years, uk_frs_pool
 from .frs_release import load_uk_frs_release, uk_frs_anchor_vintage
-from .full_certification import (
-    append_uk_full_certification_node,
-    register_uk_full_certification_kernel,
-)
 from .graph_build import (
     SPINE_PROVENANCE_TYPE,
     UKFullBuildConfig,
@@ -157,13 +154,13 @@ from .graph_national import (
     UKNationalBuildConfig,
     UKNationalGraph,
     add_uk_national_readback,
+    finish_uk_national_checks,
     graph_payload,
     national_build_record,
     national_result_from_manifest,
     national_run_config,
     register_uk_national_kernels,
     replay_uk_dense_gate_battery,
-    replay_uk_national_gate_battery,
     solved_national_measure_exclusions,
     solved_national_registry,
     uk_national_graph,
@@ -185,6 +182,10 @@ from .graph_terminal import (
     register_uk_terminal_kernels,
     rowwise_candidate_manifest_from_graph,
 )
+from .household_land_leaf import (
+    add_uk_household_land_leaf,
+    register_uk_household_land_kernel,
+)
 from .inspection_export import (
     register_uk_inspection_export_kernel,
     use_inspection_export,
@@ -192,17 +193,21 @@ from .inspection_export import (
 from .local_doctrine import UK_LOCAL_L0_SEARCH_FLOOR, UK_LOCAL_ROW_METADATA_RULES
 from .national_build_folder import (
     national_artifacts_directory,
+    national_build_files_directory,
     national_build_record_path,
 )
 from .national_doctrine import uk_doctrine_with_overrides
 from .national_frame import (
     load_uk_national_frame,
-    require_uk_producer_isa_income_contract,
     uk_release_export_frame,
     write_uk_national_frame,
 )
 from .national_sampling import UK_SAMPLE_RUNG_TOKENS
 from .orrery_contract import persist_uk_run_evidence, save_uk_graph_schema
+from .purchase_report_leaf import (
+    add_uk_purchase_report_leaf,
+    register_uk_purchase_report_kernel,
+)
 from .rowwise_cli import (
     MANIFEST_FILENAME,
     REPOSITORY,
@@ -226,9 +231,11 @@ from .rowwise_cli import (
 from .rowwise_posture import (
     UK_ROWWISE_DENSE_POSTURE,
     UK_ROWWISE_RELEASE_ROLES,
+    check_results_filename,
     uk_rowwise_posture,
 )
 from .rowwise_staging import (
+    STAGE_RESOURCE_USE_DIRECTORY,
     STAGED_DATASET_PHASES,
     block_staging_run_bundle,
     create_staging_run_bundle,
@@ -237,10 +244,12 @@ from .rowwise_staging import (
     finalize_staging_run_bundle,
     gate_statuses,
     graph_progress,
+    keep_stage_resource_file,
     preflight_staged_dataset,
     replace_manifest,
     stage,
     stage_dataset,
+    stage_resource_use,
     stage_sample,
     staging_delivery,
     staging_epoch_every,
@@ -250,17 +259,17 @@ from .rowwise_staging import (
 from .size_checkpoint import uk_size_checkpoint_identity
 from .solve_scope import UK_GATE_ONLY_RESOURCES, UK_POST_SOLVE_RESOURCES
 from .spine_posture import (
-    require_geography_first_spine,
-    require_national_exclusion_signed,
-    require_national_spine,
-    spec_roster,
     stage_roster,
 )
-from .staging import UK_STAGED_DATASET_REPOSITORY, UK_STAGING_REPOSITORY
+from .staging import UK_STAGING_REPOSITORY
 from .weight_year import uk_dataset_year_frame
 
 if TYPE_CHECKING:
+    from microcosm.build.check_run import StageResult
+    from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
     from microcosm.build.staging_v2 import StagingRunBundleWriterV2
+
+    from .rowwise_posture import UKRowwisePosture
 
 # The names the rowwise tool's tests call on either driver.
 _validate_cli_args = validate_cli_args
@@ -518,22 +527,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--native-scorecard",
-        type=Path,
-        help=(
-            "Optional diagnostic: a measured incumbent-surface comparison bound "
-            "to immutable candidate.json and its exact output bytes."
-        ),
-    )
-    parser.add_argument(
-        "--matched-size-scorecard",
-        type=Path,
-        help=(
-            "Optional diagnostic: a further measured comparison with both "
-            "populations at the requested k."
-        ),
-    )
-    parser.add_argument(
         "--target-geographies",
         type=_target_geographies,
         default=None,
@@ -676,6 +669,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "grain_equal",
             "family_equal",
             "loss_family_equal",
+            "loss_family_sized",
             *UK_LOCAL_ROW_METADATA_RULES,
         ),
         help="Defaults to the role's doctrine; any other admitted rule is a receipted override.",
@@ -700,6 +694,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "dense solve and, in a sized build, the size search and refit. "
             "Without it the holdout is recorded as not requested and the "
             "release claims no out-of-sample fit."
+        ),
+    )
+    parser.add_argument(
+        "--allow-no-household-land",
+        action="store_true",
+        help=(
+            "Dense only: build a population that lacks the area home values' "
+            "keyed point (household.main_residence_value_slice_point, which "
+            "the WAS stage writes) without the household land leaf, and one "
+            "that lacks a column the main-home purchase report reads (the "
+            "home's value, or a purchase rate or flag of the property "
+            "purchases stage) without that report (microcosm#1521). Without "
+            "it the dense line refuses such a population before any node "
+            "runs, so no dense build exports without its land columns or its "
+            "purchase report unnoticed. A population that carries a leaf's "
+            "inputs composes that leaf either way. The request records the "
+            "leave."
         ),
     )
     parser.add_argument(
@@ -809,7 +820,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "gates depend on (the spine, targets, preflight, solve, size stages "
             "and holdout) from --graph-store, and fail with SolveReuseError "
             "naming the missing nodes rather than re-solve (microcosm#1301). "
-            "The calibrated gates, export and certification still run. Needs "
+            "The calibrated gates and export still run. Needs "
             "build 1's store named by --graph-store and an --out that holds no "
             "earlier attempt (no build.json, failure.json or Logbook spool "
             "row), and refuses a gate clock (--gate-review-date, else "
@@ -835,21 +846,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Validate the request and print the compiled operation inventory without fitting or writing files.",
     )
     add_staging_arguments(parser, repository=UK_STAGING_REPOSITORY)
-    add_staged_dataset_arguments(parser, repository=UK_STAGED_DATASET_REPOSITORY)
+    add_staged_dataset_arguments(parser)
     args = parser.parse_args(argv)
     validate_staging_arguments(parser, args)
-    validate_staged_dataset_arguments(parser, args)
     if args.input_h5 is None and any(
         (args.input_sidecar, args.input_spine_gates, args.input_sha256)
     ):
         parser.error("Input H5 sidecar/pin options require --input-h5.")
-    if args.matched_size_scorecard is not None and args.dataset_households is None:
-        parser.error("A matched-size scorecard requires --dataset-households.")
     if args.resume_size_checkpoint and args.input_h5 is None:
         parser.error(
             "Historical size checkpoints bind an input H5; raw builds resume using --graph-store."
         )
-    resolve_role_arguments(args)
+    posture = resolve_role_arguments(args)
+    if args.staged_dataset_repo_id is None:
+        # The release's registry entry names where its bundles are staged; a
+        # release with no entry leaves the option unset, which remote
+        # staging refuses below.
+        try:
+            args.staged_dataset_repo_id = spec_for_release(
+                posture.release_id
+            ).staged_bundle_repo
+        except ValueError:
+            pass
+    validate_staged_dataset_arguments(parser, args)
     return args
 
 
@@ -880,7 +899,6 @@ class PreparedUKFullBuild:
     sources: dict[str, Path]
     bindings: dict
     spine_provenance: ArtifactInput | None = None
-    comparison_sources: dict[str, Path] | None = None
     pins: dict | None = None
     inputs: dict | None = None
 
@@ -955,45 +973,6 @@ def _read_spine_sidecar(path: Path) -> dict:
     return sidecar
 
 
-def _spine_request_roster() -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]]:
-    """The stage names and operation kinds a spine request runs.
-
-    Every request runs the packaged UK spec's whole roster: no spine argument
-    selects stages, and the spine build derives its roster from that spec,
-    refusing a spine graph that disagrees with it. So the roster is read off
-    the spec, without parsing the request or composing its spine.
-    """
-    from microcosm.build.country_spec import load_country_spec
-
-    return spec_roster(load_country_spec("uk"))
-
-
-def _require_geography_first_spine(args: argparse.Namespace) -> None:
-    """Refuse a spine that does not assign areas, before any input is pinned.
-
-    The dense line builds only on a geography-first spine (microcosm#931;
-    :mod:`~microcosm.build.uk_runtime.spine_posture`). A bound spine
-    (``--input-h5``) is read off its build sidecar: the stages it ran, their
-    operation kinds and its ``geography`` block. A spine request's stage names
-    and operation kinds are read off the packaged spec it runs
-    (:func:`_spine_request_roster`); its spine runs inside the dense build's
-    own graph, so it has no block to read. The check only refuses: it reads
-    the sidecar before the spine is pinned, the bound checkpoint is still
-    authenticated after it, and :func:`prepare_full_build` checks the roster
-    it then binds again, the authenticated sidecar's or the composed spine's.
-    """
-    if args.input_h5 is not None:
-        sidecar = _read_spine_sidecar(
-            Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
-        )
-        require_geography_first_spine(
-            sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
-        )
-    else:
-        stages, operations = _spine_request_roster()
-        require_geography_first_spine(stages, operations, from_sidecar=False)
-
-
 def _spine_request_arguments(args: argparse.Namespace) -> list[str]:
     """The spine request's command arguments, as the spine build parses them.
 
@@ -1041,7 +1020,14 @@ def _spine_rung_token(args: argparse.Namespace) -> str:
                 fraction = float(
                     parse_uk_spine_args(_spine_request_arguments(args)).sample_fraction
                 )
-    except (OSError, TypeError, ValueError, SystemExit):
+    except (
+        OSError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+        SystemExit,
+    ):
         fraction = 1.0
     return UK_SAMPLE_RUNG_TOKENS.get(fraction, UK_SAMPLE_RUNG_TOKENS[1.0])
 
@@ -1099,6 +1085,65 @@ def _bound_spine_binding(sidecar: Mapping[str, object]) -> dict[str, object]:
             "geographic_clone_count": clones,
         },
     }
+
+
+def _early_spine_binding(args: argparse.Namespace) -> dict[str, object] | None:
+    """What ``--input-h5``'s build record binds, read before the run starts.
+
+    For the run's resource plan only: its survey years, copies and sample.
+    A calibration from ``--spine-request`` builds its own households, and a
+    record that cannot be read here gives ``None``; the build goes on, and
+    :func:`~microcosm.build.uk_runtime.calibration_run.load_bound_spine_checkpoint`
+    refuses such a record later, as before.
+    """
+    if getattr(args, "input_h5", None) is None:
+        return None
+    try:
+        return _bound_spine_binding(
+            _read_spine_sidecar(
+                Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
+            )
+        )
+    except (
+        AttributeError,
+        OSError,
+        OverflowError,
+        RecursionError,
+        TypeError,
+        ValueError,
+    ):
+        return None
+
+
+def _calibration_resource_plan(
+    args: argparse.Namespace, budget: host_resources.ResourceBudget
+) -> dict[str, object]:
+    """The resource plan the calibration's first telemetry event carries.
+
+    With ``--input-h5``, the survey years and copies its spine's record
+    names, which the per-stage cost model keeps builds apart by, and the
+    sample of a sampled spine; a record read early that names none it can
+    take plans neither. A calibration resumed from a stored size search
+    (``--resume-size-checkpoint``) skips the dense solve and the search, so
+    its figures are not a whole build's: it plans no recipe, and the cost
+    model's readings skip it for that.
+    """
+    binding = _early_spine_binding(args)
+    recipe: HouseholdRecipe | None = None
+    sample: SampleSize | None = None
+    if binding is not None:
+        if getattr(args, "resume_size_checkpoint", None) is None:
+            try:
+                recipe = HouseholdRecipe(
+                    survey_years=len(binding["frs_vintages"]),
+                    household_copies=binding["geographic_clone_count"],
+                )
+            except ValueError:
+                recipe = None
+        fraction = binding["sampling"]["fraction"]
+        if fraction < 1:
+            sample = SampleSize(fraction)
+    return resource_plan(budget, options=args, sample=sample, household_recipe=recipe)
 
 
 def _requested_spine_binding(
@@ -1242,87 +1287,6 @@ def _bound_spine_release_supports(
     return registered_atomic_support_payloads(paths, flags=SPINE_SUPPORT_FLAGS)
 
 
-def _require_release_candidate_spine(
-    binding: Mapping[str, object],
-    *,
-    clone_count: int,
-    frs_vintages: Sequence[str] | None = None,
-    sidecar: Mapping[str, object] | None = None,
-    supports: Mapping[str, bytes] | None = None,
-) -> None:
-    """Refuse a release candidate on a spine a release cannot build on.
-
-    A dense release builds on a spine of the doctrine's ``clone_count``
-    geographic clones, which the spine build made as a release candidate (its
-    ``release_posture``), whose areas are the release line's: its geography
-    binding passes
-    :func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_geography_binding_failures`
-    (microcosm#931). A sampled spine is refused before this, where its rung is
-    read. A spine request's binding carries the block its preparation
-    composed, through the helper the sidecar writer calls, so both routes are
-    held to the same check; a spine that runs no area draw, a bound spine
-    built before its area stages among them, records no block, and a release
-    candidate on one is refused here, as recording no geography binding.
-
-    A bound spine may have been built at another commit, so it is held to the
-    package this build runs from as well: its authenticated build
-    ``sidecar``'s ``resource_pins`` and ``stage_artifact_pins`` must be the
-    package's for the stages it ran
-    (:func:`~microcosm.build.uk_runtime.spine_build.uk_spine_package_pin_failures`),
-    and its block's ``definition_sha256`` must name the definition the
-    conditioned ``supports`` compose
-    (:func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_definition_failures`).
-    A spine request composes both from the package and its supports here, so
-    it passes neither. The refusal names every failure, with K, never a
-    value.
-    """
-    clones = int(binding["geographic_clone_count"])
-    failures: list[str] = []
-    if clones != clone_count:
-        failures.append(
-            f"its geographic clone count is K = {clones}, not the doctrine's "
-            f"K = {clone_count}"
-        )
-    # A dense release pools the doctrine's FRS years (microcosm#1765).
-    bound_years = list(binding.get("frs_vintages") or [uk_frs_anchor_vintage()])
-    if frs_vintages is not None and bound_years != list(frs_vintages):
-        failures.append(
-            f"its FRS years are {bound_years}, not the doctrine's {list(frs_vintages)}"
-        )
-    if binding.get("release_posture") != "release_candidate":
-        failures.append("it was not built as a release candidate")
-    geography = binding.get("geography") or {}
-    if set(geography) <= {"geographic_clone_count"}:
-        failures.append(
-            "it records no geography binding (a spine that runs no area draw "
-            "writes none)"
-        )
-    else:
-        failures.extend(
-            f"its geography binding's {failure}"
-            for failure in uk_spine_geography_binding_failures(
-                geography, clone_count=clones
-            )
-        )
-        if supports is not None:
-            failures.extend(
-                f"its geography binding's {failure}"
-                for failure in uk_spine_definition_failures(geography, supports)
-            )
-    if sidecar is not None:
-        from .spine_build import uk_spine_package_pin_failures
-
-        failures.extend(
-            f"its sidecar's {failure}"
-            for failure in uk_spine_package_pin_failures(sidecar)
-        )
-    if failures:
-        raise ValueError(
-            "--release-candidate builds only on a release-candidate spine "
-            "(microcosm#931): " + "; ".join(failures) + "."
-        )
-
-
 def _require_bound_spine_local_support(
     frame,
     *,
@@ -1362,10 +1326,260 @@ def _require_bound_spine_local_support(
     )
 
 
+def local_household_base_paths(
+    out: Path, *, posture: UKRowwisePosture, vintage: str
+) -> tuple[Path, Path]:
+    """Where a local-area build under ``out`` writes its calibration part
+    file (``<dataset stem>.calibration.check_results.json``) and where its
+    preparation saves stage ``calibration.household_base``
+    (``.check_runs/calibration.household_base.json``)."""
+
+    files = build_files_directory(out, posture=posture)
+    stem = posture.dataset_filename(vintage).removesuffix(".h5")
+    return (
+        files / f"{stem}.calibration.check_results.json",
+        files / ".check_runs" / "calibration.household_base.json",
+    )
+
+
+def local_part_results_path(
+    out: Path, *, posture: UKRowwisePosture, vintage: str, part: str
+) -> Path:
+    """Where a local-area build under ``out`` writes ``part``'s part file:
+    ``<dataset stem>.<part>.check_results.json``, beside the dataset."""
+
+    files = build_files_directory(out, posture=posture)
+    stem = posture.dataset_filename(vintage).removesuffix(".h5")
+    return files / f"{stem}.{part}.check_results.json"
+
+
+def _node_saved_stages(
+    manifest, store: ContentStore, node: str, step: str
+) -> list[tuple[str, bytes]]:
+    """Each stage a full check node ran, with the bytes its own check run
+    saved it as (``check_results_<part>``), in declared order."""
+
+    from .full_gates import uk_full_gate_manifest
+    from .graph_terminal import check_results_artifact, full_gate_step_stages
+
+    return [
+        (
+            stage,
+            _payload(
+                manifest, store, node, check_results_artifact(stage.split(".", 1)[0])
+            ),
+        )
+        for stage in full_gate_step_stages(uk_full_gate_manifest(), step)
+    ]
+
+
+def _local_part_settings(
+    args: argparse.Namespace, gate_document: Mapping[str, Any], part: str
+) -> dict[str, Any]:
+    """The settings every run of the local-area build's ``part`` states: the
+    release-candidate setting, sampling and target selection ``gate_document``
+    records, and whether the household base came from a file."""
+
+    from microcosm.build.gate_battery import ReducedBuild
+
+    from .full_gates import uk_full_build_part_conditions
+
+    fraction = float(gate_document["sample_fraction"])
+    return {
+        "release_candidate": bool(gate_document["release_candidate"]),
+        "reduced_build": (
+            ReducedBuild(sample_fraction=fraction) if fraction < 1.0 else None
+        ),
+        "synthetic_smoke": False,
+        "conditions": uk_full_build_part_conditions(
+            part,
+            gate_document["selection_receipt"],
+            household_base_from_file=args.input_h5 is not None,
+        ),
+    }
+
+
+def _recorded_preflight_stages(
+    args: argparse.Namespace,
+    *,
+    posture: UKRowwisePosture,
+    preflight_report: bytes,
+) -> list[tuple[str, bytes]]:
+    """The source preflight's stages, saved from the outcomes its report
+    holds, in declared order.
+
+    The preflight node evaluates its stage outside any check run, so its key,
+    which the dense solve's holds, has none of the check runner's code; the
+    build records the outcomes after the graph instead (2.1 · 2).
+    """
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import part_manifest
+
+    from .graph_check_runs import saved_stage_from_outcomes
+    from .graph_terminal import decode_full_gate_report
+
+    document = json.loads(preflight_report)
+    reports, _ = decode_full_gate_report(document)
+    declared = load_country_spec("uk").gates
+    saved: list[tuple[str, bytes]] = []
+    for report in reports:
+        part = report.phase.split(".", 1)[0]
+        saved.append(
+            (
+                report.phase,
+                saved_stage_from_outcomes(
+                    part_manifest(declared, part),
+                    part,
+                    report.phase,
+                    report.outcomes,
+                    release_id=posture.release_id,
+                    **_local_part_settings(args, document, part),
+                ),
+            )
+        )
+    return saved
+
+
+def _finish_local_parts(
+    args: argparse.Namespace,
+    *,
+    posture: UKRowwisePosture,
+    vintage: str,
+    household_base_save_path: Path,
+    node_stages: Sequence[tuple[str, bytes]],
+    gate_document: Mapping[str, Any],
+) -> dict[str, Path]:
+    """Finish the local-area build's parts with the stages its runs saved,
+    and write each part file under ``args.out``.
+
+    ``calibration`` carries the household-base stage the preparation saved
+    (``household_base_save_path``); each stage of ``node_stages``, the bytes
+    the calibrated check node or the source preflight's recording
+    (:func:`_recorded_preflight_stages`) saved it as, goes to its part in run
+    order. Every part is finished in a run that enforces, in the settings
+    every run of it states (:func:`_local_part_settings`): a stage saved in
+    other settings is recorded as missing evidence. A blocking stage stops its part, which the
+    part file records; the build's export decision stays the gate report's
+    (``full_gates.classify_full_gate_outcomes``), so this never raises for
+    it.
+
+    Returns:
+        Each finished part's file, by part, in run order.
+    """
+
+    from microcosm.build.check_run import StageBlockedError
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import part_manifest
+
+    from .graph_check_runs import finish_part
+    from .household_base_checks import HOUSEHOLD_BASE_PART, HOUSEHOLD_BASE_STAGE
+
+    carried: dict[str, list[tuple[str, bytes | Path]]] = {
+        HOUSEHOLD_BASE_PART: [(HOUSEHOLD_BASE_STAGE, household_base_save_path)]
+    }
+    for stage_name, saved in node_stages:
+        carried.setdefault(stage_name.split(".", 1)[0], []).append((stage_name, saved))
+    declared = load_country_spec("uk").gates
+    written: dict[str, Path] = {}
+    for part, stages in carried.items():
+        results_path = local_part_results_path(
+            args.out, posture=posture, vintage=vintage, part=part
+        )
+        try:
+            finish_part(
+                part_manifest(declared, part),
+                part,
+                release_id=posture.release_id,
+                results_path=results_path,
+                carried=stages,
+                **_local_part_settings(args, gate_document, part),
+            )
+        except StageBlockedError:
+            pass
+        written[part] = results_path
+    return written
+
+
+def _run_local_household_base_stage(
+    args: argparse.Namespace,
+    frame,
+    sidecar: Mapping[str, object],
+    *,
+    spine_check_results: Mapping[str, object] | None,
+    spine_binding: Mapping[str, object],
+    release_supports: Mapping[str, bytes] | None,
+    posture: UKRowwisePosture,
+    vintage: str,
+    household_base_from_file: bool,
+) -> tuple[StageResult, Path]:
+    """Run stage ``calibration.household_base`` for a local-area build.
+
+    On a household base read from a file (``--input-h5``) ``frame`` and
+    ``sidecar`` are its own, authenticated, and ``spine_check_results`` its
+    household-base part file; on a spine request ``frame`` and
+    ``spine_check_results`` are ``None`` and ``sidecar`` holds the
+    ``stages`` and ``operations`` of the spine the request composes.
+
+    The run states the build's release-candidate setting, a reduction when
+    the household base is sampled (its sampling rung below 1), and the
+    conditions every run of the build's calibration part states
+    (:func:`~microcosm.build.uk_runtime.full_gates.uk_full_build_part_conditions`):
+    the national build's entries do not apply, and the checks of a
+    household-base file apply only to one. On a release candidate, entry
+    ``uk_local_household_base_release_candidate`` holds ``spine_binding``
+    to the doctrine's clone count and FRS years (microcosm#931,
+    microcosm#1765), and a household-base file also to this checkout's
+    package and to the definition ``release_supports`` compose. Nothing
+    finishes the part yet: a block stops the build with the part file
+    written; otherwise the stage is saved.
+    """
+
+    from microcosm.build.gate_battery import ReducedBuild
+
+    from .full_gates import uk_full_build_part_conditions
+    from .household_base_checks import household_base_evidence
+
+    sample_fraction = float(spine_binding["sampling"]["fraction"])
+    evidence = household_base_evidence(
+        frame,
+        sidecar=sidecar,
+        spine_check_results=spine_check_results,
+        role="dense",
+        review_date=None,
+        local_release_candidate=bool(args.release_candidate),
+        spine_binding=spine_binding,
+        doctrine_clone_count=int(posture.clone_count),
+        doctrine_frs_vintages=posture.frs_vintages,
+        conditioned_supports=release_supports,
+        from_file=household_base_from_file,
+    )
+    return _run_household_base_stage(
+        args,
+        evidence,
+        release_id=posture.release_id,
+        paths=lambda out: local_household_base_paths(
+            out, posture=posture, vintage=vintage
+        ),
+        release_candidate=bool(args.release_candidate),
+        reduced_build=(
+            ReducedBuild(sample_fraction=sample_fraction)
+            if sample_fraction < 1.0
+            else None
+        ),
+        conditions=uk_full_build_part_conditions(
+            "calibration", household_base_from_file=household_base_from_file
+        ),
+    )
+
+
 def prepare_full_build(
     args: argparse.Namespace, *, telemetry=None, attempt: dict | None = None
 ) -> PreparedUKFullBuild:
-    from .calibration_run import load_bound_spine_checkpoint
+    from .calibration_run import (
+        load_bound_spine_checkpoint,
+        load_household_base_check_results,
+    )
     from .graph import uk_spine_endpoint
     from .hmrc_uprating import assert_installed_engine_is_pinned
     from .spine_build import (
@@ -1377,9 +1591,6 @@ def prepare_full_build(
 
     # The engine freeze, before any input is read (microcosm#1095).
     assert_installed_engine_is_pinned()
-    # The spine's posture, before any input is pinned or any graph composed:
-    # the dense line builds only on a spine that assigns areas (microcosm#931).
-    _require_geography_first_spine(args)
     posture = posture_of(args)
     # The supports a release candidate on a bound spine recomputes its area
     # definition from, held to the register before any input is pinned
@@ -1394,7 +1605,6 @@ def prepare_full_build(
     }
     sources = {"uk_ladder": args.ladder, "uk_ledger_facts": args.ledger_facts}
     provenance = None
-    bound_sidecar = None
     bound_frame = None
     if args.input_h5 is not None:
         pins["dataset"] = _pin(args.input_h5, args.input_sha256)
@@ -1402,7 +1612,6 @@ def prepare_full_build(
             args.input_h5, pins["dataset"], pinned=args.input_sha256 is not None
         )
         frame, _ = load_uk_national_frame(args.input_h5)
-        require_uk_producer_isa_income_contract(frame, label="--input-h5")
         bound_frame = frame
         sidecar_path = args.input_sidecar or args.input_h5.with_suffix(".build.json")
         gates_path = args.input_spine_gates or args.input_h5.with_suffix(
@@ -1414,18 +1623,30 @@ def prepare_full_build(
             gate_report_path=gates_path,
             input_sha256=pins["dataset"]["sha256"],
         )
-        # The authenticated sidecar is the one the build binds, so its roster
-        # is checked again: one changed since the early read is refused too.
-        require_geography_first_spine(
-            sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
+        # The checkpoint authentication held the sidecar's clone count to the
+        # frame's, so either is the spine's K.
+        spine_binding = _bound_spine_binding(sidecar)
+        # The household base's checks, on the authenticated sidecar the build
+        # binds, before any graph is composed or engine work done: under the
+        # settings the local-area build's calibration part runs with, its
+        # release-candidate setting and its spine's sampling rung. On a
+        # release candidate they hold the base to a release's (microcosm#931).
+        _run_local_household_base_stage(
+            args,
+            frame,
+            sidecar,
+            spine_check_results=load_household_base_check_results(
+                Path(sidecar_path), sidecar
+            ),
+            spine_binding=spine_binding,
+            release_supports=release_supports,
+            posture=posture,
+            vintage=str(release.vintage),
+            household_base_from_file=True,
         )
         spine = bound_spine_graph(frame)
         endpoint = "uk.full.spine_checkpoint"
         time_period = str(frame.metadata["time_period"])
-        # The checkpoint authentication held the sidecar's clone count to the
-        # frame's, so either is the spine's K.
-        spine_binding = _bound_spine_binding(sidecar)
-        bound_sidecar = sidecar
         stages = tuple(sidecar["stages"])
         _rules_engine()  # the uk extra must be installed; the identity is provenance
         engine_identity = hashlib.sha256(
@@ -1455,11 +1676,7 @@ def prepare_full_build(
         if args.release_candidate:
             raw.release_candidate = True
         prepared = prepare_uk_spine_execution(raw)
-        # The composed spine is the one the build runs, so its own roster is
-        # checked again: the early check read the packaged spec's.
-        require_geography_first_spine(
-            *stage_roster(prepared.stages), from_sidecar=False
-        )
+        request_stages, request_operations = stage_roster(prepared.stages)
         spine, kernels = prepared.graph, prepared.kernels
         sources.update(prepared.sources)
         endpoint = uk_spine_endpoint(spine).population
@@ -1543,18 +1760,28 @@ def prepare_full_build(
         raise ValueError(
             "Sampled builds cannot request release-candidate certification."
         )
-    # The release candidate's K pin, posture and geography binding: the
-    # doctrine's K and FRS years (microcosm#1765), a release-candidate spine
-    # and the release line's areas; on a bound spine, also its recorded
-    # package pins and its area definition, recomputed from the conditioned
-    # supports (microcosm#931).
-    if args.release_candidate:
-        _require_release_candidate_spine(
-            spine_binding,
-            clone_count=int(posture.clone_count),
-            frs_vintages=posture.frs_vintages,
-            sidecar=bound_sidecar,
-            supports=release_supports,
+    # A spine request's household-base checks, on the spine it composes,
+    # before any graph is composed around it: its roster assigns areas, and a
+    # release candidate's binding is the doctrine's K and FRS years
+    # (microcosm#1765), a release-candidate spine and a release's areas
+    # (microcosm#931). A household base read from a file ran them when it was
+    # authenticated.
+    if args.input_h5 is None:
+        _run_local_household_base_stage(
+            args,
+            None,
+            {
+                "stages": list(request_stages),
+                "operations": {
+                    name: list(kinds) for name, kinds in request_operations.items()
+                },
+            },
+            spine_check_results=None,
+            spine_binding=spine_binding,
+            release_supports=release_supports,
+            posture=posture,
+            vintage=str(release.vintage),
+            household_base_from_file=False,
         )
     feed = load_uk_chronicle_feed()
     for supplied, committed in (
@@ -1635,6 +1862,30 @@ def prepare_full_build(
         spine_provenance=provenance,
         skip_holdout=args.skip_holdout,
     )
+    # The household land leaf (microcosm#1521): after the solve and its
+    # gates, before the export, so the export carries its column and the
+    # leaf is no ancestor of the calibrated gates. It refuses here, before
+    # any node runs, a population without the area home values' keyed point
+    # (unless the request allows a build without it) and what else it can
+    # refuse from its inputs alone.
+    allow_no_household_land = bool(getattr(args, "allow_no_household_land", False))
+    graph = add_uk_household_land_leaf(
+        graph, population=full.population, required=not allow_no_household_land
+    )
+    # The main-home purchase report (microcosm#1521, workstream 6), beside
+    # the land leaf and under the same rules: after the solve and its gates,
+    # and refused here where the population lacks a column it reads, unless
+    # the same leave allows a build without it. It writes no column; its
+    # receipts checks charge at this engine's main-home SDLT schedule, and
+    # its check of the first purchase share at the calibration year's, the
+    # one the solve's SDLT target is charged at.
+    graph = add_uk_purchase_report_leaf(
+        graph,
+        population=full.population,
+        engine_identity=engine_identity,
+        calibration_year=int(config.calibration_year),
+        required=not allow_no_household_land,
+    )
     bindings = {
         "schema": "microcosm.uk.full-build-request.v1",
         "release_role": posture.role,
@@ -1680,6 +1931,11 @@ def prepare_full_build(
         },
         "geography": dict(spine_binding["geography"]),
     }
+    if allow_no_household_land:
+        # Only a request that allows a build without the household land leaf
+        # records it, so every other request keeps its bindings and the
+        # export's key (microcosm#1521).
+        bindings["allow_no_household_land"] = True
     graph = add_uk_export_preparation(
         graph,
         population=full.population,
@@ -1714,19 +1970,12 @@ def prepare_full_build(
         engine_identity=engine_identity,
     )
     register_uk_terminal_kernels(kernels)
-    register_uk_full_certification_kernel(kernels)
+    register_uk_household_land_kernel(kernels)
+    register_uk_purchase_report_kernel(kernels)
     full = replace(full, graph=graph)
     compile_graph(graph)
-    comparisons = {
-        name: path
-        for name, path in (
-            ("uk_native_scorecard", args.native_scorecard),
-            ("uk_matched_size_scorecard", args.matched_size_scorecard),
-        )
-        if path is not None
-    }
     return PreparedUKFullBuild(
-        full, kernels, sources, bindings, provenance, comparisons, pins, inputs
+        full, kernels, sources, bindings, provenance, pins, inputs
     )
 
 
@@ -1980,8 +2229,6 @@ def _argument_sources(args: argparse.Namespace) -> dict[str, Path]:
             ("register_json", args.register_json),
             ("input_mass_reference", args.input_mass_reference),
             ("reference_surface", getattr(args, "reference_surface", None)),
-            ("native_scorecard", args.native_scorecard),
-            ("matched_size_scorecard", args.matched_size_scorecard),
             ("resume_size_checkpoint", args.resume_size_checkpoint),
         )
         if path is not None
@@ -1992,11 +2239,7 @@ def _output_locations(prepared: PreparedUKFullBuild | None, args: argparse.Names
     output = args.out.resolve()
     graph_store = (args.graph_store or _build_files(args) / ".graph-store").resolve()
     written = _written_locations(output, args)
-    sources = (
-        _argument_sources(args)
-        if prepared is None
-        else {**prepared.sources, **(prepared.comparison_sources or {})}
-    )
+    sources = _argument_sources(args) if prepared is None else prepared.sources
     for source in sources.values():
         source = source.resolve()
         if any(source.is_relative_to(location) for location in written):
@@ -2180,6 +2423,8 @@ def execute_full_build(
         telemetry, sample_fraction=prepared.full.config.effective_sample_fraction
     )
     output, graph_store = _output_locations(prepared, args)
+    if attempt is not None:
+        _keep_stage_resource_file(args, attempt, prepared=prepared)
     output.parent.mkdir(parents=True, exist_ok=True)
     # Operational attempt identity never enters a scientific node/cache key.
     args.attempt_evidence = graph_store / "uk-full-attempts" / uuid.uuid4().hex
@@ -2333,6 +2578,7 @@ def _close_attempt(
             # Only files the emitter copied, or that are not in the bundle,
             # may change now.
             if not _kept_for_emitter(staged, manifest_path):
+                _with_stage_resources(args, manifest)
                 replace_manifest(manifest_path, manifest)
                 if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
                     refresh_sha256sums_entry(output, MANIFEST_FILENAME)
@@ -2388,15 +2634,16 @@ def _apply_graph_gate_verdicts(
     gate_rows: dict,
     report_path: Path,
     *,
-    outcome_index: Mapping[str, int] | None = None,
+    outcome_index: Mapping[str, str] | None = None,
     scoped_report_path: Path | None = None,
     scoped_gate_ids: Collection[str] = (),
 ) -> None:
     """Record each gate's verdict with a receipt that resolves in its report.
 
     A battery report keys its gates (``#/gates/<id>``); a graph gate document
-    lists outcomes (``#/report/outcomes/<index>``), so its caller passes the
-    outcome positions. Gates a scoped report also carries (the dense
+    lists outcomes in its stage reports
+    (``#/stage_reports/<n>/outcomes/<m>``), so its caller passes each
+    outcome's position. Gates a part report also carries (the dense
     line's local battery) point at that report instead.
     """
     receipt = local_artifact_reference(report_path, repository_hint=REPOSITORY)
@@ -2410,7 +2657,7 @@ def _apply_graph_gate_verdicts(
         if scoped_receipt is not None and gate_id in scoped_gate_ids:
             return f"{scoped_receipt}#/gates/{gate_id}"
         if outcome_index is not None and gate_id in outcome_index:
-            return f"{receipt}#/report/outcomes/{outcome_index[gate_id]}"
+            return f"{receipt}#/{outcome_index[gate_id]}"
         return f"{receipt}#/gates/{gate_id}"
 
     state.gate_verdicts = {
@@ -2434,14 +2681,75 @@ def _local_gate_report_state(report: Mapping | None) -> str:
     return "not_written" if report is None else "written"
 
 
-def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, int]]:
-    """A graph gate document's outcomes as rows by gate id, with their positions."""
-    outcomes = document["report"]["outcomes"]
-    rows = {
-        str(outcome["id"]): {k: v for k, v in outcome.items() if k != "id"}
-        for outcome in outcomes
-    }
-    return rows, {str(outcome["id"]): index for index, outcome in enumerate(outcomes)}
+def _check_results_rows(path: Path) -> tuple[dict, dict[str, str]]:
+    """A one-part ``check_results.json``'s outcomes as rows by entry id, with
+    their positions.
+
+    The rows hold every stage's outcomes in file order; each position is the
+    JSON pointer path ``parts/0/stages/<n>/outcomes/<m>``.
+    """
+    (part,) = json.loads(Path(path).read_text(encoding="utf-8"))["parts"]
+    rows: dict = {}
+    positions: dict[str, str] = {}
+    for stage_index, stage_row in enumerate(part["stages"]):
+        for outcome_index, outcome in enumerate(stage_row["outcomes"]):
+            rows[str(outcome["entry"])] = outcome
+            positions[str(outcome["entry"])] = (
+                f"parts/0/stages/{stage_index}/outcomes/{outcome_index}"
+            )
+    return rows, positions
+
+
+def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, str]]:
+    """A graph gate document's outcomes as rows by gate id, with their positions.
+
+    The rows hold every stage report's outcomes in declared order; each
+    position is the JSON pointer path ``stage_reports/<n>/outcomes/<m>``.
+    """
+    rows: dict = {}
+    positions: dict[str, str] = {}
+    for report_index, report in enumerate(document["stage_reports"]):
+        for outcome_index, outcome in enumerate(report["outcomes"]):
+            gate_id = str(outcome["id"])
+            rows[gate_id] = {k: v for k, v in outcome.items() if k != "id"}
+            positions[gate_id] = (
+                f"stage_reports/{report_index}/outcomes/{outcome_index}"
+            )
+    return rows, positions
+
+
+def _earliest_blocking_stage(document: Mapping, blocking: Collection[str]) -> str:
+    """The earliest declared stage whose report holds a blocking entry.
+
+    Reads the document's upstream stage reports and its own, and walks the
+    stages in the order ``uk/checks.json`` declares them; a document whose
+    blocking entries none of its reports hold names its first own stage.
+    """
+    from microcosm.build.country_spec import load_country_spec
+
+    blocking = set(blocking)
+    held: dict[str, set[str]] = {}
+    for report in (
+        *dict(document.get("upstream_phase_reports") or {}).values(),
+        *document["stage_reports"],
+    ):
+        held.setdefault(str(report["phase"]), set()).update(
+            str(outcome["id"]) for outcome in report["outcomes"]
+        )
+    for declared_stage in load_country_spec("uk").gates.phases:
+        if held.get(declared_stage, set()) & blocking:
+            return declared_stage
+    return str(document["stage_reports"][0]["phase"])
+
+
+def _uk_part_gate_ids(part: str) -> tuple[str, ...]:
+    """The ids of one part of ``uk/checks.json``, in file order."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import part_manifest
+
+    return tuple(
+        entry.id for entry in part_manifest(load_country_spec("uk").gates, part).gates
+    )
 
 
 def _close_staging(
@@ -2510,7 +2818,6 @@ def _materialize_size_checkpoint(
         decode_calibration_result,
         decode_problem,
     )
-    from microcosm.frame import Frame
 
     from .dataset_size import UKSizeSelection
     from .size_checkpoint import write_uk_size_checkpoint
@@ -2522,13 +2829,8 @@ def _materialize_size_checkpoint(
         return None
     pool = manifest.population(_SIZE_SEARCH_POOL)
     problem = decode_problem(_payload(manifest, store, "uk.full.problem", "problem"))
-    initial = Frame(
-        {entity: pool.table(entity) for entity in pool.entities},
-        pool.schema,
-        {"household": problem.problem.initial_weights},
-        pool.strata,
-        mass_log=pool.mass_log,
-        metadata=pool.metadata,
+    initial = pool.replace_tables(
+        weights={"household": problem.problem.initial_weights}
     )
     dense = decode_calibration_result(
         _payload(manifest, store, "uk.full.dense", "result"),
@@ -2582,6 +2884,12 @@ def _execute_full_build(
     execution = record.setdefault("graph_execution", {})
     stem, gate_report_name = _release_stem(posture)
     published_root = Path(getattr(args, "published_out", args.out))
+    vintage = str(load_uk_frs_release().vintage)
+    # Where the preparation saved stage calibration.household_base: under the
+    # build's own output folder, which it ran before staging began.
+    _, household_base_save_path = local_household_base_paths(
+        published_root, posture=posture, vintage=vintage
+    )
     args.out.mkdir(parents=True, exist_ok=True)
     store = ContentStore(args.graph_store or args.out / ".graph-store")
     graph = full.graph
@@ -2659,14 +2967,27 @@ def _execute_full_build(
         preflight, store, "uk.full.gates.preflight", "gate_report"
     )
     _, admission = decode_full_gate_report(preflight_bytes)
+    preflight_stages = _recorded_preflight_stages(
+        args, posture=posture, preflight_report=preflight_bytes
+    )
     if not admission["artifact_permitted"]:
-        # Refused before solving: a gate block at phase ``preflight``, recorded
-        # the way the terminal battery's is, so no record reads it as a pass.
+        # Refused before solving: a gate block at stage ``national.preflight``,
+        # recorded the way the end check's is, so no record reads it as a pass.
+        # The parts the build ran so far are finished with what they hold, so
+        # their files record where the build stopped (2.1 · 2).
+        _finish_local_parts(
+            args,
+            posture=posture,
+            vintage=vintage,
+            household_base_save_path=household_base_save_path,
+            node_stages=preflight_stages,
+            gate_document=json.loads(preflight_bytes),
+        )
         preflight_rows, preflight_index = _graph_gate_rows(json.loads(preflight_bytes))
         blocking = list(admission["enforced_blocking"])
         record["gate_rows"] = preflight_rows
         record["gate_statuses"] = gate_statuses({"gates": preflight_rows})
-        record["gate_block"] = GateBlock.of("preflight", blocking)
+        record["gate_block"] = GateBlock.of("national.preflight", blocking)
         if state is not None:
             _apply_graph_gate_verdicts(
                 state,
@@ -2762,11 +3083,22 @@ def _execute_full_build(
         )
         if receipt is not None and state is not None:
             append_phase(state, "size_selection_checkpointed")
+    end_stages = _node_saved_stages(manifest, store, "uk.full.gates.calibrated", "end")
     # The numerical manifest can hold the pool, and nothing reads it again.
     # It goes now, so the pool is not resident through the export run.
     del manifest
     _, enforcement = decode_full_gate_report(gate_report_bytes)
     gate_document = json.loads(gate_report_bytes)
+    # The build's four parts, finished with every stage the build ran, before
+    # the export decision: a blocked candidate leaves them too (2.1 · 2).
+    part_files = _finish_local_parts(
+        args,
+        posture=posture,
+        vintage=vintage,
+        household_base_save_path=household_base_save_path,
+        node_stages=[*preflight_stages, *end_stages],
+        gate_document=gate_document,
+    )
     # The local battery report, written before any refusal so a
     # blocked candidate leaves it too; the graph's enforcement still decides
     # the exit status. A filtered build that drops the local fit claim writes
@@ -2784,7 +3116,8 @@ def _execute_full_build(
     record["gate_statuses"] = gate_statuses({"gates": gate_rows})
     if enforcement["enforced_blocking"]:
         record["gate_block"] = GateBlock.of(
-            "terminal", enforcement["enforced_blocking"]
+            _earliest_blocking_stage(gate_document, enforcement["enforced_blocking"]),
+            enforcement["enforced_blocking"],
         )
     if state is not None:
         _apply_graph_gate_verdicts(
@@ -2795,7 +3128,7 @@ def _execute_full_build(
             scoped_report_path=None
             if local_report is None
             else published_root / gate_report_name,
-            scoped_gate_ids=posture.gate_scope,
+            scoped_gate_ids=_uk_part_gate_ids(posture.gate_part),
         )
         append_phase(
             state,
@@ -2899,13 +3232,6 @@ def _execute_full_build(
         "exported_evidence_target_registry": args.out
         / terminal_files["target_registry"]["filename"],
     }
-    comparisons = prepared.comparison_sources or {}
-    graph = append_uk_full_certification_node(
-        graph,
-        population=full.population,
-        spine_provenance=prepared.spine_provenance,
-        comparison_sources=tuple(comparisons),
-    )
     final = _run_graph_with_progress(
         compile_graph(graph),
         retain_populations=(),
@@ -2913,7 +3239,6 @@ def _execute_full_build(
             **sources,
             "exported_dataset": dataset,
             **evidence_sources,
-            **comparisons,
         },
         store=store,
         kernels=kernels,
@@ -2936,12 +3261,6 @@ def _execute_full_build(
     package = json.loads(_payload(final, store, "uk.full.package", "package_inventory"))
     candidate_file = materialize_bytes(
         canonical_json(package), args.out / "candidate.json"
-    )
-    certification_payload = _payload(
-        final, store, "uk.full.certification", "certification_readiness"
-    )
-    certification_file = materialize_bytes(
-        certification_payload, args.out / "certification.json"
     )
 
     def output_record(path: Path) -> dict:
@@ -2971,6 +3290,10 @@ def _execute_full_build(
         "target_registry": output_record(
             args.out / terminal_files["target_registry"]["filename"]
         ),
+        **{
+            f"{part}_check_results": output_record(path)
+            for part, path in part_files.items()
+        },
     }
     inputs = prepared.inputs or {
         "dataset": {"path": None, "sha256": None, "bytes": None, "pin_verified": False},
@@ -3000,6 +3323,7 @@ def _execute_full_build(
     rowwise_manifest["execution"] = _graph_execution(
         args, execution, bindings=prepared.bindings
     )
+    _with_stage_resources(args, rowwise_manifest)
     materialize_bytes(
         json_text(rowwise_manifest).encode(), args.out / MANIFEST_FILENAME
     )
@@ -3012,12 +3336,6 @@ def _execute_full_build(
         "rowwise_candidate_manifest": {
             **file_artifact(args.out / MANIFEST_FILENAME),
             "note": "staging receipts are appended after publication",
-        },
-        "certification": {
-            **certification_file,
-            "graph_artifact_key": final.nodes["uk.full.certification"].opaque_artifacts[
-                "certification_readiness"
-            ],
         },
     }
     materialize_bytes(canonical_json(completion), args.out / "build.json")
@@ -3053,6 +3371,25 @@ class PreparedUKNationalBuild:
     gates_path: Path
     engine_identity: str
     source_pins: dict
+    #: Stage ``calibration.household_base`` as this process ran it, before the
+    #: graph; the national driver records it in ``terminal_gates.json`` and
+    #: finishes the calibration part with its saved file.
+    household_base: StageResult | None = None
+    #: Where the preparation saved that stage, for the driver to carry.
+    household_base_save_path: Path | None = None
+
+
+def national_household_base_paths(out: Path, *, vintage: str) -> tuple[Path, Path]:
+    """Where a national build under ``out`` writes its calibration part file
+    (``build/microcosm_uk_<vintage>.calibration.check_results.json``) and
+    where its preparation saves stage ``calibration.household_base``
+    (``build/.check_runs/calibration.household_base.json``)."""
+
+    files = national_build_files_directory(out)
+    return (
+        files / check_results_filename(vintage, "calibration"),
+        files / ".check_runs" / "calibration.household_base.json",
+    )
 
 
 def _ledger_facts_pin(path: Path) -> dict:
@@ -3092,17 +3429,20 @@ def prepare_national_build(
 ) -> PreparedUKNationalBuild:
     """Bind the national request to its graph: the checkpoint, the doctrine, the register.
 
-    The national line builds only once the degenerate-surface register's
+    Once the household base is pinned and authenticated, stage
+    ``calibration.household_base`` runs once, before any engine work: the
+    national line builds only on a household base whose own checks passed,
+    of one geographic clone and a geography-first roster, whose savings
+    declaration is today's, and only once the degenerate-surface register's
     area-basis exclusion is signed for it and in force on ``--review-date``,
     the build's own review date (the release cut reads the register again on
-    the day it certifies), and only on a geography-first spine of one
-    geographic clone (microcosm#931). Both are
-    refused before the input is pinned or any engine work: the exclusion
-    before any input is read, and the spine by its build sidecar, read ahead
-    of the checkpoint's authentication and checked again on the sidecar the
-    authentication returns. The register decides: an entry signed for the
-    national line, in force on the review date, lifts the first refusal with
-    no code change.
+    the day it certifies; microcosm#931). The register decides: an entry
+    signed for the national line, in force on the review date, passes that
+    entry with no code change. A blocking entry stops the build there
+    (``StageBlockedError``), with the calibration part file written stopped
+    at the stage; otherwise the stage is saved for the driver, which records
+    it and finishes the part after the graph. A dry run saves it in a
+    temporary folder and writes nothing under ``--out``.
     """
     from .hmrc_uprating import assert_installed_engine_is_pinned
     from .spine_build import _rules_engine, _rules_engine_provenance
@@ -3111,28 +3451,29 @@ def prepare_national_build(
     assert_installed_engine_is_pinned()
     posture = posture_of(args)
     national_role.require_bound_input(args)
-    require_national_exclusion_signed(args.review_date)
     release = load_uk_frs_release()
     input_h5 = national_role.require_file(args.input_h5, label="--input-h5")
     sidecar_path = args.input_sidecar or input_h5.with_suffix(".build.json")
     gates_path = args.input_spine_gates or input_h5.with_suffix(".spine_gates.json")
-    # The spine's clone count and roster, read off its build sidecar before
-    # the input is pinned (_read_spine_sidecar refuses an absent, unreadable
-    # or non-object sidecar as the authentication does).
-    require_national_spine(_read_spine_sidecar(Path(sidecar_path)))
     pins = {"dataset": _pin(input_h5, args.input_sha256)}
     inputs = {"dataset": _input_record(input_h5, pins["dataset"], pinned=True)}
     frame, _ = load_uk_national_frame(input_h5)
-    require_uk_producer_isa_income_contract(frame, label="--input-h5")
     sidecar = load_bound_spine_checkpoint(
         sidecar_path,
         frame,
         gate_report_path=gates_path,
         input_sha256=pins["dataset"]["sha256"],
     )
-    # The authenticated sidecar is the one the build binds, so it is checked
-    # again: one changed since the early read is refused too.
-    require_national_spine(sidecar)
+    # The household base's checks, on the authenticated sidecar the build
+    # binds, before any engine work.
+    household_base, household_base_save_path = _run_national_household_base_stage(
+        args,
+        frame,
+        sidecar,
+        sidecar_path=Path(sidecar_path),
+        release_id=posture.release_id,
+        vintage=str(release.vintage),
+    )
     spine = bound_spine_graph(frame)
     _rules_engine()  # the uk extra must be installed; the identity is provenance
     engine_identity = hashlib.sha256(
@@ -3238,7 +3579,102 @@ def prepare_national_build(
         gates_path,
         engine_identity,
         source_pins,
+        household_base=household_base,
+        household_base_save_path=household_base_save_path,
     )
+
+
+def _run_national_household_base_stage(
+    args: argparse.Namespace,
+    frame,
+    sidecar: Mapping[str, object],
+    *,
+    sidecar_path: Path,
+    release_id: str,
+    vintage: str,
+) -> tuple[StageResult, Path]:
+    """Run stage ``calibration.household_base`` for the national build.
+
+    Its runs are never a release candidate and never reduced (the national
+    role refuses ``--sample-fraction`` other than 1.0), and run the entries
+    for the national build (``uk_national_role``). The stage is saved under
+    ``--out`` beside where the driver writes the calibration part file
+    (:func:`national_household_base_paths`).
+    """
+
+    from .calibration_run import load_household_base_check_results
+    from .graph_national import NATIONAL_CHECK_CONDITIONS
+    from .household_base_checks import household_base_evidence
+
+    return _run_household_base_stage(
+        args,
+        household_base_evidence(
+            frame,
+            sidecar=sidecar,
+            spine_check_results=load_household_base_check_results(
+                sidecar_path, sidecar
+            ),
+            role="national",
+            review_date=args.review_date,
+            local_release_candidate=False,
+        ),
+        release_id=release_id,
+        paths=lambda out: national_household_base_paths(out, vintage=vintage),
+        release_candidate=False,
+        reduced_build=None,
+        conditions=NATIONAL_CHECK_CONDITIONS,
+    )
+
+
+def _run_household_base_stage(
+    args: argparse.Namespace,
+    evidence: EvidenceContext,
+    *,
+    release_id: str,
+    paths: Callable[[Path], tuple[Path, Path]],
+    release_candidate: bool,
+    reduced_build: ReducedBuild | None,
+    conditions: Mapping[str, bool],
+) -> tuple[StageResult, Path]:
+    """Run and save stage ``calibration.household_base`` on ``evidence``
+    (``household_base_checks.household_base_evidence``).
+
+    ``paths`` maps a build folder to the calibration part file and the save
+    file under it. The stage runs under ``--out``; a dry run runs it in a
+    temporary folder it then removes, so it writes nothing under ``--out``.
+
+    Returns:
+        The stage's result and where it was saved (for a dry run, a path that
+        no longer exists, which no driver carries).
+
+    Raises:
+        StageBlockedError: An entry blocks; the part file is written,
+            stopped at the stage.
+    """
+
+    from .calibration_run import run_household_base_stage
+
+    def run(out: Path) -> tuple[StageResult, Path]:
+        results_path, save_path = paths(out)
+        return (
+            run_household_base_stage(
+                evidence,
+                release_id=release_id,
+                results_path=results_path,
+                save_path=save_path,
+                release_candidate=release_candidate,
+                reduced_build=reduced_build,
+                conditions=conditions,
+            ),
+            save_path,
+        )
+
+    if getattr(args, "dry_run", False):
+        with tempfile.TemporaryDirectory(
+            prefix="microcosm-uk-household-base-"
+        ) as scratch:
+            return run(Path(scratch))
+    return run(Path(args.out))
 
 
 def execute_national_build(
@@ -3513,9 +3949,6 @@ def _execute_national_build(
     evidence = json.loads(
         graph_payload(manifest, store, NATIONAL_GATES_NODE, "calibration_evidence")
     )
-    gate_document = json.loads(
-        graph_payload(manifest, store, NATIONAL_GATES_NODE, "gate_report")
-    )
     stage(
         telemetry,
         "calibration",
@@ -3586,13 +4019,24 @@ def _execute_national_build(
         "completed",
         files=sorted(str(path.name) for path in sidecars.values()),
     )
-    # 6. The seam battery, replayed from the graph's phase report.
+    # 6. The calibration part's checks: terminal_gates.json from the
+    # household-base stage the preparation ran and the graph's stage report,
+    # then the part file, finished from both saved stages, which stops the
+    # build on a block.
     stage(telemetry, "release_check_evaluation", "started")
     gate_report_path = paths["terminal_gates"]
+    part_file_path, _ = national_household_base_paths(args.out, vintage=vintage)
+    published_part_file, _ = national_household_base_paths(
+        Path(getattr(args, "published_out", args.out)), vintage=vintage
+    )
     try:
-        gate_report = replay_uk_national_gate_battery(
-            gate_document,
+        gate_report = finish_uk_national_checks(
+            manifest,
+            store,
+            household_base=prepared.household_base,
+            household_base_save_path=prepared.household_base_save_path,
             report_path=gate_report_path,
+            results_path=part_file_path,
             release_id=posture.release_id,
             diagnostics_sha256=diagnostics_sha,
             posture=posture,
@@ -3600,7 +4044,8 @@ def _execute_national_build(
     except GateBatteryBlockedError as blocked:
         record["blocking_failures"] = list(blocked.failures)
         written = json.loads(gate_report_path.read_text(encoding="utf-8"))
-        gate_rows = written.get("gates", {})
+        # The verdicts are the part file's, which finishing the part wrote.
+        gate_rows, positions = _check_results_rows(part_file_path)
         record["gate_report"] = written
         record["gate_statuses"] = gate_statuses({"gates": gate_rows})
         record["gate_block"] = GateBlock.of(
@@ -3614,7 +4059,9 @@ def _execute_national_build(
             blocking_failure_count=len(blocked.failures),
         )
         if state is not None:
-            _apply_graph_gate_verdicts(state, gate_rows, published["terminal_gates"])
+            _apply_graph_gate_verdicts(
+                state, gate_rows, published_part_file, outcome_index=positions
+            )
             append_phase(state, "calibration_gates_evaluated")
             append_phase(state, "candidate_blocked")
         stage(
@@ -3731,6 +4178,7 @@ def _execute_national_build(
         certification_path=_build_files(args, published=True)
         / f"{paths['dataset'].stem}.release_certification.json",
     )
+    _with_stage_resources(args, build_record)
     _write_json(paths["build_record"], build_record)
     if state is not None:
         append_phase(state, "build_record_written")
@@ -3862,6 +4310,7 @@ def _close_national_attempt(
                     build_record["staging_delivery"] = validate_staging_delivery(
                         delivery
                     )
+                    _with_stage_resources(args, build_record)
                     _write_json(paths["build_record"], build_record)
                     manifest["outputs"]["build_record"] = national_role.artifact_info(
                         paths["build_record"]
@@ -3921,11 +4370,23 @@ def _close_national_attempt(
 def _run_with_telemetry(
     args: argparse.Namespace, *, build_id: str, operation: Callable[[], int]
 ) -> int:
-    """Report the command's actual outcome, then release its telemetry handle."""
+    """Report the command's actual outcome, then release its telemetry handle.
+
+    The run's first event carries its resource plan, which its records keep
+    too (``args._resource_plan``). A ``MICROCOSM_MEMORY_BUDGET`` or
+    ``MICROCOSM_MAX_CORES`` that :mod:`~microcosm.build.host_resources`
+    refuses stops the command before its telemetry starts. Each outcome
+    reaches the adapter whether or not its emitter runs, so the step open
+    when the build ends gets its figures.
+    """
+    plan = _calibration_resource_plan(args, host_resources.report_resource_budget(args))
+    args._resource_plan = plan
     emitter = start_telemetry_emitter(
         args,
         build_id=build_id,
+        pipeline=posture_of(args).pipeline,
         run_kind="dry_run" if args.dry_run else "calibration",
+        resource_plan=plan,
         close_service_on_finish=False,
     )
     emitter.transition_stage(
@@ -3938,34 +4399,32 @@ def _run_with_telemetry(
         # The attempt's own close-out has normally closed the emitter with its
         # classification already; an error raised before the attempt took over
         # (its preflight digest, say) is classified the same way here.
-        if emitter.available:
-            classified = classify_failure(error)
-            if classified.block is not None:
-                emitter.block(
-                    phase=classified.block.phase,
-                    blocking_gate_ids=list(classified.block.blocking_gate_ids),
-                    blocking_failure_count=classified.block.blocking_failure_count,
-                    gate_statuses=classified.block.gate_statuses,
-                )
-            else:
-                emitter.fail(
-                    error,
-                    failure_class=classified.failure_class or "build_failure",
-                    error_code=classified.error_code,
-                )
+        classified = classify_failure(error)
+        if classified.block is not None:
+            emitter.block(
+                phase=classified.block.phase,
+                blocking_gate_ids=list(classified.block.blocking_gate_ids),
+                blocking_failure_count=classified.block.blocking_failure_count,
+                gate_statuses=classified.block.gate_statuses,
+            )
+        else:
+            emitter.fail(
+                error,
+                failure_class=classified.failure_class or "build_failure",
+                error_code=classified.error_code,
+            )
         raise
     else:
-        if emitter.available:
-            if status == 0:
-                emitter.complete()
-            else:
-                # The same vocabulary as the attempt's own close-outs.
-                refused = classify_return(status, None)
-                emitter.fail(
-                    RuntimeError(f"UK build returned exit status {status}."),
-                    failure_class=refused.failure_class,
-                    error_code=refused.error_code,
-                )
+        if status == 0:
+            emitter.complete()
+        else:
+            # The same vocabulary as the attempt's own close-outs.
+            refused = classify_return(status, None)
+            emitter.fail(
+                RuntimeError(f"UK build returned exit status {status}."),
+                failure_class=refused.failure_class,
+                error_code=refused.error_code,
+            )
         return status
     finally:
         emitter.close()
@@ -4037,6 +4496,9 @@ def _national_attempt(
         "predecessor": predecessor,
     }
     try:
+        # Before the input is loaded: this role's output check reads the
+        # arguments alone.
+        _keep_stage_resource_file(args, attempt)
         prepared = prepare_national_build(args, telemetry=telemetry, attempt=attempt)
         return execute_national_build(
             prepared, args, telemetry=telemetry, attempt=attempt
@@ -4069,6 +4531,47 @@ def _national_attempt(
         return 1
 
 
+def _keep_stage_resource_file(
+    args: argparse.Namespace,
+    attempt: dict,
+    *,
+    prepared: PreparedUKFullBuild | None = None,
+) -> None:
+    """Keep each step's figures in ``stage-resource-use/<build ID>.json`` in
+    the files folder of the real ``--out``, not the temporary folder the
+    build runs in, as each step ends: a build stopped for lack of memory
+    writes no record, but leaves this file. The published bundle does not
+    hold it.
+
+    The attempt opens it once, after every check that can refuse to write
+    into ``--out``, and it takes the steps that ended before. An ``--out``
+    that :func:`_output_locations` refuses gets no file: one inside a
+    declared source folder would change that folder's content key.
+    """
+    if attempt.get("stage_resource_file") is not None:
+        return
+    try:
+        output, _ = _output_locations(prepared, args)
+    except ValueError:
+        return
+    files = build_files_directory(output, posture=posture_of(args))
+    attempt["stage_resource_file"] = keep_stage_resource_file(
+        files / STAGE_RESOURCE_USE_DIRECTORY / f"{attempt['state'].build_id}.json"
+    )
+
+
+def _with_stage_resources(args: argparse.Namespace, record: dict) -> dict:
+    """``record`` with the run's plan and the figures of each step that has
+    ended so far: run metadata, which no output depends on."""
+    plan = getattr(args, "_resource_plan", None)
+    if plan is not None:
+        record["resource_plan"] = plan
+    figures = stage_resource_use()
+    if figures is not None:
+        record["stage_resource_use"] = figures
+    return record
+
+
 def _record_failure(
     args: argparse.Namespace,
     error: BaseException,
@@ -4089,6 +4592,9 @@ def _record_failure(
         _output_locations(prepared, args)
     except ValueError:
         return
+    # A build that failed while it prepared: the step open now ends after
+    # this.
+    _keep_stage_resource_file(args, attempt, prepared=prepared)
     # The national role's failure files are in its build folder's build/.
     files = _build_files(args)
     materialize_bytes(

@@ -63,8 +63,43 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # same way, and through microcosm.fit.qrf's attested bytes.
     # Counting own children within person_household_id in scf_wealth and
     # scf_auto_loans moves it again through the seed protocol.
+    # The US runtime stage functions building their results without
+    # copying every table move the attested us_runtime modules' bytes again.
+    # microcosm#2040's positive_probability in microcosm.fit.qrf moves it
+    # again through the module's attested bytes; no draw changes.
+    # microcosm#1712 part B's SNAP state stage moves it again through the
+    # seed protocol; without its three new arguments no draw changes.
+    # microcosm#453's child-disability stage moves it again through the seed
+    # protocol: it edits source_runtime and ssi_take_up, which legacy-v1
+    # attests. Its two draws join only legacy-v1.1, which this fixture doesn't
+    # select.
+    # The immigration stage's entry clock and its new seed site,
+    # immigration_arrival_year_draw (microcosm#776), move the immigration
+    # stage's attested bytes and the seed protocol, and the clock's years
+    # catalog unit moves the schema-set receipt.
+    # Taking the national gates' thresholds from us/checks.json alone
+    # (microcosm#1585 item 11) moves it again through the seed protocol.
+    # microcosm#2040's regularised sign gate, with microcosm.fit.categorical
+    # now attested, moves it again through the seed protocol.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again through the seed protocol.
+    # The capital-gains tail reading its input tables without copying them moves
+    # it again through the seed protocol; no draw changes.
+    # One check file per country (microcosm#2174) moves it again: the package
+    # declares us/checks.json, and attested modules name it.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves it again through its attested bytes. No
+    # draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
     assert first.spec_sha256 == (
-        "2e6cc33bdc3d234d97bf03468561b60fc716e163154e7fc208b49e5b0896a7ea"
+        "b6753a1283dfaa9421996d69c5023c694be8a132174cff5d71fc0f15e7f6c441"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

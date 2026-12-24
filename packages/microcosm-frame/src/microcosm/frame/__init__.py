@@ -15,7 +15,13 @@ from microcosm.frame.accounting import (
     wquantile,
     wsum,
 )
-from microcosm.frame.bundle import CONSERVE_MASS, DEFAULT_STRATUM, Frame
+from microcosm.frame.bundle import (
+    CONSERVE_MASS,
+    DEFAULT_STRATUM,
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.materialize import (
     PyTablesBooleanMaterialization,
     engine_tables,
@@ -23,6 +29,7 @@ from microcosm.frame.materialize import (
     nullable_boolean_values_and_mask,
     put_frame_table,
     read_frame_table,
+    table_with_weights,
 )
 from microcosm.frame.rules import ExportContract, RulesEngine
 from microcosm.frame.scaling import ScaleFactor, SignedScale, apply_scale
@@ -73,13 +80,16 @@ __all__ = [
     "apply_scale",
     "assign_us_unit_structure",
     "check_shared_columns",
+    "copy_for_pandas_writes",
     "engine_tables",
+    "fragmentation_warnings_silenced",
     "gini",
     "groupby_wsum",
     "materialize_nullable_booleans_for_pytables",
     "nullable_boolean_values_and_mask",
     "put_frame_table",
     "read_frame_table",
+    "table_with_weights",
     "wmean",
     "wmedian",
     "wquantile",

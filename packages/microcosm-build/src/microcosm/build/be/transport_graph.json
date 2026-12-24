@@ -673,121 +673,14 @@
           "entity": "person",
           "column": "belgium_lgaf_child_candidate",
           "dtype": "bool"
-        },
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_region_at_least_1",
-          "dtype": "int64"
-        },
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_region_at_least_2",
-          "dtype": "int64"
-        },
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_region_at_least_3",
-          "dtype": "int64"
         }
       ],
       "params": {
-        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"flanders_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE2\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"dutch\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":7}]},{\"entity\":\"person\",\"name\":\"brussels_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE1\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"brussels_bilingual\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":25}]},{\"entity\":\"person\",\"name\":\"wallonia_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE3\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"french\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":6}]},{\"entity\":\"person\",\"name\":\"german_speaking_community_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE3\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"german\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":25}]},{\"entity\":\"person\",\"name\":\"belgium_lgaf_child_candidate\",\"predicates\":[{\"column\":\"age\",\"operator\":\"lt\",\"value\":0}]},{\"entity\":\"person\",\"name\":\"belgium_family_benefits_region_at_least_1\",\"predicates\":[{\"column\":\"community_code\",\"operator\":\"in\",\"value\":[\"brussels_bilingual\",\"french\",\"german\"]}]},{\"entity\":\"person\",\"name\":\"belgium_family_benefits_region_at_least_2\",\"predicates\":[{\"column\":\"community_code\",\"operator\":\"in\",\"value\":[\"french\",\"german\"]}]},{\"entity\":\"person\",\"name\":\"belgium_family_benefits_region_at_least_3\",\"predicates\":[{\"column\":\"community_code\",\"operator\":\"in\",\"value\":[\"german\"]}]}],\"input_domains\":{\"person\":{\"age\":{\"kind\":\"nonnegative_integer\"},\"community_code\":{\"values\":[\"dutch\",\"brussels_bilingual\",\"french\",\"german\"]},\"region_nuts1\":{\"values\":[\"BE1\",\"BE2\",\"BE3\"]}}},\"required_inputs\":{\"person\":[\"age\",\"region_nuts1\",\"community_code\"]},\"schema_version\":1}",
+        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"flanders_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE2\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"dutch\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":6}]},{\"entity\":\"person\",\"name\":\"brussels_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE1\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"brussels_bilingual\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":25}]},{\"entity\":\"person\",\"name\":\"wallonia_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE3\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"french\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":5}]},{\"entity\":\"person\",\"name\":\"german_speaking_community_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"eq\",\"value\":\"BE3\"},{\"column\":\"community_code\",\"operator\":\"eq\",\"value\":\"german\"},{\"column\":\"age\",\"operator\":\"lt\",\"value\":25}]},{\"entity\":\"person\",\"name\":\"belgium_lgaf_child_candidate\",\"predicates\":[{\"column\":\"age\",\"operator\":\"lt\",\"value\":0}]}],\"input_domains\":{\"person\":{\"age\":{\"kind\":\"nonnegative_integer\"},\"community_code\":{\"values\":[\"dutch\",\"brussels_bilingual\",\"french\",\"german\"]},\"region_nuts1\":{\"values\":[\"BE1\",\"BE2\",\"BE3\"]}}},\"required_inputs\":{\"person\":[\"age\",\"region_nuts1\",\"community_code\"]},\"schema_version\":1}",
         "references": "{\"target_references\":[]}",
         "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
       },
       "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
-    },
-    {
-      "id": "be.family_benefits.outside_regional_selectors",
-      "kernel": "calibration.prepare@1",
-      "population": "be.family_benefits",
-      "inputs": [
-        {
-          "entity": "person",
-          "columns": [
-            "flanders_family_benefits_child_candidate",
-            "brussels_family_benefits_child_candidate",
-            "wallonia_family_benefits_child_candidate",
-            "german_speaking_community_family_benefits_child_candidate"
-          ]
-        }
-      ],
-      "outputs": [
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_outside_regional_selectors",
-          "dtype": "bool"
-        }
-      ],
-      "params": {
-        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"belgium_family_benefits_outside_regional_selectors\",\"predicates\":[{\"column\":\"flanders_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false},{\"column\":\"brussels_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false},{\"column\":\"wallonia_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false},{\"column\":\"german_speaking_community_family_benefits_child_candidate\",\"operator\":\"eq\",\"value\":false}]}],\"input_domains\":{\"person\":{\"brussels_family_benefits_child_candidate\":{\"values\":[false,true]},\"flanders_family_benefits_child_candidate\":{\"values\":[false,true]},\"german_speaking_community_family_benefits_child_candidate\":{\"values\":[false,true]},\"wallonia_family_benefits_child_candidate\":{\"values\":[false,true]}}},\"required_inputs\":{\"person\":[\"flanders_family_benefits_child_candidate\",\"brussels_family_benefits_child_candidate\",\"wallonia_family_benefits_child_candidate\",\"german_speaking_community_family_benefits_child_candidate\"]},\"schema_version\":1}",
-        "references": "{\"target_references\":[]}",
-        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
-      },
-      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
-    },
-    {
-      "id": "be.family_benefits.national_selector",
-      "kernel": "calibration.prepare@1",
-      "population": "be.family_benefits",
-      "inputs": [
-        {
-          "entity": "person",
-          "columns": [
-            "belgium_family_benefits_outside_regional_selectors"
-          ]
-        }
-      ],
-      "outputs": [
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_child_candidate",
-          "dtype": "bool"
-        }
-      ],
-      "params": {
-        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"belgium_family_benefits_child_candidate\",\"predicates\":[{\"column\":\"belgium_family_benefits_outside_regional_selectors\",\"operator\":\"eq\",\"value\":false}]}],\"input_domains\":{\"person\":{\"belgium_family_benefits_outside_regional_selectors\":{\"values\":[false,true]}}},\"required_inputs\":{\"person\":[\"belgium_family_benefits_outside_regional_selectors\"]},\"schema_version\":1}",
-        "references": "{\"target_references\":[]}",
-        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
-      },
-      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
-    },
-    {
-      "id": "be.family_benefits.region",
-      "kernel": "measure.combine@1",
-      "description": "The measure output holds the exact signed integer sum.",
-      "population": "be.family_benefits",
-      "inputs": [
-        {
-          "entity": "person",
-          "columns": [
-            "belgium_family_benefits_region_at_least_1",
-            "belgium_family_benefits_region_at_least_2",
-            "belgium_family_benefits_region_at_least_3"
-          ]
-        }
-      ],
-      "outputs": [
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_region",
-          "dtype": "int64"
-        },
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_region_as_float",
-          "dtype": "float64"
-        },
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_region_sign_status",
-          "dtype": "string"
-        }
-      ],
-      "params": {
-        "measure": "{\"add_backs\":[],\"components\":[{\"column\":\"belgium_family_benefits_region_at_least_1\",\"sign\":1},{\"column\":\"belgium_family_benefits_region_at_least_2\",\"sign\":1},{\"column\":\"belgium_family_benefits_region_at_least_3\",\"sign\":1}],\"entity\":\"person\",\"floor\":0,\"outputs\":{\"measure\":\"belgium_family_benefits_region\",\"unit\":\"belgium_family_benefits_region_as_float\",\"universe_status\":\"belgium_family_benefits_region_sign_status\"},\"scale\":1}",
-        "measure_sha256": "37854e882744ff4b613aa41c900918d9d9fff2aaf8e2a5a7eedf96bd8cbe60a1"
-      }
     },
     {
       "id": "be.family_benefits.closure",
@@ -1462,8 +1355,7 @@
           "be-vlg/statutes/family_benefits/eligibility.yaml",
           "be-wal/statutes/family_benefits/amounts.yaml",
           "be-wal/statutes/family_benefits/eligibility.yaml",
-          "be/statutes/family_benefits/lgaf_amounts.yaml",
-          "be/statutes/family_benefits/regional_routing.yaml"
+          "be/statutes/family_benefits/lgaf_amounts.yaml"
         ]
       }
     },
@@ -1981,142 +1873,6 @@
       }
     },
     {
-      "id": "be.rules.belgium_family_benefits_regional_routing",
-      "kernel": "simulate.rules_by_ref@1",
-      "population": "be.family_benefits",
-      "sources": [
-        "rulespec_be"
-      ],
-      "rules_binding": "belgium_family_benefits_regional_routing",
-      "inputs": [
-        {
-          "entity": "person",
-          "columns": [
-            "belgium_family_benefits_child_candidate",
-            "belgium_family_benefits_region",
-            "brussels_family_benefits_article_26_condition_met",
-            "brussels_family_benefits_child_age_on_august_31_years",
-            "brussels_family_benefits_child_age_years",
-            "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
-            "brussels_family_benefits_child_enrolled_in_higher_education",
-            "brussels_family_benefits_child_has_belgian_nationality",
-            "brussels_family_benefits_child_has_foreign_residence_title",
-            "brussels_family_benefits_child_has_foreign_study_training_volunteer_or_au_pair_stay_authorization",
-            "brussels_family_benefits_child_in_qualifying_education_training_or_stage",
-            "brussels_family_benefits_child_is_apprentice",
-            "brussels_family_benefits_child_prepares_higher_education_thesis",
-            "brussels_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
-            "brussels_family_benefits_right_open_on_2025_08_31",
-            "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
-            "brussels_family_benefits_social_supplement_beneficiary_child_count",
-            "brussels_family_benefits_social_supplement_cadastral_income_cap_exceeded",
-            "brussels_family_benefits_social_supplement_child_age_years",
-            "brussels_family_benefits_social_supplement_child_in_single_parent_family",
-            "brussels_family_benefits_social_supplement_household_annual_income",
-            "flanders_family_benefits_age_on_december_31_years",
-            "flanders_family_benefits_book_5_transition_no_age_limit_applies",
-            "flanders_family_benefits_child_age_years",
-            "flanders_family_benefits_child_disappeared_or_abducted",
-            "flanders_family_benefits_child_domiciled_in_dutch_language_region",
-            "flanders_family_benefits_child_has_authorized_residence",
-            "flanders_family_benefits_child_has_belgian_nationality_proof",
-            "flanders_family_benefits_child_has_excluded_study_training_volunteer_or_au_pair_residence_right",
-            "flanders_family_benefits_child_has_specific_support_need",
-            "flanders_family_benefits_child_in_month_turning_18",
-            "flanders_family_benefits_child_in_month_turning_21",
-            "flanders_family_benefits_child_in_month_turning_25",
-            "flanders_family_benefits_child_is_child_of_excluded_residence_holder",
-            "flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver",
-            "flanders_family_benefits_child_raised_or_studies_outside_belgium",
-            "flanders_family_benefits_disability_tier",
-            "flanders_family_benefits_equal_shared_housing",
-            "flanders_family_benefits_family_annual_income",
-            "flanders_family_benefits_in_qualifying_foster_care",
-            "flanders_family_benefits_orphan_status_code",
-            "flanders_family_benefits_outside_belgium_government_exemption_applies",
-            "flanders_family_benefits_qualifying_children_in_family_count",
-            "flanders_family_benefits_residence_and_status_condition_met_at_disappearance_or_abduction",
-            "german_speaking_community_family_benefits_abduction_ended",
-            "german_speaking_community_family_benefits_abduction_reported_to_authority",
-            "german_speaking_community_family_benefits_adoption_premium_conditions_met",
-            "german_speaking_community_family_benefits_article_10_extension_months_used",
-            "german_speaking_community_family_benefits_benefit_year",
-            "german_speaking_community_family_benefits_birth_premium_conditions_met",
-            "german_speaking_community_family_benefits_child_abducted",
-            "german_speaking_community_family_benefits_child_age_years",
-            "german_speaking_community_family_benefits_child_disappeared",
-            "german_speaking_community_family_benefits_child_domiciled_in_german_language_region",
-            "german_speaking_community_family_benefits_child_has_base_entitlement",
-            "german_speaking_community_family_benefits_child_has_foreign_nationality",
-            "german_speaking_community_family_benefits_child_in_training",
-            "german_speaking_community_family_benefits_child_was_article_9_1_entitled_at_abduction",
-            "german_speaking_community_family_benefits_child_was_entitled_at_disappearance",
-            "german_speaking_community_family_benefits_current_index_factor",
-            "german_speaking_community_family_benefits_disability_category",
-            "german_speaking_community_family_benefits_disappeared_child_found",
-            "german_speaking_community_family_benefits_employment_suspends_training_or_extension_entitlement",
-            "german_speaking_community_family_benefits_foreign_stay_or_settlement_authorized_more_than_three_months",
-            "german_speaking_community_family_benefits_government_residence_condition_deemed_met",
-            "german_speaking_community_family_benefits_has_increased_health_insurance_reimbursement",
-            "german_speaking_community_family_benefits_has_july_base_entitlement",
-            "german_speaking_community_family_benefits_impairment_can_open_disability_supplement",
-            "german_speaking_community_family_benefits_impairment_started_while_entitled",
-            "german_speaking_community_family_benefits_is_full_orphan",
-            "german_speaking_community_family_benefits_is_half_orphan",
-            "german_speaking_community_family_benefits_months_since_disappearance",
-            "german_speaking_community_family_benefits_no_current_article_9_entitlement",
-            "german_speaking_community_family_benefits_pre_2025_index_factor",
-            "german_speaking_community_family_benefits_same_recipient_entitled_child_count",
-            "wallonia_family_benefits_age_on_december_31_years",
-            "wallonia_family_benefits_child_age_on_august_31_years",
-            "wallonia_family_benefits_child_age_years",
-            "wallonia_family_benefits_child_disappeared",
-            "wallonia_family_benefits_child_has_belgian_nationality",
-            "wallonia_family_benefits_child_has_disability_supplement_condition",
-            "wallonia_family_benefits_child_has_registration_attestation_only",
-            "wallonia_family_benefits_child_has_residence_title",
-            "wallonia_family_benefits_child_in_month_turning_21",
-            "wallonia_family_benefits_child_in_qualifying_courses_or_stage",
-            "wallonia_family_benefits_child_in_qualifying_diploma_training",
-            "wallonia_family_benefits_child_is_apprentice",
-            "wallonia_family_benefits_child_is_third_country_student_authorized_to_stay_for_studies",
-            "wallonia_family_benefits_child_legal_domicile_in_french_language_region",
-            "wallonia_family_benefits_child_parents_are_stateless",
-            "wallonia_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
-            "wallonia_family_benefits_child_was_beneficiary_at_disappearance",
-            "wallonia_family_benefits_child_without_legal_domicile_effectively_resides_in_french_language_region",
-            "wallonia_family_benefits_disability_tier",
-            "wallonia_family_benefits_disabled_household_member_supplement_applies",
-            "wallonia_family_benefits_disappeared_child_found",
-            "wallonia_family_benefits_double_orphan_or_only_parent_orphan",
-            "wallonia_family_benefits_government_derogation_applies",
-            "wallonia_family_benefits_household_annual_income",
-            "wallonia_family_benefits_household_member_has_loss_capacity",
-            "wallonia_family_benefits_in_qualifying_foster_care",
-            "wallonia_family_benefits_no_government_obstacle_applies",
-            "wallonia_family_benefits_no_other_belgian_foreign_or_international_family_benefit_right",
-            "wallonia_family_benefits_one_parent_or_only_filiation_orphan",
-            "wallonia_family_benefits_parents_eu_or_reg883_and_economic_activity_in_french_region",
-            "wallonia_family_benefits_qualifying_children_in_household_count",
-            "wallonia_family_benefits_single_parent",
-            "wallonia_family_benefits_supranational_family_member_right_applies"
-          ]
-        }
-      ],
-      "outputs": [
-        {
-          "entity": "person",
-          "column": "belgium_family_benefits_eligibility_gated_monthly_amount",
-          "dtype": "float64"
-        }
-      ],
-      "params": {
-        "variables": [
-          "belgium_family_benefits_eligibility_gated_monthly_amount"
-        ]
-      }
-    },
-    {
       "id": "be.takeup.entitlement_counts",
       "kernel": "calibration.prepare@1",
       "population": "be.family_benefits",
@@ -2385,6 +2141,1199 @@
       ]
     },
     {
+      "id": "be.money.normalize",
+      "kernel": "money.normalize@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "nonfarm_self_employment_income",
+            "farm_self_employment_income",
+            "interest_income",
+            "dividend_income",
+            "rental_income",
+            "realized_capital_gains",
+            "private_pension_income",
+            "liquid_financial_assets"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "rent",
+            "mortgage_interest",
+            "property_tax"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "nonfarm_self_employment_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "farm_self_employment_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "interest_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "dividend_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "rental_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "realized_capital_gains",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "private_pension_income",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "liquid_financial_assets",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "household",
+          "column": "rent",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "household",
+          "column": "mortgage_interest",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "household",
+          "column": "property_tax",
+          "dtype": "float64",
+          "rewrite": true
+        },
+        {
+          "entity": "person",
+          "column": "nonfarm_self_employment_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "farm_self_employment_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "interest_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "dividend_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "rental_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "realized_capital_gains_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "private_pension_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "liquid_financial_assets_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "rent_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "mortgage_interest_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "property_tax_cents",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "declaration": {
+          "resource": "money_normalization",
+          "path": [],
+          "encoding": "json"
+        },
+        "declaration_sha256": {
+          "resource": "money_normalization",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "factor_context": {
+          "resource": "reference_aging",
+          "path": [],
+          "encoding": "json"
+        },
+        "factor_context_sha256": {
+          "resource": "reference_aging",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "profile_selection": "{}"
+      }
+    },
+    {
+      "id": "be.earnings.map",
+      "kernel": "transport.quantile_map@2",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "employment_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "employment_income",
+          "dtype": "float64",
+          "rewrite": true
+        }
+      ],
+      "params": {
+        "entity": "person",
+        "column": "employment_income",
+        "bands": {
+          "resource": "earnings_bands",
+          "path": [
+            "map_bands"
+          ],
+          "encoding": "json"
+        },
+        "bands_sha256": {
+          "resource": "earnings_bands",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "interpolation": {
+          "resource": "earnings_bands",
+          "path": [
+            "tail"
+          ],
+          "encoding": "json"
+        }
+      },
+      "artifact_inputs": [
+        {
+          "name": "surface",
+          "producer": "be.facts.precal",
+          "artifact": "surface"
+        }
+      ]
+    },
+    {
+      "id": "be.earnings.cents",
+      "kernel": "money.minor_units@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "employment_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "employment_income_cents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "employment_income_universe_status",
+          "dtype": "string"
+        }
+      ],
+      "params": {
+        "declaration": "{\"columns\":[{\"output_column\":\"employment_income_cents\",\"quantum\":\"0.01\",\"rounding\":\"half_even\",\"source_column\":\"employment_income\",\"universe_output_column\":\"employment_income_universe_status\"}],\"entity\":\"person\"}",
+        "measurement_id": "rsz_daily_wage_class_2025q1_v1"
+      }
+    },
+    {
+      "id": "be.work.flags",
+      "kernel": "transport.group_columns@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "employment_income",
+            "farm_self_employment_income",
+            "nonfarm_self_employment_income"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_has_reached_pension_age",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_receives_retirement_or_survivor_pension",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_is_secondary_activity",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "people_with_pay",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "group": "household",
+        "declaration": "{\"columns\":[{\"column\":\"belgium_self_employed_has_reached_pension_age\",\"entity\":\"person\",\"expression\":[\"ge\",[\"column\",\"age\"],65]},{\"column\":\"belgium_self_employed_receives_retirement_or_survivor_pension\",\"entity\":\"person\",\"expression\":[\"column\",\"belgium_self_employed_has_reached_pension_age\"]},{\"column\":\"belgium_self_employed_is_secondary_activity\",\"entity\":\"person\",\"expression\":[\"where\",[\"and\",[\"column\",\"belgium_self_employed_has_reached_pension_age\"],[\"column\",\"belgium_self_employed_receives_retirement_or_survivor_pension\"]],false,[\"or\",[\"le\",[\"subtract\",[\"column\",\"nonfarm_self_employment_income\"],[\"subtract\",0,[\"column\",\"farm_self_employment_income\"]]],0],[\"gt\",[\"column\",\"employment_income\"],0]]]},{\"column\":\"people_with_pay\",\"entity\":\"person\",\"expression\":[\"where\",[\"gt\",[\"column\",\"employment_income\"],0],1,0]}]}"
+      }
+    },
+    {
+      "id": "be.work.rate_bands",
+      "kernel": "calibration.prepare@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "commune_nis",
+            "region_nuts1"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "communal_rate_band_00",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_01",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_02",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_03",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_04",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_05",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_06",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_07",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_08",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_09",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_10",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_11",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_12",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_13",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_14",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_15",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_16",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_17",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_18",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_19",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_20",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_21",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_22",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_23",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_24",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_25",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_26",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_27",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_28",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_29",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_30",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_31",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_32",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_33",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_34",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "communal_rate_band_35",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "regional_rate_band_be1",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "regional_rate_band_be2",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "regional_rate_band_be3",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "bindings": "{\"columns\":[{\"entity\":\"person\",\"name\":\"communal_rate_band_00\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"31043\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_01\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"35011\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_02\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"21004\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_03\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11001\",\"11039\",\"11052\",\"21015\",\"23047\",\"23094\",\"35029\",\"38008\",\"38014\",\"38016\",\"46030\",\"73028\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_04\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"21018\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_05\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11023\",\"11050\",\"25014\",\"44064\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_06\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"21016\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_07\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11024\",\"13014\",\"21019\",\"25110\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_08\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"21005\",\"25119\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_09\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"44081\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_10\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11008\",\"13006\",\"13035\",\"21002\",\"23101\",\"31004\",\"37020\",\"63001\",\"63012\",\"63067\",\"72020\",\"72043\",\"85047\",\"91015\",\"91143\",\"92140\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_11\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"21013\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_12\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11013\",\"11035\",\"11037\",\"11040\",\"11055\",\"12009\",\"12025\",\"13019\",\"13023\",\"13029\",\"21003\",\"21008\",\"21014\",\"23103\",\"24048\",\"24086\",\"35013\",\"44021\",\"44084\",\"46029\",\"72042\",\"83055\",\"84016\",\"91054\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_13\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"25050\",\"25091\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_14\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"23081\",\"24033\",\"24062\",\"24104\",\"71037\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_15\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11038\",\"23033\",\"24094\",\"34040\",\"34041\",\"63038\",\"63048\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_16\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"13004\",\"21017\",\"23002\",\"23003\",\"23016\",\"23086\",\"25037\",\"31005\",\"43010\",\"44013\",\"44083\",\"44086\",\"44087\",\"45065\",\"64056\",\"73042\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_17\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11002\",\"11009\",\"11016\",\"11053\",\"11054\",\"11057\",\"12026\",\"13008\",\"13016\",\"13017\",\"13031\",\"13049\",\"21001\",\"21006\",\"21007\",\"21011\",\"21012\",\"23038\",\"23077\",\"23096\",\"23098\",\"23099\",\"23102\",\"23105\",\"24011\",\"24043\",\"24109\",\"25005\",\"25072\",\"31042\",\"32010\",\"34003\",\"34043\",\"35002\",\"35005\",\"36008\",\"38025\",\"41082\",\"43002\",\"43014\",\"44085\",\"45035\",\"45064\",\"57003\",\"63013\",\"63049\",\"63072\",\"63087\",\"71024\",\"71071\",\"71072\",\"72018\",\"72037\",\"73001\",\"81001\",\"81003\",\"81013\",\"81015\",\"82009\",\"82036\",\"82039\",\"83049\",\"84029\",\"85009\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_18\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11004\",\"12035\",\"23027\",\"23052\",\"63076\",\"73111\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_19\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"12021\",\"13002\",\"13011\",\"23088\",\"24014\",\"41024\",\"63057\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_20\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11044\",\"12007\",\"12040\",\"12041\",\"13013\",\"23062\",\"23106\",\"25112\",\"41011\",\"44020\",\"45063\",\"63088\",\"84035\",\"84043\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_21\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"13037\",\"21010\",\"23025\",\"33041\",\"42023\",\"44019\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_22\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11018\",\"11021\",\"11022\",\"11029\",\"12005\",\"12014\",\"12029\",\"13001\",\"13010\",\"13012\",\"13040\",\"13044\",\"13046\",\"13053\",\"21009\",\"23064\",\"23097\",\"24009\",\"24066\",\"25068\",\"25084\",\"32006\",\"34013\",\"34042\",\"36010\",\"36011\",\"37002\",\"37011\",\"37017\",\"41002\",\"41027\",\"41048\",\"41081\",\"42006\",\"42011\",\"42025\",\"42026\",\"43005\",\"43007\",\"43018\",\"44088\",\"45060\",\"45068\",\"46021\",\"57097\",\"62027\",\"62060\",\"63040\",\"63045\",\"63061\",\"63080\",\"63089\",\"71002\",\"71016\",\"71070\",\"72038\",\"73022\",\"73109\",\"84077\",\"85026\",\"85039\",\"92035\",\"92138\",\"93010\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_23\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"24008\",\"24016\",\"42003\",\"55050\",\"71004\",\"92142\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_24\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"13025\",\"24038\",\"25121\",\"31012\",\"32030\",\"35006\",\"35014\",\"45062\",\"63003\",\"63004\",\"64029\",\"71045\",\"83044\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_25\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"12002\",\"13036\",\"23039\",\"23044\",\"23060\",\"23100\",\"24054\",\"24137\",\"31003\",\"32011\",\"34025\",\"37021\",\"37022\",\"41018\",\"42004\",\"42010\",\"42028\",\"44052\",\"51065\",\"51068\",\"61063\",\"73098\",\"73107\",\"84075\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_26\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11005\",\"23045\",\"23050\",\"23104\",\"24007\",\"24020\",\"24055\",\"24059\",\"24135\",\"25044\",\"34022\",\"34023\",\"36006\",\"37010\",\"41034\",\"41063\",\"46020\",\"53070\",\"63084\",\"73110\",\"91120\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_27\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"11025\",\"11030\",\"13003\",\"13021\",\"23009\",\"24001\",\"24028\",\"24041\",\"24045\",\"24133\",\"24134\",\"25015\",\"25018\",\"25023\",\"25031\",\"25043\",\"25105\",\"25107\",\"25117\",\"25120\",\"31006\",\"31022\",\"31033\",\"31040\",\"32003\",\"33011\",\"33021\",\"33029\",\"33037\",\"33039\",\"33040\",\"34002\",\"34009\",\"34027\",\"36007\",\"36012\",\"36019\",\"38002\",\"42008\",\"45041\",\"45059\",\"46024\",\"46025\",\"51017\",\"51019\",\"52012\",\"52025\",\"52048\",\"52055\",\"52075\",\"53046\",\"53053\",\"55040\",\"55085\",\"55086\",\"56016\",\"56086\",\"57095\",\"58002\",\"61010\",\"61041\",\"61048\",\"61080\",\"61081\",\"62011\",\"62022\",\"62063\",\"62079\",\"62118\",\"62120\",\"62121\",\"63023\",\"63035\",\"63075\",\"63086\",\"64015\",\"64021\",\"64063\",\"64065\",\"64075\",\"71011\",\"71017\",\"71020\",\"71034\",\"71053\",\"71066\",\"71067\",\"72003\",\"72004\",\"72030\",\"72039\",\"72041\",\"73066\",\"81004\",\"82014\",\"82037\",\"82038\",\"83012\",\"83013\",\"83031\",\"83034\",\"83040\",\"84009\",\"84010\",\"84033\",\"84050\",\"84059\",\"84068\",\"85007\",\"85011\",\"85024\",\"85034\",\"85046\",\"91013\",\"91030\",\"91059\",\"91072\",\"91103\",\"92087\",\"92101\",\"92114\",\"92137\",\"92141\",\"93018\",\"93056\",\"93088\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_28\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"45061\",\"56049\",\"62032\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_29\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"51067\",\"53083\",\"57018\",\"61028\",\"63020\",\"91142\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_30\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"24130\",\"25122\",\"92045\",\"92097\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_31\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"25124\",\"53020\",\"56078\",\"61068\",\"61072\",\"62099\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_32\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"25123\",\"36015\",\"51008\",\"51009\",\"51012\",\"52011\",\"52021\",\"52074\",\"53014\",\"53039\",\"53044\",\"53065\",\"53082\",\"53084\",\"55035\",\"56022\",\"56029\",\"56044\",\"56051\",\"57064\",\"57072\",\"58003\",\"61003\",\"61012\",\"61019\",\"61043\",\"61079\",\"62003\",\"62006\",\"62009\",\"62015\",\"62038\",\"62051\",\"62093\",\"62096\",\"62100\",\"62119\",\"62122\",\"63058\",\"63073\",\"63079\",\"64008\",\"64034\",\"64074\",\"72021\",\"83028\",\"85045\",\"91005\",\"91114\",\"91141\",\"92006\",\"92048\",\"92054\",\"92094\",\"93014\",\"93022\",\"93090\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_33\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"24107\",\"53028\",\"92003\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_34\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"25048\",\"25118\",\"51004\",\"51014\",\"51069\",\"52010\",\"52015\",\"52018\",\"52022\",\"53068\",\"55004\",\"56001\",\"56005\",\"56088\",\"57027\",\"57062\",\"57081\",\"57093\",\"57094\",\"57096\",\"58001\",\"58004\",\"61024\",\"61031\",\"61039\",\"62026\",\"62108\",\"63046\",\"64023\",\"64025\",\"64047\",\"64076\",\"82032\",\"91034\",\"91064\"]}]},{\"entity\":\"person\",\"name\":\"communal_rate_band_35\",\"predicates\":[{\"column\":\"commune_nis\",\"operator\":\"in\",\"value\":[\"33016\"]}]},{\"entity\":\"person\",\"name\":\"regional_rate_band_be1\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"in\",\"value\":[\"BE1\"]}]},{\"entity\":\"person\",\"name\":\"regional_rate_band_be2\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"in\",\"value\":[\"BE2\"]}]},{\"entity\":\"person\",\"name\":\"regional_rate_band_be3\",\"predicates\":[{\"column\":\"region_nuts1\",\"operator\":\"in\",\"value\":[\"BE3\"]}]}],\"input_domains\":{\"person\":{\"commune_nis\":{\"values\":[\"11001\",\"11002\",\"11004\",\"11005\",\"11008\",\"11009\",\"11013\",\"11016\",\"11018\",\"11021\",\"11022\",\"11023\",\"11024\",\"11025\",\"11029\",\"11030\",\"11035\",\"11037\",\"11038\",\"11039\",\"11040\",\"11044\",\"11050\",\"11052\",\"11053\",\"11054\",\"11055\",\"11057\",\"12002\",\"12005\",\"12007\",\"12009\",\"12014\",\"12021\",\"12025\",\"12026\",\"12029\",\"12035\",\"12040\",\"12041\",\"13001\",\"13002\",\"13003\",\"13004\",\"13006\",\"13008\",\"13010\",\"13011\",\"13012\",\"13013\",\"13014\",\"13016\",\"13017\",\"13019\",\"13021\",\"13023\",\"13025\",\"13029\",\"13031\",\"13035\",\"13036\",\"13037\",\"13040\",\"13044\",\"13046\",\"13049\",\"13053\",\"21001\",\"21002\",\"21003\",\"21004\",\"21005\",\"21006\",\"21007\",\"21008\",\"21009\",\"21010\",\"21011\",\"21012\",\"21013\",\"21014\",\"21015\",\"21016\",\"21017\",\"21018\",\"21019\",\"23002\",\"23003\",\"23009\",\"23016\",\"23025\",\"23027\",\"23033\",\"23038\",\"23039\",\"23044\",\"23045\",\"23047\",\"23050\",\"23052\",\"23060\",\"23062\",\"23064\",\"23077\",\"23081\",\"23086\",\"23088\",\"23094\",\"23096\",\"23097\",\"23098\",\"23099\",\"23100\",\"23101\",\"23102\",\"23103\",\"23104\",\"23105\",\"23106\",\"24001\",\"24007\",\"24008\",\"24009\",\"24011\",\"24014\",\"24016\",\"24020\",\"24028\",\"24033\",\"24038\",\"24041\",\"24043\",\"24045\",\"24048\",\"24054\",\"24055\",\"24059\",\"24062\",\"24066\",\"24086\",\"24094\",\"24104\",\"24107\",\"24109\",\"24130\",\"24133\",\"24134\",\"24135\",\"24137\",\"25005\",\"25014\",\"25015\",\"25018\",\"25023\",\"25031\",\"25037\",\"25043\",\"25044\",\"25048\",\"25050\",\"25068\",\"25072\",\"25084\",\"25091\",\"25105\",\"25107\",\"25110\",\"25112\",\"25117\",\"25118\",\"25119\",\"25120\",\"25121\",\"25122\",\"25123\",\"25124\",\"31003\",\"31004\",\"31005\",\"31006\",\"31012\",\"31022\",\"31033\",\"31040\",\"31042\",\"31043\",\"32003\",\"32006\",\"32010\",\"32011\",\"32030\",\"33011\",\"33016\",\"33021\",\"33029\",\"33037\",\"33039\",\"33040\",\"33041\",\"34002\",\"34003\",\"34009\",\"34013\",\"34022\",\"34023\",\"34025\",\"34027\",\"34040\",\"34041\",\"34042\",\"34043\",\"35002\",\"35005\",\"35006\",\"35011\",\"35013\",\"35014\",\"35029\",\"36006\",\"36007\",\"36008\",\"36010\",\"36011\",\"36012\",\"36015\",\"36019\",\"37002\",\"37010\",\"37011\",\"37017\",\"37020\",\"37021\",\"37022\",\"38002\",\"38008\",\"38014\",\"38016\",\"38025\",\"41002\",\"41011\",\"41018\",\"41024\",\"41027\",\"41034\",\"41048\",\"41063\",\"41081\",\"41082\",\"42003\",\"42004\",\"42006\",\"42008\",\"42010\",\"42011\",\"42023\",\"42025\",\"42026\",\"42028\",\"43002\",\"43005\",\"43007\",\"43010\",\"43014\",\"43018\",\"44013\",\"44019\",\"44020\",\"44021\",\"44052\",\"44064\",\"44081\",\"44083\",\"44084\",\"44085\",\"44086\",\"44087\",\"44088\",\"45035\",\"45041\",\"45059\",\"45060\",\"45061\",\"45062\",\"45063\",\"45064\",\"45065\",\"45068\",\"46020\",\"46021\",\"46024\",\"46025\",\"46029\",\"46030\",\"51004\",\"51008\",\"51009\",\"51012\",\"51014\",\"51017\",\"51019\",\"51065\",\"51067\",\"51068\",\"51069\",\"52010\",\"52011\",\"52012\",\"52015\",\"52018\",\"52021\",\"52022\",\"52025\",\"52048\",\"52055\",\"52074\",\"52075\",\"53014\",\"53020\",\"53028\",\"53039\",\"53044\",\"53046\",\"53053\",\"53065\",\"53068\",\"53070\",\"53082\",\"53083\",\"53084\",\"55004\",\"55035\",\"55040\",\"55050\",\"55085\",\"55086\",\"56001\",\"56005\",\"56016\",\"56022\",\"56029\",\"56044\",\"56049\",\"56051\",\"56078\",\"56086\",\"56088\",\"57003\",\"57018\",\"57027\",\"57062\",\"57064\",\"57072\",\"57081\",\"57093\",\"57094\",\"57095\",\"57096\",\"57097\",\"58001\",\"58002\",\"58003\",\"58004\",\"61003\",\"61010\",\"61012\",\"61019\",\"61024\",\"61028\",\"61031\",\"61039\",\"61041\",\"61043\",\"61048\",\"61063\",\"61068\",\"61072\",\"61079\",\"61080\",\"61081\",\"62003\",\"62006\",\"62009\",\"62011\",\"62015\",\"62022\",\"62026\",\"62027\",\"62032\",\"62038\",\"62051\",\"62060\",\"62063\",\"62079\",\"62093\",\"62096\",\"62099\",\"62100\",\"62108\",\"62118\",\"62119\",\"62120\",\"62121\",\"62122\",\"63001\",\"63003\",\"63004\",\"63012\",\"63013\",\"63020\",\"63023\",\"63035\",\"63038\",\"63040\",\"63045\",\"63046\",\"63048\",\"63049\",\"63057\",\"63058\",\"63061\",\"63067\",\"63072\",\"63073\",\"63075\",\"63076\",\"63079\",\"63080\",\"63084\",\"63086\",\"63087\",\"63088\",\"63089\",\"64008\",\"64015\",\"64021\",\"64023\",\"64025\",\"64029\",\"64034\",\"64047\",\"64056\",\"64063\",\"64065\",\"64074\",\"64075\",\"64076\",\"71002\",\"71004\",\"71011\",\"71016\",\"71017\",\"71020\",\"71024\",\"71034\",\"71037\",\"71045\",\"71053\",\"71066\",\"71067\",\"71070\",\"71071\",\"71072\",\"72003\",\"72004\",\"72018\",\"72020\",\"72021\",\"72030\",\"72037\",\"72038\",\"72039\",\"72041\",\"72042\",\"72043\",\"73001\",\"73022\",\"73028\",\"73042\",\"73066\",\"73098\",\"73107\",\"73109\",\"73110\",\"73111\",\"81001\",\"81003\",\"81004\",\"81013\",\"81015\",\"82009\",\"82014\",\"82032\",\"82036\",\"82037\",\"82038\",\"82039\",\"83012\",\"83013\",\"83028\",\"83031\",\"83034\",\"83040\",\"83044\",\"83049\",\"83055\",\"84009\",\"84010\",\"84016\",\"84029\",\"84033\",\"84035\",\"84043\",\"84050\",\"84059\",\"84068\",\"84075\",\"84077\",\"85007\",\"85009\",\"85011\",\"85024\",\"85026\",\"85034\",\"85039\",\"85045\",\"85046\",\"85047\",\"91005\",\"91013\",\"91015\",\"91030\",\"91034\",\"91054\",\"91059\",\"91064\",\"91072\",\"91103\",\"91114\",\"91120\",\"91141\",\"91142\",\"91143\",\"92003\",\"92006\",\"92035\",\"92045\",\"92048\",\"92054\",\"92087\",\"92094\",\"92097\",\"92101\",\"92114\",\"92137\",\"92138\",\"92140\",\"92141\",\"92142\",\"93010\",\"93014\",\"93018\",\"93022\",\"93056\",\"93088\",\"93090\"]},\"region_nuts1\":{\"values\":[\"BE1\",\"BE2\",\"BE3\"]}}},\"required_inputs\":{\"person\":[\"commune_nis\",\"region_nuts1\"]},\"schema_version\":1}",
+        "references": "{\"target_references\":[]}",
+        "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
+      },
+      "citation": ""
+    },
+    {
+      "id": "be.work.rates",
+      "kernel": "transport.group_columns@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "communal_rate_band_00",
+            "communal_rate_band_01",
+            "communal_rate_band_02",
+            "communal_rate_band_03",
+            "communal_rate_band_04",
+            "communal_rate_band_05",
+            "communal_rate_band_06",
+            "communal_rate_band_07",
+            "communal_rate_band_08",
+            "communal_rate_band_09",
+            "communal_rate_band_10",
+            "communal_rate_band_11",
+            "communal_rate_band_12",
+            "communal_rate_band_13",
+            "communal_rate_band_14",
+            "communal_rate_band_15",
+            "communal_rate_band_16",
+            "communal_rate_band_17",
+            "communal_rate_band_18",
+            "communal_rate_band_19",
+            "communal_rate_band_20",
+            "communal_rate_band_21",
+            "communal_rate_band_22",
+            "communal_rate_band_23",
+            "communal_rate_band_24",
+            "communal_rate_band_25",
+            "communal_rate_band_26",
+            "communal_rate_band_27",
+            "communal_rate_band_28",
+            "communal_rate_band_29",
+            "communal_rate_band_30",
+            "communal_rate_band_31",
+            "communal_rate_band_32",
+            "communal_rate_band_33",
+            "communal_rate_band_34",
+            "communal_rate_band_35",
+            "regional_rate_band_be1",
+            "regional_rate_band_be2",
+            "regional_rate_band_be3"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_communal_additional_tax_rate",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_regional_additional_tax_rate",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "group": "household",
+        "declaration": "{\"columns\":[{\"column\":\"belgium_pit_self_employment_communal_additional_tax_rate\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"communal_rate_band_00\"],0.0,[\"where\",[\"column\",\"communal_rate_band_01\"],0.03,[\"where\",[\"column\",\"communal_rate_band_02\"],0.049,[\"where\",[\"column\",\"communal_rate_band_03\"],0.05,[\"where\",[\"column\",\"communal_rate_band_04\"],0.054,[\"where\",[\"column\",\"communal_rate_band_05\"],0.055,[\"where\",[\"column\",\"communal_rate_band_06\"],0.056,[\"where\",[\"column\",\"communal_rate_band_07\"],0.057,[\"where\",[\"column\",\"communal_rate_band_08\"],0.058,[\"where\",[\"column\",\"communal_rate_band_09\"],0.059,[\"where\",[\"column\",\"communal_rate_band_10\"],0.06,[\"where\",[\"column\",\"communal_rate_band_11\"],0.063,[\"where\",[\"column\",\"communal_rate_band_12\"],0.065,[\"where\",[\"column\",\"communal_rate_band_13\"],0.066,[\"where\",[\"column\",\"communal_rate_band_14\"],0.067,[\"where\",[\"column\",\"communal_rate_band_15\"],0.068,[\"where\",[\"column\",\"communal_rate_band_16\"],0.069,[\"where\",[\"column\",\"communal_rate_band_17\"],0.07,[\"where\",[\"column\",\"communal_rate_band_18\"],0.071,[\"where\",[\"column\",\"communal_rate_band_19\"],0.072,[\"where\",[\"column\",\"communal_rate_band_20\"],0.073,[\"where\",[\"column\",\"communal_rate_band_21\"],0.074,[\"where\",[\"column\",\"communal_rate_band_22\"],0.075,[\"where\",[\"column\",\"communal_rate_band_23\"],0.076,[\"where\",[\"column\",\"communal_rate_band_24\"],0.077,[\"where\",[\"column\",\"communal_rate_band_25\"],0.078,[\"where\",[\"column\",\"communal_rate_band_26\"],0.079,[\"where\",[\"column\",\"communal_rate_band_27\"],0.08,[\"where\",[\"column\",\"communal_rate_band_28\"],0.081,[\"where\",[\"column\",\"communal_rate_band_29\"],0.082,[\"where\",[\"column\",\"communal_rate_band_30\"],0.083,[\"where\",[\"column\",\"communal_rate_band_31\"],0.084,[\"where\",[\"column\",\"communal_rate_band_32\"],0.085,[\"where\",[\"column\",\"communal_rate_band_33\"],0.086,[\"where\",[\"column\",\"communal_rate_band_34\"],0.088,[\"where\",[\"column\",\"communal_rate_band_35\"],0.09,0.0]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]},{\"column\":\"belgium_pit_self_employment_regional_additional_tax_rate\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"regional_rate_band_be1\"],0.32591,[\"where\",[\"column\",\"regional_rate_band_be2\"],0.33257,[\"where\",[\"column\",\"regional_rate_band_be3\"],0.33257,0.0]]]}]}"
+      }
+    },
+    {
+      "id": "be.encode.work",
+      "kernel": "concepts.encode@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "employment_income",
+            "farm_self_employment_income",
+            "has_disability",
+            "nonfarm_self_employment_income",
+            "parent_1_person_id",
+            "parent_2_person_id"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_employee_social_security_contribution_base",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_employee_social_security_supplied_other_worker_reduction",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_employee_social_security_supplied_work_bonus_reduction",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_agglomeration_additional_tax_rate",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_132_child_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_article_134_joint_assessment_established",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_article_134_joint_child_credit_equivalent_count_with_article_132bis",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_article_134_joint_child_credit_equivalent_count_without_article_132bis",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_article_134_joint_lower_income_spouse_supplement_assignment_reduces_joint_state_tax",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_article_134_spouse_a_uncapped_refundable_child_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_article_134_spouse_b_uncapped_refundable_child_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_134_tax_free_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_23_worker_remuneration",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_466_total_tax_before_communal_additions",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_children_under_3_without_childcare_reduction_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_communal_additional_tax_rate",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_dependent_elderly_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_joint_article_132_supplements_tax_free_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_other_dependent_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_article_51_business_purchase_costs",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_is_business_profit_category",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_prior_period_professional_losses",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_spouse_a_base_tax_free_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_spouse_a_taxable_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_spouse_b_base_tax_free_amount",
+          "dtype": "float64"
+        },
+        {
+          "entity": "household",
+          "column": "belgium_pit_spouse_b_taxable_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_taxpayer_disability_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_article_14_index_factor",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_article_28_cessation_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_article_28_exclusion_condition_met",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_gross_professional_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_is_spouse_helper",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_is_starter_main_activity",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_is_student",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_prior_activity_income_taxed_current_year",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_professional_expenses",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_professional_losses",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_starting_category_main_starter",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_starting_category_post_pension_with_pension",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_starting_category_secondary_or_student",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_starting_category_spouse_helper",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_spouse_helper_fiscally_attributed_professional_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_spouse_helper_only_indemnity_sector",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "mapping": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "json"
+        },
+        "mapping_sha256": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "closure": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "json"
+        },
+        "closure_sha256": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "rulespec_paths": [
+          "be/regulations/social_security/workers/employee_contributions.yaml",
+          "be/regulations/social_security/self_employed/contributions.yaml",
+          "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.worker_contributions",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "worker_contributions",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_employee_social_security_contribution_base",
+            "belgium_employee_social_security_supplied_other_worker_reduction",
+            "belgium_employee_social_security_supplied_work_bonus_reduction",
+            "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_employee_social_security_article_38_contribution_before_reductions",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_employee_social_security_article_38_total_worker_reduction",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_employee_social_security_ordinary_worker_contribution",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "belgium_employee_social_security_article_38_contribution_before_reductions",
+          "belgium_employee_social_security_article_38_total_worker_reduction",
+          "belgium_employee_social_security_ordinary_worker_contribution"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.self_employed_contributions",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "self_employed_contributions",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_self_employed_article_14_index_factor",
+            "belgium_self_employed_article_28_cessation_income",
+            "belgium_self_employed_article_28_exclusion_condition_met",
+            "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+            "belgium_self_employed_gross_professional_income",
+            "belgium_self_employed_has_reached_pension_age",
+            "belgium_self_employed_is_secondary_activity",
+            "belgium_self_employed_is_spouse_helper",
+            "belgium_self_employed_is_starter_main_activity",
+            "belgium_self_employed_is_student",
+            "belgium_self_employed_prior_activity_income_taxed_current_year",
+            "belgium_self_employed_professional_expenses",
+            "belgium_self_employed_professional_losses",
+            "belgium_self_employed_receives_retirement_or_survivor_pension",
+            "belgium_self_employed_starting_category_main_starter",
+            "belgium_self_employed_starting_category_post_pension_with_pension",
+            "belgium_self_employed_starting_category_secondary_or_student",
+            "belgium_self_employed_starting_category_spouse_helper",
+            "belgium_spouse_helper_fiscally_attributed_professional_income",
+            "belgium_spouse_helper_only_indemnity_sector"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_selected_annual_social_contribution",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "belgium_self_employed_selected_annual_social_contribution"
+        ]
+      }
+    },
+    {
+      "id": "be.rules.individual_income_tax",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "individual_income_tax",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_pit_agglomeration_additional_tax_rate",
+            "belgium_pit_article_132_child_count",
+            "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+            "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+            "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+            "belgium_pit_article_134_tax_free_amount",
+            "belgium_pit_article_23_worker_remuneration",
+            "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_article_466_total_tax_before_communal_additions",
+            "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+            "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+            "belgium_pit_children_under_3_without_childcare_reduction_count",
+            "belgium_pit_communal_additional_tax_rate",
+            "belgium_pit_dependent_elderly_count",
+            "belgium_pit_other_dependent_count",
+            "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+            "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+            "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+            "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_self_employment_article_51_business_purchase_costs",
+            "belgium_pit_self_employment_communal_additional_tax_rate",
+            "belgium_pit_self_employment_is_business_profit_category",
+            "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+            "belgium_pit_self_employment_prior_period_professional_losses",
+            "belgium_pit_self_employment_regional_additional_tax_rate",
+            "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+            "belgium_pit_taxpayer_disability_count",
+            "belgium_self_employed_article_14_index_factor",
+            "belgium_self_employed_article_28_cessation_income",
+            "belgium_self_employed_article_28_exclusion_condition_met",
+            "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+            "belgium_self_employed_gross_professional_income",
+            "belgium_self_employed_has_reached_pension_age",
+            "belgium_self_employed_is_secondary_activity",
+            "belgium_self_employed_is_spouse_helper",
+            "belgium_self_employed_is_starter_main_activity",
+            "belgium_self_employed_is_student",
+            "belgium_self_employed_prior_activity_income_taxed_current_year",
+            "belgium_self_employed_professional_expenses",
+            "belgium_self_employed_professional_losses",
+            "belgium_self_employed_receives_retirement_or_survivor_pension",
+            "belgium_self_employed_starting_category_main_starter",
+            "belgium_self_employed_starting_category_post_pension_with_pension",
+            "belgium_self_employed_starting_category_secondary_or_student",
+            "belgium_self_employed_starting_category_spouse_helper",
+            "belgium_spouse_helper_fiscally_attributed_professional_income",
+            "belgium_spouse_helper_only_indemnity_sector",
+            "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_reduced_state_tax_after_autonomy_factor",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_regional_additional_tax",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_local_additional_tax",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "belgium_pit_self_employment_reduced_state_tax_after_autonomy_factor",
+          "belgium_pit_self_employment_regional_additional_tax",
+          "belgium_pit_self_employment_local_additional_tax",
+          "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+        ]
+      }
+    },
+    {
+      "id": "be.evidence.work_income_holdouts",
+      "kernel": "takeup.compare@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+            "belgium_self_employed_gross_professional_income"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "params": {
+        "country": "be",
+        "references": "{\"country\":\"be\",\"hierarchy\":{\"categories\":{\"eurostat.household_accounts\":{\"label\":\"Household accounts\",\"provider_id\":\"eurostat\"},\"eurostat.income_tax\":{\"label\":\"Income tax revenue\",\"provider_id\":\"eurostat\"},\"fpb.self_employment\":{\"label\":\"Self-employment income\",\"provider_id\":\"fpb\"},\"nbb.national_accounts\":{\"label\":\"National accounts\",\"provider_id\":\"nbb\"},\"onss.social_security\":{\"label\":\"Social security contributions\",\"provider_id\":\"onss\"}},\"providers\":{\"eurostat\":{\"label\":\"Eurostat\"},\"fpb\":{\"label\":\"Federal Planning Bureau\"},\"nbb\":{\"label\":\"National Bank of Belgium\"},\"onss\":{\"label\":\"National Social Security Office\"}},\"target_labels\":{\"eurostat_d51a_c1_individual_income_tax\":\"Eurostat D51A_C1 taxes on individual or household income, 2025\",\"eurostat_household_current_taxes_paid\":\"Eurostat household current taxes on income and wealth paid (D5), 2024, rolled to 2025\",\"eurostat_household_gross_disposable_income\":\"Eurostat household and NPISH gross disposable income (B6G), 2024, rolled to 2025\",\"eurostat_household_social_benefits_received\":\"Eurostat household social benefits received (D62), 2024, rolled to 2025\",\"eurostat_household_social_contributions_paid\":\"Eurostat household social contributions paid (D61), 2024, rolled to 2025\",\"fpb_net_mixed_income\":\"FPB household net mixed income, 2025\",\"nbb_household_gross_disposable_income\":\"NBB household gross disposable income (B6G), 2024, rolled to 2025\",\"onss_worker_personal_contributions\":\"ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025\"}},\"schema_version\":2,\"target_references\":[{\"assertion_policy\":\"observed_only\",\"category_id\":\"eurostat.income_tax\",\"entity\":\"person\",\"family\":\"income_tax\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:e3c28f2774b8452eeb2acd91\",\"dimension_values\":{\"freq\":\"A\",\"geo\":\"BE\",\"na_item\":\"D51A_C1\",\"sector\":\"S13\",\"time\":2025,\"unit\":\"MIO_EUR\"},\"dimensions\":[\"freq\",\"geo\",\"na_item\",\"sector\",\"time\",\"unit\"],\"entity_name\":\"government\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country\",\"source_concept\":\"eurostat.gov_10a_taxag.value\",\"source_measure_id\":\"revenue\",\"source_name\":\"eurostat\"},\"measure\":\"belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"eurostat_d51a_c1_individual_income_tax\",\"criticality\":\"diagnostic\",\"holdout_use\":\"validation_comparator\",\"measure_kind\":\"rules_output\",\"method_card_row\":\"BE-MC5\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Eurostat\",\"reference_set\":\"holdout\",\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"validation\"},\"name\":\"eurostat_d51a_c1_individual_income_tax\",\"notes\":\"Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). be.rules.individual_income_tax writes the measure after calibration, from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, and be.evidence.work_income_holdouts compares the total. The rule covers work income only and assesses each person alone.\",\"period\":2025,\"period_match_policy\":\"exact\"},{\"assertion_policy\":\"observed_only\",\"category_id\":\"fpb.self_employment\",\"entity\":\"person\",\"family\":\"self_employment\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce\",\"dimensions\":[],\"entity_name\":\"household\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"fpb.economic_outlook_2026_2031.cy2025.household_account.net_mixed_income\",\"source_concept\":\"fpb.economic_outlook_2026_2031.t11.net_mixed_income\",\"source_measure_id\":\"amount_meur\",\"source_name\":\"fpb_economic_outlook\"},\"measure\":\"belgium_self_employed_gross_professional_income\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"fpb_net_mixed_income\",\"criticality\":\"diagnostic\",\"holdout_use\":\"validation_comparator\",\"measure_kind\":\"prepared_column\",\"method_card_row\":\"BE-MC3\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Federal Planning Bureau\",\"reference_set\":\"holdout\",\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"validation\"},\"name\":\"fpb_net_mixed_income\",\"notes\":\"Held out of calibration; compared, never fitted. be.money.normalize converts and ages the two parts, non-farm and farm profit (choices 10, 20 and M4). be.encode.work adds them, and be.evidence.work_income_holdouts compares the total. FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap.\",\"period\":2025,\"period_match_policy\":\"exact\"}]}",
+        "references_sha256": {
+          "resource": "holdout_references",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "entities": [
+          "person",
+          "household"
+        ],
+        "weight_entity": "household"
+      }
+    },
+    {
+      "id": "be.evidence.work_income_diagnostics",
+      "kernel": "takeup.compare@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "be_chronicle_facts"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "employment_income",
+            "people_with_pay"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "params": {
+        "country": "be",
+        "references": "{\"country\":\"be\",\"hierarchy\":{\"categories\":{\"fpb.household_account\":{\"label\":\"Household account\",\"provider_id\":\"fpb\"},\"onss.employment\":{\"label\":\"Employment counts\",\"provider_id\":\"onss\"},\"onss.wages\":{\"label\":\"Wages\",\"provider_id\":\"onss\"}},\"providers\":{\"fpb\":{\"label\":\"Federal Planning Bureau\"},\"onss\":{\"label\":\"National Social Security Office\"}},\"target_labels\":{\"fpb_gross_wages_and_salaries\":\"FPB gross wages and salaries (salaires bruts), 2025\",\"rsz_pay\":\"RSZ/ONSS pay 2025: ordinary remuneration plus premiums\",\"rsz_people_with_pay\":\"RSZ/ONSS employees on 31 March 2025, unknown pay class included\"}},\"schema_version\":2,\"target_references\":[{\"assertion_policy\":\"observed_only\",\"category_id\":\"fpb.household_account\",\"entity\":\"person\",\"family\":\"household_accounts\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55\",\"dimensions\":[],\"entity_name\":\"household\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"fpb.economic_outlook_2026_2031.cy2025.household_account.gross_wages_and_salaries\",\"source_concept\":\"fpb.economic_outlook_2026_2031.t11.gross_wages_and_salaries\",\"source_measure_id\":\"amount_meur\",\"source_name\":\"fpb_economic_outlook\"},\"measure\":\"employment_income\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"fpb_gross_wages_and_salaries\",\"criticality\":\"diagnostic\",\"measure_kind\":\"transported_input\",\"method_card_row\":\"BE-MC5\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Federal Planning Bureau\",\"reference_set\":\"diagnostic\",\"reuses_inputs\":[\"factor:fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed\"],\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"diagnostic\"},\"name\":\"fpb_gross_wages_and_salaries\",\"notes\":\"Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. be.earnings.map writes the euro pay column from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18), and be.evidence.work_income_diagnostics compares it.\",\"period\":2025,\"period_match_policy\":\"exact\"},{\"assertion_policy\":\"observed_only\",\"category_id\":\"onss.employment\",\"entity\":\"person\",\"family\":\"wages\",\"ledger_selector\":{\"dimensions\":[\"rsz.daily_wage_class\",\"rsz.nace2025_activity\",\"rsz.sex\",\"rsz.worker_status\"],\"entity_name\":\"person\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"quarter\",\"period_value\":\"2025-Q1\",\"source_concept\":\"rsz.employed_workers\",\"source_measure_id\":\"employed_workers\",\"source_name\":\"rsz_employment_daily_wage_class\"},\"measure\":\"people_with_pay\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: quarter-end stock on 31 March 2025\",\"contract_target_id\":\"rsz_people_with_pay\",\"criticality\":\"diagnostic\",\"measure_kind\":\"prepared_column\",\"method_card_row\":\"BE-MC5\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"National Social Security Office\",\"reference_set\":\"diagnostic\",\"reuses_inputs\":[],\"source_period\":\"2025-Q1\",\"target_period\":\"2025\",\"target_role\":\"diagnostic\"},\"name\":\"rsz_people_with_pay\",\"notes\":\"Dependent diagnostic: compared, never fitted. RSZ table 7 counts employed people at the end of 2025-Q1, the unknown pay class included. It isn't independent of our inputs. Its counts by daily-wage class equal table 17's, which the pay surface reads. reuses_inputs is empty only because the two tables share no fact. RSZ includes people who work in Belgium and live abroad, and leaves out posted workers. be.work.flags sets people_with_pay to 1 when mapped pay is above zero, and be.evidence.work_income_diagnostics compares the count.\",\"period\":\"2025-Q1\",\"period_match_policy\":\"exact\",\"value_operands\":[{\"dimension_values\":{\"rsz.daily_wage_class\":\"<100\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"KA\",\"OA\",\"PA\",\"QA\",\"RA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":8,\"label\":\"<100 / Man-Homme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.2efedfa70f3df5fd.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"<100\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":36,\"label\":\"<100 / Man-Homme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.b2ec9fadaae4dc25.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"<100\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":37,\"label\":\"<100 / Man-Homme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.1641a00d17f6c57c.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"<100\",\"rsz.nace2025_activity\":[\"EA\",\"HA\",\"NA\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":8,\"label\":\"<100 / Vrouw-Femme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.efa977f72db4f38f.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"<100\",\"rsz.nace2025_activity\":[\"AA\",\"CA\",\"CB\",\"CC\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":34,\"label\":\"<100 / Vrouw-Femme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.3fb630306a1452be.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"<100\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":37,\"label\":\"<100 / Vrouw-Femme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.2f7072aebac64522.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"100 - 149\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"IA\",\"KA\",\"LA\",\"MA\",\"NA\",\"NB\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":15,\"label\":\"100 - 149 / Man-Homme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.456657843ed0073d.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"100 - 149\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":38,\"label\":\"100 - 149 / Man-Homme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.4339ca0db399dce8.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"100 - 149\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"100 - 149 / Man-Homme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.3f4255245c536150.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"100 - 149\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"IA\",\"JA\",\"KA\",\"LA\",\"MA\",\"NA\",\"NB\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":16,\"label\":\"100 - 149 / Vrouw-Femme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.47321f17d841c3f6.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"100 - 149\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":37,\"label\":\"100 - 149 / Vrouw-Femme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.5207dd199828fba6.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"100 - 149\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":37,\"label\":\"100 - 149 / Vrouw-Femme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.bfde20009f71e3f2.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"150 - 199\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"JA\",\"KA\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":17,\"label\":\"150 - 199 / Man-Homme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.bfa3c1439b0c4413.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"150 - 199\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":38,\"label\":\"150 - 199 / Man-Homme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.167da52c339e57be.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"150 - 199\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"150 - 199 / Man-Homme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.6a2be168a035d149.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"150 - 199\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":19,\"label\":\"150 - 199 / Vrouw-Femme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.d6f7cebfc84816db.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"150 - 199\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":37,\"label\":\"150 - 199 / Vrouw-Femme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.972d2c713850b6cb.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"150 - 199\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"150 - 199 / Vrouw-Femme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.03d7ceaafcf74167.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"200 - 299\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":19,\"label\":\"200 - 299 / Man-Homme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.3475ef645c1b902e.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"200 - 299\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":37,\"label\":\"200 - 299 / Man-Homme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.9edb196b7131bbd1.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"200 - 299\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"200 - 299 / Man-Homme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.8d5a3a220a18bb58.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"200 - 299\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":18,\"label\":\"200 - 299 / Vrouw-Femme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.d452af4f8d9b8d90.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"200 - 299\",\"rsz.nace2025_activity\":[\"AA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"LA\",\"MA\",\"NA\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":33,\"label\":\"200 - 299 / Vrouw-Femme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.2ed9252cd5f78656.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"200 - 299\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"200 - 299 / Vrouw-Femme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.275277aa33ef73e0.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\">= 300\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":18,\"label\":\">= 300 / Man-Homme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.5b30fe37bed72f51.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\">= 300\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"LA\",\"MA\",\"NA\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":35,\"label\":\">= 300 / Man-Homme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.15d9be48801424a1.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\">= 300\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\">= 300 / Man-Homme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.128559007c66bb1f.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\">= 300\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":18,\"label\":\">= 300 / Vrouw-Femme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.7faa95f655645bd9.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\">= 300\",\"rsz.nace2025_activity\":[\"AA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"MA\",\"NA\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":30,\"label\":\">= 300 / Vrouw-Femme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.19d700da32a44d7a.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\">= 300\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\">= 300 / Vrouw-Femme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.45e43e5ab71609ed.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"Onbekend-Inconnu\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"IA\",\"JA\",\"KA\",\"LA\",\"MA\",\"NA\",\"NB\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":16,\"label\":\"Onbekend-Inconnu / Man-Homme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.4795064595e47636.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"Onbekend-Inconnu\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":38,\"label\":\"Onbekend-Inconnu / Man-Homme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.3fafb1e1b99d4a21.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"Onbekend-Inconnu\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Man-Homme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"Onbekend-Inconnu / Man-Homme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.40413c7521bf41eb.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"Onbekend-Inconnu\",\"rsz.nace2025_activity\":[\"DA\",\"EA\",\"HA\",\"IA\",\"JA\",\"KA\",\"LA\",\"MA\",\"NA\",\"NB\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Ambtenaar-Fonctionnaire\"},\"expected_member_count\":17,\"label\":\"Onbekend-Inconnu / Vrouw-Femme / Ambtenaar-Fonctionnaire\",\"record_set_id\":\"rsz.t7.2025Q1.26c00ad06abab692.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"Onbekend-Inconnu\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Arbeider-Ouvrier\"},\"expected_member_count\":37,\"label\":\"Onbekend-Inconnu / Vrouw-Femme / Arbeider-Ouvrier\",\"record_set_id\":\"rsz.t7.2025Q1.b3bfbfa82c2b456c.employed_workers\",\"weight\":1},{\"dimension_values\":{\"rsz.daily_wage_class\":\"Onbekend-Inconnu\",\"rsz.nace2025_activity\":[\"AA\",\"BA\",\"CA\",\"CB\",\"CC\",\"CD\",\"CE\",\"CF\",\"CG\",\"CH\",\"CI\",\"CJ\",\"CK\",\"CL\",\"CM\",\"DA\",\"EA\",\"FA\",\"GA\",\"HA\",\"IA\",\"JA\",\"KA\",\"KB\",\"LA\",\"MA\",\"NA\",\"NB\",\"NC\",\"OA\",\"PA\",\"QA\",\"RA\",\"RB\",\"SA\",\"TA\",\"UA\",\"VA\"],\"rsz.sex\":\"Vrouw-Femme\",\"rsz.worker_status\":\"Bediende-Employé\"},\"expected_member_count\":38,\"label\":\"Onbekend-Inconnu / Vrouw-Femme / Bediende-Employé\",\"record_set_id\":\"rsz.t7.2025Q1.87a022eb822cc717.employed_workers\",\"weight\":1}],\"value_operation\":\"linear_combination\"},{\"assertion_policy\":\"observed_only\",\"category_id\":\"onss.wages\",\"entity\":\"person\",\"family\":\"wages\",\"ledger_selector\":{\"dimension_values\":{\"rsz.annual_worker_type_sex\":\"total\"},\"dimensions\":[\"rsz.annual_worker_type_sex\"],\"entity_name\":\"person\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"source_name\":\"rsz_annual_wages_key_figures\"},\"measure\":\"employment_income\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"rsz_pay\",\"criticality\":\"diagnostic\",\"measure_kind\":\"transported_input\",\"method_card_row\":\"BE-MC5\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"National Social Security Office\",\"reference_set\":\"diagnostic\",\"reuses_inputs\":[\"factor:rsz_ordinary_remuneration_cy2023_to_cy2025_observed\",\"factor:rsz_ordinary_remuneration_cy2024_to_cy2025_observed\"],\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"diagnostic\"},\"name\":\"rsz_pay\",\"notes\":\"Dependent diagnostic: compared, never fitted. RSZ's ordinary remuneration plus premiums for 2025. RSZ publishes both in thousands of euros, so each has weight 1,000. Severance and simple departure holiday pay are left out. It isn't independent of our inputs: both RSZ factors in reference_aging.json read the same ordinary total, as reuses_inputs says. be.earnings.map writes the euro pay column from RSZ/ONSS's daily-wage classes, and be.evidence.work_income_diagnostics compares it.\",\"period\":2025,\"period_match_policy\":\"exact\",\"value_operands\":[{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:3c1a0cfec5e2740c02758f98\",\"label\":\"ordinary_remuneration\",\"record_set_id\":\"rsz.annual_wages.year2025.ordinary_remuneration\",\"source_concept\":\"rsz.annual_wages.ordinary_remuneration\",\"source_measure_id\":\"ordinary_remuneration\",\"weight\":1000},{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:c330ad154075a5435a16a63f\",\"label\":\"premiums\",\"record_set_id\":\"rsz.annual_wages.year2025.premiums\",\"source_concept\":\"rsz.annual_wages.premiums\",\"source_measure_id\":\"premiums\",\"weight\":1000}],\"value_operation\":\"linear_combination\"}]}",
+        "references_sha256": {
+          "resource": "diagnostic_references",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "entities": [
+          "person",
+          "household"
+        ],
+        "weight_entity": "household"
+      }
+    },
+    {
       "id": "be.terminal",
       "kernel": "transport.boundary@1",
       "structural": "filter",
@@ -2516,8 +3465,9 @@
         {
           "entity": "person",
           "columns": [
-            "belgium_family_benefits_child_candidate",
-            "belgium_family_benefits_region",
+            "belgium_employee_social_security_contribution_base",
+            "belgium_employee_social_security_supplied_other_worker_reduction",
+            "belgium_employee_social_security_supplied_work_bonus_reduction",
             "belgium_lgaf_allocataires_qualifying_relationship_or_de_facto_household",
             "belgium_lgaf_allocataires_same_principal_residence",
             "belgium_lgaf_article_41_single_parent_supplement_conditions_met",
@@ -2537,6 +3487,54 @@
             "belgium_lgaf_single_allocataire_for_rank_group",
             "belgium_lgaf_supplied_child_rank_for_amounts",
             "belgium_lgaf_supplied_third_and_later_birth_allowance_base_amount",
+            "belgium_pit_agglomeration_additional_tax_rate",
+            "belgium_pit_article_132_child_count",
+            "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+            "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+            "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+            "belgium_pit_article_134_tax_free_amount",
+            "belgium_pit_article_23_worker_remuneration",
+            "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_article_466_total_tax_before_communal_additions",
+            "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+            "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+            "belgium_pit_children_under_3_without_childcare_reduction_count",
+            "belgium_pit_communal_additional_tax_rate",
+            "belgium_pit_dependent_elderly_count",
+            "belgium_pit_other_dependent_count",
+            "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+            "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+            "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+            "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_self_employment_article_51_business_purchase_costs",
+            "belgium_pit_self_employment_communal_additional_tax_rate",
+            "belgium_pit_self_employment_is_business_profit_category",
+            "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+            "belgium_pit_self_employment_prior_period_professional_losses",
+            "belgium_pit_self_employment_regional_additional_tax_rate",
+            "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+            "belgium_pit_taxpayer_disability_count",
+            "belgium_self_employed_article_14_index_factor",
+            "belgium_self_employed_article_28_cessation_income",
+            "belgium_self_employed_article_28_exclusion_condition_met",
+            "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+            "belgium_self_employed_gross_professional_income",
+            "belgium_self_employed_has_reached_pension_age",
+            "belgium_self_employed_is_secondary_activity",
+            "belgium_self_employed_is_spouse_helper",
+            "belgium_self_employed_is_starter_main_activity",
+            "belgium_self_employed_is_student",
+            "belgium_self_employed_prior_activity_income_taxed_current_year",
+            "belgium_self_employed_professional_expenses",
+            "belgium_self_employed_professional_losses",
+            "belgium_self_employed_receives_retirement_or_survivor_pension",
+            "belgium_self_employed_starting_category_main_starter",
+            "belgium_self_employed_starting_category_post_pension_with_pension",
+            "belgium_self_employed_starting_category_secondary_or_student",
+            "belgium_self_employed_starting_category_spouse_helper",
+            "belgium_spouse_helper_fiscally_attributed_professional_income",
+            "belgium_spouse_helper_only_indemnity_sector",
+            "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
             "brussels_family_benefits_article_26_condition_met",
             "brussels_family_benefits_child_age_on_august_31_years",
             "brussels_family_benefits_child_age_years",
@@ -2647,6 +3645,22 @@
             "wallonia_family_benefits_qualifying_children_in_household_count",
             "wallonia_family_benefits_single_parent",
             "wallonia_family_benefits_supranational_family_member_right_applies"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "belgium_pit_article_134_joint_assessment_established",
+            "belgium_pit_article_134_joint_child_credit_equivalent_count_with_article_132bis",
+            "belgium_pit_article_134_joint_child_credit_equivalent_count_without_article_132bis",
+            "belgium_pit_article_134_joint_lower_income_spouse_supplement_assignment_reduces_joint_state_tax",
+            "belgium_pit_article_134_spouse_a_uncapped_refundable_child_credit",
+            "belgium_pit_article_134_spouse_b_uncapped_refundable_child_credit",
+            "belgium_pit_joint_article_132_supplements_tax_free_amount",
+            "belgium_pit_spouse_a_base_tax_free_amount",
+            "belgium_pit_spouse_a_taxable_income",
+            "belgium_pit_spouse_b_base_tax_free_amount",
+            "belgium_pit_spouse_b_taxable_income"
           ]
         }
       ],
@@ -2809,16 +3823,16 @@
         "weight_entity": "household",
         "country": "be",
         "gates": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "json"
         },
         "gates_sha256": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "sha256"
         },
-        "phase": "terminal",
+        "phase": "build.end",
         "release_candidate": false
       },
       "artifact_inputs": [
@@ -2921,7 +3935,7 @@
           "family_benefit_unit"
         ],
         "weight_entity": "household",
-        "time_period": 2026
+        "time_period": 2025
       },
       "artifact_inputs": [
         {
@@ -2989,6 +4003,8 @@
   },
   "pending_outputs": [
     "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
-    "The export projects no money columns while Belgian money methods remain pending."
+    "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
+    "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it.",
+    "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code."
   ]
 }

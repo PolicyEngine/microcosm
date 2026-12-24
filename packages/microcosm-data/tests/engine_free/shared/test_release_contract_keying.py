@@ -162,7 +162,7 @@ def test_a_uk_local_area_release_publishes_only_once_the_registry_names_it(drawn
         assert release_module.TAGGED_RELEASE_ADVICE in reason
     else:
         assert release_module.UNREGISTERED_UK_LOCAL_RELEASE_ADVICE in reason
-    # Outside the patch the shipped registry names no local-area release.
+    # Outside the patch the shipped registry names no UK local-area release.
     assert not publishes_to_build_folder(release_id)
 
 
@@ -228,6 +228,7 @@ def test_registering_a_name_outside_the_local_area_grammar_admits_nothing(releas
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release=release_id,
+        staged_bundle_repo="policyengine/populace-uk-private",
     )
     with mock.patch.dict(REGISTRY, {spec.key: spec}):
         assert not publishes_to_build_folder(release_id)

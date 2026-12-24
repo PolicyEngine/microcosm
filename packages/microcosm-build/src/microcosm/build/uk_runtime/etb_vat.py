@@ -13,11 +13,7 @@ import pandas as pd
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.build.uk_runtime.donor_uprating import (
-    apply_donor_uprating,
-    donor_uprating_factors,
-    uprating_operation,
-)
+from microcosm.build.uk_runtime.donor_aging import age_uk_donor, declared_plan_name
 from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.household_income import (
@@ -39,7 +35,11 @@ from microcosm.build.uk_runtime.support_clip import (
     support_clip_to_donor_with_receipt,
 )
 from microcosm.build.uk_runtime.uc_relationships import household_family_role_counts
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 ETB_FILENAME = "householdv2_1977-2024.tab"
@@ -84,7 +84,7 @@ class UKETBVATResult:
     frame: Frame
     support_clip: UKSupportClipReceipt
     donor_rate: dict[str, object] | None = None
-    donor_uprating: dict[str, object] | None = None
+    donor_aging: dict[str, object] | None = None
 
     def evidence(self) -> dict[str, object]:
         evidence: dict[str, object] = {
@@ -93,8 +93,8 @@ class UKETBVATResult:
         }
         if self.donor_rate is not None:
             evidence["donor_rate"] = dict(self.donor_rate)
-        if self.donor_uprating is not None:
-            evidence["donor_uprating"] = dict(self.donor_uprating)
+        if self.donor_aging is not None:
+            evidence["donor_aging"] = dict(self.donor_aging)
         return evidence
 
 
@@ -123,6 +123,7 @@ class UKETBVATStageTransform:
             () if self.last_fit_weight_records is None else self.last_fit_weight_records
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         config = etb_vat_configuration(self.stage)
@@ -135,11 +136,16 @@ class UKETBVATStageTransform:
         )
         donor = clean_etb_vat_table(raw, **config)
         donor_rate = donor.attrs.get(UK_ETB_VAT_DONOR_RATE_RECEIPT)
-        uprating = uprating_operation(self.stage)
-        uprating_receipt = None
-        if uprating is not None:
-            factors, uprating_receipt = donor_uprating_factors(uprating)
-            donor = apply_donor_uprating(donor, factors)
+        aging_receipt = None
+        plan = declared_plan_name(self.stage)
+        if plan is not None:
+            # Every column of the cleaned donor but its weight must be declared.
+            donor, aging_receipt = age_uk_donor(
+                donor,
+                plan=plan,
+                weights=donor["weight"].to_numpy(dtype=float),
+                columns=[column for column in donor.columns if column != "weight"],
+            )
         predictors = recipient_predictors(frame, self.engine)
         imputed, record = impute_etb_vat(
             donor,
@@ -156,13 +162,13 @@ class UKETBVATStageTransform:
             ),
         )
         imputed = clip_result.clipped
-        household = frame.table("household").copy()
+        household = copy_for_pandas_writes(frame.table("household"))
         household["full_rate_vat_expenditure_rate"] = imputed[
             "full_rate_vat_expenditure_rate"
         ].to_numpy()
         result = uk_national_frame(
-            person=frame.table("person").copy(),
-            benunit=frame.table("benunit").copy(),
+            person=frame.table("person"),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
@@ -180,7 +186,7 @@ class UKETBVATStageTransform:
             frame=result,
             support_clip=clip_result.receipt,
             donor_rate=donor_rate,
-            donor_uprating=uprating_receipt,
+            donor_aging=aging_receipt,
         )
         return result
 

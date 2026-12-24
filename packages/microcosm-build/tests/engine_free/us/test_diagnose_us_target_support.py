@@ -9,10 +9,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime.target_rows import (
-    target_rows_from_household_columns,
-    write_target_rows,
-)
+from microcosm.build.us_runtime.target_row_cache import write_target_rows
+from microcosm.calibrate.target_rows import target_rows_from_household_columns
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")

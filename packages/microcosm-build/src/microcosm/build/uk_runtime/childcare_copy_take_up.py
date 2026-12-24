@@ -69,7 +69,7 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
 )
 from microcosm.build.uk_runtime.take_up_contract import UKTakeUpContract
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 
 __all__ = [
     "CHILDCARE_COPY_TAKE_UP_REWRITES",
@@ -86,6 +86,15 @@ BENUNIT_SUPPORT_CLONE_INDEX = "benunit_support_clone_index"
 CHILDCARE_COPY_TAKE_UP_REWRITES = (
     *UK_CHILDCARE_TAKE_UP_OUTPUTS,
     UK_UNDER_TWO_USAGE_OUTPUT,
+)
+#: The person columns ``derive_under_two_childcare_usage`` and
+#: ``person_unit_flag`` read, the only ones taken for the copied people: their
+#: rows of the whole table would hold most of it again.
+_USAGE_DRAW_PERSON_COLUMNS = (
+    "person_id",
+    "person_benunit_id",
+    "age",
+    "months_since_last_birthday",
 )
 
 
@@ -166,9 +175,9 @@ def redraw_childcare_copy_take_up(frame: Frame, *, contract: UKTakeUpContract) -
     """Re-draw the copies' childcare take-up; native units keep their draws."""
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
+    household = frame.table("household")
     missing = [
         column for column in UK_CHILDCARE_TAKE_UP_OUTPUTS if column not in benunit
     ]
@@ -206,10 +215,13 @@ def redraw_childcare_copy_take_up(frame: Frame, *, contract: UKTakeUpContract) -
                 "keyed on it"
             )
         usage = person[UK_UNDER_TWO_USAGE_OUTPUT].to_numpy(dtype=np.float64, copy=True)
+        copied_people = person.loc[
+            copy_people, person.columns.isin(_USAGE_DRAW_PERSON_COLUMNS)
+        ]
         usage[copy_people] = derive_under_two_childcare_usage(
-            person.loc[copy_people],
+            copied_people,
             claiming=person_unit_flag(
-                person.loc[copy_people],
+                copied_people,
                 benunit,
                 benunit[UK_EXTENDED_CHILDCARE_OUTPUT].to_numpy(),
             ),

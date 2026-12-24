@@ -84,7 +84,10 @@ anything else.
 - **UK.** It refuses the US-only options, takes every input from the build
   folder and from `<work dir>/inputs/`, and runs the UK certification
   (`microcosm.build.uk_runtime.release_cut_certifier`). Certification runs
-  the UK national checks over the calibrated dataset and composes the
+  its own checks of the spine, the reform validation, the clone index and
+  the score receipt (part `national_release` of `uk/checks.json`), then the
+  UK national checks over the calibrated dataset (part `national`), writing
+  each part's `*.check_results.json`, and composes the
   record from three check reports: the spine build's (`spine_gates.json`),
   the calibration step's (`terminal_gates.json`) and its own
   (`release_cut_gates.json`). It then runs the UK assembly
@@ -101,8 +104,8 @@ The checks certification runs:
 
 | Check | US | UK |
 | --- | --- | --- |
-| The build's recorded release checks | the build record's failed release checks, which refuse the certified tier | every check in each of the three reports' scopes must have passed, and the scopes' spec SHA-256 values must match the pins in `contract.py` |
-| Universal Credit coverage (#1880) | none | `uk_universal_credit_coverage`, a release-blocking entry in `uk/gates.json` run in the national calibration step: Universal Credit benefit units and spend in Great Britain each within 10% of the figure the build calibrates to |
+| The build's recorded release checks | the build record's failed release checks, which refuse the certified tier | every check in each of the three reports' parts of `uk/checks.json` (`spine`, `calibration`, `national`) must have passed, and the parts' spec SHA-256 values must match the pins in `contract.py` |
+| Universal Credit coverage (#1880) | none | `uk_universal_credit_coverage`, a release-blocking entry in `uk/checks.json` run in the national calibration step: Universal Credit benefit units and spend in Great Britain each within 10% of the figure the build calibrates to |
 | Reform validation (#1875 for the UK) | `reform_validation.json`, written by the build; required | `reform_validation.json`, from seven of HMRC's ready-reckoner changes; refused when missing, scored on another file, naming another release, or lacking a configured reform or a finite effect (`uk_reform_validation_record` in `microcosm.build.uk_runtime.release_certification`). No difference from HMRC's figure refuses a build |
 | Comparison with a build of the release (#1890 for the US) | `tools/score_us_release_head_to_head.py` scores the build and the release's current build (or the listed build `--reference-build` names) on one target registry; the scorecard is `us_certification_comparison.json`. No threshold applies | `score_vs_reference.json`, against the release's current build or a pinned one, and what changed since a fixed baseline build (`since_baseline`) |
 | The data checks upload used to run (#1882) | the US critical-target set (`_check_us_critical_target_fit`), source coverage (`_check_source_coverage_diagnostics`), stored inputs (`_check_us_stored_input_evidence`) | none |
@@ -110,9 +113,8 @@ The checks certification runs:
 
 ### The build's checks: `complete_build_checks`
 
-Every command that finishes a calibrated build (not a source enrichment or a
-compatibility recertification, which run their own contracts in full at
-upload) calls `complete_build_checks`
+Every command that finishes a calibrated build (not a source enrichment,
+which runs its own contract in full at upload) calls `complete_build_checks`
 (`microcosm/data/build_checks.py`) once both manifests are written: US
 certification, the UK national and dense assemblers, the US annual
 assembler (`tools/assemble_us_annual_release_dir.py`), the `package` stage of
@@ -168,7 +170,7 @@ certification record of their own:
 | US local-area (`microcosm-us-2024-local`) | the `package` stage of `tools/build_us_acs_local_release.py` |
 | US annual and local-annual projections | `tools/assemble_us_annual_release_dir.py`; an annual build carries its base build's record unchanged |
 | US source enrichments (into the national release and `microcosm-us-2024-receipt-donor`) | `tools/build_us_spm_role_enrichment.py`, `tools/build_us_receipt_enrichment_release.py`; their contract is `validate_source_enrichment_candidate` |
-| US compatibility recertifications | `tools/build_us_compatibility_recertification.py`; their contract is `validate_recertification_candidate` |
+| US compatibility recertifications | none: Microcosm no longer makes them, and upload and the contract refuse one ([the recertification page](us-compatibility-recertification.md)) |
 | UK dense (`microcosm-uk-2024-25-dense`) | `tools/assemble_uk_dense_release_dir.py`; its check report, `uk_local_gates.json`, is its verdict |
 | BE (`BE_RELEASES`) | `tools/assemble_spec_release_dir.py`, which no BE build runs through yet |
 
@@ -181,40 +183,39 @@ certification record of their own:
 a build. It refuses, in this order, before it hands anything to an emitter:
 
 1. a release folder whose name `publishes_to_build_folder` rejects (`main`);
-2. what `publication_refusal` (`microcosm/data/release.py`) refuses: the
+2. what `publication_refusal` (`microcosm/data/release.py`) refuses: first a
+   US compatibility recertification, which Microcosm no longer publishes
+   (`publish_release_build` refuses one first too, through
+   `_refuse_recertification`), then the
    output of a build marked as a smoke run and, for a build without a `build_checks`
    record only, an incomplete reform validation and undelivered staging,
    each unless given its override flag; either flag for a build whose checks
    already ran;
 3. `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE`, which the emitter would
    inherit (`_refuse_offline`);
-4. `--make-current` on a compatibility recertification
-   (`_refuse_recertification_as_current`);
-5. a release manifest that does not name the folder's release, a build and
+4. a release manifest that does not name the folder's release, a build and
    one repository (`build_folder_identity`);
-6. any `latest*.json` file in the repository (`_refuse_pointer_files`);
-7. for a build whose own certification record names it and whose build
+5. any `latest*.json` file in the repository (`_refuse_pointer_files`);
+6. for a build whose own certification record names it and whose build
    manifest has no `build_checks` record (a US certification its final
    checks refused), the build checks, which it then records with the
    command `microcosm-publish-release-build` and the overrides given here
    together with those the record lists (`complete_build_checks_at_upload`);
    `--preflight-only` skips this step;
-8. a build that breaks its release contract, names a repository other than
+7. a build that breaks its release contract, names a repository other than
    `--repo-id`, declares a role other than its US release's role in
    `US_RELEASES`, ships a file whose SHA-256 differs from its manifest,
    omits a required donor receipt or supplies invalid donor evidence
    (`prepare_build_folder_release`);
-9. a recertification whose parent Hugging Face does not serve as the child
-   carries it (`require_parent_publication`), and an annual build whose base
-   build is not served as the annual build carries it
-   (`require_base_publication`); either one when the parent or base build is
-   withdrawn or not listed in `releases.json` (`require_offered_build`);
-10. a build whose basic simulation refuses it (below);
-11. an emitter whose credential cannot write the repository
+8. an annual build whose base build is not served as the annual build
+   carries it (`require_base_publication`), or whose base build is withdrawn
+   or not listed in `releases.json` (`require_offered_build`);
+9. a build whose basic simulation refuses it (below);
+10. an emitter whose credential cannot write the repository
     (`write_access_problem`).
 
 `--preflight-only` runs the rest and reads nothing from the Hub: it skips
-items 3, 6, 7, 9 and 11.
+items 3, 5, 6, 8 and 10.
 
 **What upload checks.** For a build with a `build_checks` record,
 `prepare_build_folder_release` passes `data_checks=False` to the contract.
@@ -243,16 +244,14 @@ Three kinds of build still get data checks at upload:
   whole contract;
 - a UK dense build gets its whole contract either way
   (`_validate_uk_dense_release_dir` takes no `data_checks` argument);
-- a source enrichment and a compatibility recertification get their own
-  contracts in full either way.
+- a source enrichment gets its own contract in full either way.
 
 **The basic simulation** (`microcosm.build.release_simulation`). After the
-contract and the parent checks, upload simulates each of the build's local
+contract and an annual build's base check, upload simulates each of the build's local
 dataset files; an annual build simulates each projected year's file, not
 its base year's. Each file runs in a throwaway environment
 (`uv run --isolated`) with the model package and policyengine-core versions
-the release manifest says the build was built with (for a compatibility
-recertification, the versions its loader receipt tested) and the Python
+the release manifest says the build was built with and the Python
 version the build manifest records (`runtime.python`, else
 `code.runtime.python`, else, for a build that records none such as a UK
 dense build, the command's own). The environment runs
@@ -367,14 +366,12 @@ from its folder at the commit that published it and records the
 certification in the bundle; `validate_release_manifest`
 (`src/policyengine/provenance/certification.py`) decides the compatibility
 basis (C2). The step belongs to policyengine.py, not Microcosm, and checks
-compatibility only. For the UK, Microcosm's
-`tools/certify_uk_cut_in_policyengine_py.py` prepares that pull request in a
-policyengine.py worktree: it reads the national (and local-area) build from
-its folder, runs `certify-data` at the national build's own policyengine-uk
-(the certificate follows the bundle's shared Core pin, `core_binding:
-bundle_pin`, unless `--core-version` binds it to one Core), regenerates the
-bundle, and opens a draft pull request only when
-asked. There is no US helper.
+compatibility only. For both countries, policyengine.py's
+`scripts/bundle.py certify-build` prepares the certification pull request
+from a policyengine.py checkout and runs `certify-data` itself
+([Certifying a build](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#certifying-a-build),
+[Regional routes](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/skills/data-certification.md#regional-routes),
+[Microcosm certification runbook](https://github.com/PolicyEngine/policyengine.py/blob/main/docs/engineering/runbooks/microcosm-certification.md)).
 
 Read at policyengine.py `f49e8e9` (2026-12-04), bundle 6.22.2 pins both
 countries by build folder: the UK build
@@ -421,10 +418,9 @@ three steps:
 
 1. **Release type.** `source_enrichment` goes to
    `validate_source_enrichment_candidate`, and
-   `compatibility_recertification` to `validate_recertification_candidate`
-   (`microcosm/data/compatibility_recertification.py`), the contract for a
-   build of `microcosm-us-2024-national` that republishes a published
-   calibration build's bytes under a newer policyengine-us. An absent
+   `compatibility_recertification` is refused: Microcosm no longer publishes
+   compatibility recertifications
+   ([the recertification page](us-compatibility-recertification.md)). An absent
    `release_type`, or `calibration`, means a calibration build; any other
    value is refused. A declared annual projection is checked by
    `validate_annual_projection_extension`.
@@ -694,9 +690,10 @@ US national builds carry the same record. The US golden,
 [`v1/c1/microcosm-us-2024-national/`](#golden-fixtures), freezes the two
 manifests the US builder writes for a run given only its required arguments
 and a staging block, without a record, so it freezes a shape, not a
-conforming release. The US builders also evaluate the entries of
-`us/gates.json` beside their own checks and compare the results, without
-acting on them.
+conforming release. Route A's base and the ACS local-area release tool act
+on the entries of their parts of `us/checks.json` (`base` and `local`); the
+other US builders evaluate their parts' entries beside their own checks and
+compare the results, without acting on them.
 
 ### C2: loader compatibility
 
@@ -706,7 +703,17 @@ acting on them.
 `compatible_model_packages` and `compatible_core_packages` from the release
 manifest of a build in its folder, keeps each entry that names the package,
 refuses a specifier PEP 440 cannot parse, and refuses the release unless an
-entry remains and the built version satisfies one of them. At load,
+entry remains and the built version satisfies one of them. A manifest
+without one of the two keys at all certifies that package for the version
+the build was built with: the specifier is `==<version>`, read from
+`built_with_model_package` or `built_with_core_package`, and a manifest
+without that field is refused. Every published US local-area build is such a
+manifest, since the local-area contract asks for neither list.
+policyengine.py's `_release_model_basis` also reads an absent list as the
+built-with version alone, but compares the version strings themselves, so it
+refuses an installed `1.764.6+local` or `1.764.6.0` for a build of `1.764.6`,
+which `==` admits, as it does for the `==` pins national builds declare. A
+key that is present keeps the first rule, whatever it holds. At load,
 `_enforce_package_compatibility` refuses unless the installed model package
 and `policyengine-core` each satisfy one of their specifiers. Only `load`
 runs that check: `download`, `resolve_certified` and `download_certified`
@@ -726,11 +733,10 @@ A source enrichment asks for more (`validate_source_enrichment_candidate`):
 each list must be the exact pin `=={version}` unless the report declares a
 publisher claim, which `compatibility_claim_entry` builds with its declarer,
 the tested version and bounds above and below; Core always takes an exact
-pin. A compatibility recertification's lists must equal what
-`claim_entries` builds: the parent's entries plus one model claim for the
-tested policyengine-us version, which `_check_recertification_claim`
-narrows. No command makes a recertification current, so a loader reaches
-one only through `build=`.
+pin. The one published compatibility recertification carries its parent's
+entries plus a `publisher_claim` for a newer policyengine-us and
+policyengine-core. The contract now refuses a recertification, and no
+command makes one current, so a loader reaches it only through `build=`.
 
 **policyengine.py** (read at `f49e8e9`). `validate_release_manifest` admits a
 model version on one of three bases: the built version
@@ -767,12 +773,11 @@ Still open:
 
 - **Local-area and dense builds.** The validator checks neither list for
   them; version 1 checks both under rules 1 to 3.
-- **The recertification route.** Its children carry a model claim that does
-  not contain the built version, and sometimes an exact Core pin with
-  `basis: publisher_claim`, which rules 2 and 3 refuse. Its children keep
-  their parent's schema version, and the source-enrichment contract requires
-  schema 1, so both routes fail once the schema becomes 2. The plan does not
-  yet say whether the rules exempt them or they change.
+- **The source-enrichment route.** The source-enrichment contract requires
+  schema 1, so it fails once the schema becomes 2. The plan does not yet say
+  whether it changes. (Microcosm no longer makes compatibility
+  recertifications; the one published keeps schema 1, which rule 6 leaves
+  loading as it does today.)
 - **policyengine.py's qualified exact pair.** Rules 4 and 5 have no such
   case. Either version 1 names it as a basis only a consumer can apply, or
   policyengine.py drops it.
@@ -810,8 +815,9 @@ Still open:
   starts one older than `MINIMUM_EMITTER_VERSION`, which it reads from
   `minimum_emitter_version.json` (0.17.0). Commands outside a build
   (`tools/stage_uk_rowwise_candidate.py`, `tools/run_uk_cut.py`,
-  `microcosm-publish-release-build`) start a short-lived emitter with only
-  the Hugging Face module (`start_bundle_emitter`).
+  `microcosm-publish-release-build`, `microcosm-stage-release-build`) start
+  a short-lived emitter with only the Hugging Face module
+  (`start_bundle_emitter`).
 - **Required telemetry.** The emitter runs best effort unless
   `MICROCOSM_TELEMETRY_REQUIRED` is `1`, when the adapter raises
   `TelemetryRequiredError` before the build does any work if it cannot use
@@ -834,8 +840,8 @@ Still open:
   that run's final staging document (`progress.json`) as an artifact the
   release manifest names; the build manifest binds it by SHA-256 and records
   its `run_outcome`, and upload refuses any outcome other than `completed`. A
-  derived build (an annual projection, a source enrichment, a compatibility
-  recertification) ships a reference to its parent (release, build and the
+  derived build (an annual projection or a source enrichment) ships a
+  reference to its parent (release, build and the
   SHA-256 of both of the parent's manifests) and its own step's outcome
   record, and no staging or Logbook record another run wrote. Today no
   refusal covers a derived build: the receipt-donor enrichment pins only its
@@ -903,8 +909,9 @@ writes one.
   `microcosm-uk-2024-25-local-k<N>` that a UK registry entry names, the six
   US releases and BE's `microcosm-be-2025-national` and
   `microcosm-be-2026-national`. `microcosm-us-2024-national` holds every US
-  national build: calibrated builds, SPM source enrichments, compatibility
-  recertifications and exact-k builds. `microcosm-us-2024-local` holds the
+  national build: calibrated builds, SPM source enrichments, exact-k builds
+  and the one compatibility recertification published before Microcosm
+  stopped making them. `microcosm-us-2024-local` holds the
   ACS local-area builds, `microcosm-us-2024-receipt-donor` the
   reported-receipt source enrichments, `microcosm-us-2024-evidence` the
   evidence-tier builds, and `microcosm-us-2024-annual` and
@@ -922,20 +929,30 @@ writes one.
   emitter's release writer changes it.
 - **The registry.** `microcosm.data.registry.REGISTRY` maps
   `(country, year, variant)` to a `DatasetSpec` naming the repository, the
-  dataset file, the engine class and the `release`. It holds four entries:
+  dataset file, the engine class, the `release` and the
+  `staged_bundle_repo`, the repository that receives staged bundles of the
+  release's builds under `staged/<run ID>/` (the US staging repository for
+  US releases, each UK release's own repository for UK ones).
+  `spec_for_release` finds the one entry that names a release. It holds five
+  entries:
   - `("uk", 2023, "compact")`: release `populace-uk-2023`, the June 2023
     build, which `publishes_to_build_folder` does not name, so it takes no
     new build;
   - `("uk", 2025, "compact")`: release `microcosm-uk-2024-25-national`;
   - `("uk", 2025, "dense")`: release `microcosm-uk-2024-25-dense`;
   - `("us", 2024, "compact")`: release `microcosm-us-2024-national`, whose
-    builds declare `microcosm_us_2024.h5` or `populace_us_2024.h5`.
+    builds declare `microcosm_us_2024.h5` or `populace_us_2024.h5`;
+  - `("us", 2024, "local")`: release `microcosm-us-2024-local`, whose
+    builds declare `populace_us_2024_acs_local.h5` or
+    `microcosm_us_2024_acs_local.h5`, and carry no compatibility lists
+    (C2).
 
   The registry names no UK local-area release, so `publishes_to_build_folder`
   admits no `microcosm-uk-2024-25-local-k<N>` name yet, and
   `validate_release_dir` and `microcosm-publish-release-build` refuse one.
   The pull request that authorizes a `k`'s first publication adds its
-  registry entry, before its first build can validate.
+  registry entry, keyed `("uk", 2025, "local-k<N>")`, before its first build
+  can validate. The US local-area key `("us", 2024, "local")` is separate.
 - **How the loader resolves an entry.** `_resolve_certified_release` reads
   the repository's `releases.json`. `_resolve_build_folder_release` takes the
   release's current build, or the listed build that `build=` pins (a
@@ -946,12 +963,19 @@ writes one.
   entry does not allow. The loader refuses an entry whose repository has no
   `releases.json`, and ignores the record's `default`: the registry chooses
   the release.
-- **The gaps.** The registry has no entry for `microcosm-us-2024-local`, the
-  other US releases, BE's releases or any UK local-area release, so
-  `microcosm.data.load` reaches none of them, and a promotion of one is
-  checked against `releases.json` instead of a load. BE's releases have no
-  entry because there is no policyengine-be package and the loader's check
-  reads `compatible_core_packages`, which a BE build need not carry.
+- **A promotion's check.** A promotion of a build of a release the registry
+  names is checked by loading it (`_check_promotion`), for every such
+  release, the US local-area release included: the load reads the dataset
+  file three times (its SHA-256, every table into memory, its SHA-256
+  again), and a US local-area file is 9.8 GB to 13.3 GB.
+- **The gaps.** The registry has no entry for the other US releases
+  (`-receipt-donor`, `-evidence`, `-annual` and `-local-annual`), BE's
+  releases or any UK local-area release, so `microcosm.data.load` reaches
+  none of them, and a promotion of one is checked against `releases.json`
+  instead of a load. BE's releases have no entry because there is no
+  policyengine-be package, and a BE build without compatibility lists would
+  need `built_with_core_package` to be certified, which a BE build need not
+  carry (`contract.py`, `_check_build_folder_release_details`).
 
 #### Version 1 (planned)
 
@@ -977,9 +1001,9 @@ remains:
 - **The default.** Nothing in this repository sets `releases.json`'s
   `default` in a live record, and nothing checks that it agrees with the
   registry.
-- **Every file any consumer serves has a registry entry**, including
-  `microcosm-us-2024-local`, and each entry declares its vintage
-  (`DatasetSpec` has no vintage field).
+- **Every file any consumer serves has a registry entry** (the US
+  local-area release `microcosm-us-2024-local` has one now), and each entry
+  declares its vintage (`DatasetSpec` has no vintage field).
 - **policyengine.py mirrors the registry.** A check there asserts that every
   bundle `data_releases` entry resolves, by release and build, through a
   registry entry.
@@ -1047,19 +1071,22 @@ and `{"passed": 4}`, give the build manifest three passing parts. The
 staging block holds a successful version-2 delivery in the form
 `validate_staging_delivery` returns. The release manifest's SPI Public Use
 Tape marker (microcosm#1095) names one synthetic stage, with the live study
-number (SN 9422) and conditions that
+number (SN 9638) and conditions that
 `microcosm.build.uk_runtime.spi_dependency` writes.
 
 **The US national golden.** The generator runs the US builder's own
 `_build_manifests` on stub input files, then `_finish_build_folder_release`,
-so `rewrite_release_dir` writes the bytes. It replaces four globals of the
+so `rewrite_release_dir` writes the bytes. It replaces seven globals of the
 builder's module, which its docstring names:
 
 - `_runtime_versions` returns synthetic package versions;
 - `_git_output` returns one synthetic commit for `rev-parse HEAD`;
 - `datetime` becomes a clock fixed at `2026-01-01T00:00:00+00:00`;
-- `_release_gate_failures` returns no failures, so the build manifest records
-  `gates.calibration.passed: true` and an empty `failures`.
+- `_release_gate_failures`, `_release_zero_support_target_failures`,
+  `_release_critical_target_fit_failures` and
+  `_release_soi_table_1_4_national_dollar_fit_failures` return no failures, so
+  the build manifest records `gates.calibration.passed: true` and an empty
+  `failures`.
 
 The stub dataset and calibration files hold `release-contract-fixture:<name>`.
 The three JSON files the builder hashes (`calibration_diagnostics.json`,
@@ -1088,8 +1115,12 @@ as the record's `default`, since the interface has no function that sets it;
 **What the goldens leave out.** No fixture holds a certification record or a
 check report, because both bind SHA-256 values of the UK check spec that most
 pull requests change (`_UK_GATE_BATTERY_POLICY_SHA256`,
-`_UK_GATE_BATTERY_GATES_MANIFEST_SHA256`, `_UK_GATE_BATTERY_SPEC_FINGERPRINT`
-and `_UK_CERTIFICATION_PART_DIGESTS`). `test_no_fixture_holds_a_certification`
+`_UK_GATE_BATTERY_GATES_MANIFEST_SHA256` and `_UK_GATE_BATTERY_SPEC_FINGERPRINT`
+for an exact-record-count release's one `terminal_gates.json`, which declares
+every stage but `calibration.household_base` and `national_release.final`;
+`_UK_CHECK_FILE_POLICY_SHA256`, `_UK_CHECK_FILE_GATES_MANIFEST_SHA256` and
+`_UK_CHECK_FILE_SPEC_FINGERPRINT` for the whole check file a certification
+record names; and `_UK_CERTIFICATION_PART_DIGESTS`). `test_no_fixture_holds_a_certification`
 checks that no fixture file is named `release_certification.json`, that no
 document's `kind` is `uk_release_certification`, and that no document
 carries an `attestation` or a `signature` key at any depth. The assembler's

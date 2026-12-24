@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import microcosm.build.us_runtime.block_location as block_location_module
 from microcosm.build.gates import GateResult
 from microcosm.build.outer_stage_runtime import frame_identity
 from microcosm.build.us_runtime.block_location import (
@@ -169,9 +170,29 @@ def _location_args(tmp_path: Path, **overrides) -> SimpleNamespace:
         ),
         "asec_h5": [f"{year}={path}" for year, path in sorted(asec.items())],
         "allow_geography_ladder_gate_failures": True,
+        "out": tmp_path / "out",
     }
     values.update(overrides)
     return SimpleNamespace(**values)
+
+
+def _locate(builder, args: SimpleNamespace, frame):
+    """The block draw, inside a check run of its own, as each run opens.
+
+    The draw runs alone, so its check run is a sample build's: the stages
+    before it, which never ran here, do not stop it, while its own failures
+    still do unless the run's allow flag waives them.
+    """
+
+    check_run_args = SimpleNamespace(
+        out=args.out,
+        asec_max_households=1,
+        block_ladder_artifact=args.block_ladder_artifact,
+        location_rule=args.location_rule,
+        allow_geography_ladder_gate_failures=args.allow_geography_ladder_gate_failures,
+    )
+    with builder._base_check_run(check_run_args):
+        return builder._block_v1_household_location(args, frame)
 
 
 def _argv(tmp_path: Path, *extra: str) -> list[str]:
@@ -279,7 +300,6 @@ def test_legacy_rule_refuses_location_seed_and_clones(
     (
         (("--without-block-ladder",), "contradictory"),
         (("--assign-congressional-districts",), "replaces the SOI return-count"),
-        (("--ledger-facts", "facts.jsonl"), "replaces the SOI return-count"),
         (("--congressional-district-seed", "4"), "--location-seed"),
         (("--geography-ladder-seed", "4"), "--location-seed"),
         (("--location-seed", "-1"), "non-negative"),
@@ -289,6 +309,18 @@ def test_block_v1_refuses_legacy_location_inputs(
     builder, tmp_path: Path, capsys, extra: tuple[str, ...], message: str
 ) -> None:
     assert message in _parse_error(builder, _block_v1_argv(tmp_path, *extra), capsys)
+
+
+def test_block_v1_keeps_the_feed_that_ages_the_puf_donor(
+    builder, tmp_path: Path
+) -> None:
+    # The feed no longer serves only the district draw: under both rules the
+    # base ages the PUF donor from it (microcosm#1248).
+    feed = tmp_path / "facts.jsonl"
+    args = builder._parse_args(_block_v1_argv(tmp_path, "--ledger-facts", str(feed)))
+    assert args.ledger_facts == feed
+    assert not args.assign_congressional_districts
+    assert "--ledger-facts" in builder._stage_cli_args(args, "all")
 
 
 def test_block_v1_requires_ladder_crosswalk_and_asec_sources(
@@ -378,7 +410,7 @@ def test_block_v1_location_writes_consistent_geography_from_the_asec_row(
     args = _location_args(tmp_path)
     frame = _located_source_frame()
 
-    located, record = builder._block_v1_household_location(args, frame)
+    located, record = _locate(builder, args, frame)
 
     ladder = load_us_location_ladder(args.block_ladder_artifact)
     household = located.table("household")
@@ -431,7 +463,7 @@ def test_block_v1_location_writes_consistent_geography_from_the_asec_row(
     assert receipt["seed"] == 11
     assert receipt["rule"] == US_BLOCK_LOCATION_RULE_ID
 
-    again, _ = builder._block_v1_household_location(args, frame)
+    again, _ = _locate(builder, args, frame)
     pd.testing.assert_frame_equal(again.table("household"), household)
 
 
@@ -444,14 +476,23 @@ def test_block_v1_location_gate_failure_aborts_unless_allowed(
         failures=("tract_geoid: 1 row",),
         details={},
     )
-    monkeypatch.setattr(builder, "us_block_location_gate", lambda *_a, **_k: failing)
+    # The block draw's check calls the gate on its own module, not through a
+    # global of the builder.
+    monkeypatch.setattr(
+        block_location_module, "us_block_location_gate", lambda *_a, **_k: failing
+    )
     frame = _located_source_frame()
 
-    with pytest.raises(SystemExit, match="us_block_location: tract_geoid"):
-        builder._block_v1_household_location(
-            _location_args(tmp_path, allow_geography_ladder_gate_failures=False), frame
+    with pytest.raises(
+        SystemExit, match=r"\[us_base_block_location\] tract_geoid: 1 row"
+    ):
+        _locate(
+            builder,
+            _location_args(tmp_path, allow_geography_ladder_gate_failures=False),
+            frame,
         )
-    _, record = builder._block_v1_household_location(_location_args(tmp_path), frame)
+    # The allow flag waives a failure the gate measured: recorded, not raised.
+    _, record = _locate(builder, _location_args(tmp_path), frame)
     assert record["gate"] == {
         "passed": False,
         "failures": ["tract_geoid: 1 row"],
@@ -473,7 +514,7 @@ def test_block_v1_refuses_a_ladder_whose_primary_plan_is_not_current(
     args.block_ladder_artifact = ladder
 
     with pytest.raises(SystemExit, match="118th_congress"):
-        builder._block_v1_household_location(args, _located_source_frame())
+        _locate(builder, args, _located_source_frame())
 
 
 def test_staged_household_location_stage_checkpoints_the_record(
@@ -530,9 +571,7 @@ def test_staged_export_records_rule_and_seed_in_summary_and_attrs(
     builder, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     location_args = _location_args(tmp_path)
-    frame, record = builder._block_v1_household_location(
-        location_args, _located_source_frame()
-    )
+    frame, record = _locate(builder, location_args, _located_source_frame())
 
     class AllSignals(dict):
         def __contains__(self, _key: object) -> bool:
@@ -554,8 +593,8 @@ def test_staged_export_records_rule_and_seed_in_summary_and_attrs(
     monkeypatch.setattr(builder, "_channel_weight_totals", lambda _frame: {})
     monkeypatch.setattr(builder, "_channel_output_totals", lambda _frame: {})
     monkeypatch.setattr(builder, "us_immigration_composition_summary", lambda _f: {})
+    # The location arguments carry --out (tmp_path / "out").
     args = SimpleNamespace(
-        out=tmp_path / "out",
         target_year=2024,
         seed=7,
         n_estimators=4,

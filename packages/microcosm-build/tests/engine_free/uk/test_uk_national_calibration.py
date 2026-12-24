@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+from collections import Counter
 from importlib import resources as importlib_resources
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,12 +19,15 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from microcosm.build.ledger_targets import LedgerTargetReference
 from microcosm.build.uk_runtime import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
     UK_NATIONAL_L0_LAMBDA,
     UK_NATIONAL_LEARNING_RATE,
-    UK_NATIONAL_LOSS_FAMILIES,
     UK_NATIONAL_MASS_RULE,
     UK_NATIONAL_MAX_WEIGHT_RATIO,
     UK_NATIONAL_SEED,
@@ -33,7 +37,7 @@ from microcosm.build.uk_runtime import (
     UK_NATIONAL_TARGET_WEIGHT_RULE,
     UKNationalSolveDoctrine,
     uk_doctrine_with_overrides,
-    uk_national_loss_families,
+    uk_loss_families,
     uk_national_target_loss_weights,
 )
 from microcosm.build.uk_runtime.graph_national import (
@@ -504,7 +508,7 @@ def test_uc_calibration_compiles_and_moves_weighted_count_towards_fact() -> None
     assert manifest["solve"]["n_targets"] == 1
     assert manifest["solve"]["n_households"] == 4
     assert (
-        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_equal"
+        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_sized"
     )
 
 
@@ -853,7 +857,8 @@ def test_national_doctrine_constants_are_the_declared_contract() -> None:
     # campaign national run overrode to — 1,500 epochs, family_equal — is
     # the doctrine, so a certified national cut records no overrides. Her
     # ruling of 2026-11-25 (microcosm#1710) moves the rule to loss_family_equal,
-    # which splits DWP's Universal Credit family into three loss families.
+    # which splits DWP's Universal Credit family into three loss families, and
+    # loss_family_sized sizes each loss family's share by its row count.
     assert UK_NATIONAL_SOLVE_EPOCHS == 1500
     assert UK_NATIONAL_LEARNING_RATE == 0.02
     assert UK_NATIONAL_MAX_WEIGHT_RATIO == 10.0
@@ -863,10 +868,10 @@ def test_national_doctrine_constants_are_the_declared_contract() -> None:
     assert UK_NATIONAL_MASS_RULE == "free"
     # "uniform" (the 2026-08-24 default) stays vocabulary: an explicit,
     # receipted per-run override, never silently reachable.
-    assert UK_NATIONAL_TARGET_WEIGHT_RULE == "loss_family_equal"
+    assert UK_NATIONAL_TARGET_WEIGHT_RULE == "loss_family_sized"
     assert UK_NATIONAL_SOLVE_DOCTRINE == UKNationalSolveDoctrine()
     assert UK_NATIONAL_SOLVE_DOCTRINE.scale_rule == "default_target_loss_scales"
-    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_equal"
+    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_sized"
     assert UKNationalSolveDoctrine(target_weight_rule="uniform")
     assert UKNationalSolveDoctrine(target_weight_rule="family_equal")
 
@@ -897,7 +902,7 @@ def test_uk_doctrine_with_overrides_receipts_effective_diffs_only() -> None:
         "epochs": {"default": 1500, "effective": 128},
         "learning_rate": {"default": 0.02, "effective": 0.01},
         "target_loss_cap": {"default": 10.0, "effective": 5.0},
-        "target_weight_rule": {"default": "loss_family_equal", "effective": "uniform"},
+        "target_weight_rule": {"default": "loss_family_sized", "effective": "uniform"},
     }
 
 
@@ -950,7 +955,7 @@ def test_loss_family_equal_splits_universal_credit_into_three_families() -> None
         "hmrc.not_split",
         None,
     ]
-    assert uk_national_loss_families(families, targets) == [
+    assert uk_loss_families(families, targets) == [
         "dwp_universal_credit_award_bands",
         "dwp_universal_credit_award_bands",
         "dwp_universal_credit_composition",
@@ -972,6 +977,80 @@ def test_loss_family_equal_splits_universal_credit_into_three_families() -> None
     )
 
 
+def test_loss_family_equal_gives_each_spi_income_source_one_loss_family() -> None:
+    # HMRC's SPI family takes one loss family per income source, by contract
+    # target; Scotland's property rows join the property source.
+    families = ["hmrc_spi"] * 4 + ["hmrc_spi_scotland_property"] * 2 + ["obr"]
+    targets = [
+        "hmrc.spi.employment_income.amount_by_total_income_band",
+        "hmrc.spi.employment_income.count_by_self_employment_income_band",
+        "hmrc.spi.property_income.count_by_total_income_band",
+        "hmrc.spi.dividend_income.amount_by_total_income_band",
+        "hmrc.spi_scotland_property.taxpayers",
+        "hmrc.spi_scotland_property.amount",
+        None,
+    ]
+    assert uk_loss_families(families, targets) == [
+        "hmrc_spi_employment_income",
+        "hmrc_spi_employment_income",
+        "hmrc_spi_property_income",
+        "hmrc_spi_dividend_income",
+        "hmrc_spi_property_income",
+        "hmrc_spi_property_income",
+        "obr",
+    ]
+    weights = uk_national_target_loss_weights(
+        families, rule="loss_family_equal", contract_target_ids=targets
+    )
+    assert weights is not None
+    # Four loss families of one quarter each, split evenly inside.
+    assert weights.tolist() == pytest.approx(
+        [1 / 8, 1 / 8, 1 / 12, 1 / 4, 1 / 12, 1 / 12, 1 / 4]
+    )
+
+
+#: Each declared row as (register family, contract target), and rows of
+#: families the declaration leaves whole.
+_DECLARED_ROWS = tuple(
+    (family, target)
+    for family, split in UK_LOSS_FAMILIES.items()
+    for targets in split.values()
+    for target in targets
+)
+_WHOLE_ROWS = (("obr", None), ("ons_population", None), ("hmrc", "hmrc.not_split"))
+
+
+@given(st.lists(st.sampled_from(_DECLARED_ROWS + _WHOLE_ROWS), min_size=1))
+@example(
+    [
+        ("hmrc_spi", "hmrc.spi.employment_income.amount_by_total_income_band"),
+        ("hmrc_spi", "hmrc.spi.employment_income.count_by_total_income_band"),
+        ("hmrc_spi", "hmrc.spi.property_income.count_by_total_income_band"),
+        ("hmrc_spi_scotland_property", "hmrc.spi_scotland_property.amount"),
+        ("obr", None),
+    ]
+)
+def test_loss_family_sized_sizes_each_loss_family_by_its_rows(rows) -> None:
+    # The loss families of loss_family_equal; each takes a share in proportion
+    # to its row count to the declared power, split evenly inside.
+    families = [family for family, _ in rows]
+    targets = [target for _, target in rows]
+    labels = uk_loss_families(families, targets)
+    counts = Counter(labels)
+    total = sum(n**UK_LOSS_FAMILY_SIZE_POWER for n in counts.values())
+    sized = uk_national_target_loss_weights(
+        families, rule="loss_family_sized", contract_target_ids=targets
+    )
+    assert sized is not None
+    assert sized.tolist() == pytest.approx(
+        [
+            counts[label] ** UK_LOSS_FAMILY_SIZE_POWER / total / counts[label]
+            for label in labels
+        ]
+    )
+    assert float(sized.sum()) == pytest.approx(1.0)
+
+
 def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None:
     # The any-tenure housing element is in the contract but unbound: bound, it
     # would take a loss family only after review.
@@ -981,47 +1060,11 @@ def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None
             rule="loss_family_equal",
             contract_target_ids=["dwp.uc.households_housing_element", None],
         )
-    with pytest.raises(ValueError, match="needs each row's contract target"):
-        uk_national_target_loss_weights([_UC], rule="loss_family_equal")
+    for rule in ("loss_family_equal", "loss_family_sized"):
+        with pytest.raises(ValueError, match=f"{rule} needs each row's contract"):
+            uk_national_target_loss_weights([_UC], rule=rule)
     with pytest.raises(ValueError, match="align row for row"):
-        uk_national_loss_families([_UC, "obr"], ["dwp.uc.households"])
-
-
-def test_loss_families_list_the_bound_universal_credit_contract() -> None:
-    uk = importlib_resources.files("microcosm.build.uk")
-    references = json.loads((uk / "target_references.json").read_text())[
-        "target_references"
-    ]
-    contract = {
-        reference["metadata"]["contract_target_id"]
-        for reference in references
-        if reference.get("family") == _UC
-    }
-    excluded = {
-        entry["name"]
-        for entry in json.loads(
-            (uk / "calibration_measure_exclusions.json").read_text()
-        )["exclusions"]
-    }
-    splits = UK_NATIONAL_LOSS_FAMILIES[_UC]
-    listed = [target for targets in splits.values() for target in targets]
-    assert len(listed) == len(set(listed)) == 23
-    assert [len(targets) for targets in splits.values()] == [4, 11, 8]
-    # Every listed target is in the contract, and the UC targets the split
-    # leaves out are the six the national register excludes, so a bound UC row
-    # always has a loss family.
-    assert set(listed) <= contract
-    unlisted = contract - set(listed)
-    assert unlisted == {
-        "dwp.uc.households_housing_element",
-        "dwp.uc.people_aged_16_to_24",
-        "dwp.uc.people_aged_16_to_21_no_work_requirements",
-        "dwp.uc.people_aged_16_to_21_other_regimes",
-        "dwp.uc.people_aged_22_to_24_no_work_requirements",
-        "dwp.uc.people_aged_22_to_24_other_regimes",
-    }
-    assert unlisted <= excluded
-    assert set(UK_NATIONAL_LOSS_FAMILIES) == {_UC}
+        uk_loss_families([_UC, "obr"], ["dwp.uc.households"])
 
 
 def test_national_doctrine_rejects_tampered_bounds() -> None:
@@ -1210,3 +1253,276 @@ def test_packaged_uc_headline_refuses_incomplete_month_cell_fixture(defect) -> N
 
     with pytest.raises(ValueError, match="monthly window"):
         compile_ledger_target_references(facts, [reference], country="uk")
+
+
+# ---------------------------------------------------------------------------
+# What the calibration adapter holds while it measures the targets.
+
+#: Float columns in each table of the frame the memory tests measure, beside
+#: its identifiers, so that the values, not pandas' objects, hold its bytes.
+_MEASURED_FRAME_COLUMNS = 24
+
+
+def _wide_frame(households: int) -> Frame:
+    """An invented UK-shaped frame: two people and one benefit unit per
+    household, each table with :data:`_MEASURED_FRAME_COLUMNS` float columns."""
+
+    generator = np.random.default_rng(20261222)
+
+    def numbers(entity: str, count: int) -> dict[str, np.ndarray]:
+        return {
+            f"{entity}_amount_{position}": generator.normal(size=count)
+            for position in range(_MEASURED_FRAME_COLUMNS)
+        }
+
+    household_ids = np.arange(households, dtype="int64")
+    person_households = np.repeat(household_ids, 2)
+    return Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.arange(2 * households, dtype="int64"),
+                    "person_benunit_id": person_households,
+                    "person_household_id": person_households,
+                    **numbers("person", 2 * households),
+                }
+            ),
+            "benunit": pd.DataFrame(
+                {"benunit_id": household_ids, **numbers("benunit", households)}
+            ),
+            "household": pd.DataFrame(
+                {"household_id": household_ids, **numbers("household", households)}
+            ),
+        },
+        EntitySchema(group_entities=("benunit", "household")),
+        {"household": Weights(np.full(households, 10.0), WeightKind.DESIGN)},
+        metadata={"time_period": "2025"},
+    )
+
+
+def _table_bytes(frame: Frame) -> int:
+    return int(
+        sum(
+            frame.table(entity).memory_usage(index=True, deep=True).sum()
+            for entity in frame.entities
+        )
+    )
+
+
+def _calibrated(prepared: Frame) -> Frame:
+    weights = prepared.weights_for("household")
+    return prepared.with_weights(
+        "household",
+        Weights(np.asarray(weights.values) * 1.5, WeightKind.CALIBRATED),
+        mass=MassChange(factor=1.5, reason="calibrated in a test"),
+    )
+
+
+def test_the_adapter_and_its_prepared_frame_hold_one_copy_of_the_tables() -> None:
+    """The adapter's working tables share the frame's columns, and only the
+    prepared frame copies them, once; restoring copies none. Before, the
+    adapter held its working tables and the originals as two copies, and the
+    prepared frame a third."""
+
+    import gc
+    import tracemalloc
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+
+    frame = _wide_frame(20_000)
+    table_bytes = _table_bytes(frame)
+    gc.collect()
+    tracemalloc.start()
+    try:
+        before = tracemalloc.get_traced_memory()[0]
+        adapter = CalibrationFrameAdapter(frame)
+        prepared = adapter.prepared_frame()
+        gc.collect()
+        held = tracemalloc.get_traced_memory()[0] - before
+    finally:
+        tracemalloc.stop()
+
+    assert held / table_bytes <= 1.1, held / table_bytes
+    for entity in frame.entities:
+        pd.testing.assert_frame_equal(prepared.table(entity), frame.table(entity))
+    assert adapter.restore(prepared) is not None
+
+
+def test_restoring_shares_the_source_frames_columns_under_calibrated_weights() -> None:
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from test_support.microcosm_build.frame_contents import (
+        numpy_columns,
+        unchanged_columns_in_other_memory,
+    )
+
+    frame = _materialization_binding_frame()
+    adapter = CalibrationFrameAdapter(frame)
+    adapter.set_column("household", "probe/measure", np.array([1.0, 2.0, 3.0]))
+    calibrated = _calibrated(adapter.prepared_frame()).replace_tables(
+        metadata={**frame.metadata, "calibration": "calibrated"}
+    )
+
+    restored = adapter.restore(calibrated)
+
+    for entity in frame.entities:
+        source = frame.table(entity)
+        pd.testing.assert_frame_equal(restored.table(entity), source)
+        assert numpy_columns(source)
+        assert unchanged_columns_in_other_memory(restored.table(entity), source) == []
+    weights = restored.weights_for("household")
+    assert weights.kind is WeightKind.CALIBRATED
+    np.testing.assert_array_equal(weights.values, np.full(3, 15.0))
+    assert restored.mass_log == calibrated.mass_log
+    assert restored.metadata == calibrated.metadata
+    assert restored.metadata != frame.metadata
+    assert restored.schema == frame.schema
+    pd.testing.assert_series_equal(restored.strata, frame.strata)
+
+
+def test_restoring_refuses_a_raw_write_into_a_column_it_shares() -> None:
+    """A raw write into the memory the adapter shares with its frame reaches
+    the frame too, so ``restore`` compares the shared columns first."""
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from microcosm.frame import SharedColumnChangedError
+
+    # replace_tables records the digests of the columns it starts sharing.
+    frame = _materialization_binding_frame().replace_tables()
+    adapter = CalibrationFrameAdapter(frame)
+    prepared = adapter.prepared_frame()
+    np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
+
+    with pytest.raises(SharedColumnChangedError, match="sda"):
+        adapter.restore(_calibrated(prepared))
+
+
+def test_the_prepared_frame_refuses_a_raw_write_made_before_it() -> None:
+    """The adapter records the digests of the columns it shares when it is
+    built, so ``prepared_frame()``, which compares each column it replaces
+    with a copy, refuses a raw write made before it, on a frame whose columns
+    nothing shared before. A write made after it is ``restore``'s to refuse
+    (``test_restoring_refuses_a_raw_write_into_a_column_it_shares``)."""
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from microcosm.frame import SharedColumnChangedError
+
+    adapter = CalibrationFrameAdapter(_materialization_binding_frame())
+    np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
+
+    with pytest.raises(SharedColumnChangedError, match="sda"):
+        adapter.prepared_frame()
+
+
+def test_the_target_adapter_records_the_columns_it_shares_when_built() -> None:
+    """A raw write through a working table of the target adapter reaches the
+    frame the adapter was built on, which then refuses it."""
+
+    from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
+    from microcosm.frame import SharedColumnChangedError
+
+    frame = _materialization_binding_frame()
+    adapter = UKFrameTargetAdapter(frame)
+    np.add.at(adapter.tables["household"]["sda"].to_numpy(), 0, 1.0)
+
+    with pytest.raises(SharedColumnChangedError, match="sda"):
+        frame.check_shared_columns()
+
+
+def test_the_target_adapters_frame_shares_the_columns_it_did_not_set() -> None:
+    from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
+    from test_support.microcosm_build.frame_contents import (
+        numpy_columns,
+        unchanged_columns_in_other_memory,
+    )
+
+    frame = _materialization_binding_frame()
+    adapter = UKFrameTargetAdapter(frame)
+    adapter.set_column("household", "probe/measure", np.array([1.0, 2.0, 3.0]))
+
+    rebuilt = adapter.to_frame()
+
+    for entity in frame.entities:
+        source = frame.table(entity)
+        assert numpy_columns(source)
+        assert unchanged_columns_in_other_memory(rebuilt.table(entity), source) == []
+    np.testing.assert_array_equal(
+        rebuilt.table("household")["probe/measure"], [1.0, 2.0, 3.0]
+    )
+    assert "probe/measure" not in frame.table("household")
+
+
+def _fragmented_frame(households: int) -> Frame:
+    """:func:`_wide_frame` with each household column in a pandas block of its
+    own, and more than 100 of them, as a table assembled column by column
+    holds its columns."""
+
+    from microcosm.frame import fragmentation_warnings_silenced
+
+    frame = _wide_frame(households)
+    household = frame.table("household")
+    fragmented = household[["household_id"]].copy()
+    with fragmentation_warnings_silenced():
+        for column in household.columns.drop("household_id"):
+            fragmented[column] = household[column].to_numpy()
+        for position in range(110):
+            fragmented[f"household_padding_{position}"] = np.zeros(households)
+    return frame.replace_tables(household=fragmented)
+
+
+def test_the_target_adapter_inserts_columns_into_a_fragmented_frame_quietly() -> None:
+    """The working tables keep the frame's blocks, so inserting a column into
+    a table of more than 100 blocks raises pandas' "highly fragmented"
+    warning unless the adapter silences it; the deep copies the adapter held
+    before had their blocks merged and never raised it."""
+
+    import warnings
+
+    from microcosm.build.target_materialization import inject_measure_inputs
+    from microcosm.build.uk_runtime.ledger_targets import UKFrameTargetAdapter
+    from test_support.microcosm_frame.table_layouts import block_layout
+
+    adapter = UKFrameTargetAdapter(_fragmented_frame(20))
+    assert len(block_layout(adapter.tables["household"])) > 100
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        adapter.set_column("household", "probe/measure", np.arange(20, dtype=float))
+        inject_measure_inputs(adapter, {("household", "probe_input"): np.ones(20)})
+
+    assert list(adapter.tables["household"].columns[-2:]) == [
+        "probe/measure",
+        "probe_input",
+    ]
+
+
+def test_the_prepared_frame_keeps_the_block_layout_of_a_deep_copy() -> None:
+    """The matrix's sums of products read the measured columns in the layout
+    a deep copy of the adapter's tables gives, as the ``Frame`` constructor's
+    copy gave them, so the calibrated weights keep their last digit. Only the
+    order of pandas' list of blocks may differ, which nothing reads
+    (``microcosm.frame.table_copies``)."""
+
+    from microcosm.build.uk_runtime.national_calibration import (
+        CalibrationFrameAdapter,
+    )
+    from test_support.microcosm_frame.table_layouts import block_layout
+
+    adapter = CalibrationFrameAdapter(_wide_frame(50))
+    adapter.set_column("household", "probe/measure", np.arange(50, dtype=float))
+    expected = {
+        entity: sorted(block_layout(table.copy(deep=True)), key=repr)
+        for entity, table in adapter.tables.items()
+    }
+
+    prepared = adapter.prepared_frame()
+
+    for entity, layout in expected.items():
+        assert sorted(block_layout(prepared.table(entity)), key=repr) == layout

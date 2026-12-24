@@ -2,7 +2,7 @@
 
 The gate reads the problem's interval diagnostics with their per-band
 support and the problem's matrix at the weights entering calibration. Every
-threshold comes from the ``gates.json`` entry. These tests drive each of the
+threshold comes from the ``checks.json`` entry. These tests drive each of the
 four checks to just inside and just outside its threshold, on each side.
 """
 
@@ -15,9 +15,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from microcosm.build.country_spec import ALLOWED_GATE_FUNCTIONS, GatesManifest
+from microcosm.build.check_registry import shared_check_bindings
+from microcosm.build.country_spec import GatesManifest
 from microcosm.build.transport.gate_bindings import (
-    TRANSPORT_GATE_REGISTRY,
     _measurement_prefit,
     required_gate_parameters,
 )
@@ -27,13 +27,16 @@ from test_support.microcosm_build.reference_intervals import (
     prefit_gate_entry,
 )
 
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
+
 BANDS = 12
 TABLE = "toy_coarse"
 _MANIFEST_HEADER = {
     "version": 2,
     "country": "toy",
     "policy": "Toy gates for the pre-fit rule.",
-    "phases": ["terminal"],
+    "stages": [{"name": "build.end"}],
 }
 
 
@@ -246,7 +249,7 @@ def test_missing_evidence_refuses_each_way():
 
 
 def test_the_binding_takes_every_threshold_from_gates_json():
-    binding = TRANSPORT_GATE_REGISTRY["measurement_prefit"]
+    binding = SHARED_BINDINGS["measurement_prefit"]
     assert required_gate_parameters(binding) == frozenset(
         {
             "tables",
@@ -265,11 +268,11 @@ def test_a_country_without_the_entry_gets_no_gate():
     manifest = GatesManifest.from_mapping(
         {
             **_MANIFEST_HEADER,
-            "gates": [
+            "checks": [
                 {
                     "id": "coverage",
-                    "gate": "target_profile_coverage",
-                    "phase": "terminal",
+                    "check": "target_profile_coverage",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {"required_families": ["toy"]},
                 }
@@ -281,11 +284,12 @@ def test_a_country_without_the_entry_gets_no_gate():
 
 
 def test_a_gates_json_entry_naming_the_gate_loads():
-    """Ruling R2C-12: the loader admits ``measurement_prefit``."""
-    assert "measurement_prefit" in ALLOWED_GATE_FUNCTIONS
+    """Ruling R2C-12: the loader admits ``measurement_prefit``, a check the
+    shared checks bind."""
+    assert "measurement_prefit" in SHARED_BINDINGS
     entry = prefit_gate_entry()
     manifest = GatesManifest.from_mapping(
-        {**_MANIFEST_HEADER, "gates": [entry]}, country="toy"
+        {**_MANIFEST_HEADER, "checks": [entry]}, country="toy"
     )
     (loaded,) = manifest.gates
     assert loaded.gate == "measurement_prefit"

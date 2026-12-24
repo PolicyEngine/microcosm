@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib
 import inspect
@@ -200,9 +201,9 @@ def test_appends_every_reviewed_column_the_h5_lacks_by_peridnum(sources, form):
     assert record["identity_columns_verified_equal"] == list(
         ASEC_CENSUS_PERSON_IDENTITY_COLUMNS
     )
-    assert record["member_values"]["NOW_MCAID"] == {
-        "1": int((member["NOW_MCAID"] == 1).sum()),
-        "2": int((member["NOW_MCAID"] == 2).sum()),
+    assert record["member_values"]["NOW_CAID"] == {
+        "1": int((member["NOW_CAID"] == 1).sum()),
+        "2": int((member["NOW_CAID"] == 2).sum()),
     }
     assert record["member_values"]["PTOTVAL"] == {
         "nonzero_rows": 5,
@@ -225,35 +226,35 @@ def test_carried_columns_are_verified_against_the_member_never_overwritten(sourc
 
 def test_partially_carried_h5_gets_only_the_missing_columns(sources):
     member, _, archive, pin = sources
-    person = _h5_person(member, carry=("NOW_MCAID", "A_EXPRRP"))
+    person = _h5_person(member, carry=("NOW_CAID", "A_EXPRRP"))
 
     result, record = _restore(person, archive, pin)
 
     assert list(result.columns[: len(person.columns)]) == list(person.columns)
-    assert record["columns_verified_equal"] == ["NOW_MCAID", "A_EXPRRP"]
+    assert record["columns_verified_equal"] == ["NOW_CAID", "A_EXPRRP"]
     assert record["columns_added"] == [
         name
         for name in ASEC_CENSUS_PERSON_COLUMN_NAMES
-        if name not in {"NOW_MCAID", "A_EXPRRP"}
+        if name not in {"NOW_CAID", "A_EXPRRP"}
     ]
 
 
 def test_refuses_a_carried_column_that_disagrees_with_the_member(sources):
     member, _, archive, pin = sources
     person = _h5_person(member, carry=ASEC_CENSUS_PERSON_COLUMN_NAMES)
-    person.loc[2, "NOW_MCAID"] = 3 - person.loc[2, "NOW_MCAID"]
+    person.loc[2, "NOW_CAID"] = 3 - person.loc[2, "NOW_CAID"]
 
     with pytest.raises(
-        AsecCensusPersonColumnsError, match=r"NOW_MCAID disagrees .* on 1 "
+        AsecCensusPersonColumnsError, match=r"NOW_CAID disagrees .* on 1 "
     ):
         _restore(person, archive, pin)
 
 
 def test_refuses_a_carried_column_with_missing_values(sources):
     member, _, archive, pin = sources
-    person = _h5_person(member, carry=("NOW_MCAID",))
-    person["NOW_MCAID"] = person["NOW_MCAID"].astype(float)
-    person.loc[0, "NOW_MCAID"] = np.nan
+    person = _h5_person(member, carry=("NOW_CAID",))
+    person["NOW_CAID"] = person["NOW_CAID"].astype(float)
+    person.loc[0, "NOW_CAID"] = np.nan
 
     with pytest.raises(AsecCensusPersonColumnsError, match="never overwritten"):
         _restore(person, archive, pin)
@@ -329,8 +330,8 @@ def test_refuses_an_h5_without_the_join_or_identity_columns(sources):
     ],
 )
 def test_refuses_member_dtype_and_code_surprises(tmp_path, value, match):
-    member = _member().astype({"NOW_MCAID": object})
-    member.loc[2, "NOW_MCAID"] = value
+    member = _member().astype({"NOW_CAID": object})
+    member.loc[2, "NOW_CAID"] = value
     _, archive, pin = _write(tmp_path, member)
 
     with pytest.raises(AsecCensusPersonColumnsError, match=match):
@@ -521,6 +522,82 @@ def test_every_restored_column_cites_readers_that_really_read_it():
                 )
 
 
+#: The processed-file builder names every column the archived loader carried
+#: into census_cps_YYYY.h5, these among them. It writes them and reads none,
+#: so only its two column rosters are exempt; the rest of the module is still
+#: scanned for readers.
+_PRODUCER_ROSTERS = {
+    "packages/microcosm-build/src/microcosm/build/us_runtime/"
+    "asec_processed_source.py": frozenset(
+        {"PERSON_COLUMNS", "OPTIONAL_PERSON_COLUMNS"}
+    ),
+}
+
+
+def _without_rosters(text: str, rosters: frozenset[str]) -> str:
+    """Blank the exact source span of each module-level assignment to
+    ``rosters``. Code sharing a line with an assignment (after a ``;``)
+    stays visible to the scan."""
+
+    # ast column offsets count UTF-8 bytes, so blank the encoded text.
+    encoded = text.encode("utf-8")
+    offsets = [0]
+    for line in encoded.splitlines(keepends=True):
+        offsets.append(offsets[-1] + len(line))
+    blanked = bytearray(encoded)
+    for node in ast.parse(text).body:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        if any(
+            isinstance(target, ast.Name) and target.id in rosters for target in targets
+        ):
+            start = offsets[node.lineno - 1] + node.col_offset
+            end = offsets[node.end_lineno - 1] + node.end_col_offset
+            for index in range(start, end):
+                if blanked[index] not in b"\r\n":
+                    blanked[index] = ord(" ")
+    return blanked.decode("utf-8")
+
+
+def _scanned_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    rosters = _PRODUCER_ROSTERS.get(str(path.relative_to(_REPOSITORY_ROOT)))
+    return _without_rosters(text, rosters) if rosters else text
+
+
+def test_producer_rosters_are_the_only_exemption():
+    """The exemption hides the rosters, and nothing else in the producer."""
+
+    for relative, rosters in _PRODUCER_ROSTERS.items():
+        path = _REPOSITORY_ROOT / relative
+        text = path.read_text(encoding="utf-8")
+        assert "NOW_CAID" in text
+        assert "NOW_CAID" not in _scanned_text(path)
+        planted = text + "\n\ndef _reads(person):\n    return person['NOW_CAID']\n"
+        assert "NOW_CAID" in _without_rosters(planted, rosters)
+        # A reader on a roster's own closing line, after a semicolon.
+        roster_end = text.index("\n)\n", text.index("OPTIONAL_PERSON_COLUMNS: tuple"))
+        same_line = (
+            text[: roster_end + 2]
+            + "; _read = lambda person: person['NOW_CAID']"
+            + text[roster_end + 2 :]
+        )
+        compile(same_line, relative, "exec")
+        assert "NOW_CAID" in _without_rosters(same_line, rosters)
+    # A reader on a roster's line, after non-ASCII text, stays visible.
+    shared_line = (
+        "flag = '一二三四五六七八九十甲乙丙'; PERSON_COLUMNS = ('A',); "
+        "r = lambda p: p['NOW_CAID']\n"
+    )
+    assert "NOW_CAID" in _without_rosters(shared_line, frozenset({"PERSON_COLUMNS"}))
+    assert "('A',)" not in _without_rosters(shared_line, frozenset({"PERSON_COLUMNS"}))
+
+
 def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
     """If code starts reading one, it must join the reviewed restoration set."""
 
@@ -530,7 +607,6 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         if reason.startswith("No build reader")
     )
     assert unread == [
-        "NOW_CAID",
         "NOW_COV",
         "NOW_DIR",
         "NOW_MCARE",
@@ -545,7 +621,7 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         for root in roots
         for path in root.rglob("*.py")
         if path.resolve() != _MODULE.resolve()
-        and pattern.search(text := path.read_text(encoding="utf-8"))
+        and pattern.search(text := _scanned_text(path))
     }
     assert readers == {}
 
@@ -565,6 +641,16 @@ def test_other_unrestored_columns_keep_their_recorded_reasons():
     assert ASEC_2023_WEEKS_UNEMPLOYED_ZIP_SHA256 == pin.archive_sha256
     assert ASEC_2023_WEEKS_UNEMPLOYED_MEMBER == pin.member
     assert ASEC_2023_WEEKS_UNEMPLOYED_MEMBER_SHA256 == pin.csv_sha256
+
+
+def test_now_caid_is_restored_and_now_mcaid_is_not_restored():
+    """Microcosm #1412: restore Medicaid-specific NOW_CAID instead of NOW_MCAID."""
+
+    specs = {spec.name: spec for spec in ASEC_CENSUS_PERSON_COLUMNS}
+    assert "NOW_CAID" in specs
+    assert specs["NOW_CAID"].domain == frozenset({1, 2})
+    assert "NOW_MCAID" not in specs
+    assert "NOW_MCAID" in ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED
 
 
 # --- the pool: every vintage is restored before anything reads it -----------
@@ -673,7 +759,7 @@ def test_pool_without_a_census_person_source_keeps_the_720_hole(pool_inputs):
     ]
     pooled = pool_asec_sources(bare)
     old = pooled.person["source_year"] == 2022
-    assert pooled.person.loc[old, "NOW_MCAID"].isna().all()
+    assert pooled.person.loc[old, "NOW_CAID"].isna().all()
     assert {
         item["year"]: item["relationship_recode_source"]
         for item in pooled.metadata["sources"]
@@ -713,7 +799,7 @@ def test_pooled_unit_frame_builds_on_the_restored_columns(pool_inputs):
     _, sources = pool_inputs
     frame, metadata = build_pooled_asec_unit_frame(sources, target_year=2024)
     person = frame.table("person")
-    assert person["NOW_MCAID"].notna().all()
+    assert person["NOW_CAID"].notna().all()
     assert person["NOW_MRKS"].notna().all()
     assert frame.n("tax_unit") > 0
     assert all(item["census_person_columns"] for item in metadata["sources"])

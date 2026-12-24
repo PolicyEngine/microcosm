@@ -6,8 +6,10 @@ carry it. :attr:`GateCalibration.CROSS_FITTED_BALANCED` fits the fold gates on
 class-balanced weights and keeps the calibration on the rows' own weights
 (microcosm#1276). These tests pin that the fold gates see balanced weights, the
 calibrated probabilities still average each class's weighted rate, the ranking
-on rows the gates were not fitted to improves, and the two other calibrations
-do not move.
+on rows the gates were not fitted to is good, and the two other calibrations
+do not move. Since the gate stops boosting on held-out rows (microcosm#2040), a
+plain cross-fitted gate ranks such a class about as well; scikit-learn's
+default classifier ranked it far worse.
 """
 
 from __future__ import annotations
@@ -80,7 +82,8 @@ def test_the_balanced_gate_ranks_a_very_rare_class_and_keeps_its_rate() -> None:
     plain_auc = _oof_auc(plain.predict_proba(held_features)[:, 1], held_carrier)
     balanced_auc = _oof_auc(balanced.predict_proba(held_features)[:, 1], held_carrier)
     assert balanced_auc > 0.9
-    assert balanced_auc > plain_auc
+    assert plain_auc > 0.9
+    assert balanced_auc > plain_auc - 0.01
 
     # The level is the rows' own: the mean probability over fresh rows of the
     # same population is the weighted rate, not the balanced half.

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "kind": "microcosm_verification_report",
+  "country": "uk",
+  "release": "microcosm-uk-2024-25-national",
+  "build": "microcosm-uk-2024-25-national-20261210",
+  "build_commit": "aa3c32eb839c6ac71b2f584a6158146c436b60a9",
+  "verification_commit": "932dbc3467b5e564824c82c8c68681aac915e7ad",
+  "verified_at": "2026-12-10T21:03:51Z",
+  "verdict": "passed",
+  "release_candidate": true,
+  "reduced_parts": {},
+  "groups": {
+    "build": {
+      "mode": "enforce",
+      "verdict": "passed",
+      "entries": 13,
+      "blocking": []
+    },
+    "promotion": {
+      "mode": "enforce",
+      "verdict": "passed",
+      "entries": 0,
+      "blocking": []
+    }
+  },
+  "check_results": {
+    "path": "check_results.json",
+    "sha256": "24b006f171ff84c57d1a7d34126b7b5005823975ed8370c500d71737c127365e"
+  },
+  "data_files": [
+    {
+      "path": "microcosm_uk_2024_25.h5",
+      "sha256": "171c2c2d32bd62034cbd46003ef3c74a253f326bba872365dae93ed8af3242d2"
+    },
+    {
+      "path": "calibration_diagnostics.json",
+      "sha256": "fade0d92dffdf296fa8045d20cea3a9a70202b21cd5ca4f31eb2e7e640f2f30d"
+    }
+  ]
+}

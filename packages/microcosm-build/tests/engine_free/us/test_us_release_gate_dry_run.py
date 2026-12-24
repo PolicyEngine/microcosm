@@ -27,9 +27,11 @@ The route A run 310842b986d7 numbers below are measured, not invented. See
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import os
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,11 +44,16 @@ from microcosm.build.gates import (
     GateResult,
     default_valued_columns_gate,
     input_column_coverage_gate,
-    input_mass_parity_gate,
     parity_gate,
 )
+from microcosm.build.input_mass_policy import TermCarriers
 from microcosm.build.us_runtime import release_gate_dry_run as dry
-from microcosm.build.us_runtime.input_mass import UsLine32Carriers
+from microcosm.build.us_runtime.input_mass_reference import (
+    USInputMassParityPolicy,
+    USInputMassReference,
+    USReviewedExclusion,
+    us_current_build_input_mass_parity_gate,
+)
 from microcosm.build.us_runtime.release_gate_preflight import PreflightReport
 from microcosm.build.us_runtime.spm_composition import CheckResult
 from microcosm.calibrate.registry import TargetSpec
@@ -968,29 +975,63 @@ def test_a_surface_that_misplaces_an_output_is_refused() -> None:
 # ---------------------------------------------------------------------------
 
 
+#: The day the receipts below are judged on, inside their window.
+_RECEIPT_DAY = date(2026, 12, 15)
+
+
+def _receipt() -> USReviewedExclusion:
+    return USReviewedExclusion(
+        reason="reviewed",
+        approved_by="juaristi22",
+        adjudication="microcosm#2088 test",
+        approved_on="2026-12-01",
+        expires_on="2027-06-01",
+    )
+
+
+def _reference_record(totals) -> USInputMassReference:
+    return USInputMassReference(
+        totals=totals,
+        filename="microcosm_us_2024.h5",
+        revision="populace-us-2024-current",
+        sha256="a" * 64,
+        vintage="2024",
+        label="microcosm-us-2024-national@populace-us-2024-current",
+        carriers={name: 1 for name in totals},
+    )
+
+
 def _mass_check(candidate, reference, shares, exclusions, **overrides):
-    kwargs = dict(
+    """The release's gate on the shared rule, and the preview that reads it."""
+
+    record = _reference_record(reference)
+    receipts = {name: _receipt() for name in exclusions}
+    policy = USInputMassParityPolicy(
         relative_tolerance=0.5,
         minimum_reference_total=1e9,
+        maximum_relative_drop=overrides.get("drop", 0.9),
+        reviewed_exclusions=receipts,
     )
-    gate = input_mass_parity_gate(
+    gate = us_current_build_input_mass_parity_gate(
         candidate,
-        reference,
-        reviewed_exclusions=exclusions,
-        **kwargs,
+        record,
+        term_carriers=TermCarriers(candidate={}, reference={}),
+        policy=policy,
+        candidate_name="staged_frame",
+        now=_RECEIPT_DAY,
     )
     return gate, dry.export_input_mass_check(
-        gate_failures=gate.failures,
-        gate_details=gate.details,
+        gate=None if overrides.get("no_reference") else gate,
         candidate_totals=candidate,
         reference_totals=reference,
         candidate_nonzero_shares=shares,
-        reviewed_exclusions=exclusions,
+        reviewed_exclusions=receipts,
+        relative_tolerance=0.5,
+        minimum_reference_total=1e9,
+        maximum_relative_drop=overrides.get("drop", 0.9),
         margin=overrides.get("margin", 0.1),
         allow_drift=overrides.get("allow_drift", False),
-        reference_is_candidate=overrides.get("reference_is_candidate", False),
-        reference_label="reference.h5",
-        **kwargs,
+        reference_label=record.label,
     )
 
 
@@ -1015,11 +1056,7 @@ def test_export_input_mass_classifies_each_column() -> None:
         "excluded_floor": 0.0,
     }
     shares = {name: 0.2 for name in candidate} | {"zeroed": 0.0}
-    exclusions = {
-        "excluded_used": "reviewed",
-        "excluded_floor": "reviewed",
-        "excluded_unused": "reviewed",
-    }
+    exclusions = ("excluded_used", "excluded_floor", "excluded_unused")
     gate, check = _mass_check(candidate, reference, shares, exclusions)
     rows = {row["column"]: row for row in check.rows}
     assert {name: rows[name]["status"] for name in rows if "status" in rows[name]} == {
@@ -1035,8 +1072,10 @@ def test_export_input_mass_classifies_each_column() -> None:
         "excluded_floor": "below_reference_floor",
         "excluded_unused": "unused",
     }
+    # A receipt the column passes without is stale, and the gate fails it.
     assert rows["excluded_used"]["in_band_without_exclusion_at_base_weights"]
-    assert gate.details["unused_reviewed_exclusions"] == ["excluded_unused"]
+    assert gate.details["stale_exclusions"] == ["excluded_used"]
+    assert gate.details["dormant_exclusions"] == ["excluded_floor", "excluded_unused"]
     assert check.status == "FAIL"
     assert [line.split(":", 1)[0] for line in check.failures] == ["absent", "zeroed"]
     # Only structural refusals are certain; every other verdict, PASS
@@ -1057,10 +1096,20 @@ def test_export_input_mass_classifies_each_column() -> None:
     assert waived.status == "PASS" and waived.failures == ()
 
     _, skipped = _mass_check(
-        candidate, candidate, shares, exclusions, reference_is_candidate=True
+        candidate, reference, shares, exclusions, no_reference=True
     )
     assert skipped.status == "SKIPPED"
-    assert skipped.details["reason"] == "reference_is_the_staged_frame"
+    assert skipped.details["reason"] == "no_reference_record"
+
+    # A drop past the limit is at risk, as a drift past the band is, and so
+    # is a drop within the margin of the limit.
+    _, dropped = _mass_check(
+        {"fine": 3.0e9}, {"fine": 5e9}, {"fine": 0.2}, (), drop=0.3
+    )
+    assert dropped.rows[0]["verdict"] == "excess_drop"
+    assert dropped.rows[0]["status"] == "AT_RISK"
+    _, near = _mass_check({"fine": 3.75e9}, {"fine": 5e9}, {"fine": 0.2}, (), drop=0.3)
+    assert near.rows[0]["verdict"] == "in_band_near_edge"
 
 
 def test_export_input_mass_never_passes_a_release_failure() -> None:
@@ -1086,12 +1135,14 @@ def test_export_input_mass_never_passes_a_release_failure() -> None:
             name: (0.1 if value != 0.0 or name in cancelled else 0.0)
             for name, value in candidate.items()
         }
-        exclusions = {name: "reviewed" for name in excluded}
+        exclusions = sorted(excluded)
         gate, result = _mass_check(
             candidate, reference, shares, exclusions, margin=margin
         )
-        failed = {line.split(":", 1)[0] for line in gate.failures}
         rows = {row["column"]: row for row in result.rows if not row["in_register"]}
+        # A receipt's failure line (stale, expired, premature) names no
+        # judged row.
+        failed = {line.split(":", 1)[0] for line in gate.failures} & set(rows)
         for name in failed:
             assert rows[name]["status"] in {"FAIL", "AT_RISK"}
         for name, row in rows.items():
@@ -1100,14 +1151,12 @@ def test_export_input_mass_never_passes_a_release_failure() -> None:
                 assert name not in candidate or shares[name] == 0.0
         register_rows = [row for row in result.rows if row["in_register"]]
         assert sorted(row["column"] for row in register_rows) == sorted(exclusions)
-        assert (
-            sorted(
-                row["column"]
-                for row in register_rows
-                if row["register_class"] == "unused"
-            )
-            == gate.details["unused_reviewed_exclusions"]
-        )
+        off_surface = {
+            row["column"]
+            for row in register_rows
+            if row["register_class"] in {"unused", "below_reference_floor"}
+        }
+        assert sorted(off_surface) == gate.details["dormant_exclusions"]
 
     check()
 
@@ -1472,7 +1521,6 @@ def test_not_previewable_lists_every_solve_dependent_gate() -> None:
         "critical_target_fit",
         "calibration_loss",
         "ssi_take_up_delivery",
-        "reform_coverage_smoke",
         "exact_k_puf_capital_gains_tail",
         "export_input_mass_nonzero_columns",
     } <= gates
@@ -1498,7 +1546,6 @@ def test_pre_solve_lines_are_the_head_of_the_release_gate_failures(builder) -> N
         "pregnancy_gate",
         "reported_coverage_vintage_gate",
         "snap_discretionary_exemption_gate",
-        "input_mass_reference_gate",
         "degenerate_input_gate",
         "ecps_parity_gate",
     )
@@ -1623,7 +1670,6 @@ def _release_dry_run_checks(builder, tail_frame, monkeypatch, *extra_args):
         ],
         early_terminal_gate_failures=early,
         pre_solve_gates={"pregnancy_gate": failing_pregnancy},
-        input_mass_reference_gate=None,
         degenerate_input_gate=GateResult(
             name="degenerate_input_signal",
             passed=True,
@@ -1690,27 +1736,31 @@ def test_release_dry_run_reads_line_32_as_the_gate_does(
     income together in partnership_income, so the gate counts both candidate
     columns against it.
     """
-    reference = SimpleNamespace(label="reference")
-    monkeypatch.setattr(builder, "load_us_frame", lambda path: reference)
+    record = _reference_record({"partnership_income": 8.5e11, "s_corp_income": 0.0})
+    monkeypatch.setattr(
+        builder,
+        "_load_export_input_mass_reference",
+        lambda path, *, required: (record, {}, {"path": str(path)}),
+    )
 
-    def carriers(candidate, reference_frame):
-        # The gate and the preview read carriers from the frames whose totals
-        # they compare.
+    def carriers(candidate, reference):
+        # The gate and the preview read the candidate's carriers from its frame
+        # and the reference's from its record.
         assert candidate is tail_frame
-        assert reference_frame is reference
-        return UsLine32Carriers(
-            candidate_partnership_income=True, reference_s_corp_income=False
+        assert reference is record
+        return TermCarriers(
+            candidate={"partnership_income": True},
+            reference={"s_corp_income": False},
         )
 
-    monkeypatch.setattr(builder, "us_line_32_carriers", carriers)
+    monkeypatch.setattr(builder, "us_term_carriers", carriers)
     monkeypatch.setattr(
         builder,
         "us_input_mass_totals",
-        lambda frame, columns=None: (
-            {"partnership_income": 8.5e11, "s_corp_income": 0.0}
-            if frame is reference
-            else {"partnership_income": 3.9e11, "s_corp_income": 6.6e11}
-        ),
+        lambda frame, columns=None: {
+            "partnership_income": 3.9e11,
+            "s_corp_income": 6.6e11,
+        },
     )
     monkeypatch.setattr(
         builder,
@@ -1721,8 +1771,8 @@ def test_release_dry_run_reads_line_32_as_the_gate_does(
         builder,
         tail_frame,
         monkeypatch,
-        "--export-input-mass-reference-h5",
-        "populace_us_2024.h5",
+        "--export-input-mass-reference-record",
+        "reference.json",
     )
     check = {item.name: item for item in checks}["export_input_mass"]
     assert not check.details.get("evaluation_error")
@@ -1774,7 +1824,6 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
         target_specs=[],
         early_terminal_gate_failures=[],
         pre_solve_gates={},
-        input_mass_reference_gate=None,
         degenerate_input_gate=GateResult(name="degenerate_input_signal", passed=True),
         ecps_parity_gate=GateResult(name="parity", passed=True),
     )
@@ -1878,7 +1927,6 @@ def test_evidence_tier_never_owns_a_refusal_made_before_the_solve(
                 target_specs=[],
                 early_terminal_gate_failures=early,
                 pre_solve_gates={},
-                input_mass_reference_gate=None,
                 degenerate_input_gate=failing,
                 ecps_parity_gate=GateResult(name="parity", passed=True),
                 evidence_owner_patterns=owners,
@@ -2125,16 +2173,26 @@ def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> Non
 # A dry run of a sample build (--sample-receipt)
 # ---------------------------------------------------------------------------
 
-#: The dry run's check groups that grade only checks a sample build records as
-#: information (US_SAMPLE_INFORMATIONAL_CHECKS).
-_SAMPLE_RECORDED_GROUPS = (
-    "qrf_tail_register",
-    "export_input_mass",
-    "degenerate_input_register",
-    "ecps_parity_register",
-    "input_coverage_register",
-    "zero_support_preview",
-)
+#: The dry run's check groups whose entry a sample build lets fail, with the
+#: entry each grades.
+_SAMPLE_RECORDED_GROUPS = {
+    "qrf_tail_register": "us_national_qrf_tail_concentration",
+    "export_input_mass": "us_national_export_input_mass",
+    "degenerate_input_register": "us_national_degenerate_input",
+    "ecps_parity_register": "us_national_ecps_parity",
+    "input_coverage_register": "us_national_release_input_coverage",
+    "zero_support_preview": "us_national_release_zero_support_targets",
+}
+_SAMPLE = {"households": 3000, "fraction": 0.05}
+
+
+def _size_dependent_reason(entry_id: str) -> str:
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+
+    (entry,) = [
+        entry for entry in us_part_manifest("national").gates if entry.id == entry_id
+    ]
+    return entry.size_dependent.reason
 
 
 def _sample_dry_run_checks(
@@ -2206,9 +2264,6 @@ def _sample_dry_run_checks(
             ),
             **(pre_solve_gates or {}),
         },
-        input_mass_reference_gate=GateResult(
-            name="input_mass_reference", passed=False, failures=("mass fixture",)
-        ),
         degenerate_input_gate=GateResult(
             name="degenerate_input_signal",
             passed=False,
@@ -2231,10 +2286,11 @@ def _sample_dry_run_checks(
 def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
     builder, tail_frame, monkeypatch
 ) -> None:
-    """A sample build records 35 checks as information instead of failing on
-    them; its dry run still grades them and keeps every verdict and line, but
-    marks them SKIPPED, so its exit code reflects only the checks that fail a
-    sample build."""
+    """A sample build lets through a failure of an entry that declares
+    size_dependent; its dry run still grades those entries and keeps every
+    verdict and line, but marks them SKIPPED, with the reason each entry
+    declares, so its exit code reflects only the checks that fail a sample
+    build."""
 
     full = {
         check.name: check
@@ -2243,13 +2299,16 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
         )
     }
     sampled_checks = _sample_dry_run_checks(
-        builder, tail_frame, monkeypatch, sample={"households": 3000}
+        builder, tail_frame, monkeypatch, sample=_SAMPLE
     )
     sampled = {check.name: check for check in sampled_checks}
 
     assert PreflightReport(checks=tuple(full.values())).exit_code == 1
     assert PreflightReport(checks=tuple(sampled_checks)).exit_code == 0
-    for name in _SAMPLE_RECORDED_GROUPS:
+    for name, entry_id in _SAMPLE_RECORDED_GROUPS.items():
+        assert sampled[name].details["sample_build"]["recorded_checks"] == {
+            entry_id: _size_dependent_reason(entry_id)
+        }, name
         assert sampled[name].status == "SKIPPED", name
         assert sampled[name].failures == full[name].failures, name
         assert sampled[name].at_risks == full[name].at_risks, name
@@ -2258,8 +2317,8 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
         ), name
     for name in ("stored_inputs", "spm_composition", "not_previewable"):
         assert sampled[name] == full[name], name
-    # The pre-solve group mixes the two: the reported-coverage vintage and
-    # input-mass reference lines move to a group of their own.
+    # The pre-solve group mixes the two: the reported-coverage vintage
+    # lines move to a group of their own.
     assert full["pre_solve_battery"].status == "FAIL"
     assert sampled["pre_solve_battery"].status == "PASS"
     recorded_pre_solve = sampled["pre_solve_battery_recorded_on_sample"]
@@ -2270,20 +2329,65 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
     assert sampled["export_signal_regrades_recorded_on_sample"].status == "SKIPPED"
 
 
+def test_a_sample_dry_run_enforces_a_group_whose_entry_declares_nothing(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """The declaration in us/checks.json decides what is set aside: without
+    it, a sample build's dry run grades the group as a full build's does."""
+
+    undeclared = {
+        "us_national_export_input_mass",
+        "us_national_reported_coverage_vintage",
+        "us_national_reported_coverage_vintage_export",
+    }
+    declared_part = builder.us_part_manifest("national")
+    part = dataclasses.replace(
+        declared_part,
+        gates=tuple(
+            dataclasses.replace(entry, size_dependent=None)
+            if entry.id in undeclared
+            else entry
+            for entry in declared_part.gates
+        ),
+    )
+    monkeypatch.setattr(builder, "us_part_manifest", lambda name: part)
+    full = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=None
+        )
+    }
+    sampled = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=_SAMPLE
+        )
+    }
+
+    # The two groups a sample build splits off are not split.
+    assert list(sampled) == list(full)
+    for name in ("export_input_mass", "pre_solve_battery", "export_signal_regrades"):
+        assert "sample_build" not in sampled[name].details, name
+        assert sampled[name].status == full[name].status, name
+        assert sampled[name].failures == full[name].failures, name
+    assert sampled["pre_solve_battery"].status == "FAIL"
+    assert sampled["ecps_parity_register"].status == "SKIPPED"
+
+
 def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
     builder, tail_frame, monkeypatch
 ) -> None:
-    """Every check outside the recorded 35 counts in a sample build's dry run
-    as in a full build's."""
+    """Every check whose entry declares nothing counts in a sample build's dry
+    run as in a full build's."""
 
-    # An early failure of a check a sample build enforces (hours worked is
-    # not among the recorded 35).
+    # An early failure of a check a sample build enforces (the hours-worked
+    # entry declares nothing).
     early = ["Hours-worked signal failed: fixture early failure"]
     checks = _sample_dry_run_checks(
         builder,
         tail_frame,
         monkeypatch,
-        sample={"households": 3000},
+        sample=_SAMPLE,
         early=early,
         pre_solve_gates={
             "pregnancy_gate": GateResult(
@@ -2301,11 +2405,9 @@ def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
     )
 
 
-def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
-    builder, monkeypatch
-) -> None:
-    """The report's inputs name the sample, and the checks the build recorded
-    before the dry run's stop point with their verdicts and lines."""
+def test_a_sample_dry_run_report_names_the_sample(builder, monkeypatch) -> None:
+    """The report's inputs name the sample. What the build recorded before the
+    dry run's stop point is in the check results beside it."""
 
     monkeypatch.setattr(builder, "_ACTIVE_DRY_RUN", None)
     args = builder._parse_args(
@@ -2318,28 +2420,10 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
             "r.json",
         ]
     )
-    recorded = builder._SampleInformationalChecks(enabled=True)
-    recorded.fails(
-        "us_national_qbi_inputs",
-        GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
-    )
-    args.sample = {"households": 3000, "fraction": 0.05}
-    dry_run = builder._ReleaseDryRun.start(args, [])
-    dry_run.sample_checks = recorded
-
-    inputs = dry_run.inputs()
-
-    assert "sample" in inputs
-    sample = inputs["sample"]
-    assert sample["households"] == 3000
-    assert sample["fraction"] == 0.05
-    qbi = sample["informational_checks"]["checks"]["us_national_qbi_inputs"]
-    assert qbi["passed"] is False
-    assert qbi["failures"] == ["qbi fixture"]
+    args.sample = dict(_SAMPLE)
+    assert builder._ReleaseDryRun.start(args, []).inputs()["sample"] == _SAMPLE
     args.sample = None
-    full = builder._ReleaseDryRun.start(args, [])
-    full.sample_checks = builder._SampleInformationalChecks(enabled=False)
-    assert "sample" not in full.inputs()
+    assert "sample" not in builder._ReleaseDryRun.start(args, []).inputs()
 
 
 def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
@@ -2356,7 +2440,7 @@ def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
         monkeypatch,
         "--qrf-tail-concentration-exclusions",
         str(missing),
-        sample={"households": 3000},
+        sample=_SAMPLE,
     )
     tail = {check.name: check for check in checks}["qrf_tail_register"]
 

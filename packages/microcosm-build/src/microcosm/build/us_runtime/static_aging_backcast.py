@@ -1671,29 +1671,19 @@ def with_age_cells(frame: Frame) -> Frame:
     ages as floats: a decimal age just under 18 would round to 18 and pass
     for a whole number.
     """
-    person = frame.person.copy()
+    person = frame.person
     if "age" not in person.columns:
         raise BackcastInputError(
             "Cannot place persons in age cells: the frame has no person age."
         )
     capped = _capped_ages(person["age"])
     try:
-        person[AGE_CELL_COLUMN] = age_cells(pd.Series(capped, index=person.index))
+        cells = age_cells(pd.Series(capped, index=person.index))
     except (KeyError, ValueError) as error:
         raise BackcastInputError(
             f"Cannot place persons in age cells: {error}"
         ) from error
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables[frame.schema.person_entity] = person
-    tables.update({link: frame.link(link) for link in frame.links})
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.with_columns(frame.schema.person_entity, **{AGE_CELL_COLUMN: cells})
 
 
 def _capped_ages(column: pd.Series) -> np.ndarray:

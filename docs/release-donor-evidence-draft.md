@@ -95,5 +95,5 @@ or missing receipt cannot select an exemption.
 Version 1 covers direct calibration builds. Rewriting a layout cannot transfer
 a receipt to a new release or build. A derivative needs a separate contract
 that verifies its parent, identifies the transformation and binds the result
-to the child's dataset and identity. The US enrichment, annual projection and
-compatibility recertification paths supply no general adapter for transport.
+to the child's dataset and identity. The US enrichment and annual projection
+paths supply no general adapter for transport.

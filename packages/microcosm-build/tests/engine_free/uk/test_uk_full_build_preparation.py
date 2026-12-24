@@ -96,6 +96,9 @@ def checkpoint_argv(tmp_path, toy_ladder, monkeypatch):
         "1",
         "--epochs",
         "8",
+        # The stand-in spine has no WAS stage, so it lacks the area home
+        # values' keyed point (microcosm#1521).
+        "--allow-no-household-land",
     ]
     return argv, sidecar_path, gates_path
 
@@ -166,7 +169,13 @@ def test_prepare_real_checkpoint_preserves_source_year_and_wires_preflight(
         resume="require",
     )
     assert replay.nodes["uk.full.spine_checkpoint"].hit
-    assert not args.out.exists()
+    # Preparing writes under --out only the stage calibration.household_base
+    # it ran and saved for the build's calibration part (2.1 · 1); the build
+    # writes everything else.
+    written = [path for path in args.out.rglob("*") if path.is_file()]
+    assert [path.relative_to(args.out).parts[-2:] for path in written] == [
+        (".check_runs", "calibration.household_base.json")
+    ]
 
 
 @pytest.mark.parametrize("damage", ["identity", "gate_bytes"])
@@ -193,10 +202,13 @@ def _checkpoint_request(
     sampling=None,
     posture="development",
     frs_vintages=None,
+    allow_no_household_land=True,
 ):
     """A dense request over a fresh stand-in checkpoint at ``clones``, built
     in the release ``posture`` its sidecar records, over ``frs_vintages``
-    where it records pooled years (microcosm#1765)."""
+    where it records pooled years (microcosm#1765). The stand-in spine has no
+    WAS stage, so the request allows a build without the household land leaf
+    unless ``allow_no_household_land`` is False (microcosm#1521)."""
     spine = tmp_path / "spine"
     spine.mkdir(parents=True)
     path, sidecar_path, gates_path, _ = _write_checkpoint(
@@ -226,6 +238,7 @@ def _checkpoint_request(
             str(tmp_path / "out"),
             "--epochs",
             "8",
+            *(("--allow-no-household-land",) if allow_no_household_land else ()),
             *extra,
         ]
     )
@@ -247,10 +260,10 @@ def stand_in_engine(monkeypatch):
 def spine_request(tmp_path, toy_ladder, stand_in_engine, monkeypatch):
     """Dense requests over an in-graph spine (``--spine-request``).
 
-    The roster checks and the spine's own preparation stand in, so these
-    tests read the request's plumbing alone (test_uk_spine_posture and
-    test_uk_full_build_cli check the packaged roster, geography-first since
-    microcosm#931): the stand-in composes the
+    The spine's own preparation stands in, so these tests read the request's
+    plumbing alone: the stand-in composes the packaged spec's roster, which
+    stage ``calibration.household_base`` checks in the preparation
+    (2.1 · 2; test_uk_full_build_cli checks other rosters), and the
     declared spine at the request's ``--n-clones``, ``--sample-fraction`` and
     ``--sample-seed``, as the spine build does, with the geography block a
     synthetic request composes, over the toy conditioned supports under the
@@ -261,6 +274,7 @@ def spine_request(tmp_path, toy_ladder, stand_in_engine, monkeypatch):
     """
     from types import SimpleNamespace
 
+    from microcosm.build.country_spec import load_country_spec
     from microcosm.build.uk_runtime import graph as uk_graph
     from microcosm.build.uk_runtime.country_adapter import (
         UK_SYNTHETIC_SUPPORT_REGISTER,
@@ -270,8 +284,7 @@ def spine_request(tmp_path, toy_ladder, stand_in_engine, monkeypatch):
         toy_conditioned_support_payloads,
     )
 
-    monkeypatch.setattr(cli, "_require_geography_first_spine", lambda args: None)
-    monkeypatch.setattr(cli, "require_geography_first_spine", lambda *a, **k: None)
+    packaged_stages = tuple(load_country_spec("uk").sources.stages)
     requests = []
 
     def composed(raw):
@@ -286,7 +299,7 @@ def spine_request(tmp_path, toy_ladder, stand_in_engine, monkeypatch):
             graph=graph,
             kernels=uk_graph.uk_registry(graph=graph),
             sources={},
-            stages=(),
+            stages=packaged_stages,
             stage_names=uk_graph.uk_spine_endpoint(graph).stage_names,
             engine_identity="fixture",
             frs_release=SimpleNamespace(time_period="2023"),
@@ -413,6 +426,83 @@ def test_a_spine_gives_the_run_its_clone_count(route, request, tmp_path, monkeyp
     assert prepared.bindings["configuration"]["n_clones"] == 7
 
 
+def test_the_packaged_dense_line_composes_the_leaves_that_read_the_home(
+    request, tmp_path
+):
+    """The packaged spine writes the area home values' keyed point, so the
+    dense line composes the household land leaf (microcosm#1521), which reads
+    the spine's clone index. The leaf composes only where the population
+    carries that point: a spine change that dropped it would skip the leaf,
+    and the build would export no land column. This test fails first.
+
+    The same holds for the main-home purchase report, which composes where
+    the population carries every column it reads: the home's value, region
+    and tenure, the source household, the two purchase rates and the two
+    flags of the property purchases stage, and each person's age and
+    reference person flag."""
+    from microcosm.build.uk_runtime import (
+        household_land_leaf,
+        purchase_report_leaf,
+    )
+    from microcosm.build.uk_runtime.household_land_overlay import DEFAULT_COLUMNS
+
+    args = _dense_args("spine_request", request, tmp_path, clones=2)
+    prepared = cli.prepare_full_build(args)
+    (inputs,) = prepared.full.graph.node(household_land_leaf.NODE_ID).inputs
+    assert DEFAULT_COLUMNS.clone in inputs.columns
+    assert "allow_no_household_land" not in prepared.bindings
+    node = prepared.full.graph.node(purchase_report_leaf.NODE_ID)
+    needed = purchase_report_leaf.purchase_report_input_columns()
+    assert {slice_.entity: set(slice_.columns) for slice_ in node.inputs} == {
+        "household": set(needed["household"]),
+        "person": set(needed["person"]),
+    }
+    # The report writes no column.
+    assert node.outputs == ()
+    # The node binds the engine whose schedule its report charges at, and the
+    # leaf is no ancestor of the calibrated gates, so the solve does not see it.
+    assert node.params["engine_identity"]
+    # It also binds the solve's year, whose schedule the report's check of
+    # the first purchase share charges at.
+    assert node.params["calibration_year"] == args._calibration_year
+    ids = [n.id for n in prepared.full.graph.nodes]
+    assert ids.index(household_land_leaf.NODE_ID) < ids.index(node.id)
+    assert node.id not in {
+        n.id
+        for n in cli._through(prepared.full.graph, "uk.full.gates.calibrated").nodes
+    }
+
+
+def test_a_stand_in_without_the_keyed_point_builds_only_with_its_leave(
+    request, tmp_path
+):
+    """The stand-in checkpoint's spine has no WAS stage, so its population
+    lacks the area home values' keyed point. Without
+    --allow-no-household-land the dense line refuses it when the graph is
+    composed, before any node runs (microcosm#1521). With it, the build
+    composes no land leaf, and its request records the leave."""
+    from microcosm.build.uk_runtime import (
+        household_land_leaf,
+        purchase_report_leaf,
+    )
+
+    pytest.importorskip("tables")
+    request.getfixturevalue("stand_in_engine")
+    ladder = request.getfixturevalue("toy_ladder")[1]
+    refused = _checkpoint_request(
+        tmp_path / "refused", ladder, allow_no_household_land=False
+    )
+    with pytest.raises(ValueError, match="main_residence_value_slice_point"):
+        cli.prepare_full_build(refused)
+    allowed = cli.prepare_full_build(_checkpoint_request(tmp_path / "allowed", ladder))
+    nodes = {node.id for node in allowed.full.graph.nodes}
+    assert household_land_leaf.NODE_ID not in nodes
+    # The main-home purchase report reads the home too, and the same leave
+    # skips it.
+    assert purchase_report_leaf.NODE_ID not in nodes
+    assert allowed.bindings["allow_no_household_land"] is True
+
+
 @pytest.mark.parametrize("route", ROUTES)
 def test_an_asserted_clone_count_other_than_the_spines_is_refused(
     route, request, tmp_path
@@ -519,7 +609,10 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     its spine's (microcosm#931), so a release candidate on a sampled spine is
     refused at preparation, where the spine's sampling is read (its sidecar's,
     or the request's own --sample-fraction), and a candidate build on it
-    records the spine's rung and seed, its identity digest among them."""
+    records the spine's rung and seed, its identity digest among them. On a
+    household base read from a file the refusal is the household-base
+    stage's check run's, which takes the base's sampling as its reduction
+    and refuses a reduced release candidate when it opens (2.1 · 1)."""
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
     # A seed other than the role's default (578), so a seed the run did not
@@ -535,10 +628,15 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     release = _dense_args(
         route, request, tmp_path, "--release-candidate", *supports, sampling=sampling
     )
-    with pytest.raises(ValueError, match="Sampled builds cannot request release"):
+    refusal = (
+        "a reduced build cannot be a release candidate"
+        if route == "input_h5"
+        else "Sampled builds cannot request release"
+    )
+    with pytest.raises(ValueError, match=refusal):
         cli.prepare_full_build(release)
-    assert (release.sample_fraction, release.n_clones) == (0.1, 1)
     if route == "spine_request":
+        assert (release.sample_fraction, release.n_clones) == (0.1, 1)
         (raw,) = request.getfixturevalue("spine_request").requests
         assert raw.release_candidate is True and raw.sample_fraction == 0.1
     candidate = _dense_args(route, request, tmp_path / "candidate", sampling=sampling)
@@ -572,6 +670,21 @@ _BINDING_FAILURES = [
         for system in SYSTEMS
     ),
 ]
+
+
+def _release_candidate_refusal(prepare) -> str:
+    """Call ``prepare``, which stage ``calibration.household_base`` must stop
+    on its release-candidate entry alone: that entry's one failure, the
+    refusal's message (2.1 · 2)."""
+    from microcosm.build.check_run import StageBlockedError
+
+    with pytest.raises(StageBlockedError) as stopped:
+        prepare()
+    assert stopped.value.stopped_at == "calibration.household_base"
+    (result,) = stopped.value.results
+    assert result.blocking == ("uk_local_household_base_release_candidate",)
+    (message,) = result.verdicts["uk_local_household_base_release_candidate"].failures
+    return message
 
 
 def _as_release_spine(sidecar_path, block) -> None:
@@ -778,10 +891,9 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
     _as_release_spine(args.input_sidecar, block)
     if edit is not None:
         edit(args.input_sidecar)
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(args)
-    assert str(refused.value) == _RELEASE_CANDIDATE_SPINE + "; ".join(failures) + "."
-    assert "0" * 16 not in str(refused.value)
+    refusal = _release_candidate_refusal(lambda: cli.prepare_full_build(args))
+    assert refusal == _RELEASE_CANDIDATE_SPINE + "; ".join(failures) + "."
+    assert "0" * 16 not in refusal
     candidate = _checkpoint_request(
         tmp_path / "candidate",
         toy_ladder[1],
@@ -878,8 +990,7 @@ def test_a_release_candidate_on_a_spine_request_is_refused(
 
     monkeypatch.setattr(cli, "uk_full_graph", composed)
     args = spine_request(["--n-clones", str(clones)], "--release-candidate")
-    with pytest.raises(ValueError) as refused:
-        cli.prepare_full_build(args)
+    refusal = _release_candidate_refusal(lambda: cli.prepare_full_build(args))
     failures = [
         *(
             []
@@ -895,7 +1006,7 @@ def test_a_release_candidate_on_a_spine_request_is_refused(
         *_BINDING_FAILURES[3:],
         "its geography binding's register is not 'sources.yaml'",
     ]
-    assert str(refused.value) == _RELEASE_CANDIDATE_SPINE + "; ".join(failures) + "."
+    assert refusal == _RELEASE_CANDIDATE_SPINE + "; ".join(failures) + "."
     (raw,) = spine_request.requests
     assert raw.release_candidate is True and raw.n_clones == clones
 
@@ -1108,6 +1219,15 @@ def test_a_spine_requests_binding_carries_the_block_its_preparation_composes(
         uk_spine_geography_binding,
         uk_spine_geography_binding_failures,
     )
+    from microcosm.build.uk_runtime.household_base_checks import (
+        household_base_release_candidate,
+    )
+
+    def release_failures(binding, **doctrine):
+        return household_base_release_candidate(
+            local_release_candidate=True, binding=binding, **doctrine
+        )
+
     from test_support.microcosm_build.uk_conditioned_support_fixtures import (
         toy_conditioned_support_payloads,
     )
@@ -1129,29 +1249,22 @@ def test_a_spine_requests_binding_carries_the_block_its_preparation_composes(
     assert (
         uk_spine_geography_binding_failures(binding["geography"], clone_count=15) == ()
     )
-    assert cli._require_release_candidate_spine(binding, clone_count=15) is None
+    assert release_failures(binding, clone_count=15) == ()
     bare = cli._requested_spine_binding(raw, None)
     assert bare["geography"] == {"geographic_clone_count": 15}
-    with pytest.raises(ValueError, match="it records no geography binding"):
-        cli._require_release_candidate_spine(bare, clone_count=15)
+    (refusal,) = release_failures(bare, clone_count=15)
+    assert "it records no geography binding" in refusal
     # The binding carries the spine's FRS years, the anchor alone unless the
     # request pools more; a release holds them to the doctrine's
     # (microcosm#1765).
     assert binding["frs_vintages"] == ["2024_25"]
-    assert (
-        cli._require_release_candidate_spine(
-            binding, clone_count=15, frs_vintages=("2024_25",)
-        )
-        is None
-    )
+    assert release_failures(binding, clone_count=15, frs_vintages=("2024_25",)) == ()
     pooled = cli._requested_spine_binding(
         SimpleNamespace(**vars(raw), frs_years=["2022", "2023", "2024"]), block
     )
     assert pooled["frs_vintages"] == ["2022_23", "2023_24", "2024_25"]
-    with pytest.raises(ValueError, match=r"its FRS years are \['2022_23'"):
-        cli._require_release_candidate_spine(
-            pooled, clone_count=15, frs_vintages=("2024_25",)
-        )
+    (refusal,) = release_failures(pooled, clone_count=15, frs_vintages=("2024_25",))
+    assert "its FRS years are ['2022_23'" in refusal
     # A bound spine's sidecar without the record pooled the anchor alone.
     assert cli._bound_spine_binding({"geographic_clone_count": 15})["frs_vintages"] == [
         "2024_25"

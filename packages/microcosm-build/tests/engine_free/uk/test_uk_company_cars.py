@@ -32,6 +32,17 @@ from microcosm.build.uk_runtime.receipt_counts import (
 )
 from microcosm.build.uk_runtime.spi_income import SPI_INCOME_RECIPIENT_COLUMN
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+)
 from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
 from test_support.microcosm_build.uk_company_cars import (
     COMPANY_CARS_STAGE_OPERATIONS,
@@ -40,6 +51,7 @@ from test_support.microcosm_build.uk_company_cars import (
     synthetic_company_car_statistics_payload,
     synthetic_was_company_car_tab,
 )
+from test_support.microcosm_build.uk_donor_aging import step_engine_indices
 
 CAP = 5_000.0
 
@@ -56,9 +68,13 @@ def spec():
 
 @pytest.fixture(scope="module")
 def donor(spec):
-    return stage.clean_was_company_car_donor(
-        synthetic_was_company_car_tab(), columns=spec.columns
-    ).grown(1.2)
+    return stage.age_company_car_donor(
+        stage.clean_was_company_car_donor(
+            synthetic_was_company_car_tab(), columns=spec.columns
+        ),
+        company_cars_stage_spec(),
+        indices=step_engine_indices(1.2),
+    )
 
 
 def _replaced(kind: str, **changes):
@@ -152,7 +168,16 @@ def test_the_donor_keeps_company_cars_with_a_price_only(spec) -> None:
     assert donor.price.tolist() == [45_000.0]
     assert donor.is_electric.tolist() == [True]
     assert donor.weight.tolist() == [100.0]
-    assert donor.grown(1.5).price.tolist() == [67_500.0]
+    aged = stage.age_company_car_donor(
+        donor, company_cars_stage_spec(), indices=step_engine_indices(1.5)
+    )
+    assert aged.price.tolist() == [67_500.0]
+    assert aged.is_electric.tolist() == [True]
+    assert aged.receipt["donor_aging"]["plan"] == "uk:company_cars"
+    # One car: the receipt withholds its level.
+    (group,) = aged.receipt["donor_aging"]["groups"]
+    assert group["legs"][0]["donor_level_before"] is None
+    assert donor.price.tolist() == [45_000.0]
     with pytest.raises(stage.CompanyCarsError, match="lacks"):
         stage.clean_was_company_car_donor(
             person.drop(columns="LISTPR3R8"), columns=spec.columns
@@ -657,7 +682,7 @@ def _transform(statistics):
         engine=_UKEngine(),
         donor_person=synthetic_was_company_car_tab(),
         statistics=statistics,
-        price_growth=1.2,
+        aging_indices=step_engine_indices(1.2),
         contribution_cap=CAP,
         benefits=_benefits,
     )
@@ -1328,3 +1353,74 @@ def test_the_declaration_names_the_2024_25_record_sets() -> None:
         check_company_car_statistics_declaration(
             declared, stage="company_cars", period=2025
         )
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _company_cars_frame():
+    """The stage's frame, each tape row with a car given a side trade whose
+    profit is just below its drawn pay.
+
+    Its UC gainful self-employment is off at the drawn pay. The carve-out
+    lowers the pay below the profit, so the stage turns it on and changes
+    every number column it writes; the columns it leaves unchanged are those it
+    does not write.
+    """
+
+    frame = _stage_frame(households=200)
+    person = frame.table("person").copy()
+    side_trade = person[SPI_INCOME_RECIPIENT_COLUMN] & (
+        person["frs_company_car_price_band"] > 0
+    )
+    person.loc[side_trade, "employment_status"] = "FT_EMPLOYED"
+    person.loc[side_trade, "self_employment_income"] = (
+        person.loc[side_trade, "employment_income"] - 1.0
+    )
+    person.loc[side_trade, stage.UC_GAINFUL_SELF_EMPLOYMENT] = False
+    return with_receipts(
+        with_platform_independent_floats(frame.replace_tables(person=person))
+    )
+
+
+def _impute_company_cars(frame):
+    return _transform(synthetic_company_car_statistics())(frame)
+
+
+#: The stage, which also runs ``impute_company_cars`` and, from it, each call of
+#: ``_frame_with``: the two frames the stand-in benefit calculator prices and the
+#: result. It adds columns to the person table. It fits no model and its stored
+#: values go through no BLAS product, but its list prices are interpolated by
+#: ``np.interp``, which macOS arm64 computes with a fused multiply-add, so its
+#: result's floats are rounded before they are digested.
+_SHARING_STEPS = {
+    "company_cars.UKCompanyCarsStageTransform.__call__": SharingStep(
+        run=_impute_company_cars,
+        source=_company_cars_frame,
+        digest="a9fb6b93ac46e38e1bb3da12278888ed83650aae7c9c78ee42966ed9b6fa3dac",
+        digest_rounded=True,
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

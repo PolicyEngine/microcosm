@@ -17,8 +17,10 @@ columns for every vintage.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,12 @@ from microcosm.build.source_pool import (
 from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
 )
+from microcosm.build.us_runtime.asec_household_type import (
+    ASEC_HOUSEHOLD_KIND_COLUMN,
+    ASEC_HOUSEHOLD_KIND_STORAGE,
+    ASEC_HOUSEHOLD_KINDS,
+    invalid_household_kinds,
+)
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.frame import (
     MICROUNIT_REQUIRED_COLUMNS,
@@ -45,6 +53,8 @@ from microcosm.frame import (
     WeightKind,
     Weights,
     assign_us_unit_structure,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
 )
 
 __all__ = [
@@ -114,6 +124,13 @@ def pool_asec_sources(
 ) -> PooledAsecSource:
     """Pool raw ASEC source years before unit construction.
 
+    Each year's full household table needs unique, nonmissing H_SEQ values
+    and finite, nonnegative HSUP_WGT weights, even with a household limit.
+
+    When present, HRHTYPE accepts integer and floating-point columns and
+    object columns of Python or NumPy integers or floats. Validate exact
+    codes before converting them to int64.
+
     Shares are resolved at the weighted-person-population level. If no source
     declares shares, every year receives equal share. When ``anchor_year`` is
     provided, total population is anchored to that source year's weighted
@@ -126,9 +143,17 @@ def pool_asec_sources(
     years = [source.year for source in source_list]
     require_unique_years(years, label="ASEC")
     shares = resolve_shares([source.share for source in source_list], label="ASEC")
-    raw_inputs = [
-        _prepare_year_input(source, weight_scale=weight_scale) for source in source_list
-    ]
+    raw_inputs = [_prepare_year_input(source) for source in source_list]
+    _prepare_household_kinds(
+        {
+            year: prepared["household"]
+            for year, prepared in zip(years, raw_inputs, strict=True)
+        }
+    )
+    for prepared in raw_inputs:
+        prepared["raw_person_population"] = _raw_person_population(
+            prepared["person"], prepared["household"], weight_scale=weight_scale
+        )
     target_population = anchor_total(
         years,
         [float(prepared["raw_person_population"]) for prepared in raw_inputs],
@@ -216,14 +241,23 @@ def build_pooled_asec_unit_frame(
     # Keep raw household tenure through unit construction.  The archived eCPS
     # housing stage maps H_TENURE directly; SPM_TENMORTSTATUS is a distinct
     # concept and cannot reconstruct rent-free occupancy (H_TENURE == 3).
-    frame = _attach_household_attributes(frame, ("state_fips", "H_TENURE"))
+    # The source producer retains HRHTYPE, including positively weighted
+    # group quarters. Carry it through the person-only unit constructor so
+    # household targets can distinguish housing units from those records.
+    frame = _attach_household_attributes(
+        frame, ("state_fips", "H_TENURE", ASEC_HOUSEHOLD_KIND_COLUMN)
+    )
     return frame, pooled.metadata
 
 
-def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str, Any]:
+def _prepare_year_input(source: AsecSource) -> dict[str, Any]:
     tables = load_asec_h5_tables(source.path)
     person = tables["person"].reset_index(drop=True)
     household = tables["household"].reset_index(drop=True)
+    if ASEC_HOUSEHOLD_KIND_COLUMN in person:
+        raise ValueError(
+            f"ASEC {source.year} person table must not carry {ASEC_HOUSEHOLD_KIND_COLUMN}."
+        )
     census_person_columns: dict[str, Any] | None = None
     if source.census_person_source is not None:
         # Before the relationship recode (which prefers a source A_EXPRRP) and
@@ -238,12 +272,187 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
     person, relationship_source = _with_relationship_recode(person)
     _require_columns(person, ("PH_SEQ", *MICROUNIT_REQUIRED_COLUMNS), label="person")
     _require_columns(household, ("H_SEQ", "HSUP_WGT"), label="household")
+    _prepare_household_keys_and_weights(household, year=source.year)
 
     if source.max_households is not None:
         keep = set(household["H_SEQ"].head(source.max_households).tolist())
         household = household[household["H_SEQ"].isin(keep)].copy()
         person = person[person["PH_SEQ"].isin(keep)].copy()
 
+    return {
+        "person": person.reset_index(drop=True),
+        "household": household.set_index("H_SEQ"),
+        "relationship_recode_source": relationship_source,
+        "census_person_columns": census_person_columns,
+    }
+
+
+def _prepare_household_keys_and_weights(household: pd.DataFrame, *, year: int) -> None:
+    """Check all rows before sampling and convert weights once for both maps."""
+    ids = household["H_SEQ"]
+    if ids.dtype == object:
+        missing = ids.map(_object_id_unusable).to_numpy(dtype=bool)
+    else:
+        missing = ids.isna().to_numpy(dtype=bool) | _float_nan(ids)
+    if missing.any():
+        rows = ids.index[missing][:5].tolist()
+        raise ValueError(
+            f"ASEC {year} household H_SEQ has {int(missing.sum())} missing or "
+            f"unusable value(s) (zero-based rows {rows})."
+        )
+    repeated = ids.duplicated(keep=False)
+    if repeated.any():
+        examples = _shown(ids[repeated].unique()[:5].tolist())
+        raise ValueError(
+            f"ASEC {year} household H_SEQ has {int(repeated.sum())} rows with "
+            f"repeated IDs (examples {examples})."
+        )
+
+    weights = household["HSUP_WGT"]
+    if weights.dtype.kind in "iuf":
+        # Compared in the column's own precision: a long double negative too
+        # small for a float would otherwise round to -0.0 and pass.
+        negative = weights.lt(0).fillna(False).to_numpy(dtype=bool)
+        values = weights.to_numpy(dtype=float, na_value=np.nan)
+    else:
+        negative = np.zeros(len(weights), dtype=bool)
+        values = weights.map(_parse_household_weight).to_numpy(
+            dtype=float, na_value=np.nan
+        )
+    invalid = ~np.isfinite(values) | (values < 0) | negative
+    if invalid.any():
+        bad = household.loc[invalid, ["H_SEQ", "HSUP_WGT"]].head(5)
+        examples = ", ".join(
+            f"H_SEQ {_shown_value(hid)}: {_shown_value(weight)}"
+            for hid, weight in bad.itertuples(index=False, name=None)
+        )
+        raise ValueError(
+            f"ASEC {year} household HSUP_WGT has {int(invalid.sum())} invalid "
+            "value(s). Weights must be finite, nonnegative numbers. "
+            f"Examples {examples}."
+        )
+    # Adding 0.0 turns a stored -0.0 into 0.0, so no weight carries a sign.
+    household["HSUP_WGT"] = values + 0.0
+
+
+def _object_id_unusable(value: Any) -> bool:
+    """A missing or unusable key in an object ID column.
+
+    Checked one value at a time: pandas' own missing check raises on a
+    signaling Decimal NaN and passes a masked value or an array.
+    """
+    if isinstance(value, np.ndarray):  # arrays, including np.ma.masked
+        return True
+    if isinstance(value, Decimal):
+        return value.is_nan()
+    if not pd.api.types.is_scalar(value):
+        return True
+    return bool(pd.isna(value))
+
+
+def _float_nan(values: pd.Series) -> np.ndarray:
+    """IEEE NaN in a float column, which a nullable dtype need not mark missing."""
+    if values.dtype.kind != "f":
+        return np.zeros(len(values), dtype=bool)
+    return np.isnan(values.to_numpy(dtype=float, na_value=np.nan))
+
+
+def _shown(values: list[Any]) -> str:
+    """Render up to five values for a message."""
+    return f"[{', '.join(_shown_value(value) for value in values[:5])}]"
+
+
+def _shown_value(value: Any) -> str:
+    """Render one value in at most 40 characters, even one too large to print."""
+    try:
+        text = str(value)
+    except ValueError:
+        return f"<{type(value).__name__} too large to show>"
+    return text if len(text) <= 40 else f"{text[:37]}..."
+
+
+#: Plain decimal notation: digits with an optional point and exponent. No
+#: underscores, no "inf" or "nan", ASCII digits only.
+_WEIGHT_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def _is_plain_number_type(kind: type) -> bool:
+    """Python's int and float and numpy's own integer and float scalars.
+
+    Exact types only: a subclass can override the conversion it reports, and
+    bool, numpy's bool and timedelta64 (which subclasses np.integer) are not
+    numbers here.
+    """
+    if kind is int or kind is float:
+        return True
+    return (
+        kind.__module__ == "numpy"
+        and issubclass(kind, (np.integer, np.floating))
+        and not issubclass(kind, np.timedelta64)
+    )
+
+
+def _parse_household_weight(value: Any) -> float:
+    """Read one stored weight: a real number or numeric text.
+
+    Weights are Python and numpy integer and float scalars, ``Decimal``, and
+    plain decimal text (str, or ASCII bytes). Booleans, dates, durations,
+    arrays, subclasses and every other object are not. Text is read exactly,
+    and a negative is refused in its own precision, so "-1e-400" or a long
+    double too small for a float stays negative instead of rounding to -0.0.
+    """
+    kind = type(value)
+    try:
+        if kind is bytes:
+            value, kind = value.decode("ascii"), str
+        if kind is str:
+            text = value.strip()
+            if _WEIGHT_TEXT.fullmatch(text) is None:
+                return np.nan
+            value, kind = Decimal(text), Decimal
+        if kind is Decimal:
+            if not value.is_finite():
+                return np.nan
+            return -1.0 if value < 0 else float(value)
+        if _is_plain_number_type(kind):
+            return -1.0 if value < 0 else float(value)
+    except (InvalidOperation, OverflowError, UnicodeDecodeError, ValueError):
+        return np.nan
+    return np.nan
+
+
+def _prepare_household_kinds(households: Mapping[int, pd.DataFrame]) -> None:
+    """Validate every retained household row before any join can hide it."""
+    column = ASEC_HOUSEHOLD_KIND_COLUMN
+    present = {year for year, table in households.items() if column in table}
+    if not present:
+        return
+    absent = households.keys() - present
+    if absent:
+        raise ValueError(
+            f"ASEC {column} is present in years {sorted(present)} "
+            f"and absent in years {sorted(absent)}."
+        )
+
+    for year, household in households.items():
+        if (household.columns == column).sum() > 1:
+            raise ValueError(
+                f"ASEC {year} household table has duplicate {column} columns."
+            )
+        kinds = household[column]
+        invalid, storage = invalid_household_kinds(kinds, ASEC_HOUSEHOLD_KINDS)
+        if invalid.any():
+            ids = household.index[invalid][:5].tolist()
+            raise ValueError(
+                f"ASEC {year} {column} requires valid codes for H_SEQ {ids} "
+                f"(observed {storage}). {ASEC_HOUSEHOLD_KIND_STORAGE}"
+            )
+        household[column] = kinds.astype("int64")
+
+
+def _raw_person_population(
+    person: pd.DataFrame, household: pd.DataFrame, *, weight_scale: float
+) -> float:
     raw_weights = _household_weights_by_raw_id(household, weight_scale=weight_scale)
     person_weights = person["PH_SEQ"].map(raw_weights).astype(float)
     if person_weights.isna().any():
@@ -251,13 +460,7 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         raise ValueError(
             f"ASEC person rows reference household ids missing from household: {missing}."
         )
-    return {
-        "person": person.reset_index(drop=True),
-        "household": household.reset_index(drop=True),
-        "raw_person_population": float(person_weights.sum()),
-        "relationship_recode_source": relationship_source,
-        "census_person_columns": census_person_columns,
-    }
+    return float(person_weights.sum())
 
 
 def _remap_source_year(
@@ -269,7 +472,7 @@ def _remap_source_year(
     weight_scale: float,
 ) -> tuple[pd.DataFrame, int]:
     household_map, next_offset = US_ASEC_POOL_ID_RULE.numbering(
-        household["H_SEQ"], offset=household_offset
+        household.index, offset=household_offset
     )
     raw_weights = _household_weights_by_raw_id(household, weight_scale=weight_scale)
 
@@ -279,32 +482,22 @@ def _remap_source_year(
     result["source_person_id"] = _source_person_id(result)
     result["source_row_id"] = np.arange(len(result), dtype=np.int64)
     if "GESTFIPS" in household:
-        state_by_household = (
-            household[["H_SEQ", "GESTFIPS"]]
-            .drop_duplicates("H_SEQ")
-            .set_index("H_SEQ")["GESTFIPS"]
-        )
         result["state_fips"] = (
             result["source_household_id"]
-            .map(state_by_household)
+            .map(household["GESTFIPS"])
             .astype("int64")
             .to_numpy()
         )
-    if "H_TENURE" in household:
-        tenure_by_household = (
-            household[["H_SEQ", "H_TENURE"]]
-            .drop_duplicates("H_SEQ")
-            .set_index("H_SEQ")["H_TENURE"]
-        )
-        result["H_TENURE"] = result["source_household_id"].map(tenure_by_household)
-        if result["H_TENURE"].isna().any():
+    for column in ("H_TENURE", ASEC_HOUSEHOLD_KIND_COLUMN):
+        if column not in household:
+            continue
+        result[column] = result["source_household_id"].map(household[column])
+        if result[column].isna().any():
             missing = (
-                result.loc[result["H_TENURE"].isna(), "source_household_id"]
-                .head()
-                .tolist()
+                result.loc[result[column].isna(), "source_household_id"].head().tolist()
             )
             raise ValueError(
-                f"ASEC H_TENURE is missing for source household id(s): {missing}."
+                f"ASEC {column} is missing for source household id(s): {missing}."
             )
     result["PH_SEQ"] = result["PH_SEQ"].map(household_map).astype("int64")
     result["household_id"] = result["PH_SEQ"]
@@ -314,14 +507,15 @@ def _remap_source_year(
     return result, next_offset
 
 
+@fragmentation_warnings_silenced()
 def _attach_household_attributes(frame: Frame, columns: tuple[str, ...]) -> Frame:
     person = frame.table("person")
     available = [column for column in columns if column in person]
     if not available:
         return frame
 
-    household = frame.table("household").copy()
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    household = copy_for_pandas_writes(frame.table("household"))
+    output_person = person
     for column in available:
         values = person.groupby("person_household_id", sort=True)[column]
         low = values.min()
@@ -339,16 +533,8 @@ def _attach_household_attributes(frame: Frame, columns: tuple[str, ...]) -> Fram
             .astype(person[column].dtype)
             .to_numpy()
         )
-        tables["person"] = tables["person"].drop(columns=[column])
-    tables["household"] = household
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+        output_person = output_person.drop(columns=[column])
+    return frame.replace_tables(person=output_person, household=household)
 
 
 def _household_weights_for_pooled_person(person: pd.DataFrame) -> Weights:
@@ -368,14 +554,7 @@ def _household_weights_for_pooled_person(person: pd.DataFrame) -> Weights:
 def _household_weights_by_raw_id(
     household: pd.DataFrame, *, weight_scale: float
 ) -> pd.Series:
-    weights = (
-        household[["H_SEQ", "HSUP_WGT"]]
-        .drop_duplicates("H_SEQ")
-        .set_index("H_SEQ")["HSUP_WGT"]
-    )
-    return pd.to_numeric(weights, errors="coerce").fillna(0.0).astype(float) * float(
-        weight_scale
-    )
+    return household["HSUP_WGT"] * float(weight_scale)
 
 
 def _source_person_id(person: pd.DataFrame) -> pd.Series:
