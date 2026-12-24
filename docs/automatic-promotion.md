@@ -7,8 +7,9 @@ which `microcosm-verify-release-build` writes into the build folder and lists
 in its `release_manifest.json`. The report decides whether the build is
 uploaded, and whether it becomes its release's current build. A release's
 builds are verified when `microcosm.build.build_verification.release_is_verified`
-says so for its folder: the US and UK national and local-area releases,
-without their source-enrichment builds. Every other release is uploaded and
+says so for its folder: the US national and local-area releases and the UK
+national and dense releases (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`), without their source-enrichment builds; the UK `local-k<N>`
+releases are not verified. Every other release is uploaded and
 promoted as [the release contract](release-contract.md#promotion) describes.
 
 The code is in `microcosm.build.release_publication`: `verified_build` reads

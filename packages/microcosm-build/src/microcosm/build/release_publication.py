@@ -66,8 +66,9 @@ publication with ``make_current`` needs no record of its own: its
 calibration diagnostics submission already names the build it made current.
 
 A build of a release whose builds are verified
-(``microcosm.build.build_verification.release_is_verified``: the two national
-and two local-area releases) is uploaded only from a folder that
+(``microcosm.build.build_verification.release_is_verified``: the US national
+and local-area releases and the UK national and dense releases) is uploaded
+only from a folder that
 ``microcosm-verify-release-build`` verified: its ``release_manifest.json``
 lists ``verification_report.json`` and ``check_results.json``, the report
 names the folder's release and build, and its digests match
@@ -308,7 +309,7 @@ _OFFLINE_REFUSAL = (
 CHECK_RESULTS_ROLE = "check_results"
 #: The parts whose ``<part>.current_build`` stage compares a verified build
 #: with its release's current build: the national releases' and the
-#: local-area releases'.
+#: local-area releases' (US local and UK dense).
 _PROMOTION_PARTS = ("national_promotion", "local_promotion")
 
 

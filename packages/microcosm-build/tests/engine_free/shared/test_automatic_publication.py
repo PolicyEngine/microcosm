@@ -804,20 +804,22 @@ def test_a_build_withdrawn_before_the_hand_over_is_not_promoted(
     assert client.release_requests == []
 
 
+@pytest.mark.parametrize("reason", [None, REASON], ids=["no-reason", "reason"])
 def test_a_release_without_verification_sends_a_given_reason(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, reason
 ) -> None:
-    """The evidence release's builds are not verified: they are promoted as
-    before, and a reason is checked and sent."""
+    """The evidence release's builds are not verified: a build without a
+    report is promoted without a reason, as before (a verified release's
+    would be refused), and a given reason is checked and sent."""
     release = "microcosm-us-2024-evidence"
     client = _promote(tmp_path, monkeypatch, verified=False, release=release)
 
     release_publication.promote_build(
-        REPOSITORY, release, BUILD, client=client, forced_reason=REASON
+        REPOSITORY, release, BUILD, client=client, forced_reason=reason
     )
 
     (promotion,) = client.release_requests
-    assert promotion.forced_reason == REASON
+    assert promotion.forced_reason == reason
     assert promotion.verification_report_sha256 is None
 
 

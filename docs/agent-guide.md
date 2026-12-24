@@ -470,8 +470,8 @@ publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`, except that for the US and UK
-national and local-area releases the build's verification report decides at
+call to the same command with `--promote`, except that for the four releases
+whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`) the build's verification report decides at
 upload whether the build becomes current, and a promotion needs
 `--forced-reason` where the report does not allow it
 ([automatic promotion](automatic-promotion.md)); withdrawing one is
