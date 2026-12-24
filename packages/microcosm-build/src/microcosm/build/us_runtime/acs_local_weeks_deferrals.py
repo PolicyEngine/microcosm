@@ -35,12 +35,14 @@ shared declared transfer plan, which the pool lane shares.
   local predictor extension of this call alone:
   ``unemployment_compensation``, on the donor the measured ASEC ``UC_VAL``
   and on ACS rows the shared transfer's draw.
-- **The donor's post-processing.** Weeks are clipped to 0-52, rounded and set
+- **Post-processing.** Weeks are clipped to 0-52, rounded and set
   to 0 wherever ``unemployment_compensation`` is 0, the archived zero rule
   (:func:`~microcosm.build.us_runtime.weeks_unemployed.postprocess_us_weeks_unemployed_predictions`).
   Deferrals are clipped at 0 and the 401(k) deferrals set to 0 without wages
   (:func:`~microcosm.build.us_runtime.retirement_contributions.postprocess_us_retirement_contribution_predictions`).
-  Both are the rules the donor applies to its own PUF clone half.
+  The deferral rules are the ones the donor applies to its own PUF clone half.
+  The donor's PUF clone half no longer has the weeks zero rule
+  (microcosm#2340); ACS rows keep it until this lane's own review.
 - **No double counting.** The shared plan transfers
   ``traditional_ira_contributions_desired`` and
   ``self_employed_pension_contributions_desired`` (from the PUF role's
@@ -215,9 +217,9 @@ def require_acs_local_weeks_deferrals_donor(frame: Frame) -> dict[str, Any]:
         "columns": {
             column: _summary(_amounts(person, column), weights) for column in needed
         },
-        # The zero rule is the donor's rule for its PUF half; on its measured
-        # ASEC role, weeks can be positive without UC (looking for work
-        # without a claim), which the receipt counts.
+        # The zero rule is this lane's rule for ACS rows; on the donor's
+        # measured ASEC role, weeks can be positive without UC (looking for
+        # work without a claim), which the receipt counts.
         "weeks_positive_without_uc_rows": int(
             (np.nan_to_num(weeks) > 0)[np.nan_to_num(uc) <= 0].sum()
         ),
@@ -289,7 +291,7 @@ def _missing_masks(person: pd.DataFrame) -> dict[str, np.ndarray]:
 def _postprocessed(
     person: pd.DataFrame, filled: Mapping[str, np.ndarray]
 ) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Apply the donor's post-processing to the cells this pass filled."""
+    """Apply the lane's post-processing to the cells this pass filled."""
 
     person = copy_for_pandas_writes(person)
     changed: dict[str, int] = {}

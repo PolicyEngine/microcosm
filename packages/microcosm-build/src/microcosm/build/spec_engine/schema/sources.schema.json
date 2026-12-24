@@ -4708,9 +4708,6 @@
       },
       "weight": {
        "type": "string"
-      },
-      "zero_unless": {
-       "type": "string"
       }
      },
      "required": [
@@ -4721,8 +4718,7 @@
       "predictors",
       "round",
       "seed_from_build_config",
-      "weight",
-      "zero_unless"
+      "weight"
      ]
     },
     {

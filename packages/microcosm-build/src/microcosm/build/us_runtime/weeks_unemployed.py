@@ -11,8 +11,12 @@ After support cloning, the retired PUF-specific routine replaces only the PUF
 half with a QRF using age, sex, joint filing, the three tax-unit roles, and
 unemployment compensation when available.  Microcosm adds typed person weights
 and a build seed.  QRF interpolation can be fractional, so predictions are
-clipped and rounded to the integer-valued 0--52 input domain before the
-archived unemployment-compensation zero rule is applied.
+clipped and rounded to the integer-valued 0--52 input domain.
+
+The retired routine then set weeks to zero for everybody without unemployment
+compensation. Microcosm drops that rule on the PUF half (microcosm#2340): most
+people who look for work get no benefits, so the rule erased most weeks the QRF
+drew. Unemployment compensation stays a predictor.
 """
 
 from __future__ import annotations
@@ -160,6 +164,8 @@ _SOURCE = "LKWEEKS"
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _ASEC_CHANNEL = "asec"
 _PUF_CHANNEL = "puf_tax_detail"
+# The bands of every other physical channel of an assembled frame: Census rows.
+_CENSUS_BAND = "acs"
 _PREDICTOR_PREFIX = "weeks_unemployed_predictor_"
 _REQUIRED_PUF_PREDICTORS: tuple[str, ...] = (
     "age",
@@ -193,7 +199,6 @@ WEEKS_UNEMPLOYED_PUF_IMPUTATION_PARAMETERS: dict[str, object] = {
     "weight": _PERSON_WEIGHT_COLUMN,
     "clip": [0, 52],
     "round": "nearest_integer",
-    "zero_unless": "unemployment_compensation > 0",
 }
 
 
@@ -960,11 +965,6 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
         )
     predicted = postprocess_us_weeks_unemployed_predictions(
         predicted,
-        unemployment_compensation=(
-            test[_OPTIONAL_UC_PREDICTOR].to_numpy(dtype=np.float64)
-            if _OPTIONAL_UC_PREDICTOR in predictors
-            else None
-        ),
         clip=tuple(operation.parameters["clip"]),
     )
     if not (
@@ -986,17 +986,16 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
 def postprocess_us_weeks_unemployed_predictions(
     predicted: np.ndarray,
     *,
-    unemployment_compensation: np.ndarray | None,
+    unemployment_compensation: np.ndarray | None = None,
     clip: tuple[float, float] | None = None,
 ) -> np.ndarray:
-    """The archived post-processing of QRF weeks: clip, round, zero rule.
+    """Clip and round QRF weeks; with benefits given, apply the archived zero rule.
 
     Predictions are clipped to ``clip`` (by default the reviewed contract's
-    0--52) and rounded to the nearest integer;
-    with ``unemployment_compensation`` given, weeks are 0 wherever it is not
-    positive (the archived zero rule). One rule for every spine: the PUF
-    support half calls it, and the ACS local lane on its ACS rows
-    (microcosm#1720).
+    0--52) and rounded to the nearest integer. The PUF support half stops there
+    (microcosm#2340). With ``unemployment_compensation`` given, weeks are also 0
+    wherever it is not positive, the archived zero rule. Only the ACS local lane
+    gives it, on its ACS rows (microcosm#1720).
     """
 
     lower, upper = (
@@ -1255,7 +1254,9 @@ def us_weeks_unemployed_summary(
     for name in channel_roster:
         mask = channel == name
         channel_weight = float(weights[mask].sum())
-        plausibility_role = _ASEC_CHANNEL if name == _ASEC_CHANNEL else _PUF_CHANNEL
+        plausibility_role = (
+            name if name in (_ASEC_CHANNEL, _PUF_CHANNEL) else _CENSUS_BAND
+        )
         channels[name] = {
             "rows": int(np.count_nonzero(mask)),
             "positive_rows": int(np.count_nonzero(mask & positive)),
@@ -1367,7 +1368,7 @@ def _weeks_unemployed_gate_scopes(
             roster,
             source_rows,
             source_rows.copy(),
-            channel == _PUF_CHANNEL,
+            np.zeros(rows, dtype=bool),
         )
 
     clone_column = support_clone_index_column("person")
@@ -1384,12 +1385,13 @@ def _weeks_unemployed_gate_scopes(
     )
     native = clone_index == 0
     source_rows = source_channel == _ASEC_CHANNEL
-    # Native ASEC rows are the direct LKWEEKS carry. Non-native ASEC rows are
-    # the reviewed PUF-detail imputation; native non-ASEC rows are the reviewed
-    # post-transfer calibration scope. Other non-native source rows have no UC
-    # zero rule in either producer contract.
+    # Native ASEC rows are the direct LKWEEKS carry. Native non-ASEC rows are
+    # the reviewed post-transfer calibration scope, which allows weeks only with
+    # unemployment compensation. No non-native row has that rule: non-native
+    # ASEC rows are the PUF-detail imputation, which dropped it
+    # (microcosm#2340).
     source_reconciliation_rows = source_rows & native
-    uc_constraint_rows = (source_rows & ~native) | (~source_rows & native)
+    uc_constraint_rows = ~source_rows & native
     return (
         source_channel,
         roster,
@@ -1403,9 +1405,12 @@ def _weeks_unemployed_gate_scopes(
 # ``channel_weighted_mean_weeks_bands`` from its entry in us/checks.json.
 # Deliberately broad source-plausibility bands. The full official 2023 ASEC
 # source has a 3.1456% weighted positive share and 0.5234 weighted weeks per
-# person; the persisted sparse production smoke has 5.2182% / 0.9036 on ASEC
-# and 0.5594% / 0.0913 on PUF support. These floors reject a one-row or
-# effectively collapsed QRF surface while allowing support selection and
+# person; the persisted sparse production smoke has 5.2182% / 0.9036 on ASEC.
+# The PUF half has the ASEC half's bands, because its QRF trains on the ASEC half
+# and should give back about the same share. That smoke's PUF half, drawn under
+# the unemployment-compensation zero rule, had 0.5594% / 0.0913, which these
+# floors refuse (microcosm#2340). Census rows, which keep the rule, keep the
+# bands that were set for it ("acs"). The bands leave support selection and
 # adjacent ASEC vintages ample room to move.
 def us_weeks_unemployed_signal_gate(
     frame: Frame,

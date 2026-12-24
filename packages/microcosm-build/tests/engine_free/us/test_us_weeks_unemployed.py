@@ -19,6 +19,10 @@ def test_public_stage_contract_is_exactly_manifest_pinned() -> None:
         dict(spec.operations[2].parameters)
         == WEEKS_UNEMPLOYED_PUF_IMPUTATION_PARAMETERS
     )
+    # microcosm#2340: no rule ties the PUF half's weeks to benefits, and
+    # benefits still predict them.
+    assert "zero_unless" not in spec.operations[2].parameters
+    assert "unemployment_compensation" in spec.operations[2].parameters["predictors"]
     artifact = next(
         item
         for item in spec.artifacts
@@ -240,7 +244,7 @@ def test_direct_carry_maps_only_minus_one_and_rejects_invalid_values() -> None:
             )
 
 
-def test_puf_qrf_uses_seed_weights_round_clip_and_uc_zero_rule(
+def test_puf_qrf_uses_seed_weights_round_clip_and_keeps_weeks_without_benefits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _CapturingQRF.instances.clear()
@@ -256,14 +260,78 @@ def test_puf_qrf_uses_seed_weights_round_clip_and_uc_zero_rule(
         context,
     )
 
-    assert result[_OUTPUT].tolist() == [0.0, 6.0, 2.0, 0.0]
+    # The last person gets no benefits and keeps the draw, clipped to 52.
+    assert result[_OUTPUT].tolist() == [0.0, 6.0, 2.0, 52.0]
     fitted = _CapturingQRF.instances[-1]
     assert (fitted.n_estimators, fitted.seed) == (100, 918)
     assert fitted.predictors == [*_REQUIRED_PREDICTORS, "unemployment_compensation"]
     assert fitted.weights.tolist() == [2.0, 3.0]
 
 
-def test_puf_qrf_omits_uc_predictor_and_rule_when_source_is_unavailable(
+def _survey_half_and_its_copy(rows: int = 3_000) -> pd.DataFrame:
+    """A survey half with a known share of weeks, and a PUF half that copies it.
+
+    One person in 30 has weeks looking for work, and one in ten of those gets
+    benefits, so a draw that works gives the share back and a rule that needs
+    benefits loses about nine tenths of it.
+    """
+
+    rng = np.random.default_rng(2340)
+    weeks = np.zeros(rows, dtype=np.float64)
+    carriers = rng.choice(rows, size=rows // 30, replace=False)
+    weeks[carriers] = rng.integers(1, 52, size=carriers.size)
+    benefits = np.zeros(rows, dtype=np.float64)
+    benefits[carriers[: carriers.size // 10]] = 4_000.0
+    head = rng.random(rows) < 0.6
+    half = pd.DataFrame(
+        {
+            "person_weight": rng.uniform(500.0, 1_500.0, size=rows),
+            _OUTPUT: weeks,
+            _PREFIX + "age": rng.integers(16, 80, size=rows).astype(np.float64),
+            _PREFIX + "is_male": rng.random(rows) < 0.5,
+            _PREFIX + "tax_unit_is_joint": rng.random(rows) < 0.4,
+            _PREFIX + "is_tax_unit_head": head,
+            _PREFIX + "is_tax_unit_spouse": ~head,
+            _PREFIX + "is_tax_unit_dependent": np.zeros(rows, dtype=bool),
+            _PREFIX + "unemployment_compensation": benefits,
+        }
+    )
+    return pd.concat(
+        [
+            half.assign(person_support_channel="asec"),
+            half.assign(person_support_channel="puf_tax_detail"),
+        ],
+        ignore_index=True,
+    )
+
+
+def test_puf_draw_gives_a_copy_of_the_survey_half_its_weeks_back() -> None:
+    """The known-answer test of microcosm#2340, with a real fit."""
+
+    table = _survey_half_and_its_copy()
+    result = impute_us_weeks_unemployed_to_puf_support_from_manifest(
+        table,
+        _operation("impute_weeks_unemployed_to_puf_support"),
+        SourceRuntimeContext(SourceRuntimeConfig(seed=0), tables={}),
+    )
+
+    puf = table["person_support_channel"].eq("puf_tax_detail")
+    pd.testing.assert_series_equal(result.loc[~puf, _OUTPUT], table.loc[~puf, _OUTPUT])
+    weights = table.loc[puf, "person_weight"].to_numpy()
+    known = table.loc[puf, _OUTPUT].to_numpy()
+    drawn = result.loc[puf, _OUTPUT].to_numpy()
+    without_benefits = (
+        table.loc[puf, _PREFIX + "unemployment_compensation"].eq(0.0).to_numpy()
+    )
+    assert 0.6 < weights[drawn > 0].sum() / weights[known > 0].sum() < 1.6
+    assert 0.6 < weights @ drawn / (weights @ known) < 1.6
+    # Most of the people with weeks get no benefits, as in the survey half.
+    assert (
+        weights[(drawn > 0) & without_benefits].sum() > 0.5 * weights[drawn > 0].sum()
+    )
+
+
+def test_puf_qrf_omits_uc_predictor_when_source_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _CapturingQRF.instances.clear()
@@ -344,7 +412,7 @@ def test_wrapper_runs_before_and_after_support_cloning(
     _CapturingQRF.prediction = pd.DataFrame({_OUTPUT: [3.2, 9.8]})
     monkeypatch.setattr(module, "QRF", _CapturingQRF)
     supported = with_us_weeks_unemployed(_frame(), seed=7, time_period=2024)
-    assert supported.table("person")[_OUTPUT].tolist() == [2.0, 4.0, 3.0, 0.0]
+    assert supported.table("person")[_OUTPUT].tolist() == [2.0, 4.0, 3.0, 10.0]
 
 
 def test_signal_gate_requires_exact_asec_and_nondefault_integer_both_channels() -> None:
@@ -373,25 +441,50 @@ def test_signal_gate_requires_exact_asec_and_nondefault_integer_both_channels() 
     assert any("puf_tax_detail" in failure for failure in gate.failures)
 
 
-def test_signal_gate_derives_legacy_asec_puf_roster_and_constraint_scope() -> None:
+def test_signal_gate_accepts_puf_weeks_without_benefits() -> None:
     frame = _gate_frame()
     summary = us_weeks_unemployed_summary(frame)
 
     assert summary["channel_roster"] == ["asec", "puf_tax_detail"]
     assert summary["source_rows"] == 1_000
     assert summary["source_reconciliation_rows"] == 1_000
-    assert summary["uc_constraint_rows"] == 2_000
+    assert summary["uc_constraint_rows"] == 0
     assert summary["uc_constraint_mismatch_count"] == 0
-
-    person = frame.table("person").copy()
-    first_puf_carrier = person.index[
+    person = frame.table("person")
+    puf_carriers = person.loc[
         person["person_support_channel"].eq("puf_tax_detail") & person[_OUTPUT].gt(0.0)
-    ][0]
-    person.loc[first_puf_carrier, "unemployment_compensation"] = 0.0
+    ]
+    assert puf_carriers["unemployment_compensation"].eq(0.0).sum() == 48
+    assert us_weeks_unemployed_signal_gate(frame).passed
+
+
+def test_signal_gate_refuses_a_puf_half_whose_weeks_need_benefits() -> None:
+    """The half microcosm#2340 reports: weeks only for people with benefits."""
+
+    frame = _gate_frame()
+    person = frame.table("person").copy()
+    puf = person["person_support_channel"].eq("puf_tax_detail")
+    person.loc[puf & person["unemployment_compensation"].le(0.0), _OUTPUT] = 0.0
+
     gate = us_weeks_unemployed_signal_gate(module._replace_person_table(frame, person))
 
-    assert not gate.passed
-    assert any("unemployment-compensation constraint" in item for item in gate.failures)
+    assert gate.details["channels"]["puf_tax_detail"]["positive_share"] == 0.006
+    assert len(gate.failures) == 2
+    assert "puf_tax_detail weeks_unemployed positive share" in gate.failures[0]
+    assert "puf_tax_detail weeks_unemployed weighted mean weeks" in gate.failures[1]
+
+
+def test_signal_gate_grades_the_puf_half_as_the_survey_half_and_census_rows_apart() -> (
+    None
+):
+    legacy = us_weeks_unemployed_summary(_gate_frame())["channels"]
+    stacked = us_weeks_unemployed_summary(_stacked_gate_frame())["channels"]
+
+    for band in ("positive_share_band", "weighted_mean_weeks_band"):
+        assert legacy["puf_tax_detail"][band] == legacy["asec"][band]
+        assert stacked["asec"][band] == legacy["asec"][band]
+    assert stacked["acs"]["positive_share_band"] == [0.001, 0.03]
+    assert stacked["acs"]["weighted_mean_weeks_band"] == [0.01, 0.5]
 
 
 def test_signal_gate_derives_stacked_asec_acs_roster_and_reviewed_scopes() -> None:
@@ -406,7 +499,9 @@ def test_signal_gate_derives_stacked_asec_acs_roster_and_reviewed_scopes() -> No
     assert summary["source_reconciliation_rows"] == 500
     assert summary["source_invalid"] == 0
     assert summary["source_mismatch_count"] == 0
-    assert summary["uc_constraint_rows"] == 1_500
+    # The 1,000 native Census rows. The 500 ASEC clones left the scope with
+    # microcosm#2340, and eight of them have weeks without benefits.
+    assert summary["uc_constraint_rows"] == 1_000
     assert summary["uc_constraint_mismatch_count"] == 0
 
 
@@ -455,9 +550,7 @@ def test_signal_gate_rejects_collapsed_puf_share_and_weighted_weeks() -> None:
     assert any("positive share" in failure for failure in gate.failures)
 
     person.loc[puf, _OUTPUT] = 0.0
-    first_four = person.index[puf][:4]
-    person.loc[first_four, _OUTPUT] = 1.0
-    person.loc[first_four, "unemployment_compensation"] = 100.0
+    person.loc[person.index[puf][:40], _OUTPUT] = 1.0
     collapsed_weeks = module._replace_person_table(frame, person)
 
     gate = us_weeks_unemployed_signal_gate(collapsed_weeks)

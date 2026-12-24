@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: ff8afa6dd8a0d33234280ea8715a73a854d4abdd7fd9379200891e338d94a710
+  sha256: 21c1e2f975ce24552ad3eb840e5f4f519b96643df87db802b8d52f6008789240
 stage_manifest:
   version: 1
   country: us
@@ -907,7 +907,6 @@ stages:
     - 0
     - 52
     round: nearest_integer
-    zero_unless: unemployment_compensation > 0
   outputs:
   - weeks_unemployed
   nonnegative_outputs:
@@ -922,8 +921,10 @@ stages:
     calibration/puf_impute.py lines 703-785 replaces only the PUF support half with a QRF using age, sex,
     three tax-unit roles, joint filing, and unemployment compensation, caps training at 5,000 ASEC people,
     clips predictions to 0--52, and forces predictions to zero without positive unemployment compensation.
-    Microcosm pins 100 trees and typed person weights as reproducibility hardening, and rounds its interpolating
-    QRF draws back to the source's integer-week domain; no 2022 source value is filled statistically.
+    Microcosm drops that last rule, because most people who look for work get no unemployment compensation
+    and the rule erased their weeks (microcosm#2340). Microcosm pins 100 trees and typed person weights
+    as reproducibility hardening, and rounds its interpolating QRF draws back to the source's integer-week
+    domain; no 2022 source value is filled statistically.
 - stage: capital_gain_distributions
   survey: IRS SOI Sales of Capital Assets (TY2015) + Pub 1304 Table 1.4
   source: https://www.irs.gov/statistics/soi-tax-stats-sales-of-capital-assets-reported-on-individual-tax-returns

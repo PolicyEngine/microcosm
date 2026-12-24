@@ -200,7 +200,9 @@ def _gate_frame() -> Frame:
     asec_weeks = np.zeros(asec_rows, dtype=np.float64)
     asec_weeks[:30] = 17.0
     puf_weeks = np.zeros(puf_rows, dtype=np.float64)
-    puf_weeks[:12] = 16.0
+    # Sixty of 2,000 people have weeks, about the survey half's share. Twelve of
+    # them get benefits: most people who look for work get none.
+    puf_weeks[:60] = 16.0
     unemployment_compensation = np.zeros(person_count, dtype=np.float64)
     unemployment_compensation[asec_rows : asec_rows + 12] = 100.0
     person = pd.DataFrame(
@@ -292,9 +294,8 @@ def _stacked_gate_frame() -> Frame:
     source[:18] = 17.0
     person["LKWEEKS"] = source
     unemployment_compensation = np.zeros(len(person), dtype=np.float64)
-    unemployment_compensation[
-        asec_native_rows : asec_native_rows + 12
-    ] = 100.0
+    # Four of the twelve ASEC clones with weeks get benefits.
+    unemployment_compensation[asec_native_rows : asec_native_rows + 4] = 100.0
     person["unemployment_compensation"] = unemployment_compensation
     return module._replace_person_table(frame, person)
 
