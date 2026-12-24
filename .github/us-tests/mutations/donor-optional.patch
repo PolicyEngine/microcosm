@@ -1,0 +1,10 @@
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -1781,6 +1781,7 @@
+     """
+ 
+     if args.acs_h5 is None:
++        return base, None
+         raise ValueError(
+             "The housing inputs need --acs-h5, the pinned ACS 2022 donor. The "
+             "build draws rent and property tax again for every base, because a "
