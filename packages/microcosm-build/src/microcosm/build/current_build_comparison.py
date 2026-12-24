@@ -297,6 +297,10 @@ def current_build_comparison(
             "release": release,
             "candidate": {"build": candidate_build, "folder": str(candidate_folder)},
             "current": {"build": current_build, "folder": str(current_build_folder)},
+            # The current build this comparison was made with, which promotion
+            # reads to tell whether the release's current build has changed
+            # since the build was verified.
+            "current_build": current_build,
             "rule": {
                 "rule": _RULE,
                 "tolerance": bound_share,
