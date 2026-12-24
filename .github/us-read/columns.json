@@ -1,0 +1,378 @@
+{
+ "S": {
+  "employment_income_before_lsr": {
+   "table": "person",
+   "second": "all"
+  },
+  "self_employment_income_before_lsr": {
+   "table": "person",
+   "second": "all"
+  },
+  "taxable_interest_income": {
+   "table": "person",
+   "second": "all"
+  },
+  "qualified_dividend_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "non_qualified_dividend_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "long_term_capital_gains_before_response": {
+   "table": "person",
+   "second": "all"
+  },
+  "short_term_capital_gains": {
+   "table": "person",
+   "second": "all"
+  },
+  "social_security_retirement": {
+   "table": "person",
+   "second": "none"
+  },
+  "social_security_disability": {
+   "table": "person",
+   "second": "none"
+  },
+  "social_security_survivors": {
+   "table": "person",
+   "second": "none"
+  },
+  "social_security_dependents": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_private_pension_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "tax_exempt_private_pension_income": {
+   "table": "person",
+   "second": "all"
+  },
+  "taxable_ira_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "alimony_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "miscellaneous_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "rental_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "farm_operations_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "unemployment_compensation": {
+   "table": "person",
+   "second": "all"
+  },
+  "health_insurance_premiums_without_medicare_part_b": {
+   "table": "person",
+   "second": "none"
+  },
+  "other_medical_expenses": {
+   "table": "person",
+   "second": "all"
+  },
+  "over_the_counter_health_expenses": {
+   "table": "person",
+   "second": "all"
+  },
+  "self_employment_income_last_year": {
+   "table": "person",
+   "second": "none"
+  },
+  "veterans_benefits": {
+   "table": "person",
+   "second": "all"
+  },
+  "child_support_received": {
+   "table": "person",
+   "second": "none"
+  },
+  "child_support_expense": {
+   "table": "person",
+   "second": "none"
+  },
+  "disability_benefits": {
+   "table": "person",
+   "second": "none"
+  },
+  "workers_compensation": {
+   "table": "person",
+   "second": "none"
+  },
+  "traditional_401k_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "roth_401k_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "traditional_ira_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "roth_ira_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "self_employed_pension_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_401k_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_403b_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "tax_exempt_ira_distributions": {
+   "table": "person",
+   "second": "all"
+  },
+  "keogh_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_sep_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "schedule_d_capital_gain_distributions": {
+   "table": "person",
+   "second": "all"
+  },
+  "educational_assistance": {
+   "table": "person",
+   "second": "all"
+  },
+  "fsla_overtime_premium": {
+   "table": "person",
+   "second": "all"
+  },
+  "other_health_insurance_premiums": {
+   "table": "person",
+   "second": "none"
+  },
+  "health_insurance_premiums": {
+   "table": "person",
+   "second": "none"
+  },
+  "spm_unit_pre_subsidy_childcare_expenses": {
+   "table": "spm_unit",
+   "second": "none"
+  },
+  "spm_unit_energy_subsidy": {
+   "table": "spm_unit",
+   "second": "none"
+  }
+ },
+ "N": {
+  "employment_income_before_lsr": {
+   "table": "person",
+   "second": "none"
+  },
+  "self_employment_income_before_lsr": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_interest_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "qualified_dividend_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "non_qualified_dividend_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "long_term_capital_gains_before_response": {
+   "table": "person",
+   "second": "none"
+  },
+  "short_term_capital_gains": {
+   "table": "person",
+   "second": "none"
+  },
+  "social_security_retirement_reported": {
+   "table": "person",
+   "second": "equal",
+   "raw": "SS_VAL",
+   "k": 0.9422468701499508
+  },
+  "social_security_disability_reported": {
+   "table": "person",
+   "second": "equal",
+   "raw": "SS_VAL",
+   "k": 0.9609936765714332
+  },
+  "social_security_survivors_reported": {
+   "table": "person",
+   "second": "equal",
+   "raw": "SS_VAL",
+   "k": 2.2902031611604086
+  },
+  "social_security_dependents_reported": {
+   "table": "person",
+   "second": "equal",
+   "raw": "SS_VAL",
+   "k": 0.854173245043643
+  },
+  "taxable_private_pension_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "tax_exempt_private_pension_income": {
+   "table": "person",
+   "second": "all"
+  },
+  "taxable_ira_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "alimony_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "strike_benefits": {
+   "table": "person",
+   "second": "none"
+  },
+  "miscellaneous_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "rental_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "farm_operations_income": {
+   "table": "person",
+   "second": "none"
+  },
+  "unemployment_compensation": {
+   "table": "person",
+   "second": "all"
+  },
+  "health_insurance_premiums_without_medicare_part_b": {
+   "table": "person",
+   "second": "none"
+  },
+  "other_medical_expenses": {
+   "table": "person",
+   "second": "all"
+  },
+  "over_the_counter_health_expenses": {
+   "table": "person",
+   "second": "all"
+  },
+  "self_employment_income_last_year": {
+   "table": "person",
+   "second": "none"
+  },
+  "veterans_benefits": {
+   "table": "person",
+   "second": "all"
+  },
+  "child_support_received": {
+   "table": "person",
+   "second": "none"
+  },
+  "child_support_expense": {
+   "table": "person",
+   "second": "none"
+  },
+  "disability_benefits": {
+   "table": "person",
+   "second": "none"
+  },
+  "workers_compensation": {
+   "table": "person",
+   "second": "none"
+  },
+  "traditional_401k_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "roth_401k_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "traditional_ira_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "roth_ira_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "self_employed_pension_contributions_desired": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_401k_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_403b_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "tax_exempt_ira_distributions": {
+   "table": "person",
+   "second": "all"
+  },
+  "keogh_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "taxable_sep_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "schedule_d_capital_gain_distributions": {
+   "table": "person",
+   "second": "none"
+  },
+  "educational_assistance": {
+   "table": "person",
+   "second": "all"
+  },
+  "fsla_overtime_premium": {
+   "table": "person",
+   "second": "none"
+  },
+  "other_health_insurance_premiums": {
+   "table": "person",
+   "second": "none"
+  },
+  "health_insurance_premiums": {
+   "table": "person",
+   "second": "none"
+  },
+  "spm_unit_pre_subsidy_childcare_expenses": {
+   "table": "spm_unit",
+   "second": "none"
+  },
+  "spm_unit_energy_subsidy": {
+   "table": "spm_unit",
+   "second": "none"
+  }
+ }
+}
