@@ -122,6 +122,15 @@ def test_join_correctness_and_missingness_report():
     }
 
 
+def test_missing_occupation_counts_separate_employees_and_reach_the_caller():
+    person = _fake_person().assign(employment_income=[0.0, 1.0, 20_000.0, 0.0])
+    reports = []
+    with pytest.warns(UserWarning, match="without a valid SOC2020"):
+        attach_soc_major_group(_frame(person), _fake_adult(), on_report=reports.append)
+    assert reports[0]["employees_missing_soc"] == 1
+    assert reports[0]["persons_without_adult_row"] == 1
+
+
 def test_duplicate_adult_keys_rejected():
     adult = pd.concat([_fake_adult(), _fake_adult().iloc[[0]]], ignore_index=True)
     with pytest.raises(ValueError, match="duplicated SERNUM"):

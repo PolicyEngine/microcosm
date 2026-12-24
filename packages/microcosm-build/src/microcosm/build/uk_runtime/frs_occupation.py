@@ -51,7 +51,12 @@ Missingness contract
 * Children have no ``adult.tab`` row, so they receive NaN.
 * Adults whose ``SOC2020`` is missing or invalid (anything outside the
   ``1000``-``9000`` major-group coding, e.g. FRS sentinel ``-1`` or ``0``)
-  keep NaN; the report counts them so a build log shows the gap.
+  keep NaN.
+* The report counts both, and separately counts eligible employees (aged 16+
+  with positive ``employment_income``) without a group. Those are the people
+  a labour shock can reach: :func:`attach_soc_major_group` warns about them,
+  and the exposure stage refuses them unless it is given a fallback. Pass
+  ``on_report`` to receive the counts.
 
 Contract with exposure imputation
 ---------------------------------
@@ -71,6 +76,8 @@ whose primary path consumes it.
 
 from __future__ import annotations
 
+import warnings
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +85,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.plan import DonorSpec, Stage
+from microcosm.build.uk_runtime.ai_shock_scenarios import _employed_mask
 from microcosm.build.uk_runtime.exposure_imputation import SOC_MAJOR_GROUP_COLUMN
 from microcosm.frame import Frame
 
@@ -124,7 +132,7 @@ FRS_OCCUPATION_DONOR = DonorSpec(
     "Children and adults with missing/invalid SOC2020 stay NaN.",
 )
 
-_MISSING_SOC_WARN_KEY = "adults_missing_soc"
+_EMPLOYEES_MISSING_KEY = "employees_missing_soc"
 
 
 def load_frs_adult_table(
@@ -197,7 +205,10 @@ def soc_major_group_for_persons(
         persons without an adult row (children) or with missing/invalid
         ``SOC2020``; and a count report with keys ``n_persons``,
         ``adults_matched``, ``adults_with_valid_soc``,
-        ``adults_missing_soc`` and ``persons_without_adult_row``.
+        ``adults_missing_soc`` and ``persons_without_adult_row``. When
+        ``person`` carries ``age`` and ``employment_income``, the report also
+        has ``employees_missing_soc``, the eligible employees without a group
+        for either reason.
 
     Raises:
         ValueError: On missing columns, duplicated adult person IDs, or —
@@ -242,9 +253,12 @@ def soc_major_group_for_persons(
         "n_persons": int(len(person)),
         "adults_matched": int(matched.sum()),
         "adults_with_valid_soc": int(values.notna().sum()),
-        _MISSING_SOC_WARN_KEY: int((matched & values.isna()).sum()),
+        "adults_missing_soc": int((matched & values.isna()).sum()),
         "persons_without_adult_row": int((~matched).sum()),
     }
+    if {"age", "employment_income"} <= set(person.columns):
+        employed = _employed_mask(person).to_numpy()
+        report[_EMPLOYEES_MISSING_KEY] = int((employed & values.isna()).sum())
     return values, report
 
 
@@ -269,18 +283,29 @@ def attach_soc_major_group(
     adult: pd.DataFrame,
     *,
     column: str = SOC_MAJOR_GROUP_COLUMN,
+    on_report: Callable[[dict[str, int]], None] | None = None,
 ) -> Frame:
     """Return a new frame whose person table carries ``soc_major_group``.
 
-    Mirrors :func:`~microcosm.build.uk_runtime.exposure_imputation.attach_exposure`'s
-    reassembly, but NaN is *allowed* here — it is the documented value for
-    children and for adults with missing/invalid SOC2020.
+    Every other table, the weights and the metadata pass through. NaN is the
+    documented value for children and for adults with missing/invalid SOC2020.
+
+    Args:
+        frame: The single-year frame to attach to.
+        adult: The ``adult.tab`` table.
+        column: The person column to add.
+        on_report: Called with the count report of
+            :func:`soc_major_group_for_persons`. The counts come from licensed
+            microdata, so the caller decides where they go.
 
     Raises:
         ValueError: If ``column`` already exists on any entity table (the
             stage must run exactly once), or — propagated from
             :func:`soc_major_group_for_persons` — if the join matches zero
             adults (an ID-convention mismatch).
+
+    Warns:
+        UserWarning: When an eligible employee has no major group.
     """
 
     try:
@@ -294,22 +319,19 @@ def attach_soc_major_group(
             "occupation stage should run exactly once."
         )
 
-    values, _report = soc_major_group_for_persons(frame.person, adult)
-    person_entity = frame.schema.person_entity
-    person = frame.person.copy()
-    person[column] = values.to_numpy(dtype=float)
-    tables: dict[str, pd.DataFrame] = {person_entity: person}
-    for entity in frame.schema.group_entities:
-        tables[entity] = frame.table(entity)
-    for link in frame.links:
-        tables[link] = frame.link(link)
-    weights = {entity: frame.weights_for(entity) for entity in frame.weighted_entities}
-    return Frame(
-        tables,
-        frame.schema,
-        weights,
-        frame.strata,
-        mass_log=frame.mass_log,
+    values, report = soc_major_group_for_persons(frame.person, adult)
+    if on_report is not None:
+        on_report(report)
+    if report.get(_EMPLOYEES_MISSING_KEY):
+        warnings.warn(
+            f"Some eligible employees without a valid {FRS_ADULT_SOC_COLUMN} have "
+            "no major group. The exposure stage refuses them unless it is given "
+            "a missing_group_fallback; on_report receives the counts.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return frame.with_columns(
+        frame.schema.person_entity, **{column: values.to_numpy(dtype=float)}
     )
 
 
@@ -318,6 +340,7 @@ def frs_occupation_stage(
     *,
     column: str = SOC_MAJOR_GROUP_COLUMN,
     donor: DonorSpec = FRS_OCCUPATION_DONOR,
+    on_report: Callable[[dict[str, int]], None] | None = None,
 ) -> Stage:
     """Declare the FRS occupation-merge step of a UK build plan.
 
@@ -337,6 +360,7 @@ def frs_occupation_stage(
         column: The produced person column. Defaults to
             :data:`SOC_MAJOR_GROUP_COLUMN`.
         donor: The donor declaration recorded on the stage.
+        on_report: Passed to :func:`attach_soc_major_group`.
 
     Returns:
         A :class:`microcosm.build.plan.Stage` producing ``column`` and
@@ -347,7 +371,7 @@ def frs_occupation_stage(
         table = (
             adult if isinstance(adult, pd.DataFrame) else load_frs_adult_table(adult)
         )
-        return attach_soc_major_group(frame, table, column=column)
+        return attach_soc_major_group(frame, table, column=column, on_report=on_report)
 
     return Stage(
         name=UK_FRS_OCCUPATION_STAGE_NAME,

@@ -19,9 +19,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.plan import Stage
+from microcosm.build.plan import Stage, StagePlan
 from microcosm.build.uk_runtime.exposure_imputation import (
     DEFAULT_EXPOSURE_COLUMN,
+    DEFAULT_PREDICTORS,
     SOC_MAJOR_GROUP_COLUMN,
     UK_EXPOSURE_IMPUTATION_STAGE_NAME,
     attach_exposure,
@@ -29,6 +30,18 @@ from microcosm.build.uk_runtime.exposure_imputation import (
     exposure_imputation_stage,
     fit_exposure_imputer,
     impute_exposure,
+    lfs_annual_pay,
+    lfs_industry_division,
+    prepare_exposure_predictors,
+)
+from microcosm.build.uk_runtime.frs_occupation import (
+    attach_soc_major_group,
+    frs_occupation_stage,
+)
+from microcosm.build.uk_runtime.national_frame import (
+    uk_national_frame,
+    uk_time_period,
+    validate_uk_national_frame,
 )
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 
@@ -49,18 +62,21 @@ PREDICTORS = [
     "hours",
 ]
 
+#: What the stage declares: the UK person table holds annual ``hours_worked``.
+SOURCE_COLUMNS = (*PREDICTORS[:-1], "hours_worked")
+
 #: The documented blind fallback: demographics only, no observed occupation.
 BLIND_PREDICTORS = [p for p in PREDICTORS if p != SOC_MAJOR_GROUP_COLUMN]
 
 #: FRS adult.tab SOC2020 coding: major group as thousands.
 MAJOR_GROUPS = (np.arange(1, 10) * 1000).astype("int64")
 
-#: Planted per-major-group base exposure. Deliberately non-monotone in the
-#: code so a model interpolating the group code numerically could not fake it.
+#: Planted per-major-group base exposure. High and low groups alternate, so a
+#: model that is a straight line in the group code cannot reproduce it.
 GROUP_BASE = dict(
     zip(
         MAJOR_GROUPS.tolist(),
-        [0.85, 0.75, 0.65, 0.55, 0.45, 0.35, 0.30, 0.20, 0.15],
+        [0.80, 0.20, 0.70, 0.15, 0.60, 0.10, 0.75, 0.25, 0.65],
         strict=True,
     )
 )
@@ -237,6 +253,20 @@ def test_major_group_conditioning_beats_the_blind_path(
     assert primary_mae < blind_mae - 0.05
 
 
+def test_draws_follow_the_alternating_group_levels(donor_frame, target_frame) -> None:
+    """Mean draws rise and fall with the planted base at every group step."""
+    donor, _ = donor_frame
+    target, _ = target_frame
+    fitted = fit_exposure_imputer(donor, predictors=PREDICTORS, n_estimators=30, seed=0)
+    means = (
+        impute_exposure(fitted, target)
+        .groupby(target.person[SOC_MAJOR_GROUP_COLUMN].to_numpy())
+        .mean()
+    )
+    planted = np.array([GROUP_BASE[code] for code in means.index])
+    assert (np.sign(np.diff(means)) == np.sign(np.diff(planted))).all()
+
+
 # ----------------------------------------------------------------------------
 # Weights: the fit reads the donor frame's typed weights and they move draws
 # ----------------------------------------------------------------------------
@@ -407,7 +437,7 @@ def test_exposure_imputation_stage_produces_the_column(
     assert stage.produces == (DEFAULT_EXPOSURE_COLUMN,)
     # The primary path consumes the observed major group, so the plan
     # executor refuses to run before the FRS adult.tab merge lands it.
-    assert stage.consumes == tuple(PREDICTORS)
+    assert stage.consumes == SOURCE_COLUMNS
     assert SOC_MAJOR_GROUP_COLUMN in stage.consumes
     assert stage.donor is not None
 
@@ -505,4 +535,233 @@ def test_coding_stamp_preserves_model_surface(donor_frame) -> None:
     assert fitted.soc_major_group_coding == "thousand"
     assert list(fitted.predictors) == PREDICTORS
     stage = exposure_imputation_stage(fitted)
-    assert stage.consumes == tuple(PREDICTORS)
+    assert stage.consumes == SOURCE_COLUMNS
+
+
+# ----------------------------------------------------------------------------
+# The UK national frame: both stages, all nine default predictors
+# ----------------------------------------------------------------------------
+
+#: The LFS-side donor speaks the engine's member names, as the FRS spine does.
+EDUCATION = ["LOWER_SECONDARY", "UPPER_SECONDARY", "POST_SECONDARY", "TERTIARY"]
+REGIONS = ["NORTH_EAST", "LONDON", "WALES", "SCOTLAND"]
+
+
+def _uk_donor(n: int = 300, seed: int = 5) -> pd.DataFrame:
+    """An LFS-like person table on the documented contract, weighted by ``wt``."""
+    rng = np.random.default_rng(seed)
+    group = rng.choice(MAJOR_GROUPS, size=n)
+    return pd.DataFrame(
+        {
+            SOC_MAJOR_GROUP_COLUMN: group,
+            "age": rng.integers(18, 65, size=n),
+            "gender": rng.choice(["MALE", "FEMALE"], size=n),
+            "highest_education": rng.choice(EDUCATION, size=n),
+            "employment_income": rng.uniform(8_000, 60_000, size=n),
+            "self_employment_income": np.zeros(n),
+            "hours": rng.uniform(8, 48, size=n),
+            "sic_industry_division": rng.choice([3, 10, 47, 85], size=n),
+            "region": rng.choice(REGIONS, size=n),
+            DEFAULT_EXPOSURE_COLUMN: np.vectorize(GROUP_BASE.get)(group),
+            "wt": rng.uniform(1, 5, size=n),
+        }
+    )
+
+
+def _uk_frame(employment_income=(30_000.0, 20_000.0, 0.0, 0.0)) -> Frame:
+    """A 2025 UK national frame: two earners, a non-working adult and a child."""
+    person = pd.DataFrame(
+        {
+            "person_id": [10001, 10002, 20001, 20002],
+            "person_benunit_id": [101, 101, 201, 201],
+            "person_household_id": [10, 10, 20, 20],
+            "age": [40, 38, 30, 8],
+            "gender": ["MALE", "FEMALE", "FEMALE", "MALE"],
+            "highest_education": ["UPPER_SECONDARY", "TERTIARY"] * 2,
+            "employment_income": list(employment_income),
+            "self_employment_income": [0.0] * 4,
+            "hours_worked": [1_820.0, 1_040.0, 0.0, 0.0],
+            "sic_industry_division": [10, 85, 0, 0],
+        }
+    )
+    return uk_national_frame(
+        person=person,
+        benunit=pd.DataFrame({"benunit_id": [101, 201]}),
+        household=pd.DataFrame(
+            {"household_id": [10, 20], "region": ["LONDON", "WALES"]}
+        ),
+        time_period=2025,
+        household_weights=[2.0, 3.0],
+    )
+
+
+#: The adult in household 20 has no valid code and the child has no row.
+_ADULT_TAB = pd.DataFrame(
+    {
+        "SERNUM": [10, 10, 20],
+        "BENUNIT": [1, 1, 1],
+        "PERSON": [1, 2, 1],
+        "SOC2020": [2000, 9000, -1],
+    }
+)
+
+
+def _fit_uk(donor_type: str):
+    donor = _uk_donor()
+    if donor_type == "dataframe":
+        return fit_exposure_imputer(donor, weights="wt", n_estimators=20, seed=0)
+    columns = {
+        c: donor[c].to_numpy() for c in donor.columns if c not in ("wt", "region")
+    }
+    frame = _person_frame(columns, donor["wt"].to_numpy())
+    # The donor's region may sit on the household too.
+    frame = frame.with_columns("household", region=donor["region"].to_numpy())
+    return fit_exposure_imputer(frame, n_estimators=20, seed=0)
+
+
+@pytest.mark.parametrize("donor_type", ["dataframe", "frame"])
+def test_ordered_plan_runs_on_the_uk_frame_with_default_predictors(donor_type) -> None:
+    frame = _uk_frame()
+    plan = StagePlan(
+        [
+            frs_occupation_stage(_ADULT_TAB),
+            exposure_imputation_stage(_fit_uk(donor_type)),
+        ]
+    )
+    out, _records = plan.run(frame)
+
+    validate_uk_national_frame(out)
+    assert out.metadata == frame.metadata
+    assert uk_time_period(out) == "2025"
+    scores = out.person[DEFAULT_EXPOSURE_COLUMN]
+    # The planted score depends on the major group alone.
+    assert scores.iloc[0] == pytest.approx(GROUP_BASE[2000], abs=0.05)
+    assert scores.iloc[1] == pytest.approx(GROUP_BASE[9000], abs=0.05)
+    # No occupation and no wage: no score, and still in the frame.
+    assert scores.iloc[2:].isna().all()
+
+
+def test_both_attachments_keep_the_uk_frame_valid() -> None:
+    frame = _uk_frame()
+    with_soc = attach_soc_major_group(frame, _ADULT_TAB)
+    validate_uk_national_frame(with_soc)
+    scored = attach_exposure(with_soc, [0.7, 0.2, np.nan, np.nan])
+    validate_uk_national_frame(scored)
+    assert scored.metadata == with_soc.metadata == frame.metadata
+
+
+def test_predictors_are_prepared_from_the_uk_columns() -> None:
+    with_soc = attach_soc_major_group(_uk_frame(), _ADULT_TAB)
+    prepared = prepare_exposure_predictors(with_soc)
+
+    assert list(prepared.columns) == list(DEFAULT_PREDICTORS)
+    assert prepared["hours"].tolist() == [35.0, 20.0, 0.0, 0.0]
+    assert prepared["gender"].tolist() == [0.0, 1.0, 1.0, 0.0]
+    # Household region reaches both members, and education is ordered.
+    assert prepared["region"].iloc[0] == prepared["region"].iloc[1]
+    assert prepared["region"].iloc[0] != prepared["region"].iloc[2]
+    assert prepared["highest_education"].iloc[1] > prepared["highest_education"].iloc[0]
+
+
+def test_unknown_category_is_refused() -> None:
+    donor = _uk_donor().assign(gender="Male")
+    with pytest.raises(ValueError, match="gender"):
+        fit_exposure_imputer(donor, weights="wt", n_estimators=5)
+
+
+def test_numeric_donor_codes_refuse_a_target_coded_by_name() -> None:
+    donor = _uk_donor().assign(gender=1)
+    fitted = fit_exposure_imputer(donor, weights="wt", n_estimators=5, seed=0)
+    with pytest.raises(ValueError, match="gender"):
+        impute_exposure(fitted, attach_soc_major_group(_uk_frame(), _ADULT_TAB))
+
+
+# ----------------------------------------------------------------------------
+# Missing occupations
+# ----------------------------------------------------------------------------
+
+_PAIR = [SOC_MAJOR_GROUP_COLUMN, "age"]
+
+
+def _missing_group_target() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            SOC_MAJOR_GROUP_COLUMN: [2000.0, 9000.0, np.nan, np.nan],
+            "age": [40, 38, 30, 8],
+            "employment_income": [30_000.0, 20_000.0, 15_000.0, 0.0],
+        }
+    )
+
+
+def test_employee_with_a_missing_group_is_refused() -> None:
+    fitted = fit_exposure_imputer(_uk_donor(), _PAIR, weights="wt", n_estimators=5)
+    with pytest.raises(ValueError, match="1 eligible employee"):
+        impute_exposure(fitted, _missing_group_target())
+
+
+def test_all_missing_groups_are_refused() -> None:
+    fitted = fit_exposure_imputer(_uk_donor(), _PAIR, weights="wt", n_estimators=5)
+    target = pd.DataFrame({SOC_MAJOR_GROUP_COLUMN: [np.nan] * 4, "age": [30] * 4})
+    with pytest.raises(ValueError, match="missing"):
+        impute_exposure(fitted, target)
+
+
+def test_explicit_fallback_scores_the_employee_and_warns() -> None:
+    fitted = fit_exposure_imputer(_uk_donor(), _PAIR, weights="wt", n_estimators=5)
+    with pytest.warns(UserWarning, match="blind fallback"):
+        blind = fit_exposure_imputer(_uk_donor(), ["age"], weights="wt", n_estimators=5)
+    with pytest.warns(UserWarning, match="missing_group_fallback"):
+        draws = impute_exposure(
+            fitted, _missing_group_target(), missing_group_fallback=blind
+        )
+    assert np.isfinite(draws.iloc[:3]).all()
+    assert np.isnan(draws.iloc[3])
+
+
+def test_fallback_that_needs_the_group_is_refused() -> None:
+    fitted = fit_exposure_imputer(_uk_donor(), _PAIR, weights="wt", n_estimators=5)
+    with pytest.raises(ValueError, match="without"):
+        impute_exposure(fitted, _missing_group_target(), missing_group_fallback=fitted)
+
+
+def test_attach_exposure_allows_nan_only_without_a_wage() -> None:
+    frame = _uk_frame()
+    with pytest.raises(ValueError, match="non-finite"):
+        attach_exposure(frame, [0.5, np.nan, np.nan, np.nan])
+    with pytest.raises(ValueError, match="infinite"):
+        attach_exposure(frame, [0.5, 0.5, np.inf, np.nan])
+
+
+def test_group_baseline_separates_ineligible_people() -> None:
+    crosswalk = pd.DataFrame(
+        {
+            SOC_MAJOR_GROUP_COLUMN: [1000],
+            DEFAULT_EXPOSURE_COLUMN: [0.5],
+            "employment": [1.0],
+        }
+    )
+    codes = [1000, np.nan]
+    out = exposure_from_major_group(codes, crosswalk, eligible=[True, False])
+    assert out.iloc[0] == 0.5 and np.isnan(out.iloc[1])
+    with pytest.raises(ValueError, match="missing"):
+        exposure_from_major_group(codes, crosswalk, eligible=[True, True])
+
+
+# ----------------------------------------------------------------------------
+# LFS field preparation
+# ----------------------------------------------------------------------------
+
+
+def test_lfs_weekly_pay_is_annualised() -> None:
+    # -9: not asked (not an employee), so no wage. -8: no answer, so unknown.
+    annual = lfs_annual_pay([450.0, -9, -8])
+    assert annual[0] == 23_400.0
+    assert annual[1] == 0.0
+    assert np.isnan(annual[2])
+
+
+def test_lfs_industry_takes_divisions_not_sections() -> None:
+    assert lfs_industry_division([3, 10, -9]).tolist() == [3, 10, 0]
+    # Section 4 is electricity supply; no SIC 2007 division is numbered 04.
+    with pytest.raises(ValueError, match="INDD07M"):
+        lfs_industry_division([1, 2, 3, 4])
