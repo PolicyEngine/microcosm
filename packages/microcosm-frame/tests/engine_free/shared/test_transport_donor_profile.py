@@ -3526,7 +3526,10 @@ def test_a_missing_job_search_column_refuses_version_4_only(tmp_path, column):
         ValueError, match=rf"needs donor columns \['person\.{column}'\]"
     ):
         _read(tmp_path, tables=tables, version=4)
-    assert _read(tmp_path, tables=tables, version=2).donor_profile["version"] == 2
+    older = {1: {}, 2: {}, 3: {"zero_rent_in_rented_tenure": "keep_zero"}}
+    for version, choices in older.items():
+        donor = _read(tmp_path, tables=tables, version=version, **choices)
+        assert donor.donor_profile["version"] == version
 
 
 ZERO_HOURS = "positive_with_zero_usual_hours_by_source_year"

@@ -880,10 +880,10 @@ _PAYER_ZERO_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
 #: Under version 4 the record also counts, by source year, the ``LKWEEKS``
 #: codes -1, 0 and above 0, each status, and the persons with positive weeks
 #: and zero usual hours (raw ``HRSWK``), which are counted and never refused.
-#: ``HRSWK`` feeds only that count, so it never refuses a donor: persons whose
-#: ``HRSWK`` is blank or not a whole number from 0 to 99 are counted on their
-#: own and left out of it, and without the column both counts read
-#: ``not_measured``.
+#: ``HRSWK`` feeds only that count and one more, so it never refuses a donor:
+#: persons whose ``HRSWK`` is blank or not a whole number from 0 to 99 are
+#: counted on their own and left out of the first count, and without the column
+#: both counts read ``not_measured``.
 #: The profile reads no benefit and no ``weeks_unemployed``: the US build
 #: imputes that column on part of the donor from a US benefit.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
@@ -1265,8 +1265,8 @@ def _job_search(
     """Version 4's two person concepts and their counts, in raw person order.
 
     Reads only the raw ``LKWEEKS``, ``PEMLR`` and ``HRSWK`` codes. Every
-    ``LKWEEKS`` and ``PEMLR`` code is checked; ``HRSWK`` only feeds a count and
-    never refuses.
+    ``LKWEEKS`` and ``PEMLR`` code is checked; ``HRSWK`` only feeds two counts
+    and never refuses.
     """
     weeks, _ = _profile_codes(person[_WEEKS_LOOKING_SOURCE], _WEEKS_LOOKING_CODES)
     labour, _ = _profile_codes(person[_LABOUR_FORCE_SOURCE], frozenset(_PEMLR))
@@ -1335,7 +1335,7 @@ def _stage_donor_profile(
         columns_by_table["person"] += (_SCHOOL_ENROLLMENT_SOURCE, "age")
     job_search = _WEEKS_NOT_ASKED_FIELD in profile.choices
     if job_search:
-        # HRSWK only feeds a count, so a donor may lack it.
+        # HRSWK only feeds two counts, so a donor may lack it.
         columns_by_table["person"] += (_WEEKS_LOOKING_SOURCE, _LABOUR_FORCE_SOURCE)
     absent = sorted(
         f"{table}.{column}"

@@ -640,16 +640,17 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   version 4 and all by source year. `weeks_looking_for_work` counts the raw
   codes -1, 0 and above 0 separately, and the persons with positive weeks and
   zero usual hours. `labour_force_status` counts each status. The usual hours
-  are raw `HRSWK`, which feeds only that one count and never refuses a donor.
-  Persons whose `HRSWK` is blank or not a whole number from 0 to 99 have a
-  count of their own, `unusable_usual_hours_by_source_year`, and are left out
-  of the other. Without the column both counts read `not_measured`.
+  are raw `HRSWK`, which feeds two counts and never refuses a donor. One is
+  that count of zero usual hours. The other is
+  `unusable_usual_hours_by_source_year`: persons whose `HRSWK` is blank or not
+  a whole number from 0 to 99. They are left out of the first. Without the
+  column both counts read `not_measured`.
 
-  The profile reads the raw survey columns only. It never reads
-  `weeks_unemployed`: the US build predicts that column on part of the donor
-  from US unemployment compensation. It reads no other US benefit either. For
-  the same reason the US mapping lists `weeks_looking_for_work` as unmapped,
-  so `decode` cannot fill it from `weeks_unemployed`.
+  Neither new concept uses a US benefit column or `weeks_unemployed`. Both come
+  from the raw survey columns. The US build predicts `weeks_unemployed` on part
+  of the donor from US unemployment compensation. For the same reason the US
+  mapping lists `weeks_looking_for_work` as unmapped, so `decode` cannot fill
+  it from `weeks_unemployed`.
 
   A mapping's product multiplies usual hours by weeks. It now refuses
   `weeks_looking_for_work`, because nobody works their usual hours in weeks
