@@ -22,6 +22,7 @@ __all__ = [
     "SourceRuntimeContext",
     "SourceRuntimeError",
     "UnsupportedSourceOperationError",
+    "clear_predictor_columns",
     "declared_predictors",
     "run_source_stage",
 ]
@@ -76,6 +77,18 @@ class UnsupportedSourceOperationError(SourceRuntimeError):
     """Raised when a manifest operation has no injected runtime handler."""
 
 
+def clear_predictor_columns(table: pd.DataFrame, prefix: str) -> None:
+    """Drop, in place, the columns ``table`` already holds under ``prefix``.
+
+    A stage writes the predictors it builds under a prefix of its own. It
+    clears that prefix first, so :func:`declared_predictors` can't take a
+    column left in the stage's input for one the stage built.
+    """
+
+    for column in [name for name in table.columns if name.startswith(prefix)]:
+        del table[column]
+
+
 def declared_predictors(
     operation: SourceOperationSpec,
     columns: Collection[str],
@@ -86,8 +99,9 @@ def declared_predictors(
 
     The stage file decides which predictors a model gets. ``columns`` are the
     stage table's columns, where the stage has written each predictor it can
-    build under ``prefix`` and the predictor's name. A list that is empty,
-    repeats a name or names a predictor with no such column stops the build.
+    build, and nothing else, under ``prefix`` and the predictor's name. A list
+    that is empty, repeats a name or names a predictor with no such column stops
+    the build.
     """
 
     declared = operation.parameters.get("predictors")

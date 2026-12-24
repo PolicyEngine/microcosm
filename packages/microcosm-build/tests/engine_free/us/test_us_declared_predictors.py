@@ -37,6 +37,8 @@ class Stage:
 
     name: str
     module: ModuleType
+    #: The stage writes its predictors under this prefix.
+    prefix: str
     run: Callable[..., Frame]
     build_predictors: Callable[[Frame], pd.DataFrame]
     frame: Callable[[], Frame]
@@ -50,7 +52,8 @@ class Stage:
         """The fixture after its ASEC pass, with the PUF half added.
 
         The fixtures give most people the same value for most predictors, so
-        each predictor's source is varied too, in a pattern of its own.
+        each predictor's source is varied too, in a pattern of its own. The PUF
+        half starts as a copy, so every predictor then moves there.
         """
 
         frame = self.frame()
@@ -69,8 +72,30 @@ class Stage:
         ).with_columns(
             "tax_unit", filing_status_input=np.where(rows % 5 < 2, "JOINT", "SINGLE")
         )
-        return clone_us_frame_for_puf_support(
+        cloned = clone_us_frame_for_puf_support(
             self.run(frame, seed=SEED, time_period=2024)
+        )
+        person, tax_unit = cloned.table("person"), cloned.table("tax_unit")
+        puf = ~_asec(cloned)
+        moved = {
+            column: person[column].to_numpy() + np.where(puf, step, 0)
+            for column, step in (
+                ("age", 3),
+                ("employment_income_before_lsr", 50.0),
+                ("self_employment_income_before_lsr", 60.0),
+                ("social_security_retirement", 70.0),
+            )
+        }
+        for column in ("is_female", "has_esi"):
+            moved[column] = person[column].to_numpy(dtype=bool) ^ puf
+        head = person["tax_unit_role_input"].eq("HEAD").to_numpy() ^ puf
+        joint = tax_unit["filing_status_input"].eq("JOINT").to_numpy() ^ (
+            tax_unit["tax_unit_support_channel"].ne("asec").to_numpy()
+        )
+        return cloned.with_columns(
+            "person", **moved, tax_unit_role_input=np.where(head, "HEAD", "DEPENDENT")
+        ).with_columns(
+            "tax_unit", filing_status_input=np.where(joint, "JOINT", "SINGLE")
         )
 
 
@@ -78,6 +103,7 @@ STAGES = (
     Stage(
         name="child_support_inputs",
         module=child_support,
+        prefix=child_support._PREDICTOR_PREFIX,
         run=child_support.with_us_child_support_inputs,
         build_predictors=child_support._person_child_support_predictors,
         frame=us_child_support._frame,
@@ -87,6 +113,7 @@ STAGES = (
     Stage(
         name="disability_benefits_input",
         module=disability_benefits,
+        prefix=disability_benefits._PREDICTOR_PREFIX,
         run=disability_benefits.with_us_disability_benefits,
         build_predictors=disability_benefits._person_disability_benefits_predictors,
         frame=us_disability_benefits._frame,
@@ -96,6 +123,7 @@ STAGES = (
     Stage(
         name="prior_year_income",
         module=prior_year_income,
+        prefix=prior_year_income._PUF_PREDICTOR_PREFIX,
         run=prior_year_income.with_us_prior_year_income_inputs,
         build_predictors=prior_year_income._person_prior_year_income_predictors,
         frame=us_prior_year_income._source_frame,
@@ -150,9 +178,12 @@ def test_the_model_gets_the_list_in_the_file(
 ) -> None:
     expanded = stage.expanded()
     built = stage.build_predictors(expanded)
-    # A column written from another one's values must show below.
+    asec = _asec(expanded)
+    # A column written from another one's values, or from the other half's, must
+    # show below.
     assert (built.nunique() > 1).all()
     assert not built.astype(np.float64).T.duplicated().any()
+    assert (built[asec].to_numpy() != built[~asec].to_numpy()).any(axis=0).all()
     changed = list(reversed(built.columns))[:kept]
     calls: list[tuple[pd.DataFrame, list[str]]] = []
     tests: list[pd.DataFrame] = []
@@ -186,9 +217,8 @@ def test_the_model_gets_the_list_in_the_file(
     assert predictors == changed
     assert list(training.columns) == [*changed, *stage.targets]
     assert list(test.columns) == changed
-    asec = _asec(expanded)
-    np.testing.assert_array_equal(training[changed], built.loc[asec, changed])
-    np.testing.assert_array_equal(test, built.loc[~asec, changed])
+    pd.testing.assert_frame_equal(training[changed], built.loc[asec, changed])
+    pd.testing.assert_frame_equal(test, built.loc[~asec, changed])
     assert not [name for name in result.table("person") if "_predictor_" in name]
 
 
@@ -250,3 +280,38 @@ def test_a_list_the_stage_cannot_use_stops_the_build(
 
     with pytest.raises(SourceRuntimeError, match=message):
         stage.run(expanded, seed=SEED, time_period=2024)
+
+
+@each_stage
+def test_a_leftover_column_is_not_a_predictor(
+    stage: Stage, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A misspelled name stops the build even if the input holds such a column."""
+
+    expanded = stage.expanded()
+    leftover = np.arange(len(expanded.table("person")), dtype=np.float64)
+    expanded = expanded.with_columns(
+        "person", **{stage.prefix + "emploment_income": leftover}
+    )
+    _declare(stage, ["age", "emploment_income"], tmp_path, monkeypatch)
+
+    with pytest.raises(SourceRuntimeError, match=r"\['emploment_income'\] that the"):
+        stage.run(expanded, seed=SEED, time_period=2024)
+
+
+@each_stage
+@pytest.mark.parametrize("half", ["asec", "both"])
+def test_a_leftover_column_changes_no_output(stage: Stage, half: str) -> None:
+    frame = stage.expanded() if half == "both" else stage.frame()
+    leftover = stage.prefix + "age"
+
+    clean = stage.run(frame, seed=SEED, time_period=2024).table("person")
+    result = stage.run(
+        frame.with_columns("person", **{leftover: 1.0}), seed=SEED, time_period=2024
+    ).table("person")
+
+    # Prior-year income returns its whole table; the others add their outputs.
+    assert (leftover in result) == (stage.module is not prior_year_income)
+    pd.testing.assert_frame_equal(
+        result.drop(columns=leftover, errors="ignore"), clean, check_exact=True
+    )

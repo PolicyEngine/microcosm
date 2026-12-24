@@ -104,16 +104,26 @@ def test_a_changed_list_moves_the_stacked_checkpoint_identity(
             policyengine_us_version="fixture",
         )
 
-    def bound_predictors() -> list[str]:
-        binding = stacked_spine._late_source_stage_spec_binding(operator)
+    def held(identity: dict[str, object]) -> list[str]:
+        """The stage's own list, as the checkpoint identity holds it."""
+
+        semantics = identity["pool_code"]["late_producer_resource_semantics"]
+        (resource,) = (
+            resource
+            for row in semantics["producers"]
+            if row["producer"] == f"source:{operator}"
+            for resource in row["resources"].values()
+        )
         (predictors,) = (
             operation["parameters"]["predictors"]
-            for operation in binding["resolved_stage_spec"]["operations"]
+            for operation in resource["binding"]["source_stage_spec"][
+                "resolved_stage_spec"
+            ]["operations"]
             if "predictors" in operation["parameters"]
         )
         return predictors
 
-    before, listed = identity(), bound_predictors()
+    before = identity()
     changed = tmp_path / "us"
     changed.mkdir()
     shutil.copyfile(_STAGE_FILE, changed / "source_stages.json")
@@ -121,9 +131,10 @@ def test_a_changed_list_moves_the_stacked_checkpoint_identity(
     for reader in (stacked_spine, module):
         monkeypatch.setattr(reader, "files", lambda _package: changed)
 
-    assert bound_predictors() == listed[:-1]
+    after = identity()
+    assert held(after) == held(before)[:-1]
     assert pool_tool._pool_checkpoint_identity_sha256(
-        identity()
+        after
     ) != pool_tool._pool_checkpoint_identity_sha256(before)
 
 

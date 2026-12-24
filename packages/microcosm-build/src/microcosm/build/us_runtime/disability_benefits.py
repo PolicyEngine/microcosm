@@ -30,6 +30,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
     SourceRuntimeContext,
     SourceRuntimeError,
+    clear_predictor_columns,
     declared_predictors,
     run_source_stage,
 )
@@ -523,6 +524,7 @@ def with_us_disability_benefits(
         )
 
     stage_person = copy_for_pandas_writes(person)
+    clear_predictor_columns(stage_person, _PREDICTOR_PREFIX)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_role_metadata(person, entity="person"):
         predictors = _person_disability_benefits_predictors(frame)

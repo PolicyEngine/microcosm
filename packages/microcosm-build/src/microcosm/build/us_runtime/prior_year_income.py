@@ -37,6 +37,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
     SourceRuntimeContext,
     SourceRuntimeError,
+    clear_predictor_columns,
     declared_predictors,
     run_source_stage,
 )
@@ -700,6 +701,7 @@ def with_us_prior_year_income_inputs(
         return frame
 
     stage_person = copy_for_pandas_writes(person)
+    clear_predictor_columns(stage_person, _PUF_PREDICTOR_PREFIX)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     predictor_columns: list[str] = []
     if has_support_roles:
