@@ -418,6 +418,18 @@ def test_every_donor_file_is_a_required_input_at_the_build_s_own_pin() -> None:
             plan_lib.parse_plan(data)
 
 
+@pytest.mark.parametrize("name", sorted(_DONOR_FILES))
+def test_a_donor_file_must_be_on_the_inputs_volume(name: str) -> None:
+    # A Hub address with the right digest would still be a download on every
+    # run, which the pinned input exists to avoid.
+    data = _plan_data()
+    data["inputs"][name]["uri"] = (
+        "hf://datasets/example/sources@pinned/" + Path(data["inputs"][name]["uri"]).name
+    )
+    with pytest.raises(plan_lib.PlanError, match=rf"{name}.*must be a volume://"):
+        plan_lib.parse_plan(data)
+
+
 def test_the_build_finds_every_placed_donor_file_and_downloads_none(
     tmp_path: Path, monkeypatch
 ) -> None:
