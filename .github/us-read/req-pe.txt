@@ -1,0 +1,6 @@
+policyengine-us @ git+https://github.com/PolicyEngine/policyengine-us@46b079323b444c64b0d5977ab09909c74e759698
+policyengine-core==3.49.44
+pandas
+tables
+h5py
+numpy
