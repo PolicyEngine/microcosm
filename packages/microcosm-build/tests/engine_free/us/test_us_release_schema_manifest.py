@@ -938,7 +938,9 @@ def test_extra_renames_load_from_a_file(manifest_tool, tmp_path):
     path = tmp_path / "renames.json"
     path.write_text(json.dumps([{"table": "tax_unit", "from": "x", "to": "y"}]))
     renames = manifest_tool.load_renames(path)
-    assert [item["from"] for item in renames] == ["would_claim_wic", "x"]
+    declared = [item["from"] for item in manifest_tool.DECLARED_RENAMES]
+    assert declared[0] == "would_claim_wic"
+    assert [item["from"] for item in renames] == [*declared, "x"]
 
 
 def test_a_table_named_in_two_files_refuses(manifest_tool):
