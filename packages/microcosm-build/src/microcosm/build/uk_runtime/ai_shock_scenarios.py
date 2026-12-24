@@ -690,14 +690,14 @@ def require_finite_for_employees(
     only they need a score; a child without an occupation is not an error.
 
     Raises:
-        ValueError: Naming ``column`` and how many employees lack a score.
+        ValueError: Naming ``column``, when any employee lacks a score.
     """
 
-    missing = int((employed & ~np.isfinite(scores)).sum())
-    if missing:
+    # No counts in the message: the rows can be licensed microdata.
+    if (employed & ~np.isfinite(scores)).any():
         raise ValueError(
-            f"{column!r} is missing or non-finite for {missing} eligible "
-            "employee(s) (aged 16+ with positive employment_income). Resolve "
+            f"{column!r} is missing or non-finite for at least one eligible "
+            "employee (aged 16+ with positive employment_income). Resolve "
             "their occupation or impute a score before running the shock."
         )
 

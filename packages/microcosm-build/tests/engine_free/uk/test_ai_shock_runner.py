@@ -270,7 +270,7 @@ def test_child_without_occupation_keeps_the_household_in_the_run(recwarn):
 def test_employee_without_a_score_is_refused(exposure):
     from microcosm.build.uk_runtime.ai_shock_runner import _attach_exposure_columns
 
-    with pytest.raises(ValueError, match="1 eligible employee"):
+    with pytest.raises(ValueError, match="eligible employee"):
         _attach_exposure_columns(
             _persons(age=[30.0, 40.0], employment_income=[30_000.0, 20_000.0]),
             exposure=exposure,

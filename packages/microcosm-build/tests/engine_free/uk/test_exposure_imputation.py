@@ -486,6 +486,8 @@ def test_thousand_donor_refuses_digit_coded_target(donor_frame) -> None:
     fitted = fit_exposure_imputer(donor, PREDICTORS, n_estimators=20, seed=0)
     with pytest.raises(ValueError, match="coding"):
         impute_exposure(fitted, _digit_coded(TARGET_N, 2, with_exposure=False))
+    with pytest.raises(ValueError, match="coding"):
+        fitted.predict(_digit_coded(TARGET_N, 2, with_exposure=False))
 
 
 def test_matched_codings_still_draw(donor_frame, target_frame) -> None:
@@ -697,7 +699,7 @@ def _missing_group_target() -> pd.DataFrame:
 
 def test_employee_with_a_missing_group_is_refused() -> None:
     fitted = fit_exposure_imputer(_uk_donor(), _PAIR, weights="wt", n_estimators=5)
-    with pytest.raises(ValueError, match="1 eligible employee"):
+    with pytest.raises(ValueError, match="eligible employee"):
         impute_exposure(fitted, _missing_group_target())
 
 

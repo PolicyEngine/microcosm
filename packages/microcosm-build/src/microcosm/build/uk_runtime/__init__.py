@@ -17,6 +17,7 @@ from microcosm.build.uk_runtime.ai_exposure import (
     load_major_group_ai_exposure_table,
 )
 from microcosm.build.uk_runtime.ai_exposure_sources import (
+    AI_EXPOSURE_SOURCES,
     build_ai_exposure_table,
     build_complementarity_theta,
     build_dsit_soc2010_to_soc2020,
@@ -94,6 +95,9 @@ from microcosm.build.uk_runtime.exposure_imputation import (
     exposure_imputation_stage,
     fit_exposure_imputer,
     impute_exposure,
+    lfs_annual_pay,
+    lfs_industry_division,
+    prepare_exposure_predictors,
 )
 from microcosm.build.uk_runtime.firm_generation import (
     EMPLOYMENT_BANDS,
@@ -658,6 +662,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 )
 
 __all__ = [
+    "AI_EXPOSURE_SOURCES",
     "MEASURE_TO_COLUMN",
     "exposure_for_major_group",
     "exposure_for_soc",
@@ -700,6 +705,9 @@ __all__ = [
     "exposure_imputation_stage",
     "fit_exposure_imputer",
     "impute_exposure",
+    "lfs_annual_pay",
+    "lfs_industry_division",
+    "prepare_exposure_predictors",
     "FRS_ADULT_KEY_COLUMNS",
     "FRS_ADULT_SOC_COLUMN",
     "FRS_OCCUPATION_DONOR",

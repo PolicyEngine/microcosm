@@ -438,15 +438,11 @@ def prepare_exposure_predictors(
 def _require_finite_predictors(prepared: pd.DataFrame, side: str) -> None:
     """Refuse a NaN predictor: the forest would route it without a word."""
 
-    missing = {
-        name: int(count)
-        for name, count in (~np.isfinite(prepared)).sum().items()
-        if count
-    }
+    missing = prepared.columns[(~np.isfinite(prepared)).any()].tolist()
     if missing:
         raise ValueError(
             f"The {side} has missing or non-finite predictor values "
-            f"(rows by column: {missing}). Resolve or drop those rows first."
+            f"in {missing}. Resolve or drop those rows first."
         )
 
 
@@ -711,8 +707,8 @@ def impute_exposure(
     if unresolved.any():
         if missing_group_fallback is None:
             raise ValueError(
-                f"{SOC_MAJOR_GROUP_COLUMN!r} is missing for "
-                f"{int(unresolved.sum())} eligible employee(s). Resolve their "
+                f"{SOC_MAJOR_GROUP_COLUMN!r} is missing for at least one "
+                "eligible employee. Resolve their "
                 "occupation, or pass missing_group_fallback= a model fitted "
                 "without the major group to score them from demographics."
             )
@@ -829,8 +825,8 @@ def exposure_from_major_group(
         )
     if (absent & required).any():
         raise ValueError(
-            f"soc_major_group is missing for {int((absent & required).sum())} "
-            "person(s) who need a score. Resolve their occupation, or pass "
+            "soc_major_group is missing for at least one person who needs a "
+            "score. Resolve their occupation, or pass "
             "eligible= to mark who does not need one."
         )
     unmatched = sorted(set(codes[~absent].unique()) - set(means.index))

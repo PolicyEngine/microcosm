@@ -543,7 +543,7 @@ class TestSignedExposure:
 
 class TestMissingScores:
     def test_missing_employee_score_is_refused(self):
-        with pytest.raises(ValueError, match="1 eligible employee"):
+        with pytest.raises(ValueError, match="eligible employee"):
             apply_employment_shock(_workers([1.0] * 99 + [np.nan]), scenario())
 
     def test_missing_employee_group_is_refused(self):
