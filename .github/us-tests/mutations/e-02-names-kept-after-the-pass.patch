@@ -1,0 +1,14 @@
+# tests: packages/microcosm-frame/tests/engine_free/us/test_policyengine_us_consumer_index.py::test_an_index_value_computes_its_hash_once
+# rule: the parsed source stays in memory after the index is built
+diff --git a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+--- a/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
++++ b/packages/microcosm-frame/src/microcosm/frame/adapters/_policyengine_us_source_index.py
+@@ -5624,7 +5624,7 @@
+         with _index_recursion_limit():
+             consumers = interpreter.run()
+     finally:
+-        _names_read.cache_clear()
++        pass
+     return _PolicyEngineUSSourceIndex(
+         definitions=MappingProxyType(definitions),
+         consumers=consumers,

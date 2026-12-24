@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py::test_a_sparse_cut_resumes_without_staging_and_after_a_refused_admission
+# rule: the driver's own --no-staging counts as a changed argument, so the same cut no longer resumes
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -264,8 +264,6 @@
+         ran_base = handle.read(64)
+ except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+     sys.exit(f"cannot read what the release ran: {error!r}")
+-if argv[start : start + 1] == ["--no-staging"]:
+-    start += 1
+ if argv[start:] != extra:
+     sys.exit(f"{recorded}: the release ran with the extra arguments {argv[start:]}, not {extra}")
+ if ran_register != register:

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py::test_a_sparse_cut_refuses_a_release_cut_from_another_dense_release
+# rule: a release that ran with another tail register is kept
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -268,7 +268,7 @@
+     start += 1
+ if argv[start:] != extra:
+     sys.exit(f"{recorded}: the release ran with the extra arguments {argv[start:]}, not {extra}")
+-if ran_register != register:
++if False:
+     sys.exit(f"{recorded}: the release ran with the tail register {ran_register!r}, not {register!r}")
+ with open(dense_base) as handle:
+     if ran_base != handle.read(64):

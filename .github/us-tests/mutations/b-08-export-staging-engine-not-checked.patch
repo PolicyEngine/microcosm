@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it
+# rule: the calibrated write accepts a staging summary of another engine
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -9528,7 +9528,6 @@ def _write_calibrated_artifact(
+     _require_local_receipt_anchors(staging_summary)
+     _require_local_spm_units(staging_summary)
+     _require_local_pensions(staging_summary)
+-    _require_staging_engine(staging_summary)
+     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
+         identity, args.checkpoint_dir

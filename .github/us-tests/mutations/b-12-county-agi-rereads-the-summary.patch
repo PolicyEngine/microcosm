@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_materialize_fills_nulls_from_the_summary_it_checked
+# rule: the county AGI pass reads the staging summary again from its path
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7423,7 +7423,6 @@ def do_materialize(
+                 period=PERIOD,
+                 hh_chunk=args.hh_chunk,
+                 batch=args.batch,
+-                summary=staging_summary,
+             )
+             if _needs_county_soi_support(args, geographies)
+             else None

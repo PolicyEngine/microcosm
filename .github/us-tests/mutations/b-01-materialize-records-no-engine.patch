@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_surface.py::test_materialize_replaces_a_checkpoint_of_another_engine
+# rule: run_identity.json no longer records the policyengine-us version materialize ran on
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7559,7 +7559,6 @@ def do_materialize(
+                 "feed": str(Path(args.feed).resolve()),
+                 "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
+                 "staging_sha256": staging_sha,
+-                "engine_versions": {"policyengine_us": engine_version},
+                 "ladder_sha256": ladder_sha,
+                 "households": n_households,
+                 "n_targets": len(roles),

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_each_later_stage_refuses_a_checkpoint_of_another_engine
+# rule: an identity that records no engine is accepted
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13150,7 +13150,7 @@ def _require_materialize_engine(identity: dict) -> None:
+ 
+     recorded = (identity.get("engine_versions") or {}).get("policyengine_us")
+     installed = _installed_engine_version()
+-    if recorded == installed:
++    if recorded is None or recorded == installed:
+         return
+     if recorded is None:
+         record = "records no policyengine-us version for materialize"

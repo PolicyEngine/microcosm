@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py::test_scoring_loops_read_a_branch_emptied_before_the_check
+# rule: post-export scoring subtracts what the engine held at load from the formulas counted
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index 64b1cf0..e6cc03e 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -8021,7 +8021,7 @@ def _assert_post_export_scoring_is_batch_invariant(
+     stored value.
+     """
+     computed = sorted(
+-        _engine_known_periods(simulation, watched, known_at_load=known_at_load)
++        _engine_known_periods(simulation, watched) - known_at_load
+     )
+     if not computed:
+         return

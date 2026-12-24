@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_each_later_stage_refuses_a_checkpoint_of_another_engine
+# rule: qa runs on a calibrated file whose take-up another engine made
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -10393,8 +10393,6 @@ def do_qa(args) -> None:
+     # identity is recorded, not re-verified: finalize and package verify it,
+     # and refuse a run that has none.
+     qa_identity = _load_json(args.checkpoint_dir / "run_identity.json")
+-    if qa_identity:
+-        _require_materialize_engine(qa_identity)
+     with _open_calibrated_households(args.out_h5) as households:
+         # The whole load read these tags before the first engine pass; a file
+         # without them is refused at the same point.

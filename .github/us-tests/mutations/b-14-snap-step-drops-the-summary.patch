@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls
+# rule: the SNAP step reads the reviewed income nulls from the path, not from the summary materialize checked
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -6845,7 +6845,6 @@ def _with_local_snap_take_up(
+         _snap_fill_reviewed_income_nulls(
+             engine.summary_path,
+             dtypes=frame.table("person").dtypes.to_dict(),
+-            summary=engine.summary,
+         )
+         if isinstance(targets["fill_propensity"], SnapFillAssetPropensity)
+         else ()

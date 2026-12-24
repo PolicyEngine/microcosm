@@ -1,0 +1,22 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py::test_scoring_loops_read_a_branch_emptied_before_the_check
+# rule: what the engine held at load is subtracted from the formulas counted too
+diff --git a/packages/microcosm-data/src/microcosm/data/us_engine_variables.py b/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
+index 4da3a4d..d353e18 100644
+--- a/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
++++ b/packages/microcosm-data/src/microcosm/data/us_engine_variables.py
+@@ -110,7 +110,6 @@ def engine_known_periods(
+         baseline = getattr(current, "baseline", None)
+         if baseline is not None:
+             stack.append(baseline)
+-    known.difference_update(known_at_load)
+     if counts is not None:
+         watched = frozenset(variables)
+         known.update(
+@@ -118,6 +117,7 @@ def engine_known_periods(
+             for record in counts.to_dict()["formulas"]
+             if record["variable"] in watched and record["formula_runs"] > 0
+         )
++    known.difference_update(known_at_load)
+     return known
+ 
+ 

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py::test_a_sparse_cut_never_certifies_a_release_built_with_other_arguments
+# rule: only the household count is compared, so a changed fence, cap or per-target weight certifies the earlier build
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -266,7 +266,7 @@
+     sys.exit(f"cannot read what the release ran: {error!r}")
+ if argv[start : start + 1] == ["--no-staging"]:
+     start += 1
+-if argv[start:] != extra:
++if argv[argv.index("--l0-target-records") + 1] != extra[extra.index("--l0-target-records") + 1]:
+     sys.exit(f"{recorded}: the release ran with the extra arguments {argv[start:]}, not {extra}")
+ if ran_register != register:
+     sys.exit(f"{recorded}: the release ran with the tail register {ran_register!r}, not {register!r}")

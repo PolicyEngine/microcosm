@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py::test_scoring_loops_read_a_branch_emptied_before_the_check
+# rule: the household measures calculate without starting the engine's count
+diff --git a/tools/us_household_measures.py b/tools/us_household_measures.py
+index 4eebe56..1bc3109 100644
+--- a/tools/us_household_measures.py
++++ b/tools/us_household_measures.py
+@@ -624,7 +624,7 @@ def engine_batch_calculator(
+         simulation = microsimulation_cls(dataset=dataset, spm=dict(spm))
+         try:
+             before = _known(simulation, POPULATION_AGGREGATE_VARIABLES)
+-            with _recorded(simulation):
++            with nullcontext():
+                 engine_ids = _household_ids(
+                     simulation.calculate(HOUSEHOLD_ID, year, map_to="household")
+                 )

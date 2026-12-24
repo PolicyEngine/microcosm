@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_surface.py::test_materialize_refuses_an_engine_replaced_while_it_ran
+# rule: materialize records a run whose later chunks another engine answered
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7552,7 +7552,7 @@
+     }
+     # Each worker process loads the engine from disk when it starts, so one
+     # installed during the run may have answered some of the chunks.
+-    if _installed_engine_version() != engine_version:
++    if False:
+         raise SystemExit(
+             f"policyengine-us changed from {engine_version} to "
+             f"{_installed_engine_version()} while materialize ran, so this "

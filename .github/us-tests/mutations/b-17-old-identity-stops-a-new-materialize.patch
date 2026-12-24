@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_surface.py::test_materialize_replaces_a_checkpoint_of_another_engine
+# rule: materialize refuses to replace a checkpoint another engine made
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7267,6 +7267,7 @@
+     _require_local_pensions(staging_summary)
+     _require_staging_engine(staging_summary)
+     engine_version = _installed_engine_version()
++    _verify_run_identity(args, require=False)
+     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
+     # from calibrate on, not here. Materialize writes nothing the entry
+     # decides, so it can run while the new donor's evidence is reviewed;

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_last_stages_refuse_staging_without_dependents_answers
+# rule: a resumed finalize accepts a staging summary of another engine
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13421,7 +13421,6 @@ def do_finalize(args) -> None:
+     identity = _verify_run_identity(args)
+     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+     _require_local_dependent_income(staging_summary)
+-    _require_staging_engine(staging_summary)
+     _require_current_calibration(identity, diagnostics, stage="finalize")
+     if "target_roles_sha256" in identity:
+         _verify_checkpoint_digests(args.checkpoint_dir, identity)

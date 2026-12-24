@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_materialize_fills_nulls_from_the_summary_it_checked
+# rule: the take-up runs read the staging summary again from its path
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7341,7 +7341,6 @@ def do_materialize(
+         staging_h5=args.staging_h5,
+         staging_sha256=staging_sha,
+         summary_path=summary_path,
+-        summary=staging_summary,
+         hh_chunk=args.hh_chunk,
+         workers=materialize_workers,
+         batch_parent=args.checkpoint_dir,

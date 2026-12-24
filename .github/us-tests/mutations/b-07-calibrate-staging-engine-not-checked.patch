@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it
+# rule: a resumed calibrate accepts a staging summary of another engine
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -8478,7 +8478,6 @@ def do_calibrate(args) -> None:
+     _require_local_receipt_anchors(staging_summary)
+     _require_local_spm_units(staging_summary)
+     _require_local_pensions(staging_summary)
+-    _require_staging_engine(staging_summary)
+     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+     # microcosm#1661: and a donor of another lineage whose inherited
+     # limitations nobody reviewed. Calibrate fixes the commit package accepts,

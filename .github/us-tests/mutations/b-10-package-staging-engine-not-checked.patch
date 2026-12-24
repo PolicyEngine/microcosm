@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_last_stages_refuse_staging_without_dependents_answers
+# rule: a resumed package accepts a staging summary of another engine
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -14362,7 +14362,6 @@ def do_package(
+     # Before any release directory exists: a refused smoke leaves nothing.
+     staging_orchestration = _require_uncapped_staging(staging_summary)
+     _require_local_dependent_income(staging_summary)
+-    _require_staging_engine(staging_summary)
+     soi_mode = _require_recorded_soi_mode(materialize_rss)
+     _require_full_rung(identity)
+     _require_current_calibration(identity, diagnostics, stage="package")

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py::test_a_whole_file_scoring_pass_counts_nothing
+# rule: a pass with nothing to refuse pays for the count
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index 64b1cf0..d962d4f 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -8861,7 +8861,7 @@ def _score_post_export_batches(
+             try:
+                 known_at_load = _engine_known_periods(simulation, watched)
+                 engine = _AscendingPeriodEngine(simulation, label=label)
+-                with record_engine_branches(simulation) if watched else nullcontext():
++                with record_engine_branches(simulation):
+                     for key in keys:
+                         parts[key].append(
+                             _post_export_values_and_weights(engine.calculate(key), key)

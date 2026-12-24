@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py::test_a_sparse_cut_refuses_while_a_supervisor_is_starting_a_release
+# rule: a release a supervisor is starting, with no command recorded yet, is taken for none
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -279,8 +279,7 @@
+ RELEASE_SUP=$RELEASE_RUN/release-sup
+ # A supervisor that never started its release leaves neither file. One that is
+ # starting it now has not recorded the command yet, so it is refused.
+-if [ -e "$RELEASE_SUP/ACCEPTED" ] || [ -e "$RELEASE_SUP/COMMAND.json" ] \
+-  || pgrep -f "supervise\.py $RELEASE_SUP " >/dev/null 2>&1; then
++if [ -e "$RELEASE_SUP/ACCEPTED" ] || [ -e "$RELEASE_SUP/COMMAND.json" ]; then
+   check_release_in_root "$RELEASE_SUP/COMMAND.json" "$RELEASE_RUN/base.sha256" \
+     "$FROM_RUN/base.sha256" "$(setting QRF_TAIL_EXCLUSIONS)" "$EXTRA" \
+     || die "will not keep, resume or certify the release in $RELEASE_SUP: set SPARSE_CUT_RUN_ROOT to a new directory for this cut, or restore the settings that release ran with"

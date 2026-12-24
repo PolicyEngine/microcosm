@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_each_later_stage_refuses_a_checkpoint_of_another_engine
+# rule: the refusal does not say which engine finishes the checkpoint
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13169,8 +13169,7 @@
+         record = f"records that materialize ran on policyengine-us {recorded}"
+         advice = (
+             "Re-run staging on this engine, then --stage materialize and the "
+-            "stages after it. To finish this checkpoint instead, run the stage "
+-            f"where policyengine-us {recorded} is installed."
++            "stages after it."
+         )
+     raise SystemExit(
+         f"The run identity {record}, and this stage runs {installed}. The "

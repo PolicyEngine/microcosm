@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_each_later_stage_refuses_a_checkpoint_of_another_engine packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_surface.py::test_materialize_replaces_a_checkpoint_of_another_engine
+# rule: calibrate, finalize and package accept a checkpoint another engine made
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7646,7 +7646,6 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
+             "district measures (microcosm#1731), so its district rows of those "
+             "measures would train. Re-run --stage materialize."
+         )
+-    _require_materialize_engine(identity)
+     staging_sha = _sha256(args.staging_h5)
+     if staging_sha != identity.get("staging_sha256"):
+         raise SystemExit(

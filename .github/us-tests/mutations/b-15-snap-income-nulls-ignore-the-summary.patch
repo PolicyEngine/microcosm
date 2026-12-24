@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero
+# rule: the reviewed income nulls ignore the summary they are given
+diff --git a/tools/build_us_acs_local_release.py b/tools/build_us_acs_local_release.py
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -6765,7 +6765,7 @@ def _snap_fill_reviewed_income_nulls(
+     """
+ 
+     context = _reviewed_null_context(
+-        summary_path, engine=engine, system=system, summary=summary
++        summary_path, engine=engine, system=system
+     )
+     columns = []
+     for entity, column in sorted(context.register):

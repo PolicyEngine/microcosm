@@ -1,0 +1,17 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py::test_scoring_loops_read_a_branch_emptied_before_the_check
+# rule: the household measures subtract what the engine held at load from the formulas counted
+diff --git a/tools/us_household_measures.py b/tools/us_household_measures.py
+index 4eebe56..c1f1c36 100644
+--- a/tools/us_household_measures.py
++++ b/tools/us_household_measures.py
+@@ -639,8 +639,9 @@ def engine_batch_calculator(
+                     {
+                         name
+                         for name, _ in _known(
+-                            simulation, POPULATION_AGGREGATE_VARIABLES, before
++                            simulation, POPULATION_AGGREGATE_VARIABLES
+                         )
++                        - before
+                     }
+                 )
+         finally:

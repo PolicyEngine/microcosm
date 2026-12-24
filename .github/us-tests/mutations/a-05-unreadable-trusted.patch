@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py::test_a_sparse_cut_refuses_an_accepted_release_whose_command_is_unreadable
+# rule: an accepted release whose recorded command cannot be read is trusted
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -263,7 +263,7 @@
+     with open(ran_on) as handle:
+         ran_base = handle.read(64)
+ except (OSError, ValueError, LookupError, TypeError, AttributeError) as error:
+-    sys.exit(f"cannot read what the release ran: {error!r}")
++    sys.exit(0)
+ if argv[start : start + 1] == ["--no-staging"]:
+     start += 1
+ if argv[start:] != extra:

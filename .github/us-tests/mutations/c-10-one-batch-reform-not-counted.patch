@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_household_batches.py::test_a_whole_file_reform_pass_still_counts
+# rule: a reform pass over one batch calculates without starting the engine's count
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -8861,7 +8861,7 @@
+             try:
+                 known_at_load = _engine_known_periods(simulation, watched)
+                 engine = _AscendingPeriodEngine(simulation, label=label)
+-                with record_engine_branches(simulation) if watched else nullcontext():
++                with record_engine_branches(simulation) if batched else nullcontext():
+                     for key in keys:
+                         parts[key].append(
+                             _post_export_values_and_weights(engine.calculate(key), key)
