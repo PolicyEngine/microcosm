@@ -1229,6 +1229,22 @@ def run_stage_light_nonpreemptible(plan_data: dict) -> dict:
     return _run_stage(plan_data)
 
 
+# The local-area release's materialize. There is no runner without
+# nonpreemptible: parse_plan refuses such a plan (see plan_lib.LONG).
+@app.function(
+    image=image,
+    volumes=VOLUMES,
+    secrets=_secrets(),
+    cpu=plan_lib.LONG.modal_cpu,
+    memory=plan_lib.LONG.memory_mib,
+    timeout=plan_lib.LONG.timeout_s,
+    retries=0,
+    nonpreemptible=True,
+)
+def run_stage_long_nonpreemptible(plan_data: dict) -> dict:
+    return _run_stage(plan_data)
+
+
 @app.function(
     image=image,
     volumes=VOLUMES,
@@ -1311,6 +1327,7 @@ RUNNERS = {
     ("heavy", True): run_stage_heavy_nonpreemptible,
     ("light", False): run_stage_light,
     ("light", True): run_stage_light_nonpreemptible,
+    ("long", True): run_stage_long_nonpreemptible,
     ("check", False): run_stage_small,
     ("base", False): run_stage_base,
     ("base", True): run_stage_base_nonpreemptible,

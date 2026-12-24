@@ -168,6 +168,13 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 
 ## 4. Steps
 
+The commands below run on the build machine. Step 1, step 2's AGI check and
+step 3 can also run on Modal, each from a plan that takes the same settings:
+see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
+A Modal build may skip the AGI check, because materialize makes it too. It may
+not skip step 2's check of the reviewed fills, which runs on your machine
+before materialize.
+
 ### Step 1: R1, the staging (about 2 hours)
 
 ```bash
