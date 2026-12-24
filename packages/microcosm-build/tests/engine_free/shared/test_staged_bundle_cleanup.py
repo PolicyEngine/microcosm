@@ -9,6 +9,7 @@ deletions with a fake emitter; they never start an emitter or reach the Hub.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from huggingface_hub.errors import RemoteEntryNotFoundError
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 from huggingface_hub.hf_api import RepoFile, RepoFolder
 from microcosm_emitter_interface import DeleteStagedBundle
 
@@ -49,11 +50,27 @@ def _not_found(path: str) -> RemoteEntryNotFoundError:
 
 
 class FakeStagingHub:
-    """Dataset repositories as ``HfApi`` lists and downloads them."""
+    """Dataset repositories as ``HfApi`` lists and downloads them.
+
+    A download leaves its copy in ``cache``, as huggingface_hub's cache does.
+    A file named in ``failing_reads`` fails that many more downloads (``inf``:
+    every one) as huggingface_hub answers when the Hub cannot be reached: with
+    ``force_download`` it raises, and without it, it returns the cached copy,
+    or raises ``LocalEntryNotFoundError`` when there is none.
+    """
 
     def __init__(self, cache: Path) -> None:
         self.cache = cache
         self.files: dict[tuple[str, str], bytes] = {}
+        self.failing_reads: dict[tuple[str, str], float] = {}
+
+    def fail_reads(
+        self, repository: str, run_id: str, *, times: float = math.inf
+    ) -> None:
+        """Fail the next ``times`` downloads of ``run_id``'s staged manifest."""
+        self.failing_reads[(repository, f"staged/{run_id}/staged_manifest.json")] = (
+            times
+        )
 
     def stage(
         self,
@@ -111,11 +128,23 @@ class FakeStagingHub:
             )
         yield from (children[path] for path in sorted(children))
 
-    def hf_hub_download(self, *, repo_id, filename, repo_type, **_options):
+    def hf_hub_download(
+        self, *, repo_id, filename, repo_type, force_download=False, **_options
+    ):
         assert repo_type == "dataset"
+        destination = self.cache / repo_id / filename
+        if self.failing_reads.get((repo_id, filename), 0) > 0:
+            self.failing_reads[(repo_id, filename)] -= 1
+            if force_download:
+                raise ValueError("Force download failed due to the above error.")
+            if destination.is_file():
+                return str(destination)
+            raise LocalEntryNotFoundError(
+                "An error happened while trying to locate the file on the Hub and "
+                "we cannot find the requested files in the local cache."
+            )
         if (repo_id, filename) not in self.files:
             raise _not_found(filename)
-        destination = self.cache / repo_id / filename
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(self.files[(repo_id, filename)])
         return str(destination)
@@ -317,6 +346,81 @@ def test_a_bundle_without_an_expiry_is_kept_and_listed(
     assert hub.run_ids(US_STAGING) == ["legacy"]
     out = capsys.readouterr().out
     assert any("legacy" in line and "kept" in line for line in out.splitlines())
+
+
+def test_a_staged_manifest_is_read_from_the_hub_never_from_the_cache(
+    hub, monkeypatch, capsys
+):
+    """A bundle deleted and staged again under its run ID is not deleted by
+    the expiry an earlier read left in the cache, when the Hub cannot be
+    reached: the manifest is fetched from the Hub, and a fetch that fails is a
+    failure, so the bundle is kept and the command exits 1."""
+    hub.stage(US_STAGING, "us-run", expires_at=EXPIRED)
+    hub.hf_hub_download(
+        repo_id=US_STAGING,
+        filename="staged/us-run/staged_manifest.json",
+        repo_type="dataset",
+    )
+    hub.stage(US_STAGING, "us-run", expires_at=NOT_YET)
+    hub.fail_reads(US_STAGING, "us-run")
+    emitter = FakeDeletionEmitter(hub)
+
+    exit_code = _run(monkeypatch, emitter, ["--repository", US_STAGING])
+
+    assert emitter.requests == []
+    assert hub.run_ids(US_STAGING) == ["us-run"]
+    assert exit_code == 1
+    assert "us-run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "unreadable",
+    ["the Hub cannot be reached", "not JSON", "not a JSON object"],
+)
+def test_a_staged_manifest_that_is_there_but_cannot_be_read_is_a_failure(
+    hub, monkeypatch, capsys, unreadable
+):
+    """Only a missing manifest is kept as a bundle without an expiry. One the
+    Hub keeps failing to send, or that is not a JSON object, is kept too,
+    since its expiry is unknown, but the command exits 1 naming it, so a
+    token that lost read access cannot leave the job passing while it deletes
+    nothing; the other bundles are still cleaned."""
+    hub.stage(US_STAGING, "unread", expires_at=EXPIRED)
+    hub.stage(US_STAGING, "us-old", expires_at=EXPIRED)
+    manifest = (US_STAGING, "staged/unread/staged_manifest.json")
+    if unreadable == "the Hub cannot be reached":
+        hub.fail_reads(US_STAGING, "unread")
+    else:
+        hub.files[manifest] = b"{not json" if unreadable == "not JSON" else b"[]"
+    emitter = FakeDeletionEmitter(hub)
+
+    outcome = _delete(emitter, [US_STAGING])
+
+    assert [request.run_id for request in emitter.requests] == ["us-old"]
+    assert not outcome.succeeded
+    (unread,) = [bundle for bundle in outcome.bundles if bundle.run_id == "unread"]
+    assert unread.outcome == "kept"
+    assert hub.run_ids(US_STAGING) == ["unread"]
+    assert "unread" in capsys.readouterr().err
+
+    hub.stage(US_STAGING, "us-old", expires_at=EXPIRED)
+    assert (
+        _run(monkeypatch, FakeDeletionEmitter(hub), ["--repository", US_STAGING]) == 1
+    )
+
+
+def test_a_staged_manifest_read_that_fails_once_is_read_again(hub, capsys):
+    """One failed fetch of a staged manifest (a timeout, a 5xx) is tried
+    again, as staging tries it, before the bundle reads as unreadable."""
+    hub.stage(US_STAGING, "us-old", expires_at=EXPIRED)
+    hub.fail_reads(US_STAGING, "us-old", times=1)
+    emitter = FakeDeletionEmitter(hub)
+
+    outcome = _delete(emitter, [US_STAGING])
+
+    assert [request.run_id for request in emitter.requests] == ["us-old"]
+    assert outcome.succeeded
+    assert capsys.readouterr().err == ""
 
 
 def test_a_repository_without_staged_bundles_has_none_to_delete(hub):
