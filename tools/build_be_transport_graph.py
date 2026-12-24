@@ -13,6 +13,8 @@ import re
 from calendar import month_name, monthrange
 from copy import deepcopy
 from datetime import date
+from itertools import product
+from math import prod
 from pathlib import Path
 
 import pandas as pd
@@ -43,7 +45,20 @@ from microcosm.frame.concepts import (
 )
 from microcosm.graph.canonical import canonical_json
 from tools.build_be_additional_tax_rates import communal_rates, regional_rate
-from tools.generate_be_target_references import selector_digest
+from tools.generate_be_target_references import (
+    JOB_AGES,
+    JOB_CONTRACT,
+    JOB_DISTRICTS,
+    JOB_EMPLOYEES_USE,
+    JOB_QUARTERS,
+    JOB_RESIDENTS_CONTRACT,
+    JOB_RESIDENTS_USE,
+    JOB_SEXES,
+    POLICY_YEAR,
+    job_employees_name,
+    job_residents_name,
+    selector_digest,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 BE = ROOT / "packages/microcosm-build/src/microcosm/build/be"
@@ -813,7 +828,7 @@ MONEY = "money_normalization"
 MONEY_HOLD_FIXED = "money_normalization_hold_fixed"
 AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
-# The only other nodes that may read money, each with the columns it may read.
+# The only other nodes that may read amounts, each with the columns it may read.
 # Every one must run on be.family_benefits, after calibration. The graph holds
 # them because pay_step_released says so, and check_pay_nodes holds it to that.
 # The comparison comes only with an active diagnostic row.
@@ -831,6 +846,25 @@ MONEY_READERS = {
 # total. The donor's extreme-gains records start at ordinary weights here, so the
 # Belgian total of realized capital gains means nothing.
 BARRED_MONEY = {("person", "rental_income"), ("person", "realized_capital_gains")}
+# The job step decides who has a job before calibration. Its first node asks only
+# whether pay and profit are above zero, so it isn't in MONEY_READERS:
+# check_money_reads holds the whole node instead.
+JOB_FLAGS_NODE = "be.jobs.flags"
+JOB_FLAGS = {
+    "has_us_pay": PAY,
+    "has_us_nonfarm_profit": NONFARM,
+    "has_us_farm_profit": FARM,
+}
+JOB_POOL, JOB_CLASS_COUNT, JOB_BARRED, JOB_FIRST_AGE = "us_work_class", 8, 9, 15
+JOB_FLAG, JOB_CLASS = "has_belgian_job", "belgian_job_class"
+JOB_DRAW, JOB_STREAM = "belgian_job_draw", "be:jobs:v0"
+# The two control runs, which change only be.jobs.pool.
+JOB_RUNS = ("merged_classes", "random_in_cell")
+# What the graph's pending list says of pay and jobs while the step is on.
+JOBS_PENDING = (
+    "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes for people with a Belgian job and is zero for everyone else. Before calibration, one node reads whether pay and self-employment income are above zero, and no amount.",
+    "Employees living in Belgium only: people who work across the border, staff of international bodies and students with a student contract have no Belgian job here.",
+)
 
 
 def money_node(money, resource=MONEY):
@@ -893,10 +927,16 @@ def cells_read(row):
 
 
 def check_money_reads(graph, declaration, money_columns):
-    """Refuse any reader of money that isn't named, wherever it sits."""
+    """Refuse any reader of money that isn't named, wherever it sits.
+
+    be.jobs.flags runs before calibration and every other reader after it. So that
+    one must be exactly its declared node, which writes no amount. The shared
+    composition check exempts its kernel by name, so no other node may use it.
+    """
     suffix = declaration["cents_suffix"]
     readers = {
         MONEY_NORMALIZER: set(normalized_column_families(declaration)),
+        JOB_FLAGS_NODE: set(JOB_FLAGS.values()),
         **MONEY_READERS,
     }
     barred = {
@@ -914,6 +954,17 @@ def check_money_reads(graph, declaration, money_columns):
             raise ValueError(
                 f"{row['id']} normalizes money. Only {MONEY_NORMALIZER} may."
             )
+        flags = row["id"] == JOB_FLAGS_NODE
+        if flags and row != job_flags_node():
+            raise ValueError(
+                f"{JOB_FLAGS_NODE} reads money before calibration, so it must be "
+                "exactly the job step's own node."
+            )
+        if row["kernel"] == "transport.positive_flags@1" and not flags:
+            raise ValueError(
+                f"{row['id']} runs transport.positive_flags@1. Only {JOB_FLAGS_NODE} "
+                "may."
+            )
         for cell in cells_read(row):
             if cell in barred and row["id"] != MONEY_NORMALIZER:
                 raise ValueError(
@@ -921,7 +972,11 @@ def check_money_reads(graph, declaration, money_columns):
                 )
             if cell in money_columns and cell not in readers.get(row["id"], ()):
                 raise ValueError(f"{row['id']} reads money column {'.'.join(cell)}.")
-        if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
+        if (
+            row["id"] in readers
+            and not flags
+            and row.get("population") != FAMILY_BENEFITS
+        ):
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
 
 
@@ -1317,11 +1372,17 @@ def pay_step_released(references, selection):
     return states == {(True, False)}
 
 
-def pay_nodes(released):
-    """The pay map and its cents, or nothing while the pay rows are parked."""
+def pay_nodes(released, jobs=False):
+    """The pay map and its cents, or nothing while the pay rows are parked.
+
+    With the job step on, the map pays exactly the people with a Belgian job. Someone
+    without US pay takes a place by the job draw. It is between 0 and 1, so they rank
+    below everybody with a dollar of pay or more.
+    """
     if not released:
         return []
     entity, column = PAY
+    flagged = {"flag_column": JOB_FLAG, "fill_column": JOB_DRAW} if jobs else {}
     cents = {
         "entity": entity,
         "columns": [
@@ -1337,9 +1398,9 @@ def pay_nodes(released):
     return [
         node(
             "earnings.map",
-            "transport.quantile_map@2",
+            "transport.quantile_map@3" if jobs else "transport.quantile_map@2",
             population=FAMILY_BENEFITS,
-            inputs=[slice_(entity, (column,))],
+            inputs=[slice_(entity, (column, *flagged.values()))],
             outputs=[{**owned(entity, column, "float64"), "rewrite": True}],
             params={
                 "entity": entity,
@@ -1347,6 +1408,7 @@ def pay_nodes(released):
                 "bands": select("earnings_bands", "json", "map_bands"),
                 "bands_sha256": select("earnings_bands", "sha256"),
                 "interpolation": select("earnings_bands", "json", "tail"),
+                **flagged,
             },
             artifact_inputs=[edge("surface", "facts.precal")],
         ),
@@ -1401,6 +1463,346 @@ def check_pay_nodes(graph, released, compared):
         raise ValueError(
             f"Only be.earnings.map may write {'.'.join(PAY)}, once. Found {writers}."
         )
+
+
+def job_flags_node():
+    """Whether US pay and each self-employment income are above zero, and no amount."""
+    flags = {flag: column for flag, (_, column) in JOB_FLAGS.items()}
+    return node(
+        JOB_FLAGS_NODE.removeprefix("be."),
+        "transport.positive_flags@1",
+        population="be.central",
+        inputs=[slice_("person", flags.values())],
+        outputs=[owned("person", flag, "bool") for flag in flags],
+        params={"entity": "person", "flags": canonical_json(flags).decode()},
+    )
+
+
+def job_pool_expression(run="main"):
+    """Each person's work class, from US answers. The first test that holds decides.
+
+    be.jobs.choose fills a cell in the order of codes 1 to 8 and never takes 9. Code 5
+    comes before 6 because those people said that they have a job, which is what a
+    count at the end of a quarter measures. A loss isn't above zero, so it bars nobody.
+
+    ``merged_classes`` turns codes 1 to 4 into one class. ``random_in_cell`` bars only
+    people under 15 and people with a self-employment profit, whatever their US work.
+    """
+    if run not in ("main", *JOB_RUNS):
+        raise ValueError(f"Unknown job run {run!r}.")
+
+    def says(status):
+        return ["eq", ["column", "labour_force_status"], status]
+
+    pay, nonfarm, farm = (["column", flag] for flag in JOB_FLAGS)
+    age, student = ["column", "age"], ["column", "enrolled_full_time"]
+    hours = ["column", "usual_weekly_hours"]
+    weeks_looking = ["column", "weeks_looking_for_work"]
+    # The kernel has no "less than".
+    under_15 = ["le", age, JOB_FIRST_AGE - 1]
+    if run == "random_in_cell":
+        return ["where", ["or", under_15, nonfarm, farm], JOB_BARRED, 1]
+    out_of_reach = ["or", nonfarm, farm, ["ge", age, 65], student]
+    out_of_reach += [says("disabled"), says("retired")]
+    tests = [
+        (under_15, JOB_BARRED),
+        (["and", pay, ["or", student, ["le", hours, 0]]], 4),
+        (["and", pay, says("employed"), ["le", weeks_looking, 0]], 1),
+        (["and", pay, says("employed")], 2),
+        (pay, 3),
+        # From here on, nobody has US pay.
+        (out_of_reach, JOB_BARRED),
+        (["gt", hours, 0], 6),
+        (says("employed"), 5),
+        (says("unemployed"), 7),
+        (says("other_inactive"), 8),
+    ]
+    expression = JOB_BARRED
+    for test, code in reversed(tests):
+        merged = run == "merged_classes" and code <= 4
+        expression = ["where", test, 1 if merged else code, expression]
+    return expression
+
+
+def job_pool_node(run="main"):
+    """The work class. Every run reads the same columns, used or not."""
+    return person_columns_node(
+        "jobs.pool",
+        (
+            "age",
+            "enrolled_full_time",
+            "usual_weekly_hours",
+            "labour_force_status",
+            "weeks_looking_for_work",
+            *JOB_FLAGS,
+        ),
+        [(JOB_POOL, "int64", job_pool_expression(run))],
+        population="be.central",
+    )
+
+
+def job_cells():
+    """The 72 cells, each with the rows that give its rate."""
+    return [
+        {
+            "name": f"{region.lower()}__{sex}__{age}",
+            "predicates": [
+                predicate("region_nuts1", "eq", region),
+                predicate("sex", "eq", sex),
+                predicate("age", "ge", lower),
+                *([] if upper is None else [predicate("age", "lt", upper)]),
+            ],
+            "numerator": [
+                job_employees_name(region, sex, age, quarter)
+                for quarter in JOB_QUARTERS
+            ],
+            "denominator": [job_residents_name(region, sex, age)],
+        }
+        for region in REGIONS
+        for sex in JOB_SEXES
+        for age, _, lower, upper, _ in JOB_AGES
+    ]
+
+
+def job_assignment():
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        "stream": JOB_STREAM,
+        "class_column": JOB_POOL,
+        "classes": list(range(1, JOB_CLASS_COUNT + 1)),
+        "barred_class": JOB_BARRED,
+        "input_domains": {
+            "age": {"kind": "nonnegative_integer"},
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": ["female", "male"]},
+        },
+        "eligible": [predicate("age", "ge", JOB_FIRST_AGE)],
+        "cells": job_cells(),
+        "mode": "ordered",
+        "outputs": {"flag": JOB_FLAG, "class": JOB_CLASS, "draw": JOB_DRAW},
+    }
+
+
+def job_choice_node():
+    """Who has a Belgian job: each cell's rate times its people, in class order."""
+    assignment = canonical_json(job_assignment())
+    return node(
+        "jobs.choose",
+        "takeup.assign_ordered@1",
+        population="be.central",
+        inputs=[
+            slice_("person", ("take_up_seed", "age", "sex", "region_nuts1", JOB_POOL))
+        ],
+        outputs=[
+            owned("person", JOB_FLAG, "bool"),
+            owned("person", JOB_CLASS, "int64"),
+            owned("person", JOB_DRAW, "float64"),
+        ],
+        params={
+            "assignment": assignment.decode(),
+            "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
+        },
+        artifact_inputs=[edge("surface", "facts.precal")],
+    )
+
+
+def jobs_nodes(jobs):
+    """The three nodes of the job step, or nothing while it is off."""
+    return [job_flags_node(), job_pool_node(), job_choice_node()] if jobs else []
+
+
+def jobs_step_released(references, selection):
+    """True only when all 360 job rows are active and none is exempt.
+
+    The rows are the switch, so there is no flag to forget. The package holds none of
+    them yet, because the pinned feed lacks ONSS's table 6. This is the only guard on
+    their status: the shared activation check doesn't see the names in a cell's
+    numerator and denominator.
+    """
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") in (JOB_EMPLOYEES_USE, JOB_RESIDENTS_USE)
+        or row["metadata"].get("contract_target_id")
+        in (JOB_CONTRACT, JOB_RESIDENTS_CONTRACT)
+    ]
+    if not rows:
+        return False
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"Job rows must state activation_status: {unstated}.")
+    exempt = {
+        row["name"]
+        for row in selection_resources(selection).get(
+            "precal_references", {"exempt": []}
+        )["exempt"]
+    }
+    names = [row["name"] for row in rows]
+    expected = [
+        name
+        for cell in job_cells()
+        for name in (*cell["numerator"], *cell["denominator"])
+    ]
+    states = {
+        (row["metadata"]["activation_status"], row["name"] in exempt) for row in rows
+    }
+    released = states == {("active", False)}
+    parked = len(states) == 1 and all(
+        status != "active" and held for status, held in states
+    )
+    if sorted(names) != sorted(expected) or not (released or parked):
+        raise ValueError(
+            f"The {len(expected)} job rows switch together: all active and selected, or "
+            f"all parked under one status and exempt. Found {len(rows)} rows, with "
+            f"(status, exempt) {sorted(states)}. Names on one side only: "
+            f"{sorted(set(names).symmetric_difference(expected))[:3]}."
+        )
+    return released
+
+
+def check_job_profile(profile):
+    """Refuse a donor profile that doesn't stage weeks looking for work.
+
+    Version 4 of the profile stages them, with labour force status. The step takes a
+    zero as "none, or not asked".
+    """
+    if profile["choices"].get("weeks_looking_not_asked") != "read_zero":
+        raise ValueError(
+            "The job step reads weeks looking for work, so donor_profile.json must "
+            "choose weeks_looking_not_asked: read_zero."
+        )
+
+
+def job_row_selectors():
+    """What each of the 360 rows must read, by name.
+
+    Record sets and fact keys are left out. They come from the feed, and a fact must
+    match every other field too.
+    """
+
+    def roster(values):
+        return list(values) if len(values) > 1 else values[0]
+
+    selectors = {}
+    for region, (sex, label), (age, age_class, _, _, bands) in product(
+        REGIONS, JOB_SEXES.items(), JOB_AGES
+    ):
+        for quarter in JOB_QUARTERS:
+            selectors[job_employees_name(region, sex, age, quarter)] = {
+                "source_name": "rsz_employment_by_residence",
+                "source_measure_id": "employed_workers",
+                "source_concept": "rsz.employed_workers",
+                "entity_name": "person",
+                "period_type": "quarter",
+                "period_value": quarter,
+                "geography_level": "country",
+                "geography_id": "BE",
+                "geography_vintage": "current",
+                "dimensions": [
+                    "rsz.age_class",
+                    "rsz.residence_district",
+                    "rsz.residence_region",
+                    "rsz.sex",
+                ],
+                "dimension_values": {
+                    "rsz.age_class": age_class,
+                    "rsz.residence_district": roster(JOB_DISTRICTS[region]),
+                    "rsz.residence_region": region,
+                    "rsz.sex": label,
+                },
+            }
+        selectors[job_residents_name(region, sex, age)] = {
+            "source_name": "statbel_population_structure",
+            "source_measure_id": "people",
+            "source_concept": "statbel.population_structure.population",
+            "entity_name": "person",
+            "period_type": "calendar_year",
+            "period_value": POLICY_YEAR,
+            "geography_level": "nuts1",
+            "geography_id": region,
+            "geography_vintage": "NUTS_2024",
+            "dimensions": ["person.age_band", "person.sex"],
+            "dimension_values": {
+                "person.age_band": roster(bands),
+                "person.sex": sex,
+            },
+        }
+    return selectors
+
+
+def check_job_rows(references):
+    """Refuse a job row that doesn't read its own cell, whole and once.
+
+    The kernel compares only units, and ONSS's count of posts has the same unit as its
+    count of employees. Nothing else would stop a row from reading posts, another
+    sex's employees or a region with a district missing.
+    """
+    rows = {row["name"]: row for row in references["target_references"]}
+    for name, expected in job_row_selectors().items():
+        row = rows[name]
+        selector = {
+            field: value
+            for field, value in row["ledger_selector"].items()
+            if field not in ("record_set_id", "aggregate_fact_key")
+        }
+        members = prod(
+            len(value)
+            for value in expected["dimension_values"].values()
+            if isinstance(value, list)
+        )
+        reads = {"value_operation": "sum", "expected_member_count": members}
+        wrong = sorted(
+            field
+            for field in {*selector, *expected}
+            if selector.get(field) != expected.get(field)
+        ) + sorted(
+            field
+            for field in ("value_operation", "expected_member_count", "value_operands")
+            if row.get(field) != (reads.get(field) if members > 1 else None)
+        )
+        if wrong:
+            raise ValueError(
+                f"{name} doesn't read its own cell. It differs in {wrong}."
+            )
+
+
+def check_jobs_nodes(graph, jobs, receipts):
+    """The graph holds the three job nodes when the step is on, else none.
+
+    The pay map follows the same switch. And every draw needs a stream of its own:
+    two draws on one stream use the same numbers, and shared code doesn't stop it.
+    """
+    columns = {*JOB_FLAGS, JOB_POOL, JOB_FLAG, JOB_CLASS, JOB_DRAW}
+    found = [
+        row
+        for row in graph["nodes"]
+        if row["id"].startswith("be.jobs.")
+        or any(item["column"] in columns for item in row.get("outputs", ()))
+    ]
+    expected = jobs_nodes(jobs)
+    if found != expected:
+        raise ValueError(
+            f"The nodes named be.jobs. or writing the job step's columns are "
+            f"{[row['id'] for row in found]}. They must be exactly the step's own: "
+            f"{[row['id'] for row in expected]}."
+        )
+    version = f"transport.quantile_map@{3 if jobs else 2}"
+    for row in graph["nodes"]:
+        kernel = row["kernel"]
+        if kernel.startswith("transport.quantile_map@") and kernel != version:
+            raise ValueError(
+                f"{row['id']} runs {kernel}. While the job step is "
+                f"{'on' if jobs else 'off'}, the pay map must run {version}."
+            )
+    streams = [program["program"] for program in receipts["programs"]] + [
+        from_json(row["params"]["assignment"])["stream"]
+        for row in graph["nodes"]
+        if row["kernel"] == "takeup.assign_ordered@1"
+    ]
+    if shared := sorted({name for name in streams if streams.count(name) > 1}):
+        raise ValueError(f"Every draw needs a stream of its own. Several use {shared}.")
 
 
 def pay_row_facts(references):
@@ -1472,7 +1874,7 @@ def pension_age_threshold(year):
     return next(age for age in range(65, 68) if age >= pension_age(year - age - 1))
 
 
-def person_columns_node(id_, columns, outputs):
+def person_columns_node(id_, columns, outputs, *, population=FAMILY_BENEFITS):
     """Person columns from others. The kernel also needs a group table to check."""
     declaration = {
         "columns": [
@@ -1483,7 +1885,7 @@ def person_columns_node(id_, columns, outputs):
     return node(
         id_,
         "transport.group_columns@1",
-        population=FAMILY_BENEFITS,
+        population=population,
         inputs=[
             slice_("person", sorted(columns)),
             slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
@@ -1721,8 +2123,10 @@ def run_documents(name):
 
     Each run makes one declared change and should keep the main run's weights.
     be.facts.precal does run before calibration, and five runs change the file it
-    reads. But the only rows they change are the five pay rows, and geography
-    support, its only reader before calibration, resolves only the commune rows.
+    reads. But the only rows they change are the five pay rows. Two nodes read that
+    file's facts before calibration: geography support, which resolves only the
+    commune rows, and be.jobs.choose while the job step is on, which resolves only
+    the job rows.
     """
     references, selection = read("precal_references"), read("reference_selection")
     if not pay_step_released(references, selection):
@@ -1768,6 +2172,24 @@ def run_documents(name):
         cents["params"]["measurement_id"] = "rsz_daily_wage_class_2025q4_v1"
         result["transport_graph.json"] = graph
     return result
+
+
+def job_run_documents(name):
+    """The graph of one control run of the job step, as a copy.
+
+    Only be.jobs.pool differs, so both runs keep the main run's stream, cells and
+    numbers. They change who has a job and may move the weights, so they aren't among
+    the runs of run_documents.
+    """
+    if not jobs_step_released(read("precal_references"), read("reference_selection")):
+        raise ValueError(f"Job run {name!r} is refused while the job step is off.")
+    if name not in JOB_RUNS:
+        raise ValueError(f"Unknown job run {name!r}.")
+    graph, pool = documents()["transport_graph.json"], job_pool_node(name)
+    graph["nodes"] = [
+        pool if row["id"] == pool["id"] else row for row in graph["nodes"]
+    ]
+    return {"transport_graph.json": graph}
 
 
 def active_rows(references):
@@ -2399,7 +2821,16 @@ def documents():
     money = read("money_normalization")
     # Check the year before anything uses it, so the error names every file.
     check_policy_year(year, money, read("target_references"), bindings, closure)
-    released = pay_step_released(read("precal_references"), read("reference_selection"))
+    precal, selection = read("precal_references"), read("reference_selection")
+    released = pay_step_released(precal, selection)
+    jobs = jobs_step_released(precal, selection)
+    if jobs:
+        if not released:
+            raise ValueError(
+                "The job step needs the pay step, which writes everyone's pay."
+            )
+        check_job_profile(read("donor_profile"))
+        check_job_rows(precal)
     compared = {resource: read(resource) for resource in COMPARISON_NODES}
     work = []
     if not released:
@@ -2482,13 +2913,14 @@ def documents():
             ),
             *geography_nodes(assignment, assigned, derived),
             boundary("central", "open"),
+            *jobs_nodes(jobs),
             *calibration_nodes(),
             boundary("family_benefits", "calibrate"),
             *family_benefit_geography_nodes(year),
             *family_benefit_rule_nodes(bindings, closure, mapping),
             *takeup_nodes(receipts),
             money_node(money),
-            *pay_nodes(released),
+            *pay_nodes(released, jobs),
             *work,
             # A boundary waits for all nodes on its base population, including
             # amount-only rules whose outputs the battery and export omit.
@@ -2503,9 +2935,15 @@ def documents():
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
             f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
-            "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
-            if released
-            else "Pay is off: its rows are parked. It stays in raw US dollars, and no node reads or exports it.",
+            *(
+                JOBS_PENDING
+                if jobs
+                else [
+                    "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
+                    if released
+                    else "Pay is off: its rows are parked. It stays in raw US dollars, and no node reads or exports it."
+                ]
+            ),
             "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
         ],
     }
@@ -2515,6 +2953,7 @@ def documents():
     validate_rules(graph, assignment, money)
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
+    check_jobs_nodes(graph, jobs, receipts)
     check_comparison_ancestry(graph, compared)
     check_calibration_reads(
         [read(resource) for resource in CALIBRATION_REFERENCES],
