@@ -857,11 +857,13 @@ def _write_release_with_an_old_name(path: Path) -> Path:
                 }
             ),
             format="table",
+            data_columns=True,
         )
         store.put(
             "household",
             pd.DataFrame({"household_id": [1, 2], "household_weight": [1.0, 2.0]}),
             format="table",
+            data_columns=True,
         )
         store.put("_time_period", pd.Series([2024]), format="table")
     return path

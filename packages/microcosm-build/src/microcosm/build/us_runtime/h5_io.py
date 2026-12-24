@@ -62,6 +62,11 @@ from microcosm.data.denied_pools import (
     DENIED_POOL_PUBLICATIONS,
     DeniedPoolPublication,
 )
+from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
+    build_columns,
+    build_tables,
+)
 from microcosm.frame import (
     Frame,
     WeightKind,
@@ -1122,6 +1127,10 @@ def load_legacy_calibrated_us_h5(
     With ``expected_sha256``, a file whose bytes are not those is refused
     before any table is read for the frame (:func:`refuse_unexpected_h5_digest`;
     the denied-pool check before it reads the stored household weights).
+
+    The person table holds the four Social Security amounts under their
+    build names, whichever names the file stores them under
+    (:func:`microcosm.data.us_stored_names.build_tables`).
     """
     # The legacy calibrated loader is a generic entity-table ingress; a denied
     # pool is refused here, by bytes or by content, before any table is read.
@@ -1130,9 +1139,9 @@ def load_legacy_calibrated_us_h5(
     refuse_unexpected_h5_digest(path, sha256, expected_sha256, consumer=consumer)
 
     with pd.HDFStore(Path(path), mode="r") as store:
-        tables = {
-            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
-        }
+        tables = build_tables(
+            {entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities}
+        )
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
@@ -1302,6 +1311,36 @@ def _wanted_columns(
     ]
 
 
+def _with_stored_social_security_names(
+    columns: Mapping[str, Iterable[str]],
+) -> dict[str, list[str]]:
+    """``columns`` with the stored name of each Social Security build name
+    asked for on the person table added, so a partial load finds the column
+    under either name."""
+
+    wanted = {entity: list(names) for entity, names in columns.items()}
+    person = wanted.get(US_SCHEMA.person_entity)
+    if person is not None:
+        person.extend(
+            REPORTED_SOCIAL_SECURITY_NAMES[name]
+            for name in list(person)
+            if name in REPORTED_SOCIAL_SECURITY_NAMES
+        )
+    return wanted
+
+
+def _person_with_build_names(
+    table: pd.DataFrame, unloaded: set[object]
+) -> tuple[pd.DataFrame, set[object]]:
+    """A partially loaded person table and its unloaded stored columns, with
+    the four Social Security amounts under their build names."""
+
+    return (
+        build_tables({US_SCHEMA.person_entity: table})[US_SCHEMA.person_entity],
+        set(build_columns(list(unloaded))),
+    )
+
+
 def load_legacy_calibrated_us_h5_columns(
     path: str | Path,
     columns: Mapping[str, Iterable[str]],
@@ -1322,6 +1361,10 @@ def load_legacy_calibrated_us_h5_columns(
     was not loaded (:func:`~microcosm.build.fixed_frame_tables.with_unloaded_columns`),
     so a check that reads a column missing from ``columns`` fails instead of
     reading it as absent.
+
+    As in the whole load, the person table holds the four Social Security
+    amounts under their build names, and each is asked for by its build
+    name, whichever name the file stores it under.
 
     Every file the whole load refuses is refused: the denied-pool checks, the
     frame's id, membership, weight and column-name rules, a file that changes
@@ -1353,16 +1396,18 @@ def load_legacy_calibrated_us_h5_columns(
             path, columns, prefixes, expected_sha256=expected_sha256
         )
     try:
+        wanted = _with_stored_social_security_names(columns)
         tables: dict[str, pd.DataFrame] = {}
         for entity in US_SCHEMA.entities:
             loaded = _wanted_columns(
-                stored.readers[entity].columns, entity, columns, prefixes
+                stored.readers[entity].columns, entity, wanted, prefixes
             )
             unloaded = set(stored.stored_columns(entity)) - set(loaded)
             stored.refuse_bad_whole_values(entity, unloaded)
-            tables[entity] = with_unloaded_columns(
-                stored.read_table(entity, loaded), unloaded
-            )
+            table = stored.read_table(entity, loaded)
+            if entity == US_SCHEMA.person_entity:
+                table, unloaded = _person_with_build_names(table, unloaded)
+            tables[entity] = with_unloaded_columns(table, unloaded)
         household_weights = (
             tables["household"].pop(_HOUSEHOLD_WEIGHT_COLUMN).to_numpy(dtype=np.float64)
         )
@@ -1545,11 +1590,15 @@ class LegacyCalibratedUSH5Households:
         )
 
     def columns(self, entity: str) -> list[object]:
-        """The columns a selection's ``entity`` table holds, in stored order."""
+        """The columns a selection's ``entity`` table holds, in stored order,
+        with the four Social Security amounts under their build names."""
 
         if self._whole_frame is not None:
             return list(self._whole_frame.table(entity).columns)
-        return self._stored.stored_columns(entity)
+        columns = self._stored.stored_columns(entity)
+        if entity == US_SCHEMA.person_entity:
+            return build_columns(columns)
+        return columns
 
     def __enter__(self) -> LegacyCalibratedUSH5Households:
         return self
@@ -1591,10 +1640,14 @@ class LegacyCalibratedUSH5Households:
                 self._memberships[group][rows[US_SCHEMA.person_entity]]
             )
             rows[group] = np.searchsorted(self._group_ids[group], referenced)
-        tables = {
-            entity: self._selected_table(entity, rows[entity])
-            for entity in US_SCHEMA.entities
-        }
+        # The person table holds the four Social Security amounts under their
+        # build names, as in the whole load.
+        tables = build_tables(
+            {
+                entity: self._selected_table(entity, rows[entity])
+                for entity in US_SCHEMA.entities
+            }
+        )
         frame = Frame.adopt(
             tables,
             US_SCHEMA,

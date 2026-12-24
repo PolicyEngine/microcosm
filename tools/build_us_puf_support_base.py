@@ -292,6 +292,7 @@ from microcosm.build.us_runtime.puf_support import (
     US_PERSON_REFERENCE_ID_COLUMNS,
 )
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
+from microcosm.data.us_stored_names import build_tables
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 from microcosm.frame.units import US_SCHEMA
@@ -5264,15 +5265,18 @@ def _load_frame(path: Path) -> Frame:
     dataset = USSingleYearDataset(file_path=str(path))
     # Each table is a new DataFrame read from the H5 that only this local
     # dataset object holds, so the frame takes the tables over instead of
-    # copying them.
-    tables = {
-        "person": dataset.person,
-        "household": dataset.household,
-        "tax_unit": dataset.tax_unit,
-        "spm_unit": dataset.spm_unit,
-        "family": dataset.family,
-        "marital_unit": dataset.marital_unit,
-    }
+    # copying them. A release file stores the four Social Security amounts
+    # under their ``_reported`` names; the build code uses the build names.
+    tables = build_tables(
+        {
+            "person": dataset.person,
+            "household": dataset.household,
+            "tax_unit": dataset.tax_unit,
+            "spm_unit": dataset.spm_unit,
+            "family": dataset.family,
+            "marital_unit": dataset.marital_unit,
+        }
+    )
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame.adopt(

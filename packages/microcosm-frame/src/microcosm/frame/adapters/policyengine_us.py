@@ -17,7 +17,6 @@ already guarantees them. The one thing it adds is the ``household_weight``
 column, materialized from the frame's typed household weights.
 """
 
-import ast
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -32,6 +31,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
+    stored_tables,
+)
 from microcosm.frame.adapters._policyengine_us_helper_reviews import HelperReview
 from microcosm.frame.adapters._policyengine_us_source_index import (
     ConsumerReceipt,
@@ -91,71 +94,15 @@ _FORMULA_OWNED_COMPAT_COLUMNS = frozenset(
         "social_security",
     }
 )
-# PolicyEngine-US declares the public Social Security component names its
-# constructor migrates to their sources (policyengine-us 2.1xx): each
-# component may be stored under that name, which the engine moves to the pure
-# ``<name>_reported`` input, or under the ``_reported`` name itself, never
-# both. The names have formulas, so the declaration, read off the installed
-# engine, is what makes them storable inputs here.
-_MIGRATED_INPUTS_MODULE = "tools/social_security_inputs.py"
-_MIGRATED_INPUTS_DECLARATION = "SOCIAL_SECURITY_COMPONENTS"
+# The four Social Security amounts: the build code names each
+# ``social_security_<kind>``, and every table handed to policyengine-us stores
+# it as ``social_security_<kind>_reported`` (``_engine_tables`` renames them
+# with :func:`microcosm.data.us_stored_names.stored_tables`). policyengine-us
+# computes each old name from its ``_reported`` input, and also accepts the
+# old name stored as an input, never both names. Microcosm's own list of the
+# four, not one read from policyengine-us, is what makes the old names
+# storable inputs here although they have formulas.
 _MIGRATED_INPUT_SOURCE_SUFFIX = "_reported"
-
-
-def _validated_migrated_inputs(declared: object, *, source: str) -> frozenset[str]:
-    if not isinstance(declared, (tuple, list, frozenset)) or not all(
-        isinstance(name, str) and name for name in declared
-    ):
-        raise RuntimeError(
-            f"{source}.{_MIGRATED_INPUTS_DECLARATION} must be a collection of "
-            f"variable names; got {declared!r}."
-        )
-    return frozenset(declared)
-
-
-def _policyengine_us_migrated_inputs(package_root: Path) -> frozenset[str]:
-    """The public input names the installed engine migrates, read import-free.
-
-    Empty when the installed wheel has no such declaration (it migrates
-    nothing, and those names classify by their own formulas as before).
-    """
-
-    path = package_root / _MIGRATED_INPUTS_MODULE
-    if not path.is_file():
-        return frozenset()
-    tree = ast.parse(path.read_text(), filename=str(path))
-    for statement in tree.body:
-        if isinstance(statement, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == _MIGRATED_INPUTS_DECLARATION
-            for target in statement.targets
-        ):
-            try:
-                declared = ast.literal_eval(statement.value)
-            except ValueError as exc:
-                raise RuntimeError(
-                    f"{path}: {_MIGRATED_INPUTS_DECLARATION} is not a literal "
-                    "collection of variable names."
-                ) from exc
-            return _validated_migrated_inputs(declared, source=str(path))
-    return frozenset()
-
-
-def _engine_migrated_inputs(policyengine_us: Any) -> frozenset[str]:
-    """The public input names the imported engine migrates (empty if none)."""
-
-    import importlib
-
-    module_name = f"{policyengine_us.__name__}.tools.social_security_inputs"
-    try:
-        module = importlib.import_module(module_name)
-    except ModuleNotFoundError as exc:
-        if exc.name == module_name:
-            return frozenset()
-        raise
-    declared = getattr(module, _MIGRATED_INPUTS_DECLARATION, None)
-    if declared is None:
-        return frozenset()
-    return _validated_migrated_inputs(declared, source=module_name)
 
 
 def _migrated_input_conflicts(
@@ -171,7 +118,7 @@ def _migrated_input_conflicts(
     return {
         name
         for name in migrated
-        if name in present and f"{name}{_MIGRATED_INPUT_SOURCE_SUFFIX}" in present
+        if name in present and REPORTED_SOCIAL_SECURITY_NAMES[name] in present
     }
 
 
@@ -499,20 +446,6 @@ def _installed_policyengine_us_consumers_following_helpers() -> Mapping[
     )
 
 
-@lru_cache(maxsize=1)
-def _installed_policyengine_us_migrated_inputs() -> frozenset[str]:
-    try:
-        package = distribution("policyengine-us")
-    except PackageNotFoundError as exc:
-        raise ImportError(
-            "The PolicyEngine-US metadata index requires the 'policyengine-us' "
-            "package. Install it with 'microcosm-frame[policyengine]'."
-        ) from exc
-    return _policyengine_us_migrated_inputs(
-        Path(package.locate_file("policyengine_us"))
-    )
-
-
 class PolicyEngineUSVariableMetadataIndex:
     """Import-free PolicyEngine-US variable metadata read from installed source.
 
@@ -542,9 +475,9 @@ class PolicyEngineUSVariableMetadataIndex:
             else source_index.consumers
         )
         self._engine_version = distribution("policyengine-us").version
-        # Public names the engine migrates to their sources: storable inputs
-        # although their classes have formulas.
-        self._migrated_inputs = _installed_policyengine_us_migrated_inputs()
+        # The four Social Security build names: storable inputs although
+        # their classes have formulas (Microcosm's own list of them).
+        self._migrated_inputs = frozenset(REPORTED_SOCIAL_SECURITY_NAMES)
 
     def variable_metadata(self, name: str) -> VariableMetadata:
         definition = self._definitions.get(name)
@@ -1190,32 +1123,41 @@ class PolicyEngineUSEngine:
         for frame in tables.values():
             present_columns.update(frame.columns)
 
-        defaulted: set[str] = set()
+        # The tables store the four Social Security amounts under their
+        # ``_reported`` names; a contract may list either name of each.
+        def stored(column: str) -> str:
+            return REPORTED_SOCIAL_SECURITY_NAMES.get(column, column)
+
         missing_required: list[str] = []
         for column in contract.required:
-            if column in present_columns:
+            if stored(column) in present_columns:
                 continue
             if column in self._defaults:
                 target = self._default_entity(column)
                 if target in tables:
-                    tables[target][column] = self._defaults[column]
-                    present_columns.add(column)
-                    defaulted.add(column)
+                    tables[target][stored(column)] = self._defaults[column]
+                    present_columns.add(stored(column))
                     continue
             missing_required.append(column)
 
-        forbidden_present = set(contract.forbidden).intersection(present_columns)
+        forbidden_present = {
+            column for column in contract.forbidden if stored(column) in present_columns
+        }
         migrated_conflicts = _migrated_input_conflicts(
             self._migrated_inputs(), present_columns
         )
         formula_owned_present = (
             self._engine_computed_columns(tables, period=period) - migrated_conflicts
-        ) | set(contract.formula_owned_excluded).intersection(present_columns)
+        ) | {
+            column
+            for column in contract.formula_owned_excluded
+            if stored(column) in present_columns
+        }
         unexpected: set[str] = set()
         if contract.closed:
             allowed = (
-                set(contract.required)
-                | set(contract.optional)
+                {stored(column) for column in contract.required}
+                | {stored(column) for column in contract.optional}
                 | self._structural_columns()
                 | {_HOUSEHOLD_WEIGHT_COLUMN}
             )
@@ -1259,13 +1201,14 @@ class PolicyEngineUSEngine:
         return cached
 
     def _migrated_inputs(self) -> frozenset[str]:
-        """Public names the engine migrates to their ``_reported`` sources."""
+        """The four Social Security build names, from Microcosm's own list.
 
-        cached = getattr(self, "_migrated_inputs_cache", None)
-        if cached is None:
-            cached = _engine_migrated_inputs(self._import_policyengine_us())
-            self._migrated_inputs_cache = cached
-        return cached
+        policyengine-us computes each from its ``_reported`` input and also
+        accepts it stored as an input, so each is a storable input although
+        its class has a formula.
+        """
+
+        return frozenset(REPORTED_SOCIAL_SECURITY_NAMES)
 
     def _import_policyengine_us(self) -> Any:
         try:
@@ -1296,6 +1239,12 @@ class PolicyEngineUSEngine:
         are always authoritative: any ``household_weight`` column already on
         the table is overwritten (never trusted), so a stale or leftover
         column can never override calibrated weights on export.
+
+        The person table stores the four Social Security amounts under their
+        ``_reported`` names (:func:`microcosm.data.us_stored_names.stored_tables`),
+        at the same positions, so every table this adapter hands to
+        policyengine-us or writes to a file uses those names. A bundle holding
+        both names of one amount raises ``ValueError``.
         """
         expected = (_PERSON_TABLE, *_GROUP_TABLES)
         if set(bundle.entities) != set(expected):
@@ -1307,7 +1256,7 @@ class PolicyEngineUSEngine:
         # entity set is pinned rather than inherited from the bundle's
         # weighted entities.
         tables = engine_tables(bundle, weighted_entities=("household",))
-        return {name: tables[name] for name in expected}
+        return stored_tables({name: tables[name] for name in expected})
 
     def _build_dataset(
         self, tables: Mapping[str, pd.DataFrame], period: int | str
@@ -1801,8 +1750,15 @@ def multi_year_dataset(
         tables = {name: table.copy() for name, table in base_tables.items()}
         tables["household"]["household_weight"] = weights
         for column, factor in factors.items():
+            # A factor names a column by its build name; the tables store the
+            # four Social Security amounts under their ``_reported`` names.
+            stored_column = REPORTED_SOCIAL_SECURITY_NAMES.get(column, column)
             owner = next(
-                (name for name, table in tables.items() if column in table.columns),
+                (
+                    name
+                    for name, table in tables.items()
+                    if stored_column in table.columns
+                ),
                 None,
             )
             if owner is None:
@@ -1810,20 +1766,22 @@ def multi_year_dataset(
                     f"{year}: factored column {column!r} is not in the bundle."
                 )
             if (
-                column in protected_columns
-                or not _dataset_uprating_path(engine._tax_benefit_system(), column)
-                or engine.variable_metadata(column).dtype not in ("float", "int")
-                or pd.api.types.is_bool_dtype(tables[owner][column].dtype)
+                stored_column in protected_columns
+                or not _dataset_uprating_path(
+                    engine._tax_benefit_system(), stored_column
+                )
+                or engine.variable_metadata(stored_column).dtype not in ("float", "int")
+                or pd.api.types.is_bool_dtype(tables[owner][stored_column].dtype)
             ):
                 raise ValueError(f"{year}: column {column!r} cannot be factored.")
             try:
                 values = apply_scale(
-                    tables[owner][column].to_numpy(dtype=float), factor
+                    tables[owner][stored_column].to_numpy(dtype=float), factor
                 )
             except ValueError as exc:
                 raise ValueError(
                     f"{year}: cannot scale column {column!r}: {exc}"
                 ) from exc
-            tables[owner][column] = values
+            tables[owner][stored_column] = values
         datasets.append(engine._build_dataset(tables, year))
     return USMultiYearDataset(datasets=datasets)

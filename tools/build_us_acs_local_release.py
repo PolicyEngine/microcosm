@@ -466,6 +466,11 @@ from microcosm.data.us_engine_variables import (
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
 )
+from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
+    old_name_failures,
+    stored_tables,
+)
 from microcosm.frame.adapters.engine_release import (
     collect_batch_garbage,
     collect_pass_garbage,
@@ -8798,11 +8803,19 @@ def _with_live_stored_inputs(frame):
     ACS-spine people may lack a WIC take-up decision: the staging builder
     generates none for them (microcosm#1154), and every donor row carries its
     own.
+
+    The person table's four Social Security amounts then move to their
+    ``_reported`` names (:func:`microcosm.data.us_stored_names.stored_tables`),
+    the names a release file stores them under. Each renamed column goes to
+    the end of the person table, as the live WIC input does: the calibrated
+    write appends every column this step adds after the loaded columns it
+    keeps.
     """
 
     from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
     from microcosm.build.us_runtime.base_pool import spine_column
     from microcosm.build.us_runtime.retired_stored_inputs import (
+        LiveStoredInputsResult,
         with_live_stored_inputs,
     )
     from microcosm.data import stored_inputs
@@ -8825,11 +8838,26 @@ def _with_live_stored_inputs(frame):
             f"cannot be moved to the live ones: {error}"
         ) from error
     try:
-        return with_live_stored_inputs(
+        live = with_live_stored_inputs(
             frame, engine_variables=engine.variables, may_lack_decision=acs_spine
         )
+        person = live.frame.table("person")
+        renamed = stored_tables({"person": person})["person"]
     except ValueError as error:
         raise SystemExit(f"Refusing to write the consumer artifact: {error}") from error
+    if renamed is person:
+        return live
+    moved = [
+        REPORTED_SOCIAL_SECURITY_NAMES[column]
+        for column in person.columns
+        if column in REPORTED_SOCIAL_SECURITY_NAMES
+    ]
+    renamed = renamed[
+        [column for column in renamed.columns if column not in moved] + moved
+    ]
+    return LiveStoredInputsResult(
+        live.frame.replace_tables(person=renamed), live.provenance
+    )
 
 
 #: Person columns the calibrated write loads from the staging H5; it copies
@@ -8881,6 +8909,9 @@ CALIBRATED_EXPORT_PERSON_COLUMNS: tuple[str, ...] = (
     RETIRED_WIC_INPUT,
     LIVE_WIC_INPUT,
     RETIRED_PART_B_INPUT,
+    # _with_live_stored_inputs: the four Social Security amounts, renamed to
+    # the names a release file stores them under.
+    *REPORTED_SOCIAL_SECURITY_NAMES,
 )
 
 #: The most bytes of one row range the calibrated write reads from a staging
@@ -14022,7 +14053,10 @@ def _require_stored_inputs(calibrated_h5: Path) -> dict[str, object]:
     :mod:`microcosm.data.stored_inputs` owns the rule and the reviewed register
     of deliberately non-variable columns. The engine is the installed
     policyengine-us, the one :func:`do_package` records as
-    ``build.built_with_model_package``. Only HDF metadata is read.
+    ``build.built_with_model_package``. An artifact that stores the build name
+    of one of the four Social Security amounts is refused too
+    (:func:`microcosm.data.us_stored_names.old_name_failures`): a release file
+    stores each under its ``_reported`` name. Only HDF metadata is read.
 
     Returns the gate entry the release's gate summary records.
     """
@@ -14039,11 +14073,14 @@ def _require_stored_inputs(calibrated_h5: Path) -> dict[str, object]:
         ) from error
     try:
         summary = stored_inputs.require_h5_stored_inputs(calibrated_h5, engine=engine)
+        old_names = old_name_failures(stored_inputs.h5_stored_tables(calibrated_h5))
     except (
         stored_inputs.StoredInputRefusalError,
         stored_inputs.StoredTableLayoutError,
     ) as error:
         raise SystemExit(f"Refusing to package: {error}") from error
+    if old_names:
+        raise SystemExit("Refusing to package: " + " ".join(old_names))
     return {"passed": True, "failures": [], "engine": engine.label, **summary}
 
 

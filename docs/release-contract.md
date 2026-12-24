@@ -158,6 +158,37 @@ for such a build (step 2).
 | the check reports, the reform validation and the comparison report | the build and certification | each named in the record by file name and SHA-256 |
 | `certification_failures.json` | US certification | each failed attempt (kind `microcosm_us_certification_failures`), beside the release folder |
 
+### The Social Security columns in US release files
+
+A US release file's person table stores a person's four Social Security
+amounts as `social_security_retirement_reported`,
+`social_security_disability_reported`, `social_security_survivors_reported`
+and `social_security_dependents_reported`: the inputs policyengine-us reads,
+from which it computes `social_security_retirement` and the other three.
+Microcosm's build code uses the names without `_reported`.
+`microcosm.data.us_stored_names` holds the four pairs. Every writer of a US
+release file, and every place that hands tables to policyengine-us, renames
+the person table's columns with `stored_tables` (or `stored_columns`), at the
+same positions; every reader of a release file renames them back with
+`build_tables` (or `build_columns`). A file written before this rule stores
+the names without `_reported`, and the readers accept it.
+
+The national release's stored-input check (`_stored_input_gate_failures` on
+the export frame, `_written_stored_input_verdict_mismatch` on the written
+file) and the local-area release's `package` stage (`_require_stored_inputs`)
+refuse a file that stores one of the four names without `_reported` on any
+table, with a line that names the `_reported` column to store
+(`old_name_failures`). The national check lists each such column in its
+`refused` list, with one failure line each.
+
+An annual build's base year is its base build's file, unchanged. Its projected
+years store the `_reported` names, so over a base written before this rule
+the two differ in those four names only. The annual projection checks
+(`_check_native_identity` and `_check_fixed_native_identity` in
+`microcosm.data.annual_projections`) and the annual candidate reader
+(`microcosm.build.us_annual_candidate`) accept that difference, and each
+year's `columns` record names its own file's columns.
+
 ### Other builds
 
 Only US national, US evidence and UK national builds go through

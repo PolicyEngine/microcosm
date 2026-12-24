@@ -18,6 +18,7 @@ from pandas.api.types import is_bool
 
 from microcosm.build.pinned_inputs import sha256_of_file
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
+from microcosm.data.us_stored_names import stored_columns, stored_tables
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from microcosm.frame.bundle import validate_entity_column_names
 
@@ -223,10 +224,14 @@ def _year_artifacts(
         if type(entry.get("year")) is not int or entry["year"] != year:
             raise ValueError(f"artifact {key} must declare integer year {year}")
         rows = entry.get("rows")
+        # A year written since the ``_reported`` names stores the four Social
+        # Security amounts under them, over a base that may store the build
+        # names; each year's record names its own file's columns.
         if (
             rows != base_artifact["rows"]
             or any(type(count) is not int for count in rows.values())
-            or entry.get("columns") != base_artifact["columns"]
+            or entry.get("columns")
+            not in (base_artifact["columns"], _stored_layout(base_artifact["columns"]))
         ):
             raise ValueError(
                 f"artifact {key} must describe the same entity rows and columns as the base"
@@ -278,7 +283,9 @@ def _read_year(path: Path, year: int) -> USSingleYearDataset:
         if any(f"/{entity}" not in store for entity in US_SCHEMA.entities):
             raise ValueError(f"{path} must contain all six US entity tables")
         tables = {entity: store[entity] for entity in US_SCHEMA.entities}
-    return USSingleYearDataset(**tables, time_period=year)
+    # A base build written before the ``_reported`` names keeps the build
+    # names; every year handed to policyengine-us uses the ``_reported`` ones.
+    return USSingleYearDataset(**stored_tables(tables), time_period=year)
 
 
 def _same_values(values: pd.Series, reference: pd.Series) -> bool:
@@ -321,6 +328,15 @@ def _check_builder_id_rules(native: USSingleYearDataset, path: Path) -> None:
         raise ValueError(f"{path} breaks the builder's rules: {error}") from error
 
 
+def _stored_layout(columns: dict) -> dict:
+    """An artifact's columns record with the person table's four Social
+    Security amounts under their ``_reported`` names."""
+    return {
+        entity: stored_columns(names) if entity == US_SCHEMA.person_entity else names
+        for entity, names in columns.items()
+    }
+
+
 def _check_alignment(
     native: USSingleYearDataset,
     reference: USSingleYearDataset | None,
@@ -332,11 +348,14 @@ def _check_alignment(
     The first year has no reference, so it must meet the builder's own rules.
     Each later year must repeat the first year's ids and memberships.
     """
+    # ``_read_year`` hands every year to the engine under the ``_reported``
+    # names, so the record is compared under them too.
+    expected_columns = _stored_layout(entry["columns"])
     for entity in US_SCHEMA.entities:
         table = getattr(native, entity)
         if (
             len(table) != entry["rows"][entity]
-            or list(table) != entry["columns"][entity]
+            or list(table) != expected_columns[entity]
         ):
             raise ValueError(f"{path} has unexpected {entity} rows or columns")
     if reference is None:
