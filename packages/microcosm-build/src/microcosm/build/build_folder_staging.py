@@ -221,32 +221,23 @@ def _staged_manifest_at(destination: str, run_id: str) -> Mapping[str, Any] | No
     bundle itself. The file is always fetched from the Hub, never taken from
     a copy an earlier read left in the cache, which may name a bundle the
     daily cleanup has deleted since; a fetch that fails for another reason is
-    tried once more, as huggingface_hub retries a cached read once.
+    tried once more (:meth:`HuggingFaceDatasetStorage.fetch_file`).
     """
 
     path = f"{DEFAULT_STAGED_DATASET_PREFIX}/{run_id}/{STAGED_MANIFEST_FILENAME}"
     storage = HuggingFaceDatasetStorage(destination, api=_hub_api())
-    for attempt in range(_STAGED_MANIFEST_READS):
-        try:
-            local = storage.download_file(path, force_download=True)
-        except Exception as error:  # any failure leaves the comparison to the emitter
-            if missing_on_hub(error):
-                return None
-            if attempt + 1 < _STAGED_MANIFEST_READS:
-                continue
+    try:
+        local = storage.fetch_file(path)
+    except Exception as error:  # any failure leaves the comparison to the emitter
+        if not missing_on_hub(error):
             _warn_unread(path, destination, error)
-            return None
-        try:
-            staged = json.loads(Path(local).read_text())
-        except Exception as error:  # an unparsable file leaves it to the emitter
-            _warn_unread(path, destination, error)
-            return None
-        return staged if isinstance(staged, Mapping) else None
-    return None
-
-
-#: How many times a staged manifest is fetched before it reads as unreadable.
-_STAGED_MANIFEST_READS = 2
+        return None
+    try:
+        staged = json.loads(Path(local).read_text())
+    except Exception as error:  # an unparsable file leaves it to the emitter
+        _warn_unread(path, destination, error)
+        return None
+    return staged if isinstance(staged, Mapping) else None
 
 
 def _warn_unread(path: str, destination: str, error: BaseException) -> None:

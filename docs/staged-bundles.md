@@ -72,18 +72,22 @@ pins, then runs `microcosm-delete-expired-bundles`, which:
    refuses one older than 0.24.0, the first release that deletes bundles;
 2. checks, for each staging repository, that the emitter's credential can
    write it, before listing or deleting anything there;
-3. lists `staged/<run ID>/` with each bundle's `expires_at`; a repository
-   with no `staged/` folder holds no bundles;
+3. lists `staged/<run ID>/` with each bundle's `expires_at`, fetching each
+   `staged_manifest.json` from the Hub, never from the local cache, and
+   trying a failed fetch once more; a repository with no `staged/` folder
+   holds no bundles;
 4. asks the emitter to delete each bundle whose `expires_at` has passed,
    one commit per bundle (`DeleteStagedBundle`);
 5. reads each deletion's receipt until it is `deleted`, `already_absent`,
    `refused` or `failed`, for up to 30 minutes (`--wait-seconds`);
 6. prints one line per bundle: its repository, run ID, expiry and outcome.
-   A bundle not yet expired, or without an expiry, is `kept`.
+   A bundle not yet expired, or without an expiry, is `kept`, and so is one
+   whose staged manifest is there but cannot be read.
 
 It exits 0 only when every bundle it selected was deleted or already gone. A
-repository it could not check or list, a refused or failed deletion, or one
-still pending when the wait ends makes it exit 1; the next day's run asks for
+repository it could not check or list, a staged manifest that is there but
+could not be read, a refused or failed deletion, or one still pending when
+the wait ends makes it exit 1; the next day's run asks for
 a pending deletion again, since the runner's hand-over queue is discarded.
 
 The job's token, the GitHub environment secret `HF_STAGING_CLEANUP_TOKEN` of

@@ -7,8 +7,10 @@ in each staging repository, reads each bundle's ``expires_at``, and asks the
 emitter to delete the folders whose time has passed
 (``DeleteStagedBundle``). A bundle without a readable ``expires_at``, such as
 one staged before bundles recorded it, is listed and kept: it is never
-deleted by age. With ``run_ids``, exactly the named bundles of one repository
-are deleted, whatever their expiry.
+deleted by age. Each manifest is fetched from the Hub, never from the local
+cache; one that is there but cannot be read is kept too, and makes the run
+fail. With ``run_ids``, exactly the named bundles of one repository are
+deleted, whatever their expiry.
 
 The emitter deletes each folder in one commit, so a deletion can be undone
 by reverting that commit; ``releases/`` cannot be reached, since a deletion
@@ -44,6 +46,7 @@ from microcosm.build.staging_dataset import (
     write_access_problem,
 )
 from microcosm.build.staging_storage import (
+    STAGED_BUNDLE_INVENTORY,
     STAGED_BUNDLE_PREFIX,
     HuggingFaceDatasetStorage,
     StagedBundleListing,
@@ -213,11 +216,12 @@ def _selected(
     for listing in listings:
         expiry = listing.expiry
         if expiry is None:
-            reason = (
-                "no expires_at in its staged manifest"
-                if listing.manifest_read
-                else "its staged manifest cannot be read"
-            )
+            if listing.manifest_read:
+                reason = "no expires_at in its staged manifest"
+            elif listing.read_error is None:
+                reason = "no staged manifest"
+            else:
+                reason = "its staged manifest cannot be read"
             kept.append((listing, reason))
         elif expiry < now:
             doomed.append((listing.run_id, listing.expires_at))
@@ -296,8 +300,10 @@ def delete_expired_bundles(
     repository only), exactly the named bundles. Then it reads every
     deletion's receipt until each is ``deleted``, ``already_absent``,
     ``refused`` or ``failed``, or ``wait_seconds`` pass. Prints one line per
-    bundle; a repository it cannot check or list is a problem, printed to
-    standard error, and the other repositories are still cleaned.
+    bundle; a repository it cannot check or list, and a staged manifest that
+    is there but cannot be read (its bundle is kept), are problems, printed
+    to standard error, and the other bundles and repositories are still
+    cleaned.
 
     Raises:
         ValueError: If ``now`` has no time zone, or ``run_ids`` names bundles
@@ -339,6 +345,13 @@ def delete_expired_bundles(
                 )
                 continue
             doomed, kept_here = _selected(listings, now=now, run_ids=run_ids)
+            problems.extend(
+                f"could not read {STAGED_BUNDLE_PREFIX}/{listing.run_id}/"
+                f"{STAGED_BUNDLE_INVENTORY} in {repository} ({listing.read_error}), "
+                "so its bundle's expiry is unknown and the bundle is kept"
+                for listing, _reason in kept_here
+                if listing.read_error is not None
+            )
             kept.extend(
                 BundleOutcome(
                     repository=repository,
@@ -424,8 +437,9 @@ def main(argv: list[str] | None = None) -> int:
 
     Exits 0 when every bundle it selected was deleted or was already absent
     (bundles it keeps don't count), and 1 when a repository could not be
-    checked or listed, a deletion was refused or failed, or one had not
-    settled when the wait ended. With ``HF_HUB_OFFLINE`` or
+    checked or listed, a staged manifest that is there could not be read, a
+    deletion was refused or failed, or one had not settled when the wait
+    ended. With ``HF_HUB_OFFLINE`` or
     ``TRANSFORMERS_OFFLINE`` set it exits 1 before starting an emitter.
     """
 

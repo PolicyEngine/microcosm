@@ -75,6 +75,8 @@ _RECEIPT_POLL_SECONDS = 0.5
 STAGED_BUNDLE_PREFIX = "staged"
 #: The inventory every staged bundle holds, which records its expiry.
 STAGED_BUNDLE_INVENTORY = "staged_manifest.json"
+#: How many times :meth:`HuggingFaceDatasetStorage.fetch_file` asks the Hub.
+_FETCH_ATTEMPTS = 2
 #: The one form of a UTC time in a staged manifest, to the second, such as
 #: ``2027-01-23T10:11:12Z``; the collector reads ``expires_at`` in this form.
 UTC_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -99,12 +101,15 @@ class StagedBundleListing:
     ``expires_at`` is the manifest's ``expires_at`` when it is a UTC time of
     the form ``YYYY-MM-DDTHH:MM:SSZ``, and None otherwise: when the manifest
     has none (bundles staged before bundles carried an expiry), holds
-    another value, or could not be read (``manifest_read`` is then False).
+    another value, is missing, or could not be read (``manifest_read`` is
+    then False). ``read_error`` says why a manifest that is there could not
+    be read: the Hub kept failing to send it, or it is not a JSON object.
     """
 
     run_id: str
     expires_at: str | None
     manifest_read: bool
+    read_error: str | None = None
 
     @property
     def expiry(self) -> datetime | None:
@@ -189,16 +194,38 @@ class HuggingFaceDatasetStorage:
         )
         return Path(local)
 
+    def fetch_file(self, path_in_repo: str) -> Path:
+        """Fetch one file from the Hub, never from a copy left in the cache.
+
+        Uses ``download_file`` with ``force_download``: a cached copy may be
+        older than the Hub's file, such as the staged manifest of a bundle
+        deleted and staged again since. A fetch that fails for another
+        reason than the Hub's answer that the file is absent is tried once
+        more (``force_download`` skips huggingface_hub's own retry); the last
+        failure is raised.
+        """
+
+        from microcosm.data.release import missing_on_hub
+
+        for _ in range(_FETCH_ATTEMPTS - 1):
+            try:
+                return self.download_file(path_in_repo, force_download=True)
+            except Exception as error:  # tried again unless the file is absent
+                if missing_on_hub(error):
+                    raise
+        return self.download_file(path_in_repo, force_download=True)
+
     def list_staged_bundles(
         self, prefix: str = STAGED_BUNDLE_PREFIX
     ) -> list[StagedBundleListing]:
         """Every folder under ``<prefix>/``, by run ID, with its expiry.
 
         A repository with no ``<prefix>/`` folder holds no bundles. Each
-        folder's ``staged_manifest.json`` is downloaded and read; a folder
-        whose manifest is missing or cannot be read is listed with
-        ``manifest_read`` False and no expiry. Any other failure to list the
-        repository raises.
+        folder's ``staged_manifest.json`` is fetched from the Hub
+        (:meth:`fetch_file`) and read; a folder whose manifest is missing or
+        cannot be read is listed with ``manifest_read`` False and no expiry,
+        and one that cannot be read also with its ``read_error``. Any other
+        failure to list the repository raises.
         """
 
         from huggingface_hub.hf_api import RepoFolder
@@ -224,13 +251,27 @@ class HuggingFaceDatasetStorage:
         return [self._staged_bundle(prefix, run_id) for run_id in run_ids]
 
     def _staged_bundle(self, prefix: str, run_id: str) -> StagedBundleListing:
+        from microcosm.data.release import missing_on_hub
+
         try:
-            local = self.download_file(f"{prefix}/{run_id}/{STAGED_BUNDLE_INVENTORY}")
+            local = self.fetch_file(f"{prefix}/{run_id}/{STAGED_BUNDLE_INVENTORY}")
             manifest = json.loads(local.read_text(encoding="utf-8"))
-        except Exception:
-            return StagedBundleListing(run_id, expires_at=None, manifest_read=False)
+        except Exception as error:  # absent, or kept with the reason
+            if missing_on_hub(error):
+                return StagedBundleListing(run_id, expires_at=None, manifest_read=False)
+            return StagedBundleListing(
+                run_id,
+                expires_at=None,
+                manifest_read=False,
+                read_error=f"{type(error).__name__}: {error}",
+            )
         if not isinstance(manifest, Mapping):
-            return StagedBundleListing(run_id, expires_at=None, manifest_read=False)
+            return StagedBundleListing(
+                run_id,
+                expires_at=None,
+                manifest_read=False,
+                read_error=f"it holds a JSON {type(manifest).__name__}, not an object",
+            )
         expires_at = manifest.get("expires_at")
         return StagedBundleListing(
             run_id,
