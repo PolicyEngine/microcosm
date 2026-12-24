@@ -1881,13 +1881,13 @@ one either, so run it on the full base or leave it out.
 | `maximum_microsim_batch_size` | dry run, build; required | `--maximum-microsim-batch-size`; 2000 in Route A's settings |
 | `dense_default_dataset` | dry run, build | `true` keeps every household. Needs Max's ruling d122, as `DENSE_RELEASE_D122=1` does in Route A |
 | `l0_target_records` | dry run, build | A sparse build's household count |
-| `fence_ssi_adult_bands`, `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
+| `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
 | `scf_education_debt` | dry run, build | Adds the education-debt fit, and needs the two 2025 SCF files |
 
 A plan sets exactly one of `dense_default_dataset` and `l0_target_records`.
-The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, the
-flags that name another donor file, and
-`--qrf-tail-concentration-exclusions`.
+The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, and
+the flags that name another donor file. One of Route A's is `--checks`, so a
+Modal build's checks always run in full, as with `ROUTE_A_CHECKS=enforce`.
 
 **Exit codes.** The receipt says `FAILED` for every code but 0, so read its
 `returncode`, then the report:

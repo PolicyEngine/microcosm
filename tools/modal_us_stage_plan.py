@@ -1487,8 +1487,8 @@ US_NATIONAL_PREFLIGHT = ToolSpec(
             "--export-input-mass-reference-record",
             "--new-lineage",
             "--json-out",
-            # The mode of the program's checks (PolicyEngine/microcosm#2293).
-            # The runner never passes it, so they always run in full.
+            # The mode of the program's checks. The runner never passes it, so
+            # they always run in full.
             "--checks",
         }
     ),
@@ -1669,21 +1669,13 @@ US_NATIONAL_RELEASE_BUILDER_FLAGS = frozenset(
 )
 #: The build's other flags that no plan may pass. First, those that Route A
 #: refuses in RELEASE_EXTRA_ARGS (route_a.sh, refuse_bad_release_args), except
-#: --release-id and --dense-default-dataset, which are options here. Then a
-#: path to another donor file than the pinned one, and the register of
-#: tail-concentration exclusions, which Route A leaves out by default.
-#: --checks sets the mode of the build's checks (PolicyEngine/microcosm#2293).
-#: The runner never passes it, so a Modal build stops where its checks block.
+#: --release-id and --dense-default-dataset, which are options here. Among
+#: them is --checks, the mode of the build's checks: the runner never passes
+#: it, so a Modal build stops where its checks block. Then a path to another
+#: donor file than the pinned one.
 US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
     {
         "--checks",
-        "--allow-ecps-parity-gaps",
-        "--allow-esi-premium-gaps",
-        "--allow-gate-failed-base-pool",
-        "--allow-input-coverage-gaps",
-        "--allow-input-mass-drift",
-        "--allow-qrf-tail-concentration",
-        "--allow-reform-coverage-smoke-failures",
         "--allow-unaged-dollar-targets",
         "--allow-unpinned-feed",
         "--evidence-failure-owners",
@@ -1696,9 +1688,6 @@ US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
         "--selection-mass-protection",
         "--selection-source-h5",
         "--selection-source-manifest",
-        "--skip-out-of-sample-reforms",
-        "--skip-reform-coverage-smoke",
-        "--skip-reform-validation",
         "--staging-dir",
         "--staging-repo-id",
         "--asec-2023-weeks-unemployed-source",
@@ -1708,7 +1697,6 @@ US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
         "--scf-full-extract",
         "--sipp-tip-donor",
         "--sipp-vehicle-donor",
-        "--qrf-tail-concentration-exclusions",
     }
 )
 
@@ -1753,7 +1741,6 @@ US_NATIONAL_RELEASE = ToolSpec(
         "scf_education_debt": OptionFlag("--scf-education-debt", bool),
         # A sparse build's settings (tools/route_a/sparse_cut.sh).
         "l0_target_records": OptionFlag("--l0-target-records", int),
-        "fence_ssi_adult_bands": OptionFlag("--fence-ssi-adult-bands", bool),
         "max_weight_ratio": OptionFlag("--max-weight-ratio", float),
         "target_loss_multiplier": OptionFlag(
             "--target-loss-multiplier", str, repeats=True
