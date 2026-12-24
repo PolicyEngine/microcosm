@@ -1999,10 +1999,16 @@ def test_old_pools_state_the_source_declarations_of_their_own_time() -> None:
             changed.add(producer)
             with pytest.raises(ValueError, match="not the one sealed"):
                 _check_source_declaration(producer, today, legacy=True)
+    # Child support, disability benefits, energy subsidies, prior-year income and
+    # workers' compensation now train on every survey person (microcosm#417).
     assert changed == {
+        "source:with_us_child_support_inputs",
+        "source:with_us_disability_benefits",
         "source:with_us_education_inputs",
+        "source:with_us_energy_subsidy_input",
         "source:with_us_immigration_inputs",
         "source:with_us_medicare_take_up_input",
+        "source:with_us_prior_year_income_inputs",
         "source:with_us_retirement_contribution_inputs",
         "source:with_us_workers_compensation",
     }
