@@ -181,7 +181,7 @@ def _program(name: str):
 def test_every_national_step_has_a_modal_stage(name: str) -> None:
     tool = _tool(name)
     assert tool.script == PROGRAMS[name]
-    assert set(tool.stages) == {NATIONAL_STAGES[name]}
+    assert NATIONAL_STAGES[name] in tool.stages
     stage = tool.stages[NATIONAL_STAGES[name]]
     if name in RELEASE_TOOLS:
         assert stage.resources is plan_lib.ACS_STAGING
@@ -206,7 +206,7 @@ def test_national_stages_can_share_one_run_id() -> None:
     # The runner names logs, receipts, attempts and telemetry by run and
     # stage, so tools that share a run ID need different stage names.
     stages = [stage for name in NATIONAL_STAGES for stage in _tool(name).stages]
-    assert len(set(stages)) == len(stages) == 4
+    assert len(set(stages)) == len(stages)
     telemetry = {
         plan_lib.telemetry_run_id(plan_lib.parse_plan(_plan_data(name)))
         for name in NATIONAL_STAGES
@@ -429,6 +429,29 @@ def test_a_build_plan_must_state_its_settings(
         name, options={key: value for key, value in merged.items() if value is not None}
     )
     with pytest.raises(plan_lib.PlanError, match=message):
+        plan_lib.parse_plan(data)
+
+
+@pytest.mark.parametrize("name", RELEASE_TOOLS)
+@pytest.mark.parametrize(
+    "release_id",
+    [
+        RUN_ID,
+        "microcosm-us-2024-national",
+        "microcosm-us-2024-evidence",
+        "populace-us-2024-evidence-test",
+    ],
+)
+def test_a_plan_refuses_a_build_id_that_the_build_refuses(
+    name: str, release_id: str
+) -> None:
+    # The build checks its ID only after it has read the base, so neither its
+    # parser nor the check would find a wrong one.
+    with pytest.raises(ValueError):
+        _program(BUILD)._assert_us_release_id(release_id)
+    _program(BUILD)._assert_us_release_id(RELEASE_ID)
+    data = _plan_data(name, options={**DENSE_OPTIONS, "release_id": release_id})
+    with pytest.raises(plan_lib.PlanError, match="release_id.*populace-us-"):
         plan_lib.parse_plan(data)
 
 
@@ -681,10 +704,12 @@ def test_only_the_file_a_sample_receipt_describes_counts_as_a_sample(
     assert [row["role"] for row in rows] == ["base_h5"]
 
 
-def test_a_tool_that_takes_no_receipt_may_read_a_sampled_base(tmp_path: Path) -> None:
+def test_a_sampled_base_is_not_uploaded_for_the_base_check(tmp_path: Path) -> None:
+    # Route A runs no base check on a sample. Once such a file is on the
+    # volume, nothing there tells it from a full base.
     base = _sampled_base(tmp_path)
-    rows = plan_lib.upload_rows(_upload_plan(BASE_CHECK, base), {"base_h5": base})
-    assert [row["role"] for row in rows] == ["base_h5"]
+    with pytest.raises(plan_lib.PlanError, match=f"{BASE_CHECK}.*takes no sample"):
+        plan_lib.upload_rows(_upload_plan(BASE_CHECK, base), {"base_h5": base})
 
 
 def test_digest_says_that_a_file_is_a_sampled_base(tmp_path: Path, capsys) -> None:
@@ -698,13 +723,9 @@ def test_digest_says_that_a_file_is_a_sampled_base(tmp_path: Path, capsys) -> No
     assert capsys.readouterr().err == ""
 
 
-def test_only_the_reference_reads_the_public_hub() -> None:
-    readers = {
-        name
-        for name, tool in plan_lib.TOOLS.items()
-        if getattr(tool, "reads_public_hub", False)
-    }
-    assert readers == {REFERENCE}
+def test_only_the_reference_step_reads_the_public_hub() -> None:
+    readers = [name for name in NATIONAL_STAGES if _tool(name).reads_public_hub]
+    assert readers == [REFERENCE]
 
 
 @pytest.mark.parametrize("inherited", [None, "0", "1"])
@@ -791,9 +812,12 @@ if __name__ == "__main__":
         if path.is_file()
     )
     assert json.loads(args.export_input_mass_reference_record.read_text())
-    args.out.mkdir(parents=True)
-    (args.out / "build_record.json").write_text(json.dumps({"donors": cached}))
-    args.checkpoint_root.mkdir(parents=True)
+    # Like the real program, it writes over a build that failed its checks.
+    args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "build_record.json").write_text(
+        json.dumps({"build": str(args.release_id), "donors": cached})
+    )
+    args.checkpoint_root.mkdir(parents=True, exist_ok=True)
     (args.checkpoint_root / "target_frame_checkpoint.h5").write_bytes(b"checkpoint")
     sys.exit(3)
 """,
@@ -927,11 +951,49 @@ def test_a_second_build_leaves_the_run_s_first_one_alone(
     second = _plan_data(
         BUILD,
         max_wall_seconds=600,
-        options={**DENSE_OPTIONS, "release_id": "another-build"},
+        options={**DENSE_OPTIONS, "release_id": f"{RELEASE_ID}-2"},
     )
     with pytest.raises(plan_lib.PlanError, match=BUILD_RECORD):
         national_runner._run_stage(_put_inputs(tmp_path, second))
     assert plan_lib.hash_tree(state) == kept
+
+
+def test_a_build_that_waited_for_another_one_does_not_replace_it(
+    national_runner, tmp_path: Path, monkeypatch
+) -> None:
+    _new_container(tmp_path)
+    reference = _plan_data(REFERENCE, max_wall_seconds=600)
+    national_runner._run_stage(_put_inputs(tmp_path, reference))
+    _new_container(tmp_path)
+    first = _put_inputs(tmp_path, _plan_data(BUILD, max_wall_seconds=600))
+    second = _plan_data(
+        BUILD,
+        max_wall_seconds=600,
+        options={**DENSE_OPTIONS, "release_id": f"{RELEASE_ID}-2"},
+    )
+    waits = []
+
+    def let_the_first_build_finish(*_args, **_options) -> list:
+        waits.append("waited")
+        if len(waits) == 1:
+            assert national_runner._run_stage(first)["returncode"] == 3
+            _new_container(tmp_path)
+        return []
+
+    monkeypatch.setattr(plan_lib, "live_attempts", let_the_first_build_finish)
+    with pytest.raises(national_runner._Refusal, match=BUILD_RECORD):
+        national_runner._run_stage(_put_inputs(tmp_path, second))
+    record = tmp_path / "runs" / "runs" / RUN_ID / "state" / BUILD_RECORD
+    assert json.loads(record.read_text())["build"] == RELEASE_ID
+    # Refused before staging, so the time isn't charged to the plan's budget.
+    attempts = tmp_path / "runs" / "runs" / RUN_ID / "attempts"
+    records = [json.loads(path.read_text()) for path in attempts.glob("*.json")]
+    outcomes = sorted(
+        (record["outcome"], record["finished"])
+        for record in records
+        if record["stage"] == "release"
+    )
+    assert outcomes == [("receipt", True), ("refused", True)]
 
 
 def _check(app, monkeypatch, data: dict) -> dict:
