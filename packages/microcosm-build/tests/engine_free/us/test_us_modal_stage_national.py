@@ -550,6 +550,17 @@ def test_a_plan_cannot_pass_a_flag_that_route_a_refuses(
     assert set(_settings(_planned(name))) - options - {"--"} <= tool.owned_flags
 
 
+@pytest.mark.parametrize("name", [BASE_CHECK, *RELEASE_TOOLS])
+def test_no_option_can_change_how_a_program_s_checks_run(name: str) -> None:
+    # PolicyEngine/microcosm#2293 gives the three programs --checks, which can
+    # leave their checks out. Reserved beforehand, so that either pull request
+    # can merge first.
+    problem = plan_lib.option_flag_problem(
+        "checks", "--checks", _tool(name).owned_flags
+    )
+    assert problem == "option 'checks' maps to runner-owned flag --checks"
+
+
 # --------------------------------------------------------------------------- #
 # The donor files                                                              #
 # --------------------------------------------------------------------------- #
