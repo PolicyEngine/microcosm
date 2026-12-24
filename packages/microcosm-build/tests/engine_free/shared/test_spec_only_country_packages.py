@@ -787,6 +787,17 @@ def test__given_a_url_in_json_text__then_it_changes_no_answer(
     ]
 
 
+@pytest.mark.parametrize("opening", ["", "["], ids=["plain", "bracket"])
+def test__given_a_url_in_a_file_string__then_it_excuses_the_string(opening) -> None:
+    text = f"{opening}{ENTRYPOINT}"
+    assert _offenders({"note": text}) == ["graph.note"]
+    assert _offenders({"note": f"{text} https://example.org"}) == []
+
+
+def test__given_a_virtual_resource__then_its_label_is_data() -> None:
+    assert _offenders({"virtual_resources": [{"module": ENTRYPOINT}]}) == []
+
+
 @pytest.mark.parametrize("depth", [1, 2, 4])
 @pytest.mark.parametrize(
     ("field", "place"), [("aggregate_fact_key", None), ("note", "note")]
@@ -808,6 +819,14 @@ def test__given_an_escaped_fact_key__then_it_is_judged_as_the_plain_one(
         assert _offenders({"references": spelled}) == [
             "graph.references" + "<json>.text" * (depth - 1) + item for item in expected
         ]
+
+
+@pytest.mark.parametrize("note", [f"\\{FACT_KEY}", f"{FACT_KEY}\n"])
+def test__given_more_than_a_fact_key__then_the_raw_text_is_refused_too(note) -> None:
+    assert _offenders({"references": json.dumps({"note": note})}) == [
+        "graph.references<json>",
+        "graph.references<json>.note",
+    ]
 
 
 def test__given_long_dotted_text__then_the_scan_takes_linear_time() -> None:
