@@ -36,6 +36,10 @@ nothing over, unless all of these hold:
    ran on a reduced build.
 5. The report's build group passed. A build group that failed (some entry
    blocks) or was skipped is never uploaded.
+6. A `*_current_build_comparison` outcome that passed names the build it was
+   compared with in `details.current_build`. One that doesn't is refused,
+   at upload and at promotion, with a reason or without, rather than read
+   as a comparison with no current build: verify the build again.
 
 ## When upload makes the build current
 
