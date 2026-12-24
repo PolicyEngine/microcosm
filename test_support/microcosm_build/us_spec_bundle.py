@@ -208,7 +208,7 @@ LEGACY_COMPATIBILITY_SHA256 = {
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
     ),
     "take_up_contract.json": (
-        "4d571bc8082e07d3e627846d86181eb533513373abcc9113be09f6c37000994e"
+        "b6b813258d25f999fcfdabf3ba688a065cd4fa72ac4702aba84fd6bc4ac0345a"
     ),
 }
 

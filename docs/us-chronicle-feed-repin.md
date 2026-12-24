@@ -79,18 +79,21 @@ machine on 2026-11-13; the run notes are not in this repository.
 - **Build.** The same builder with the county scope:
 
   ```bash
-  uv run python tools/build_us_chronicle_feed.py --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json --chronicle-root <clean Chronicle checkout at the scope's commit> --chronicle-command "uv run --frozen --python 3.13 chronicle" --out <dir> --skip-artifact
+  uv run python tools/build_us_chronicle_feed.py --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json --chronicle-root <clean Chronicle checkout at the scope's commit> --chronicle-command "uv run --frozen --python 3.13 chronicle" --pin packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts.json --out <dir> --skip-artifact
   ```
 
   `--python 3.13` matters on a fresh checkout: without it, `uv` can pick a
-  newer Python for which Chronicle's locked wheels do not exist. A rebuild
-  that differs from the pin is refused by the pin's digest, not accepted.
+  newer Python for which Chronicle's locked wheels do not exist. With `--pin`,
+  the builder fails when the commit, the scope, the row count or the SHA256
+  differs from the pin's. Without it, the builder never reads the pin. It
+  writes the file and the receipt first, so a run that is meant to move the pin
+  fails too, and its receipt holds the new values.
 
   The current pin's build, at `54378082`, holds 180,326 rows (922 MB), SHA256
   `d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa`. To check
-  the pin, run the command above at the scope's commit and compare the file's
-  SHA256 with the pin's. The US facts feed workflow does this for every pull
-  request that changes a pin, a scope or the builder.
+  the pin, run the command above at the scope's commit. The US facts feed
+  workflow does this for every pull request that changes a pin, a scope, the
+  builder or the workflow.
 
   History: the first build, at `3e9d3a0`, also wrote 180,326 rows, SHA256
   `67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea`. Its

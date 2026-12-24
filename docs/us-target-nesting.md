@@ -1634,7 +1634,8 @@ proofs skip there. They run where `MICROCOSM_US_CHRONICLE_FACTS`,
 `MICROCOSM_US_PUMA_LADDER_ARTIFACT` and `MICROCOSM_US_CHRONICLE_COUNTY_FACTS`
 name the pinned files:
 
-- the pinned bytes of the four surfaces (`test_us_acs_local_surface_bytes.py`);
+- the pinned bytes of the three surfaces without county rows, `full`, `state`
+  and `state_cd` (`test_us_acs_local_surface_bytes.py`);
 - the district rows of the pinned feed against the rule, with their counts
   (`test_us_target_nesting_district.py`), and the ACS district age bands of
   the local compile against theirs (`test_us_target_nesting_district_age.py`);
@@ -1664,9 +1665,10 @@ It has no ladder, so these tests skip even there:
 - `test_pinned_feed_local_state_mode_with_ladder_population`
   (`test_us_target_sets.py`).
 
-So a commit that breaks one of the ladder tests, or that breaks any of these
-proofs without changing a pin, keeps CI green. Run these ten files with the
-three variables set before a merge. CI does run the old code against the
+So CI stays green when a pull request breaks one of the ladder tests. It also
+stays green when one breaks another of these proofs without changing a pin, a
+scope, the feed builder or the workflow. Run these ten files with the three
+variables set before a merge. CI does run the old code against the
 new code on seeded random county inputs, the district rule on seeded random
 district inputs, the bit-for-bit tests of the operator, and the
 national-to-state pass on small registries: the pass alone, the pass in the

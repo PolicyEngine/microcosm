@@ -52,11 +52,12 @@ def test_obbba_no_tax_channels_are_absent_from_2024_law_deduction_lists() -> Non
 def test_m_chip_state_set_matches_engine_separate_chip_child_limits() -> None:
     """Two-way engine consistency for the #321 state set.
 
-    PolicyEngine-US marks a state that runs no separate CHIP for children
-    with a -inf ``gov.hhs.chip.child.income_limit``; its children are covered
-    through Medicaid (M-CHIP), so ``chip_enrolled`` there can come only from
-    the pregnant-person paths. That -inf set must equal ``_M_CHIP_STATE_FIPS``
-    plus one reviewed carve-out: Rhode Island ("44") has a -inf child limit
+    PolicyEngine-US marks a state that runs no statewide separate CHIP for
+    children with a -inf ``gov.hhs.chip.child.income_limit``; its children are
+    covered through Medicaid (M-CHIP), so ``chip_enrolled`` there can come only
+    from the pregnancy paths and, in California, from the county program that
+    the next test covers. That -inf set must equal ``_M_CHIP_STATE_FIPS`` plus
+    one reviewed carve-out: Rhode Island ("44") has a -inf child limit
     but sits outside the #321 set, so its CHIP row stays on the surface (the
     pinned feed's 2024-12 RI CHIP count is 0, the month RI did not report
     Medicaid enrollment either per the #386 substitution register; 2025-12
@@ -79,6 +80,71 @@ def test_m_chip_state_set_matches_engine_separate_chip_child_limits() -> None:
     reviewed_carve_outs = {"44"}
     assert no_separate_child_chip == _M_CHIP_STATE_FIPS | reviewed_carve_outs
     assert not reviewed_carve_outs & _M_CHIP_STATE_FIPS
+
+
+def test_california_children_reach_chip_only_in_the_county_program() -> None:
+    """California (FIPS 06) is in the #321 set, yet some of its children are in CHIP.
+
+    The statewide child limit is -inf, but the engine puts children in San
+    Francisco, San Mateo and Santa Clara counties in a separate CHIP
+    (``CHILD_CCHIP``) up to 322% of poverty. At about 300% of poverty, an
+    eight-year-old in Santa Clara County is in ``chip_enrolled``, and the same
+    child in Alameda County is in neither CHIP nor Medicaid. The state stays in
+    the set because CMS's CHIP count there is mostly M-CHIP children.
+    """
+    from policyengine_us import Simulation
+    from policyengine_us.system import system
+
+    limits = system.parameters.gov.hhs.chip.child.income_limit
+    assert limits("2025-01-01")["CA"] == -math.inf
+    assert "06" in _M_CHIP_STATE_FIPS
+
+    counties = ("SANTA_CLARA_COUNTY_CA", "ALAMEDA_COUNTY_CA")
+    members = {
+        county: [f"{role}_{county}" for role in ("parent", "spouse", "child")]
+        for county in counties
+    }
+    simulation = Simulation(
+        situation={
+            "people": {
+                name: person
+                for parent, spouse, child in members.values()
+                for name, person in {
+                    parent: {
+                        "age": {"2025": 35},
+                        "employment_income": {"2025": 80_000},
+                    },
+                    spouse: {"age": {"2025": 35}},
+                    child: {"age": {"2025": 8}},
+                }.items()
+            },
+            "marital_units": {
+                f"marital_unit_{people[0]}": {"members": people}
+                for family in members.values()
+                for people in (family[:2], family[2:])
+            },
+            **{
+                group: {
+                    f"{group}_{county}": {"members": members[county]}
+                    for county in counties
+                }
+                for group in ("tax_units", "spm_units", "families")
+            },
+            "households": {
+                f"household_{county}": {
+                    "members": members[county],
+                    "state_code": {"2025": "CA"},
+                    "county_str": {"2025": county},
+                }
+                for county in counties
+            },
+        }
+    )
+    children = [2, 5]
+    categories = simulation.calculate("chip_category", 2025).decode_to_str()
+    assert list(categories[children]) == ["CHILD_CCHIP", "NONE"]
+    assert list(simulation.calculate("chip_enrolled", 2025)[children]) == [True, False]
+    assert not simulation.calculate("medicaid_enrolled", 2025)[children].any()
 
 
 def test_oregon_children_moved_from_separate_chip_to_medicaid_in_2024() -> None:
