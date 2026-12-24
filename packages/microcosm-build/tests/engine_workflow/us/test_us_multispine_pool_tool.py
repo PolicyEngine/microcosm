@@ -481,7 +481,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # their predictors from us/source_stages.json moves it again through
             # the seed protocol: it edits their three modules and
             # source_runtime, all attested. No draw changes.
-            "spec_sha256": "245f94ed50ba786c1b235bba924c6bb7fc343c1356b14e1f68acedfb5e32412b",
+            "spec_sha256": "2f2dd48515807b72109f70f079c71788654e9ded96a94b0b3331e4325c8de11e",
         },
     }
 

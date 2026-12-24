@@ -645,7 +645,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # modules and source_runtime, all attested. No draw changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "cc1d4b32d12879c5f5f5464fdbb429ac2d5ce9b0e1b8cee4799dc8c31a400de4"
+        == "723488edc46d9a5338e6406060ad366868fbad8b65c7e1e635981d4e6d51b7db"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
