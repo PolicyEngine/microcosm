@@ -8,7 +8,7 @@ shared runtimes, not named inside manifests.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -22,6 +22,8 @@ __all__ = [
     "SourceRuntimeContext",
     "SourceRuntimeError",
     "UnsupportedSourceOperationError",
+    "clear_predictor_columns",
+    "declared_predictors",
     "run_source_stage",
 ]
 
@@ -73,6 +75,71 @@ class SourceRuntimeError(RuntimeError):
 
 class UnsupportedSourceOperationError(SourceRuntimeError):
     """Raised when a manifest operation has no injected runtime handler."""
+
+
+def _names_under(columns: Collection[str], prefix: str) -> list[str]:
+    """The columns that start with ``prefix``. A table may hold labels that
+    aren't text, and those never do."""
+
+    return [
+        name for name in columns if isinstance(name, str) and name.startswith(prefix)
+    ]
+
+
+def clear_predictor_columns(table: pd.DataFrame, prefix: str) -> None:
+    """Drop, in place, the columns ``table`` already holds under ``prefix``.
+
+    A stage writes the predictors it builds under a prefix of its own. It
+    clears that prefix first, so :func:`declared_predictors` can't take a
+    column left in the stage's input for one the stage built.
+    """
+
+    for column in _names_under(table.columns, prefix):
+        del table[column]
+
+
+def declared_predictors(
+    operation: SourceOperationSpec,
+    columns: Collection[str],
+    *,
+    prefix: str,
+) -> tuple[str, ...]:
+    """Return the predictors the stage file lists for a model, in its order.
+
+    The stage file decides which predictors a model gets. ``columns`` are the
+    stage table's columns, where the stage has written each predictor it can
+    build, and nothing else, under ``prefix`` and the predictor's name. A list
+    that is empty, repeats a name or names a predictor with no such column stops
+    the build. Code that runs a stage's operation without the stage supplies
+    these columns itself, and they count as built.
+    """
+
+    declared = operation.parameters.get("predictors")
+    if (
+        not isinstance(declared, list | tuple)
+        or not declared
+        or not all(isinstance(name, str) and name for name in declared)
+    ):
+        raise SourceRuntimeError(
+            f"Source operation {operation.kind!r} must list one or more predictor "
+            f"names, got {declared!r}."
+        )
+    repeated = sorted({name for name in declared if declared.count(name) > 1})
+    if repeated:
+        raise SourceRuntimeError(
+            f"Source operation {operation.kind!r} lists predictor(s) {repeated} "
+            "more than once."
+        )
+    unknown = [name for name in declared if prefix + name not in columns]
+    if unknown:
+        buildable = [
+            name.removeprefix(prefix) for name in _names_under(columns, prefix)
+        ]
+        raise SourceRuntimeError(
+            f"Source operation {operation.kind!r} lists predictor(s) {unknown} that "
+            f"the stage cannot build; it can build {buildable}."
+        )
+    return tuple(declared)
 
 
 def run_source_stage(

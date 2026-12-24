@@ -30,6 +30,8 @@ from microcosm.build.source_runtime import (
     SourceRuntimeConfig,
     SourceRuntimeContext,
     SourceRuntimeError,
+    clear_predictor_columns,
+    declared_predictors,
     run_source_stage,
 )
 from microcosm.build.us_runtime.support_provenance import (
@@ -99,16 +101,6 @@ _OUTPUT = US_DISABILITY_BENEFITS_OUTPUT_COLUMNS[0]
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _BASE_ASEC_SUPPORT_CHANNEL = "asec"
 _PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
-_PREDICTORS: tuple[str, ...] = (
-    "age",
-    "is_male",
-    "has_esi",
-    "tax_unit_is_joint",
-    "tax_unit_count_dependents",
-    "employment_income",
-    "self_employment_income",
-    "social_security",
-)
 _PREDICTOR_PREFIX = "disability_benefits_predictor_"
 _EXPECTED_DIRECT_PARAMETERS = {
     "first_amount_source": "DIS_VAL1",
@@ -286,12 +278,7 @@ def impute_us_disability_benefits_to_puf_support_from_manifest(
     if not has_support_role_metadata(frame, entity="person"):
         return copy_for_pandas_writes(frame)
 
-    predictors = tuple(str(value) for value in operation.parameters["predictors"])
-    if predictors != _PREDICTORS:
-        raise SourceRuntimeError(
-            "US disability-benefits PUF predictors drifted from the archived "
-            f"method: expected {list(_PREDICTORS)}, got {list(predictors)}."
-        )
+    predictors = declared_predictors(operation, frame.columns, prefix=_PREDICTOR_PREFIX)
     if operation.parameters["weight"] != _PERSON_WEIGHT_COLUMN:
         raise SourceRuntimeError(
             "US disability-benefits PUF imputation must use typed person weights."
@@ -400,7 +387,7 @@ def impute_us_disability_benefits_to_puf_support_from_manifest(
 
 
 def _person_disability_benefits_predictors(frame: Frame) -> pd.DataFrame:
-    """Build the retired eight second-stage QRF predictors on people."""
+    """Build the predictors the stage file can list, on people."""
 
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
@@ -537,10 +524,12 @@ def with_us_disability_benefits(
         )
 
     stage_person = copy_for_pandas_writes(person)
+    clear_predictor_columns(stage_person, _PREDICTOR_PREFIX)
     stage_person[_PERSON_WEIGHT_COLUMN] = frame.resolve_weights("person").values
     if has_support_role_metadata(person, entity="person"):
         predictors = _person_disability_benefits_predictors(frame)
-        for column in _PREDICTORS:
+        # The stage file picks the model's predictors from these.
+        for column in predictors.columns:
             stage_person[_PREDICTOR_PREFIX + column] = predictors[column].to_numpy()
     output = run_source_stage(
         us_disability_benefits_stage_spec(),

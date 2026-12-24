@@ -3,11 +3,12 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.source_manifest import SourceOperationSpec, SourceStageSpec
 from microcosm.build.source_runtime import (
     SourceRuntimeContext,
     SourceRuntimeError,
     UnsupportedSourceOperationError,
+    declared_predictors,
     run_source_stage,
 )
 
@@ -127,3 +128,32 @@ def test_source_runtime_allows_injected_first_frame_handlers() -> None:
     )
 
     assert result["income"].tolist() == [10.0, 20.0]
+
+
+def test_declared_predictors_keeps_the_order_of_the_file() -> None:
+    operation = SourceOperationSpec("fit", {"predictors": ["wage", "age"]})
+
+    assert declared_predictors(
+        operation, ["p_age", "p_wage", "p_sex"], prefix="p_"
+    ) == ("wage", "age")
+
+
+@pytest.mark.parametrize(
+    ("parameters", "message"),
+    [
+        ({}, "one or more predictor names, got None"),
+        ({"predictors": []}, "one or more predictor names"),
+        ({"predictors": "age"}, "one or more predictor names, got 'age'"),
+        ({"predictors": ["age", 1]}, "one or more predictor names"),
+        ({"predictors": ["age", "age"]}, "more than once"),
+        ({"predictors": ["age", "sex"]}, r"\['sex'\].*it can build \['age'\]"),
+    ],
+)
+def test_declared_predictors_refuses_a_list_no_model_can_use(
+    parameters: dict[str, object], message: str
+) -> None:
+    operation = SourceOperationSpec("fit", parameters)
+
+    # An unprefixed column is not a predictor the stage built.
+    with pytest.raises(SourceRuntimeError, match=message):
+        declared_predictors(operation, ["p_age", "sex"], prefix="p_")

@@ -640,9 +640,12 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # Child support, disability benefits and prior-year income taking their
+    # predictors from us/source_stages.json moves it again: it edits their three
+    # modules and source_runtime, all attested. No draw changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "6adc39ef13d70cc41cbc532b193bd1cf758d6dcc71bea1ca7f5462544b060021"
+        == "4c681fbff665ec47d2da84198e1cf1e967016c547a40b5a233e24b6d3f2dee39"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
