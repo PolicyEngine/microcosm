@@ -1,42 +1,45 @@
 """Official-source builders for the packaged UK AI-exposure tables.
 
 The lookup module (:mod:`microcosm.build.uk_runtime.ai_exposure`) ships
-pre-built CSVs; this module records where those CSVs come from and provides
-``build_*`` functions that reconstruct them from pinned public sources,
-following the pattern of :mod:`microcosm.build.uk_runtime.geography_sources`
-(pinned source-URL constants plus composable builders).
+pre-built CSVs. This module rebuilds them from eight published files, each
+pinned by URL and SHA-256 in :data:`AI_EXPOSURE_SOURCES`:
 
-Derivation chain (see the ai_exposure module docstring for citations):
-
-1. ``build_complementarity_theta`` reconstructs the Pizzinelli et al. (2023,
-   IMF WP/23/216) AI complementarity score theta from the O*NET 27.3
-   database (11 work contexts plus job zones grouped into six components).
-2. ``build_us_measure_chain`` chains US-SOC-based measures (Felten AIOE,
-   Eloundou et al. beta, theta) US SOC 2018 -> US SOC 2010 -> ISCO-08 ->
-   UK SOC 2020 via the BLS crosswalks and the ONS SOC 2020 Volume 2 coding
-   index.
+1. ``build_complementarity_theta`` computes the complementarity score theta
+   (IMF WP/23/216) from the O*NET 27.3 database.
+2. ``build_us_measure_chain`` composes ``c_aioe`` at US SOC 2010 and takes the
+   US measures US SOC 2018 -> US SOC 2010 -> ISCO-08 -> UK SOC 2020.
 3. ``build_dsit_soc2010_to_soc2020`` maps the DSIT/DfE (Nov 2023) Annex 1
    scores from SOC 2010 to SOC 2020.
-4. ``build_ai_exposure_table`` composes 1-3 into the packaged unit-group
-   (4-digit) table, imputing missing unit groups from parent means. It
-   carries the packaged composite ``c_aioe`` through rather than rebuilding
-   it (see that function's docstring).
-5. ``build_major_group_ai_exposure`` aggregates the unit-group table to
-   1-digit major groups, weighted by packaged ASHE Table 14 employee jobs.
+4. ``build_ai_exposure_table`` joins 2 and 3 into the unit-group (4-digit)
+   table and fills gaps from parent means.
+5. ``build_major_group_ai_exposure`` aggregates that table to 1-digit major
+   groups, weighted by packaged ASHE Table 14 employee jobs. It runs from
+   packaged data alone.
 
-Functions 1-4 download pinned sources at call time and are faithful
-reconstructions of the documented derivation; steps whose exact
-specification is not recoverable from the shipped documentation carry TODO
-comments instead of silent guesses. Function 5 runs entirely from packaged
-data and is used to regenerate ``uk_soc2020_major_group_ai_exposure.csv``.
+**What the rebuild shows.** Steps 1-4 reproduce all six measures and
+``n_isco_links`` in ``uk_soc2020_ai_exposure.csv`` for all 412 unit groups to
+six decimals. The steps, the index filter and the ``c_aioe`` order were
+recovered by matching that table, first in a review of microcosm#325; the
+original build's own code and ONS index release are not recorded. So they are a
+method that gives the packaged numbers, not proof of the method first used.
+
+**Running it.** Pass ``source_dir`` to read the files from a local folder,
+under the names in :data:`AI_EXPOSURE_SOURCES`; otherwise they are downloaded.
+Either way a file with a different SHA-256 is refused. bls.gov refuses
+automated downloads, so its two crosswalks need saving from a browser, and the
+older ``.xls`` one needs the ``xlrd`` package, which this project does not
+install.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from importlib import resources as importlib_resources
 from pathlib import Path
 from typing import Any
@@ -50,89 +53,110 @@ from microcosm.build.uk_runtime.ai_exposure import (
 )
 
 # --------------------------------------------------------------------------
-# Pinned source URLs
+# Pinned sources
 # --------------------------------------------------------------------------
 
-#: O*NET 27.3 database (US Department of Labor, CC BY 4.0) — the vintage used
-#: to reconstruct the IMF WP/23/216 complementarity score theta.
-ONET_27_3_WORK_CONTEXT_URL = (
-    "https://www.onetcenter.org/dl_files/database/db_27_3_text/Work%20Context.txt"
-)
-ONET_27_3_JOB_ZONES_URL = (
-    "https://www.onetcenter.org/dl_files/database/db_27_3_text/Job%20Zones.txt"
-)
 
-#: BLS US SOC 2010 <-> 2018 crosswalk (Nov 2017 release, US public domain).
-BLS_SOC2010_SOC2018_CROSSWALK_URL = (
-    "https://www.bls.gov/soc/2018/soc_2010_to_2018_crosswalk.xlsx"
-)
+@dataclass(frozen=True)
+class PinnedSource:
+    """One published file: where it is, and which bytes are meant."""
 
-#: BLS ISCO-08 <-> US SOC 2010 crosswalk (2012, US public domain).
-BLS_ISCO08_SOC2010_CROSSWALK_URL = (
-    "https://www.bls.gov/soc/soccrosswalks/isco_soc_crosswalk.xls"
-)
+    filename: str
+    url: str
+    sha256: str
 
-#: ONS SOC 2020 Volume 2 coding index (OGL v3.0). Every coding-index entry
-#: carries both a SOC 2020 unit group and an ISCO-08 code, and SOC 2010
-#: codes, providing both the ISCO-08 -> SOC 2020 and SOC 2010 -> SOC 2020
-#: links used below.
-ONS_SOC2020_VOLUME2_CODING_INDEX_URL = (
-    "https://www.ons.gov.uk/file?uri=/methodology/classificationsandstandards/"
-    "standardoccupationalclassificationsoc/soc2020/soc2020volume2codingrules"
-    "andconventions/soc2020volume2thecodingindexandcodingrulesandconventions"
-    "excel180523.xlsx"
-)
 
-#: DSIT/DfE (Nov 2023) "The impact of AI on UK jobs and training", Annex 1
-#: (OGL v3.0): standardised AIOE and LLM exposure on SOC 2010 4-digit codes.
-DSIT_2023_ANNEX1_URL = (
-    "https://assets.publishing.service.gov.uk/media/6552862d046ed400148b99fe/"
-    "Annex_A_The_Impact_of_AI_on_UK_Jobs_and_Training.xlsx"
-)
+#: The eight published files the unit-group table is built from.
+AI_EXPOSURE_SOURCES: Mapping[str, PinnedSource] = {
+    # O*NET 27.3 Database, US Department of Labor, Employment and Training
+    # Administration (CC BY 4.0).
+    "onet_work_context": PinnedSource(
+        "work_context_27_3.txt",
+        "https://www.onetcenter.org/dl_files/database/db_27_3_text/Work%20Context.txt",
+        "38cc78d265be5b68734b4aa336c45270dd0f4f03b4c3d6570d5437c130d14e2a",
+    ),
+    "onet_job_zones": PinnedSource(
+        "job_zones_27_3.txt",
+        "https://www.onetcenter.org/dl_files/database/db_27_3_text/Job%20Zones.txt",
+        "dc22108a08b959c81028b7b0283b377daeb72658083a4e71836a31bd653b5c08",
+    ),
+    # BLS crosswalks (US public domain): Nov 2017 and 2012 releases.
+    "bls_soc2010_soc2018": PinnedSource(
+        "soc_2010_to_2018_crosswalk.xlsx",
+        "https://www.bls.gov/soc/2018/soc_2010_to_2018_crosswalk.xlsx",
+        "f3a847561562d3e5a30eb848f2902a5f7b02e9c48b3d7f2cc8879899fbc242a7",
+    ),
+    "bls_isco08_soc2010": PinnedSource(
+        "isco_soc_crosswalk.xls",
+        "https://www.bls.gov/soc/isco_soc_crosswalk.xls",
+        "0936c78c4ab2cb0b61d7cfe3dcf0f94d943a4e30b11dade1f11676307e2c0aae",
+    ),
+    # ONS SOC 2020 Volume 2 coding index, version 14 (OGL v3.0).
+    "ons_coding_index": PinnedSource(
+        "ons_index_v14.xlsx",
+        "https://www.ons.gov.uk/file?uri=/methodology/classificationsandstandards/"
+        "standardoccupationalclassificationsoc/soc2020/soc2020volume2codingrules"
+        "andconventions/soc2020volume2thecodingindexexcel20260827v4.xlsx",
+        "866d56eea29e14d9a4fc23f8734577c363009f1818bd91697f29b72add97a67a",
+    ),
+    # DSIT/DfE (Nov 2023), "The impact of AI on UK jobs and training", Annex 1
+    # (OGL v3.0).
+    "dsit_annex1": PinnedSource(
+        "dsit_annex1.xlsx",
+        "https://assets.publishing.service.gov.uk/media/65575c92046ed400148b9ad1/"
+        "Annex_1_-_Impact_of_AI_on_UK_jobs_and_training_data_sources.xlsx",
+        "148d95fae0052e83fe39efa0fb1d1405f5fb91dc0bd1cea97e3d9ab0422f0be9",
+    ),
+    # Felten, Raj and Seamans (2021), the paper's public data appendix.
+    "felten_aioe": PinnedSource(
+        "AIOE_DataAppendix.xlsx",
+        "https://raw.githubusercontent.com/AIOE-Data/AIOE/"
+        "3a893105b5e3f975a414d1416c5910b39b673de3/AIOE_DataAppendix.xlsx",
+        "c123b4c64840aff3568ae6c97256678719b88a74d45b6362dbefb5af34667b95",
+    ),
+    # Eloundou et al. (2023), "GPTs are GPTs" (MIT licence).
+    "eloundou": PinnedSource(
+        "occ_level.csv",
+        "https://raw.githubusercontent.com/openai/GPTs-are-GPTs/"
+        "9ed4148d15f4c4a2666f45bf0006e56b3a3b9f70/data/occ_level.csv",
+        "40c74f53de40aec91c0017d80690cbba915f83a8bb414bcf2f884692f1749acb",
+    ),
+}
 
-#: Felten, Raj and Seamans (2021) AI Occupational Exposure, public GitHub
-#: release accompanying the paper.
-FELTEN_AIOE_URL = (
-    "https://raw.githubusercontent.com/AIOE-Data/AIOE/main/Appendix%20file/"
-    "Appendix%20A%20AIOE.csv"
-)
+#: Entries ONS added in version 14. Leaving these 292 rows out reproduces the
+#: packaged ISCO link counts and DSIT scores for all 412 unit groups; keeping
+#: them does not.
+ONS_INDEX_EXCLUDED_VERSION = "V14 new"
 
-#: Eloundou et al. (2023) "GPTs are GPTs" occupation-level exposure (MIT
-#: licence); ``beta`` is the human-annotated share of tasks where LLMs can
-#: halve completion time (direct or with tooling).
-ELOUNDOU_GPTS_ARE_GPTS_URL = (
-    "https://raw.githubusercontent.com/openai/GPTs-are-GPTs/main/"
-    "occ_lvl_exposure_data.csv"
-)
-
-#: IMF WP/23/216 published extremes of the complementarity score theta,
-#: used to validate the O*NET reconstruction.
+#: The occupations at the ends of theta, as IMF WP/23/216 reports them.
 THETA_MIN_SOC2018 = "51-9031"  # Cutters and trimmers, hand.
 THETA_MAX_SOC2018 = "29-1022"  # Oral and maxillofacial surgeons.
 
-#: The six theta components of IMF WP/23/216: 11 O*NET Work Context elements
-#: (CX scale, 1-5) plus the O*NET Job Zone (1-5), each normalised to [0, 1].
-#: Elements listed with ``reverse=True`` enter as ``1 - value`` (more routine
-#: or automated work is less AI-complementary).
-#: TODO: The exact element list is reconstructed from the WP/23/216 annex
-#: description ("11 work contexts plus job zones grouped into six
-#: components"); verify each element name against the paper's annex table
-#: before treating individual component scores as canonical. The composite
-#: reproduces the published extremes (asserted below).
+#: The five work-context components of theta: 11 O*NET elements on the CX scale
+#: (1-5), each put on [0, 1] as ``(x - 1) / 4``. The Job Zone is the sixth.
+#: ``True`` marks an element that enters as ``1 - value``: more automated work
+#: is less AI-complementary. The grouping follows WP/23/216 section 2.3:
+#: physical conditions are outdoor exposure and proximity, and criticality is
+#: the consequence of error, freedom to decide and frequency of decisions. The
+#: paper names outdoor exposure without giving an O*NET element; "Outdoors,
+#: Exposed to Weather" is this module's reading, and the one that reproduces
+#: the packaged theta.
 THETA_WORK_CONTEXT_COMPONENTS: dict[str, tuple[tuple[str, bool], ...]] = {
     "communication": (
         ("Public Speaking", False),
         ("Face-to-Face Discussions", False),
-        ("Contact With Others", False),
     ),
     "responsibility": (
         ("Responsibility for Outcomes and Results", False),
         ("Responsible for Others' Health and Safety", False),
     ),
-    "physical_conditions": (("Physical Proximity", False),),
+    "physical_conditions": (
+        ("Physical Proximity", False),
+        ("Outdoors, Exposed to Weather", False),
+    ),
     "criticality": (
         ("Consequence of Error", False),
-        ("Impact of Decisions on Co-workers or Company Results", False),
+        ("Freedom to Make Decisions", False),
         ("Frequency of Decision Making", False),
     ),
     "routine": (
@@ -182,37 +206,43 @@ MAJOR_GROUP_TABLE_COLUMNS = (
 def build_complementarity_theta(
     work_context: pd.DataFrame | None = None,
     job_zones: pd.DataFrame | None = None,
+    *,
+    source_dir: str | Path | None = None,
 ) -> pd.DataFrame:
-    """Reconstruct the IMF WP/23/216 complementarity score theta.
+    """Compute the IMF WP/23/216 complementarity score theta from O*NET 27.3.
 
-    Six components — five from 11 O*NET Work Context elements (CX scale,
-    normalised from 1-5 to [0, 1]) and one from the O*NET Job Zone — are
-    averaged into theta in [0, 1] per US SOC 2018 occupation (O*NET-SOC
-    8-digit codes are collapsed to 6-digit SOC by unweighted mean).
+    Theta is the unweighted mean of six components: the five in
+    :data:`THETA_WORK_CONTEXT_COMPONENTS` and skills, the Job Zone (1-5) over
+    5. O*NET detail codes are averaged to six-digit US SOC 2018, and a Job Zone
+    counts only for a detail code that also has work-context ratings.
 
-    The reconstruction is validated against the paper's published extremes:
-    the minimum must fall at US SOC 51-9031 (cutters and trimmers, hand) and
-    the maximum at 29-1022 (oral and maxillofacial surgeons).
+    The lowest theta must fall at 51-9031 and the highest at 29-1022, the
+    occupations WP/23/216 reports. The levels differ from the paper's: here
+    0.348, 0.614 (median) and 0.818, there about 0.31, 0.58 and 0.78.
 
     Args:
-        work_context: O*NET 27.3 Work Context table (downloaded from
-            :data:`ONET_27_3_WORK_CONTEXT_URL` when omitted).
-        job_zones: O*NET 27.3 Job Zones table (downloaded from
-            :data:`ONET_27_3_JOB_ZONES_URL` when omitted).
+        work_context: The O*NET Work Context table.
+        job_zones: The O*NET Job Zones table.
+        source_dir: Where to read an omitted table from, instead of
+            downloading it.
 
     Returns:
-        DataFrame with columns ``soc2018_code``, ``complementarity_theta``
-        and one column per component.
+        DataFrame with ``soc2018_code``, one column per component and
+        ``complementarity_theta``.
+
+    Raises:
+        ValueError: If an element is missing or an extreme falls elsewhere.
     """
 
     if work_context is None:
-        work_context = _read_table_url(ONET_27_3_WORK_CONTEXT_URL)
+        work_context = pd.read_csv(
+            read_source("onet_work_context", source_dir), sep="\t"
+        )
     if job_zones is None:
-        job_zones = _read_table_url(ONET_27_3_JOB_ZONES_URL)
+        job_zones = pd.read_csv(read_source("onet_job_zones", source_dir), sep="\t")
 
     context = work_context[work_context["Scale ID"] == "CX"].copy()
     context["soc2018_code"] = context["O*NET-SOC Code"].str[:7]
-    # CX scale runs 1-5; normalise to [0, 1].
     context["value"] = (pd.to_numeric(context["Data Value"]) - 1.0) / 4.0
     element_means = (
         context.groupby(["soc2018_code", "Element Name"])["value"]
@@ -233,106 +263,75 @@ def build_complementarity_theta(
             parts.append(1.0 - values if reverse else values)
         components[component] = pd.concat(parts, axis=1).mean(axis=1)
 
-    zones = job_zones.copy()
+    zones = job_zones[
+        job_zones["O*NET-SOC Code"].isin(context["O*NET-SOC Code"])
+    ].copy()
     zones["soc2018_code"] = zones["O*NET-SOC Code"].str[:7]
-    # Job zones run 1-5; normalise to [0, 1].
+    zones["value"] = pd.to_numeric(zones["Job Zone"]) / 5.0
     components["skills"] = (
-        zones.groupby("soc2018_code")["Job Zone"]
-        .mean()
-        .sub(1.0)
-        .div(4.0)
-        .reindex(components.index)
+        zones.groupby("soc2018_code")["value"].mean().reindex(components.index)
     )
 
-    # TODO: WP/23/216 does not publish whether the six components are
-    # weighted; an unweighted mean reproduces the published extremes.
     theta = components.mean(axis=1).dropna()
-
-    observed_min = theta.idxmin()
-    observed_max = theta.idxmax()
-    if observed_min != THETA_MIN_SOC2018 or observed_max != THETA_MAX_SOC2018:
-        raise AssertionError(
-            "Reconstructed theta extremes do not match IMF WP/23/216: "
-            f"expected min at {THETA_MIN_SOC2018} and max at "
-            f"{THETA_MAX_SOC2018}, found min at {observed_min} and max at "
-            f"{observed_max}."
+    if theta.idxmin() != THETA_MIN_SOC2018 or theta.idxmax() != THETA_MAX_SOC2018:
+        raise ValueError(
+            "Theta's extremes do not fall where IMF WP/23/216 reports them: "
+            f"expected the minimum at {THETA_MIN_SOC2018} and the maximum at "
+            f"{THETA_MAX_SOC2018}, found {theta.idxmin()} and {theta.idxmax()}."
         )
-
-    result = components.copy()
-    result["complementarity_theta"] = theta
-    return result.reset_index().rename(columns={"index": "soc2018_code"})
+    return components.assign(complementarity_theta=theta).reset_index()
 
 
 # --------------------------------------------------------------------------
-# 2. US measure chain: US SOC 2018 -> US SOC 2010 -> ISCO-08 -> UK SOC 2020
+# 2. Crosswalks onto UK SOC 2020
 # --------------------------------------------------------------------------
 
 
 def build_dsit_soc2010_to_soc2020(
     dsit_annex1: pd.DataFrame | None = None,
     coding_index: pd.DataFrame | None = None,
+    *,
+    source_dir: str | Path | None = None,
 ) -> pd.DataFrame:
     """Map DSIT Annex 1 exposure scores from SOC 2010 to SOC 2020.
 
-    The ONS SOC 2020 Volume 2 coding index lists each index entry with both
-    its SOC 2010 and SOC 2020 unit group; the SOC 2010 -> SOC 2020 mapping
-    is the set of (2010, 2020) pairs, with many-to-many links resolved as
-    unweighted means over the linked SOC 2010 scores.
+    Each ONS index entry carries a SOC 2010 and a SOC 2020 unit group. A
+    SOC 2020 group gets the unweighted mean over the scored SOC 2010 groups its
+    entries link to.
 
     Args:
-        dsit_annex1: DSIT Annex 1 table with SOC 2010 codes and the
-            standardised AIOE and LLM exposure columns (downloaded from
-            :data:`DSIT_2023_ANNEX1_URL` when omitted).
-        coding_index: ONS SOC 2020 Volume 2 coding index (downloaded from
-            :data:`ONS_SOC2020_VOLUME2_CODING_INDEX_URL` when omitted).
+        dsit_annex1: Output of :func:`read_dsit_annex1`.
+        coding_index: Output of :func:`read_ons_coding_index`.
+        source_dir: Where to read an omitted table from, instead of
+            downloading it.
 
     Returns:
-        DataFrame with columns ``soc2020_code``, ``dsit_aioe``, ``dsit_llm``.
+        DataFrame with ``soc2020_code``, ``dsit_aioe``, ``dsit_llm`` and
+        ``n_soc2010_links``, the number of SOC 2010 groups averaged.
     """
 
     if dsit_annex1 is None:
-        # TODO: Verify the Annex 1 sheet name and header row against the
-        # published workbook; gov.uk annexes commonly carry cover sheets.
-        dsit_annex1 = _read_excel_url(DSIT_2023_ANNEX1_URL, dtype=str)
+        dsit_annex1 = read_dsit_annex1(read_source("dsit_annex1", source_dir))
     if coding_index is None:
-        # TODO: Verify the coding-index sheet name and the SOC 2010/SOC 2020
-        # column headers against the published ONS workbook.
-        coding_index = _read_excel_url(ONS_SOC2020_VOLUME2_CODING_INDEX_URL, dtype=str)
-
-    annex = _normalise_columns(
-        dsit_annex1,
-        {
-            "soc2010_code": ("soc2010", "soc 2010", "soc2010 code", "soc code"),
-            "dsit_aioe": ("aioe", "ai occupational exposure"),
-            "dsit_llm": ("llm", "llm exposure", "large language model"),
-        },
-        label="DSIT Annex 1",
-    )
-    annex["soc2010_code"] = annex["soc2010_code"].str.strip().str[:4]
-    annex["dsit_aioe"] = pd.to_numeric(annex["dsit_aioe"])
-    annex["dsit_llm"] = pd.to_numeric(annex["dsit_llm"])
-
-    index = _normalise_columns(
-        coding_index,
-        {
-            "soc2010_code": ("soc2010", "soc 2010"),
-            "soc2020_code": ("soc2020", "soc 2020"),
-        },
-        label="ONS SOC 2020 coding index",
-    )
-    pairs = (
-        index.assign(
-            soc2010_code=index["soc2010_code"].str.strip().str[:4],
-            soc2020_code=index["soc2020_code"].str.strip().str[:4],
+        coding_index = read_ons_coding_index(
+            read_source("ons_coding_index", source_dir)
         )
-        .query("soc2010_code.str.fullmatch('\\\\d{4}')")
-        .query("soc2020_code.str.fullmatch('\\\\d{4}')")
-        .drop_duplicates(["soc2010_code", "soc2020_code"])
-    )
-    mapped = pairs.merge(annex, on="soc2010_code", how="inner")
+    pairs = coding_index[["soc2010_code", "soc2020_code"]]
+    pairs = pairs[pairs["soc2010_code"].str.fullmatch(r"\d{4}")].drop_duplicates()
     return (
-        mapped.groupby("soc2020_code")[["dsit_aioe", "dsit_llm"]].mean().reset_index()
+        pairs.merge(dsit_annex1, on="soc2010_code", validate="many_to_one")
+        .groupby("soc2020_code")
+        .agg(
+            dsit_aioe=("dsit_aioe", "mean"),
+            dsit_llm=("dsit_llm", "mean"),
+            n_soc2010_links=("soc2010_code", "nunique"),
+        )
+        .reset_index()
     )
+
+
+#: The measures that travel the US chain.
+_US_MEASURES = ["c_aioe", "complementarity_theta", "felten_aioe", "eloundou_beta"]
 
 
 def build_us_measure_chain(
@@ -342,118 +341,101 @@ def build_us_measure_chain(
     soc2010_soc2018: pd.DataFrame | None = None,
     isco08_soc2010: pd.DataFrame | None = None,
     coding_index: pd.DataFrame | None = None,
+    *,
+    source_dir: str | Path | None = None,
 ) -> pd.DataFrame:
-    """Chain US-SOC-based measures onto UK SOC 2020 unit groups.
+    """Take the US measures onto UK SOC 2020 unit groups.
 
-    US SOC 2018 scores (theta, Felten AIOE, Eloundou beta) are chained
-    US SOC 2018 -> US SOC 2010 (BLS crosswalk, Nov 2017) -> ISCO-08 (BLS
-    ISCO-08/SOC 2010 crosswalk, 2012) -> SOC 2020 (ONS SOC 2020 Volume 2
-    coding index, which assigns an ISCO-08 code to every SOC 2020 index
-    entry). Many-to-many links are resolved with employment-unweighted
-    means; ``mapping_quality`` is ``direct`` for single-path links and
-    ``chained`` otherwise.
+    Theta and the Eloundou beta are on US SOC 2018 and are averaged to US SOC
+    2010. Felten's scores are published on SOC 2010 and join there. At that
+    step ``c_aioe = felten_aioe * (1 - (theta - theta_min))``, with
+    ``theta_min`` the lowest theta over the US SOC 2018 occupations. All four
+    then go SOC 2010 -> ISCO-08 -> SOC 2020 by unweighted means.
+
+    Composing before averaging is why ``c_aioe`` cannot be recomputed from the
+    UK columns: the mean of a product is not the product of the means.
+
+    Args:
+        theta: Output of :func:`build_complementarity_theta`.
+        felten_aioe: Output of :func:`read_felten_aioe`.
+        eloundou: Output of :func:`read_eloundou_beta`.
+        soc2010_soc2018: Output of :func:`read_bls_soc2010_soc2018`.
+        isco08_soc2010: Output of :func:`read_bls_isco08_soc2010`.
+        coding_index: Output of :func:`read_ons_coding_index`.
+        source_dir: Where to read an omitted table from, instead of
+            downloading it.
 
     Returns:
-        DataFrame with columns ``soc2020_code``, ``complementarity_theta``,
-        ``felten_aioe``, ``eloundou_beta``, ``mapping_quality``,
-        ``n_isco_links``.
+        DataFrame with ``soc2020_code``, the four measures, ``n_isco_links``
+        (ISCO-08 codes the index links to the group, scored or not),
+        ``n_us_paths`` (distinct scored ISCO-08 / SOC 2010 / SOC 2018 paths)
+        and ``mapping_quality``: ``direct`` for one path, else ``chained``.
     """
 
     if theta is None:
-        theta = build_complementarity_theta()
+        theta = build_complementarity_theta(source_dir=source_dir)
     if felten_aioe is None:
-        # TODO: Verify the AIOE column header in the AIOE-Data/AIOE release.
-        felten_aioe = _read_csv_url(FELTEN_AIOE_URL)
+        felten_aioe = read_felten_aioe(read_source("felten_aioe", source_dir))
     if eloundou is None:
-        # TODO: Verify the occupation-level beta column header in the
-        # openai/GPTs-are-GPTs release.
-        eloundou = _read_csv_url(ELOUNDOU_GPTS_ARE_GPTS_URL)
+        eloundou = read_eloundou_beta(read_source("eloundou", source_dir))
     if soc2010_soc2018 is None:
-        soc2010_soc2018 = _read_excel_url(BLS_SOC2010_SOC2018_CROSSWALK_URL, dtype=str)
+        soc2010_soc2018 = read_bls_soc2010_soc2018(
+            read_source("bls_soc2010_soc2018", source_dir)
+        )
     if isco08_soc2010 is None:
-        isco08_soc2010 = _read_excel_url(BLS_ISCO08_SOC2010_CROSSWALK_URL, dtype=str)
+        isco08_soc2010 = read_bls_isco08_soc2010(
+            read_source("bls_isco08_soc2010", source_dir)
+        )
     if coding_index is None:
-        coding_index = _read_excel_url(ONS_SOC2020_VOLUME2_CODING_INDEX_URL, dtype=str)
+        coding_index = read_ons_coding_index(
+            read_source("ons_coding_index", source_dir)
+        )
 
-    crosswalk_2018_2010 = _normalise_columns(
-        soc2010_soc2018,
-        {
-            "soc2018_code": ("2018 soc code",),
-            "soc2010_code": ("2010 soc code",),
-        },
-        label="BLS SOC 2010/2018 crosswalk",
-    ).drop_duplicates()
-    crosswalk_isco = _normalise_columns(
-        isco08_soc2010,
-        {
-            "isco08_code": ("isco-08 code", "isco08", "isco 08 code"),
-            "soc2010_code": ("2010 soc code", "soc2010", "soc code"),
-        },
-        label="BLS ISCO-08/SOC 2010 crosswalk",
-    ).drop_duplicates()
-    index = _normalise_columns(
-        coding_index,
-        {
-            "soc2020_code": ("soc2020", "soc 2020"),
-            "isco08_code": ("isco08", "isco-08", "isco 08"),
-        },
-        label="ONS SOC 2020 coding index",
-    ).drop_duplicates(["soc2020_code", "isco08_code"])
-
-    # Merge US SOC 2018 scores.
-    # TODO: Column names for the Felten and Eloundou releases below follow
-    # the papers' descriptions; verify against the downloaded files.
-    scores = theta[["soc2018_code", "complementarity_theta"]].copy()
-    felten = _normalise_columns(
-        felten_aioe,
-        {"soc2018_code": ("soc", "soc code"), "felten_aioe": ("aioe",)},
-        label="Felten AIOE",
+    theta = theta[["soc2018_code", "complementarity_theta"]].dropna()
+    theta_min = theta["complementarity_theta"].min()
+    on_2018 = theta.merge(
+        eloundou, on="soc2018_code", how="outer", validate="one_to_one"
     )
-    gpts = _normalise_columns(
-        eloundou,
-        {"soc2018_code": ("soc", "soc code"), "eloundou_beta": ("beta",)},
-        label="Eloundou GPTs-are-GPTs",
-    )
-    scores = scores.merge(felten, on="soc2018_code", how="outer").merge(
-        gpts, on="soc2018_code", how="outer"
-    )
-    measures = ["complementarity_theta", "felten_aioe", "eloundou_beta"]
-    for column in measures:
-        scores[column] = pd.to_numeric(scores[column])
-
-    # US SOC 2018 -> 2010 -> ISCO-08 -> SOC 2020, unweighted means per step.
+    scored_2018 = soc2010_soc2018.merge(on_2018, on="soc2018_code")
     on_2010 = (
-        scores.merge(crosswalk_2018_2010, on="soc2018_code", how="inner")
-        .groupby("soc2010_code")[measures]
+        scored_2018.groupby("soc2010_code")[["complementarity_theta", "eloundou_beta"]]
         .mean()
         .reset_index()
+        .merge(felten_aioe, on="soc2010_code", how="outer", validate="one_to_one")
+    )
+    on_2010["c_aioe"] = on_2010["felten_aioe"] * (
+        1.0 - (on_2010["complementarity_theta"] - theta_min)
+    )
+    # A SOC 2010 code Felten scores but no 2018 score reaches is still one path.
+    on_2010["n_paths"] = (
+        on_2010["soc2010_code"]
+        .map(scored_2018.groupby("soc2010_code")["soc2018_code"].nunique())
+        .fillna(1)
     )
     on_isco = (
-        on_2010.merge(crosswalk_isco, on="soc2010_code", how="inner")
+        isco08_soc2010.merge(on_2010, on="soc2010_code")
         .groupby("isco08_code")
-        .agg({**{m: "mean" for m in measures}, "soc2010_code": "nunique"})
-        .rename(columns={"soc2010_code": "n_soc2010_links"})
+        .agg({**dict.fromkeys(_US_MEASURES, "mean"), "n_paths": "sum"})
         .reset_index()
     )
-    linked = index.merge(on_isco, on="isco08_code", how="inner")
+    links = coding_index[["soc2020_code", "isco08_code"]]
+    links = links[links["isco08_code"].str.fullmatch(r"\d{4}")].drop_duplicates()
     result = (
-        linked.groupby("soc2020_code")
+        links.merge(on_isco, on="isco08_code", how="left")
+        .groupby("soc2020_code")
         .agg(
             {
-                **{m: "mean" for m in measures},
+                **dict.fromkeys(_US_MEASURES, "mean"),
                 "isco08_code": "nunique",
-                "n_soc2010_links": "max",
+                "n_paths": "sum",
             }
         )
-        .rename(columns={"isco08_code": "n_isco_links"})
+        .rename(columns={"isco08_code": "n_isco_links", "n_paths": "n_us_paths"})
+        .astype({"n_us_paths": int})
         .reset_index()
     )
-    result["mapping_quality"] = np.where(
-        (result["n_isco_links"] == 1) & (result["n_soc2010_links"] == 1),
-        "direct",
-        "chained",
-    )
-    return result.drop(columns=["n_soc2010_links"])
+    result["mapping_quality"] = np.where(result["n_us_paths"] == 1, "direct", "chained")
+    return result
 
 
 # --------------------------------------------------------------------------
@@ -464,68 +446,89 @@ def build_us_measure_chain(
 def build_ai_exposure_table(
     us_chain: pd.DataFrame | None = None,
     dsit: pd.DataFrame | None = None,
-    all_soc2020_codes: pd.Series | None = None,
+    all_soc2020_codes: Sequence[str] | None = None,
+    *,
+    source_dir: str | Path | None = None,
 ) -> pd.DataFrame:
     """Compose the packaged SOC 2020 unit-group AI-exposure table.
 
-    Combines the chained US measures with the DSIT SOC 2010 -> SOC 2020
-    scores, carries the composite ``c_aioe`` column through from the
-    packaged table, and fills unit groups missing any measure from 3-digit
-    (then 2-digit) sibling means, flagged ``imputed-from-parent``.
+    A measure a unit group lacks is filled with the mean of its 3-digit
+    siblings, then of its 2-digit ones. ``filled_measures`` names the filled
+    measures, joined by ``;``. ``mapping_quality`` describes the whole row:
 
-    ``c_aioe`` is not rebuilt here. The packaged column follows the
-    Pizzinelli et al. form ``felten_aioe * (1 - (theta - theta_min))``,
-    but it was composed before the US -> UK chaining, and no single
-    ``theta_min`` reproduces it from the chained UK columns (the implied
-    value ranges from about -1.96 to 1.21 across unit groups). Recomputing
-    it from the chained columns would silently change the published
-    measure, so the builder keeps the packaged values instead. Rebuilding
-    it needs the US-SOC-level composition step, which is not in this repo.
+    - ``imputed-from-parent``: at least one measure was filled;
+    - ``direct``: nothing was filled, and exactly one scored occupation was
+      followed at every step of both the US and the DSIT mapping;
+    - ``chained``: nothing was filled, and some step averaged several.
 
     Args:
         us_chain: Output of :func:`build_us_measure_chain`.
         dsit: Output of :func:`build_dsit_soc2010_to_soc2020`.
-        all_soc2020_codes: Complete list of SOC 2020 unit groups (defaults
-            to the packaged table's index so coverage matches the shipped
-            412 unit groups).
+        all_soc2020_codes: The SOC 2020 unit groups to cover. Defaults to the
+            packaged table's 412, which are also the codes in the ONS index.
+        source_dir: Where to read the published files from, instead of
+            downloading them.
 
     Returns:
-        DataFrame indexed like the packaged
-        ``uk_soc2020_ai_exposure.csv`` (one row per SOC 2020 unit group).
+        DataFrame with the packaged table's columns, indexed by
+        ``soc2020_code``. ``soc_title`` comes from the packaged table.
+
+    Raises:
+        ValueError: If a gap has no sibling to fill it from.
     """
 
     if us_chain is None:
-        us_chain = build_us_measure_chain()
+        us_chain = build_us_measure_chain(source_dir=source_dir)
     if dsit is None:
-        dsit = build_dsit_soc2010_to_soc2020()
+        dsit = build_dsit_soc2010_to_soc2020(source_dir=source_dir)
     packaged = load_ai_exposure_table()
     if all_soc2020_codes is None:
-        # TODO: Derive the canonical 412 unit groups from the ONS SOC 2020
-        # Volume 1 structure instead of the packaged table when rebuilding
-        # from scratch.
-        all_soc2020_codes = packaged.index.to_series()
-
-    table = (
-        pd.DataFrame({"soc2020_code": all_soc2020_codes.astype(str).values})
-        .merge(us_chain, on="soc2020_code", how="left")
-        .merge(dsit, on="soc2020_code", how="left")
-        .set_index("soc2020_code")
-        .sort_index()
+        all_soc2020_codes = packaged.index
+    index = pd.Index(
+        sorted(str(code) for code in all_soc2020_codes), name="soc2020_code"
     )
-    # Carried through, not recomputed: see the docstring.
-    table["c_aioe"] = packaged["c_aioe"].reindex(table.index)
 
-    measure_columns = sorted(set(MEASURE_TO_COLUMN.values()))
-    missing_any = table[measure_columns].isna().any(axis=1)
+    table = pd.concat(
+        [
+            us_chain.set_index("soc2020_code").reindex(index),
+            dsit.set_index("soc2020_code").reindex(index),
+        ],
+        axis=1,
+    )
+    measures = [column for column in packaged.columns if column in _MEASURE_COLUMNS]
+    gaps = table[measures].isna()
     for length in (3, 2):
-        still_missing = table[measure_columns].isna().any(axis=1)
-        if not still_missing.any():
-            break
-        prefix = table.index.str[:length]
-        parent_means = table[measure_columns].groupby(prefix).transform("mean")
-        table[measure_columns] = table[measure_columns].fillna(parent_means)
-    table.loc[missing_any, "mapping_quality"] = "imputed-from-parent"
-    return table
+        parent_means = (
+            table[measures].groupby(table.index.str[:length]).transform("mean")
+        )
+        table[measures] = table[measures].fillna(parent_means)
+    unfilled = table[measures].isna()
+    if unfilled.any(axis=None):
+        listing = "; ".join(
+            f"{code}: {', '.join(unfilled.columns[row])}"
+            for code, row in zip(
+                unfilled.index[unfilled.any(axis=1)],
+                unfilled[unfilled.any(axis=1)].to_numpy(),
+                strict=True,
+            )
+        )
+        raise ValueError(
+            f"No 3-digit or 2-digit sibling has a score to fill these from: {listing}."
+        )
+
+    table["filled_measures"] = [
+        ";".join(gaps.columns[row]) for row in gaps.to_numpy(dtype=bool)
+    ]
+    single_path = (table["n_us_paths"] == 1) & (table["n_soc2010_links"] == 1)
+    table["mapping_quality"] = np.select(
+        [gaps.any(axis=1), single_path], ["imputed-from-parent", "direct"], "chained"
+    )
+    table["n_isco_links"] = table["n_isco_links"].fillna(0).astype(int)
+    table["soc_title"] = packaged["soc_title"].reindex(index)
+    return table[list(packaged.columns)]
+
+
+_MEASURE_COLUMNS = frozenset(MEASURE_TO_COLUMN.values())
 
 
 # --------------------------------------------------------------------------
@@ -617,36 +620,168 @@ def write_major_group_ai_exposure(table: pd.DataFrame, path: str | Path) -> None
 
 
 # --------------------------------------------------------------------------
-# Shared helpers
+# Reading the published files
 # --------------------------------------------------------------------------
 
+_US_SOC = r"\d{2}-\d{4}"
 
-def _normalise_columns(
-    frame: pd.DataFrame,
-    targets: dict[str, tuple[str, ...]],
-    *,
-    label: str,
-) -> pd.DataFrame:
-    """Rename fuzzy source headers to canonical names; keep only those."""
 
-    lower_to_column = {str(column).strip().lower(): column for column in frame.columns}
-    rename: dict[str, str] = {}
-    for canonical, candidates in targets.items():
-        found = None
-        if canonical in frame.columns:
-            found = canonical
-        else:
-            for candidate in candidates:
-                for lowered, column in lower_to_column.items():
-                    if candidate in lowered:
-                        found = column
-                        break
-                if found is not None:
-                    break
-        if found is None:
-            raise ValueError(f"{label} is missing a column matching {canonical!r}.")
-        rename[found] = canonical
-    return frame.rename(columns=rename)[list(targets)].copy()
+def read_source(name: str, source_dir: str | Path | None = None) -> io.BytesIO:
+    """The bytes of one pinned file, checked against its SHA-256.
+
+    Args:
+        name: A key of :data:`AI_EXPOSURE_SOURCES`.
+        source_dir: A folder holding the file under its pinned filename.
+            ``None`` downloads it.
+
+    Raises:
+        ValueError: If the bytes are not the pinned ones.
+    """
+
+    source = AI_EXPOSURE_SOURCES[name]
+    if source_dir is None:
+        origin = source.url
+        content = _read_url_bytes(source.url)
+    else:
+        path = Path(source_dir) / source.filename
+        origin = str(path)
+        content = path.read_bytes()
+    found = hashlib.sha256(content).hexdigest()
+    if found != source.sha256:
+        raise ValueError(
+            f"{origin} is not the pinned {name} file: SHA-256 {found}, expected "
+            f"{source.sha256}. The publisher may have replaced it."
+        )
+    return io.BytesIO(content)
+
+
+def _columns(frame: pd.DataFrame, names: Mapping[str, str], label: str) -> pd.DataFrame:
+    """Exactly these source columns, renamed and stripped, all as text."""
+
+    missing = [column for column in names if column not in frame.columns]
+    if missing:
+        raise ValueError(f"{label} is missing column(s) {missing}.")
+    out = frame[list(names)].rename(columns=dict(names))
+    return out.apply(lambda column: column.astype("string").str.strip().fillna(""))
+
+
+def read_ons_coding_index(content: Any) -> pd.DataFrame:
+    """SOC 2010, SOC 2020 and ISCO-08 codes of each ONS index entry.
+
+    Entries marked :data:`ONS_INDEX_EXCLUDED_VERSION` are left out.
+    """
+
+    raw = pd.read_excel(content, sheet_name="SOC2020 coding index", dtype=str)
+    index = _columns(
+        raw,
+        {
+            "SOC_2010": "soc2010_code",
+            "SOC_2020": "soc2020_code",
+            "ISCO-08 code based on SOC2020": "isco08_code",
+            "VERSNO": "version",
+        },
+        "ONS SOC 2020 coding index",
+    )
+    keep = (index["version"] != ONS_INDEX_EXCLUDED_VERSION) & index[
+        "soc2020_code"
+    ].str.fullmatch(r"\d{4}")
+    return index[keep].drop(columns="version").drop_duplicates().reset_index(drop=True)
+
+
+def read_dsit_annex1(content: Any) -> pd.DataFrame:
+    """DSIT's standardised AI and LLM exposure on SOC 2010 unit groups."""
+
+    raw = pd.read_excel(
+        content, sheet_name="AIOE by education level", header=2, dtype=str
+    )
+    annex = _columns(
+        raw,
+        {"SOC": "soc2010_code", "All AI": "dsit_aioe", "LLM": "dsit_llm"},
+        "DSIT Annex 1",
+    )
+    annex = annex[annex["soc2010_code"].str.fullmatch(r"\d{4}")]
+    return _numeric(annex, ["dsit_aioe", "dsit_llm"])
+
+
+def read_felten_aioe(content: Any) -> pd.DataFrame:
+    """Felten, Raj and Seamans' AIOE on US SOC 2010 (Appendix A)."""
+
+    raw = pd.read_excel(content, sheet_name="Appendix A", dtype=str)
+    felten = _columns(
+        raw, {"SOC Code": "soc2010_code", "AIOE": "felten_aioe"}, "Felten Appendix A"
+    )
+    felten = felten[felten["soc2010_code"].str.fullmatch(_US_SOC)]
+    return _numeric(felten, ["felten_aioe"])
+
+
+def read_eloundou_beta(content: Any) -> pd.DataFrame:
+    """Eloundou et al.'s human-rated beta, averaged to six-digit US SOC 2018.
+
+    The file also has the ratings a model gave (``dv_rating_beta``); the
+    packaged column uses the human ones.
+    """
+
+    raw = pd.read_csv(content, dtype=str)
+    ratings = _columns(
+        raw,
+        {"O*NET-SOC Code": "soc2018_code", "human_rating_beta": "eloundou_beta"},
+        "Eloundou occ_level.csv",
+    )
+    ratings["soc2018_code"] = ratings["soc2018_code"].str[:7]
+    return (
+        _numeric(ratings, ["eloundou_beta"])
+        .groupby("soc2018_code")["eloundou_beta"]
+        .mean()
+        .reset_index()
+    )
+
+
+def read_bls_soc2010_soc2018(content: Any) -> pd.DataFrame:
+    """The BLS US SOC 2010 to SOC 2018 pairs."""
+
+    raw = pd.read_excel(content, header=8, dtype=str)
+    pairs = _columns(
+        raw,
+        {"2010 SOC Code": "soc2010_code", "2018 SOC Code": "soc2018_code"},
+        "BLS SOC 2010 to 2018 crosswalk",
+    )
+    return _us_soc_pairs(pairs)
+
+
+def read_bls_isco08_soc2010(content: Any) -> pd.DataFrame:
+    """The BLS US SOC 2010 to ISCO-08 pairs, ISCO codes as four digits."""
+
+    try:
+        raw = pd.read_excel(
+            content,
+            sheet_name="2010 SOC to ISCO-08",
+            header=None,
+            dtype=str,
+            engine="xlrd",
+        )
+    except ImportError as error:
+        raise ImportError(
+            "Reading the BLS ISCO-08 crosswalk (.xls) needs xlrd, which this "
+            "project does not install: uv run --with xlrd ..."
+        ) from error
+    # The header sits below a few note rows; the codes are columns 0 and 3.
+    pairs = _columns(
+        raw, {0: "soc2010_code", 3: "isco08_code"}, "BLS ISCO-08 crosswalk"
+    )
+    pairs = pairs[pairs["isco08_code"].str.fullmatch(r"\d{1,4}")]
+    return _us_soc_pairs(pairs.assign(isco08_code=pairs["isco08_code"].str.zfill(4)))
+
+
+def _us_soc_pairs(pairs: pd.DataFrame) -> pd.DataFrame:
+    keep = pairs["soc2010_code"].str.fullmatch(_US_SOC)
+    return pairs[keep].drop_duplicates().reset_index(drop=True)
+
+
+def _numeric(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    out = frame.reset_index(drop=True)
+    for column in columns:
+        out[column] = pd.to_numeric(out[column]).astype(float)
+    return out
 
 
 def _read_url_bytes(
@@ -673,17 +808,3 @@ def _read_url_bytes(
                 raise
         time.sleep(retry_delay * (2**attempt))
     raise RuntimeError(f"Could not download {url}.")
-
-
-def _read_csv_url(url: str, **kwargs: Any) -> pd.DataFrame:
-    return pd.read_csv(io.BytesIO(_read_url_bytes(url)), **kwargs)
-
-
-def _read_table_url(url: str, **kwargs: Any) -> pd.DataFrame:
-    """Read a tab-delimited O*NET database text file."""
-
-    return pd.read_csv(io.BytesIO(_read_url_bytes(url)), sep="\t", **kwargs)
-
-
-def _read_excel_url(url: str, **kwargs: Any) -> pd.DataFrame:
-    return pd.read_excel(io.BytesIO(_read_url_bytes(url)), **kwargs)

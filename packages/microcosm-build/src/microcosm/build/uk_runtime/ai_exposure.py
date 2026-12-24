@@ -13,46 +13,62 @@ Measures
     Complementarity-adjusted AI occupational exposure,
     ``AIOE * (1 - (theta - theta_min))``, following Pizzinelli et al. (2023,
     IMF WP/23/216) and its UK/Ireland application in Williamson et al. (2025,
-    J Labour Market Res 59:30). AIOE is Felten, Raj and Seamans (2021).
+    J Labour Market Res 59:30). AIOE is Felten, Raj and Seamans (2021). The
+    packaged values are reproduced by composing at US SOC 2010 and averaging
+    onto UK codes afterwards, with ``theta_min`` = 0.348403, the lowest theta
+    over the 759 US SOC 2018 occupations (51-9031). So the column is not the
+    formula applied to this table's own ``felten_aioe`` and theta.
 ``complementarity`` / ``complementarity_theta``
-    The AI complementarity score theta in [0, 1], reconstructed from the recipe
-    published in IMF WP/23/216 (11 O*NET work contexts plus job zones grouped
-    into six components) using O*NET 27.3 data. The reconstruction reproduces
-    the paper's published extremes exactly (minimum at US SOC 51-9031, maximum
-    at US SOC 29-1022) with a level offset of about +0.03-0.04 attributable to
-    the O*NET vintage; ``theta_min`` is taken from the reconstruction for
-    internal consistency. Occupation-level theta is not otherwise openly
-    published (the IMF and IGEES datasets are available on request only).
+    The AI complementarity score theta in [0, 1], computed from O*NET 27.3 on
+    the recipe in IMF WP/23/216: 11 work contexts and the Job Zone, grouped
+    into six equally weighted components. The lowest and highest occupations
+    are the paper's (US SOC 51-9031 and 29-1022). The levels are about 0.04
+    higher: 0.348, 0.614 and 0.818 for the minimum, median and maximum,
+    against about 0.31, 0.58 and 0.78. A different O*NET release may explain
+    that; it has not been tested. The paper names outdoor exposure without an
+    O*NET element, and "Outdoors, Exposed to Weather" is used for it.
 ``dsit_aioe`` / ``dsit_llm``
     Standardised AIOE and LLM-only exposure on UK SOC 2010 4-digit codes from
     the DSIT/DfE report "The impact of AI on UK jobs and training" (Nov 2023),
     Annex 1, mapped SOC 2010 -> SOC 2020 with the ONS coding index. These are
     the official UK mappings of the Felten scores.
 ``eloundou_beta``
-    Eloundou et al. (2023) "GPTs are GPTs" human-annotated beta exposure
-    (share of tasks where LLMs can halve completion time, direct or with
-    tooling), in [0, 1].
+    Eloundou et al. (2023) "GPTs are GPTs" beta, as rated by people:
+    ``E1 + 0.5 * E2``. E1 is the share of an occupation's tasks a language
+    model alone can halve the time of, and E2 the share that also needs
+    software built on it, which counts half. In [0, 1].
 ``felten_aioe``
     Felten, Raj and Seamans (2021) standardised AIOE.
 
 Crosswalk construction
 ----------------------
-US-based measures are chained US SOC 2018 -> US SOC 2010 (BLS crosswalk,
-Nov 2017) -> ISCO-08 (BLS ISCO-08/SOC 2010 crosswalk, 2012) -> SOC 2020 (ONS
-SOC 2020 Volume 2 coding index, which assigns an ISCO-08 code to every SOC 2020
-index entry). Many-to-many links are resolved with employment-unweighted means
-and flagged ``chained`` in ``mapping_quality``; ``direct`` marks single-path
-links and ``imputed-from-parent`` marks unit groups filled from 3-digit or
-2-digit sibling means. The major-group table weights unit groups by ASHE
-Table 14 (2025) employee-job counts on SOC 2020 4-digit codes.
+US-based measures go US SOC 2018 -> US SOC 2010 (BLS crosswalk, Nov 2017) ->
+ISCO-08 (BLS ISCO-08/SOC 2010 crosswalk, 2012) -> SOC 2020 (ONS SOC 2020
+Volume 2 coding index, version 14 without the entries new in it). Felten's
+scores are published on SOC 2010 and join there. Several links to one code are
+averaged without weights. A measure with no link is filled from its 3-digit,
+then 2-digit, sibling mean and named in ``filled_measures``.
+
+``mapping_quality`` describes the whole row: ``imputed-from-parent`` if any
+measure was filled, ``direct`` if every step followed a single scored
+occupation, else ``chained``. The major-group table weights unit groups by
+ASHE Table 14 (2025) employee-job counts on SOC 2020 4-digit codes.
+
+:mod:`~microcosm.build.uk_runtime.ai_exposure_sources` rebuilds every column
+from the published files.
 
 Sources and licences
 --------------------
 - Eloundou et al. (2023), github.com/openai/GPTs-are-GPTs (MIT licence).
 - Felten, Raj and Seamans (2021), github.com/AIOE-Data/AIOE (public GitHub
   release accompanying the paper).
-- Pizzinelli et al. (2023), IMF Working Paper WP/23/216 (methodology);
-  O*NET 27.3 database, US Department of Labor (CC BY 4.0).
+- Pizzinelli et al. (2023), IMF Working Paper WP/23/216 (methodology).
+- O*NET 27.3 Database by the US Department of Labor, Employment and Training
+  Administration (USDOL/ETA), used under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). PolicyEngine modified it:
+  work-context ratings and Job Zones were rescaled, averaged to six-digit
+  occupations and combined into theta. USDOL/ETA has not approved, endorsed
+  or tested these modifications.
 - DSIT/DfE (2023), "The impact of AI on UK jobs and training", Annex 1,
   gov.uk (Open Government Licence v3.0).
 - ONS SOC 2020 Volumes 1-2 and ASHE Table 14 (Open Government Licence v3.0).
@@ -96,6 +112,8 @@ def load_ai_exposure_table() -> pd.DataFrame:
 
     with importlib_resources.as_file(_data_path(_UNIT_GROUP_FILE)) as path:
         table = pd.read_csv(path, dtype={"soc2020_code": str})
+    # Blank means no measure was filled, not that the value is missing.
+    table["filled_measures"] = table["filled_measures"].fillna("")
     return table.set_index("soc2020_code")
 
 

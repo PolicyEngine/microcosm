@@ -344,7 +344,7 @@ class TestRunScenario:
         assert central.n_draws == 50
 
     def test_klein_teeselink_youth_tilted_preset(self):
-        # Klein & Teeselink (2025): junior -5.8% vs total -4.5%.
+        # Klein Teeselink (2025): junior -5.8% vs total -4.5%.
         assert KLEIN_TEESELINK_YOUTH_MULTIPLIER == pytest.approx(5.8 / 4.5)
         assert KLEIN_TEESELINK_YOUTH_MULTIPLIER == pytest.approx(1.29, abs=0.01)
         tilted = PRESETS["central_youth_tilted"]

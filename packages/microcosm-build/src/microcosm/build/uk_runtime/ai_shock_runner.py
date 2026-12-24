@@ -384,7 +384,7 @@ def build_scenario_grid(
 
 
 # ----------------------------------------------------------------------
-# Result dataclasses and writers (pure; local_runner style)
+# Result dataclasses and writers (pure)
 # ----------------------------------------------------------------------
 
 
@@ -480,7 +480,7 @@ def write_grid_csv(
     *,
     prefix: str = "ai_shock",
 ) -> dict[str, Path]:
-    """Write overall / by-decile / by-age-band CSVs, local_runner style.
+    """Write overall / by-decile / by-age-band CSVs.
 
     Returns the written paths keyed ``overall``, ``by_decile``,
     ``by_age_band``.
