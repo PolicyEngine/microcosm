@@ -1,0 +1,1 @@
+Route A's `BASE_FROM_RUN` builds a release on another run's accepted base: no base stage and no base input hashes, a check that the base still hashes to the digest that run recorded, and that run's compiled target frame linked into the new checkpoint root, so the release compiles its targets again only when the frame's identity no longer matches. The hand-off files name the run.

@@ -1705,9 +1705,12 @@ def _after_the_release_stage(
     tier: str = "certified",
     owners: str = "",
     blocked: str = "0",
+    base_from_run: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver from the release stage's acceptance to the certify
-    stage, on a release stage that exited ``returncode``."""
+    stage, on a release stage that exited ``returncode``. ``base_from_run``,
+    when given, is the run whose accepted base the build used; otherwise the
+    setting is left unset, as in a driver from before it existed."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
     end = source.index("wait_prior_supervisor certify\n")
@@ -1738,6 +1741,8 @@ def _after_the_release_stage(
         "LOG": str(run_root / "route_a.log"),
         "MODE": "run",
     }
+    if base_from_run is not None:
+        settings["BASE_FROM_RUN"] = base_from_run
     # The driver's own log, fail and sha_of, so the run is the driver's.
     helpers = source[source.index("log() {") : source.index("free_bytes() {")]
     script = "set -u\n"
@@ -2177,7 +2182,13 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
         settings[name] = "f" * 64
     settings.update(changes)
     result = _run_functions(
-        ["input_rows", "sha_of", "release_inputs_key"],
+        [
+            "input_rows",
+            "base_input_rows",
+            "release_input_rows",
+            "sha_of",
+            "release_inputs_key",
+        ],
         settings,
         "release_inputs_key\n",
     )
@@ -2712,3 +2723,238 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
         assert reason in refused.stdout
         assert "aside" in refused.stdout
         assert "--rebuild" not in refused.stdout
+
+
+# ---------------------------------------------------------------------------
+# A release on another run's accepted base (BASE_FROM_RUN).
+# ---------------------------------------------------------------------------
+
+
+def _accepted_base_run(
+    root: Path, *, payload: bytes = b"fixture base\n", recorded: str | None = None
+) -> Path:
+    """An earlier run's directory with an accepted base, whose base.sha256
+    records ``recorded`` (the payload's own digest by default)."""
+
+    run = root / "run-123456789abc"
+    (run / "base-sup").mkdir(parents=True)
+    (run / "base-sup" / "ACCEPTED").write_text("returncode=0 2026-11-27 19:00:00\n")
+    base = run / "base-out" / "base_populace_us_2024_puf_support.h5"
+    base.parent.mkdir()
+    base.write_bytes(payload)
+    digest = recorded or hashlib.sha256(payload).hexdigest()
+    (run / "base.sha256").write_text(f"{digest}  {base}\n")
+    return run
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ("relative", "BASE_FROM_RUN must be an absolute path"),
+        ("unaccepted", "has no accepted base (base-sup/ACCEPTED)"),
+        ("undigested", "has no base.sha256"),
+        ("accepted", None),
+    ],
+)
+def test_base_from_run_must_name_an_accepted_base(
+    tmp_path: Path, state: str, message: str | None
+) -> None:
+    run = _accepted_base_run(tmp_path / "earlier")
+    if state == "unaccepted":
+        (run / "base-sup" / "ACCEPTED").unlink()
+    if state == "undigested":
+        (run / "base.sha256").unlink()
+    value = "earlier/run-123456789abc" if state == "relative" else str(run)
+    result = run_driver_settings(
+        tmp_path, {"BASE_FROM_RUN": value}, '\necho "$BASE_FROM_RUN"\n'
+    )
+    if message is None:
+        assert result.returncode == 0, result.stderr.decode()
+        assert result.stdout.decode().strip() == str(run)
+    else:
+        assert result.returncode == 64
+        assert message in result.stderr.decode()
+
+
+def test_a_run_on_another_runs_base_reads_only_the_release_inputs(
+    tmp_path: Path,
+) -> None:
+    """A release on another run's base builds no base, so the input check
+    reads and hashes only the release's own inputs."""
+    run = _accepted_base_run(tmp_path / "earlier")
+    rows = "\ninput_rows\necho ---\nbase_input_rows\n"
+    (tmp_path / "own").mkdir()
+    (tmp_path / "reused").mkdir()
+    own = run_driver_settings(tmp_path / "own", {}, rows)
+    reused = run_driver_settings(tmp_path / "reused", {"BASE_FROM_RUN": str(run)}, rows)
+    assert own.returncode == 0, own.stderr.decode()
+    assert reused.returncode == 0, reused.stderr.decode()
+
+    def names(text: str) -> list[str]:
+        return [line.split("|")[0] for line in text.splitlines() if line]
+
+    own_rows, base_rows = own.stdout.decode().split("---\n")
+    reused_rows, _ = reused.stdout.decode().split("---\n")
+    base = names(base_rows)
+    assert {"asec_2025_h5", "base_ledger_facts", "block_ladder_npz"} <= set(base)
+    assert names(own_rows)[: len(base)] == base
+    assert names(reused_rows) == names(own_rows)[len(base) :]
+    assert {"release_ledger_facts", "ssi_take_up_prior_basis"} <= set(
+        names(reused_rows)
+    )
+
+
+def _base_section(
+    tmp_path: Path, *, base_from_run: Path, run: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run the driver's base section, from the base paths to the base
+    preflight, on a run that builds on ``base_from_run``'s base."""
+
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("BASE_CKPT=$RUN/base-checkpoints\n")
+    end = source.index("PF_COMMON=(")
+    run_root = run.parent
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "base-checkpoints").mkdir(exist_ok=True)
+    (run / "base-checkpoints" / "stage.frame.h5").write_text("this run's own")
+    settings = {
+        "RUN_ROOT": str(run_root),
+        "RUN": str(run),
+        "BASE_FROM_RUN": str(base_from_run),
+        "PRUNE_BASE_CHECKPOINTS": "1",
+        "LOG": str(run_root / "route_a.log"),
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += "stage_done() { echo STAGE_DONE_CALLED; return 1; }\n"
+    script += "run_stage() { echo BASE_STAGE_RAN; }\n"
+    script += helpers + source[start:end]
+    script += 'echo "BASE_H5=$BASE_H5"\necho "BASE_SHA=$BASE_SHA"\n'
+    return subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+
+
+def test_a_run_on_another_runs_base_builds_none_and_checks_its_digest(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: no base stage runs, the release reads the earlier run's
+    base, which must still hash to the digest that run recorded, and nothing
+    is pruned."""
+    payload = b"fixture base\n"
+    earlier = _accepted_base_run(tmp_path / "earlier", payload=payload)
+    run = tmp_path / "reuse-root" / "run-fedcba987654"
+    result = _base_section(tmp_path, base_from_run=earlier, run=run)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "BASE_STAGE_RAN" not in result.stdout
+    assert "STAGE_DONE_CALLED" not in result.stdout
+    base = earlier / "base-out" / "base_populace_us_2024_puf_support.h5"
+    digest = hashlib.sha256(payload).hexdigest()
+    assert f"BASE_H5={base}" in result.stdout
+    assert f"BASE_SHA={digest}" in result.stdout
+    assert "none built; the release builds on the accepted base of" in result.stdout
+    assert (run / "base.sha256").read_text().startswith(digest)
+    # PRUNE_BASE_CHECKPOINTS=1 prunes nothing on a run that built no base.
+    assert (run / "base-checkpoints" / "stage.frame.h5").is_file()
+    assert base.read_bytes() == payload
+
+    moved = _accepted_base_run(tmp_path / "moved", payload=payload, recorded="0" * 64)
+    refused = _base_section(
+        tmp_path, base_from_run=moved, run=tmp_path / "other-root" / "run-fedcba987654"
+    )
+    assert refused.returncode == 1
+    assert f"not the {'0' * 64} that {moved}/base.sha256 recorded" in refused.stdout
+    assert (tmp_path / "other-root" / "ROUTE_A_FAILED").is_file()
+
+    own = _base_section(tmp_path, base_from_run=earlier, run=earlier)
+    assert own.returncode == 1
+    assert "BASE_FROM_RUN is this run's own directory" in own.stdout
+
+
+def _seed_target_frame(
+    tmp_path: Path, *, base_from_run: Path, pending: str = "1"
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("# A release on BASE_FROM_RUN's base starts from")
+    end = source.index("# --- 6a. The release's gates")
+    run_root = tmp_path / "reuse-root"
+    rel_ckpt = run_root / "run-fedcba987654" / "release-checkpoints"
+    run_root.mkdir(parents=True, exist_ok=True)
+    settings = {
+        "RUN_ROOT": str(run_root),
+        "RELEASE_PENDING": pending,
+        "BASE_FROM_RUN": str(base_from_run),
+        "REL_CKPT": str(rel_ckpt),
+        "LOG": str(run_root / "route_a.log"),
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers + source[start:end]
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, rel_ckpt / "target_frame_checkpoint.h5"
+
+
+def test_a_run_on_another_runs_base_starts_from_its_target_frame(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the earlier run's compiled target frame is linked into
+    this run's checkpoint root before the release starts, once, and the
+    earlier run's file is never written."""
+    earlier = _accepted_base_run(tmp_path / "earlier")
+    frame = earlier / "release-checkpoints" / "target_frame_checkpoint.h5"
+    frame.parent.mkdir()
+    frame.write_bytes(b"compiled targets\n")
+
+    seeded, path = _seed_target_frame(tmp_path / "a", base_from_run=earlier)
+    assert seeded.returncode == 0, seeded.stdout + seeded.stderr
+    assert path.read_bytes() == b"compiled targets\n"
+    assert os.path.samefile(path, frame)
+    assert "linked the target frame" in seeded.stdout
+
+    # A frame already in place (this run's own, or the link) is kept.
+    path.unlink()
+    path.write_bytes(b"this run's frame\n")
+    again, _ = _seed_target_frame(tmp_path / "a", base_from_run=earlier)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert path.read_bytes() == b"this run's frame\n"
+    assert frame.read_bytes() == b"compiled targets\n"
+
+    accepted, untouched = _seed_target_frame(
+        tmp_path / "b", base_from_run=earlier, pending="0"
+    )
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    assert not untouched.exists()
+
+    bare = _accepted_base_run(tmp_path / "bare")
+    absent, nothing = _seed_target_frame(tmp_path / "c", base_from_run=bare)
+    assert absent.returncode == 0, absent.stdout + absent.stderr
+    assert not nothing.exists()
+    assert "the release compiles its targets" in absent.stdout
+
+
+def test_the_hand_off_names_the_run_whose_base_the_build_used(
+    tmp_path: Path,
+) -> None:
+    earlier = str(tmp_path / "earlier" / "run-123456789abc")
+    reused, root = _after_the_release_stage(
+        tmp_path / "a", returncode=0, certify="0", base_from_run=earlier
+    )
+    assert reused.returncode == 0, reused.stderr
+    assert (
+        json.loads((root / "ROUTE_A_BUILT.json").read_text())["base_from_run"]
+        == earlier
+    )
+    own, root = _after_the_release_stage(tmp_path / "b", returncode=0, certify="0")
+    assert own.returncode == 0, own.stderr
+    assert (
+        json.loads((root / "ROUTE_A_BUILT.json").read_text())["base_from_run"] is None
+    )
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    done = source[source.index("OUTF=$RUN_ROOT/ROUTE_A_DONE.json") :]
+    assert '"base_from_run": base_from_run or None' in done
