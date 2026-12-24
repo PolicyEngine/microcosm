@@ -238,7 +238,7 @@ def _engine_block_frames(
     block, and K blocks need K realized clone indices. These checks run before
     this returns. The K scratch frames are made one at a time, as the caller
     reaches them (:class:`_EngineBlockFrames`), and each is checked as a frame
-    when it is made, before any engine loads.
+    every time it is made, the first time before any engine loads.
     """
 
     household = frame.table("household")
