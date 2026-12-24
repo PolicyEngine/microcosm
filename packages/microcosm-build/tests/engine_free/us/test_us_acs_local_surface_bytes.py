@@ -141,6 +141,10 @@ The receipt digest of ``state_cd`` was measured again when the register
 entry of the net capital gains returns named microcosm#2136 beside its
 document: the scored-only receipt gives each measure's references. No
 count, registry, role or population digest moves.
+The registry digests of every mode were measured again when the aging model
+went from 1.3.0 to 1.4.0, which every aged row records, and the Medicaid row
+that stands in for Rhode Island took its own state's name (microcosm#2253).
+No count, value, role, receipt or population digest moves.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -193,7 +197,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "1b9999c6da3e8523f2a57e387ea32059be54beae73689b079d7563dbdec10a31"
+            "62ed701ae832c8e5bc0d9b102dce613920f2f8637db501873a342accda845013"
         ),
         "target_roles_sha256": (
             "febe0a627f375ff69744f344d1944dc106d5d770a4aefd6795cf4b1d4572d025"
@@ -208,7 +212,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "8d9536898445f7cdb55fffe61c2708d65234ce9eec42415ca8982d7de60e2ce2"
+            "5b2859cd17a73d78f318402c54bee022f8ddf01d871ff3204e069130cb5fb79d"
         ),
         "target_roles_sha256": (
             "2faa3c47ad236c704778b61c459dfb7a45dc76e22dd6c4277cfd5f1b8dd68e09"
@@ -223,7 +227,7 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 33_504,
         "target_registry_sha256": (
-            "1b9999c6da3e8523f2a57e387ea32059be54beae73689b079d7563dbdec10a31"
+            "62ed701ae832c8e5bc0d9b102dce613920f2f8637db501873a342accda845013"
         ),
         "target_roles_sha256": (
             "f4fa78a309c81ba7d469b74e410a8b50dfe5cc41f5ba01d49e8c0438ee7805d6"

@@ -174,7 +174,7 @@ three columns give the counts on
 |---|---|---:|---|---:|---:|---:|
 | `national` | `full` | 34,825 | `83e1771a534a` | 27,653 | 28,099 | 31,748 |
 | `national` | `national_state` | 6,545 | `0a328c34252f` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `db4d55120858` (without population), `1e01235179c8` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `db4d55120858` (without population), `de06a3dd6d15` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `full` | 33,017 compiled | `e178b611c68f` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 33,017 compiled | `e178b611c68f` | 25,941 | 25,463 | 26,425 |
 | `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `460e7d255d5b` | 4,635 | 4,584 | 4,380 |
@@ -479,8 +479,8 @@ and `85ec12b04df8` before; with the `age` clause `da86efe7c1e5`,
 `641866f5536d` and `4187cc2c840d`), for two reasons. The aging model goes
 from 1.3.0 to 1.4.0, which every aged row records, and Rhode Island's
 Medicaid row carries its own state's name (microcosm#2253). The two versions
-with population rows are still those of 17 December: they need the ladder,
-and nobody has measured them again.
+with population rows move for the same reasons (`1e01235179c8` and, with the
+`age` clause, `d0d5e1db6998` before).
 
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
@@ -509,7 +509,7 @@ district age bands after them (microcosm#1731):
 
 | Mode | Targets with `age` | Registry version |
 |---|---:|---|
-| `state` | 5,502 compiled + 487 population = **5,989** | `2b002b739be8` (without population), `d0d5e1db6998` (with population) |
+| `state` | 5,502 compiled + 487 population = **5,989** | `2b002b739be8` (without population), `7b5dbf207b6e` (with population) |
 | `full` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `d49fce03a1be` |
 | `state_cd` | 33,017 + 765 + 7,848 district bands = 41,630 compiled | `d49fce03a1be` |
 | `state_county` | 5,502 + 9,481 county rows = 14,983 compiled | `2ae0cc957144` |

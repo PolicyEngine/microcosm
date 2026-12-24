@@ -956,6 +956,7 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: aging model 1.3.0 is in the aged rows' metadata, so the ``soi`` rows'
 #: bytes move. Their count and receipt, the populations and the households
 #: keep their bytes.
+#: And again for aging model 1.4.0 (23 December 2026), for the same reason.
 #: ``test_the_pinned_county_rows_are_the_old_rows`` holds the tier's rows to
 #: the code before microcosm#1760, to the last bits, and
 #: ``test_the_compiled_county_rows_are_the_tier_rows`` holds these rows to the
@@ -971,7 +972,7 @@ PINNED_COUNTY_ROWS: dict[str, object] = {
     },
     "soi": {
         "rows": 6286,
-        "rows_sha256": "96f2797aac48c21f1876f39c730c0df8cf597ac963f6a4784bd87f61af5b968b",
+        "rows_sha256": "8c00beddbce897a8ae7267740be3a2fa76ea4a3c763c5953f06be24bd78b7425",
         "receipt_sha256": "b0c157ff2a0c4d193e333e3127381f23dc211903a9363aa0ae722974883c9387",
     },
     "households": {
