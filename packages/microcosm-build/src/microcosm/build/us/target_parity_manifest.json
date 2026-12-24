@@ -447,7 +447,7 @@
    "fence": {
     "origin": "microcosm#297 adds chronicle#347's S1501 record sets for people aged 25 and over in the 50 states and DC at Chronicle 00151520, bound as an opt-in family.",
     "purpose": "a default build has no attainment column, so it cannot materialize these targets; the opt-in keeps a default build and a --cps-educational-attainment build from failing each other on the one-surface contract.",
-    "verdict_basis": "off by default until a default build carries the attainment column. The family id also collects any other 2024 ACS table, so a --cps-educational-attainment compile checks that the pinned feed binds exactly the 357 reviewed S1501 cells (require_complete_us_s1501_attainment_cells)."
+    "verdict_basis": "off by default until a default build carries the attainment column. The family id also collects any other 2024 ACS table, so a --cps-educational-attainment compile checks that the pinned feed binds exactly the 255 reviewed S1501 cells (require_complete_us_s1501_attainment_cells)."
    }
   },
   "census_pep.national_resident_population_age": {

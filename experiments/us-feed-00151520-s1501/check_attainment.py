@@ -29,7 +29,7 @@ RECEIPT = (
     Path(__file__).resolve().parents[1]
     / "receipts/297-cps-educational-attainment-s1501.json"
 )
-CELLS_PER_STATE = 7
+CELLS_PER_STATE = 5
 CELLS = 51 * CELLS_PER_STATE
 
 

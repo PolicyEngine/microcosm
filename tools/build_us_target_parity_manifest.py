@@ -642,7 +642,7 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
                 "off by default until a default build carries the attainment "
                 "column. The family id also collects any other 2024 ACS table, "
                 "so a --cps-educational-attainment compile checks that the "
-                "pinned feed binds exactly the 357 reviewed S1501 cells "
+                "pinned feed binds exactly the 255 reviewed S1501 cells "
                 "(require_complete_us_s1501_attainment_cells)."
             ),
         ),

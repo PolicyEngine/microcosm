@@ -15,6 +15,7 @@ import pytest
 from microcosm.build.us_runtime import educational_attainment as ea
 from microcosm.build.us_runtime.fiscal_targets import (
     US_EDUCATIONAL_ATTAINMENT_TARGET_ROLE,
+    US_S1501_BOUND_ATTAINMENT_CATEGORIES,
     compile_us_fiscal_target_registry,
     require_complete_us_s1501_attainment_cells,
 )
@@ -510,7 +511,7 @@ def _attainment_specs(registry):
 def test_only_state_25_plus_detail_rows_bind():
     registry = _compile(
         _s1501_fact(category=ea.BACHELORS_DEGREE, value=6_355_683),
-        _s1501_fact(category=ea.ASSOCIATES_DEGREE, value=2_200_000),
+        _s1501_fact(category=ea.HIGH_SCHOOL_GRADUATE, value=5_500_000),
         _s1501_fact(category="all", value=27_000_000),
         _s1501_fact(
             category="bachelors_degree_or_higher", value=1, universe="18_to_24"
@@ -522,7 +523,7 @@ def test_only_state_25_plus_detail_rows_bind():
         for spec in registry.specs
         if spec.family == ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
     ]
-    assert sorted(spec.value for spec in attainment) == [2_200_000, 6_355_683]
+    assert sorted(spec.value for spec in attainment) == [5_500_000, 6_355_683]
     bachelors = next(spec for spec in attainment if spec.value == 6_355_683)
     metadata = bachelors.metadata
     assert metadata["materializer"] == ea.US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER
@@ -540,6 +541,89 @@ def test_only_state_25_plus_detail_rows_bind():
     )
     names = {spec.name for spec in attainment}
     assert {spec.name for spec in registry.specs if "s1501" in spec.name} == names
+
+
+_MERGED = {
+    "less_than_high_school_graduate": (
+        ea.LESS_THAN_9TH_GRADE,
+        ea.GRADE_9_TO_12_NO_DIPLOMA,
+    ),
+    "some_college_or_associates_degree": (
+        ea.SOME_COLLEGE_NO_DEGREE,
+        ea.ASSOCIATES_DEGREE,
+    ),
+}
+
+
+def test_the_bound_categories_partition_the_seven_classes():
+    counted = [
+        label
+        for category in US_S1501_BOUND_ATTAINMENT_CATEGORIES
+        for label in ea.S1501_ATTAINMENT_CATEGORY_CLASSES[category]
+    ]
+    assert len(US_S1501_BOUND_ATTAINMENT_CATEGORIES) == 5
+    assert sorted(counted) == sorted(ea.US_EDUCATIONAL_ATTAINMENT_CLASSES)
+    assert {
+        category: set(classes)
+        for category in US_S1501_BOUND_ATTAINMENT_CATEGORIES
+        if len(classes := ea.S1501_ATTAINMENT_CATEGORY_CLASSES[category]) > 1
+    } == {category: set(classes) for category, classes in _MERGED.items()}
+
+
+@pytest.mark.parametrize("category", _MERGED)
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_merged_cell_is_the_sum_of_its_two_published_rows(category, reverse):
+    first, second = _MERGED[category]
+    facts = [
+        _s1501_fact(category=first, value=1_234_567),
+        _s1501_fact(category=second, value=7_654_321),
+        # Another state's rows stay out of California's sum.
+        _s1501_fact(category=first, value=10, fips="36"),
+        _s1501_fact(category=second, value=20, fips="36"),
+    ]
+    specs = _attainment_specs(_compile(*(facts[::-1] if reverse else facts)))
+    assert {spec.metadata["state_fips"]: spec.value for spec in specs} == {
+        "06": 8_888_888,
+        "36": 30,
+    }
+    spec = next(spec for spec in specs if spec.metadata["state_fips"] == "06")
+    assert (
+        spec.name
+        == spec.measure
+        == (
+            f"census_acs.acs1_2024.s1501.state_attainment_25_plus.06.{category}.population"
+        )
+    )
+    assert spec.metadata["educational_attainment_category"] == category
+    assert spec.metadata[ea.US_EDUCATIONAL_ATTAINMENT_CLASSES_METADATA_KEY] == (
+        f"{first},{second}"
+    )
+    assert spec.metadata["ledger_value_operation"] == "sum"
+    assert spec.metadata["ledger_member_fact_count"] == "2"
+
+
+@pytest.mark.parametrize("category", _MERGED)
+def test_a_merged_cell_never_binds_half_its_sum(category):
+    first, second = _MERGED[category]
+    with pytest.raises(ValueError, match="expected 2 members but resolved 1"):
+        _compile(_s1501_fact(category=first, value=1))
+    # The second row alone builds no target; the cell check then refuses.
+    alone = _s1501_fact(category=second, value=1)
+    specs = _attainment_specs(_compile(alone))
+    assert specs == []
+    with pytest.raises(ValueError, match="bound no attainment cell"):
+        require_complete_us_s1501_attainment_cells(specs, [alone])
+    rest = [
+        fact
+        for fact in _full_s1501_facts()
+        if fact["layout"]["record_set_id"].endswith(".06")
+        and fact["layout"]["groupby_value_id"] != first
+    ]
+    with pytest.raises(ValueError, match="251 missing"):
+        require_complete_us_s1501_attainment_cells(_attainment_specs(_compile(*rest)))
+    # A row that names the wrong state is refused though its target is its pair's.
+    with pytest.raises(ValueError, match="names state '36' in its geography"):
+        _compile(_s1501_fact(category=second, value=1, geography_fips="36"))
 
 
 @pytest.mark.parametrize(
@@ -637,12 +721,24 @@ def test_each_cell_binds_one_vintage():
         _s1501_fact(category=ea.BACHELORS_DEGREE, value=2023, year=2023),
         _s1501_fact(category=ea.BACHELORS_DEGREE, value=2024, year=2024),
         _s1501_fact(category=ea.BACHELORS_DEGREE, value=2025, year=2025),
-        _s1501_fact(category=ea.ASSOCIATES_DEGREE, value=1, year=2023),
+        _s1501_fact(category=ea.HIGH_SCHOOL_GRADUATE, value=1, year=2023),
+        *(
+            _s1501_fact(category=category, value=value * year, year=year)
+            for year in (2023, 2024, 2025)
+            for category, value in (
+                (ea.SOME_COLLEGE_NO_DEGREE, 1),
+                (ea.ASSOCIATES_DEGREE, 2),
+            )
+        ),
     )
     assert sorted(
         (spec.metadata["educational_attainment_category"], spec.value)
         for spec in _attainment_specs(registry)
-    ) == [(ea.ASSOCIATES_DEGREE, 1), (ea.BACHELORS_DEGREE, 2024)]
+    ) == [
+        (ea.BACHELORS_DEGREE, 2024),
+        (ea.HIGH_SCHOOL_GRADUATE, 1),
+        ("some_college_or_associates_degree", 3 * 2024),
+    ]
 
 
 def _full_s1501_facts():
@@ -655,7 +751,11 @@ def _full_s1501_facts():
 
 def test_a_compile_binds_none_or_every_reviewed_cell():
     full = _attainment_specs(_compile(*_full_s1501_facts()))
-    assert len(full) == 357 == 51 * 7
+    assert len(full) == 255 == 51 * 5
+    # The five cells of a state hold its seven published classes, once each.
+    for fips in US_STATE_FIPS_TO_POSTAL:
+        state = [spec for spec in full if spec.metadata["state_fips"] == fips]
+        assert sum(spec.value for spec in state) == sum(range(1_001, 1_008))
     require_complete_us_s1501_attainment_cells(full)
     require_complete_us_s1501_attainment_cells([])
     with pytest.raises(ValueError, match="1 missing"):
@@ -663,7 +763,7 @@ def test_a_compile_binds_none_or_every_reviewed_cell():
     with pytest.raises(ValueError, match="1 bound more than once"):
         require_complete_us_s1501_attainment_cells([*full, full[0]])
     # One compiled cell is not enough, though the parity family is present.
-    with pytest.raises(ValueError, match="356 missing"):
+    with pytest.raises(ValueError, match="254 missing"):
         require_complete_us_s1501_attainment_cells(full[:1])
     stray = SimpleNamespace(
         family=ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
@@ -730,7 +830,8 @@ def test_the_tool_checks_the_cells_of_every_attainment_compile(builder):
     assert builder.US_OPT_IN_TARGET_FAMILIES >= {
         ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
     }
-    registry = _compile(_s1501_fact(category=ea.ASSOCIATES_DEGREE, value=1))
+    registry = _compile(_s1501_fact(category=ea.BACHELORS_DEGREE, value=1))
+    assert len(_attainment_specs(registry)) == 1
     assert _attainment_specs(builder._without_opt_in_target_families(registry)) == []
 
 
@@ -745,7 +846,12 @@ def builder():
 
 
 def _attainment_spec():
-    registry = _compile(_s1501_fact(category=ea.ASSOCIATES_DEGREE, value=2_200_000))
+    """California's merged some-college-or-associate's cell."""
+
+    registry = _compile(
+        _s1501_fact(category=ea.SOME_COLLEGE_NO_DEGREE, value=5_000_000),
+        _s1501_fact(category=ea.ASSOCIATES_DEGREE, value=2_200_000),
+    )
     return next(
         spec
         for spec in registry.specs
@@ -767,7 +873,7 @@ def test_the_tool_counts_persons_in_class_band_and_state(builder):
                 ea.ASSOCIATES_DEGREE,
                 ea.ASSOCIATES_DEGREE,
                 ea.BACHELORS_DEGREE,
-                ea.ASSOCIATES_DEGREE,
+                ea.SOME_COLLEGE_NO_DEGREE,
             ],
             "age": [30.0, 24.0, 50.0, 60.0],
         }
@@ -835,7 +941,7 @@ def _materializer_person() -> pd.DataFrame:
                 ea.ASSOCIATES_DEGREE,
                 ea.ASSOCIATES_DEGREE,
                 ea.BACHELORS_DEGREE,
-                ea.ASSOCIATES_DEGREE,
+                ea.SOME_COLLEGE_NO_DEGREE,
             ],
             "age": [30.0, 24.0, 50.0, 60.0],
         }
@@ -846,7 +952,7 @@ def test_the_dispatch_materializes_a_compiled_s1501_spec(builder, monkeypatch):
     spec = _attainment_spec()
     frame = _frame(_materializer_person())
     columns = _dispatched_household_columns(builder, monkeypatch, frame, [spec])
-    # Persons 25 and over with an associate's degree, in California.
+    # Persons 25 and over with some college or an associate's, in California.
     assert columns[spec.measure].tolist() == [1.0, 0.0, 0.0, 1.0]
 
 
@@ -872,7 +978,7 @@ def test_a_build_without_the_flag_binds_no_cell_whatever_its_base(
     )
     assert staged is frame
     registry = _compile(
-        _s1501_fact(category=ea.ASSOCIATES_DEGREE, value=2_200_000),
+        _s1501_fact(category=ea.BACHELORS_DEGREE, value=2_200_000),
         attainment_targets=args.cps_educational_attainment,
     )
     assert _attainment_specs(registry) == []

@@ -378,7 +378,8 @@ attainment record sets
 package `census/acs_s1501_state_2024`).
 
 - **Which rows.** The population-25-and-over detail rows, one per state and
-  class, for the 50 states and DC. The universe totals stay unbound, because
+  class, for the 50 states and DC. They bind as five targets per state (see
+  "Merged classes"). The universe totals stay unbound, because
   Census PEP binds population by state and age. The 18-to-24 universe stays
   unbound too: the ACS counts dormitory residents in the state of their
   college, and the CPS counts them in their parents' household. Puerto Rico
@@ -386,13 +387,13 @@ package `census/acs_s1501_state_2024`).
   measure is not the reviewed one raises: the geography's state must be the
   record set's, a row without an attainment constraint must be an explicit
   total (`table_record_kind` `total`, group-by value `all`), and the
-  25-and-over universe binds only the seven single classes, not the 18-to-24
+  25-and-over universe reads only the seven single classes, not the 18-to-24
   universe's merged ones. A row whose group-by value and attainment
   constraint name different classes raises too. Each cell binds one vintage,
   the latest not after the build period, keyed on the class the binder checks
   (the constraint's).
-- **The column.** Each row counts persons in its age band whose auxiliary
-  `cps_educational_attainment` class is the row's
+- **The column.** Each target counts persons in its age band whose auxiliary
+  `cps_educational_attainment` class is one the target names
   (`microcosm.build.us_runtime.educational_attainment`; family
   `census_educational_attainment`, materializer `population_attainment`).
   The fiscal-refresh build writes the column with
@@ -411,19 +412,29 @@ package `census/acs_s1501_state_2024`).
   some-college cell alone. Binding the two cells separately would move weight
   to settle a definition. The
   `less_than_9th_grade` cells are also thin in small states. The receipt
-  measures both. The compiler binds the seven published classes separately
-  today. Whether to merge either pair (the two classes below a diploma, or
-  some college with associate's) is still open. Settle it, and record it here,
-  before the first build that uses these targets.
+  measures both.
+- **Merged classes (a choice still open).** The compiler binds five categories
+  per state (`US_S1501_BOUND_ATTAINMENT_CATEGORIES`): below a high school
+  diploma, high school graduate, some college or associate's degree,
+  bachelor's degree, and graduate or professional degree. The first is the sum
+  of the published `less_than_9th_grade` and `9th_to_12th_grade_no_diploma`
+  counts, and the third the sum of `some_college_no_degree` and
+  `associates_degree`. Each sum refuses to compile unless it finds exactly its
+  two rows. The merges answer the two differences above, and they cost detail:
+  the targets no longer hold associate's degrees apart from some college, which
+  the degree-ROI classes compare, nor the two classes below a diploma apart.
+  Whether to keep both merges, one or neither is not settled. Settle it, and
+  record it here, before a release that uses these targets is certified. The
+  person column keeps all seven classes either way.
 - **Opt-in.** Only a build with `--cps-educational-attainment` compiles the
   rows (`compile_us_fiscal_target_registry(attainment_targets=True)`), as only
   a `--scf-education-debt` build compiles the FSA portfolio, whatever the base
   carries. A build without the flag skips every S1501 fact before building
   references, in the compile and the exclusion receipt alike, so a malformed
-  S1501 row can stop only a build that opts in. Such a compile binds all 357
-  reviewed cells, or none only when the feed carries no 25-and-over state
-  S1501 record set (`require_complete_us_s1501_attainment_cells`, which takes
-  the facts). The family stays off the one-surface target-parity contract,
+  S1501 row can stop only a build that opts in. Such a compile binds all 255
+  reviewed cells, each exactly once, or none only when the feed carries no
+  25-and-over state S1501 record set
+  (`require_complete_us_s1501_attainment_cells`, which takes the facts). The family stays off the one-surface target-parity contract,
   like FSA's.
 - **Feed.** The [pinned feed](us-chronicle-feed-repin.md) carries the S1501
   totals and detail rows for people aged 25 and over in the 50 states and DC.

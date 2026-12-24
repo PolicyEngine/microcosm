@@ -176,7 +176,8 @@ the `00151520` feed. The county facts keep their pin.
   `census_educational_attainment` targets. Census PEP already supplies the
   population levels, so the compiler skips the S1501 totals.
   [The attainment check](../experiments/us-feed-00151520-s1501/check_attainment.py)
-  compares every state and class with the feed and with the `target` in
+  compares every target with the sum of the feed rows it counts, and the rows
+  with the `target` in
   `experiments/receipts/297-cps-educational-attainment-s1501.json`
   ([results](../experiments/us-feed-00151520-s1501/attainment_comparison.json)).
 

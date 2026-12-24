@@ -71,6 +71,10 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_state_agi_band_partition,
 )
 from microcosm.build.us_runtime.educational_attainment import (
+    BACHELORS_DEGREE,
+    GRADUATE_OR_PROFESSIONAL_DEGREE,
+    HIGH_SCHOOL_GRADUATE,
+    S1501_ATTAINMENT_CATEGORY_CLASSES,
     S1501_BINDING_UNIVERSE,
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
     US_EDUCATIONAL_ATTAINMENT_CLASSES,
@@ -1086,8 +1090,9 @@ def require_complete_us_s1501_attainment_cells(
 ) -> None:
     """Refuse a compile that binds some, but not all, reviewed S1501 cells.
 
-    The reviewed set is the seven 25-and-over classes in each of the 50 states
-    and DC: 357 cells (microcosm#297). The target-parity family id cannot
+    The reviewed set is the five bound categories
+    (:data:`US_S1501_BOUND_ATTAINMENT_CATEGORIES`) in each of the 50 states and
+    DC: 255 cells, each present exactly once (microcosm#297). The target-parity family id cannot
     check it: ``us_target_family_id`` files every S1501 fact under
     ``census_acs.acs1_<year>`` with any other ACS table of that year, and a
     family counts as present on one compiled row. A feed without S1501 facts
@@ -1127,7 +1132,7 @@ def require_complete_us_s1501_attainment_cells(
     reviewed = {
         (state_fips, label)
         for state_fips in US_STATE_FIPS_TO_POSTAL
-        for label in US_EDUCATIONAL_ATTAINMENT_CLASSES
+        for label in US_S1501_BOUND_ATTAINMENT_CATEGORIES
     }
     missing = sorted(reviewed - set(cells))
     unreviewed = sorted(set(cells) - reviewed)
@@ -1135,7 +1140,7 @@ def require_complete_us_s1501_attainment_cells(
     if missing or unreviewed or repeated:
         raise ValueError(
             "The compiled ACS S1501 attainment cells are not the reviewed "
-            f"{len(reviewed)} (the seven 25-and-over classes in each of the 50 "
+            f"{len(reviewed)} (the five 25-and-over categories in each of the 50 "
             f"states and DC): {len(missing)} missing, e.g. {missing[:5]}; "
             f"{len(unreviewed)} unreviewed, e.g. {unreviewed[:5]}; "
             f"{len(repeated)} bound more than once, e.g. {repeated[:5]}."
@@ -5269,6 +5274,31 @@ _S1501_STATE_ATTAINMENT_RECORD_SET = re.compile(
 #: The age band each S1501 universe must declare, as ``_age_bounds`` reads it.
 _S1501_UNIVERSE_AGE_BOUNDS = {"25_plus": ("25", "inf"), "18_to_24": ("18", "25")}
 US_EDUCATIONAL_ATTAINMENT_TARGET_ROLE = "population_educational_attainment"
+#: The categories the 25-and-over cells bind, lowest to highest: S1501's seven
+#: classes with two pairs merged, each under the name S1501 gives that pair in
+#: its 18-to-24 rows. The merge is a choice still open (docs/us-fact-to-target.md).
+#: :data:`S1501_ATTAINMENT_CATEGORY_CLASSES` maps each one to its classes.
+US_S1501_BOUND_ATTAINMENT_CATEGORIES: tuple[str, ...] = (
+    "less_than_high_school_graduate",
+    HIGH_SCHOOL_GRADUATE,
+    "some_college_or_associates_degree",
+    BACHELORS_DEGREE,
+    GRADUATE_OR_PROFESSIONAL_DEGREE,
+)
+
+
+def _s1501_bound_category(category: str) -> tuple[str, tuple[str, ...]]:
+    """The bound category that holds a class, and that category's classes."""
+
+    (bound,) = (
+        name
+        for name in US_S1501_BOUND_ATTAINMENT_CATEGORIES
+        if category in S1501_ATTAINMENT_CATEGORY_CLASSES[name]
+    )
+    classes = S1501_ATTAINMENT_CATEGORY_CLASSES[bound]
+    return bound, tuple(
+        label for label in US_EDUCATIONAL_ATTAINMENT_CLASSES if label in classes
+    )
 
 
 def _s1501_state_attainment_record_set(fact: object) -> re.Match[str] | None:
@@ -5296,11 +5326,15 @@ def _acs_attainment_reference_from_fact(
 ) -> LedgerTargetReference | None:
     """Compile one ACS S1501 state attainment cell (microcosm#297).
 
-    Binds the population-25-and-over detail rows, one per state and class, as
-    person counts of the auxiliary ``cps_educational_attainment`` column in
-    the cell's age band. ACS population margins are raw survey quantities,
-    which the fact-to-target doctrine admits (docs/us-fact-to-target.md); no
-    tax-benefit quantity is involved. Returns ``None``, by design, for:
+    Binds the population-25-and-over detail rows as person counts of the
+    auxiliary ``cps_educational_attainment`` column in the cell's age band, one
+    target per state and bound category
+    (:data:`US_S1501_BOUND_ATTAINMENT_CATEGORIES`). A category of two classes
+    is the sum of its two published rows, built once, on the row of its lowest
+    class; the compile refuses unless it finds exactly those two rows. ACS
+    population margins are raw survey quantities, which the fact-to-target
+    doctrine admits (docs/us-fact-to-target.md); no tax-benefit quantity is
+    involved. Returns ``None``, by design, for:
 
     - the universe ``Total`` rows, recognized only as the package writes them
       (``table_record_kind`` ``total``, group-by value ``all``, no attainment
@@ -5311,13 +5345,15 @@ def _acs_attainment_reference_from_fact(
       CPS counts them in their parents' household, so state cells at those
       ages measure a different residence concept. The receipt reports them
       held out;
-    - Puerto Rico and any geography outside the 50 states and DC.
+    - Puerto Rico and any geography outside the 50 states and DC;
+    - the second row of a merged category, after every check below, because the
+      first row's target already counts it.
 
     A row whose state, record kind, category, age band or measure is not the
     reviewed one raises rather than drops, so a changed package cannot bind
     silently wrong: the state its geography names must be the one its record
     set names, a row without an attainment constraint must be an explicit
-    total, and the 25-and-over universe binds only the seven single classes.
+    total, and the 25-and-over universe reads only the seven single classes.
     """
 
     match = _s1501_state_attainment_record_set(fact)
@@ -5388,7 +5424,6 @@ def _acs_attainment_reference_from_fact(
             "not one of the seven 25-and-over classes "
             f"{list(US_EDUCATIONAL_ATTAINMENT_CLASSES)}."
         )
-    classes = frozenset({category})
     if _measure_id(fact) != "population":
         raise ValueError(
             f"S1501 fact {source_record_id} has measure {_measure_id(fact)!r}, "
@@ -5401,6 +5436,9 @@ def _acs_attainment_reference_from_fact(
             f"S1501 fact {source_record_id} declares ages [{lower}, {upper}), "
             f"not the {match['universe']} universe {list(expected_bounds)}."
         )
+    bound_category, classes = _s1501_bound_category(category)
+    if category != classes[0]:
+        return None
     metadata = {
         "materializer": US_EDUCATIONAL_ATTAINMENT_TARGET_MATERIALIZER,
         "measure_mode": "indicator_sum",
@@ -5413,12 +5451,28 @@ def _acs_attainment_reference_from_fact(
         "age_lower_bound": lower,
         "age_upper_bound": upper,
         AGE_BOUND_STAMP_SOURCE_KEY: _age_bound_stamp_source(fact),
-        "educational_attainment_category": category,
-        US_EDUCATIONAL_ATTAINMENT_CLASSES_METADATA_KEY: ",".join(
-            label for label in US_EDUCATIONAL_ATTAINMENT_CLASSES if label in classes
-        ),
+        "educational_attainment_category": bound_category,
+        US_EDUCATIONAL_ATTAINMENT_CLASSES_METADATA_KEY: ",".join(classes),
         "educational_attainment_column": US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
     }
+    if len(classes) > 1:
+        name = f"{match.group(0)}.{bound_category}.population"
+        return LedgerTargetReference(
+            name=name,
+            ledger_selector={
+                "record_set_id": match.group(0),
+                "layout_groupby_value_id": classes,
+                "layout_measure_id": "population",
+            },
+            value_operation="sum",
+            expected_member_count=len(classes),
+            entity="household",
+            measure=name,
+            period=target_period,
+            family=US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY,
+            metadata=metadata,
+            hierarchy=_us_hierarchy_seed("census_acs", "educational_attainment"),
+        )
     return LedgerTargetReference(
         name=source_record_id,
         ledger_source_record_id=source_record_id,
