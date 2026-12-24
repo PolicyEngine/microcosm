@@ -1183,7 +1183,7 @@ def test_check_commit_checks_the_gains_flag_only_when_a_level_is_named(
 
 #: The base stage's end, then the check of the base that the run would keep.
 _GAINS_LEVEL_GUARD = (
-    'if [ "$MODE" != sample ] && [ -z "${BASE_FROM_RUN:-}" ]; '
+    'if [ -z "${BASE_FROM_RUN:-}" ] && [ "$MODE" != sample ]; '
     "then refuse_other_gains_level; fi\n"
 )
 _WHOLE = ["--puf-gains-level", "whole_tax_file"]
@@ -3824,6 +3824,7 @@ def _driver_that_keeps_a_release() -> str:
             "C=$COMMIT PC=$COMMIT LOG=$RUN_ROOT/route_a.log PRUNE_BASE_CHECKPOINTS=0",
             f"PY={shlex.quote(sys.executable)} W=/w SSI=/ssi.json SCF=/scf.dta",
             "TAIL=${QRF_TAIL_EXCLUSIONS-} FEED_BYTES=1",
+            "PUF_GAINS_LEVEL=${PUF_GAINS_LEVEL-}",
             f"FEED_SHA={'a' * 64} SSI_SHA={'b' * 64} EXPORT_MASS_REF_SHA={'c' * 64}",
             "TOKEN_WRAPPER=/with_hf_token.sh AGENT_SECRET=/agent-secret",
             "EXPORT_MASS_REF_RECORD=$RUN_ROOT/reference/input_mass_reference.json",
@@ -3843,6 +3844,7 @@ def _driver_that_keeps_a_release() -> str:
             _function("release_command"),
             _function("stage_ran"),
             _function("release_ran"),
+            _function("refuse_other_gains_level"),
             _function("refuse_other_release"),
             part("stage_done() {", "# --- 1. Clean worktree(s)"),
             part("release_accepted() {", "RUN_STAGES=()\n"),

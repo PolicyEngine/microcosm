@@ -741,7 +741,9 @@ in place under the same path stops it too. The dry run's settings key
 carries the same digest.
 By default a run that certifies compares neither: it certifies the accepted
 build as it is, without checking its inputs against their pins again. A run on
-another run's base still hashes that base, and stops when it changed. With
+another run's base still hashes that base, and stops when it changed, and a run
+on its own base stops when `PUF_GAINS_LEVEL` isn't the one that base was built
+with. With
 `RELEASE_MUST_MATCH=1`, which `sparse_cut.sh` sets, a run that certifies checks
 the release's inputs against their pins and makes both comparisons first. A
 missing `release-inputs.key` or a missing export input-mass reference stops it

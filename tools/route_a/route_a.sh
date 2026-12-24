@@ -1569,7 +1569,7 @@ elif ! stage_done base; then
     --out "$BASE_OUT"
   run_stage base 0
 fi
-if [ "$MODE" != sample ] && [ -z "${BASE_FROM_RUN:-}" ]; then refuse_other_gains_level; fi
+if [ -z "${BASE_FROM_RUN:-}" ] && [ "$MODE" != sample ]; then refuse_other_gains_level; fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
 if [ -n "${BASE_FROM_RUN:-}" ]; then
   # Another run's base is hashed on every start. This run records its digest
