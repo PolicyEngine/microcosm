@@ -22,8 +22,25 @@ behind the ``uk`` extra, JSON/CSV writers):
    :func:`~microcosm.build.uk_runtime.ai_shock_scenarios.run_scenario`.
 4. Write the shocked person table back into a fresh ``policyengine_uk``
    Simulation with ``set_input``: ``employment_income`` (zero for displaced,
-   complementarity-graded uplift for the rest), ``savings_interest_income``
-   and ``dividend_income`` (capital-return uplift).
+   complementarity-graded uplift for the rest) and every stream in
+   :data:`~microcosm.build.uk_runtime.ai_shock_scenarios.DEFAULT_CAPITAL_COLUMNS`
+   (capital-return uplift).
+
+   **The lost job's other inputs.** :func:`lost_job_inputs` clears the inputs
+   that only the lost job explains: its hours, employee and salary-sacrifice
+   pension contributions, employer contributions, employment expenses,
+   statutory sick and parental pay, company car, and reported student loan
+   repayments. Reported contributory JSA goes too, because it lasts six months
+   and ESRI treat displaced workers as unemployed for more than nine.
+   Contributory ESA stays: it follows from illness, not from the lost job.
+   Personal pension contributions, childcare spending and every other income
+   stay as reported.
+
+   **Mixed employment.** A displaced person with self-employment profit keeps
+   the business and loses the employee job. The data hold one hours total, so
+   they keep the share of it that self-employment profit was of their
+   pre-shock earnings, and their status becomes self-employed (full-time from
+   30 hours a week) instead of unemployed.
 
    **Displaced-worker expressibility note.** ESRI treat displaced workers as
    long-term unemployed. PolicyEngine-UK exposes ``employment_status`` as an
@@ -31,9 +48,8 @@ behind the ``uk`` extra, JSON/CSV writers):
    full ESRI contract — 9+ months unemployed, contributory benefits
    exhausted — is **only partially expressible**: PE-UK models entitlement
    from current-period inputs and does not carry an unemployment-duration
-   input, so contributory JSA/ESA exhaustion cannot be encoded. The runner
-   sets ``employment_income`` and ``employment_status`` and records in the
-   result whether the status input was accepted
+   input. The runner stands in for JSA exhaustion by clearing the reported
+   award, and records in the result whether the status input was accepted
    (``employment_status_applied``); benefit-exhaustion nuances beyond that
    are a documented scope limitation.
 5. Compute deltas versus baseline: Exchequer cost (change in ``gov_balance``),
@@ -68,9 +84,13 @@ from microcosm.build.uk_runtime.ai_shock_scenarios import (
     DISPLACED_COLUMN,
     EMPLOYMENT_INCOME_COLUMN,
     PRESETS,
+    SELF_EMPLOYMENT_INCOME_COLUMN,
     ShockScenario,
+    _employed_mask,
+    require_finite_for_employees,
     run_scenario,
 )
+from microcosm.build.uk_runtime.weekly_annualisation import WEEKS_IN_YEAR
 
 __all__ = [
     "AgeBandDelta",
@@ -85,9 +105,11 @@ __all__ = [
     "decile_deltas",
     "decile_ids",
     "gini",
+    "lost_job_inputs",
     "run_ai_shock_analysis",
     "run_grid",
     "scenario_result_from_dict",
+    "status_after_lost_job",
     "weighted_mean",
     "write_grid_csv",
     "write_grid_json",
@@ -115,6 +137,33 @@ GRID_CAPITAL_RETURN_INCREASE = 0.004
 
 #: Person-level inputs written back into the shocked simulation.
 SHOCKED_INPUT_COLUMNS = (EMPLOYMENT_INCOME_COLUMN, *DEFAULT_CAPITAL_COLUMNS)
+
+HOURS_COLUMN = "hours_worked"
+STUDENT_LOAN_COLUMN = "student_loan_repayments"
+
+#: Annual person inputs that only the lost job explains, zero once it goes.
+#: ``hours_worked`` is handled apart, because a self-employed person's total
+#: also covers their business. A zero list price means no company car.
+LOST_JOB_COLUMNS = (
+    "employee_pension_contributions",
+    "pension_contributions_via_salary_sacrifice",
+    "pension_contributions_via_bonus_sacrifice",
+    "employer_pension_contributions",
+    "employment_expenses",
+    "statutory_sick_pay",
+    "statutory_maternity_pay",
+    "statutory_paternity_pay",
+    "company_car_list_price",
+    STUDENT_LOAN_COLUMN,
+)
+
+#: Reported contributory awards a displaced worker has used up. New-style JSA
+#: is paid for up to 182 days, and ESRI JR16 section 3.4 treats displaced
+#: workers as unemployed for more than nine months.
+EXHAUSTED_AWARD_COLUMNS = ("jsa_contrib_reported",)
+
+#: Weekly hours from which work counts as full time in ``employment_status``.
+FULL_TIME_WEEKLY_HOURS = 30
 
 
 # ----------------------------------------------------------------------
@@ -466,13 +515,16 @@ def write_grid_csv(
 # Engine-facing pipeline (lazy policyengine_uk imports; `uk` extra)
 # ----------------------------------------------------------------------
 
-#: Person-level columns the shock table is built from (plus the weight).
+#: Person-level columns the shock table is built from (plus the weight): what
+#: the shocks scale, and what a lost job clears.
 _BASELINE_PERSON_VARIABLES = (
     "age",
-    "employment_income",
-    "self_employment_income",
-    "savings_interest_income",
-    "dividend_income",
+    EMPLOYMENT_INCOME_COLUMN,
+    SELF_EMPLOYMENT_INCOME_COLUMN,
+    *DEFAULT_CAPITAL_COLUMNS,
+    HOURS_COLUMN,
+    *LOST_JOB_COLUMNS,
+    *EXHAUSTED_AWARD_COLUMNS,
 )
 
 
@@ -538,13 +590,83 @@ def _population_metrics(
     return metrics, equivalised_person
 
 
-def _apply_shocked_inputs(sim: Any, shocked: pd.DataFrame, period: int | str) -> bool:
+def lost_job_inputs(
+    persons: pd.DataFrame, displaced: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Person inputs once the displaced lose their employee job.
+
+    See "The lost job's other inputs" and "Mixed employment" in the module
+    docstring for what is cleared, what stays, and why.
+
+    Args:
+        persons: The *pre-shock* person table (the hours split needs the wage
+            the job paid).
+        displaced: Boolean mask of the persons who lose their job.
+
+    Returns:
+        The full column for each of :data:`HOURS_COLUMN`,
+        :data:`LOST_JOB_COLUMNS` and :data:`EXHAUSTED_AWARD_COLUMNS` present in
+        ``persons``; everyone not displaced keeps their value.
+    """
+
+    displaced = np.asarray(displaced, dtype=bool)
+    inputs: dict[str, np.ndarray] = {}
+    for column in (*LOST_JOB_COLUMNS, *EXHAUSTED_AWARD_COLUMNS):
+        if column in persons.columns:
+            inputs[column] = np.where(
+                displaced, 0.0, persons[column].to_numpy(dtype=float)
+            )
+    if HOURS_COLUMN in persons.columns:
+        wage = persons[EMPLOYMENT_INCOME_COLUMN].to_numpy(dtype=float)
+        profit = persons[SELF_EMPLOYMENT_INCOME_COLUMN].to_numpy(dtype=float)
+        profit = np.maximum(profit, 0.0)
+        earnings = wage + profit
+        kept = np.divide(
+            profit, earnings, out=np.zeros_like(profit), where=earnings > 0.0
+        )
+        hours = persons[HOURS_COLUMN].to_numpy(dtype=float)
+        inputs[HOURS_COLUMN] = np.where(displaced, hours * kept, hours)
+    return inputs
+
+
+def status_after_lost_job(
+    status: np.ndarray,
+    *,
+    displaced: np.ndarray,
+    self_employment_income: np.ndarray,
+    hours_worked: np.ndarray,
+) -> np.ndarray:
+    """``employment_status`` members once the displaced lose their job.
+
+    ``hours_worked`` is annual and already net of the lost job (from
+    :func:`lost_job_inputs`). A displaced person with self-employment profit
+    becomes self-employed, anyone else displaced becomes unemployed, and
+    everyone else keeps their status.
+    """
+
+    full_time = np.asarray(hours_worked) >= FULL_TIME_WEEKLY_HOURS * WEEKS_IN_YEAR
+    after = np.where(
+        np.asarray(self_employment_income) > 0.0,
+        np.where(full_time, "FT_SELF_EMPLOYED", "PT_SELF_EMPLOYED"),
+        "UNEMPLOYED",
+    )
+    return np.where(displaced, after, np.asarray(status).astype(str)).astype(object)
+
+
+def _apply_shocked_inputs(
+    sim: Any,
+    persons: pd.DataFrame,
+    shocked: pd.DataFrame,
+    status: np.ndarray,
+    period: int | str,
+) -> bool:
     """Write the shocked person table into ``sim`` via ``set_input``.
 
-    Sets the income inputs, then attempts the displaced persons'
-    ``employment_status`` (PE-UK's employment-status input enum). Returns
-    whether the status input was accepted — see the module docstring's
-    expressibility note; contributory-benefit exhaustion is not encodable.
+    Sets the income inputs, clears the displaced persons' lost-job inputs
+    (:func:`lost_job_inputs`), then attempts their ``employment_status``
+    (PE-UK's employment-status input enum; ``status`` holds the baseline
+    members). Returns whether the status input was accepted — see the module
+    docstring's expressibility note.
     """
 
     for column in SHOCKED_INPUT_COLUMNS:
@@ -553,14 +675,29 @@ def _apply_shocked_inputs(sim: Any, shocked: pd.DataFrame, period: int | str) ->
     displaced = shocked[DISPLACED_COLUMN].to_numpy(dtype=bool)
     if not displaced.any():
         return True
+    job_inputs = lost_job_inputs(persons, displaced)
+    for column, values in job_inputs.items():
+        # The engine works out repayments from pay unless the data report them.
+        # Writing them would then freeze everyone's at the pre-shock amount.
+        if column == STUDENT_LOAN_COLUMN and not (
+            sim.get_holder(column).get_known_periods()
+        ):
+            continue
+        if not np.array_equal(values, persons[column].to_numpy(dtype=float)):
+            sim.set_input(column, period, values)
     try:
-        current = np.asarray(
-            _values(sim.calculate("employment_status", period=period, map_to="person")),
-            dtype=object,
+        sim.set_input(
+            "employment_status",
+            period,
+            status_after_lost_job(
+                status,
+                displaced=displaced,
+                self_employment_income=persons[
+                    SELF_EMPLOYMENT_INCOME_COLUMN
+                ].to_numpy(),
+                hours_worked=job_inputs[HOURS_COLUMN],
+            ),
         )
-        status = current.copy()
-        status[displaced] = "UNEMPLOYED"
-        sim.set_input("employment_status", period, status)
         return True
     except Exception:
         return False
@@ -589,7 +726,8 @@ def run_ai_shock_analysis(
             omitted, ``soc_major_group`` must be given and the zero-model
             crosswalk baseline
             (:func:`~microcosm.build.uk_runtime.ai_exposure.exposure_for_major_group`)
-            is used.
+            is used. Persons outside the labour shocks (children, anyone
+            without a wage) may be NaN; an eligible employee may not.
         soc_major_group: Observed FRS major groups (``1000``-``9000``; see
             :mod:`~microcosm.build.uk_runtime.frs_occupation`), used to derive
             exposure — and complementarity, when not supplied — from the
@@ -646,7 +784,11 @@ def run_ai_shock_analysis(
 
     shocked_sim = factory(dataset_obj)
     employment_status_applied = _apply_shocked_inputs(
-        shocked_sim, shocked_table, run_period
+        shocked_sim,
+        persons,
+        shocked_table,
+        _values(baseline_sim.calculate("employment_status", period=run_period)),
+        run_period,
     )
     shocked_metrics, shocked_equivalised = _population_metrics(
         shocked_sim,
@@ -747,28 +889,30 @@ def _attach_exposure_columns(
         )
     if exposure is not None:
         persons["ai_exposure"] = np.asarray(exposure, dtype=float)
+    employed = _employed_mask(persons).to_numpy()
     if soc_major_group is not None:
         from microcosm.build.uk_runtime.ai_exposure import exposure_for_major_group
         from microcosm.build.uk_runtime.frs_occupation import frs_major_group_to_digit
 
         digits = frs_major_group_to_digit(np.asarray(soc_major_group))
+        coded = np.array([digit is not None for digit in digits], dtype=bool)
+
+        def lookup(measure: str) -> np.ndarray:
+            # Persons without a group stay NaN and in the table; only the
+            # coded ones are looked up, so a child raises no match warning.
+            scores = np.full(len(digits), np.nan)
+            scores[coded] = exposure_for_major_group(digits[coded], measure)
+            return scores
+
         if exposure is None:
-            persons["ai_exposure"] = exposure_for_major_group(digits, "c_aioe")
+            persons["ai_exposure"] = lookup("c_aioe")
         if complementarity is None:
-            theta = exposure_for_major_group(digits, "complementarity")
-            finite = np.isfinite(theta)
-            if finite.any() and not finite.all():
-                # Persons without an observed major group (children, missing
-                # SOC) take the mean theta so the eq 3.5 factors stay finite.
-                theta = np.where(finite, theta, float(theta[finite].mean()))
-            persons["ai_complementarity"] = theta
+            persons["ai_complementarity"] = lookup("complementarity")
     if complementarity is not None:
         persons["ai_complementarity"] = np.asarray(complementarity, dtype=float)
-    if not np.isfinite(persons["ai_exposure"].to_numpy(dtype=float)).all():
-        raise ValueError(
-            "ai_exposure contains non-finite entries; persons without a "
-            "resolvable exposure score cannot enter the employment shock. "
-            "Impute or fill exposure upstream (exposure_imputation's blind "
-            "fallback covers persons without an observed major group)."
-        )
+    for column in ("ai_exposure", "ai_complementarity"):
+        if column in persons.columns:
+            require_finite_for_employees(
+                persons[column].to_numpy(dtype=float), employed, column
+            )
     return persons

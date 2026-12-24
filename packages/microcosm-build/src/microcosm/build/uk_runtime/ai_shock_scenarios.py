@@ -8,7 +8,9 @@ shocks applied to a person table carrying AI exposure scores —
    occupation groups in proportion to employment-weighted complementarity-
    adjusted AI occupational exposure (C-AIOE):
    ``JobLoss_l = TotalJobLoss * (EMP_l * C_AIOE_l) / sum_l(EMP_l * C_AIOE_l)``.
-   Displaced individuals are selected *randomly within group*, and summary
+   C-AIOE is signed, so the group means are first shifted to put the lowest
+   at zero, as JR16 does (section 3.3: "shifted such that C-AIOE_MIN = 0").
+   The lowest-scoring group therefore loses no jobs. Displaced individuals are selected *randomly within group*, and summary
    statistics are averaged over ``n_draws`` random draws (ESRI use 50).
 2. **Wage shock** (eq 3.5) — the aggregate wage change is distributed by a
    *separate* complementarity score theta (Pizzinelli et al. 2023), not by
@@ -16,7 +18,8 @@ shocks applied to a person table carrying AI exposure scores —
    ``WageChange_l = TotalWageChange * theta_l / (sum_l theta_l*EMP_l / sum_l EMP_l)``.
 3. **Capital shock** — the return to capital rises (ESRI: 1.005% -> 1.405%,
    a ~+39.8% increase in capital income), applied uniformly to recipients of
-   interest/dividend-type income. Rental income is *excluded*, following
+   interest/dividend-type income, whether taxed or held in an ISA (see
+   :data:`DEFAULT_CAPITAL_COLUMNS`). Rental income is *excluded*, following
    ESRI.
 
 This is *scenario analysis*, not causal estimation: parameters are
@@ -60,8 +63,9 @@ ESRI treat transitioned workers as unemployed for 9+ months: contributory
 benefits exhausted, no re-employment within the scenario horizon. This module
 does **not** model benefit entitlements. It sets ``employment_income`` to 0,
 stores the pre-shock wage in ``pre_shock_employment_income`` and flags
-``ai_displaced=True``; the downstream PolicyEngine-UK run is responsible for
-modelling flagged persons as long-term unemployed.
+``ai_displaced=True``. :mod:`microcosm.build.uk_runtime.ai_shock_runner` then
+clears the lost job's other inputs and models flagged persons as long-term
+unemployed.
 
 Extension beyond ESRI JR16
 --------------------------
@@ -86,7 +90,8 @@ taxes and benefits) consumes a person table. A ``Frame`` is accepted as
 weights attached — but the output is always a DataFrame.
 
 Person-table contract: ``age``, ``employment_income``, ``ai_exposure``
-(C-AIOE, drives job loss), optionally ``ai_complementarity`` (theta, drives
+(C-AIOE, drives job loss; finite for every eligible employee, and free to be
+missing for anyone else, such as a child with no occupation), optionally ``ai_complementarity`` (theta, drives
 wage gains; uniform fallback with a warning if absent), optionally
 ``occupation_group`` (2-digit occupation groups for eq 3.4; weighted exposure
 quintiles are used as pseudo-groups if absent), a person-weight column, and
@@ -117,9 +122,20 @@ PRE_SHOCK_EMPLOYMENT_INCOME_COLUMN = "pre_shock_employment_income"
 DEFAULT_WEIGHT_COLUMN = "person_weight"
 
 #: Capital income scaled by the capital shock: interest/dividend-type income
-#: only. ESRI exclude rental income from the returns-to-capital gain, so
-#: property/rent columns are deliberately absent.
-DEFAULT_CAPITAL_COLUMNS = ("savings_interest_income", "dividend_income")
+#: only. These are the parts of policyengine-uk's ``capital_income``, each of
+#: which enters household market income once: ``other_investment_income`` is
+#: National Savings, gilt and other securities interest, and
+#: ``tax_free_savings_income`` is the exempt-interest total, which already
+#: holds ISA interest (so ``individual_savings_account_interest_income`` must
+#: not be listed as well). ESRI exclude rental income from the
+#: returns-to-capital gain, so property/rent columns are deliberately absent.
+DEFAULT_CAPITAL_COLUMNS = (
+    "savings_interest_income",
+    "other_investment_income",
+    "tax_free_savings_income",
+    "dividend_income",
+    "individual_savings_account_dividend_income",
+)
 
 #: Default working-age bands the outputs are resolved by. Half-open
 #: [lower, upper); the final band is 65+. Drivers may pass an alternative
@@ -301,7 +317,9 @@ def apply_employment_shock(
 
     TotalJobLoss (``scenario.displacement_rate`` times aggregate weighted
     employment) is allocated to occupation groups in proportion to
-    ``EMP_l * C_AIOE_l`` with employment-weighted group mean exposure, then
+    ``EMP_l * C_AIOE_l`` with employment-weighted group mean exposure, shifted
+    so that the lowest group mean is zero (equal means spread the loss in
+    proportion to employment), then
     displaced individuals are selected randomly within each group until the
     group's weighted quota is met. Summary statistics are averaged over
     ``scenario.n_draws`` seeded draws; the returned table is the single
@@ -314,6 +332,11 @@ def apply_employment_shock(
 
     If ``occupation_group`` is absent, weighted exposure quintiles of the
     employed serve as pseudo-groups.
+
+    Every eligible employee needs a finite exposure score (and an occupation
+    group where the column is present); a missing one is refused, because a
+    single NaN would otherwise spread through the group means into every
+    quota. Other persons may lack both and stay in the table untouched.
 
     ``age_bands`` controls the reporting bands of the summary only;
     ``youth_band`` (half-open, default 16-24) controls which workers the
@@ -349,6 +372,7 @@ def apply_employment_shock(
     weights = shocked[weight_column].to_numpy(dtype=float)
     age = shocked[AGE_COLUMN].to_numpy(dtype=float)
     exposure = shocked[EXPOSURE_COLUMN].to_numpy(dtype=float)
+    require_finite_for_employees(exposure, employed, EXPOSURE_COLUMN)
     groups = _occupation_groups(shocked, exposure, weights, employed)
     quotas = _group_job_loss_quotas(
         exposure, groups, weights, employed, scenario.displacement_rate
@@ -657,6 +681,27 @@ def _employed_mask(persons: pd.DataFrame) -> pd.Series:
     )
 
 
+def require_finite_for_employees(
+    scores: np.ndarray, employed: np.ndarray, column: str
+) -> None:
+    """Refuse a missing or infinite score on an eligible employee.
+
+    Only eligible employees (:func:`_employed_mask`) receive labour shocks, so
+    only they need a score; a child without an occupation is not an error.
+
+    Raises:
+        ValueError: Naming ``column`` and how many employees lack a score.
+    """
+
+    missing = int((employed & ~np.isfinite(scores)).sum())
+    if missing:
+        raise ValueError(
+            f"{column!r} is missing or non-finite for {missing} eligible "
+            "employee(s) (aged 16+ with positive employment_income). Resolve "
+            "their occupation or impute a score before running the shock."
+        )
+
+
 def _excluded_self_employed_weighted(
     persons: pd.DataFrame,
     employed: np.ndarray,
@@ -702,21 +747,28 @@ def _occupation_groups(
 
     Uses the ``occupation_group`` column when present; otherwise weighted
     exposure quintiles of the employed serve as pseudo-groups (labelled
-    ``exposure_q1`` ... ``exposure_q5``).
+    ``exposure_q1`` ... ``exposure_q5``). Persons outside the employed mask
+    get an empty label.
     """
 
+    groups = np.full(len(persons), "", dtype=object)
     if OCCUPATION_GROUP_COLUMN in persons.columns:
-        return persons[OCCUPATION_GROUP_COLUMN].astype(str).to_numpy()
+        column = persons[OCCUPATION_GROUP_COLUMN]
+        missing = int((column.isna().to_numpy() & employed).sum())
+        if missing:
+            raise ValueError(
+                f"{OCCUPATION_GROUP_COLUMN!r} is missing for {missing} eligible "
+                "employee(s) (aged 16+ with positive employment_income)."
+            )
+        groups[employed] = column.astype(str).to_numpy(dtype=object)[employed]
+        return groups
+    if not employed.any():
+        return groups
     interior = np.arange(1, N_FALLBACK_EXPOSURE_GROUPS) / N_FALLBACK_EXPOSURE_GROUPS
-    if employed.any():
-        edges = _weighted_quantiles(exposure[employed], weights[employed], interior)
-    else:
-        edges = np.quantile(exposure, interior)
-    indices = np.searchsorted(edges, exposure, side="right")
-    labels = np.array(
-        [f"exposure_q{index + 1}" for index in range(N_FALLBACK_EXPOSURE_GROUPS)]
-    )
-    return labels[indices]
+    edges = _weighted_quantiles(exposure[employed], weights[employed], interior)
+    indices = np.searchsorted(edges, exposure[employed], side="right")
+    groups[employed] = [f"exposure_q{index + 1}" for index in indices]
+    return groups
 
 
 def _group_job_loss_quotas(
@@ -730,35 +782,56 @@ def _group_job_loss_quotas(
 
     ``JobLoss_l = TotalJobLoss * (EMP_l * C_AIOE_l) / sum_l(EMP_l * C_AIOE_l)``
     with ``EMP_l`` the weighted employment of group ``l`` and ``C_AIOE_l`` its
-    employment-weighted mean exposure. Negative group scores (possible with
-    standardised C-AIOE) are floored at zero for the allocation. Quotas are
-    capped at group employment.
+    employment-weighted mean exposure, shifted so that the lowest group mean
+    is zero. C-AIOE is standardised and signed; JR16 section 3.3 shifts the
+    sector scores the same way, and without it every group below zero would
+    lose no jobs. When all group means are equal (one group included) there
+    is no lowest group to anchor on, and the loss is spread in proportion to
+    employment.
+
+    No group can lose more than its employment. What a full group cannot take
+    passes to the other scored groups in the same proportions, so the quotas
+    always sum to the total; if they have no room for it, the scenario is
+    infeasible and is refused.
     """
 
     total_employment = float(weights[employed].sum())
     total_job_loss = displacement_rate * total_employment
     if total_job_loss <= 0.0 or not employed.any():
         return {}
-    group_employment: dict[str, float] = {}
-    group_score: dict[str, float] = {}
-    for label in np.unique(groups[employed]):
+    labels = np.unique(groups[employed])
+    employment = np.empty(len(labels))
+    means = np.empty(len(labels))
+    for position, label in enumerate(labels):
         in_group = employed & (groups == label)
-        emp = float(weights[in_group].sum())
-        mean_exposure = _safe_share(
-            float((exposure[in_group] * weights[in_group]).sum()), emp
+        employment[position] = weights[in_group].sum()
+        means[position] = _safe_share(
+            float((exposure[in_group] * weights[in_group]).sum()),
+            employment[position],
         )
-        group_employment[label] = emp
-        group_score[label] = emp * max(mean_exposure, 0.0)
-    total_score = sum(group_score.values())
-    if total_score <= 0.0:
+    spread = means - means.min()
+    if spread.max() <= 1e-12 * max(1.0, float(np.abs(means).max())):
+        spread = np.ones(len(labels))
+    score = employment * spread
+
+    quotas = np.zeros(len(labels))
+    open_groups = score > 0.0
+    if employment[open_groups].sum() < total_job_loss * (1.0 - 1e-12):
         raise ValueError(
-            "Cannot allocate job loss: all employment-weighted group exposure "
-            "scores are non-positive."
+            f"Cannot allocate a displacement rate of {displacement_rate:g}: the "
+            "groups scoring above the lowest one cannot absorb it, even with "
+            "every job in them lost."
         )
-    return {
-        label: min(total_job_loss * score / total_score, group_employment[label])
-        for label, score in group_score.items()
-    }
+    while open_groups.any():
+        remaining = total_job_loss - quotas[~open_groups].sum()
+        share = np.where(open_groups, remaining * score / score[open_groups].sum(), 0.0)
+        full = open_groups & (share >= employment)
+        if not full.any():
+            quotas[open_groups] = share[open_groups]
+            break
+        quotas[full] = employment[full]
+        open_groups &= ~full
+    return {str(label): float(q) for label, q in zip(labels, quotas, strict=True)}
 
 
 def _draw_displaced(
@@ -830,7 +903,9 @@ def _relative_complementarity(
             stacklevel=3,
         )
         return np.ones(n_recipients), True
-    theta = persons[COMPLEMENTARITY_COLUMN].to_numpy(dtype=float)[recipients]
+    theta = persons[COMPLEMENTARITY_COLUMN].to_numpy(dtype=float)
+    require_finite_for_employees(theta, recipients, COMPLEMENTARITY_COLUMN)
+    theta = theta[recipients]
     recipient_weights = weights[recipients]
     mean_theta = _safe_share(
         float((theta * recipient_weights).sum()), float(recipient_weights.sum())

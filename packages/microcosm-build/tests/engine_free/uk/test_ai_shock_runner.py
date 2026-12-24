@@ -228,7 +228,7 @@ def test_attach_exposure_from_major_group_uses_crosswalk():
     from microcosm.build.uk_runtime.ai_shock_runner import _attach_exposure_columns
 
     persons = _attach_exposure_columns(
-        pd.DataFrame({"age": [30.0, 40.0]}),
+        pd.DataFrame({"age": [30.0, 40.0], "employment_income": [3e4, 2e4]}),
         exposure=None,
         soc_major_group=[2000, 9000],
         complementarity=None,
@@ -237,3 +237,93 @@ def test_attach_exposure_from_major_group_uses_crosswalk():
     assert persons["ai_exposure"].iloc[0] == pytest.approx(table.loc["2", "c_aioe"])
     assert persons["ai_exposure"].iloc[1] == pytest.approx(table.loc["9", "c_aioe"])
     assert np.isfinite(persons["ai_complementarity"]).all()
+
+
+# ----------------------------------------------------------------------
+# Missing occupations, capital streams and the lost job's inputs
+# ----------------------------------------------------------------------
+
+
+def _persons(**columns):
+    import pandas as pd
+
+    return pd.DataFrame(columns)
+
+
+def test_child_without_occupation_keeps_the_household_in_the_run(recwarn):
+    from microcosm.build.uk_runtime.ai_shock_runner import _attach_exposure_columns
+
+    persons = _attach_exposure_columns(
+        _persons(age=[30.0, 8.0], employment_income=[30_000.0, 0.0]),
+        exposure=None,
+        soc_major_group=[2000, np.nan],
+        complementarity=None,
+    )
+    assert np.isfinite(persons["ai_exposure"].iloc[0])
+    assert np.isnan(persons["ai_exposure"].iloc[1])
+    assert len(persons) == 2
+    # A child has no occupation to look up, so there is nothing to warn about.
+    assert not [w for w in recwarn if "exposure match" in str(w.message)]
+
+
+@pytest.mark.parametrize("exposure", [None, [0.5, np.nan]])
+def test_employee_without_a_score_is_refused(exposure):
+    from microcosm.build.uk_runtime.ai_shock_runner import _attach_exposure_columns
+
+    with pytest.raises(ValueError, match="1 eligible employee"):
+        _attach_exposure_columns(
+            _persons(age=[30.0, 40.0], employment_income=[30_000.0, 20_000.0]),
+            exposure=exposure,
+            soc_major_group=[2000, np.nan] if exposure is None else None,
+            complementarity=None,
+        )
+
+
+def test_employee_without_a_complementarity_score_is_refused():
+    from microcosm.build.uk_runtime.ai_shock_runner import _attach_exposure_columns
+
+    with pytest.raises(ValueError, match="complementarity"):
+        _attach_exposure_columns(
+            _persons(age=[30.0, 40.0], employment_income=[30_000.0, 20_000.0]),
+            exposure=[0.5, 0.6],
+            soc_major_group=[2000, np.nan],
+            complementarity=None,
+        )
+
+
+def test_lost_job_inputs_are_cleared_and_independent_income_is_kept():
+    from microcosm.build.uk_runtime.ai_shock_runner import lost_job_inputs
+
+    persons = _persons(
+        employment_income=[30_000.0, 30_000.0, 30_000.0],
+        self_employment_income=[0.0, 10_000.0, 0.0],
+        hours_worked=[1_820.0, 2_080.0, 1_820.0],
+        employee_pension_contributions=[1_200.0] * 3,
+        jsa_contrib_reported=[500.0] * 3,
+    )
+    inputs = lost_job_inputs(persons, np.array([True, True, False]))
+
+    # The only job is gone; the mixed worker keeps the self-employed quarter
+    # of their hours; the third person keeps everything.
+    assert inputs["hours_worked"].tolist() == [0.0, 520.0, 1_820.0]
+    assert inputs["employee_pension_contributions"].tolist() == [0.0, 0.0, 1_200.0]
+    assert inputs["jsa_contrib_reported"].tolist() == [0.0, 0.0, 500.0]
+    assert "self_employment_income" not in inputs
+    assert "personal_pension_contributions" not in inputs
+
+
+def test_status_after_a_lost_job_follows_the_work_that_is_left():
+    from microcosm.build.uk_runtime.ai_shock_runner import status_after_lost_job
+
+    status = status_after_lost_job(
+        np.array(["FT_EMPLOYED"] * 3 + ["PT_EMPLOYED"], dtype=object),
+        displaced=np.array([True, True, True, False]),
+        self_employment_income=np.array([0.0, 5_000.0, 40_000.0, 0.0]),
+        hours_worked=np.array([0.0, 520.0, 1_820.0, 900.0]),
+    )
+    assert status.tolist() == [
+        "UNEMPLOYED",
+        "PT_SELF_EMPLOYED",
+        "FT_SELF_EMPLOYED",
+        "PT_EMPLOYED",
+    ]

@@ -96,11 +96,14 @@ class TestEmploymentShock:
         employed = employed_mask(persons)
         weights = persons["person_weight"]
         total_job_loss = 0.07 * weights[employed].sum()
-        scores = {}
+        employment, means = {}, {}
         for label, block in persons[employed].groupby("occupation_group"):
             emp = block["person_weight"].sum()
-            mean_exposure = (block["ai_exposure"] * block["person_weight"]).sum() / emp
-            scores[label] = emp * mean_exposure
+            employment[label] = emp
+            means[label] = (block["ai_exposure"] * block["person_weight"]).sum() / emp
+        # JR16 section 3.3: group scores are shifted so the lowest is zero.
+        lowest = min(means.values())
+        scores = {label: employment[label] * (means[label] - lowest) for label in means}
         total_score = sum(scores.values())
 
         max_weight = weights.max()
@@ -449,3 +452,134 @@ class TestFrameInput:
         assert isinstance(shocked, pd.DataFrame)
         assert "person_weight" in shocked.columns
         assert summary["displaced_weighted_share"] == pytest.approx(0.07, abs=0.01)
+
+
+def _workers(exposure, *, groups=None, weights=None, **columns) -> pd.DataFrame:
+    n = len(exposure)
+    table = pd.DataFrame(
+        {
+            "age": np.full(n, 40.0),
+            "employment_income": np.full(n, 30_000.0),
+            "savings_interest_income": np.zeros(n),
+            "ai_exposure": np.asarray(exposure, dtype=float),
+            "person_weight": np.ones(n) if weights is None else weights,
+            **columns,
+        }
+    )
+    if groups is not None:
+        table["occupation_group"] = groups
+    return table
+
+
+class TestSignedExposure:
+    """JR16 section 3.3 shifts the sector scores so that the lowest is zero."""
+
+    def test_packaged_major_groups_with_negative_scores_still_lose_jobs(self):
+        from microcosm.build.uk_runtime.ai_exposure import (
+            load_major_group_ai_exposure_table,
+        )
+
+        table = load_major_group_ai_exposure_table()
+        persons = _workers(
+            table["c_aioe"].to_numpy(),
+            groups=table.index.to_numpy(),
+            weights=table["employment_jobs_thousands"].to_numpy() * 1000.0,
+        )
+        assert (table.loc[["5", "6", "8"], "c_aioe"] < 0).all()
+
+        _, summary = apply_employment_shock(persons, scenario(n_draws=1))
+
+        quota = {
+            label: row["job_loss_quota_weighted"]
+            for label, row in summary["by_occupation_group"].items()
+        }
+        assert quota["5"] + quota["6"] + quota["8"] == pytest.approx(142_459.94, abs=1)
+        # The lowest-scoring group is the zero point, and the total is kept.
+        assert quota["9"] == 0.0
+        assert sum(quota.values()) == pytest.approx(
+            0.07 * persons["person_weight"].sum()
+        )
+
+    def test_quotas_do_not_depend_on_the_zero_point_of_the_score(self):
+        groups = np.repeat(["a", "b", "c"], 100)
+        scores = np.repeat([-1.0, 0.5, 1.0], 100)
+        _, low = apply_employment_shock(_workers(scores, groups=groups), scenario())
+        _, high = apply_employment_shock(
+            _workers(scores + 5.0, groups=groups), scenario()
+        )
+        for label in "abc":
+            assert low["by_occupation_group"][label][
+                "job_loss_quota_weighted"
+            ] == pytest.approx(
+                high["by_occupation_group"][label]["job_loss_quota_weighted"]
+            )
+
+    @pytest.mark.parametrize("score", [-0.4, 0.0, 0.1])
+    def test_equal_scores_spread_losses_by_employment(self, score):
+        persons = _workers(np.full(300, score), groups=["a"] * 100 + ["b"] * 200)
+        _, summary = apply_employment_shock(persons, scenario(displacement_rate=0.1))
+        by_group = summary["by_occupation_group"]
+        assert by_group["a"]["job_loss_quota_weighted"] == pytest.approx(10.0)
+        assert by_group["b"]["job_loss_quota_weighted"] == pytest.approx(20.0)
+
+    def test_capped_group_passes_its_excess_to_the_others(self):
+        # Shifting makes the lowest group's score zero, so a small top group
+        # can reach its cap; the rest of its share must not disappear.
+        persons = _workers(
+            [1.0] + [0.01] * 98 + [0.0], groups=["a"] + ["b"] * 98 + ["c"]
+        )
+        _, summary = apply_employment_shock(persons, scenario())
+        quota = {
+            label: row["job_loss_quota_weighted"]
+            for label, row in summary["by_occupation_group"].items()
+        }
+        assert quota == pytest.approx({"a": 1.0, "b": 6.0, "c": 0.0})
+
+    def test_losses_the_scored_groups_cannot_hold_are_refused(self):
+        persons = _workers([1.0] + [0.0] * 99, groups=["a"] + ["b"] * 99)
+        with pytest.raises(ValueError, match="cannot absorb"):
+            apply_employment_shock(persons, scenario())
+
+
+class TestMissingScores:
+    def test_missing_employee_score_is_refused(self):
+        with pytest.raises(ValueError, match="1 eligible employee"):
+            apply_employment_shock(_workers([1.0] * 99 + [np.nan]), scenario())
+
+    def test_missing_employee_group_is_refused(self):
+        persons = _workers([1.0] * 4, groups=["a", "a", "b", None])
+        with pytest.raises(ValueError, match="occupation_group"):
+            apply_employment_shock(persons, scenario())
+
+    @pytest.mark.parametrize("groups", [None, ["a"] * 50 + ["b"] * 50 + [None]])
+    def test_child_without_a_score_stays_in_the_table(self, groups):
+        persons = _workers([0.2] * 50 + [0.8] * 50 + [np.nan], groups=groups)
+        persons.loc[100, ["age", "employment_income"]] = [8.0, 0.0]
+        shocked, summary = apply_employment_shock(persons, scenario())
+        assert len(shocked) == 101
+        assert not shocked[DISPLACED_COLUMN].iloc[100]
+        assert summary["displaced_count"] == pytest.approx(7.0, abs=0.5)
+
+    def test_missing_recipient_complementarity_is_refused(self):
+        persons = _workers([1.0, 1.0], ai_complementarity=[0.5, np.nan])
+        with pytest.raises(ValueError, match="ai_complementarity"):
+            apply_wage_shock(persons, scenario())
+
+    def test_empty_table_without_groups_reports_no_losses(self):
+        _, summary = apply_employment_shock(_workers([]), scenario())
+        assert summary["displaced_count"] == 0.0
+
+
+def test_capital_shock_covers_every_non_rent_capital_stream():
+    streams = (
+        "savings_interest_income",
+        "other_investment_income",
+        "tax_free_savings_income",
+        "dividend_income",
+        "individual_savings_account_dividend_income",
+    )
+    for stream in streams:
+        persons = _workers([1.0], property_income=[1_005.0], **{stream: [1_005.0]})
+        shocked, _ = apply_capital_shock(persons, scenario())
+        assert shocked[stream].iloc[0] == pytest.approx(1_405.0)
+        assert shocked["property_income"].iloc[0] == 1_005.0
