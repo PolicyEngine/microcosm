@@ -1,0 +1,475 @@
+{
+ "pa": {
+  "file": "s1",
+  "sets": [
+   {
+    "fips": 53,
+    "blocks": 4,
+    "years": [
+     2028,
+     2029
+    ],
+    "names": [
+     "none",
+     "wa"
+    ],
+    "wanted": [
+     "wa_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 8,
+    "blocks": 4,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "co"
+    ],
+    "wanted": [
+     "co_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 6,
+    "blocks": 16,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "ca"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pb": {
+  "file": "s1",
+  "sets": [
+   {
+    "fips": 53,
+    "blocks": 4,
+    "years": [
+     2028,
+     2029
+    ],
+    "names": [
+     "none",
+     "wa"
+    ],
+    "wanted": [
+     "wa_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 8,
+    "blocks": 4,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "co"
+    ],
+    "wanted": [
+     "co_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 6,
+    "blocks": 16,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "ca"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pc": {
+  "file": "s2",
+  "sets": [
+   {
+    "fips": 53,
+    "blocks": 5,
+    "years": [
+     2028,
+     2029
+    ],
+    "names": [
+     "none",
+     "wa"
+    ],
+    "wanted": [
+     "wa_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 8,
+    "blocks": 4,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "co"
+    ],
+    "wanted": [
+     "co_income_tax",
+     "income_tax"
+    ]
+   },
+   {
+    "fips": 6,
+    "blocks": 20,
+    "years": [
+     2031
+    ],
+    "names": [
+     "none",
+     "ca"
+    ],
+    "wanted": [
+     "ca_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pd": {
+  "file": "s1",
+  "sets": [
+   {
+    "fips": 30,
+    "blocks": 2,
+    "years": [
+     2028,
+     2029
+    ],
+    "names": [
+     "none",
+     "mt",
+     "mr"
+    ],
+    "wanted": [
+     "mt_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pe": {
+  "file": "s2",
+  "sets": [
+   {
+    "fips": 30,
+    "blocks": 2,
+    "years": [
+     2028,
+     2029
+    ],
+    "names": [
+     "none",
+     "mt",
+     "mr"
+    ],
+    "wanted": [
+     "mt_income_tax",
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pf": {
+  "file": "n1",
+  "sets": [
+   {
+    "blocks": 6,
+    "years": [
+     2027,
+     2036
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pg": {
+  "file": "n1",
+  "sets": [
+   {
+    "blocks": 6,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "t1",
+     "t3",
+     "r7",
+     "wt",
+     "wn"
+    ],
+    "wanted": [
+     "income_tax",
+     "state_income_tax"
+    ]
+   },
+   {
+    "blocks": 6,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb",
+     "al"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   },
+   {
+    "blocks": 6,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "ph": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "t1",
+     "t3",
+     "r7",
+     "wt",
+     "wn"
+    ],
+    "wanted": [
+     "income_tax",
+     "state_income_tax"
+    ]
+   },
+   {
+    "blocks": 10,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb",
+     "al"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   },
+   {
+    "blocks": 10,
+    "years": [
+     2027
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pi": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2028,
+     2029,
+     2030
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pj": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2031,
+     2032,
+     2033
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pk": {
+  "file": "n2",
+  "sets": [
+   {
+    "blocks": 10,
+    "years": [
+     2034,
+     2035,
+     2036
+    ],
+    "names": [
+     "none",
+     "o45",
+     "o38",
+     "o37"
+    ],
+    "wanted": [
+     "income_tax"
+    ]
+   }
+  ]
+ },
+ "pl": {
+  "file": "n0",
+  "sets": [
+   {
+    "blocks": 6,
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "it",
+     "qb",
+     "al"
+    ],
+    "wanted": [
+     "income_tax"
+    ],
+    "homes": true
+   }
+  ]
+ },
+ "pm": {
+  "file": "old",
+  "at once": 1,
+  "sets": [
+   {
+    "years": [
+     2026
+    ],
+    "names": [
+     "none",
+     "wt",
+     "wn"
+    ],
+    "wanted": [
+     "income_tax",
+     "state_income_tax"
+    ]
+   }
+  ]
+ },
+ "pn": {
+  "file": "n1",
+  "repo": "https://github.com/PolicyEngine/ai-inequality.git",
+  "commit": "3a2d8e585b3d82dda5aa8984b434967292e9ff55",
+  "commands": [
+   [
+    "-m",
+    "analysis.compute_shift_sweep",
+    "--allow-unmanaged",
+    "--dataset",
+    "@DATA@",
+    "--levels",
+    "0,10,50",
+    "--output",
+    "@OUT@/sweep.json",
+    "--microdata-output-dir",
+    ""
+   ]
+  ]
+ },
+ "po": {
+  "file": "n2",
+  "repo": "https://github.com/PolicyEngine/ai-inequality.git",
+  "commit": "3a2d8e585b3d82dda5aa8984b434967292e9ff55",
+  "commands": [
+   [
+    "-m",
+    "analysis.compute_shift_sweep",
+    "--allow-unmanaged",
+    "--dataset",
+    "@DATA@",
+    "--levels",
+    "0,10,50",
+    "--output",
+    "@OUT@/sweep.json",
+    "--microdata-output-dir",
+    ""
+   ]
+  ]
+ }
+}
