@@ -1,0 +1,31 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  part:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pg]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: bash .github/us-read/run.sh ${{ matrix.part }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10

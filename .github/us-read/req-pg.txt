@@ -1,0 +1,5 @@
+policyengine-us==2.247.2
+policyengine-core==3.49.44
+pandas
+tables
+numpy
