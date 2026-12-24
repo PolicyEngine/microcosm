@@ -85,7 +85,7 @@ def main() -> None:
 
     held = [row["id"] for row in plan["totals"] if row["role"] == "held_out"]
     fitted = [row["id"] for row in plan["totals"] if row["role"] == "fit"]
-    head = ["Total", "Published", *(f"`{name}`" for name in runs)]
+    head = ["Total", "Target", *(f"`{name}`" for name in runs)]
     lines += ["## Held-out totals, error after the fit", "", *table(head, errors(held))]
     lines += ["## Fitted totals, error after the fit", "", *table(head, errors(fitted))]
 
@@ -103,10 +103,10 @@ def main() -> None:
     lines += table(
         [
             "Total",
-            "Published",
+            "Target",
             "Source households",
             "Effective source households",
-            "Published over start",
+            "Target over start",
         ],
         rows,
     )

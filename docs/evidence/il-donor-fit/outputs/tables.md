@@ -12,7 +12,7 @@
 
 ## Held-out totals, error after the fit
 
-| Total | Published | `nz` | `no_cap` | `cap_10` | `thinned` |
+| Total | Target | `nz` | `no_cap` | `cap_10` | `thinned` |
 |---|---:|---:|---:|---:|---:|
 | `people.men.10-14` | 440,000 | -48.7% | -11.0% | -10.8% | -12.0% |
 | `people.men.45-49` | 272,400 | -13.4% | -19.7% | -19.1% | -19.3% |
@@ -35,7 +35,7 @@
 
 ## Fitted totals, error after the fit
 
-| Total | Published | `nz` | `no_cap` | `cap_10` | `thinned` |
+| Total | Target | `nz` | `no_cap` | `cap_10` | `thinned` |
 |---|---:|---:|---:|---:|---:|
 | `people.men.0-4` | 465,500 | +0.1% | +0.1% | -0.5% | +0.3% |
 | `people.men.5-9` | 470,600 | +0.1% | +0.0% | +0.0% | -0.3% |
@@ -98,7 +98,7 @@
 
 ## Support before any fit
 
-| Total | Published | Source households | Effective source households | Published over start |
+| Total | Target | Source households | Effective source households | Target over start |
 |---|---:|---:|---:|---:|
 | `people.men.0-4` | 465,500 | 10,456 | 9,408 | 1.68 |
 | `people.men.5-9` | 470,600 | 12,760 | 11,460 | 1.39 |

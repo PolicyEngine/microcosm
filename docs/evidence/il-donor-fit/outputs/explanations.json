@@ -1,0 +1,63 @@
+{
+ "written": "2026-12-23",
+ "plan_sha256": "303ff61171035ad7be6a3e8df54fe46fbf90c7dd8d1350b1e19642c13082c043",
+ "script_sha256": "0a13dadaceb5c95f5e5acdf563dd330a5da79d885adf97e2a49107e0375f4fe8",
+ "donor_sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
+ "repeat_interviews": {
+  "rule": "Two source households in consecutive survey years count as one if they have the same number of men and of women and each person is 0 to 2 years older. It misses households whose members changed.",
+  "rows": [
+   {
+    "children": "5",
+    "source_households": 621,
+    "likely_repeat_interviews": 75,
+    "distinct_households_estimate": 546,
+    "matches_with_ages_going_down": 0
+   },
+   {
+    "children": "6+",
+    "source_households": 299,
+    "likely_repeat_interviews": 27,
+    "distinct_households_estimate": 272,
+    "matches_with_ages_going_down": 0
+   },
+   {
+    "children": "7+",
+    "source_households": 98,
+    "likely_repeat_interviews": 10,
+    "distinct_households_estimate": 88,
+    "matches_with_ages_going_down": 0
+   }
+  ]
+ },
+ "large_families": {
+  "donor_at_start_percent": 0.5466079230727044,
+  "israel_2024_percent": 4.601467936658791,
+  "note": "Families with six or more children as a share of families with children. The Israeli share is ours, from the printed counts."
+ },
+ "no_cap_weight_over_median": {
+  "all": 17.734262539925286,
+  "without_6_or_more_children": 8.36823130048906,
+  "fewer_than_5_children": 7.298459775171059,
+  "source_households_above_5_medians": 1194,
+  "of_which_fewer_than_5_children": 363
+ },
+ "wage_map": {
+  "mean_at_start_nis_a_month": 13324.151731710555,
+  "published_mean_nis_a_month": 12511,
+  "published_source": "National Insurance Institute, survey 326, table 33"
+ },
+ "held_out_wage_bands": {
+  "men": {
+   "held_out_band": "75pct-to-100pct-avg",
+   "error_forced_by_the_fitted_wage_total": -0.11952043702829074,
+   "error_in_the_no_cap_fit": -0.11322000895600126,
+   "wage_total_if_every_band_fits": 0.010642390071662566
+  },
+  "women": {
+   "held_out_band": "2-to-3x-avg",
+   "error_forced_by_the_fitted_wage_total": -0.35966631649218694,
+   "error_in_the_no_cap_fit": -0.365285208465679,
+   "wage_total_if_every_band_fits": 0.04627369925871716
+  }
+ }
+}
