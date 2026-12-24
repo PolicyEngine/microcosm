@@ -14654,11 +14654,12 @@ def _one_household_at_a_time(batch_function):
 
 
 @requires_pytables
-def test_the_default_household_batch_is_the_documented_one(
+def test_the_default_household_batch_is_the_measured_one(
     materialize_staging, monkeypatch, tmp_path
 ) -> None:
     """A run that names no ``--hh-chunk`` takes 20,000 households a batch, the
-    size every documented local-area command sets (tracker task 4.1 · 2).
+    size every documented release command sets and the one the December 2026
+    builds in the cost model ran at (tracker task 4.1 · 2).
 
     The size changes no take-up result: on the staging fixture, two batch
     sizes write the same take-up assignments, byte for byte, from a different
