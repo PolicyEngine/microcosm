@@ -339,8 +339,8 @@ def calibration_nodes():
             mass="free",
             inputs=[slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,))],
             weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated", "mass": "free"},
-            # Copy NZ's engineering settings on main after #1918 using the
-            # Belgian settings resource. No method-card row specifies them.
+            # Engineering settings, with a reason for each in the resource.
+            # No method-card row specifies them.
             params={
                 name: select("calibration_settings", "value", name)
                 for name in (
