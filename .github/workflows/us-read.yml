@@ -1,0 +1,28 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  held:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: october-766b7c7, args: "october-766b7c7 populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5 3ce781c440a7f933b1d952ff4e9d9f65f4698c64b94d2fad165af0c662838d6c"}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@v6
+        with: {python-version: "3.14"}
+      - run: bash .github/us-read/run.sh ${{ matrix.args }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: {name: "held-${{ matrix.name }}", path: "${{ runner.temp }}/out/", retention-days: 10}
