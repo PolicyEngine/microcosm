@@ -14627,6 +14627,109 @@ def test_take_up_runs_get_the_batches_the_whole_frame_gives(
     assert compared >= 16
 
 
+def _one_household_at_a_time(batch_function):
+    """``batch_function`` called on each household of its batch alone, its
+    results put together in household order: each value then depends on its own
+    household's rows only, as policyengine-us's do, where a stand-in's values
+    come from everything in the batch."""
+
+    from microcosm.build.us_runtime.household_batches import (
+        select_households_by_position,
+    )
+
+    def by_household(batch_frame, **options):
+        parts = [
+            batch_function(
+                select_households_by_position(batch_frame, np.array([position])),
+                **options,
+            )
+            for position in range(batch_frame.n("household"))
+        ]
+        if isinstance(parts[0], pd.DataFrame):
+            return pd.concat(parts, ignore_index=True)
+        ids, values = zip(*parts, strict=True)
+        return np.concatenate(ids), np.concatenate(values)
+
+    return by_household
+
+
+@requires_pytables
+def test_the_default_household_batch_is_the_measured_one(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """A run that names no ``--hh-chunk`` takes 20,000 households a batch, the
+    size every documented release command sets and the one the December 2026
+    builds in the cost model ran at (tracker task 4.1 · 2).
+
+    The size changes no take-up result: on the staging fixture, two batch
+    sizes write the same take-up assignments, byte for byte, from a different
+    number of batches.
+    """
+
+    module = _load_tool_module()
+    args = module._parse_args(
+        [
+            "--stage",
+            "materialize",
+            "--staging-h5",
+            str(materialize_staging),
+            "--feed",
+            str(materialize_staging.parent / "facts.jsonl"),
+            "--ladder",
+            str(materialize_staging.parent / "ladder.npz"),
+            "--checkpoint-dir",
+            str(tmp_path / "unused"),
+        ]
+    )
+    assert args.hh_chunk == 20_000
+    assert module.county_surface.DEFAULT_MATERIALIZE_HH_CHUNK == 20_000
+
+    batch_function_names = {
+        "_december_ssi_batch",
+        "_medicaid_eligibility_batch",
+        "_aca_source_input_batch",
+        "_snap_eligibility_batch",
+    }
+    take_up_outputs = {}
+    batches_run = {}
+    for hh_chunk in (40, 15):
+        calls: list[str] = []
+
+        def prepare(_module, calls=calls) -> None:
+            import build_us_fiscal_refresh_release as fiscal
+
+            for name in batch_function_names:
+                by_household = _one_household_at_a_time(getattr(fiscal, name))
+
+                def counted(
+                    batch_frame, *, _name=name, _by_household=by_household, **options
+                ):
+                    calls.append(_name)
+                    return _by_household(batch_frame, **options)
+
+                monkeypatch.setattr(fiscal, name, counted)
+
+        digests = _run_materialize_for_outputs(
+            monkeypatch,
+            materialize_staging,
+            tmp_path / f"batches_of_{hh_chunk}",
+            None,
+            settings=(0.25, "serial", False, hh_chunk),
+            prepare=prepare,
+        )
+        take_up_outputs[hh_chunk] = {
+            name: digest
+            for name, digest in digests.items()
+            if name.endswith("_take_up.npz")
+        }
+        batches_run[hh_chunk] = {name: calls.count(name) for name in calls}
+    assert len(take_up_outputs[40]) == 3
+    assert take_up_outputs[15] == take_up_outputs[40]
+    assert batches_run[40].keys() == batches_run[15].keys() == batch_function_names
+    for name in batch_function_names:
+        assert batches_run[15][name] > batches_run[40][name] > 2, name
+
+
 # ---------------------------------------------------------------------------
 # The target matrix's chunks from the staging file (tracker task 3.1 · 8)
 # ---------------------------------------------------------------------------

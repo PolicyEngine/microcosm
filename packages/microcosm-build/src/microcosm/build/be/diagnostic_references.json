@@ -2,7 +2,7 @@
   "country": "be",
   "schema_version": 2,
   "reference_set": "diagnostic",
-  "description": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. No graph node reads this resource, and every row is parked until its measure has a producer.",
+  "description": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. Every row is active, and be.evidence.work_income_diagnostics compares them after calibration.",
   "allowed_value_operations": [
     "identity",
     "linear_combination"
@@ -61,15 +61,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "fpb_gross_wages_and_salaries",
-        "activation_status": "requires_holdout_measure",
+        "activation_status": "active",
         "criticality": "diagnostic",
         "measure_kind": "transported_input",
         "publisher": "Federal Planning Bureau",
         "target_role": "diagnostic",
         "reference_set": "diagnostic",
         "method_card_row": "BE-MC5",
-        "method_card_status": "pending_session_decision",
-        "parking_reason": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18).",
+        "method_card_status": "session_reviewed_pr2338",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025",
@@ -77,7 +76,7 @@
           "factor:fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
         ]
       },
-      "notes": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18).",
+      "notes": "Diagnostic: compared, never fitted. It isn't a holdout, because the factor that ages donor money reads this same FPB series, as reuses_inputs says. The card's wage-headline comparator (BE-MC5): gross wages, not compensation including employer contributions. be.earnings.map writes the euro pay column from RSZ/ONSS's daily-wage classes, ranking raw donor values that are never converted at the rate (choice 18), and be.evidence.work_income_diagnostics compares it.",
       "period_match_policy": "exact"
     },
     {
@@ -107,21 +106,20 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_people_with_pay",
-        "activation_status": "requires_holdout_measure",
+        "activation_status": "active",
         "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "National Social Security Office",
         "target_role": "diagnostic",
         "reference_set": "diagnostic",
         "method_card_row": "BE-MC5",
-        "method_card_status": "pending_session_decision",
-        "parking_reason": "Dependent diagnostic: compared, never fitted. RSZ table 7 counts employed people at the end of 2025-Q1, the unknown pay class included. It isn't independent of our inputs. Its counts by daily-wage class equal table 17's, which the pay surface reads. reuses_inputs is empty only because the two tables share no fact. RSZ includes people who work in Belgium and live abroad, and leaves out posted workers. people_with_pay has no producer. It waits for Max's answer to d4552: a yes would let a later node count the people whose mapped pay is above zero.",
+        "method_card_status": "session_reviewed_pr2338",
         "ageing": "none: quarter-end stock on 31 March 2025",
         "source_period": "2025-Q1",
         "target_period": "2025",
         "reuses_inputs": []
       },
-      "notes": "Dependent diagnostic: compared, never fitted. RSZ table 7 counts employed people at the end of 2025-Q1, the unknown pay class included. It isn't independent of our inputs. Its counts by daily-wage class equal table 17's, which the pay surface reads. reuses_inputs is empty only because the two tables share no fact. RSZ includes people who work in Belgium and live abroad, and leaves out posted workers. people_with_pay has no producer. It waits for Max's answer to d4552: a yes would let a later node count the people whose mapped pay is above zero.",
+      "notes": "Dependent diagnostic: compared, never fitted. RSZ table 7 counts employed people at the end of 2025-Q1, the unknown pay class included. It isn't independent of our inputs. Its counts by daily-wage class equal table 17's, which the pay surface reads. reuses_inputs is empty only because the two tables share no fact. RSZ includes people who work in Belgium and live abroad, and leaves out posted workers. be.work.flags sets people_with_pay to 1 when mapped pay is above zero, and be.evidence.work_income_diagnostics compares the count.",
       "value_operation": "linear_combination",
       "value_operands": [
         {
@@ -1692,15 +1690,14 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "rsz_pay",
-        "activation_status": "requires_holdout_measure",
+        "activation_status": "active",
         "criticality": "diagnostic",
         "measure_kind": "transported_input",
         "publisher": "National Social Security Office",
         "target_role": "diagnostic",
         "reference_set": "diagnostic",
         "method_card_row": "BE-MC5",
-        "method_card_status": "pending_session_decision",
-        "parking_reason": "Dependent diagnostic: compared, never fitted. RSZ's ordinary remuneration plus premiums for 2025. RSZ publishes both in thousands of euros, so each has weight 1,000. Severance and simple departure holiday pay are left out. It isn't independent of our inputs: both RSZ factors in reference_aging.json read the same ordinary total, as reuses_inputs says. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes.",
+        "method_card_status": "session_reviewed_pr2338",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025",
@@ -1709,7 +1706,7 @@
           "factor:rsz_ordinary_remuneration_cy2024_to_cy2025_observed"
         ]
       },
-      "notes": "Dependent diagnostic: compared, never fitted. RSZ's ordinary remuneration plus premiums for 2025. RSZ publishes both in thousands of euros, so each has weight 1,000. Severance and simple departure holiday pay are left out. It isn't independent of our inputs: both RSZ factors in reference_aging.json read the same ordinary total, as reuses_inputs says. The euro wage column has no producer. It waits for Max's answer to d4552: a yes would let a transport quantile map write it from RSZ/ONSS's daily-wage classes.",
+      "notes": "Dependent diagnostic: compared, never fitted. RSZ's ordinary remuneration plus premiums for 2025. RSZ publishes both in thousands of euros, so each has weight 1,000. Severance and simple departure holiday pay are left out. It isn't independent of our inputs: both RSZ factors in reference_aging.json read the same ordinary total, as reuses_inputs says. be.earnings.map writes the euro pay column from RSZ/ONSS's daily-wage classes, and be.evidence.work_income_diagnostics compares it.",
       "period_match_policy": "exact",
       "value_operation": "linear_combination",
       "value_operands": [
