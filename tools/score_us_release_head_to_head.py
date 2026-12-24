@@ -1431,7 +1431,7 @@ def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
     builds one reformed tax-benefit system for each reform among its specs
     (``release._materialize_target_frame_and_rows``), about 0.45 GB each that the
     engine keeps registered until the slice is scored, so a chunk holding all
-    of them would not fit the 6 GiB US certification plans for each
+    of them would not fit the memory cap US certification gives each
     post-export worker (microcosm#1889). A chunk ends before a spec of a
     second reform. No specs give one empty chunk.
     """
@@ -2273,8 +2273,8 @@ def score_loaded_artifact(
     )
     if parallel_chunks is not None:
         # The workers read the slices from their files, so this process
-        # keeps no frame of the build while they score: US certification
-        # plans 6 GiB for the certifying process then.
+        # keeps no frame of the build while they score: US certification's
+        # plan counts the certifying process and the workers, not this one.
         del artifact, base_frame
     try:
         for chunk_index, (start, stop) in enumerate(chunk_ranges):

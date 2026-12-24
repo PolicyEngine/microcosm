@@ -20,7 +20,6 @@ battery decides, where it blocks, is in
 
 from __future__ import annotations
 
-import importlib
 import inspect
 import json
 from dataclasses import replace
@@ -29,7 +28,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build import FitWeightRecord
 from microcosm.build.check_registry import check_bindings
 from microcosm.build.check_run import StageResult, open_check_run, run_stage
 from microcosm.build.country_spec import load_gates_manifest
@@ -38,10 +36,9 @@ from microcosm.build.gate_battery import (
     GateBatteryBlockedError,
     GateStatus,
 )
-from microcosm.build.gates import UNWEIGHTED_KIND, GateResult
+from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import battery_bindings
 from microcosm.build.us_runtime.battery_bindings import (
-    FRAME,
     US_CHECK_SPECS,
     declared_value,
     resolve_reference,
@@ -49,32 +46,21 @@ from microcosm.build.us_runtime.battery_bindings import (
     us_part_digests,
     us_part_manifest,
 )
-from microcosm.build.us_runtime.gate_shadow import (
-    GateBatteryShadow,
-    LegacyVerdict,
-    active_gate_shadow,
-    shadow_file_paths,
-    shadow_gate,
-    shadow_value,
-)
 from microcosm.build.us_runtime.take_up import US_TAKE_UP_SHARE_BAND
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
-from test_support.microcosm_build.us_gate_shadow import (
+from test_support.microcosm_build.us_tool_checks import (
+    entry_sites,
     load_us_gate_tool,
-    shadow_wiring,
 )
 
-#: The parts of us/checks.json, each wired in its tool.
-WIRED_PARTS = ("base", "pool", "national", "local")
-#: The part its tool still runs in shadow; the battery decides base's,
-#: national's and local's.
-SHADOW_PARTS = ("pool",)
+#: The parts of us/checks.json, each run by its tool's check run.
+WIRED_PARTS = ("base", "pool", "release_check_preflight", "national", "local")
 
 #: Each part's pinned digests. They move only when the part's entries,
 #: parameters, stages or the manifest's policy line do. The policy line's
 #: shadow sentence moved every part's manifest digest and fingerprint
-#: (review of #1635, round 3). One check file per country (1.1 · 4) moved
+#: (review of #1635, round 3), and its removal moved them again (2.1 · 3). One check file per country (1.1 · 4) moved
 #: them all: a part's stages are named part.step, its entries' keys are
 #: check and stage, and its policy line names the part. The pool's
 #: immigration check and the national and local parts' humanitarian bands
@@ -88,27 +74,48 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "82a93d3db3502f89bc728432119b8ded9b72479d0388ae133c68a69dc5191393"
+            "a12b0a140ce89d83acec09d3ab804d3ea3aa439e24593295a8ae54fe2d05cf0f"
         ),
         "policy_sha256": (
             "01ce79f94d949bc7ed888b85125a55f52f5d18bb4e3e8beb34d460a0f0e106f6"
         ),
         "spec_fingerprint": (
-            "7da031fb23189caac85251f32ff3a917ef2b19997b6d0bae054a4dd9046007cd"
+            "df318ec715e2455ba916c5cb1136e65225967a41328cd2bd11834ff1dfeae8f0"
         ),
     },
     "pool": {
         # Moved by the policy text's rewrite (review of #2023).
         # Moved by each entry naming its own check, with no check parameter.
+        # Moved by the pool's own stages, the block-location entry's run
+        # condition and the legacy two-spine agreement's entry (2.1 · 3).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "cfe7c8431eda5c2cabd88e4e7c5e39c7f38df981954eedacab20be7b1c5442f7"
+            "49494f61c7ea695ddd7890936067079e76bf4436b7360b7f252acdcf8d38229c"
         ),
         "policy_sha256": (
-            "58a0ac02fe9f3dce7243c222c9a122b4d04efef16a14b212f80fd8b5ad4289a3"
+            "64e65a3fb804c198244bf659d4207ad501654b65c7746017fe9aaa2613b8ec16"
         ),
         "spec_fingerprint": (
-            "a62760a0ed68d8afa79f41f3d42f2c0f3894ec73cd8855e14ea1459123007a31"
+            "6323b7ac4fbd7e34de5af8f1cde4323c12765fe2dfaf5a48ef43004ee930c19b"
+        ),
+    },
+    "release_check_preflight": {
+        # Route A's release-check preflight, whose checks became entries
+        # (2.1 · 3).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
+        "gates_manifest_sha256": (
+            "7388a79c4a564e98e4b1ec6585f02a327d509c0ad61b4752027d66414e4f8e42"
+        ),
+        "policy_sha256": (
+            "1a0743495c7f80a49bc9d18d30ea96f59b9089219710d5b583d510e587fdbfba"
+        ),
+        "spec_fingerprint": (
+            "fba7a95e2ca1a038acf5ca7e34c4c265ca6ae02d4939e5c56a6eab1df2240a9a"
         ),
     },
     "national": {
@@ -136,14 +143,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "c156f98f21bf94453d06ea8731630ca1d8b26662521810364097aab34ff47e53"
+            "9c8378e6a31614bd3ff9fccac04d3bfeae97e2e9998c2273abcb5acb89b08c20"
         ),
         "policy_sha256": (
             "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
         ),
         "spec_fingerprint": (
-            "b39d5905dc4fcf459bae74d82fa21e1b54984c15f80bd5bd22c376bcd41bf10f"
+            "ed6b67fdbec46a83c2fb43c71ae519c8bdfb038b1205c233ea7c0bcb4159c6f2"
         ),
     },
     "local": {
@@ -160,14 +169,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the policy text dropping its sentence on tools that had
+        # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "d424e0377e0814eb5d562bfdbfebbc3f8bb1187a183a39f35faf597af9d79ec4"
+            "252b7295fdbf1f2470f11b2a3632dc166cd7b82becddd6628d36b9acc7a31b20"
         ),
         "policy_sha256": (
             "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
         ),
         "spec_fingerprint": (
-            "3f8ca6a29173d056a358c800f6e1c4e8c1960aaa9941331211f8c94151a0a779"
+            "f545c76bc94426294bdf60bbbd6c3b5c5dfa981a04caba1455b22f414128c4e7"
         ),
     },
 }
@@ -464,184 +475,16 @@ def test_one_check_name_has_one_spec(monkeypatch) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Wiring: every entry has a site, calling the gate its binding calls
+# Wiring: every entry runs at a place of its tool
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("part", WIRED_PARTS)
-def test_every_entry_is_wired_at_a_site_calling_its_gate(part) -> None:
-    declared = {entry.id: entry for entry in _entries(part)}
-    sites = shadow_wiring(part)
-    unknown = sorted({entry_id for entry_id, _, _ in sites} - set(declared))
-    assert not unknown, unknown
-    assert {entry_id for entry_id, _, _ in sites} == set(declared)
-    tool = vars(load_us_gate_tool(part))
-    for entry_id, reference, where in sites:
-        entry = declared[entry_id]
-        if reference is None or entry.gate == SHARED_AUDIT_CHECK:
-            continue
-        spec = US_CHECK_SPECS[entry.gate]
-        name = reference.removeprefix("tool:")
-        if reference.startswith("tool:") and name not in tool:
-            # The site imports the gate inside its function, so the binding
-            # names the gate's own module instead.
-            assert spec.gate.endswith(f":{name}"), (entry_id, where, spec.gate)
-            continue
-        if spec.gate != reference:
-            # The check calls the function on its own module, and the site
-            # calls the same function object under the name its own module
-            # imported it as.
-            assert not spec.gate.startswith("tool:"), (entry_id, where, spec.gate)
-            assert spec.gate.endswith(f":{name.rpartition(':')[2]}"), (
-                entry_id,
-                where,
-                reference,
-                spec.gate,
-            )
-            assert resolve_reference(reference, tool=tool) is resolve_reference(
-                spec.gate, tool=None
-            ), (entry_id, where, reference, spec.gate)
-            continue
-        assert spec.gate == reference, (entry_id, where, reference, spec.gate)
-
-
-# ---------------------------------------------------------------------------
-# Fault injection: one failure per gate, identical in both, in its phase
-# ---------------------------------------------------------------------------
-
-
-def _shadow(tmp_path, part: str) -> GateBatteryShadow:
-    report, comparison = shadow_file_paths(tmp_path, part)
-    return GateBatteryShadow(
-        us_part_manifest(part),
-        part=part,
-        release_id=f"{part}-fault-injection",
-        report_path=report,
-        comparison_path=comparison,
-        registry=_registry(part),
-    )
-
-
-def _evidence(spec) -> EvidenceContext:
-    """Evidence of the right shape; the injected gate ignores its values."""
-
-    return EvidenceContext(
-        frame=object() if spec.needs_frame else None,
-        artifacts={key: object() for key in spec.artifact_keys},
-    )
-
-
-def _fault_cases(part: str):
-    return [pytest.param(part, entry.id, id=entry.id) for entry in _check_entries(part)]
-
-
-@pytest.mark.parametrize(
-    ("part", "entry_id"),
-    [case for part in SHADOW_PARTS for case in _fault_cases(part)],
-)
-@pytest.mark.parametrize("fault", ["fails", "crashes"])
-def test_an_injected_fault_fails_both_verdicts_alike(
-    tmp_path, monkeypatch, part, entry_id, fault
-) -> None:
-    tool = vars(load_us_gate_tool(part))
-    shadow = _shadow(tmp_path, part)
-    entry = next(entry for entry in shadow.gates.gates if entry.id == entry_id)
-    spec = US_CHECK_SPECS[entry.gate]
-    namespace, _, gate_name = spec.gate.partition(":")
-    target = tool if namespace == "tool" else vars(importlib.import_module(namespace))
-    lines = (f"{entry_id}: injected failure.",)
-
-    failing = GateResult(name=spec.legacy_name, passed=False, failures=lines)
-
-    def injected(*args, **kwargs):
-        if fault == "crashes":
-            raise KeyError(f"{entry_id}: injected crash")
-        if spec.refusals:
-            raise spec.refusals[0](lines[0])
-        return {
-            "result": failing,
-            "failures": list(lines),
-            "failures_and_details": (list(lines), {}),
-            "result_and_details": (failing, {}),
-            "failure_or_none": lines[0],
-            "mapping": {"passed": False, "failures": list(lines)},
-        }[spec.returns]
-
-    monkeypatch.setitem(target, gate_name, injected)
-    evidence = _evidence(spec)
-
-    def today():
-        return target[gate_name](
-            *(
-                evidence.frame if source == FRAME else evidence.artifacts[source]
-                for source in spec.positional
-            ),
-        )
-
-    # Today's verdict as each kind of site reads it.
-    verdicts = {
-        "result": LegacyVerdict.from_result,
-        "receipt": lambda value: LegacyVerdict.from_failures(()),
-        "failures": LegacyVerdict.from_failures,
-        "failures_and_details": lambda value: LegacyVerdict.from_failures(value[0]),
-        "result_and_details": lambda value: LegacyVerdict.from_result(value[0]),
-        "failure_or_none": lambda value: LegacyVerdict.from_failures(
-            [] if value is None else [value]
-        ),
-        "mapping": lambda value: LegacyVerdict.from_failures(
-            () if value["passed"] else value["failures"]
-        ),
-    }
-    expected = (KeyError,) if fault == "crashes" else spec.refusals
-    with active_gate_shadow(shadow):
-        if expected:
-            with pytest.raises(expected):
-                shadow_value(
-                    entry_id,
-                    today,
-                    evidence,
-                    verdict=verdicts[spec.returns],
-                    refusals=spec.refusals,
-                )
-        else:
-            shadow_value(entry_id, today, evidence, verdict=verdicts[spec.returns])
-    outcome = shadow.outcome(entry_id)
-    assert outcome is not None and outcome.status is GateStatus.FAILED
-    assert outcome.entry.phase == entry.phase
-    if fault == "fails":
-        assert outcome.result.failures == lines
-    else:
-        assert "evaluation_error" in outcome.result.details
-    assert shadow.differences() == ()
-
-
-@pytest.mark.parametrize("part", ["pool"])
-def test_the_shared_weights_audit_fails_both_verdicts_alike(tmp_path, part) -> None:
-    shadow = _shadow(tmp_path, part)
-    tool = vars(load_us_gate_tool(part))
-    records = [FitWeightRecord("us_puf_tax_detail_support", UNWEIGHTED_KIND)]
-    with active_gate_shadow(shadow):
-        result = shadow_gate(
-            f"us_{part}_weights_audit",
-            lambda: tool["weights_audit_gate"](records),
-            EvidenceContext(artifacts={"fit_weight_records": records}),
-        )
-    assert not result.passed
-    outcome = shadow.outcome(f"us_{part}_weights_audit")
-    assert outcome.status is GateStatus.FAILED
-    assert outcome.result.failures == result.failures
-    assert shadow.differences() == ()
-
-
-@pytest.mark.parametrize("part", ["pool"])
-def test_the_audit_site_calls_the_shared_bindings_own_gate(part) -> None:
-    # The us_weights_audit check calls the shared fit weight audit on its
-    # own module, never a tool global, so the tool must call that same
-    # object. The base builder's audit site calls no gate: its check run does.
-    tool = load_us_gate_tool(part)
-    reference = US_CHECK_SPECS[SHARED_AUDIT_CHECK].gate
-    assert reference == "microcosm.build.gates:weights_audit_gate"
-    assert tool.weights_audit_gate is resolve_reference(reference, tool=None)
+def test_every_entry_runs_at_a_place_of_its_tool(part) -> None:
+    declared = {entry.id for entry in _entries(part)}
+    sites = {entry_id for entry_id, _ in entry_sites(part)}
+    assert not sorted(sites - declared), sorted(sites - declared)
+    assert sites == declared
 
 
 def _altered_base_manifest(entry_id: str, **parameters):

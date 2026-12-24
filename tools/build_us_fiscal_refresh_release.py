@@ -9735,7 +9735,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
         runs a consumer's own pass when that consumer opens; here every one
         runs now, in the consumers' order, so no baseline engine is built in
         this process while workers run (each worker's cap is sized for reform
-        passes, and the plan gives this process 6 GiB while they run). A
+        passes, and the plan counts one peak for this process beside them). A
         consumer's own pass that raises is kept, with its traceback as a note
         and without its frames, and raised when that consumer opens; a refused
         batch file, or an error raised while the build is being interrupted
@@ -25781,7 +25781,8 @@ def _score_against_comparison_build(
     scores the targets of at most one JCT tax-expenditure reform at a time,
     as a post-export reform unit does. Measured on the national release's
     current build, a comparison worker's peak was 2.87 to 3.68 GiB, under
-    the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
+    the post-export checks' cap, at least 4.0 GiB at batches of 2,000
+    households (``docs/us-release-build-rule.md``).
     A rerun reuses a kept scorecard that scored the same two H5s, feed,
     crosswalk, target options and filing units at this commit. The
     scorecard is copied into the release directory, which the release

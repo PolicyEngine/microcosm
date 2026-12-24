@@ -1,7 +1,7 @@
 {
   "version": 1,
   "country": "us",
-  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. Once a tool has switched, the battery decides its scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. A tool that has not switched runs its scope in shadow: its own gates still decide the run's exit, and it records where the battery's verdict differs. docs/gate-battery-contract.md names the tools that have switched, and any stop a switched tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
+  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. The battery decides each scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. docs/gate-battery-contract.md names any stop a tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
   "stages": [
     {
       "name": "base.relationship_inputs"
@@ -112,13 +112,22 @@
       "name": "base.location"
     },
     {
-      "name": "pool.assembled"
+      "name": "pool.location"
     },
     {
-      "name": "pool.transferred"
+      "name": "pool.hours_worked"
+    },
+    {
+      "name": "pool.weights_audit"
+    },
+    {
+      "name": "pool.immigration"
     },
     {
       "name": "pool.end"
+    },
+    {
+      "name": "release_check_preflight.inputs"
     },
     {
       "name": "national.validation_input_coverage"
@@ -1215,7 +1224,7 @@
     {
       "id": "us_pool_puma_ladder",
       "check": "us_puma_ladder",
-      "stage": "pool.assembled",
+      "stage": "pool.location",
       "criticality": "release_blocking",
       "parameters": {
         "assign_tract": false,
@@ -1228,20 +1237,24 @@
           0.65
         ]
       },
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the household PUMA ladder right after assembly, on a cold run; with block_v1 it runs beside the block draw's gate and shares its raise. Raises at once today. A resumed run re-reads its checkpointed receipt instead."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the household PUMA ladder right after assembly, on a cold run; with block_v1 it runs on the located households beside the block draw's check. A failure stops the build at this stage. A resumed run carries the stage from the assembled checkpoint's check results."
     },
     {
       "id": "us_pool_block_location",
       "check": "us_block_location",
-      "stage": "pool.assembled",
+      "stage": "pool.location",
       "criticality": "release_blocking",
       "parameters": {},
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every written geography equals the block ladder's lookup of its block. Runs on block_v1 cold runs only, where it shares one raise with the PUMA ladder."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every written geography equals the block ladder's lookup of its block. Runs on block_v1 cold runs only; a failure stops the build at this stage.",
+      "applies_when": {
+        "condition": "location_rule_block_v1",
+        "otherwise": "the legacy location rule draws no block"
+      }
     },
     {
       "id": "us_pool_hours_worked",
       "check": "us_hours_worked_signal",
-      "stage": "pool.transferred",
+      "stage": "pool.hours_worked",
       "criticality": "release_blocking",
       "parameters": {
         "worked_share_band": [
@@ -1253,15 +1266,36 @@
           45.0
         ]
       },
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: hours worked on the CPS evidence projection, inside the pool runtime's source preparation. Raises at once today. Skipped on a resume from the transferred or simulated checkpoint, which carries its receipt."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py): hours worked on the CPS evidence projection, inside the pool runtime's source preparation. A failure stops the build at this stage. A resume from the transferred or simulated checkpoint carries the stage from that checkpoint's check results."
     },
     {
       "id": "us_pool_weights_audit",
       "check": "us_weights_audit",
-      "stage": "pool.transferred",
+      "stage": "pool.weights_audit",
       "criticality": "release_blocking",
       "parameters": {},
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every gap-fill, primary-QRF and late-DAG fit resolved a weight, before the transferred checkpoint. Raises at once today; skipped as the hours gate is on a resume."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py): every gap-fill, primary-QRF and late-DAG fit resolved a weight, before the transferred checkpoint; the legacy two-spine path audits its imputation's fits here too. A failure stops the build at this stage, which a resume carries as it does the hours check."
+    },
+    {
+      "id": "us_pool_immigration_composition",
+      "check": "us_immigration_composition",
+      "stage": "pool.immigration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period, in a stage of its own that pool.end decides. A failure marks the pool gate_failed alongside the end checks."
     },
     {
       "id": "us_pool_stacked_completeness",
@@ -1269,7 +1303,7 @@
       "stage": "pool.end",
       "criticality": "release_blocking",
       "parameters": {},
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal completeness gate over the declared surface. It marks today: a failure publishes a gate_failed pool and the tool returns 1. Its GateReport(...).to_manifest() seal and the manifest shape are today's and unchanged; the battery re-evaluates it on its own."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the completeness check over the declared surface, at the end of the build. A failure publishes a gate_failed pool and the tool returns 1. Its GateReport(...).to_manifest() seal and the manifest shape are unchanged. The legacy two-spine path has no tail manifest, so its outcome there is evidence_absent."
     },
     {
       "id": "us_pool_by_origin_battery",
@@ -1292,28 +1326,79 @@
         "battery_categorical_tvd_tolerance": 0.25,
         "mass_rtol": 1e-09
       },
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal by-origin battery. It marks today, as the completeness gate does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the by-origin comparison at the end of the build. A failure marks the pool as the completeness check does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
     },
     {
-      "id": "us_pool_immigration_composition",
-      "check": "us_immigration_composition",
+      "id": "us_pool_legacy_spine_agreement",
+      "check": "us_spine_agreement",
       "stage": "pool.end",
       "criticality": "release_blocking",
-      "parameters": {
-        "non_citizen_share_band": [
-          0.03,
-          0.12
-        ],
-        "undocumented_anchor_relative_band": [
-          0.5,
-          1.6
-        ],
-        "humanitarian_target_relative_band": [
-          0.35,
-          1.5
-        ]
+      "parameters": {},
+      "applies_when": {
+        "condition": "legacy_two_spine",
+        "otherwise": "the stacked path compares its spines with the by-origin check"
       },
-      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period. A failure marks the pool gate_failed alongside the other terminal gates."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), legacy two-spine path (--legacy-two-spine): the ASEC and ACS spines agree on the pool's agreement registry, on the simulated frame. A failure writes the agreement diagnostics and a non-ready manifest and the tool returns 1."
+    },
+    {
+      "id": "us_preflight_selection_carryover",
+      "check": "us_preflight_selection_carryover",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "selection_source_supplied",
+        "otherwise": "a new lineage has no prior selection to carry over"
+      },
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the frozen selection maps onto the base pool, and the base carries the materialized PUF capital-gains tail. A failure makes the preflight exit 1."
+    },
+    {
+      "id": "us_preflight_capital_gains_tail",
+      "check": "us_preflight_capital_gains_tail",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the base pool carries the materialized PUF capital-gains own-tail. The report lists it on its own only for a new lineage; with a selection source the selection-carryover check holds the same refusal. A failure makes the preflight exit 1."
+    },
+    {
+      "id": "us_preflight_zero_support",
+      "check": "us_preflight_zero_support",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): every fiscal target the Ledger feed compiles has support in the selected pool. Without a feed, or when the selection did not map, its outcome is evidence_absent and the report lists it as skipped. A failure makes the preflight exit 1."
+    },
+    {
+      "id": "us_preflight_export_mass_parity_risk",
+      "check": "us_preflight_export_mass_parity_risk",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the release's export input-mass check, run on the base pool at its base weights against the reference record. A risk makes the preflight exit 2 when nothing blocks. Without a reference record its outcome is evidence_absent."
+    },
+    {
+      "id": "us_preflight_smoke_probe_support",
+      "check": "us_preflight_smoke_probe_support",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): every reform-coverage probe's binding inputs have support in the selected households. A probe with none makes the preflight exit 1. When the selection did not map its outcome is evidence_absent."
+    },
+    {
+      "id": "us_preflight_smoke_probe_thin_support",
+      "check": "us_preflight_smoke_probe_thin_support",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the same probe audit's at-risk rule, for a probe with thin support. Thin support makes the preflight exit 2 when nothing blocks."
+    },
+    {
+      "id": "us_preflight_spm_composition",
+      "check": "us_preflight_spm_composition",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): every SPM unit of the graded pool has a classified adult. A failure makes the preflight exit 1. A pool with no readable SPM composition inputs gives evidence_absent, which the report lists as skipped."
     },
     {
       "id": "us_national_validation_input_coverage",

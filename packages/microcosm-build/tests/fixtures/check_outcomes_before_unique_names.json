@@ -1784,7 +1784,7 @@
         "details": {},
         "evidence_sha256": null,
         "failures": [],
-        "phase": "pool.assembled",
+        "phase": "pool.location",
         "reason": null,
         "status": "passed",
         "waived": false
@@ -1808,7 +1808,7 @@
         "failures": [
           "us_hours_worked_signal_gate: stand-in failure."
         ],
-        "phase": "pool.transferred",
+        "phase": "pool.hours_worked",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1821,7 +1821,7 @@
         "failures": [
           "us_immigration_composition_gate: stand-in failure."
         ],
-        "phase": "pool.end",
+        "phase": "pool.immigration",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1834,7 +1834,7 @@
         "failures": [
           "us_puma_ladder_gate: stand-in failure."
         ],
-        "phase": "pool.assembled",
+        "phase": "pool.location",
         "reason": null,
         "status": "failed",
         "waived": false
@@ -1862,7 +1862,7 @@
         },
         "evidence_sha256": null,
         "failures": [],
-        "phase": "pool.transferred",
+        "phase": "pool.weights_audit",
         "reason": null,
         "status": "passed",
         "waived": false

@@ -2134,12 +2134,9 @@ def _uk_graph_kernels() -> MappingProxyType:
     """Every kernel the UK registries register, by ref: the spine's (the
     hermetic registry, whose stage kernels the production spine also uses)
     with its gate battery, the full build's, its gate batteries and terminal,
-    household land, certification and inspection kernels, and the national
+    household land and inspection kernels, and the national
     line's."""
 
-    from microcosm.build.uk_runtime.full_certification import (
-        register_uk_full_certification_kernel,
-    )
     from microcosm.build.uk_runtime.graph_build import register_uk_full_kernels
     from microcosm.build.uk_runtime.graph_evidence import register_spine_gate_kernel
     from microcosm.build.uk_runtime.graph_national import register_uk_national_kernels
@@ -2171,7 +2168,6 @@ def _uk_graph_kernels() -> MappingProxyType:
     register_uk_terminal_kernels(registry)
     register_uk_household_land_kernel(registry)
     register_uk_purchase_report_kernel(registry)
-    register_uk_full_certification_kernel(registry)
     register_uk_inspection_export_kernel(registry)
     register_uk_national_kernels(registry, resolver_factory=None)
     return MappingProxyType({ref: registry.get(ref) for ref in registry.refs()})
@@ -3628,9 +3624,11 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
     # alone. The gate batteries' runs evaluate through it, and each phase is
     # followed past it into the checks it declares; the national gates' run
     # evaluates through it too, and is followed past it into the UK
-    # bindings' whole reach (_whole_registry_walk). The spine and national
-    # gates' runs also open the shared check runner's run, which evaluates
-    # through it (check_run.open_check_run); the national gates' whole reach
+    # bindings' whole reach (_whole_registry_walk). The spine, national and
+    # calibrated gates' runs also open the shared check runner's run, which
+    # evaluates through it (check_run.open_check_run; the calibrated gates'
+    # since 2.1 · 2, the source preflight's stays outside it, so the dense
+    # solve's key holds none of the runner); the national gates' whole reach
     # holds release_certification, whose _manifest_digests names it (2.1 · 1).
     registry = _GATE_REGISTRY
     assert namers[registry] == {
@@ -3647,7 +3645,10 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
             {(graph_terminal.__name__, "UKFullGateKernel.run")}
         ),
         "uk.full-gates@1": frozenset(
-            {(graph_terminal.__name__, "UKFullGateKernel.run")}
+            {
+                (graph_terminal.__name__, "UKFullGateKernel.run"),
+                (check_run.__name__, "open_check_run"),
+            }
         ),
         "uk.full.national-gates@1": frozenset(
             {
