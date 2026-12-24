@@ -159,11 +159,19 @@ class HuggingFaceDatasetStorage:
             self.api = HfApi()
         return self.api
 
-    def download_file(self, path_in_repo: str, *, revision: str | None = None) -> Path:
+    def download_file(
+        self,
+        path_in_repo: str,
+        *,
+        revision: str | None = None,
+        force_download: bool = False,
+    ) -> Path:
         """Fetch one file through the Hub cache and return its local path.
 
         The bytes are never read into memory, so it serves population files
-        as well as small documents.
+        as well as small documents. With ``force_download`` the file is
+        fetched from the Hub even when cached, and a Hub that cannot be
+        reached raises instead of answering with the cached copy.
         """
 
         api = self._api()
@@ -171,11 +179,13 @@ class HuggingFaceDatasetStorage:
         if download is None:
             from huggingface_hub import hf_hub_download as download
 
+        options: dict[str, Any] = {"force_download": True} if force_download else {}
         local = download(
             repo_id=self.repo_id,
             filename=path_in_repo,
             repo_type="dataset",
             revision=revision,
+            **options,
         )
         return Path(local)
 

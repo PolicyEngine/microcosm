@@ -216,18 +216,21 @@ def _staged_manifest_at(destination: str, run_id: str) -> Mapping[str, Any] | No
     """``staged/<run ID>/staged_manifest.json`` in ``destination``, if readable.
 
     None when the file is not there or cannot be read or parsed; a failure
-    other than a missing file is also printed as a warning, since the
-    hand-over then goes ahead and the emitter compares the bundle itself.
+    other than the Hub's answer that the file is absent is also printed as a
+    warning, since the hand-over then goes ahead and the emitter compares the
+    bundle itself. The file is always fetched from the Hub, never taken from
+    a copy an earlier read left in the cache, which may name a bundle the
+    daily cleanup has deleted since.
     """
 
     path = f"{DEFAULT_STAGED_DATASET_PREFIX}/{run_id}/{STAGED_MANIFEST_FILENAME}"
     try:
         local = HuggingFaceDatasetStorage(destination, api=_hub_api()).download_file(
-            path
+            path, force_download=True
         )
         staged = json.loads(Path(local).read_text())
     except Exception as error:  # any failure leaves the comparison to the emitter
-        if not (isinstance(error, FileNotFoundError) or missing_on_hub(error)):
+        if not missing_on_hub(error):
             print(
                 f"warning: could not read {path} in {destination} ({error}); "
                 "the emitter compares the bundle with what is staged there.",
@@ -324,6 +327,7 @@ def _verified_again_message(
     *,
     folder: Path,
     artifact_root: Path | str | None,
+    repository: str | None,
     destination: str,
     run_id: str,
     build: str,
@@ -342,6 +346,8 @@ def _verified_again_message(
     command = ["microcosm-stage-release-build", str(folder)]
     if artifact_root is not None:
         command += ["--artifact-root", str(Path(artifact_root).expanduser().resolve())]
+    if repository is not None:
+        command += ["--repo-id", destination]
     command += ["--run-id", default_run_id]
     return f"{held}; stage this folder by hand under another run ID: " + " ".join(
         shlex.quote(part) for part in command
@@ -471,6 +477,7 @@ def stage_build_folder(
                 _verified_again_message(
                     folder=folder,
                     artifact_root=artifact_root,
+                    repository=repository,
                     destination=destination,
                     run_id=staged_run_id,
                     build=build,
