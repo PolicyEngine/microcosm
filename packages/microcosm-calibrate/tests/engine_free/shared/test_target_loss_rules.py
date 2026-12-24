@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import numpy as np
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 from microcosm.calibrate import relative_error_loss
 from microcosm.calibrate.target_loss_rules import (
@@ -13,6 +17,8 @@ from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
     TargetWeightRule,
     apply_family_multipliers,
+    loss_families,
+    nested_budget_levels,
     row_cap_census,
     single_cap_equivalent,
     target_loss_caps,
@@ -386,3 +392,325 @@ def test_the_census_refuses_misaligned_or_invalid_inputs() -> None:
             scales=[1.0, 0.0],
             caps=[1.0, 1.0],
         )
+
+
+# ---------------------------------------------------------------------------
+# Loss families, nests of levels and the size power
+# ---------------------------------------------------------------------------
+
+_FAMILIES = ("pop", "income", "benefit", "tax", "rent")
+_TARGETS = ("t1", "t2", "t3", "t4", "t5", "t6")
+
+
+@st.composite
+def _declared_surfaces(draw):
+    """Rows (family, contract target) and a declaration splitting some families.
+
+    Each split family lists every contract target its rows carry, under one of
+    up to three loss families, so every row of a declared family has one.
+    """
+
+    n_rows = draw(st.integers(1, 30))
+    families = draw(
+        st.lists(st.sampled_from(_FAMILIES), min_size=n_rows, max_size=n_rows)
+    )
+    targets = draw(
+        st.lists(st.sampled_from(_TARGETS), min_size=n_rows, max_size=n_rows)
+    )
+    declaration: dict[str, dict[str, tuple[str, ...]]] = {}
+    for family in sorted(draw(st.sets(st.sampled_from(sorted(set(families)))))):
+        listed = sorted(
+            {t for f, t in zip(families, targets, strict=True) if f == family}
+        )
+        owners = draw(
+            st.lists(st.integers(0, 2), min_size=len(listed), max_size=len(listed))
+        )
+        splits: dict[str, list[str]] = {}
+        for target, owner in zip(listed, owners, strict=True):
+            splits.setdefault(f"{family}_part{owner}", []).append(target)
+        declaration[family] = {name: tuple(ts) for name, ts in splits.items()}
+    return families, targets, declaration
+
+
+# A benefit family that bundles three tables, split by what the rows measure.
+_SPLIT_EXAMPLE = (
+    ["benefit"] * 4 + ["tax", "rent"],
+    [
+        "benefit.paid_band",
+        "benefit.claimants",
+        "benefit.claimants_by_age",
+        "benefit.element",
+        "tax.total",
+        None,
+    ],
+    {
+        "benefit": {
+            "benefit_payments": ("benefit.paid_band",),
+            "benefit_claimants": ("benefit.claimants", "benefit.claimants_by_age"),
+            "benefit_elements": ("benefit.element",),
+        }
+    },
+)
+# An income family split by source, with a regional table's rows gathered
+# into the source they measure.
+_GATHER_EXAMPLE = (
+    ["income"] * 4 + ["regional_rent"] * 2 + ["pop"],
+    [
+        "income.wages.count",
+        "income.wages.amount",
+        "income.rent.count",
+        "income.rent.amount",
+        "regional_rent.count",
+        "regional_rent.amount",
+        "pop.total",
+    ],
+    {
+        "income": {
+            "income_wages": ("income.wages.count", "income.wages.amount"),
+            "income_rent": ("income.rent.count", "income.rent.amount"),
+        },
+        "regional_rent": {
+            "income_rent": ("regional_rent.count", "regional_rent.amount")
+        },
+    },
+)
+
+
+@given(_declared_surfaces())
+@example(_SPLIT_EXAMPLE)
+@example(_GATHER_EXAMPLE)
+def test_each_row_takes_the_loss_family_its_declaration_lists(surface) -> None:
+    families, targets, declaration = surface
+    labels = loss_families(families, targets, declaration)
+    assert len(labels) == len(families)
+    for family, target, label in zip(families, targets, labels, strict=True):
+        if family not in declaration:
+            assert label == family
+        else:
+            assert target in declaration[family][label]
+    # level_equal over the loss families gives each one an equal share and
+    # splits it evenly among its rows.
+    weights = target_loss_weights_for_rule(
+        TargetLossRows(values=np.zeros(len(labels)), levels=labels),
+        TargetWeightRule("level_equal"),
+    )
+    counts = Counter(labels)
+    np.testing.assert_allclose(
+        weights, [1.0 / (len(counts) * counts[label]) for label in labels]
+    )
+
+
+def test_a_gathered_loss_family_holds_the_rows_of_both_families() -> None:
+    families, targets, declaration = _GATHER_EXAMPLE
+    assert loss_families(families, targets, declaration) == [
+        "income_wages",
+        "income_wages",
+        "income_rent",
+        "income_rent",
+        "income_rent",
+        "income_rent",
+        "pop",
+    ]
+
+
+@given(_declared_surfaces(), st.data())
+def test_a_declared_family_refuses_a_target_it_does_not_list(surface, data) -> None:
+    families, targets, declaration = surface
+    if not declaration:
+        return
+    family = data.draw(st.sampled_from(sorted(declaration)))
+    with pytest.raises(ValueError, match="does not list"):
+        loss_families([*families, family], [*targets, "a_new_target"], declaration)
+
+
+def test_a_declaration_refuses_a_double_listing_a_name_clash_and_misaligned_rows() -> (
+    None
+):
+    with pytest.raises(ValueError, match="listed under two loss families"):
+        loss_families(
+            ["benefit"],
+            ["benefit.paid_band"],
+            {"benefit": {"a": ("benefit.paid_band",), "b": ("benefit.paid_band",)}},
+        )
+    # A loss family may not take the name of a family it does not split.
+    with pytest.raises(ValueError, match="does not split"):
+        loss_families(
+            ["benefit", "tax"],
+            ["benefit.paid_band", "tax.total"],
+            {"benefit": {"tax": ("benefit.paid_band",)}},
+        )
+    with pytest.raises(ValueError, match="no name"):
+        loss_families(
+            ["benefit"],
+            ["benefit.paid_band"],
+            {"benefit": {"": ("benefit.paid_band",)}},
+        )
+    with pytest.raises(ValueError, match="align row for row"):
+        loss_families(["benefit", "tax"], ["benefit.paid_band"], {})
+
+
+_LEVELS = ("country", "nation", "district", "ward")
+
+
+@st.composite
+def _nested_surfaces(draw):
+    n_rows = draw(st.integers(1, 40))
+    levels = draw(st.lists(st.sampled_from(_LEVELS), min_size=n_rows, max_size=n_rows))
+    families = draw(
+        st.lists(st.sampled_from(("a", "b", "c")), min_size=n_rows, max_size=n_rows)
+    )
+    order = draw(st.permutations(_LEVELS))
+    cut = draw(st.integers(0, len(order)))
+    nests = [order[:cut]] if cut else []
+    if cut < len(order) and draw(st.booleans()):
+        nests.append(order[cut:])
+    return levels, families, [tuple(nest) for nest in nests]
+
+
+@given(_nested_surfaces())
+@example(
+    (
+        ["country"] * 3 + ["nation"] * 5 + ["district"],
+        ["a"] * 8 + ["a"],
+        [("country", "nation")],
+    )
+)
+@example(
+    (
+        ["country", "nation", "nation", "country"],
+        ["a", "a", "b", "b"],
+        [("country", "nation")],
+    )
+)
+def test_a_family_takes_one_budget_level_inside_each_nest(surface) -> None:
+    levels, families, nests = surface
+    budget = nested_budget_levels(levels, families, nests)
+    nest_of = {level: tuple(nest) for nest in nests for level in nest}
+    for level, chosen in zip(levels, budget, strict=True):
+        if level not in nest_of:
+            assert chosen == level
+        else:
+            assert chosen in nest_of[level]
+    for nest in nests:
+        for family in set(families):
+            rows = [
+                i
+                for i, (lv, f) in enumerate(zip(levels, families, strict=True))
+                if lv in nest and f == family
+            ]
+            if not rows:
+                continue
+            chosen = {budget[i] for i in rows}
+            assert len(chosen) == 1
+            (level,) = chosen
+            held = Counter(levels[i] for i in rows)
+            # The level holding most of the family's rows; a tie goes to the
+            # level listed first.
+            assert held[level] == max(held.values())
+            assert all(
+                nest.index(level) <= nest.index(other)
+                for other in nest
+                if held[other] == held[level]
+            )
+
+
+def test_a_level_in_two_nests_an_empty_nest_and_misaligned_rows_are_refused() -> None:
+    with pytest.raises(ValueError, match="more than one nest"):
+        nested_budget_levels(["country"], ["a"], [("country", "nation"), ("nation",)])
+    with pytest.raises(ValueError, match="at least one level"):
+        nested_budget_levels(["country"], ["a"], [()])
+    with pytest.raises(ValueError, match="align row for row"):
+        nested_budget_levels(["country", "nation"], ["a"], [("country", "nation")])
+
+
+@st.composite
+def _sized_rows(draw):
+    n_rows = draw(st.integers(1, 40))
+    levels = draw(
+        st.lists(st.sampled_from(_LEVELS[:3]), min_size=n_rows, max_size=n_rows)
+    )
+    families = draw(
+        st.lists(st.sampled_from(("a", "b", "c")), min_size=n_rows, max_size=n_rows)
+    )
+    values = draw(
+        st.lists(st.floats(0.0, 1e9, allow_nan=False), min_size=n_rows, max_size=n_rows)
+    )
+    bases = draw(
+        st.lists(
+            st.sampled_from((COUNT_BASIS, AMOUNT_BASIS)),
+            min_size=n_rows,
+            max_size=n_rows,
+        )
+    )
+    power = draw(st.sampled_from((0.25, 0.5, 1.0)))
+    return TargetLossRows(
+        values=values, levels=levels, families=families, bases=bases
+    ), power
+
+
+@given(_sized_rows())
+def test_the_size_power_shares_a_level_or_a_family_by_its_rows(sized) -> None:
+    rows, power = sized
+    levels, families = np.asarray(rows.levels), np.asarray(rows.families)
+    # level_equal: a level's share is in proportion to its rows ** power.
+    weights = target_loss_weights_for_rule(
+        rows, TargetWeightRule("level_equal", {"size_power": power})
+    )
+    sizes = Counter(rows.levels)
+    total = sum(n**power for n in sizes.values())
+    for level, n in sizes.items():
+        mask = levels == level
+        assert weights[mask].sum() == pytest.approx(n**power / total)
+        assert np.allclose(weights[mask], weights[mask][0])
+    # level_family_equal: each level keeps an equal share; inside it the
+    # families share it in proportion to their rows ** power, and count_power
+    # moves weight only inside a family's cell.
+    for parameters in (
+        {"size_power": power},
+        {"size_power": power, "count_power": 0.5},
+    ):
+        weights = target_loss_weights_for_rule(
+            rows, TargetWeightRule("level_family_equal", parameters)
+        )
+        assert weights.sum() == pytest.approx(1.0)
+        for level in sizes:
+            in_level = levels == level
+            assert weights[in_level].sum() == pytest.approx(1.0 / len(sizes))
+            cells = Counter(families[in_level].tolist())
+            cell_total = sum(n**power for n in cells.values())
+            for family, n in cells.items():
+                cell = in_level & (families == family)
+                assert weights[cell].sum() == pytest.approx(
+                    n**power / cell_total / len(sizes)
+                )
+
+
+@given(_sized_rows())
+def test_a_rule_without_the_size_power_keeps_its_equal_shares_exactly(sized) -> None:
+    rows, _ = sized
+    levels, families = np.asarray(rows.levels), np.asarray(rows.families)
+    level_order = list(dict.fromkeys(rows.levels))
+    expected = np.zeros(len(rows))
+    for level in level_order:
+        in_level = levels == level
+        family_order = list(dict.fromkeys(families[in_level].tolist()))
+        budget = 1.0 / (len(level_order) * len(family_order))
+        for family in family_order:
+            cell = np.flatnonzero(in_level & (families == family))
+            expected[cell] = budget / cell.size
+    np.testing.assert_array_equal(
+        target_loss_weights_for_rule(rows, TargetWeightRule("level_family_equal")),
+        expected,
+    )
+    counts = Counter(rows.levels)
+    np.testing.assert_array_equal(
+        target_loss_weights_for_rule(rows, TargetWeightRule("level_equal")),
+        [1.0 / (len(counts) * counts[level]) for level in rows.levels],
+    )
+
+
+@pytest.mark.parametrize("bad", [0, -0.5, float("inf"), True])
+def test_the_size_power_must_be_positive_and_finite(bad) -> None:
+    for name in ("level_equal", "level_family_equal"):
+        with pytest.raises(ValueError, match="positive finite"):
+            TargetWeightRule(name, {"size_power": bad})

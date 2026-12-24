@@ -1,0 +1,2882 @@
+{
+ "written": "2026-12-23",
+ "round": "two",
+ "declared": "before any round-two fit and before any held-out measure below was computed on the donor",
+ "seen_before_declaring": [
+  "All of round one's results, its held-out errors included.",
+  "Round one's support file: 7 or more children need 13.7 times their start weight.",
+  "The donor's unweighted count of people aged 15 or over by current employment status, looked at to check that the column is filled in.",
+  "Every published figure below."
+ ],
+ "reference_year": "2024",
+ "coverage_factor": {
+  "value": 1.0290472565705897,
+  "formula": "Israelis / (households x mean household size)",
+  "inputs_thousands": [
+   9749.7,
+   2979.4,
+   3.18
+  ],
+  "status": "our assumption: people outside the survey's households live in households of the same size mix"
+ },
+ "wage_map": {
+  "bands_nis_a_year": [
+   {
+    "band": "up-to-min-wage",
+    "lower": 0,
+    "upper": 69635.43000000001,
+    "share": 0.36736736736736736,
+    "mean": 26804.464991111883
+   },
+   {
+    "band": "min-wage-to-75pct-avg",
+    "lower": 69635.43000000001,
+    "upper": 102612,
+    "share": 0.13263263263263264,
+    "mean": 82328.95851116092
+   },
+   {
+    "band": "min-wage-to-75pct-avg",
+    "lower": 102612,
+    "upper": 121626.0,
+    "share": 0.06756756756756754,
+    "mean": 109930.97681023872
+   },
+   {
+    "band": "75pct-to-100pct-avg",
+    "lower": 121626.0,
+    "upper": 162168,
+    "share": 0.1171171171171171,
+    "mean": 137231.65677083717
+   },
+   {
+    "band": "1-to-2x-avg",
+    "lower": 162168,
+    "upper": 324336,
+    "share": 0.2102102102102102,
+    "mean": 224590.6270833487
+   },
+   {
+    "band": "2-to-3x-avg",
+    "lower": 324336,
+    "upper": 486504,
+    "share": 0.06206206206206206,
+    "mean": 386758.6270833487
+   },
+   {
+    "band": "3-to-4x-avg",
+    "lower": 486504,
+    "upper": 648672,
+    "share": 0.02402402402402402,
+    "mean": 548926.6270833487
+   },
+   {
+    "band": "over-4x-avg",
+    "lower": 648672,
+    "upper": null,
+    "share": 0.019019019019019017,
+    "mean": 1128541.6816833077
+   }
+  ],
+  "power": 1.5979041187015104,
+  "pareto_alpha": 2.351767,
+  "printed_mean_nis_a_month": 12511,
+  "printed_median_nis_a_month": 8551,
+  "round_one_mean_nis_a_month": 13316.886811351587,
+  "wage_total_if_every_band_fits_over_printed": {
+   "men": 1.0056655378340194,
+   "women": 0.9922808269728269
+  },
+  "source": "National Insurance Institute, survey 326, tables 33 and 42",
+  "change": "Round one spread wages evenly inside each band below the top one. Its mean ran above the printed mean. Round two bends every band by one power and passes through the printed median."
+ },
+ "self_employment_map": {
+  "bands_nis_a_year": [
+   {
+    "band": "up-to-min-wage",
+    "lower": 0,
+    "upper": 69635.43000000001,
+    "share": 0.42057942057942055,
+    "mean": 28425.691946965275
+   },
+   {
+    "band": "min-wage-to-75pct-avg",
+    "lower": 69635.43000000001,
+    "upper": 82680,
+    "share": 0.07942057942057945,
+    "mean": 74960.31890210953
+   },
+   {
+    "band": "min-wage-to-75pct-avg",
+    "lower": 82680,
+    "upper": 121626.0,
+    "share": 0.16933066933066926,
+    "mean": 98578.04211112804
+   },
+   {
+    "band": "75pct-to-100pct-avg",
+    "lower": 121626.0,
+    "upper": 162168,
+    "share": 0.08291708291708291,
+    "mean": 138175.54098673427
+   },
+   {
+    "band": "1-to-2x-avg",
+    "lower": 162168,
+    "upper": 324336,
+    "share": 0.16083916083916083,
+    "mean": 228366.16394693713
+   },
+   {
+    "band": "2-to-3x-avg",
+    "lower": 324336,
+    "upper": 486504,
+    "share": 0.04695304695304695,
+    "mean": 390534.16394693713
+   },
+   {
+    "band": "3-to-4x-avg",
+    "lower": 486504,
+    "upper": 648672,
+    "share": 0.01998001998001998,
+    "mean": 552702.1639469371
+   },
+   {
+    "band": "over-4x-avg",
+    "lower": 648672,
+    "upper": null,
+    "share": 0.01998001998001998,
+    "mean": 1270667.2458986526
+   }
+  ],
+  "power": 1.4497356169876556,
+  "pareto_alpha": 2.042889,
+  "printed_mean_nis_a_month": 11463,
+  "printed_median_nis_a_month": 6890,
+  "round_one_mean_nis_a_month": 12053.662818470948,
+  "source": "National Insurance Institute, survey 326, tables 81 and 90",
+  "use": "Family income in the held-out ratios only. No fitted total uses it. Losses count as zero."
+ },
+ "donor": {
+  "sha256": "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864",
+  "size_bytes": 2594251268,
+  "revision": "03f441158180d89646a2c0c20df16aa959bd8284",
+  "locator": "releases/microcosm-us-2024-national/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/microcosm_us_2024.h5"
+ },
+ "settings": {
+  "epochs": 3000,
+  "learning_rate": 0.05,
+  "mass": "free",
+  "max_weight_ratio": 3,
+  "weight_anchor": "design",
+  "l2_lambda": 0.001,
+  "l2_basis": "chi_square"
+ },
+ "thresholds": {
+  "source_household_ess_min": 4000,
+  "max_over_positive_median_max": 5,
+  "fitted_total_within": 0.05,
+  "demography_within_nz": 0.02,
+  "cell_ess_min": 100,
+  "cell_single_donor_share_max": 0.1,
+  "source": "packages/microcosm-build/src/microcosm/build/nz/checks.json"
+ },
+ "thinning": {
+  "rule": "Keep every source household with a family of five or more children. Keep a random share of the others, so each class needs about the same weight.",
+  "start_ratio_of_7_plus": 2.5,
+  "why_it_differs_from_round_one": "Round one fitted 6 or more children as one total and set that class to need 2.5 times its start weight. Round two fits 7 or more on its own. At round one's rate that class would need about 4 times, above the cap of 3, so round two keeps fewer small families.",
+  "seeds": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10
+  ]
+ },
+ "pass_marks": {
+  "fit": "In every draw: at least 4,000 effective source households, largest over median weight at most 5, every fitted total within 5%.",
+  "held_out_percent": {
+   "points": 3,
+   "relative": 0.25,
+   "rule": "Within 3 percentage points and within a quarter of the published figure, in every draw."
+  },
+  "held_out_other": {
+   "relative": 0.1,
+   "rule": "Ratios and averages: within 10%, in every draw."
+  },
+  "topic": "US records can stand in for a topic if every held-out total in it passes.",
+  "status": "The held-out marks are our choice. New Zealand's checks have none of this kind."
+ },
+ "not_fitted": {
+  "families.children.6+": "replaced by its two parts, 6 and 7 or more",
+  "families.children_total": "follows from the fitted family counts",
+  "median_wage.total": "now an input to the wage map",
+  "median_wage.men": "follows closely from the fitted wage bands",
+  "median_wage.women": "follows closely from the fitted wage bands",
+  "workers.self_employed": "replaced by its two parts, by sex",
+  "workers.all_workers": "replaced by its two parts, by sex",
+  "other families (20,200 printed)": "siblings alone, or grandparents with grandchildren. The family builder doesn't form them"
+ },
+ "sources_that_disagree": "The bureau's survey makes lone parents 11.2% of families with children under 18 (138.4 of 1,237.0 thousand). The poverty report's records make them 15.4% (5.5 of 35.8 percent of all families). Both shares are our division. We fit the bureau's count, as in round one.",
+ "input_sha256": {
+  "plan.json": "303ff61171035ad7be6a3e8df54fe46fbf90c7dd8d1350b1e19642c13082c043",
+  "demographic-totals.json": "0ea6b516f3b8620028dcafcee4913369b8f2c5f01e92553c165fe2f5662108c7",
+  "income-totals.json": "0a22bbedde13ddc0bd89b4cc3f0a322688e1ec2c4eae3d0024c45fe1dcf690e6"
+ },
+ "totals": [
+  {
+   "id": "people.men.0-4",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 465500,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.0-4",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 0-4",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 465.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.5-9",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 470600,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.5-9",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 5-9",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 470.6,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.10-14",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 440000,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.10-14",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 10-14",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 440.0,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.15-19",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 398500,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.15-19",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 15-19",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 398.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.20-24",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 365200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.20-24",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 20-24",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 365.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.25-29",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 330300,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.25-29",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 25-29",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 330.3,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.30-34",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 310100,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.30-34",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 30-34",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 310.1,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.35-39",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 298200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.35-39",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 35-39",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 298.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.40-44",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 280400,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.40-44",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 40-44",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 280.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.45-49",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 272400,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.45-49",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 45-49",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 272.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.50-54",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 248200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.50-54",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 50-54",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 248.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.55-59",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 207200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.55-59",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 55-59",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 207.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.60-64",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 186500,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.60-64",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 60-64",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 186.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.65-69",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 171200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.65-69",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 65-69",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 171.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.70-74",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 155400,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.70-74",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 70-74",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 155.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.75-79",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 116800,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.75-79",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 75-79",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 116.8,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.80-84",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 58700,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.80-84",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 80-84",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 58.7,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.men.85+",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 62200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "sum of the printed bands 85-89, 90-94 and 95+",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.male.85-89",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 85-89",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 40.0,
+     "printed_unit": "thousands"
+    },
+    {
+     "record": "pop_age.2024.total.male.90-94",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 90-94",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 15.7,
+     "printed_unit": "thousands"
+    },
+    {
+     "record": "pop_age.2024.total.male.95+",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 95+",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 6.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.0-4",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 440200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.0-4",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 0-4",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 440.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.5-9",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 446000,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.5-9",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 5-9",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 446.0,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.10-14",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 418400,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.10-14",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 10-14",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 418.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.15-19",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 379200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.15-19",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 15-19",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 379.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.20-24",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 352500,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.20-24",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 20-24",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 352.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.25-29",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 323100,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.25-29",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 25-29",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 323.1,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.30-34",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 307100,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.30-34",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 30-34",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 307.1,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.35-39",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 298700,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.35-39",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 35-39",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 298.7,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.40-44",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 285200,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.40-44",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03a, row 40-44",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 285.2,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.45-49",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 280800,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.45-49",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 45-49",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 280.8,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.50-54",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 258000,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.50-54",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 50-54",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 258.0,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.55-59",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 217600,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.55-59",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 55-59",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 217.6,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.60-64",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 204400,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.60-64",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 60-64",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 204.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.65-69",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 194900,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.65-69",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 65-69",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 194.9,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.70-74",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 182600,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.70-74",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 70-74",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 182.6,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.75-79",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 144500,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.75-79",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 75-79",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 144.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.80-84",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 79500,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.80-84",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 80-84",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 79.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "people.women.85+",
+   "family": "people_age_sex",
+   "role": "fit",
+   "value": 99600,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "sum of the printed bands 85-89, 90-94 and 95+",
+   "sources": [
+    {
+     "record": "pop_age.2024.total.female.85-89",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 85-89",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 61.1,
+     "printed_unit": "thousands"
+    },
+    {
+     "record": "pop_age.2024.total.female.90-94",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 90-94",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 27.0,
+     "printed_unit": "thousands"
+    },
+    {
+     "record": "pop_age.2024.total.female.95+",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.3 Population of Israelis, by population group, religion, sex and age",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_03.xlsx",
+     "location": "sheet ST02-03b, row 95+",
+     "file_sha256": "543caa013f490488d01ec4db8f3da347f29ce846af44f6ac03555d51391279d3",
+     "retrieved": "2026-12-23",
+     "printed_value": 11.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.1",
+   "family": "households_size",
+   "role": "fit",
+   "value": 652433,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.1",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 21.28,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.2",
+   "family": "households_size",
+   "role": "fit",
+   "value": 774764,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.2",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 25.27,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.3",
+   "family": "households_size",
+   "role": "fit",
+   "value": 423407,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.3",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 13.81,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.4",
+   "family": "households_size",
+   "role": "fit",
+   "value": 464797,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.4",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 15.16,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.5",
+   "family": "households_size",
+   "role": "fit",
+   "value": 399492,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.5",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 13.03,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.6",
+   "family": "households_size",
+   "role": "fit",
+   "value": 186409,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.6",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 6.08,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "households.size.7+",
+   "family": "households_size",
+   "role": "fit",
+   "value": 164028,
+   "unit": "households",
+   "period": "2024",
+   "derivation": "printed share times printed total, times the coverage factor",
+   "sources": [
+    {
+     "record": "hh_size.2024.total.pct.7+",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 5.35,
+     "printed_unit": "percent"
+    },
+    {
+     "record": "hh.2024.total.count",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.43 Households, by size of household, religion and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_43.xlsx",
+     "location": "sheet ST02-43a, block total, row 2024",
+     "file_sha256": "30ec411946ae241c613a23c3af541bb552ae0ac560f73b3c4b5f595deedd1fd1",
+     "retrieved": "2026-12-23",
+     "printed_value": 2979.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "families.children.1",
+   "family": "families_children",
+   "role": "fit",
+   "value": 382889,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.1",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 382889,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.children.2",
+   "family": "families_children",
+   "role": "fit",
+   "value": 393128,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.2",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 393128,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.children.3",
+   "family": "families_children",
+   "role": "fit",
+   "value": 276205,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.3",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 276205,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.children.4",
+   "family": "families_children",
+   "role": "fit",
+   "value": 115980,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.4",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 115980,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.children.5",
+   "family": "families_children",
+   "role": "fit",
+   "value": 52406,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.5",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 52406,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.children.6",
+   "family": "families_children",
+   "role": "fit",
+   "value": 27828,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.6",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 27828,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.children.7+",
+   "family": "families_children",
+   "role": "fit",
+   "value": 31047,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii_child.2024.families.7+",
+     "publisher": "National Insurance Institute of Israel (המוסד לביטוח לאומי)",
+     "title": "Statistical monthly, table 6.2.1 Families receiving child allowance, by number of children in the family",
+     "url": "https://www.btl.gov.il/SiteCollectionDocuments/btl/Publications/Rivon%20Statisti/EXCELL/F060201.XLS",
+     "location": "row 2024",
+     "file_sha256": "5624108a24f63a787dc95683fc4658cc954febc46983e024ddab3a398e1a5f90",
+     "retrieved": "2026-12-23",
+     "printed_value": 31047,
+     "printed_unit": "count"
+    }
+   ]
+  },
+  {
+   "id": "families.type.lone_parent_youngest_0_17",
+   "family": "families_type",
+   "role": "fit",
+   "value": 142420,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "printed count times the coverage factor",
+   "sources": [
+    {
+     "record": "fam_type.2024.total.lone_parent_youngest_0_17",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 26, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 138.4,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "families.type.couple_youngest_0_17",
+   "family": "families_type",
+   "role": "fit",
+   "value": 1130511,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "printed count times the coverage factor",
+   "sources": [
+    {
+     "record": "fam_type.2024.total.couple_youngest_0_17",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 21, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 1098.6,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "families.type.couple_no_children",
+   "family": "families_type",
+   "role": "fit",
+   "value": 628748,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "printed count times the coverage factor",
+   "sources": [
+    {
+     "record": "fam_type.2024.total.couple_no_children",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 18, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 611.0,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.up-to-min-wage",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 684195,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-up-to-min-wage-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 31.8,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.min-wage-to-75pct-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 376522,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-min-wage-to-75pct-avg-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 17.5,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.75pct-to-100pct-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 247429,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-75pct-to-100pct-avg-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 11.5,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.1-to-2x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 507767,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-1-to-2x-avg-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 23.6,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.2-to-3x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 187185,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-2-to-3x-avg-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 8.7,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.3-to-4x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 81759,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-3-to-4x-avg-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 3.8,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.men.over-4x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 68850,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (100.1), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-over-4x-avg-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 7",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 3.2,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "wages.men",
+   "family": "wage_total",
+   "role": "fit",
+   "value": 393585829584,
+   "unit": "NIS a year",
+   "period": "2024",
+   "derivation": "printed mean times printed count times 12",
+   "sources": [
+    {
+     "record": "nii-employees-wage-mean-month-in-year-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 15229,
+     "printed_unit": "NIS per month"
+    },
+    {
+     "record": "nii-employees-wage-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 7",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2153708,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.up-to-min-wage",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 927401,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-up-to-min-wage-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 41.5,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.min-wage-to-75pct-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 502808,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-min-wage-to-75pct-avg-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 22.5,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.75pct-to-100pct-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 268164,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-75pct-to-100pct-avg-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 12,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.1-to-2x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 411185,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-1-to-2x-avg-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 18.4,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.2-to-3x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 84919,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-2-to-3x-avg-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 3.8,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.3-to-4x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 22347,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-3-to-4x-avg-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 1,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "employees.women.over-4x-avg",
+   "family": "employees_wage_band",
+   "role": "fit",
+   "value": 15643,
+   "unit": "employees",
+   "period": "2024",
+   "derivation": "printed share over the sum of printed shares (99.9), times the printed count",
+   "sources": [
+    {
+     "record": "nii-employees-wage-share-month-in-year-over-4x-avg-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 42",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/42.xlsx",
+     "location": "table 42, worksheet row 8",
+     "file_sha256": "8374fa6747160263bb5d9626c0e64b014034490ded9dcff9c8c265b5c9d1fc54",
+     "retrieved": "2026-12-23",
+     "printed_value": 0.7,
+     "printed_unit": "% of people in the row"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "wages.women",
+   "family": "wage_total",
+   "role": "fit",
+   "value": 264895604352,
+   "unit": "NIS a year",
+   "period": "2024",
+   "derivation": "printed mean times printed count times 12",
+   "sources": [
+    {
+     "record": "nii-employees-wage-mean-month-in-year-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 9888,
+     "printed_unit": "NIS per month"
+    },
+    {
+     "record": "nii-employees-wage-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 33",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/33.xlsx",
+     "location": "table 33, worksheet row 8",
+     "file_sha256": "1e6ec7c1bf6fd7a5e0ea7d4f4f01320a954036dbe4bec7b86f28ebcc4d2a2de5",
+     "retrieved": "2026-12-23",
+     "printed_value": 2232467,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "families.type.couple_youngest_18_plus",
+   "family": "families_type",
+   "role": "fit",
+   "value": 319519,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "sum of the two printed counts, times the coverage factor",
+   "sources": [
+    {
+     "record": "fam_type.2024.total.couple_youngest_18_24",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 22, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 196.0,
+     "printed_unit": "thousands"
+    },
+    {
+     "record": "fam_type.2024.total.couple_youngest_25plus",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 23, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 114.5,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "families.type.lone_parent_youngest_18_plus",
+   "family": "families_type",
+   "role": "fit",
+   "value": 156621,
+   "unit": "families",
+   "period": "2024",
+   "derivation": "sum of the two printed counts, times the coverage factor",
+   "sources": [
+    {
+     "record": "fam_type.2024.total.lone_parent_youngest_18_24",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 27, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 64.2,
+     "printed_unit": "thousands"
+    },
+    {
+     "record": "fam_type.2024.total.lone_parent_youngest_25plus",
+     "publisher": "Central Bureau of Statistics, Israel (הלשכה המרכזית לסטטיסטיקה)",
+     "title": "Statistical Abstract of Israel 2025, no. 76, table 2.46 Families, by type of family, type of household, size of family and population group",
+     "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_46.xlsx",
+     "location": "sheet ST02-46, row 28, column Total (thousands)",
+     "file_sha256": "8b4eafe3c6b50f9dc9451361892e4128e293a821a22dd20af80f4a3dc102233b",
+     "retrieved": "2026-12-23",
+     "printed_value": 88.0,
+     "printed_unit": "thousands"
+    }
+   ]
+  },
+  {
+   "id": "workers.self_employed.men",
+   "family": "workers",
+   "role": "fit",
+   "value": 404656,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii-self-emp-own-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 81",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/81.xlsx",
+     "location": "table 81, worksheet row 7",
+     "file_sha256": "d95adff6946428cd902da4b26ba5681f34859b7bbcbdd890ee6c297c86e152f7",
+     "retrieved": "2026-12-23",
+     "printed_value": 404656,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "workers.all_workers.men",
+   "family": "workers",
+   "role": "fit",
+   "value": 2451161,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii-all-workers-count-men-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 1",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/1.xlsx",
+     "location": "table 1, worksheet row 7",
+     "file_sha256": "538d80efa783247a4db09712774fe64e413a699bfbe25b3e98bc87fd29fe1d97",
+     "retrieved": "2026-12-23",
+     "printed_value": 2451161,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "workers.self_employed.women",
+   "family": "workers",
+   "role": "fit",
+   "value": 234579,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii-self-emp-own-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 81",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/81.xlsx",
+     "location": "table 81, worksheet row 8",
+     "file_sha256": "d95adff6946428cd902da4b26ba5681f34859b7bbcbdd890ee6c297c86e152f7",
+     "retrieved": "2026-12-23",
+     "printed_value": 234579,
+     "printed_unit": "people"
+    }
+   ]
+  },
+  {
+   "id": "workers.all_workers.women",
+   "family": "workers",
+   "role": "fit",
+   "value": 2391474,
+   "unit": "people",
+   "period": "2024",
+   "derivation": "as printed, in single units",
+   "sources": [
+    {
+     "record": "nii-all-workers-count-women-2024",
+     "publisher": "National Insurance Institute of Israel",
+     "title": "Survey 326 appendix, table 1",
+     "url": "https://www.btl.gov.il/Publications/survey/Documents/seker_326/1.xlsx",
+     "location": "table 1, worksheet row 8",
+     "file_sha256": "538d80efa783247a4db09712774fe64e413a699bfbe25b3e98bc87fd29fe1d97",
+     "retrieved": "2026-12-23",
+     "printed_value": 2391474,
+     "printed_unit": "people"
+    }
+   ]
+  }
+ ],
+ "held_out": [
+  {
+   "id": "earners.head_25_64.none",
+   "topic": "Earners in the family",
+   "name": "No earner, head aged 25-64",
+   "value": 8.5,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "as printed",
+   "printed": 8.5,
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "page 32, text and figure 12"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many people work, by sex, and how many families of each type there are. It doesn't fix how earners combine in a family."
+  },
+  {
+   "id": "earners.head_25_64.one",
+   "topic": "Earners in the family",
+   "name": "One earner, head aged 25-64",
+   "value": 39.9,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "as printed",
+   "printed": 39.9,
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "page 32, text and figure 12"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many people work, by sex, and how many families of each type there are. It doesn't fix how earners combine in a family."
+  },
+  {
+   "id": "earners.head_25_64.two_or_more",
+   "topic": "Earners in the family",
+   "name": "Two or more earners, head aged 25-64",
+   "value": 51.6,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "as printed",
+   "printed": 51.6,
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "page 32, text and figure 12"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many people work, by sex, and how many families of each type there are. It doesn't fix how earners combine in a family."
+  },
+  {
+   "id": "earners.all.one",
+   "topic": "Earners in the family",
+   "name": "One earner, all families",
+   "value": 38.7,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "as printed",
+   "printed": 38.7,
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 6b, page 62"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many people work, by sex, and how many families of each type there are. It doesn't fix how earners combine in a family."
+  },
+  {
+   "id": "earners.all.two_or_more",
+   "topic": "Earners in the family",
+   "name": "Two or more earners, all families",
+   "value": 39.3,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "as printed",
+   "printed": 39.3,
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 6b, page 62"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many people work, by sex, and how many families of each type there are. It doesn't fix how earners combine in a family."
+  },
+  {
+   "id": "income.four_or_more_over_one_to_three",
+   "topic": "Income by kind of family",
+   "name": "4 or more children, over 1 to 3 children",
+   "value": 0.7497379776731276,
+   "unit": "ratio",
+   "period": "2024",
+   "derivation": "our ratio of two printed averages. The published income is from work, occupational pensions and capital. The donor's is from work only, because we have no Israeli map for the rest",
+   "printed": [
+    262529,
+    350161
+   ],
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 1b, pages 56-57, economic income per family, 2024"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes total wages by sex, not which families earn them."
+  },
+  {
+   "id": "income.five_or_more_over_one_to_three",
+   "topic": "Income by kind of family",
+   "name": "5 or more children, over 1 to 3 children",
+   "value": 0.6313095975851108,
+   "unit": "ratio",
+   "period": "2024",
+   "derivation": "our ratio of two printed averages. The published income is from work, occupational pensions and capital. The donor's is from work only, because we have no Israeli map for the rest",
+   "printed": [
+    221060,
+    350161
+   ],
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 1b, pages 56-57, economic income per family, 2024"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes total wages by sex, not which families earn them."
+  },
+  {
+   "id": "income.lone_parent_over_with_children",
+   "topic": "Income by kind of family",
+   "name": "Lone parents, over all families with children",
+   "value": 0.5841416644496722,
+   "unit": "ratio",
+   "period": "2024",
+   "derivation": "our ratio of two printed averages. The published income is from work, occupational pensions and capital. The donor's is from work only, because we have no Israeli map for the rest",
+   "printed": [
+    195417,
+    334537
+   ],
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 1b, pages 56-57, economic income per family, 2024"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes total wages by sex, not which families earn them."
+  },
+  {
+   "id": "income.one_earner_over_two",
+   "topic": "Income by kind of family",
+   "name": "One earner, over two or more earners",
+   "value": 0.3921511412368841,
+   "unit": "ratio",
+   "period": "2024",
+   "derivation": "our ratio of two printed averages. The published income is from work, occupational pensions and capital. The donor's is from work only, because we have no Israeli map for the rest",
+   "printed": [
+    163958,
+    418099
+   ],
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 1b, pages 56-57, economic income per family, 2024"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes total wages by sex, not which families earn them."
+  },
+  {
+   "id": "older.alone",
+   "topic": "Older people living alone",
+   "name": "People aged 65 or over living alone",
+   "value": 38.2,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "as printed. The report's family is a single person or a couple, with or without children, so an older person who lives with grown children may count as alone. The donor measure uses the same family",
+   "printed": 38.2,
+   "source": {
+    "publisher": "National Insurance Institute of Israel",
+    "title": "Poverty and income inequality report 2024 (December 2025)",
+    "url": "https://www.btl.gov.il/Publications/oni_report/Documents/dohahoni2024.pdf",
+    "file_sha256": "d58df3f74351d6e5091e696c0d1f0d368646ab4b95403358dd9ac663b137b36e",
+    "retrieved": "2026-12-23",
+    "location": "appendix table 14a, page 74"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes people by age and sex, one-person households and couples without children, not living alone by age."
+  },
+  {
+   "id": "employed_women.children.none",
+   "topic": "Mothers' employment",
+   "name": "Women with no child under 15",
+   "value": 49.954672820174714,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    1212.3,
+    2426.8
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.children.1",
+   "topic": "Mothers' employment",
+   "name": "Mothers of 1 child under 15",
+   "value": 78.64553314121036,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    272.9,
+    347.0
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.children.2",
+   "topic": "Mothers' employment",
+   "name": "Mothers of 2",
+   "value": 80.02906976744185,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    275.3,
+    344.0
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.children.3",
+   "topic": "Mothers' employment",
+   "name": "Mothers of 3",
+   "value": 78.45088706187798,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    181.3,
+    231.1
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.children.4+",
+   "topic": "Mothers' employment",
+   "name": "Mothers of 4 or more",
+   "value": 72.57971014492753,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    125.2,
+    172.5
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.youngest.0-1",
+   "topic": "Mothers' employment",
+   "name": "Mothers, youngest child 0-1",
+   "value": 74.93652520856003,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    206.6,
+    275.7
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.youngest.2-4",
+   "topic": "Mothers' employment",
+   "name": "Mothers, youngest child 2-4",
+   "value": 76.93591455273697,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    230.5,
+    299.6
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.youngest.5-9",
+   "topic": "Mothers' employment",
+   "name": "Mothers, youngest child 5-9",
+   "value": 80.67984738120013,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    232.6,
+    288.3
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_women.youngest.10-14",
+   "topic": "Mothers' employment",
+   "name": "Mothers, youngest child 10-14",
+   "value": 80.04329004329004,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of the printed employed women by the printed women",
+   "printed": [
+    184.9,
+    231.0
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Labour Force Survey 2024, publication 1988, table 6.1",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2026/lfs24_1988/t06_01.pdf",
+    "file_sha256": "ada953360c4d1adf2330b31ca61a5af11b52dde97b07c78ae4af958aa8140093",
+    "retrieved": "2026-12-23",
+    "location": "table 6.1, block GRAND TOTAL, employed persons and total, thousands"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes how many women had wages in the year. It doesn't use current employment or tie work to children."
+  },
+  {
+   "id": "employed_homes.any",
+   "topic": "Employment in the household",
+   "name": "Households with an employed person",
+   "value": 79.4,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 79.4,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 16"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "employed_homes.one",
+   "topic": "Employment in the household",
+   "name": "One employed, of those",
+   "value": 41.0,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 41.0,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 15"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "employed_homes.two",
+   "topic": "Employment in the household",
+   "name": "Two employed, of those",
+   "value": 43.2,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 43.2,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 15"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "employed_homes.three_or_more",
+   "topic": "Employment in the household",
+   "name": "Three or more employed, of those",
+   "value": 15.7,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 15.7,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 15"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "employed_homes.with_children",
+   "topic": "Employment in the household",
+   "name": "Households with children, with an employed person",
+   "value": 95.5,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 95.5,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 17"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "employed_homes.children_with_none",
+   "topic": "Employment in the household",
+   "name": "Children in households with no employed person",
+   "value": 5.2,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 5.2,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 17"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "employed_homes.children_with_one",
+   "topic": "Employment in the household",
+   "name": "Children with one employed person, of those with any",
+   "value": 31.5,
+   "unit": "percent",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 31.5,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 17"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "children_per_home.one",
+   "topic": "Employment in the household",
+   "name": "Children per household, one employed person",
+   "value": 2.64,
+   "unit": "children",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 2.64,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 18, households with children"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "children_per_home.two",
+   "topic": "Employment in the household",
+   "name": "Children per household, two employed persons",
+   "value": 2.51,
+   "unit": "children",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 2.51,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 18, households with children"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "children_per_home.three_or_more",
+   "topic": "Employment in the household",
+   "name": "Children per household, three or more",
+   "value": 1.78,
+   "unit": "children",
+   "period": "2023",
+   "derivation": "as printed",
+   "printed": 1.78,
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Households: economic characteristics and housing density, based on the Labour Force Survey 2023, publication 1963, main findings",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/1963/intro_e.pdf",
+    "file_sha256": "a73232b151aee5d7479295b1c92a6c7d3b5be4c9922a641009287c6385400071",
+    "retrieved": "2026-12-23",
+    "location": "page 18, households with children"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes workers by sex and households by size. It doesn't use current employment or how earners combine in a household."
+  },
+  {
+   "id": "lone_parents.women",
+   "topic": "Who lone parents are",
+   "name": "Lone parents who are women",
+   "value": 82.0086705202312,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of two printed counts, in thousands",
+   "printed": [
+    113.5,
+    138.4
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Statistical Abstract of Israel 2025, no. 76, table 2.47",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_47.xlsx",
+    "file_sha256": "62d3c253e7320401b67f1954c7b1f34f807c8791888a2675f295323d36f7d22c",
+    "retrieved": "2026-12-23",
+    "location": "row GRAND TOTAL and the rows named, families with youngest child 0-17"
+   },
+   "does_a_fitted_total_bear_on_it": "Barely. The fit fixes the number of lone-parent families and people by age and sex, not who the lone parents are."
+  },
+  {
+   "id": "lone_parents.under_35",
+   "topic": "Who lone parents are",
+   "name": "Lone parents aged up to 34",
+   "value": 13.945086705202312,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of two printed counts, in thousands",
+   "printed": [
+    19.3,
+    138.4
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Statistical Abstract of Israel 2025, no. 76, table 2.47",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_47.xlsx",
+    "file_sha256": "62d3c253e7320401b67f1954c7b1f34f807c8791888a2675f295323d36f7d22c",
+    "retrieved": "2026-12-23",
+    "location": "row GRAND TOTAL and the rows named, families with youngest child 0-17"
+   },
+   "does_a_fitted_total_bear_on_it": "Barely. The fit fixes the number of lone-parent families and people by age and sex, not who the lone parents are."
+  },
+  {
+   "id": "lone_parents.55_or_over",
+   "topic": "Who lone parents are",
+   "name": "Lone parents aged 55 or over",
+   "value": 7.369942196531791,
+   "unit": "percent",
+   "period": "2024",
+   "derivation": "our division of two printed counts, in thousands",
+   "printed": [
+    10.2,
+    138.4
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Statistical Abstract of Israel 2025, no. 76, table 2.47",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_47.xlsx",
+    "file_sha256": "62d3c253e7320401b67f1954c7b1f34f807c8791888a2675f295323d36f7d22c",
+    "retrieved": "2026-12-23",
+    "location": "row GRAND TOTAL and the rows named, families with youngest child 0-17"
+   },
+   "does_a_fitted_total_bear_on_it": "Barely. The fit fixes the number of lone-parent families and people by age and sex, not who the lone parents are."
+  },
+  {
+   "id": "lone_parents.children",
+   "topic": "Who lone parents are",
+   "name": "Children under 18 per lone-parent family",
+   "value": 1.7384393063583814,
+   "unit": "children",
+   "period": "2024",
+   "derivation": "our division of two printed counts, in thousands",
+   "printed": [
+    240.6,
+    138.4
+   ],
+   "source": {
+    "publisher": "Central Bureau of Statistics, Israel",
+    "title": "Statistical Abstract of Israel 2025, no. 76, table 2.47",
+    "url": "https://www.cbs.gov.il/he/publications/DocLib/2025/2.ShnatonPopulation/st02_47.xlsx",
+    "file_sha256": "62d3c253e7320401b67f1954c7b1f34f807c8791888a2675f295323d36f7d22c",
+    "retrieved": "2026-12-23",
+    "location": "row GRAND TOTAL and the rows named, families with youngest child 0-17"
+   },
+   "does_a_fitted_total_bear_on_it": "Partly. The fit fixes families by number of children and lone-parent families, not the two together."
+  }
+ ]
+}

@@ -36,9 +36,26 @@ every vector sums to one):
     are sub-aggregates of the UK rows, are weighted twice over. A family with
     a single nation-level row takes a whole family share on that row, and an
     England-only family sits in ``nation_region`` because its geography is
-    England. This double budget is known and kept for now (review of
-    microcosm#1124), so that the K=15 build changes only K against the K=25
-    candidate; assigning each family to one grain is the alternative.
+    England. This double budget was known and kept (review of
+    microcosm#1124), so that the K=15 build changed only K against the K=25
+    candidate; ``nation_nested_loss_family_sqrt_count`` gives each such family one
+    budget instead.
+``nation_nested_loss_family_sqrt_count``
+    ``nation_grain_family_equal_sqrt_count`` with two changes, both read from
+    declarations. A national row of a family that
+    :data:`UK_LOCAL_LOSS_FAMILY_SOURCES` names weighs in its loss family
+    (:func:`uk_local_loss_families`), so the SPI's income sources weigh as
+    they do in the national solve. And the
+    national and ``nation_region`` grains form one nest
+    (:data:`UK_LOCAL_NESTS`): a family's rows in the two take one budget, in
+    the grain that holds most of them
+    (:func:`~microcosm.calibrate.target_loss_rules.nested_budget_levels`).
+    Local rows keep their census families and their grains.
+``nation_nested_loss_family_sized_sqrt_count``
+    ``nation_nested_loss_family_sqrt_count`` with each family's share inside
+    a grain sized by its row count to the power
+    :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILY_SIZE_POWER`,
+    instead of equal. Each grain keeps its equal share.
 ``*_sqrt_count``
     Inside each (grain, family) cell the count rows share the cell's count
     budget in proportion to ``max(|value|, 1) ** 0.5`` (the US value-weight
@@ -71,17 +88,26 @@ from microcosm.build.uk_runtime.local_doctrine import (
     uk_local_target_loss_weights,
 )
 from microcosm.build.uk_runtime.local_targets import AREA_TYPES, area_groups_from_codes
+from microcosm.build.uk_runtime.loss_families import (
+    UK_LOSS_FAMILIES,
+    UK_LOSS_FAMILY_SIZE_POWER,
+)
 from microcosm.calibrate.geography_constants import UK_WIDE_GEOGRAPHY_IDS
 from microcosm.calibrate.target_loss_rules import (
     TargetLossRows,
     TargetWeightRule,
+    loss_families,
+    nested_budget_levels,
     target_loss_weights_for_rule,
 )
 
 __all__ = [
     "NATIONAL_GRAIN",
     "NATION_REGION_GRAIN",
+    "UK_LOCAL_LOSS_FAMILY_RULES",
     "UK_LOCAL_NATION_LEVEL_RULES",
+    "UK_LOCAL_LOSS_FAMILY_SOURCES",
+    "UK_LOCAL_NESTS",
     "UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS",
     "UK_TARGET_WEIGHT_RULE_VERSION",
     "UKStageTargetWeighting",
@@ -95,6 +121,7 @@ __all__ = [
     "UK_LOCAL_LOSS_SCALE_FLOORS",
     "uk_family_loss_share_floor_receipt",
     "uk_family_floored_loss_scales",
+    "uk_local_loss_families",
     "uk_target_rows",
     "uk_target_rows_from_problem",
     "uk_target_rows_from_targets",
@@ -128,6 +155,16 @@ UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS: Mapping[str, TargetWeightRule] = (
             "nation_grain_family_equal_sqrt_count": TargetWeightRule(
                 "level_family_equal", {"count_power": UK_LOCAL_COUNT_POWER}
             ),
+            "nation_nested_loss_family_sqrt_count": TargetWeightRule(
+                "level_family_equal", {"count_power": UK_LOCAL_COUNT_POWER}
+            ),
+            "nation_nested_loss_family_sized_sqrt_count": TargetWeightRule(
+                "level_family_equal",
+                {
+                    "count_power": UK_LOCAL_COUNT_POWER,
+                    "size_power": UK_LOSS_FAMILY_SIZE_POWER,
+                },
+            ),
         }
     )
 )
@@ -136,8 +173,42 @@ UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS: Mapping[str, TargetWeightRule] = (
 #: ``nation_region``. Under the others every national row weighs in the
 #: national level.
 UK_LOCAL_NATION_LEVEL_RULES = frozenset(
-    {"nation_grain_family_equal", "nation_grain_family_equal_sqrt_count"}
+    {
+        "nation_grain_family_equal",
+        "nation_grain_family_equal_sqrt_count",
+        "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
+    }
 )
+#: The rules under which a national row weighs in its loss family
+#: (:func:`uk_local_loss_families`) and
+#: each family takes one budget inside each nest of :data:`UK_LOCAL_NESTS`.
+UK_LOCAL_LOSS_FAMILY_RULES = frozenset(
+    {
+        "nation_nested_loss_family_sqrt_count",
+        "nation_nested_loss_family_sized_sqrt_count",
+    }
+)
+#: The register families of
+#: :data:`~microcosm.build.uk_runtime.loss_families.UK_LOSS_FAMILIES` whose
+#: loss families the local loss-family rules read: the SPI's income sources
+#: and Scotland's property rows. Universal Credit's national rows stay one
+#: family in the local solve (María's ruling of 2026-12-16); the national
+#: solve weighs its three loss families. Read in the local solve as well, on
+#: the stored problem of the K=5 pooled dense build (December 2026), the
+#: three families brought all 110 UK-wide Universal Credit rows within 10%
+#: (106 to 109 without them). But in each of three paired chains they moved
+#: two ONS household composition rows further from their targets, lone
+#: parents with dependent children by 1.0 to 2.3 pp and couples with three
+#: or more children by 0.9 to 2.2 pp, and lowered the size selection's
+#: lone-person share by 0.1 pp.
+UK_LOCAL_LOSS_FAMILY_SOURCES: tuple[str, ...] = (
+    "hmrc_spi",
+    "hmrc_spi_scotland_property",
+)
+#: The grains whose rows are sub-aggregates of one another: the UK-wide rows
+#: and the rows of its nations and English regions.
+UK_LOCAL_NESTS: tuple[tuple[str, ...], ...] = ((NATIONAL_GRAIN, NATION_REGION_GRAIN),)
 #: The reviewed scale rule of the UK local solve: the canonical target-defined
 #: default (``max(|target|, 1)``) with a floor per local count family whose
 #: cells are too thin for a unit-scale miss to mean anything. microcosm#1240
@@ -176,7 +247,9 @@ class UKTargetRows:
     ``"national"`` for every national row; ``family`` the census family
     (local) or the register family (national); ``geography`` the area code
     (local) or the national geography id; ``measure`` the local metric or
-    the national ``ledger_measure_unit``; ``values`` the target values.
+    the national ``ledger_measure_unit``; ``contract_target`` the national
+    row's ``contract_target_id`` (empty for a local row and for a national
+    row without one); ``values`` the target values.
     """
 
     names: tuple[str, ...]
@@ -185,11 +258,19 @@ class UKTargetRows:
     family: tuple[str, ...]
     geography: tuple[str, ...]
     measure: tuple[str, ...]
+    contract_target: tuple[str, ...]
     values: np.ndarray
 
     def __post_init__(self) -> None:
         n = len(self.names)
-        for label in ("local", "grain", "family", "geography", "measure"):
+        for label in (
+            "local",
+            "grain",
+            "family",
+            "geography",
+            "measure",
+            "contract_target",
+        ):
             if len(getattr(self, label)) != n:
                 raise ValueError(
                     f"target rows: {label} has {len(getattr(self, label))} "
@@ -237,6 +318,7 @@ class UKTargetRows:
             family=tuple(self.family[i] for i in positions),
             geography=tuple(self.geography[i] for i in positions),
             measure=tuple(self.measure[i] for i in positions),
+            contract_target=tuple(self.contract_target[i] for i in positions),
             values=self.values[index],
         )
 
@@ -254,7 +336,7 @@ def uk_target_rows(
     ``metric``; its ``family`` falls back to the census classifier of its
     metric. A national row needs a ``family``; its geography is the local
     spelling ``geography_id`` or the Ledger ``ledger_geography_id``, its basis
-    the ``ledger_measure_unit``.
+    the ``ledger_measure_unit``, its contract target the ``contract_target_id``.
     """
 
     names = tuple(str(name) for name in names)
@@ -269,6 +351,7 @@ def uk_target_rows(
     family: list[str] = []
     geography: list[str] = []
     measure: list[str] = []
+    contract_target: list[str] = []
     for name, row, is_local in zip(names, rows, flags, strict=True):
         area_type = row.get("area_type")
         if is_local:
@@ -292,6 +375,7 @@ def uk_target_rows(
             family.append(str(declared))
             geography.append(code)
             measure.append(metric)
+            contract_target.append("")
         else:
             if area_type in AREA_TYPES:
                 raise ValueError(
@@ -304,6 +388,7 @@ def uk_target_rows(
                 str(row.get("geography_id") or row.get("ledger_geography_id") or "")
             )
             measure.append(str(row.get("ledger_measure_unit") or ""))
+            contract_target.append(str(row.get("contract_target_id") or ""))
     return UKTargetRows(
         names=names,
         local=flags,
@@ -311,6 +396,7 @@ def uk_target_rows(
         family=tuple(family),
         geography=tuple(geography),
         measure=tuple(measure),
+        contract_target=tuple(contract_target),
         values=np.asarray(values, dtype=np.float64),
     )
 
@@ -487,14 +573,46 @@ def uk_family_floored_loss_scales(
     return scales, receipt
 
 
+def uk_local_loss_families(
+    families: Sequence[str], contract_target_ids: Sequence[str | None]
+) -> list[str]:
+    """Each national row's loss family under the local loss-family rules.
+
+    The part of the UK declaration that :data:`UK_LOCAL_LOSS_FAMILY_SOURCES`
+    names; a row of any other family keeps its register family.
+    """
+
+    return loss_families(
+        families,
+        contract_target_ids,
+        {family: UK_LOSS_FAMILIES[family] for family in UK_LOCAL_LOSS_FAMILY_SOURCES},
+    )
+
+
+def _loss_families(rows: UKTargetRows) -> tuple[str, ...]:
+    """Each row's loss family: a national row's declared one, a local row's own."""
+
+    national = [index for index, local in enumerate(rows.local) if not local]
+    labels = list(rows.family)
+    declared = uk_local_loss_families(
+        [rows.family[index] for index in national],
+        [rows.contract_target[index] for index in national],
+    )
+    for index, label in zip(national, declared, strict=True):
+        labels[index] = label
+    return tuple(labels)
+
+
 def uk_target_loss_rows(rows: UKTargetRows, *, rule: str) -> TargetLossRows:
     """What each UK row is, as the shared rule ``rule`` names reads it.
 
     The level is the row's weighting grain (a BRMA row weighs in the
     local-authority grain; under a nation rule a nation or region row leaves
-    the national grain). The basis is read only for a rule with a count
-    power, so a rule without one still accepts a row whose basis is not
-    declared.
+    the national grain). Under a loss-family rule a national row's family is
+    its loss family, and a family's rows in one nest of grains take the
+    nest's level that holds most of them. The basis is read only for a rule
+    with a count power, so a rule without one still accepts a row whose basis
+    is not declared.
     """
 
     if rule not in UK_LOCAL_TARGET_WEIGHT_RULES:
@@ -503,10 +621,15 @@ def uk_target_loss_rows(rows: UKTargetRows, *, rule: str) -> TargetLossRows:
             f"got {rule!r}."
         )
     declaration = UK_LOCAL_TARGET_WEIGHT_RULE_DECLARATIONS[rule]
+    levels = _rule_grains(rows, nation=rule in UK_LOCAL_NATION_LEVEL_RULES)
+    families = rows.family
+    if rule in UK_LOCAL_LOSS_FAMILY_RULES:
+        families = _loss_families(rows)
+        levels = tuple(nested_budget_levels(levels, families, UK_LOCAL_NESTS))
     return TargetLossRows(
         values=rows.values,
-        levels=_rule_grains(rows, nation=rule in UK_LOCAL_NATION_LEVEL_RULES),
-        families=rows.family,
+        levels=levels,
+        families=families,
         bases=(
             uk_target_value_basis(rows)
             if declaration.parameters.get("count_power") is not None
@@ -647,7 +770,9 @@ def uk_target_loss_weight_receipt(
 
     ``loss_share`` is a cell's share of the total weight (the share of the
     loss it carries at equal misses); ``equal_share`` what it would carry
-    with every target weighted equally.
+    with every target weighted equally. A cell's ``grain`` and ``family`` are
+    the level and family the rule sets its budget on: under a loss-family
+    rule, a national row's loss family in its nest's level.
     """
 
     weights = np.asarray(weights, dtype=np.float64)
@@ -657,13 +782,13 @@ def uk_target_loss_weight_receipt(
         )
     total = float(weights.sum())
     n = len(rows)
-    nation_rule = rule in UK_LOCAL_ROW_METADATA_RULES and rule.startswith("nation_")
-    grains = np.asarray(_rule_grains(rows, nation=nation_rule), dtype=object)
-    families = np.asarray(rows.family, dtype=object)
+    # The levels, families and bases the rule's budgets are set on.
+    loss_rows = uk_target_loss_rows(rows, rule=rule)
+    grains = np.asarray(loss_rows.levels, dtype=object)
+    families = np.asarray(loss_rows.families, dtype=object)
     nations = np.asarray(_nations(rows.geography), dtype=object)
-    sqrt_count = rule in UK_LOCAL_ROW_METADATA_RULES and rule.endswith("_sqrt_count")
     bases = (
-        np.asarray(uk_target_value_basis(rows), dtype=object) if sqrt_count else None
+        None if loss_rows.bases is None else np.asarray(loss_rows.bases, dtype=object)
     )
 
     def cell(mask: np.ndarray) -> dict[str, object]:

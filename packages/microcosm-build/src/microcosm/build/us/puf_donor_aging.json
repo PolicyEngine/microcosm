@@ -1,0 +1,354 @@
+{
+  "schema_version": 1,
+  "plan_id": "us_puf_tax_detail_donor_aging.v1",
+  "description": "How each output of the processed IRS PUF donor reaches the build year before any step reads donor levels (microcosm#1248; rulings R1 to R17 of 16 December 2026). A group's leg takes a published anchor (the TY2023 SOI amount per carrier, aged to the build year by the targets' own factor), a residual of a published parent line, or the AGI per return index from the level that the donor's file carries. Other dollar columns follow their bases. Flags and years are not aged. The two contribution columns are replaced by the retirement contributions stage. The donor build refuses a donor whose outputs this file does not cover exactly.",
+  "source_year": 2015,
+  "anchor_year": 2023,
+  "record_sets": {
+    "table_1_1": "irs_soi.ty2023.table_1_1",
+    "table_1_4": "irs_soi.ty2023.table_1_4",
+    "historic_table_2": "irs_soi.ty2023.historic_table_2.us"
+  },
+  "index": {
+    "agi_per_return": {
+      "description": "AGI per return: the targets' default projection (ruling R4).",
+      "anchor": {
+        "record_set": "table_1_1",
+        "amount": "adjusted_gross_income",
+        "returns": "return_count"
+      },
+      "source_year_level": {
+        "adjusted_gross_income": 10210310102000.0,
+        "return_count": 150493263.0,
+        "source": "IRS SOI Table 1.1, tax year 2015, all returns: the archived generator's soi.csv at commit 42ed5d45 (docs/evidence/us-puf-donor-uprating/archived/soi_targets_42ed5d45.csv.gz)."
+      }
+    }
+  },
+  "carried": {
+    "agi_per_return": {
+      "factor": 1.3559989182295513,
+      "description": "The archived generator's AGI per return growth from TY2015 to TY2021 (its REMAINING_VARIABLES list)."
+    },
+    "itemized_two_percent": {
+      "factor": 1.126162419264,
+      "description": "The archived generator's flat 2% a year for six years, TY2015 to TY2021 (its itemized deductions)."
+    },
+    "not_aged": {
+      "factor": 1.0,
+      "description": "The archived generator does not age the field: the column holds TY2015 amounts."
+    }
+  },
+  "gate": {
+    "description": "Before aging, every index leg's checks compare the donor's regular records with the TY2015 source field times the carried factor (microcosm#1248's per-record test). A record matches when the difference is at most rtol times the larger of 1 and the expected value. The share is over the records where the field or the donor value is nonzero. The donor build refuses a check below its share.",
+    "min_match_share": 0.99,
+    "rtol": 1e-09
+  },
+  "groups": [
+    {
+      "name": "wages",
+      "members": ["employment_income_before_lsr"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "wages_salaries_amount", "returns": "wages_salaries_returns"}
+      ],
+      "related_measures": [["historic_table_2", "wages_salaries_amount"]]
+    },
+    {
+      "name": "schedule_c",
+      "members": ["self_employment_income_before_lsr", "sstb_self_employment_income_before_lsr"],
+      "legs": [
+        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "schedule_c_income_amount", "returns": "schedule_c_income_returns", "note": "Historic Table 2 gives only the net of income less loss, so one factor ages both signs, and the receipt gives each sign's level. When chronicle#346 adds Table 1.4's business income and loss lines, the group moves to separate pos and neg anchors, as partnership and s_corporation have."}
+      ]
+    },
+    {
+      "name": "taxable_interest",
+      "members": ["taxable_interest_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "taxable_interest_amount", "returns": "taxable_interest_returns"}
+      ],
+      "related_measures": [["historic_table_2", "taxable_interest_amount"]]
+    },
+    {
+      "name": "tax_exempt_interest",
+      "members": ["tax_exempt_interest_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "tax_exempt_interest_amount", "returns": "tax_exempt_interest_returns", "note": "Table 1.4 reads the line since chronicle#474 (ruling R1: Table 1.4 first); before the feed's re-pin to Chronicle b3e7b412 the anchor was the Historic Table 2 US row."}
+      ],
+      "related_measures": [["historic_table_2", "tax_exempt_interest_amount"]]
+    },
+    {
+      "name": "qualified_dividends",
+      "members": ["qualified_dividend_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "qualified_dividends_amount", "returns": "qualified_dividends_returns"}
+      ],
+      "related_measures": [["historic_table_2", "qualified_dividends_amount"]]
+    },
+    {
+      "name": "non_qualified_dividends",
+      "members": ["non_qualified_dividend_income"],
+      "legs": [
+        {"leg": "signed", "basis": "residual", "parent_members": ["qualified_dividend_income", "non_qualified_dividend_income"], "parent_leg": "pos", "record_set": "table_1_4", "amount": "ordinary_dividends_amount", "returns": "ordinary_dividends_returns", "note": "SOI publishes no non-qualified dividend line: one factor brings ordinary dividends (qualified plus non-qualified) to their published level. The leg is signed because the archived generator aged ordinary and qualified dividends by different factors, so their difference is negative on some records; those records take the same factor."}
+      ],
+      "related_measures": [["historic_table_2", "ordinary_dividends_amount"]]
+    },
+    {
+      "name": "net_capital_gain",
+      "members": ["short_term_capital_gains", "long_term_capital_gains_before_response"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "net_capital_gains_amount", "returns": "net_capital_gains_returns"},
+        {"leg": "neg", "basis": "index", "carried": "agi_per_return", "note": "The feed has no net capital loss line, and the QRF finalize clips long-term gains at zero (ruling R14: the gain leg only is anchored until that issue closes).", "gate": [
+          {"columns": ["short_term_capital_gains"], "field": "P22250"},
+          {"columns": ["long_term_capital_gains_before_response"], "field": "P23250"}
+        ]}
+      ],
+      "related_measures": [["historic_table_2", "net_capital_gains_amount"]]
+    },
+    {
+      "name": "capital_gain_distributions",
+      "members": ["non_sch_d_capital_gains"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "capital_gain_distributions_amount", "returns": "capital_gain_distributions_returns"}
+      ]
+    },
+    {
+      "name": "taxable_pensions",
+      "members": ["taxable_private_pension_income", "taxable_public_pension_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "taxable_pension_income_amount", "returns": "taxable_pension_income_returns"}
+      ],
+      "related_measures": [["historic_table_2", "taxable_pension_income_amount"]]
+    },
+    {
+      "name": "taxable_ira_distributions",
+      "members": ["taxable_ira_distributions"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "taxable_ira_distributions_amount", "returns": "taxable_ira_distributions_returns"}
+      ],
+      "related_measures": [["historic_table_2", "taxable_ira_distributions_amount"]]
+    },
+    {
+      "name": "social_security",
+      "members": ["social_security_retirement", "social_security_disability", "social_security_dependents", "social_security_survivors"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "total_social_security_amount", "returns": "total_social_security_returns", "note": "Table 1.4's total Social Security benefits (Form 1040 line 6a in tax year 2023; chronicle#497), the gross benefits that E02400 holds. The release's SSA rescale stays (ruling R8)."}
+      ]
+    },
+    {
+      "name": "alimony_received",
+      "members": ["alimony_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "alimony_received_amount", "returns": "alimony_received_returns"}
+      ]
+    },
+    {
+      "name": "alimony_paid",
+      "members": ["alimony_expense"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "alimony_paid_amount", "returns": "alimony_paid_returns"}
+      ]
+    },
+    {
+      "name": "salt_refund",
+      "members": ["salt_refund_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "taxable_state_local_income_tax_refunds_amount", "returns": "taxable_state_local_income_tax_refunds_returns", "note": "Table 1.4's taxable refunds of state and local income taxes (chronicle#497), the line of E00700 (ruling R16). A refund is income only of its carriers in both years, so the published level per carrier applies to the donor's carriers. No target sets how many records carry one, so the donor keeps its TY2015 share of carriers. Fewer returns itemize after 2017, so fewer report a taxable refund: the anchor corrects the level per carrier, not that count."}
+      ]
+    },
+    {
+      "name": "charitable_cash",
+      "members": ["charitable_cash_donations"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4).", "gate": [{"columns": ["charitable_cash_donations"], "field": "E19800"}]}
+      ]
+    },
+    {
+      "name": "charitable_non_cash",
+      "members": ["charitable_non_cash_donations"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4).", "gate": [{"columns": ["charitable_non_cash_donations"], "field": "E20100"}]}
+      ]
+    },
+    {
+      "name": "real_estate_taxes",
+      "members": ["real_estate_taxes"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4).", "gate": [{"columns": ["real_estate_taxes"], "field": "E18500"}]}
+      ]
+    },
+    {
+      "name": "interest_paid",
+      "members": ["home_mortgage_interest", "investment_interest_expense"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "itemized_two_percent", "note": "Schedule A amount: only itemizers report it. After the 2017 tax law, fewer and richer filers itemize, so a published amount per itemizer does not describe the donor's TY2015 itemizers, and an anchor would inflate them. The index ages the amount instead (ruling R4). The donor splits E19200 into its two components before aging; the split conserves the field.", "gate": [
+          {"columns": ["home_mortgage_interest", "investment_interest_expense"], "field": "E19200", "min_match_share": 0.75, "rtol": 1e-06, "note": "The archived structural mortgage conversion divides deductible interest by the deductible share where balances exceed the cap, so about a quarter of the records sit above the aged field (microcosm#1248)."}
+        ]}
+      ]
+    },
+    {
+      "name": "form_4952_investment_income",
+      "members": ["investment_income_elected_form_4952"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["investment_income_elected_form_4952"], "field": "E58990"}]}
+      ]
+    },
+    {
+      "name": "student_loan_interest",
+      "members": ["student_loan_interest"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "Stays on the AGI index (ruled 17 Dec 2026, an exception to ruling R16): Table 1.4's student loan interest deduction (chronicle#497) is of tax year 2023, in the federal payment pause (interest resumed on 1 September 2023), so an anchor would carry the pause's level into the build year. It anchors when the feed holds a tax year outside the pause.", "gate": [{"columns": ["student_loan_interest"], "field": "E03210"}]}
+      ]
+    },
+    {
+      "name": "educator_expense",
+      "members": ["educator_expense"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["educator_expense"], "field": "E03220"}]}
+      ]
+    },
+    {
+      "name": "qualified_tuition_expenses",
+      "members": ["qualified_tuition_expenses"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["qualified_tuition_expenses"], "field": "E03230"}]}
+      ]
+    },
+    {
+      "name": "casualty_loss",
+      "members": ["casualty_loss"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["casualty_loss"], "field": "E20500"}]}
+      ]
+    },
+    {
+      "name": "unreimbursed_employee_expenses",
+      "members": ["unreimbursed_business_employee_expenses"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["unreimbursed_business_employee_expenses"], "field": "E20400"}]}
+      ]
+    },
+    {
+      "name": "rental",
+      "members": ["rental_income"],
+      "legs": [
+        {"leg": "signed", "basis": "anchor", "record_set": "historic_table_2", "amount": "rental_royalty_income_amount", "returns": "rental_royalty_income_returns", "note": "Historic Table 2 gives only the net of income less loss (rent and royalty), so one factor ages both signs, and the receipt gives each sign's level. When chronicle#346 adds Table 1.4's rent and royalty income and loss lines, the group moves to separate pos and neg anchors."}
+      ]
+    },
+    {
+      "name": "estate",
+      "members": ["estate_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "estate_trust_net_income_amount", "returns": "estate_trust_net_income_returns"},
+        {"leg": "neg", "basis": "anchor", "record_set": "table_1_4", "amount": "estate_trust_net_loss_amount", "returns": "estate_trust_net_loss_returns"}
+      ]
+    },
+    {
+      "name": "farm_schedule_j",
+      "members": ["farm_income"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["farm_income"], "field": "T27800"}]}
+      ]
+    },
+    {
+      "name": "farm_operations",
+      "members": ["farm_operations_income"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "not_aged", "note": "The feed has no Table 1.4 farm income or loss line (chronicle#346).", "gate": [{"columns": ["farm_operations_income"], "field": "E02100"}]}
+      ]
+    },
+    {
+      "name": "farm_rent",
+      "members": ["farm_rent_income"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["farm_rent_income"], "field": "E27200"}]}
+      ]
+    },
+    {
+      "name": "miscellaneous_income",
+      "members": ["miscellaneous_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "other_property_sales_net_gain_amount", "returns": "other_property_sales_net_gain_returns", "note": "E01200 is the net gain or loss of Form 4797; Table 1.4 gives the net gain and the net loss of the sales of property other than capital assets (chronicle#497)."},
+        {"leg": "neg", "basis": "anchor", "record_set": "table_1_4", "amount": "other_property_sales_net_loss_amount", "returns": "other_property_sales_net_loss_returns"}
+      ]
+    },
+    {
+      "name": "partnership",
+      "members": ["partnership_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "partnership_net_income_amount", "returns": "partnership_net_income_returns"},
+        {"leg": "neg", "basis": "anchor", "record_set": "table_1_4", "amount": "partnership_net_loss_amount", "returns": "partnership_net_loss_returns"}
+      ],
+      "related_measures": [["historic_table_2", "partnership_scorp_income_amount"]]
+    },
+    {
+      "name": "s_corporation",
+      "members": ["s_corp_income"],
+      "legs": [
+        {"leg": "pos", "basis": "anchor", "record_set": "table_1_4", "amount": "s_corporation_net_income_amount", "returns": "s_corporation_net_income_returns"},
+        {"leg": "neg", "basis": "anchor", "record_set": "table_1_4", "amount": "s_corporation_net_loss_amount", "returns": "s_corporation_net_loss_returns"}
+      ],
+      "related_measures": [["historic_table_2", "partnership_scorp_income_amount"]]
+    },
+    {
+      "name": "domestic_production",
+      "members": ["domestic_production_ald"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "note": "The deduction is repealed from TY2018.", "gate": [{"columns": ["domestic_production_ald"], "field": "E03240"}]}
+      ]
+    },
+    {
+      "name": "health_savings_account",
+      "members": ["health_savings_account_ald"],
+      "legs": [
+        {"leg": "signed", "basis": "index", "carried": "agi_per_return", "gate": [{"columns": ["health_savings_account_ald"], "field": "E03290"}]}
+      ]
+    }
+  ],
+  "follows": [
+    {"column": "long_term_capital_gains_on_collectibles", "rule": "follow", "base": "long_term_capital_gains_before_response"},
+    {"column": "unrecaptured_section_1250_gain", "rule": "follow", "base": "long_term_capital_gains_before_response"},
+    {"column": "first_home_mortgage_balance", "rule": "follow", "base": "home_mortgage_interest", "note": "The archived structural input from E19200: the balance keeps its ratio to the interest."},
+    {"column": "second_home_mortgage_balance", "rule": "follow", "base": "home_mortgage_interest", "note": "As the first mortgage balance."},
+    {"column": "passive_partnership_s_corp_income", "rule": "components", "components": [["passive_partnership", "partnership_income"], ["passive_s_corporation", "s_corp_income"]], "note": "The passive subset of line 32: each entity's passive part ages with its entity."},
+    {"column": "partnership_self_employment_net_earnings", "rule": "follow", "base": "partnership_income", "rebuild": "source_year_partnership_self_employment", "note": "The archived value mixes TY2015 Schedule SE with Schedule C at two factors. The donor rebuilds it from the TY2015 row, then ages it with partnership income (ruling R7). Synthetic records keep the processed value."},
+    {"column": "w2_wages_from_qualified_business", "rule": "positive_part_ratio", "positive_part": "of_sum", "terms": "qualified_business_income", "note": "The archived draw scales with the positive part of qualified business income."},
+    {"column": "unadjusted_basis_qualified_property", "rule": "positive_part_ratio", "positive_part": "of_sum", "terms": "qualified_business_income"},
+    {"column": "sstb_w2_wages_from_qualified_business", "rule": "positive_part_ratio", "positive_part": "of_sum", "terms": "qualified_business_income", "note": "The SSTB copy of the W-2 wage draw."},
+    {"column": "sstb_unadjusted_basis_qualified_property", "rule": "positive_part_ratio", "positive_part": "of_sum", "terms": "qualified_business_income", "note": "The SSTB copy of the UBIA draw."},
+    {"column": "qualified_reit_and_ptp_income", "rule": "positive_part_ratio", "positive_part": "of_each", "terms": "investment_exposures", "note": "The archived draw scales with the positive parts of non-qualified dividends and of partnership and S corporation income."},
+    {"column": "qualified_bdc_income", "rule": "positive_part_ratio", "positive_part": "of_each", "terms": "investment_exposures"}
+  ],
+  "term_sets": {
+    "qualified_business_income": [
+      {"bases": ["self_employment_income_before_lsr", "sstb_self_employment_income_before_lsr"], "flag": "self_employment_qualified"},
+      {"bases": ["farm_operations_income"], "flag": "farm_operations_income_would_be_qualified"},
+      {"bases": ["farm_rent_income"], "flag": "farm_rent_income_would_be_qualified"},
+      {"bases": ["rental_income"], "flag": "rental_income_would_be_qualified"},
+      {"bases": ["estate_income"], "flag": "estate_income_would_be_qualified"},
+      {"bases": ["partnership_income", "s_corp_income"], "flag": "partnership_s_corp_income_would_be_qualified", "before": "processed_partnership_s_corp"}
+    ],
+    "investment_exposures": [
+      {"bases": ["non_qualified_dividend_income"]},
+      {"bases": ["partnership_income", "s_corp_income"], "before": "processed_partnership_s_corp"}
+    ]
+  },
+  "helpers": {
+    "passive_partnership": "The partnership's passive part of line 32, (g) minus (f) of its line 28 columns (E25940 - E25920); on synthetic records, its bucket's ratio times the processed nonpassive amount.",
+    "passive_s_corporation": "The S corporation's passive part of line 32 (E26170 - E26160); on synthetic records as above.",
+    "processed_partnership_s_corp": "The processed artifact's partnership_s_corp_income, (E25980 - E25960) + (E26190 - E26180) at TY2015 levels: the value that the archived QBI draws read.",
+    "self_employment_qualified": "Self-employment income would be qualified, before the archived SSTB split: either split flag."
+  },
+  "unaged": {
+    "traditional_ira_contributions_desired": {"kind": "replaced", "stage": "retirement_contributions", "reason": "The retirement contributions stage writes this column on the PUF arm, so the donor's level never reaches the frame (ruling R17)."},
+    "self_employed_pension_contributions_desired": {"kind": "replaced", "stage": "retirement_contributions", "reason": "As the traditional IRA contributions (ruling R17)."},
+    "estate_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "farm_operations_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "farm_rent_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "partnership_s_corp_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "rental_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "self_employment_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "sstb_self_employment_income_would_be_qualified": {"kind": "structural", "reason": "A flag."},
+    "business_is_sstb": {"kind": "structural", "reason": "A flag."},
+    "first_home_mortgage_origination_year": {"kind": "structural", "reason": "A year."},
+    "second_home_mortgage_origination_year": {"kind": "structural", "reason": "A year."}
+  }
+}

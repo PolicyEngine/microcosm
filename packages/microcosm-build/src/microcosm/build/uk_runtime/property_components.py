@@ -14,7 +14,7 @@ ITTOIA 2005 s. 272A restricts and s. 274A relieves as a tax reduction. The
 restricted finance costs from the tape (``hmrc_spi_income_spine``). FRS
 landlords report ROYYR1 after show card K6, which nets mortgage payments and
 loan interest, so their profit sits below the SPI concept by the interest. The
-stage draws their finance costs from the SPI 2022-23 tape, uprated to the
+stage draws their finance costs from the SPI 2023-24 tape, uprated to the
 build period with the engine's indices for each variable, among the tape's
 landlords whose profit after restricted finance costs is positive, the analog
 of an FRS landlord reporting a profit:
@@ -94,18 +94,24 @@ from microcosm.build.uk_runtime.national_frame import (
 )
 from microcosm.build.uk_runtime.spi_income import (
     SPI_DONOR_INCOME_YEAR,
+    SPI_DONOR_RELEASE,
     SPI_INCOME_RECIPIENT_COLUMN,
     SPI_INCOME_UPRATING_VARIABLES,
     SPIDonorAgeModel,
     load_spi_donor_age_model,
     prepare_spi_donor_table,
+    read_spi_donor_tape,
     verify_spi_donor_identity,
 )
 from microcosm.build.uk_runtime.spi_support import (
     SPI_SYNTHETIC_SUPPORT_CHANNEL,
     support_channel_column,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "ALLOCATE_PROPERTY_RENTAL_INCOME_KIND",
@@ -149,7 +155,7 @@ UK_PROPERTY_COMPONENTS_REWRITE_COLUMNS: tuple[str, ...] = (
     PROFIT_COLUMN,
     FINANCE_COSTS_COLUMN,
 )
-UK_PROPERTY_COMPONENTS_FIT_NAME = "uk_spi_2022_23_property_finance_costs"
+UK_PROPERTY_COMPONENTS_FIT_NAME = f"uk_{SPI_DONOR_RELEASE}_property_finance_costs"
 
 #: The income stage's stage-1 seed: the tape is prepared exactly as
 #: ``hmrc_spi_income_spine`` prepares it (ages drawn by ONS shares).
@@ -461,7 +467,7 @@ def spi_tape_finance_cost_donor(
 ) -> FinanceCostDonor:
     """The analog landlords of the prepared tape, at build-period prices.
 
-    ``prepared`` is :func:`prepare_spi_donor_table`'s output (2022-23 money);
+    ``prepared`` is :func:`prepare_spi_donor_table`'s output (the tape's money);
     ``uprating_factors`` are the income stage's factors for the same columns,
     so the tape's profit moves with ``obr.per_capita.gdp`` and its finance
     costs with ``obr.mortgage_interest``, as the engine uprates the inputs.
@@ -1050,7 +1056,7 @@ class UKPropertyComponentsStageTransform:
     #: The income stage's donor age model; read from the vendored ONS
     #: resource and the engine's State Pension age when not given.
     age_model: SPIDonorAgeModel | None = field(default=None, repr=False)
-    #: The income stage's 2022-to-build-period factors for profit and finance
+    #: The income stage's tape-to-build-period factors for profit and finance
     #: costs; derived from the engine's parameters when not given.
     uprating_factors: Mapping[str, float] | None = None
     facts: HMRCPropertyRentalFacts | None = field(default=None, repr=False)
@@ -1069,11 +1075,12 @@ class UKPropertyComponentsStageTransform:
         if self.spi_tab_path is None:
             raise PropertyComponentsError(
                 f"{UK_PROPERTY_COMPONENTS_STAGE_NAME} requires the caller-supplied "
-                "SPI 2022-23 tape."
+                "SPI tape."
             )
         identity = verify_spi_donor_identity(self.spi_tab_path)
-        return pd.read_csv(identity.path, delimiter="\t")
+        return read_spi_donor_tape(identity.path)
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
         finance_spec = FinanceCostModelSpec.from_parameters(
@@ -1102,7 +1109,7 @@ class UKPropertyComponentsStageTransform:
                 f"but the frame's period is {period}."
             )
 
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         household = frame.table("household")
         clone_count = geographic_clone_count(
             household, stage=UK_PROPERTY_COMPONENTS_STAGE_NAME
@@ -1253,8 +1260,8 @@ class UKPropertyComponentsStageTransform:
             )
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
-            household=household.copy(),
+            benunit=frame.table("benunit"),
+            household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=np.asarray(frame.weights_for("household").values),

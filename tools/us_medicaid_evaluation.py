@@ -89,15 +89,15 @@ def evaluate_assigned_medicaid(
     if flag not in person or not person[flag].isin([0, 1]).all():
         raise ValueError("Expected a binary Medicaid assignment for every person.")
 
-    view = frame.replace_tables()
+    view = frame
     if route == "acs":
         if summary_path is None:
             raise ValueError("ACS evaluation needs the staging summary_path.")
         from tools import build_us_acs_local_release as acs
 
-        # The serial pre-pass edits its private tables and prints fill counts.
+        # The serial pre-pass prints fill counts.
         with redirect_stdout(None):
-            acs._prepass_view_contract(view, summary_path=summary_path)
+            view = acs._prepass_view_contract(view, summary_path=summary_path)
         if flag not in view.person or not view.person[flag].equals(person[flag]):
             raise ValueError("ACS preparation changed the Medicaid assignment.")
     if any(name in view.table(entity) for entity in view.entities for name in _OUTPUTS):

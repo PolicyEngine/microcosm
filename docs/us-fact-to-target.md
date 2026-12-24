@@ -103,6 +103,33 @@ exclusion register instead.
 - Facts with **real measure ids** route through
   `SOI_AMOUNT_MEASURE_VARIABLES` / `SOI_RETURN_MEASURE_VARIABLES` (measure id
   → concept) and `SOI_VARIABLE_MAP` (concept → engine variable).
+- Bind each SOI column to the engine quantity that matches SOI's own
+  definition (the column's line in SOI's guide), not to the engine variable
+  with the nearest name. When no single engine variable carries it, list the
+  concept in `SOI_DIFFERENCE_CONCEPTS` (`soi_difference_concepts` in
+  `us/fiscal_target_registers.json`: concept → minuend and subtrahend)
+  instead of `SOI_VARIABLE_MAP`. Each tax unit's value is the minuend less
+  the subtrahend, floored at zero and rounded to whole dollars, as Form 1040
+  computes a line that subtracts one amount from another. SOI's income tax
+  after credits (A06500, N06500) works this way: Form 1040 line 22 is line
+  18, `income_tax_before_credits`, less line 21, the nonrefundable credits
+  `income_tax_non_refundable_credits` (microcosm#1539). Read the uncapped
+  credits, not `income_tax_capped_non_refundable_credits`: the engine
+  computes that cap in float32, so the tax less the capped credits lands
+  slightly above zero for some units whose credits exceed their tax, and a
+  returns row would count them. The rounding clears the float32 residue that
+  credits the engine limits one by one to the tax can leave.
+- Name the gaps between the engine quantity and SOI's column. For line 22
+  they run both ways: the engine has no excess advance premium tax credit
+  repayment (A05780, $7.57B in TY2023, 0.36% of A06500), which SOI's line 18
+  includes, and its nonrefundable credits leave out the general business,
+  prior-year minimum tax, adoption and mortgage interest credits, which SOI's
+  line 21 includes (at most $12.90B in TY2023, 0.61% of A06500: A07100 less
+  the seven credits Historic Table 2 itemizes). The engine's `income_tax` also subtracts the refundable credits
+  and adds the net investment income tax, so it matches no Historic Table 2
+  income tax column. The out-of-sample benchmark `soi_income_tax_net`
+  (`us/soi_baseline_levels.json`) compares it with Publication 1304 Table
+  3.3's total income tax less refundable credits instead.
 - Facts with **generic measure ids** (`amount`, `return_count` — the W-2
   item tables) route by layout in `_soi_layout_variable_override`, which
   runs before the unmapped early-return precisely so layout-only ids can
@@ -136,6 +163,18 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   amounts use `files_return_for_aca_ptc` (microcosm#1644). This includes
   units that file only to claim a positive ACA premium tax credit. Taking
   up coverage with a zero credit does not by itself count as filing.
+  The read-only tools `score_us_fiscal_targets.py`,
+  `score_us_release_head_to_head.py` and `audit_us_ctc_line19_proxies.py`
+  default to `--soi-population filers`, which requires the voluntary filing
+  flag and the ACA take-up flag. For filer scoring only, these tools require
+  all four ACA price-response inputs or none for the scoring year.
+  With none, the engine uses the stored take-up flag. An unreadable input
+  in a legacy flat H5 still prevents filer scoring. With
+  `--soi-population all-tax-units`, the tools include nonfilers in SOI
+  counts and amounts and skip these checks. This also applies when
+  `score_us_fiscal_targets.py` reads a file with `--legacy-pe-flat-h5`.
+  Reports record the choice. Head-to-head scoring applies it to both
+  artifacts. Release builds always use filers.
   The state floor and the national size-of-AGI floor
   (microcosm#958) stay in place until we measure a build with the filer mask.
   The HT2 `us` rows never qualify. Table 1.1 supplies the national AGI shape.
@@ -377,15 +416,17 @@ package `census/acs_s1501_state_2024`).
   state (`experiments/297-cps-educational-attainment-receipt.md`). If it
   grows, rebase the rows onto the bound state population, as the AGI bands
   are.
-- **Before they bind.** The CPS and the ACS split some college from
+- **Class differences.** The CPS and the ACS split some college from
   associate's degrees differently: on the published default the release
   has fewer people with some college and more with an associate's degree
   than S1501 in almost every state, and their sum is off by less than the
   some-college cell alone. Binding the two cells separately would move weight
   to settle a definition. The
   `less_than_9th_grade` cells are also thin in small states. The receipt
-  measures both; the re-pin review decides whether to bind the seven cells
-  or merged ones.
+  measures both. The compiler binds the seven published classes separately
+  today. Whether to merge either pair (the two classes below a diploma, or
+  some college with associate's) is still open. Settle it, and record it here,
+  before the first build that uses these targets.
 - **Opt-in.** Only a build with `--cps-educational-attainment` compiles the
   rows (`compile_us_fiscal_target_registry(attainment_targets=True)`), as only
   a `--scf-education-debt` build compiles the FSA portfolio, whatever the base
@@ -396,11 +437,10 @@ package `census/acs_s1501_state_2024`).
   S1501 record set (`require_complete_us_s1501_attainment_cells`, which takes
   the facts). The family stays off the one-surface target-parity contract,
   like FSA's.
-- **Feed.** The pinned feed carries no S1501 facts. When the re-pinned feed
-  adds them, regenerate the parity manifest:
-  `tools/build_us_target_parity_manifest.py` already declares
-  `census_acs.acs1_2024` an `off_by_default` reviewed exclusion, unless another
-  2024 ACS table in the feed compiles by default.
+- **Feed.** The [pinned feed](us-chronicle-feed-repin.md) carries the S1501
+  totals and detail rows for people aged 25 and over in the 50 states and DC.
+  The parity manifest keeps `census_acs.acs1_2024` as an `off_by_default`
+  reviewed exclusion.
 
 ## 4. Keep the exclusion register honest
 

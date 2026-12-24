@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "description": "Proposed normalization of the donor's unmapped money columns, proposed_pending_d1902: each is converted to euros exactly and labelled at the 2026 policy year (BE-MC0, BE-MC3), but every family is held at 2024 levels. Each normalized column converts once at Eurostat's 2024 annual average US dollars per euro, read from the pinned Chronicle feed and inverted exactly (d1902 item 19). Every family, self-employment included, then keeps factor one under an interim hold-fixed rule that this declaration proposes as a new d1902 item: no index can be declared yet, because FPB's 2026 levels are source projections. Mapped wages rank from raw donor values and are never converted (d1902 item 18). Mortgage principal is pending, because CREATE cannot define it from this donor.",
-  "status": "proposed_pending_d1902: the 2026 target period is BE-MC0's policy year, which Max adopted under d1902, but every normalization choice here is a proposal of Belgium's method card (BE-MC3) awaiting Max's ruling on d1902 items 18 to 20 and on the new d1902 items this declaration proposes, its interim hold-fixed rules among them. No transport graph node reads this declaration, and Belgium refuses to activate.",
+  "description": "session_decision_2026-12-22. The donor's unmapped money columns, converted once to euros at Eurostat's 2024 average (choice 19) and stated in 2025. Self-employment income, capital income, private pensions, mortgage interest and property tax are aged by FPB gross wages. Liquid assets and rent paid are not aged. Pay is not converted: be.earnings.map gives it euros from RSZ's pay classes instead (d4552).",
+  "status": "session_decision_2026-12-22: the Belgium session decided every choice here except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to M15). Max decided pay on 2026-12-23 (d4552). be.money.normalize reads this file after calibration. No target or export reads its output. be.encode.work passes the two self-employment columns to the contribution and tax rules, and FPB net mixed income is compared with their sum.",
   "from_currency": "USD",
   "to_currency": "EUR",
   "rate": {
@@ -73,10 +73,10 @@
     "evidence": [
       "tools/build_us_fiscal_refresh_release.py declares the module constant PERIOD = 2024, and its _dataset_from_frame passes PERIOD as time_period to USSingleYearDataset.",
       "microcosm.frame.adapters.policyengine_us.PolicyEngineUSEngine._write_and_verify writes the supplied model period as a one-row integer _time_period table. This is model-period lineage evidence, not authentication of the monetary basis of donor amounts.",
-      "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e and 462,915,783 bytes, the artifact for which New Zealand's money_normalization.json declared the calendar-2024 convention (BE-MC2)."
+      "Belgium's source_stages.json pins the populace-us donor artifact with SHA-256 e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864 and 2,594,251,268 bytes, the same artifact that New Zealand's source_stages.json pins. New Zealand's money_normalization.json keeps its calendar-2024 convention (BE-MC2)."
     ]
   },
-  "target_period": 2026,
+  "target_period": 2025,
   "columns": {
     "person": [
       "nonfarm_self_employment_income",
@@ -97,28 +97,28 @@
   "factor_profile": null,
   "index_family_factors": {
     "mixed_income": {
-      "identity": true,
-      "reason": "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: BE-MC3 converts every monetary donor column and d1902 item 18 converts and ages every unmapped column, so both self-employment columns, signed, convert once at the rate. d1902 item 20 proposes FPB's household-account net mixed income, 2024 to 2026, as their index, but FPB's 2026 level is a source projection and the shared factor operation reads only observed target levels, so that factor cannot be declared. This identity is forced by that gap, and item 20's factor replaces it once a shared operation admits projected targets. BE-MC3's calibration target for this income sits at FPB's 2026 level, so until then the held amounts lack the growth the factor would supply, besides any difference in level from that total. Held fixed, the family's amounts stay at 2024 levels in the 2026 policy year (BE-MC0)."
+      "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
+      "disclosure": "session_decision_2026-12-22, choice 10, 20 and M4: converted once at the rate, then aged from 2024 to 2025 by FPB gross wages. Both self-employment columns are signed. FPB gross wages grew 3.1993% and its net mixed income 8.6046%, 5.4053 percentage points apart. Per self-employed person, mixed income grew 6.9430%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one, and raising it to that level takes 5.24%. No comparison of real donor totals has established the gap. This is for diagnostics; review it before any fit."
     },
     "capital_income": {
-      "identity": true,
-      "reason": "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: d1902 item 20 says a money family without its own index needs one or an explicit hold-fixed rule, and this declaration proposes holding this family fixed until a buildable index replaces it. No FPB index can be declared yet: FPB's 2026 levels are source projections, and the shared factor operation reads only observed target levels. Interest, dividends, rental income and realized capital gains convert once at the rate and keep factor one. FPB's household-account property-income rows move apart over 2024 to 2026, and capital gains have no national-accounts row, so no single feed index is proposed for the family. Held fixed, the family's amounts stay at 2024 levels in the 2026 policy year (BE-MC0)."
+      "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
+      "disclosure": "session_decision_2026-12-22, choice M6: converted once at the rate, then aged from 2024 to 2025 by FPB gross wages. Covers interest, dividends, rent received and realized capital gains. The index measures wages, so using it here is a convention, not a measurement. Amounts aren't at a Belgian level. No rule may read rent received: in this US donor it is about three times its official total."
     },
     "pensions": {
-      "identity": true,
-      "reason": "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: d1902 item 20 says a money family without its own index needs one or an explicit hold-fixed rule, and this declaration proposes holding this family fixed until a buildable index replaces it. No FPB index can be declared yet: FPB's 2026 levels are source projections, and the shared factor operation reads only observed target levels. Private pension income converts once at the rate and keeps factor one. FPB's pension rows are social-security pensions, which this concept excludes, so none is proposed as its index. Held fixed, the family's amounts stay at 2024 levels in the 2026 policy year (BE-MC0)."
+      "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
+      "disclosure": "session_decision_2026-12-22, choice M7: converted once at the rate, then aged from 2024 to 2025 by FPB gross wages. Covers private pensions only. The index measures wages, so using it here is a convention, not a measurement. Legal pensions aren't in this file (choice M11, card d4553)."
     },
     "consumer_prices": {
       "identity": true,
-      "reason": "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: d1902 item 20 says a money family without its own index needs one or an explicit hold-fixed rule, and this declaration proposes holding this family fixed until a buildable index replaces it. No FPB index can be declared yet: FPB's 2026 levels are source projections, and the shared factor operation reads only observed target levels. The donor's stored person-level bank, stock and bond assets convert once at the rate, round half-even to cents and keep factor one, as New Zealand's d1982 interim convention does for an unpublishable diagnostic beside its S1 scenario; no valuation date is claimed. The feed holds consumer prices only as annual percent changes, which the shared factor operation does not read as levels. Held fixed, the family's amounts stay at 2024 levels in the 2026 policy year (BE-MC0)."
+      "reason": "session_decision_2026-12-22, choice M8: converted once at the rate and not aged, so amounts stay at 2024 levels in 2025. Covers the donor's bank, stock and bond assets, for internal results only. No valuation date is claimed."
     },
     "owner_housing_costs": {
-      "identity": true,
-      "reason": "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: d1902 item 20 says a money family without its own index needs one or an explicit hold-fixed rule, and this declaration proposes holding this family fixed until a buildable index replaces it. No FPB index can be declared yet: FPB's 2026 levels are source projections, and the shared factor operation reads only observed target levels. Mortgage interest and property tax convert once at the rate and keep factor one; mortgage principal is pending, since CREATE cannot define it from this donor. The feed holds no Belgian index for these flows; FPB's household interest paid covers all household interest, not mortgages alone. Held fixed, the family's amounts stay at 2024 levels in the 2026 policy year (BE-MC0)."
+      "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
+      "disclosure": "session_decision_2026-12-22, choice M10: converted once at the rate, then aged from 2024 to 2025 by FPB gross wages. Covers mortgage interest and property tax. The index measures wages, so using it here is a convention, not a measurement. Replace both before a rule reads them. Mortgage principal is pending (choice M15)."
     },
     "rents": {
       "identity": true,
-      "reason": "proposed_pending_d1902, interim hold-fixed rule proposed as a new d1902 item: d1902 item 20 says a money family without its own index needs one or an explicit hold-fixed rule, and this declaration proposes holding this family fixed until a buildable index replaces it. No FPB index can be declared yet: FPB's 2026 levels are source projections, and the shared factor operation reads only observed target levels. Rent converts once at the rate and keeps factor one. Belgium's package holds no rent distribution, so rent is normalized, not mapped. The feed holds the health index only as annual percent changes, which the shared factor operation cannot compound from a 2024 base. Held fixed, the family's amounts stay at 2024 levels in the 2026 policy year (BE-MC0)."
+      "reason": "session_decision_2026-12-22, choice M9: converted once at the rate and not aged, so amounts stay at 2024 levels in 2025. This is Belgium's own assumption. Map rent paid to a Belgian distribution before use."
     }
   },
   "cents_suffix": "_cents",
@@ -126,9 +126,9 @@
     "person": {
       "employment_income": {
         "awaits": [
-          "BE-MC3 wage surface: precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 employed workers by daily-wage class, 2026-Q1, euros a day), mapped by a transport quantile map once d1902 items 21 to 24 settle the cohort, unknown pay, the annual-to-daily conversion and the open top band"
+          "be.earnings.map, which reads precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 workers by daily-wage class, 2025-Q1, euros a day) after calibration"
         ],
-        "reason": "proposed_pending_d1902, d1902 item 18: BE-MC3 converts every column before its quantile maps, and item 18 proposes departing from that convert-first step for a mapped column, because conversion changes nothing the map writes. Wages are quantile-mapped onto RSZ/ONSS's daily-wage classes, so they rank from raw donor values and are never converted at the rate or aged. No graph runs the map yet."
+        "reason": "adopted_d4552, choice 18: pay ranks from raw donor dollars and is never converted at the rate or aged. be.earnings.map replaces those dollars with euros of 2025, after calibration."
       }
     }
   },
@@ -138,9 +138,9 @@
         "awaits": [
           "a donor input for mortgage principal repayments: the pinned populace-us donor holds no mortgage_payments column, and the shared US concept mapping binds mortgage principal only into mortgage_payments as a sum with mortgage interest, which no decoder can invert, so CREATE never defines the column"
         ],
-        "reason": "proposed_pending_d1902, new d1902 item: d1902 item 18 converts and ages every unmapped column, but no transport node defines household.mortgage_principal for this donor, and a money normalizer that rewrites a column no node defines is refused when the graph is built. It waits for a donor input; Belgium's calibration and holdout references do not read it."
+        "reason": "session_decision_2026-12-22, choice M15: left pending until the donor has an input. No Belgian reference reads it."
       }
     }
   },
-  "notes": "proposed_pending_d1902. The rate is Eurostat ert_bil_eur_a's 2024 annual average in US dollars per euro, an observation with calendar-2024 coverage, replayed from the pinned Chronicle feed; quote from_per_to divides each donor amount by it exactly (d1902 item 19). Calendar-2024 money is a declared convention covering flows and asset stocks, the one New Zealand's money_normalization.json declared for the donor artifact Belgium pins (BE-MC2); the donor monetary basis has not been authenticated against a producing manifest. Money normalization refuses a donor whose recorded _time_period differs from calendar 2024; this runtime check is a consistency check, not authentication. No donor file is opened to establish this declaration. The target period 2026 is BE-MC0's policy year, adopted by Max under d1902. public_pension_income is dropped at CREATE and is not declared; BE-MC3's legal-pension route waits for shared rank-only support (d1902 item 25)."
+  "notes": "session_decision_2026-12-22. The rate is Eurostat ert_bil_eur_a's 2024 annual average in US dollars per euro, read from the pinned Chronicle feed and inverted exactly (choice 19). Calendar 2024 is a declared convention for the donor's money, flows and asset stocks alike (choice M13). It is tied to the donor pin and has not been authenticated against a producing manifest; the check on the donor's _time_period is a consistency check only. The policy year is 2025 (d4540). public_pension_income is dropped at CREATE and isn't declared (choice M11, card d4553)."
 }

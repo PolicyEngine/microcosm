@@ -14,7 +14,7 @@ executed check):
   config; composing twice gives equal ``graph_to_json``.
 - Resource locality: adding a key to one spec resource re-keys exactly the
   nodes that select that resource whole (or its digest) and their
-  descendants. A3 (a calibration reference) and C2 (a ``gates.json``
+  descendants. A3 (a calibration reference) and C2 (a ``checks.json``
   threshold, a hold-out reference) are executed instances.
 - A1 determinism, A2 memoization, A4 inert prose, A5 (one changed RuleSpec
   byte re-keys exactly the rules nodes and their descendants).
@@ -924,7 +924,7 @@ def test_c2_gate_and_holdout_edits_move_no_calibration_key(
     root = tmp_path_factory.mktemp("c2")
     spec = copy.deepcopy(composed.spec)
     if which == "gate":
-        gate = spec["resources"]["gates"]["gates"][0]["parameters"]
+        gate = spec["resources"]["checks"]["checks"][0]["parameters"]
         gate["maximum_max_to_median_ratio"] = 4.0 + marker
         start, reuse = {"nz.gates.terminal"}, None
     else:
@@ -2014,7 +2014,10 @@ def test_declared_ageing_scenarios_bind_selected_evidence_and_preserve_locality(
         receipt = compose_module.reference_profile_view(spec, scenario["knobs"])[2]
         receipts[scenario["id"]] = receipt
         profile = {"V1": "low", "V2": "high"}.get(scenario["id"], "central")
-        factor_id = f"ird_ty2024_to_ty2027_{profile}"
+        factor_ids = {
+            f"ird_ty2024_to_ty2027_{profile}",
+            f"p1_ty2026_to_ty2027_{profile}",
+        }
         assert receipt["selection"] == {
             "aging_index": profile,
             "census_residual_allocation": (
@@ -2022,13 +2025,14 @@ def test_declared_ageing_scenarios_bind_selected_evidence_and_preserve_locality(
             ),
             "family_discrepancy": "central",
         }
-        assert set(receipt["selected_factors"]) == {factor_id}
-        entry = next(
-            entry
-            for entry in spec["resources"]["reference_aging"]["factors"]
-            if entry["declaration"]["id"] == factor_id
-        )
-        assert receipt["selected_factors"][factor_id] == entry
+        assert set(receipt["selected_factors"]) == factor_ids
+        for factor_id in factor_ids:
+            entry = next(
+                entry
+                for entry in spec["resources"]["reference_aging"]["factors"]
+                if entry["declaration"]["id"] == factor_id
+            )
+            assert receipt["selected_factors"][factor_id] == entry
         chosen = {
             dimension: {
                 "name": name,
@@ -2271,7 +2275,7 @@ def _closed_export_spec(fixture):
         if row["kernel"] == "export.prepare@1":
             role = "export"
         elif (
-            row["kernel"] == "gates.battery@1" and row["params"]["phase"] == "terminal"
+            row["kernel"] == "gates.battery@1" and row["params"]["phase"] == "build.end"
         ):
             role = "gates"
         else:
@@ -2974,10 +2978,7 @@ def test_cli_main_refuses_the_packaged_spec_without_sources_and_stores_nothing(
     assert cli_module._store_is_cold(out / ".graph-store")
 
 
-@pytest.mark.parametrize("guard", ["reference", "absent", "empty"])
-def test_packaged_holdout_references_are_disjoint_from_calibration_references(
-    monkeypatch, guard
-):
+def test_packaged_holdout_references_are_disjoint_from_calibration_references():
     spec = load_transport_spec("nz")
 
     def values(resource, key):
@@ -2992,9 +2993,24 @@ def test_packaged_holdout_references_are_disjoint_from_calibration_references(
         holdout = values("holdout_references", key)
         assert calibration and holdout
         assert holdout.isdisjoint(calibration | values("mass_references", key))
-    _precalibration_guard_variant(spec, guard, monkeypatch)
-    assert _precalibration_outcome(_precalibration_reference_guard, spec) is None
     compose_module.validate_transport_calibration_ancestry(spec)
+
+
+@pytest.mark.parametrize("stages", ["absent", "empty"])
+def test_packaged_wff_family_rules_require_declared_precalibration_stages(stages):
+    spec = load_transport_spec("nz")
+    if stages == "absent":
+        spec["resources"].pop("precalibration_stages")
+    else:
+        spec["resources"]["precalibration_stages"]["stages"] = []
+    # The pre-S5 guard rejects every benefit-unit engine input or output.
+    # Without declared stages, the current guard must still refuse WFF.
+    for guard in (
+        _precalibration_reference_guard,
+        compose_module.validate_transport_calibration_ancestry,
+    ):
+        with pytest.raises(ValueError, match=r"nz\.wff\..*benefit-unit"):
+            guard(spec)
 
 
 # ---------------------------------------------------------------------------
@@ -6789,6 +6805,52 @@ def test_precalibration_ancestry_derived_output_flows_to_calibration():
     }
 
 
+@pytest.mark.parametrize(
+    "mutation", [None, "unlisted_unit", "unlisted_view", "other_ref"]
+)
+def test_precalibration_view_can_share_a_listed_unit_module(mutation):
+    """The person view is allowed only under its own prepared reference."""
+    from microcosm.frame.adapters.axiom import _ENGINE_REF_SCHEMA
+
+    spec, nodes = _derived_case(derived=None, outputs=["benefit_gross"])
+    resources = spec["resources"]
+    view = resources["axiom_rules_bindings"]["bindings"][0]
+    view.update(
+        variables=["benefit_gross"],
+        views=[
+            {
+                "logical_entity": "Child",
+                "selector": {"column": "is_child"},
+                "outside": {"benefit_gross": 0.0},
+            }
+        ],
+    )
+    family = _synthetic_binding("family", "family", ["family_amount"])
+    family["rulespec_path"] = view["rulespec_path"]
+    resources["axiom_rules_bindings"]["bindings"].append(family)
+    stages = resources["precalibration_stages"]["stages"]
+    if mutation == "unlisted_view":
+        stages.clear()
+    if mutation != "unlisted_unit":
+        stages.append(_synthetic_stage(family, family["variables"]))
+    reference = {"format": _ENGINE_REF_SCHEMA, "module": view["rulespec_path"]}
+    view_ref = canonical_json({**reference, "views": view["views"]}).decode()
+    refs = {"family": canonical_json(reference).decode(), "tax": view_ref}
+    params = {"engine_ref": view_ref}
+    if mutation == "other_ref":
+        params["extra"] = canonical_json({**reference, "other": True}).decode()
+    nodes[0] = replace(nodes[0], params=params)
+    outcomes = _synthetic_outcomes(spec, nodes, refs)
+    assert outcomes["declaration"] is None
+    if mutation is None:
+        assert outcomes["composed"] is None
+    else:
+        assert outcomes["composed"] == (
+            ValueError,
+            "Transport calibration ancestry: node 'gross' carries not a declared pre-calibration stage.",
+        )
+
+
 def test_precalibration_ancestry_undeclared_derived_column_refuses():
     spec, nodes = _derived_case(derived=None, outputs=["tax_before_credits"])
     message = (
@@ -7941,7 +8003,7 @@ def test_the_support_roster_needs_every_synthesized_partition_id(
     composed, keep_legacy_rule
 ):
     # Belgium's second partition adds CREATE-synthesized ids: a battery read
-    # of one is uncovered until gates.json lists it, with or without a stale
+    # of one is uncovered until checks.json lists it, with or without a stale
     # legacy benefit_unit_rule.json.
     from microcosm.build.transport import compose as compose_module
 
@@ -7973,11 +8035,11 @@ def test_the_support_roster_needs_every_synthesized_partition_id(
 
     assert row_for(spec)["class"] == "uncovered"
     listed = copy.deepcopy(spec)
-    listed["resources"]["gates"]["gates"].append(
+    listed["resources"]["checks"]["checks"].append(
         {
             "id": "toy_support",
-            "gate": "support",
-            "phase": "terminal",
+            "check": "support",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "parameters": {
                 "structural_columns": [

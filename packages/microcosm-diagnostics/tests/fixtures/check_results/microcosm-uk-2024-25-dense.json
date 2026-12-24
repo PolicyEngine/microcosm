@@ -1,0 +1,446 @@
+{
+  "schema_version": 1,
+  "kind": "microcosm_check_results",
+  "country": "uk",
+  "parts": [
+    {
+      "part": "calibration",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {
+          "uk_household_base_from_file": true,
+          "uk_national_role": false
+        },
+        "waivers": {},
+        "policy_sha256": "2f964d856bccab5fad366b36967d43562a5697588123ff9133bbf1017421b181"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "calibration.household_base",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_household_base_spine_checks_passed",
+              "check": "uk_household_base_spine_checks",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_household_base_roster",
+              "check": "uk_household_base_roster",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_household_base_national_shape",
+              "check": "uk_household_base_national_shape",
+              "criticality": "release_blocking",
+              "status": "not_applicable",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": "The build is a local-area build (--release-role dense), which builds on a household base of its own clone count and makes no national release.",
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_local_household_base_release_candidate",
+              "check": "uk_household_base_release_candidate",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            }
+          ]
+        },
+        {
+          "stage": "calibration.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_target_fit",
+              "check": "uk_target_fit",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "targets_within_tolerance": 2961,
+                "targets": 2994
+              },
+              "evidence_sha256": "6144fd7b330f99239e6044cd3207f19791c0a155b62143c05ac0f185059956e6"
+            },
+            {
+              "entry": "uk_weight_ratio",
+              "check": "uk_weight_ratio",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "max_to_median_weight": 41.7
+              },
+              "evidence_sha256": "79cc061b16721f91c4b91d0c4c2ad5a2a215b7b9ecf92090ea59ee9d6c7095c5"
+            },
+            {
+              "entry": "uk_calibration_aggregate_admin",
+              "check": "uk_aggregate_admin",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "aggregates": 14
+              },
+              "evidence_sha256": "5bc1fec6a2b080c4d5ca6439abe4197c5b4684d94adbae2dc5c8ec9024016fdb"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "national",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "2608c500465d6e5c13b9c8a35dedb682817d598ba9ca71822d9cd2cb907903e1"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "national.preflight",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_release_input_coverage_manifest_current",
+              "check": "uk_release_input_coverage_manifest_current",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "columns": 412
+              },
+              "evidence_sha256": "903d5a723235a4e151bf2b6077ca38f0b15091c2654517a6b10db7626c28fd3b"
+            },
+            {
+              "entry": "uk_release_family_build_stages",
+              "check": "uk_source_coverage",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "families": 38
+              },
+              "evidence_sha256": "aeabdd27a139e176155ea5d829159d355562d1579cb72c9a4798617e06928e8f"
+            }
+          ]
+        },
+        {
+          "stage": "national.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_support",
+              "check": "uk_support",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "columns_checked": 214
+              },
+              "evidence_sha256": "759b5ec83262823dda73b0813cedc558139cbed88b2d2a0732f78863a3d733c3"
+            },
+            {
+              "entry": "uk_aggregate_admin",
+              "check": "uk_aggregate_admin",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "aggregates": 14
+              },
+              "evidence_sha256": "57d66653fafd30cb1af40d96e4fcf7094761f0933ab0175d00ba48af962c80a1"
+            },
+            {
+              "entry": "uk_export_surface",
+              "check": "uk_export_surface",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "columns": 388
+              },
+              "evidence_sha256": "2599d6e574ae56ae7f02918f25f5a8e685f913b994ad5fc63fe8081b58429e70"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "local",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {
+          "uk_local_targets_selected": true
+        },
+        "waivers": {},
+        "policy_sha256": "99891bb909abf9765835b5bdd0bba59626e23b9d6ddb7c7b8aca62019e906f5a"
+      },
+      "finished": true,
+      "stopped_at": "local.end",
+      "stages": [
+        {
+          "stage": "local.end",
+          "status": "failed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_local_geography_ladder_post_calibration",
+              "check": "uk_spine_agreement",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "areas": 650
+              },
+              "evidence_sha256": "db4395bb0575d8192a27f97aaeb2f959ec2a50f33f15b09ec4a5ebcca1bc4cf1"
+            },
+            {
+              "entry": "uk_local_target_fit",
+              "check": "uk_target_fit",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "targets_within_tolerance": 30882,
+                "targets": 31004
+              },
+              "evidence_sha256": "6efeff1026398a3e74f884c673c882ce88fb71573790990cc9b2f01e15c5dc9b"
+            },
+            {
+              "entry": "uk_local_weight_ess",
+              "check": "uk_weight_ess",
+              "criticality": "release_blocking",
+              "status": "failed",
+              "blocking": true,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [
+                "2 constituencies keep an effective sample size below 40: E14001063 (31.2), W07000081 (37.9)."
+              ],
+              "details": {
+                "areas_below_floor": 2,
+                "floor": 40
+              },
+              "evidence_sha256": "eb826c92bb5c074ae5b5a457517a50beb52962f47629df742bdfe420efa75f99"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "local_diagnostic",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "6a7064413cefe0f1d17b19348d589b88b360431d11287bd6bebd78cd99791bd7"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "local_diagnostic.end",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_high_value_homes_benchmarks",
+              "check": "uk_high_value_home_benchmarks",
+              "criticality": "diagnostic",
+              "status": "failed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [
+                "Homes above 2 million pounds number 104,300 against a benchmark of 92,000 (tolerance 10%)."
+              ],
+              "details": {
+                "relative_error": 0.134
+              },
+              "evidence_sha256": "0041448a6d423efa9e4e00d1cc66f56334f3168137b919c4a4ed392dc82048af"
+            },
+            {
+              "entry": "uk_high_value_homes_support",
+              "check": "uk_high_value_home_support",
+              "criticality": "diagnostic",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {
+                "supported_areas": 650
+              },
+              "evidence_sha256": "eb407fd347b2c4bb8c06e31d3785d34b714d4510832e57d02e96c4235a1c13c3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "part": "local_release",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "cb207688639eeb7520e1d9202af63aef126b17ecd12877f380960b0b6b643a55"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "local_release.final",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_local_doctrine",
+              "check": "uk_local_doctrine",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_local_household_base_geography",
+              "check": "uk_household_base_geography",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -266,7 +266,8 @@
         {
           "entity": "household",
           "columns": [
-            "household_region_code"
+            "household_region_code",
+            "ta_code"
           ]
         },
         {
@@ -281,10 +282,15 @@
           "entity": "person",
           "column": "region_code",
           "dtype": "string"
+        },
+        {
+          "entity": "person",
+          "column": "person_ta_code",
+          "dtype": "string"
         }
       ],
       "params": {
-        "columns": "{\"household_region_code\":\"region_code\"}"
+        "columns": "{\"household_region_code\":\"region_code\",\"ta_code\":\"person_ta_code\"}"
       }
     },
     {
@@ -357,6 +363,11 @@
         }
       ],
       "outputs": [
+        {
+          "entity": "person",
+          "column": "family_role",
+          "dtype": "string"
+        },
         {
           "entity": "family",
           "column": "family_type",
@@ -441,7 +452,6 @@
             "interest_income",
             "dividend_income",
             "rental_income",
-            "realized_capital_gains",
             "private_pension_income",
             "liquid_financial_assets"
           ]
@@ -482,12 +492,6 @@
         {
           "entity": "person",
           "column": "rental_income",
-          "dtype": "float64",
-          "rewrite": true
-        },
-        {
-          "entity": "person",
-          "column": "realized_capital_gains",
           "dtype": "float64",
           "rewrite": true
         },
@@ -538,11 +542,6 @@
         {
           "entity": "person",
           "column": "rental_income_cents",
-          "dtype": "int64"
-        },
-        {
-          "entity": "person",
-          "column": "realized_capital_gains_cents",
           "dtype": "int64"
         },
         {
@@ -661,10 +660,16 @@
           "entity": "person",
           "column": "employment_income_cents",
           "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "employment_income_universe_status",
+          "dtype": "string"
         }
       ],
       "params": {
-        "declaration": "{\"columns\":[{\"output_column\":\"employment_income_cents\",\"quantum\":\"0.01\",\"rounding\":\"half_even\",\"source_column\":\"employment_income\"}],\"entity\":\"person\"}"
+        "declaration": "{\"columns\":[{\"output_column\":\"employment_income_cents\",\"quantum\":\"0.01\",\"rounding\":\"half_even\",\"source_column\":\"employment_income\",\"universe_output_column\":\"employment_income_universe_status\"}],\"entity\":\"person\"}",
+        "measurement_id": "ird_wage_salary_ty2027_v1"
       }
     },
     {
@@ -735,10 +740,10 @@
             "parent_2_person_id",
             "usual_weekly_hours",
             "take_up_seed",
-            "liquid_financial_assets",
             "employment_income",
             "nonfarm_self_employment_income",
             "farm_self_employment_income",
+            "liquid_financial_assets",
             "interest_income",
             "dividend_income",
             "rental_income",
@@ -762,6 +767,41 @@
         }
       ],
       "outputs": [
+        {
+          "entity": "person",
+          "column": "acc_earnings_for_earners_levy",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit_period_whole_months",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit_person_is_natural_person",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit_receives_overseas_like_support",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit_receives_veterans_pension",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit_resident_in_new_zealand",
+          "dtype": "bool"
+        },
         {
           "entity": "person",
           "column": "jobseeker_applicant_age",
@@ -1266,6 +1306,81 @@
           "entity": "person",
           "column": "supported_living_totally_blind",
           "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_absence_days_do_not_affect_section_72_eligibility",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_absence_days_during_winter_period",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_absent_from_new_zealand",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_disability_or_chronic_condition_residential_care_partly_funded",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_has_dependent_children",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_income_based_ltr_care_contribution_below_maximum",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_payment_would_be_payable_but_for_absence",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_person_age",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_qualifying_benefit_reduced_to_long_term_hospital_rate_and_payment_terminated_after_review",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_rcdss_50_plus_single_person",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_rcdss_qualifying_person",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_receiving_veterans_pension",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_residential_care_cost_contribution_redirected_from_benefit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_single",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_valid_election_not_to_receive_in_force",
+          "dtype": "bool"
         }
       ],
       "params": {
@@ -1292,7 +1407,10 @@
         "rulespec_paths": [
           "nz/statutes/social_security/main_benefits/entitlement.yaml",
           "nz/statutes/social_security/main_benefits/rates.yaml",
-          "nz/statutes/new_zealand_superannuation/core.yaml"
+          "nz/statutes/new_zealand_superannuation/core.yaml",
+          "nz/statutes/income_tax/credits/individual_credits.yaml",
+          "nz/regulations/acc/earners_levy.yaml",
+          "nz/statutes/social_security/winter_energy_payment/core.yaml"
         ]
       }
     },
@@ -1446,6 +1564,41 @@
         "variables": [
           "entitled_to_new_zealand_superannuation",
           "nz_super_weekly_amount_before_tax"
+        ]
+      }
+    },
+    {
+      "id": "nz.acc.earners_levy",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "rules_binding": "acc_earners_levy",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "acc_earnings_for_earners_levy"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "acc_standard_earners_levy_including_gst",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "acc_standard_earners_levy_excluding_gst",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "acc_standard_earners_levy_including_gst",
+          "acc_standard_earners_levy_excluding_gst"
         ]
       }
     },
@@ -1785,10 +1938,18 @@
       "population": "nz.central",
       "inputs": [
         {
+          "entity": "family",
+          "columns": [
+            "family_head_person_id"
+          ]
+        },
+        {
           "entity": "person",
           "columns": [
             "age",
+            "sex",
             "region_code",
+            "person_ta_code",
             "partner_person_id",
             "parent_1_person_id",
             "parent_2_person_id",
@@ -1897,10 +2058,30 @@
           "entity": "person",
           "column": "nz_super_annual_gross_transfer_cents",
           "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "jobseeker_support_annual_gross_transfer_nzd",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "sole_parent_support_annual_gross_transfer_nzd",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "supported_living_payment_annual_gross_transfer_nzd",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "nz_super_annual_gross_transfer_nzd",
+          "dtype": "float64"
         }
       ],
       "params": {
-        "declaration": "{\"entity\":\"person\",\"exposure\":{\"central\":1,\"convention\":\"full_year_stock_equivalent\"},\"transfers\":[{\"flag_column\":\"receives_jobseeker_support\",\"output_column\":\"jobseeker_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"jobseeker_support_annual_gross_cents\"},{\"flag_column\":\"receives_sole_parent_support\",\"output_column\":\"sole_parent_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"sole_parent_support_annual_gross_cents\"},{\"flag_column\":\"receives_supported_living_payment\",\"output_column\":\"supported_living_payment_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"supported_living_payment_annual_gross_cents\"},{\"flag_column\":\"receives_nz_super\",\"output_column\":\"nz_super_annual_gross_transfer_cents\",\"source_basis\":\"weekly_before_tax_cents\",\"source_column\":\"nz_super_weekly_amount_before_tax_cents\",\"source_tax_basis\":\"before_tax\"}],\"weeks_per_year\":52}"
+        "declaration": "{\"entity\":\"person\",\"exposure\":{\"central\":1,\"convention\":\"full_year_stock_equivalent\"},\"transfers\":[{\"flag_column\":\"receives_jobseeker_support\",\"output_column\":\"jobseeker_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"jobseeker_support_annual_gross_cents\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"jobseeker_support_annual_gross_transfer_nzd\",\"unit_scale\":100},{\"flag_column\":\"receives_sole_parent_support\",\"output_column\":\"sole_parent_support_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"sole_parent_support_annual_gross_cents\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"sole_parent_support_annual_gross_transfer_nzd\",\"unit_scale\":100},{\"flag_column\":\"receives_supported_living_payment\",\"output_column\":\"supported_living_payment_annual_gross_transfer_cents\",\"source_basis\":\"annual_gross_cents\",\"source_column\":\"supported_living_payment_annual_gross_cents\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"supported_living_payment_annual_gross_transfer_nzd\",\"unit_scale\":100},{\"flag_column\":\"receives_nz_super\",\"output_column\":\"nz_super_annual_gross_transfer_cents\",\"source_basis\":\"weekly_before_tax_cents\",\"source_column\":\"nz_super_weekly_amount_before_tax_cents\",\"source_tax_basis\":\"before_tax\",\"unit_exposure\":\"full_year_stock_equivalent\",\"unit_output_column\":\"nz_super_annual_gross_transfer_nzd\",\"unit_scale\":100}],\"weeks_per_year\":52}"
       }
     },
     {
@@ -1964,15 +2145,949 @@
       }
     },
     {
-      "id": "nz.targets.prepare",
-      "kernel": "calibration.prepare@1",
+      "id": "nz.tax.schedule_1",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "ird_taxable_income_proxy_nzd"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "individual_income_tax_before_credits",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "income_tax_schedule_1",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "income_tax_schedule_1",
+          "field": "period"
+        },
+        "variables": [
+          "individual_income_tax_before_credits"
+        ],
+        "input_overrides": "[{\"column\":\"taxable_income\",\"entity\":\"person\",\"source_column\":\"ird_taxable_income_proxy_nzd\",\"source_entity\":\"person\"}]",
+        "output_coefficients": "[{\"coefficient\":1,\"column\":\"individual_income_tax_before_credits\",\"entity\":\"person\",\"variable\":\"individual_income_tax_before_credits\"}]"
+      }
+    },
+    {
+      "id": "nz.wff.encode",
+      "kernel": "concepts.encode_groups@1",
       "population": "nz.central",
       "inputs": [
         {
           "entity": "person",
           "columns": [
             "age",
+            "sex",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
+            "usual_weekly_hours",
+            "take_up_seed",
+            "employment_income",
+            "nonfarm_self_employment_income",
+            "farm_self_employment_income",
+            "liquid_financial_assets",
+            "interest_income",
+            "dividend_income",
+            "rental_income",
+            "private_pension_income",
+            "enrolled_full_time",
+            "legal_marital_status",
+            "has_disability"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "reference_person_id",
+            "source_household_id",
+            "donor_support_stratum",
+            "tenure",
+            "rent",
+            "mortgage_interest",
+            "property_tax"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "family_household_id",
+            "family_head_person_id",
+            "family_source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "child_tax_credit_for_entitlement_period",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "family_tax_credit_entitlement_days",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "in_work_tax_credit_allowed_children_count",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "in_work_tax_credit_weekly_periods",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_amount_paid",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_amount_received",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "parental_tax_credit_additional_abatement",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "parental_tax_credit_for_entitlement_period",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "wff_family_credit_abatement_days",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "mapping": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "json"
+        },
+        "mapping_sha256": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "closure": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "json"
+        },
+        "closure_sha256": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "unit_rule": {
+          "resource": "benefit_unit_rule",
+          "path": [],
+          "encoding": "json"
+        },
+        "unit_rule_sha256": {
+          "resource": "benefit_unit_rule",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "engine_entity": "Family",
+        "rulespec_paths": [
+          "nz/statutes/income_tax/family_scheme/tax_credits.yaml"
+        ]
+      }
+    },
+    {
+      "id": "nz.wff.prep",
+      "kernel": "transport.group_columns@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "ird_taxable_income_proxy_nzd",
+            "individual_income_tax_before_credits",
+            "age",
+            "family_role",
+            "usual_weekly_hours",
+            "acc_earnings_for_earners_levy",
+            "take_up_seed",
+            "receives_jobseeker_support",
+            "receives_sole_parent_support",
+            "receives_supported_living_payment"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "n_dependent_children",
+            "is_sole_parent",
+            "is_partnered"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "wff_head_take_up_seed",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "family_take_up_seed",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "receives_any_main_benefit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "is_family_adult",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wff_adult_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "wff_adult_hours",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "wff_adult_tax",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "wff_adult_has_earnings",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wff_adult_has_main_benefit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_family_scheme_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "family_has_main_benefit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "family_has_earnings",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "family_full_time_hours",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "family_income_tax_before_credits",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "has_dependent_children",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "family_tax_credit_eldest_dependent_child_care_units",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "family_tax_credit_subsequent_dependent_child_care_units",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "entitled_to_in_work_tax_credit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_family_scheme_income_for_relationship_period",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_full_time_earner",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_full_time_earner_weeks",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_tax_credit_weekly_periods",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_scheme_income_attributable_to_full_time_weeks",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_adjusted_income_tax_liability",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "is_best_start_child",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "best_start_entitlement_days",
+          "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "best_start_child_care_fraction",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "best_start_family_scheme_income_for_relationship_period",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "best_start_abatement_days",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "group": "family",
+        "declaration": "{\"columns\":[{\"column\":\"wff_head_take_up_seed\",\"entity\":\"person\",\"expression\":[\"where\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"take_up_seed\"],0.0]},{\"column\":\"family_take_up_seed\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_head_take_up_seed\"]},{\"column\":\"receives_any_main_benefit\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_jobseeker_support\"],[\"column\",\"receives_sole_parent_support\"],[\"column\",\"receives_supported_living_payment\"]]},{\"column\":\"is_family_adult\",\"entity\":\"person\",\"expression\":[\"or\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"eq\",[\"column\",\"family_role\"],\"partner\"]]},{\"column\":\"wff_adult_income\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"ird_taxable_income_proxy_nzd\"],0.0]},{\"column\":\"wff_adult_hours\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"usual_weekly_hours\"],0.0]},{\"column\":\"wff_adult_tax\",\"entity\":\"person\",\"expression\":[\"where\",[\"column\",\"is_family_adult\"],[\"column\",\"individual_income_tax_before_credits\"],0.0]},{\"column\":\"wff_adult_has_earnings\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"gt\",[\"column\",\"acc_earnings_for_earners_levy\"],0]]},{\"column\":\"wff_adult_has_main_benefit\",\"entity\":\"person\",\"expression\":[\"and\",[\"column\",\"is_family_adult\"],[\"column\",\"receives_any_main_benefit\"]]},{\"column\":\"wff_family_scheme_income\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_income\"]},{\"column\":\"family_has_main_benefit\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_main_benefit\"]},{\"column\":\"family_has_earnings\",\"entity\":\"family\",\"expression\":[\"max\",\"wff_adult_has_earnings\"]},{\"column\":\"family_full_time_hours\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_hours\"]},{\"column\":\"family_income_tax_before_credits\",\"entity\":\"family\",\"expression\":[\"sum\",\"wff_adult_tax\"]},{\"column\":\"has_dependent_children\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"family_tax_credit_eldest_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],1,0]},{\"column\":\"family_tax_credit_subsequent_dependent_child_care_units\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"has_dependent_children\"],[\"subtract\",[\"column\",\"n_dependent_children\"],1],0]},{\"column\":\"entitled_to_in_work_tax_credit\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"column\",\"family_has_earnings\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false]]},{\"column\":\"wff_family_scheme_income_for_relationship_period\",\"entity\":\"family\",\"expression\":[\"column\",\"wff_family_scheme_income\"]},{\"column\":\"minimum_family_full_time_earner\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"has_dependent_children\"],[\"eq\",[\"column\",\"family_has_main_benefit\"],false],[\"or\",[\"and\",[\"column\",\"is_sole_parent\"],[\"ge\",[\"column\",\"family_full_time_hours\"],20]],[\"and\",[\"column\",\"is_partnered\"],[\"ge\",[\"column\",\"family_full_time_hours\"],30]]]]},{\"column\":\"minimum_family_full_time_earner_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],52,0]},{\"column\":\"minimum_family_tax_credit_weekly_periods\",\"entity\":\"family\",\"expression\":[\"column\",\"minimum_family_full_time_earner_weeks\"]},{\"column\":\"minimum_family_scheme_income_attributable_to_full_time_weeks\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"minimum_family_full_time_earner\"],[\"column\",\"wff_family_scheme_income\"],0]},{\"column\":\"minimum_family_adjusted_income_tax_liability\",\"entity\":\"family\",\"expression\":[\"column\",\"family_income_tax_before_credits\"]},{\"column\":\"is_best_start_child\",\"entity\":\"person\",\"expression\":[\"le\",[\"column\",\"age\"],2]},{\"column\":\"best_start_entitlement_days\",\"entity\":\"person\",\"expression\":365},{\"column\":\"best_start_child_care_fraction\",\"entity\":\"person\",\"expression\":1.0},{\"column\":\"best_start_family_scheme_income_for_relationship_period\",\"entity\":\"person\",\"expression\":[\"broadcast\",\"wff_family_scheme_income\"]},{\"column\":\"best_start_abatement_days\",\"entity\":\"person\",\"expression\":365}]}"
+      }
+    },
+    {
+      "id": "nz.wff.best_start",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "is_best_start_child",
+            "best_start_abatement_days",
+            "best_start_child_care_fraction",
+            "best_start_entitlement_days",
+            "best_start_family_scheme_income_for_relationship_period"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "best_start_tax_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "family_best_start_tax_credit",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "family_tax_credits_best_start",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "family_tax_credits_best_start",
+          "field": "period"
+        },
+        "variables": [
+          "best_start_tax_credit"
+        ],
+        "input_overrides": [],
+        "output_coefficients": [
+          {
+            "variable": "best_start_tax_credit",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "best_start_tax_credit"
+          },
+          {
+            "variable": "best_start_tax_credit",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "family_best_start_tax_credit",
+            "aggregation": "sum"
+          }
+        ]
+      }
+    },
+    {
+      "id": "nz.wff.calc",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "child_tax_credit_for_entitlement_period",
+            "entitled_to_in_work_tax_credit",
+            "family_tax_credit_eldest_dependent_child_care_units",
+            "family_tax_credit_entitlement_days",
+            "family_tax_credit_subsequent_dependent_child_care_units",
+            "in_work_tax_credit_allowed_children_count",
+            "in_work_tax_credit_weekly_periods",
+            "minimum_family_adjusted_income_tax_liability",
+            "minimum_family_amount_paid",
+            "minimum_family_amount_received",
+            "minimum_family_full_time_earner_weeks",
+            "minimum_family_scheme_income_attributable_to_full_time_weeks",
+            "minimum_family_tax_credit_weekly_periods",
+            "parental_tax_credit_additional_abatement",
+            "parental_tax_credit_for_entitlement_period",
+            "wff_family_credit_abatement_days",
+            "wff_family_scheme_income_for_relationship_period",
+            "family_best_start_tax_credit"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "family_tax_credit_after_abatement",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "in_work_or_child_tax_credit_after_abatement",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "abating_wff_tax_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_tax_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "wff_total_entitlement_nzd",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "family_tax_credits",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "family_tax_credits",
+          "field": "period"
+        },
+        "variables": [
+          "family_tax_credit_after_abatement",
+          "in_work_or_child_tax_credit_after_abatement",
+          "abating_wff_tax_credit",
+          "minimum_family_tax_credit"
+        ],
+        "input_overrides": [],
+        "output_coefficients": [
+          {
+            "variable": "family_tax_credit_after_abatement",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "family_tax_credit_after_abatement"
+          },
+          {
+            "variable": "in_work_or_child_tax_credit_after_abatement",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "in_work_or_child_tax_credit_after_abatement"
+          },
+          {
+            "variable": "abating_wff_tax_credit",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "abating_wff_tax_credit"
+          },
+          {
+            "variable": "minimum_family_tax_credit",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "minimum_family_tax_credit"
+          },
+          {
+            "variable": "abating_wff_tax_credit",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "wff_total_entitlement_nzd"
+          },
+          {
+            "variable": "minimum_family_tax_credit",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "wff_total_entitlement_nzd"
+          },
+          {
+            "source_entity": "family",
+            "source_column": "family_best_start_tax_credit",
+            "entity": "family",
+            "column": "wff_total_entitlement_nzd",
+            "coefficient": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "nz.wff.flags",
+      "kernel": "transport.group_columns@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "family_role"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "family_tax_credit_after_abatement",
+            "in_work_or_child_tax_credit_after_abatement",
+            "family_best_start_tax_credit",
+            "minimum_family_tax_credit",
+            "family_has_main_benefit",
+            "family_take_up_seed",
+            "n_dependent_children"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "claims_wff_core",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "claims_wff_best_start",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "family_tax_credit_paid",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "in_work_tax_credit_paid",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "best_start_tax_credit_paid",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_tax_credit_paid",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "receives_ftc",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "receives_iwtc",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "receives_bstc",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "receives_mftc",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "receives_wff",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wff_supported_child",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_children_1_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_children_2_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_children_3_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_children_4_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "wff_children_5_plus_indicator",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "group": "family",
+        "declaration": "{\"columns\":[{\"column\":\"claims_wff_core\",\"entity\":\"family\",\"expression\":[\"or\",[\"column\",\"family_has_main_benefit\"],[\"gt\",0.8,[\"column\",\"family_take_up_seed\"]]]},{\"column\":\"claims_wff_best_start\",\"entity\":\"family\",\"expression\":[\"or\",[\"column\",\"family_has_main_benefit\"],[\"gt\",0.97,[\"column\",\"family_take_up_seed\"]]]},{\"column\":\"family_tax_credit_paid\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"claims_wff_core\"],[\"column\",\"family_tax_credit_after_abatement\"],0.0]},{\"column\":\"in_work_tax_credit_paid\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"claims_wff_core\"],[\"column\",\"in_work_or_child_tax_credit_after_abatement\"],0.0]},{\"column\":\"best_start_tax_credit_paid\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"claims_wff_best_start\"],[\"column\",\"family_best_start_tax_credit\"],0.0]},{\"column\":\"minimum_family_tax_credit_paid\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"claims_wff_core\"],[\"column\",\"minimum_family_tax_credit\"],0.0]},{\"column\":\"receives_ftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"family_tax_credit_paid\"],0]},{\"column\":\"receives_iwtc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"in_work_tax_credit_paid\"],0]},{\"column\":\"receives_bstc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"best_start_tax_credit_paid\"],0]},{\"column\":\"receives_mftc\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"minimum_family_tax_credit_paid\"],0]},{\"column\":\"receives_wff\",\"entity\":\"family\",\"expression\":[\"or\",[\"column\",\"receives_ftc\"],[\"column\",\"receives_iwtc\"],[\"column\",\"receives_bstc\"],[\"column\",\"receives_mftc\"]]},{\"column\":\"wff_supported_child\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"dependent_child\"],[\"broadcast\",\"receives_wff\"]]},{\"column\":\"wff_children_1_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],0],[\"le\",[\"column\",\"n_dependent_children\"],1]]},{\"column\":\"wff_children_2_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],1],[\"le\",[\"column\",\"n_dependent_children\"],2]]},{\"column\":\"wff_children_3_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],2],[\"le\",[\"column\",\"n_dependent_children\"],3]]},{\"column\":\"wff_children_4_indicator\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"n_dependent_children\"],3],[\"le\",[\"column\",\"n_dependent_children\"],4]]},{\"column\":\"wff_children_5_plus_indicator\",\"entity\":\"family\",\"expression\":[\"gt\",[\"column\",\"n_dependent_children\"],4]}]}"
+      }
+    },
+    {
+      "id": "nz.tax.after_ietc",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "ird_taxable_income_proxy_nzd",
+            "individual_income_tax_before_credits",
+            "receives_any_main_benefit",
+            "receives_nz_super",
+            "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
+            "independent_earner_tax_credit_period_whole_months",
+            "independent_earner_tax_credit_person_is_natural_person",
+            "independent_earner_tax_credit_receives_overseas_like_support",
+            "independent_earner_tax_credit_receives_veterans_pension",
+            "independent_earner_tax_credit_resident_in_new_zealand"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "receives_wff"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "individual_income_tax_after_ietc",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "individual_credits",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "individual_credits",
+          "field": "period"
+        },
+        "variables": [
+          "independent_earner_tax_credit"
+        ],
+        "input_overrides": [
+          {
+            "entity": "person",
+            "column": "independent_earner_tax_credit_net_income",
+            "source_entity": "person",
+            "source_column": "ird_taxable_income_proxy_nzd"
+          },
+          {
+            "entity": "person",
+            "column": "independent_earner_tax_credit_receives_main_benefit",
+            "source_entity": "person",
+            "source_column": "receives_any_main_benefit"
+          },
+          {
+            "entity": "person",
+            "column": "independent_earner_tax_credit_receives_new_zealand_superannuation",
+            "source_entity": "person",
+            "source_column": "receives_nz_super"
+          },
+          {
+            "entity": "person",
+            "column": "independent_earner_tax_credit_entitled_to_or_receives_wff_tax_credit",
+            "source_entity": "family",
+            "source_column": "receives_wff"
+          },
+          {
+            "entity": "person",
+            "column": "independent_earner_tax_credit_partner_entitled_to_and_receives_wff_tax_credit",
+            "source_entity": "family",
+            "source_column": "receives_wff"
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "independent_earner_tax_credit",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "independent_earner_tax_credit"
+          },
+          {
+            "source_entity": "person",
+            "source_column": "individual_income_tax_before_credits",
+            "entity": "person",
+            "column": "individual_income_tax_after_ietc",
+            "coefficient": 1
+          },
+          {
+            "variable": "independent_earner_tax_credit",
+            "coefficient": -1,
+            "entity": "person",
+            "column": "individual_income_tax_after_ietc"
+          }
+        ]
+      }
+    },
+    {
+      "id": "nz.wep.prep",
+      "kernel": "transport.group_columns@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "family_role",
+            "is_family_adult",
+            "receives_any_main_benefit",
+            "receives_nz_super"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "is_partnered",
+            "is_single",
+            "has_dependent_children"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "qualifying_benefit_payable",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "qualifying_wep_head",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "head_qualifies_for_wep",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "partner_already_paid",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wep_single_rate",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "wep_has_dependent_children",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "group": "family",
+        "declaration": "{\"columns\":[{\"column\":\"qualifying_benefit_payable\",\"entity\":\"person\",\"expression\":[\"or\",[\"column\",\"receives_any_main_benefit\"],[\"column\",\"receives_nz_super\"]]},{\"column\":\"qualifying_wep_head\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"head\"],[\"column\",\"qualifying_benefit_payable\"]]},{\"column\":\"head_qualifies_for_wep\",\"entity\":\"family\",\"expression\":[\"max\",\"qualifying_wep_head\"]},{\"column\":\"partner_already_paid\",\"entity\":\"person\",\"expression\":[\"and\",[\"eq\",[\"column\",\"family_role\"],\"partner\"],[\"broadcast\",\"head_qualifies_for_wep\"]]},{\"column\":\"wep_single_rate\",\"entity\":\"person\",\"expression\":[\"or\",[\"broadcast\",\"is_single\"],[\"eq\",[\"column\",\"is_family_adult\"],false]]},{\"column\":\"wep_has_dependent_children\",\"entity\":\"person\",\"expression\":[\"and\",[\"broadcast\",\"has_dependent_children\"],[\"column\",\"is_family_adult\"]]}]}"
+      }
+    },
+    {
+      "id": "nz.wep.calc",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "receives_any_main_benefit",
+            "receives_nz_super",
+            "qualifying_benefit_payable",
+            "partner_already_paid",
+            "wep_single_rate",
+            "wep_has_dependent_children",
+            "winter_energy_payment_absence_days_do_not_affect_section_72_eligibility",
+            "winter_energy_payment_absence_days_during_winter_period",
+            "winter_energy_payment_absent_from_new_zealand",
+            "winter_energy_payment_disability_or_chronic_condition_residential_care_partly_funded",
+            "winter_energy_payment_income_based_ltr_care_contribution_below_maximum",
+            "winter_energy_payment_payment_would_be_payable_but_for_absence",
+            "winter_energy_payment_person_age",
+            "winter_energy_payment_qualifying_benefit_reduced_to_long_term_hospital_rate_and_payment_terminated_after_review",
+            "winter_energy_payment_rcdss_50_plus_single_person",
+            "winter_energy_payment_rcdss_qualifying_person",
+            "winter_energy_payment_receiving_veterans_pension",
+            "winter_energy_payment_residential_care_cost_contribution_redirected_from_benefit",
+            "winter_energy_payment_valid_election_not_to_receive_in_force"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_amount_per_winter_period",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "winter_energy_payment",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "winter_energy_payment",
+          "field": "period"
+        },
+        "variables": [
+          "winter_energy_payment_amount_per_winter_period"
+        ],
+        "input_overrides": [
+          {
+            "entity": "person",
+            "column": "winter_energy_payment_receiving_main_benefit",
+            "source_entity": "person",
+            "source_column": "receives_any_main_benefit"
+          },
+          {
+            "entity": "person",
+            "column": "winter_energy_payment_receiving_new_zealand_superannuation",
+            "source_entity": "person",
+            "source_column": "receives_nz_super"
+          },
+          {
+            "entity": "person",
+            "column": "winter_energy_payment_qualifying_benefit_payable",
+            "source_entity": "person",
+            "source_column": "qualifying_benefit_payable"
+          },
+          {
+            "entity": "person",
+            "column": "winter_energy_payment_partnered_rate_and_partner_determined_entitled",
+            "source_entity": "person",
+            "source_column": "partner_already_paid"
+          },
+          {
+            "entity": "person",
+            "column": "winter_energy_payment_single",
+            "source_entity": "person",
+            "source_column": "wep_single_rate"
+          },
+          {
+            "entity": "person",
+            "column": "winter_energy_payment_has_dependent_children",
+            "source_entity": "person",
+            "source_column": "wep_has_dependent_children"
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "winter_energy_payment_amount_per_winter_period",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "winter_energy_payment_amount_per_winter_period"
+          }
+        ]
+      }
+    },
+    {
+      "id": "nz.targets.prepare",
+      "kernel": "calibration.prepare@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "family",
+          "columns": [
+            "family_head_person_id"
+          ]
+        },
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
             "region_code",
+            "person_ta_code",
             "partner_person_id",
             "parent_1_person_id",
             "parent_2_person_id",
@@ -1981,7 +3096,9 @@
             "receives_sole_parent_support",
             "receives_jobseeker_support",
             "ird_taxable_income_proxy_cents",
-            "ird_taxable_income_proxy_universe_status"
+            "ird_taxable_income_proxy_universe_status",
+            "employment_income_cents",
+            "employment_income_universe_status"
           ]
         },
         {
@@ -2371,6 +3488,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_01_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_01_owned_indicator",
           "dtype": "bool"
         },
@@ -2422,6 +3544,11 @@
         {
           "entity": "household",
           "column": "household_region_02_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_02_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2481,6 +3608,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_03_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_03_owned_indicator",
           "dtype": "bool"
         },
@@ -2532,6 +3664,11 @@
         {
           "entity": "household",
           "column": "household_region_04_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_04_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2591,6 +3728,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_05_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_05_owned_indicator",
           "dtype": "bool"
         },
@@ -2642,6 +3784,11 @@
         {
           "entity": "household",
           "column": "household_region_06_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_06_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2701,6 +3848,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_07_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_07_owned_indicator",
           "dtype": "bool"
         },
@@ -2752,6 +3904,11 @@
         {
           "entity": "household",
           "column": "household_region_08_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_08_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2811,6 +3968,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_09_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_09_owned_indicator",
           "dtype": "bool"
         },
@@ -2862,6 +4024,11 @@
         {
           "entity": "household",
           "column": "household_region_12_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_12_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -2921,6 +4088,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_13_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_13_owned_indicator",
           "dtype": "bool"
         },
@@ -2972,6 +4144,11 @@
         {
           "entity": "household",
           "column": "household_region_14_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_14_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -3031,6 +4208,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_15_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_15_owned_indicator",
           "dtype": "bool"
         },
@@ -3082,6 +4264,11 @@
         {
           "entity": "household",
           "column": "household_region_16_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_16_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -3141,6 +4328,11 @@
         },
         {
           "entity": "household",
+          "column": "household_region_17_size_5_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
           "column": "household_region_17_owned_indicator",
           "dtype": "bool"
         },
@@ -3192,6 +4384,11 @@
         {
           "entity": "household",
           "column": "household_region_18_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_region_18_size_5_plus_indicator",
           "dtype": "bool"
         },
         {
@@ -3260,6 +4457,26 @@
           "dtype": "bool"
         },
         {
+          "entity": "household",
+          "column": "household_size_5_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_size_6_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_size_7_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "household",
+          "column": "household_size_8_indicator",
+          "dtype": "bool"
+        },
+        {
           "entity": "person",
           "column": "ird_taxable_income_standin_band_b01_indicator",
           "dtype": "bool"
@@ -3321,6 +4538,266 @@
         },
         {
           "entity": "person",
+          "column": "ird_wage_salary_standin_band_w01_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w02_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w03_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w04_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w05_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w06_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w07_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w08_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w09_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w10_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w11_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w12_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w13_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_wage_salary_standin_band_w14_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_15_19_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_15_19_income_60k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_20_24_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_20_24_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_20_24_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_25_29_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_25_29_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_25_29_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_30_34_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_30_34_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_30_34_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_35_39_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_35_39_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_35_39_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_40_44_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_40_44_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_40_44_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_45_49_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_45_49_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_45_49_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_50_54_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_50_54_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_50_54_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_55_59_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_55_59_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_55_59_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_60_64_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_60_64_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_60_64_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_65_69_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_65_69_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_65_69_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_70_74_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_70_74_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_70_74_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_75_plus_income_40k_60k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_75_plus_income_60k_100k_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ird_age_75_plus_income_100k_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
           "column": "age_18_24_indicator",
           "dtype": "bool"
         },
@@ -3337,6 +4814,926 @@
         {
           "entity": "person",
           "column": "age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_01_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_02_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_03_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_04_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_05_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_06_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_07_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_08_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_09_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_12_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_13_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_14_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_15_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_16_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_17_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_sex_male_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_18_24_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_25_39_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_40_54_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "person_region_18_age_55_64_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_001_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_002_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_003_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_011_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_012_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_013_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_015_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_016_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_017_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_018_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_019_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_020_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_021_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_022_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_023_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_024_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_025_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_026_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_027_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_028_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_029_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_030_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_031_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_032_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_033_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_034_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_035_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_036_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_037_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_038_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_039_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_040_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_041_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_042_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_043_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_044_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_045_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_046_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_047_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_048_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_049_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_050_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_051_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_052_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_053_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_054_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_055_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_056_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_057_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_058_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_059_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_060_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_062_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_063_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_064_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_065_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_066_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_068_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_069_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_070_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_071_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_072_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_073_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_074_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_075_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "ta_076_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_65_69_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_70_74_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_75_79_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "nzs_age_80_plus_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "sex_female_indicator",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "sex_male_indicator",
           "dtype": "bool"
         },
         {
@@ -3484,17 +5881,263 @@
             "ird_taxable_income_standin_band_b10_indicator",
             "ird_taxable_income_standin_band_b11_indicator",
             "ird_taxable_income_standin_band_b12_indicator",
+            "ird_wage_salary_standin_band_w01_indicator",
+            "ird_wage_salary_standin_band_w02_indicator",
+            "ird_wage_salary_standin_band_w03_indicator",
+            "ird_wage_salary_standin_band_w04_indicator",
+            "ird_wage_salary_standin_band_w05_indicator",
+            "ird_wage_salary_standin_band_w06_indicator",
+            "ird_wage_salary_standin_band_w07_indicator",
+            "ird_wage_salary_standin_band_w08_indicator",
+            "ird_wage_salary_standin_band_w09_indicator",
+            "ird_wage_salary_standin_band_w10_indicator",
+            "ird_wage_salary_standin_band_w11_indicator",
+            "ird_wage_salary_standin_band_w12_indicator",
+            "ird_wage_salary_standin_band_w13_indicator",
+            "ird_wage_salary_standin_band_w14_indicator",
+            "ird_age_15_19_income_40k_60k_indicator",
+            "ird_age_15_19_income_60k_plus_indicator",
+            "ird_age_20_24_income_40k_60k_indicator",
+            "ird_age_20_24_income_60k_100k_indicator",
+            "ird_age_20_24_income_100k_plus_indicator",
+            "ird_age_25_29_income_40k_60k_indicator",
+            "ird_age_25_29_income_60k_100k_indicator",
+            "ird_age_25_29_income_100k_plus_indicator",
+            "ird_age_30_34_income_40k_60k_indicator",
+            "ird_age_30_34_income_60k_100k_indicator",
+            "ird_age_30_34_income_100k_plus_indicator",
+            "ird_age_35_39_income_40k_60k_indicator",
+            "ird_age_35_39_income_60k_100k_indicator",
+            "ird_age_35_39_income_100k_plus_indicator",
+            "ird_age_40_44_income_40k_60k_indicator",
+            "ird_age_40_44_income_60k_100k_indicator",
+            "ird_age_40_44_income_100k_plus_indicator",
+            "ird_age_45_49_income_40k_60k_indicator",
+            "ird_age_45_49_income_60k_100k_indicator",
+            "ird_age_45_49_income_100k_plus_indicator",
+            "ird_age_50_54_income_40k_60k_indicator",
+            "ird_age_50_54_income_60k_100k_indicator",
+            "ird_age_50_54_income_100k_plus_indicator",
+            "ird_age_55_59_income_40k_60k_indicator",
+            "ird_age_55_59_income_60k_100k_indicator",
+            "ird_age_55_59_income_100k_plus_indicator",
+            "ird_age_60_64_income_40k_60k_indicator",
+            "ird_age_60_64_income_60k_100k_indicator",
+            "ird_age_60_64_income_100k_plus_indicator",
+            "ird_age_65_69_income_40k_60k_indicator",
+            "ird_age_65_69_income_60k_100k_indicator",
+            "ird_age_65_69_income_100k_plus_indicator",
+            "ird_age_70_74_income_40k_60k_indicator",
+            "ird_age_70_74_income_60k_100k_indicator",
+            "ird_age_70_74_income_100k_plus_indicator",
+            "ird_age_75_plus_income_40k_60k_indicator",
+            "ird_age_75_plus_income_60k_100k_indicator",
+            "ird_age_75_plus_income_100k_plus_indicator",
             "age_18_24_indicator",
             "age_25_39_indicator",
             "age_40_54_indicator",
             "age_55_64_indicator",
+            "person_region_01_indicator",
+            "person_region_01_sex_female_indicator",
+            "person_region_01_sex_male_indicator",
+            "person_region_01_age_18_24_indicator",
+            "person_region_01_age_25_39_indicator",
+            "person_region_01_age_40_54_indicator",
+            "person_region_01_age_55_64_indicator",
+            "person_region_02_indicator",
+            "person_region_02_sex_female_indicator",
+            "person_region_02_sex_male_indicator",
+            "person_region_02_age_18_24_indicator",
+            "person_region_02_age_25_39_indicator",
+            "person_region_02_age_40_54_indicator",
+            "person_region_02_age_55_64_indicator",
+            "person_region_03_indicator",
+            "person_region_03_sex_female_indicator",
+            "person_region_03_sex_male_indicator",
+            "person_region_03_age_18_24_indicator",
+            "person_region_03_age_25_39_indicator",
+            "person_region_03_age_40_54_indicator",
+            "person_region_03_age_55_64_indicator",
+            "person_region_04_indicator",
+            "person_region_04_sex_female_indicator",
+            "person_region_04_sex_male_indicator",
+            "person_region_04_age_18_24_indicator",
+            "person_region_04_age_25_39_indicator",
+            "person_region_04_age_40_54_indicator",
+            "person_region_04_age_55_64_indicator",
+            "person_region_05_indicator",
+            "person_region_05_sex_female_indicator",
+            "person_region_05_sex_male_indicator",
+            "person_region_05_age_18_24_indicator",
+            "person_region_05_age_25_39_indicator",
+            "person_region_05_age_40_54_indicator",
+            "person_region_05_age_55_64_indicator",
+            "person_region_06_indicator",
+            "person_region_06_sex_female_indicator",
+            "person_region_06_sex_male_indicator",
+            "person_region_06_age_18_24_indicator",
+            "person_region_06_age_25_39_indicator",
+            "person_region_06_age_40_54_indicator",
+            "person_region_06_age_55_64_indicator",
+            "person_region_07_indicator",
+            "person_region_07_sex_female_indicator",
+            "person_region_07_sex_male_indicator",
+            "person_region_07_age_18_24_indicator",
+            "person_region_07_age_25_39_indicator",
+            "person_region_07_age_40_54_indicator",
+            "person_region_07_age_55_64_indicator",
+            "person_region_08_indicator",
+            "person_region_08_sex_female_indicator",
+            "person_region_08_sex_male_indicator",
+            "person_region_08_age_18_24_indicator",
+            "person_region_08_age_25_39_indicator",
+            "person_region_08_age_40_54_indicator",
+            "person_region_08_age_55_64_indicator",
+            "person_region_09_indicator",
+            "person_region_09_sex_female_indicator",
+            "person_region_09_sex_male_indicator",
+            "person_region_09_age_18_24_indicator",
+            "person_region_09_age_25_39_indicator",
+            "person_region_09_age_40_54_indicator",
+            "person_region_09_age_55_64_indicator",
+            "person_region_12_indicator",
+            "person_region_12_sex_female_indicator",
+            "person_region_12_sex_male_indicator",
+            "person_region_12_age_18_24_indicator",
+            "person_region_12_age_25_39_indicator",
+            "person_region_12_age_40_54_indicator",
+            "person_region_12_age_55_64_indicator",
+            "person_region_13_indicator",
+            "person_region_13_sex_female_indicator",
+            "person_region_13_sex_male_indicator",
+            "person_region_13_age_18_24_indicator",
+            "person_region_13_age_25_39_indicator",
+            "person_region_13_age_40_54_indicator",
+            "person_region_13_age_55_64_indicator",
+            "person_region_14_indicator",
+            "person_region_14_sex_female_indicator",
+            "person_region_14_sex_male_indicator",
+            "person_region_14_age_18_24_indicator",
+            "person_region_14_age_25_39_indicator",
+            "person_region_14_age_40_54_indicator",
+            "person_region_14_age_55_64_indicator",
+            "person_region_15_indicator",
+            "person_region_15_sex_female_indicator",
+            "person_region_15_sex_male_indicator",
+            "person_region_15_age_18_24_indicator",
+            "person_region_15_age_25_39_indicator",
+            "person_region_15_age_40_54_indicator",
+            "person_region_15_age_55_64_indicator",
+            "person_region_16_indicator",
+            "person_region_16_sex_female_indicator",
+            "person_region_16_sex_male_indicator",
+            "person_region_16_age_18_24_indicator",
+            "person_region_16_age_25_39_indicator",
+            "person_region_16_age_40_54_indicator",
+            "person_region_16_age_55_64_indicator",
+            "person_region_17_indicator",
+            "person_region_17_sex_female_indicator",
+            "person_region_17_sex_male_indicator",
+            "person_region_17_age_18_24_indicator",
+            "person_region_17_age_25_39_indicator",
+            "person_region_17_age_40_54_indicator",
+            "person_region_17_age_55_64_indicator",
+            "person_region_18_indicator",
+            "person_region_18_sex_female_indicator",
+            "person_region_18_sex_male_indicator",
+            "person_region_18_age_18_24_indicator",
+            "person_region_18_age_25_39_indicator",
+            "person_region_18_age_40_54_indicator",
+            "person_region_18_age_55_64_indicator",
+            "ta_001_indicator",
+            "ta_002_indicator",
+            "ta_003_indicator",
+            "ta_011_indicator",
+            "ta_012_indicator",
+            "ta_013_indicator",
+            "ta_015_indicator",
+            "ta_016_indicator",
+            "ta_017_indicator",
+            "ta_018_indicator",
+            "ta_019_indicator",
+            "ta_020_indicator",
+            "ta_021_indicator",
+            "ta_022_indicator",
+            "ta_023_indicator",
+            "ta_024_indicator",
+            "ta_025_indicator",
+            "ta_026_indicator",
+            "ta_027_indicator",
+            "ta_028_indicator",
+            "ta_029_indicator",
+            "ta_030_indicator",
+            "ta_031_indicator",
+            "ta_032_indicator",
+            "ta_033_indicator",
+            "ta_034_indicator",
+            "ta_035_indicator",
+            "ta_036_indicator",
+            "ta_037_indicator",
+            "ta_038_indicator",
+            "ta_039_indicator",
+            "ta_040_indicator",
+            "ta_041_indicator",
+            "ta_042_indicator",
+            "ta_043_indicator",
+            "ta_044_indicator",
+            "ta_045_indicator",
+            "ta_046_indicator",
+            "ta_047_indicator",
+            "ta_048_indicator",
+            "ta_049_indicator",
+            "ta_050_indicator",
+            "ta_051_indicator",
+            "ta_052_indicator",
+            "ta_053_indicator",
+            "ta_054_indicator",
+            "ta_055_indicator",
+            "ta_056_indicator",
+            "ta_057_indicator",
+            "ta_058_indicator",
+            "ta_059_indicator",
+            "ta_060_indicator",
+            "ta_062_indicator",
+            "ta_063_indicator",
+            "ta_064_indicator",
+            "ta_065_indicator",
+            "ta_066_indicator",
+            "ta_068_indicator",
+            "ta_069_indicator",
+            "ta_070_indicator",
+            "ta_071_indicator",
+            "ta_072_indicator",
+            "ta_073_indicator",
+            "ta_074_indicator",
+            "ta_075_indicator",
+            "ta_076_indicator",
+            "nzs_age_65_69_indicator",
+            "nzs_age_70_74_indicator",
+            "nzs_age_75_79_indicator",
+            "nzs_age_80_plus_indicator",
+            "sex_female_indicator",
+            "sex_male_indicator",
             "receives_nz_super",
             "receives_supported_living_payment",
             "receives_sole_parent_support",
             "receives_jobseeker_support",
             "ird_taxable_income_proxy_cents",
             "ird_taxable_income_proxy_universe_status",
-            "ird_taxable_income_proxy_nzd"
+            "employment_income_cents",
+            "employment_income_universe_status",
+            "ird_taxable_income_proxy_nzd",
+            "individual_income_tax_after_ietc",
+            "employment_income",
+            "jobseeker_support_annual_gross_transfer_nzd",
+            "sole_parent_support_annual_gross_transfer_nzd",
+            "supported_living_payment_annual_gross_transfer_nzd",
+            "nz_super_annual_gross_transfer_nzd",
+            "winter_energy_payment_amount_per_winter_period",
+            "receives_any_main_benefit"
           ]
         },
         {
@@ -3510,6 +6153,7 @@
             "household_region_01_size_6_indicator",
             "household_region_01_size_7_indicator",
             "household_region_01_size_8_indicator",
+            "household_region_01_size_5_plus_indicator",
             "household_region_01_owned_indicator",
             "household_region_01_not_owned_indicator",
             "region_02_indicator",
@@ -3521,6 +6165,7 @@
             "household_region_02_size_6_indicator",
             "household_region_02_size_7_indicator",
             "household_region_02_size_8_indicator",
+            "household_region_02_size_5_plus_indicator",
             "household_region_02_owned_indicator",
             "household_region_02_not_owned_indicator",
             "region_03_indicator",
@@ -3532,6 +6177,7 @@
             "household_region_03_size_6_indicator",
             "household_region_03_size_7_indicator",
             "household_region_03_size_8_indicator",
+            "household_region_03_size_5_plus_indicator",
             "household_region_03_owned_indicator",
             "household_region_03_not_owned_indicator",
             "region_04_indicator",
@@ -3543,6 +6189,7 @@
             "household_region_04_size_6_indicator",
             "household_region_04_size_7_indicator",
             "household_region_04_size_8_indicator",
+            "household_region_04_size_5_plus_indicator",
             "household_region_04_owned_indicator",
             "household_region_04_not_owned_indicator",
             "region_05_indicator",
@@ -3554,6 +6201,7 @@
             "household_region_05_size_6_indicator",
             "household_region_05_size_7_indicator",
             "household_region_05_size_8_indicator",
+            "household_region_05_size_5_plus_indicator",
             "household_region_05_owned_indicator",
             "household_region_05_not_owned_indicator",
             "region_06_indicator",
@@ -3565,6 +6213,7 @@
             "household_region_06_size_6_indicator",
             "household_region_06_size_7_indicator",
             "household_region_06_size_8_indicator",
+            "household_region_06_size_5_plus_indicator",
             "household_region_06_owned_indicator",
             "household_region_06_not_owned_indicator",
             "region_07_indicator",
@@ -3576,6 +6225,7 @@
             "household_region_07_size_6_indicator",
             "household_region_07_size_7_indicator",
             "household_region_07_size_8_indicator",
+            "household_region_07_size_5_plus_indicator",
             "household_region_07_owned_indicator",
             "household_region_07_not_owned_indicator",
             "region_08_indicator",
@@ -3587,6 +6237,7 @@
             "household_region_08_size_6_indicator",
             "household_region_08_size_7_indicator",
             "household_region_08_size_8_indicator",
+            "household_region_08_size_5_plus_indicator",
             "household_region_08_owned_indicator",
             "household_region_08_not_owned_indicator",
             "region_09_indicator",
@@ -3598,6 +6249,7 @@
             "household_region_09_size_6_indicator",
             "household_region_09_size_7_indicator",
             "household_region_09_size_8_indicator",
+            "household_region_09_size_5_plus_indicator",
             "household_region_09_owned_indicator",
             "household_region_09_not_owned_indicator",
             "region_12_indicator",
@@ -3609,6 +6261,7 @@
             "household_region_12_size_6_indicator",
             "household_region_12_size_7_indicator",
             "household_region_12_size_8_indicator",
+            "household_region_12_size_5_plus_indicator",
             "household_region_12_owned_indicator",
             "household_region_12_not_owned_indicator",
             "region_13_indicator",
@@ -3620,6 +6273,7 @@
             "household_region_13_size_6_indicator",
             "household_region_13_size_7_indicator",
             "household_region_13_size_8_indicator",
+            "household_region_13_size_5_plus_indicator",
             "household_region_13_owned_indicator",
             "household_region_13_not_owned_indicator",
             "region_14_indicator",
@@ -3631,6 +6285,7 @@
             "household_region_14_size_6_indicator",
             "household_region_14_size_7_indicator",
             "household_region_14_size_8_indicator",
+            "household_region_14_size_5_plus_indicator",
             "household_region_14_owned_indicator",
             "household_region_14_not_owned_indicator",
             "region_15_indicator",
@@ -3642,6 +6297,7 @@
             "household_region_15_size_6_indicator",
             "household_region_15_size_7_indicator",
             "household_region_15_size_8_indicator",
+            "household_region_15_size_5_plus_indicator",
             "household_region_15_owned_indicator",
             "household_region_15_not_owned_indicator",
             "region_16_indicator",
@@ -3653,6 +6309,7 @@
             "household_region_16_size_6_indicator",
             "household_region_16_size_7_indicator",
             "household_region_16_size_8_indicator",
+            "household_region_16_size_5_plus_indicator",
             "household_region_16_owned_indicator",
             "household_region_16_not_owned_indicator",
             "region_17_indicator",
@@ -3664,6 +6321,7 @@
             "household_region_17_size_6_indicator",
             "household_region_17_size_7_indicator",
             "household_region_17_size_8_indicator",
+            "household_region_17_size_5_plus_indicator",
             "household_region_17_owned_indicator",
             "household_region_17_not_owned_indicator",
             "region_18_indicator",
@@ -3675,6 +6333,7 @@
             "household_region_18_size_6_indicator",
             "household_region_18_size_7_indicator",
             "household_region_18_size_8_indicator",
+            "household_region_18_size_5_plus_indicator",
             "household_region_18_owned_indicator",
             "household_region_18_not_owned_indicator",
             "region_99_indicator",
@@ -3688,6 +6347,10 @@
             "household_region_99_size_8_indicator",
             "household_region_99_owned_indicator",
             "household_region_99_not_owned_indicator",
+            "household_size_5_indicator",
+            "household_size_6_indicator",
+            "household_size_7_indicator",
+            "household_size_8_indicator",
             "household_size",
             "census_families_type_1",
             "census_families_type_2",
@@ -3698,7 +6361,9 @@
         {
           "entity": "family",
           "columns": [
-            "family_head_person_id"
+            "family_tax_credit_paid",
+            "in_work_tax_credit_paid",
+            "best_start_tax_credit_paid"
           ]
         }
       ],
@@ -3777,6 +6442,20 @@
             "weight_anchor"
           ],
           "encoding": "value"
+        },
+        "l2_lambda": {
+          "resource": "calibration_settings",
+          "path": [
+            "l2_lambda"
+          ],
+          "encoding": "value"
+        },
+        "l2_basis": {
+          "resource": "calibration_settings",
+          "path": [
+            "l2_basis"
+          ],
+          "encoding": "value"
         }
       },
       "artifact_inputs": [
@@ -3816,10 +6495,10 @@
             "parent_2_person_id",
             "usual_weekly_hours",
             "take_up_seed",
-            "liquid_financial_assets",
             "employment_income",
             "nonfarm_self_employment_income",
             "farm_self_employment_income",
+            "liquid_financial_assets",
             "interest_income",
             "dividend_income",
             "rental_income",
@@ -4218,7 +6897,6 @@
             "liquid_financial_assets",
             "nonfarm_self_employment_income",
             "private_pension_income",
-            "realized_capital_gains",
             "rental_income",
             "sex"
           ]
@@ -4274,12 +6952,29 @@
             "accommodation_supplement_weekly_boarder_payments_received",
             "accommodation_supplement_weekly_contributions_received_from_additional_residents",
             "accommodation_supplement_weekly_rent_paid",
-            "accommodation_supplement_weekly_rent_received_from_other_residents"
+            "accommodation_supplement_weekly_rent_received_from_other_residents",
+            "child_tax_credit_for_entitlement_period",
+            "family_tax_credit_entitlement_days",
+            "in_work_tax_credit_allowed_children_count",
+            "in_work_tax_credit_weekly_periods",
+            "minimum_family_amount_paid",
+            "minimum_family_amount_received",
+            "parental_tax_credit_additional_abatement",
+            "parental_tax_credit_for_entitlement_period",
+            "wff_family_credit_abatement_days"
           ]
         },
         {
           "entity": "person",
           "columns": [
+            "acc_earnings_for_earners_levy",
+            "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
+            "independent_earner_tax_credit_period_whole_months",
+            "independent_earner_tax_credit_person_is_natural_person",
+            "independent_earner_tax_credit_receives_overseas_like_support",
+            "independent_earner_tax_credit_receives_veterans_pension",
+            "independent_earner_tax_credit_resident_in_new_zealand",
+            "is_best_start_child",
             "jobseeker_applicant_age",
             "jobseeker_available_for_and_seeking_full_time_employment",
             "jobseeker_full_time_student",
@@ -4380,7 +7075,22 @@
             "supported_living_restricted_capacity_or_blindness_self_inflicted_to_qualify",
             "supported_living_restricting_condition_expected_to_continue_required_period",
             "supported_living_terminal_condition",
-            "supported_living_totally_blind"
+            "supported_living_totally_blind",
+            "winter_energy_payment_absence_days_do_not_affect_section_72_eligibility",
+            "winter_energy_payment_absence_days_during_winter_period",
+            "winter_energy_payment_absent_from_new_zealand",
+            "winter_energy_payment_disability_or_chronic_condition_residential_care_partly_funded",
+            "winter_energy_payment_has_dependent_children",
+            "winter_energy_payment_income_based_ltr_care_contribution_below_maximum",
+            "winter_energy_payment_payment_would_be_payable_but_for_absence",
+            "winter_energy_payment_person_age",
+            "winter_energy_payment_qualifying_benefit_reduced_to_long_term_hospital_rate_and_payment_terminated_after_review",
+            "winter_energy_payment_rcdss_50_plus_single_person",
+            "winter_energy_payment_rcdss_qualifying_person",
+            "winter_energy_payment_receiving_veterans_pension",
+            "winter_energy_payment_residential_care_cost_contribution_redirected_from_benefit",
+            "winter_energy_payment_single",
+            "winter_energy_payment_valid_election_not_to_receive_in_force"
           ]
         }
       ],
@@ -4497,7 +7207,6 @@
             "liquid_financial_assets",
             "nonfarm_self_employment_income",
             "private_pension_income",
-            "realized_capital_gains",
             "rental_income",
             "sex"
           ]
@@ -4778,10 +7487,17 @@
         {
           "entity": "person",
           "columns": [
+            "acc_earnings_for_earners_levy",
             "age",
             "dividend_income",
             "employment_income",
             "farm_self_employment_income",
+            "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
+            "independent_earner_tax_credit_period_whole_months",
+            "independent_earner_tax_credit_person_is_natural_person",
+            "independent_earner_tax_credit_receives_overseas_like_support",
+            "independent_earner_tax_credit_receives_veterans_pension",
+            "independent_earner_tax_credit_resident_in_new_zealand",
             "interest_income",
             "jobseeker_applicant_age",
             "jobseeker_available_for_and_seeking_full_time_employment",
@@ -4830,7 +7546,6 @@
             "nz_super_shares_residence_with_person_at_least_adult_age",
             "nz_super_single",
             "private_pension_income",
-            "realized_capital_gains",
             "receives_jobseeker_support",
             "receives_nz_super",
             "receives_sole_parent_support",
@@ -4893,7 +7608,22 @@
             "supported_living_restricted_capacity_or_blindness_self_inflicted_to_qualify",
             "supported_living_restricting_condition_expected_to_continue_required_period",
             "supported_living_terminal_condition",
-            "supported_living_totally_blind"
+            "supported_living_totally_blind",
+            "winter_energy_payment_absence_days_do_not_affect_section_72_eligibility",
+            "winter_energy_payment_absence_days_during_winter_period",
+            "winter_energy_payment_absent_from_new_zealand",
+            "winter_energy_payment_disability_or_chronic_condition_residential_care_partly_funded",
+            "winter_energy_payment_has_dependent_children",
+            "winter_energy_payment_income_based_ltr_care_contribution_below_maximum",
+            "winter_energy_payment_payment_would_be_payable_but_for_absence",
+            "winter_energy_payment_person_age",
+            "winter_energy_payment_qualifying_benefit_reduced_to_long_term_hospital_rate_and_payment_terminated_after_review",
+            "winter_energy_payment_rcdss_50_plus_single_person",
+            "winter_energy_payment_rcdss_qualifying_person",
+            "winter_energy_payment_receiving_veterans_pension",
+            "winter_energy_payment_residential_care_cost_contribution_redirected_from_benefit",
+            "winter_energy_payment_single",
+            "winter_energy_payment_valid_election_not_to_receive_in_force"
           ]
         },
         {
@@ -4948,24 +7678,33 @@
             "accommodation_supplement_weekly_contributions_received_from_additional_residents",
             "accommodation_supplement_weekly_rent_paid",
             "accommodation_supplement_weekly_rent_received_from_other_residents",
+            "child_tax_credit_for_entitlement_period",
             "family_household_id",
-            "family_source_household_id"
+            "family_source_household_id",
+            "family_tax_credit_entitlement_days",
+            "in_work_tax_credit_allowed_children_count",
+            "in_work_tax_credit_weekly_periods",
+            "minimum_family_amount_paid",
+            "minimum_family_amount_received",
+            "parental_tax_credit_additional_abatement",
+            "parental_tax_credit_for_entitlement_period",
+            "wff_family_credit_abatement_days"
           ]
         }
       ],
       "params": {
         "country": "nz",
         "gates": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "json"
         },
         "gates_sha256": {
-          "resource": "gates",
+          "resource": "checks",
           "path": [],
           "encoding": "sha256"
         },
-        "phase": "terminal",
+        "phase": "build.end",
         "release_candidate": false,
         "entities": [
           "person",
@@ -5050,10 +7789,17 @@
         {
           "entity": "person",
           "columns": [
+            "acc_earnings_for_earners_levy",
             "age",
             "dividend_income",
             "employment_income",
             "farm_self_employment_income",
+            "independent_earner_tax_credit_partner_receives_overseas_like_wff_tax_credit",
+            "independent_earner_tax_credit_period_whole_months",
+            "independent_earner_tax_credit_person_is_natural_person",
+            "independent_earner_tax_credit_receives_overseas_like_support",
+            "independent_earner_tax_credit_receives_veterans_pension",
+            "independent_earner_tax_credit_resident_in_new_zealand",
             "interest_income",
             "jobseeker_applicant_age",
             "jobseeker_available_for_and_seeking_full_time_employment",
@@ -5102,7 +7848,6 @@
             "nz_super_shares_residence_with_person_at_least_adult_age",
             "nz_super_single",
             "private_pension_income",
-            "realized_capital_gains",
             "receives_jobseeker_support",
             "receives_nz_super",
             "receives_sole_parent_support",
@@ -5165,7 +7910,22 @@
             "supported_living_restricted_capacity_or_blindness_self_inflicted_to_qualify",
             "supported_living_restricting_condition_expected_to_continue_required_period",
             "supported_living_terminal_condition",
-            "supported_living_totally_blind"
+            "supported_living_totally_blind",
+            "winter_energy_payment_absence_days_do_not_affect_section_72_eligibility",
+            "winter_energy_payment_absence_days_during_winter_period",
+            "winter_energy_payment_absent_from_new_zealand",
+            "winter_energy_payment_disability_or_chronic_condition_residential_care_partly_funded",
+            "winter_energy_payment_has_dependent_children",
+            "winter_energy_payment_income_based_ltr_care_contribution_below_maximum",
+            "winter_energy_payment_payment_would_be_payable_but_for_absence",
+            "winter_energy_payment_person_age",
+            "winter_energy_payment_qualifying_benefit_reduced_to_long_term_hospital_rate_and_payment_terminated_after_review",
+            "winter_energy_payment_rcdss_50_plus_single_person",
+            "winter_energy_payment_rcdss_qualifying_person",
+            "winter_energy_payment_receiving_veterans_pension",
+            "winter_energy_payment_residential_care_cost_contribution_redirected_from_benefit",
+            "winter_energy_payment_single",
+            "winter_energy_payment_valid_election_not_to_receive_in_force"
           ]
         },
         {
@@ -5220,8 +7980,17 @@
             "accommodation_supplement_weekly_contributions_received_from_additional_residents",
             "accommodation_supplement_weekly_rent_paid",
             "accommodation_supplement_weekly_rent_received_from_other_residents",
+            "child_tax_credit_for_entitlement_period",
             "family_household_id",
-            "family_source_household_id"
+            "family_source_household_id",
+            "family_tax_credit_entitlement_days",
+            "in_work_tax_credit_allowed_children_count",
+            "in_work_tax_credit_weekly_periods",
+            "minimum_family_amount_paid",
+            "minimum_family_amount_received",
+            "parental_tax_credit_additional_abatement",
+            "parental_tax_credit_for_entitlement_period",
+            "wff_family_credit_abatement_days"
           ]
         }
       ],

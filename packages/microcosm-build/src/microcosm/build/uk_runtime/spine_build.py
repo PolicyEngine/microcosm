@@ -19,16 +19,17 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from microcosm.build import host_resources
 from microcosm.build.artifact_files import file_artifact
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import (
     GatesManifest,
     load_country_spec,
 )
 from microcosm.build.gate_battery import (
-    BlockingMode,
-    EvidenceContext,
     GateBatteryBlockedError,
     GateBatteryRun,
+    part_manifest,
 )
 from microcosm.build.logbook import canonical_json_bytes
 from microcosm.build.logbook_adoption import (
@@ -52,13 +53,8 @@ from microcosm.build.observation import (
     StageObserver,
 )
 from microcosm.build.plan import StageRecord
+from microcosm.build.resource_plan import HouseholdRecipe, SampleSize, resource_plan
 from microcosm.build.run_outcome import classify_failure
-from microcosm.build.stage_profile import (
-    STAGE_PROFILE_FILENAME,
-    STAGE_PROFILE_SCHEMA_VERSION,
-    _load_profile_payload,
-    profile_stage,
-)
 from microcosm.build.staging_cli import (
     add_staging_arguments,
     validate_staging_arguments,
@@ -67,19 +63,11 @@ from microcosm.build.staging_v2 import (
     StagingRunBundleWriterV2,
     disabled_staging_delivery,
 )
-from microcosm.build.telemetry_emitter import (
-    LocalTelemetryEmitter,
-    start_local_telemetry_emitter_service,
-)
+from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
 from microcosm.build.uk_runtime.age_tail import UKAgeTailStageTransform
 from microcosm.build.uk_runtime.aps_occupation import UKAPSOccupationStageTransform
 from microcosm.build.uk_runtime.atomic_area_support import CONDITIONED_SOURCES, SYSTEMS
-from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_SPINE_GATE_SCOPE,
-    uk_scoped_gate_manifest,
-)
 from microcosm.build.uk_runtime.carers_allowance_take_up import (
     UKCarersAllowanceTakeUpStageTransform,
 )
@@ -161,7 +149,6 @@ from microcosm.build.uk_runtime.frs_spine import (
     FRS_AREA_CONDITIONING_COLUMNS,
     FRS_TABLE_ROLE,
     UKFRSSpineStageTransform,
-    uk_frs_spine_seed_frame,
 )
 from microcosm.build.uk_runtime.frs_take_up import UKFRSTakeUpStageTransform
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
@@ -173,12 +160,12 @@ from microcosm.build.uk_runtime.geographic_identity import (
     UKGeographicIdentityStageTransform,
 )
 from microcosm.build.uk_runtime.graph import (
-    UK_SPINE_ASSEMBLED_FINAL_STAGE,
     uk_frs_year_source,
     uk_registry,
     uk_spine_graph,
     uk_spine_operation_inventory,
 )
+from microcosm.build.uk_runtime.graph_check_runs import finish_part
 from microcosm.build.uk_runtime.graph_evidence import (
     add_uk_spine_gate_nodes,
     load_spine_stage_artifacts,
@@ -212,7 +199,6 @@ from microcosm.build.uk_runtime.national_sampling import (
     UK_SAMPLE_RUNG_TOKENS,
     UK_SAMPLE_SEED_DEFAULT,
     UKSampledSpineRootTransform,
-    sample_uk_spine_root,
 )
 from microcosm.build.uk_runtime.nts_bus_travel import UKNTSBusTravelStageTransform
 from microcosm.build.uk_runtime.orrery_contract import (
@@ -232,13 +218,17 @@ from microcosm.build.uk_runtime.property_components import (
 from microcosm.build.uk_runtime.property_purchases import (
     UKPropertyPurchasesStageTransform,
 )
-from microcosm.build.uk_runtime.receipt_counts import outside_work_trees
 from microcosm.build.uk_runtime.regional_uprating import (
     UKRegionalPropertyUpratingStageTransform,
 )
 from microcosm.build.uk_runtime.rowwise_staging import (
+    STAGE_RESOURCE_USE_DIRECTORY,
+    active_emitter,
     close_run_blocked,
     confirm_final_commit,
+    keep_stage_resource_file,
+    stage_resource_use,
+    start_telemetry_emitter,
 )
 from microcosm.build.uk_runtime.salary_sacrifice import UKSalarySacrificeStageTransform
 from microcosm.build.uk_runtime.spi_band_donors import (
@@ -257,6 +247,7 @@ from microcosm.build.uk_runtime.spi_employment_shell import (
 from microcosm.build.uk_runtime.spi_housing_shell import (
     UKSPIHousingShellStageTransform,
 )
+from microcosm.build.uk_runtime.spi_income import SPI_DONOR_FILENAME
 from microcosm.build.uk_runtime.spi_spine import (
     UKFRSHMRCSpineLeavesStageTransform,
     UKSPIIncomeSpineStageTransform,
@@ -288,6 +279,9 @@ from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
     UKTradingAllowanceReceiptsStageTransform,
 )
+from microcosm.build.uk_runtime.tv_licence_holding import (
+    UKTVLicenceHoldingStageTransform,
+)
 from microcosm.build.uk_runtime.uc_capital_coherence import (
     UKUCCapitalCoherenceStageTransform,
 )
@@ -312,17 +306,12 @@ from microcosm.build.uk_runtime.was_wealth import UKWASWealthStageTransform
 from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
 from microcosm.graph import (
     ContentStore,
-    Kernel,
-    KernelContext,
-    KernelRegistry,
-    KernelResult,
     compile_graph,
     run_graph,
     save_run_evidence,
 )
 
 _PIPELINE = "uk-frs-spine"
-_ACTIVE_EMITTER: LocalTelemetryEmitter | None = None
 _REPOSITORY = next(
     (
         parent
@@ -634,7 +623,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--spi-tab",
         type=Path,
-        help="Pinned local SPI 2022-23 put2223uk.tab path.",
+        help=f"Pinned local SPI Public Use Tape ({SPI_DONOR_FILENAME}) path.",
     )
     parser.add_argument(
         "--hmrc-ods",
@@ -714,17 +703,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "refuses, before it reads any input, a host or container that may "
             "use less (microcosm#1815). A one-clone spine, a sampled rung and "
             "the synthetic fixture are not held to it."
-        ),
-    )
-    parser.add_argument(
-        "--stage-profile-dir",
-        type=Path,
-        help=(
-            f"Optional directory for {STAGE_PROFILE_FILENAME}: each graph "
-            "node's entry, peak and exit RSS and its wall time, the spine's "
-            "memory guard (microcosm#931). A node's record keeps the message of "
-            "a failure it raised, so keep the directory private, outside every "
-            "staged output; the build refuses one inside any git work tree."
         ),
     )
     parser.add_argument(
@@ -955,8 +933,8 @@ def _validate_args(args: argparse.Namespace) -> None:
     if args.synthetic_fixture_dir is None:
         if args.spi_tab is None or not args.spi_tab.is_file():
             raise ValueError(f"--spi-tab must be an existing file: {args.spi_tab}")
-        if args.spi_tab.name != "put2223uk.tab":
-            raise ValueError("--spi-tab must name put2223uk.tab.")
+        if args.spi_tab.name != SPI_DONOR_FILENAME:
+            raise ValueError(f"--spi-tab must name {SPI_DONOR_FILENAME}.")
         if args.hmrc_ods is None or not args.hmrc_ods.is_file():
             raise ValueError(f"--hmrc-ods must be an existing file: {args.hmrc_ods}")
         if args.hmrc_ods.suffix.lower() != ".ods":
@@ -968,9 +946,6 @@ def _validate_args(args: argparse.Namespace) -> None:
     }
     if args.emit_nonzero_shares is not None:
         paths["emit_nonzero_shares"] = args.emit_nonzero_shares
-    if args.stage_profile_dir is not None:
-        _validate_stage_profile_dir(args.stage_profile_dir)
-        paths["stage_profile"] = args.stage_profile_dir / STAGE_PROFILE_FILENAME
     resolved: dict[Path, str] = {}
     for label, path in paths.items():
         target = Path(path).expanduser().resolve()
@@ -1008,44 +983,6 @@ def _logbook_run_config(
     if not pool.is_single_year:
         run_config["frs_years"] = list(pool.vintages)
     return run_config
-
-
-def _validate_stage_profile_dir(directory: Path) -> None:
-    """Refuse a ``--stage-profile-dir`` before any node runs (microcosm#931).
-
-    The profiler merges a node's record into ``stage_profile.json`` only once
-    the node has run, so a path that is not a directory, or a profile there
-    of another schema, would fail the build after its first node and lose
-    that node's result. A record keeps the message of a failure its node
-    raised, so the directory must also lie outside every git work tree, as
-    ``receipt_counts.outside_work_trees`` holds the tools' licensed outputs:
-    this checkout, another one, or this one spelled in another case on a
-    case-insensitive volume. Each refusal is a fixed sentence.
-    """
-
-    target = Path(directory).expanduser().resolve()
-    if target.exists() and not target.is_dir():
-        raise ValueError("--stage-profile-dir must name a directory.")
-    try:
-        outside_work_trees(target, what="a stage profile")
-    except SystemExit:
-        # The wider check names the paths; this refusal stays a fixed sentence.
-        raise ValueError(
-            "--stage-profile-dir must lie outside every git work tree: a stage "
-            "profile keeps the message of a failure its node raised, and no "
-            "checkout may commit it."
-        ) from None
-    existing = target / STAGE_PROFILE_FILENAME
-    if existing.exists():
-        try:
-            _load_profile_payload(existing)
-        except (OSError, ValueError):
-            raise ValueError(
-                f"--stage-profile-dir holds a {STAGE_PROFILE_FILENAME} that is "
-                "not a stage profile of schema version "
-                f"{STAGE_PROFILE_SCHEMA_VERSION}, so no node's record could be "
-                "added to it."
-            ) from None
 
 
 def _synthetic_fixture_evidence(source: Path | None) -> dict[str, object] | None:
@@ -1613,9 +1550,11 @@ def _declared_seeds(stages) -> dict[str, dict[str, int]]:
                 elif operation.kind in (
                     "stack_income_band_donor_households",
                     "resample_band_donor_leaves",
+                    "level_tv_licence_holding",
                 ):
                     # Identity-keyed draws: the seed is declared under the
-                    # salt it is hashed with (microcosm#1063).
+                    # salt it is hashed with (microcosm#1063, and the TV
+                    # licence draw, microcosm#2040).
                     stage_seeds[str(operation.parameters["salt"])] = seed
                 elif operation.kind in (
                     "impute_spi_employment_shell",
@@ -1685,10 +1624,17 @@ def _build_sidecar(
     synthetic_fixture: Mapping[str, object] | None = None,
     staging_delivery: Mapping[str, object] | None = None,
     spine_gate_report: dict[str, object] | None = None,
+    spine_check_results: Mapping[str, str] | None = None,
     engine: object | None = None,
     geography: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The spine's build sidecar.
+
+    ``spine_check_results`` is the binding of the household base's own part
+    file (``write_spine_check_part``): its name, beside the sidecar, and its
+    SHA-256. A sidecar that binds one also records the spine part's current
+    digests (``spine_check_digests``), which stage
+    ``calibration.household_base`` holds to the digests of its time.
 
     ``geography`` is the spine's ``geography`` block where its area stages
     ran (``country_adapter.uk_spine_geography_binding``, composed before any
@@ -1748,6 +1694,14 @@ def _build_sidecar(
         ),
         "staging_delivery": dict(staging_delivery or {}),
         "spine_gate_report": spine_gate_report,
+        **(
+            {
+                "spine_check_results": dict(spine_check_results),
+                "spine_check_digests": _spine_check_digests(),
+            }
+            if spine_check_results is not None
+            else {}
+        ),
         "stochastic_contract_sha256": stochastic_contract_sha256,
         "rules_engine": _rules_engine_record(engine, frame),
         # Which stages read the SPI Public Use Tape, whose Special Conditions
@@ -1944,7 +1898,9 @@ def _close_failed_telemetry(
             if staging_bundle.status != "running":
                 confirm_final_commit(staging_bundle, emitter, error=error)
     finally:
-        if emitter is not None and emitter.available:
+        # Whether or not the emitter runs: the adapter ends the open step,
+        # whose figures the figures file keeps.
+        if emitter is not None:
             emitter.fail(error, failure_class=failure_class, error_code=error_code)
 
 
@@ -2110,161 +2066,90 @@ class _FRSYearsTransform(_GraphSourceTransform):
         super().__init__(factory)
 
 
-class _ProfiledKernel(Kernel):
-    """A spine kernel that computes each node inside
-    :func:`~microcosm.build.stage_profile.profile_stage`, under the node's id,
-    in ``--stage-profile-dir`` (the memory guard ruled on 6 Nov, microcosm#931).
-
-    It is the kernel it wraps to everything but ``run``: ``__getattr__``
-    forwards every other attribute, the kernel's reference and capabilities
-    among them, and ``implementation_hash`` is the wrapped kernel's own bound
-    method, so each node keys, hits and stores as it does unprofiled. It
-    declares the graph's kernel protocol for the registry's check but no
-    reference of its own, so it is no kernel class of the UK runtime and the
-    binding rule holds the kernel it wraps. A record keeps the message of a
-    failure the node raised, so the directory is private.
-    """
-
-    def __init__(self, kernel: Kernel, directory: Path) -> None:
-        self._kernel = kernel
-        self._directory = directory
-        self.implementation_hash = kernel.implementation_hash
-
-    def run(self, context: KernelContext) -> KernelResult:
-        with profile_stage(context.node.id, self._directory):
-            return self._kernel.run(context)
-
-    def __getattr__(self, name: str):
-        kernel = self.__dict__.get("_kernel")
-        if kernel is None:
-            raise AttributeError(name)
-        return getattr(kernel, name)
-
-
-def _profiled_kernels(kernels: KernelRegistry, directory: Path) -> KernelRegistry:
-    """``kernels``, each wrapped in :class:`_ProfiledKernel` under its ref."""
-
-    profiled = KernelRegistry()
-    for ref in kernels.refs():
-        profiled.register(_ProfiledKernel(kernels.get(ref), directory))
-    return profiled
-
-
-def _run_plan_with_spine_sampling(
-    plan,
-    *,
-    sample_fraction: float,
-    sample_seed: int,
-    spine_battery: GateBatteryRun | None = None,
-    stage_evidence_provider=None,
-    gate_artifacts: Mapping[str, object] | None = None,
-) -> tuple[object, tuple[object, ...], dict[str, object] | None]:
-    if not plan.stages or plan.stages[0].name != "frs_spine":
-        frame, records = plan.run(uk_frs_spine_seed_frame())
-        return frame, records, None
-
-    from microcosm.build.plan import StagePlan
-
-    spine_frame, spine_records = StagePlan(plan.stages[:1]).run(
-        uk_frs_spine_seed_frame()
-    )
-    spine_frame, sampling = sample_uk_spine_root(
-        spine_frame,
-        fraction=sample_fraction,
-        seed=sample_seed,
-    )
-    if len(plan.stages) == 1:
-        return spine_frame, spine_records, sampling
-    names = tuple(stage.name for stage in plan.stages)
-    if UK_SPINE_ASSEMBLED_FINAL_STAGE in names:
-        assembled_end = names.index(UK_SPINE_ASSEMBLED_FINAL_STAGE) + 1
-    elif spine_battery is not None:
-        raise RuntimeError(
-            "spine battery is armed but the declared assembled-boundary stage "
-            f"{UK_SPINE_ASSEMBLED_FINAL_STAGE!r} is not in the plan; a stage "
-            "plan change must move the boundary declaration with it."
-        )
-    else:
-        assembled_end = len(plan.stages)
-    frame, assembled_records = StagePlan(plan.stages[1:assembled_end]).run(spine_frame)
-    # Each boundary offers only the stages that have actually run: asking a
-    # later stage for checkpoint evidence would (correctly) raise, and the
-    # first licensed battery run did exactly that at the assembled boundary.
-    executed = tuple(stage.name for stage in plan.stages[:assembled_end])
-    if spine_battery is not None:
-        _run_spine_gate_phase(
-            spine_battery,
-            "assembled",
-            frame=frame,
-            stage_evidence=(
-                stage_evidence_provider(executed)
-                if stage_evidence_provider is not None
-                else {}
-            ),
-            gate_artifacts=gate_artifacts,
-        )
-    if assembled_end == len(plan.stages):
-        return frame, (*spine_records, *assembled_records), sampling
-    frame, tail_records = StagePlan(plan.stages[assembled_end:]).run(frame)
-    executed = tuple(stage.name for stage in plan.stages)
-    if spine_battery is not None:
-        _run_spine_gate_phase(
-            spine_battery,
-            "transferred",
-            frame=frame,
-            stage_evidence=(
-                stage_evidence_provider(executed)
-                if stage_evidence_provider is not None
-                else {}
-            ),
-            gate_artifacts=gate_artifacts,
-        )
-    return frame, (*spine_records, *assembled_records, *tail_records), sampling
-
-
-def _run_spine_gate_phase(
-    battery: GateBatteryRun,
-    phase: str,
-    *,
-    frame,
-    stage_evidence: Mapping[str, object],
-    gate_artifacts: Mapping[str, object] | None = None,
-) -> None:
-    artifacts: dict[str, object] = {"stage_evidence": dict(stage_evidence)}
-    # The enum-domain gate resolves its domain from the live rules engine,
-    # exactly as the national terminal battery supplied it.
-    artifacts.update(dict(gate_artifacts or {}))
-    battery.run_phase(
-        phase,
-        EvidenceContext(frame=frame, artifacts=artifacts),
-    )
-    battery.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT)
-
-
 def _spine_gate_report_path(spine_h5: Path) -> Path:
     return spine_h5.with_suffix(".spine_gates.json")
 
 
-def _spine_gate_manifest_from_spec(spec) -> GatesManifest | None:
-    """The spine build's scoped battery manifest, from the shared helper.
+def _spine_check_digests() -> dict[str, str]:
+    """The spine part's current digests, as the bound checkpoint reads them
+    (calibration_run.uk_spine_checkpoint_gate_digests)."""
 
-    A spec without a gates block leaves the battery unarmed (``None``),
-    exactly as before; when armed, the filtering runs through the one
-    scope-filtering implementation every scoped producer shares. The
+    from microcosm.build.uk_runtime.calibration_run import (
+        uk_spine_checkpoint_gate_digests,
+    )
+
+    return uk_spine_checkpoint_gate_digests()
+
+
+def _spine_check_results_path(spine_h5: Path) -> Path:
+    """The household base's own part file, ``<stem>.spine.check_results.json``
+    beside its H5."""
+
+    return spine_h5.with_suffix(".spine.check_results.json")
+
+
+def write_spine_check_part(
+    graph_manifest,
+    store,
+    *,
+    battery: GateBatteryRun,
+    gates: GatesManifest,
+    spine_h5: Path,
+    release_id: str,
+    release_candidate: bool,
+    synthetic_smoke: bool,
+    registry: Mapping[str, object] | None = None,
+) -> dict[str, str]:
+    """Record the stored stages and finish the household base's part.
+
+    The stored stage reports are recorded in ``spine_gates.json`` as before
+    (``materialize_spine_gate_reports``), and the stages the check nodes
+    saved finish the ``spine`` part, written beside the H5
+    (:func:`_spine_check_results_path`) with the build's release-candidate
+    setting and no reduction: the spine entries have no size dependence.
+
+    Returns:
+        The sidecar's binding of the part file: its name and SHA-256.
+
+    Raises:
+        StageBlockedError: A stage blocks; the part file is written first,
+            stopped at that stage.
+    """
+
+    carried = materialize_spine_gate_reports(
+        graph_manifest, store, battery=battery, gates=gates
+    )
+    results_path = _spine_check_results_path(spine_h5)
+    finish_part(
+        gates,
+        "spine",
+        release_id=release_id,
+        results_path=results_path,
+        carried=carried,
+        release_candidate=release_candidate,
+        reduced_build=None,
+        synthetic_smoke=synthetic_smoke,
+        conditions=None,
+        registry=registry,
+    )
+    return {
+        "filename": results_path.name,
+        "sha256": hashlib.sha256(results_path.read_bytes()).hexdigest(),
+    }
+
+
+def _spine_gate_manifest_from_spec(spec) -> GatesManifest | None:
+    """The spine build's battery manifest: the ``spine`` part of the check file.
+
+    A spec without a check file leaves the battery unarmed (``None``). The
     driver passes the spec it already loaded, which is also the hermetic
-    tests' stub point. Digests are identical to the previous local copy
-    because entries, phases, and the policy suffix are unchanged.
+    tests' stub point.
     """
 
     source = getattr(spec, "gates", None)
     if source is None:
         return None
-    return uk_scoped_gate_manifest(
-        UK_SPINE_GATE_SCOPE,
-        phases=("assembled", "transferred"),
-        policy_suffix="spine_build_scope",
-        source=source,
-    )
+    return part_manifest(source, "spine")
 
 
 def _rung_abort_receipt(
@@ -2328,32 +2213,42 @@ def _create_staging_run_bundle(
         repo_id=None if local_only else args.staging_repo_id,
         # The build's emitter commits the run files with its own credential.
         emitter_client=(
-            None if local_only or _ACTIVE_EMITTER is None else _ACTIVE_EMITTER.client
+            None if local_only or active_emitter() is None else active_emitter().client
         ),
     )
 
 
-def _start_telemetry_emitter(
-    args: argparse.Namespace, *, state: AttemptState
-) -> LocalTelemetryEmitter:
-    global _ACTIVE_EMITTER
-    run_id = args.staging_run_id or state.build_id
-    if (
-        _ACTIVE_EMITTER is not None
-        and _ACTIVE_EMITTER.available
-        and _ACTIVE_EMITTER.run.run_id == run_id
-    ):
-        return _ACTIVE_EMITTER
-    if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
-        _ACTIVE_EMITTER.close()
-    _ACTIVE_EMITTER = start_local_telemetry_emitter_service(
-        run_id=run_id,
-        country_code="GB",
-        pipeline=_PIPELINE,
-        candidate_id=args.staging_candidate_id or state.build_id,
-        run_kind="smoke" if args.smoke else "spine",
+def spine_checkpoint_directory(spine_h5: Path, checkpoint_dir: Path | None) -> Path:
+    """The household build's checkpoint folder: ``--checkpoint-dir``, else
+    ``.<H5 stem>.checkpoints`` beside the H5. It holds the graph store, the
+    graph's evidence and the build's figures files."""
+
+    if checkpoint_dir is not None:
+        return checkpoint_dir
+    return spine_h5.parent / f".{spine_h5.stem}.checkpoints"
+
+
+def _household_resource_plan(args: argparse.Namespace) -> dict[str, object]:
+    """The resource plan the household build's first telemetry event carries.
+
+    The budget is read as every build command reads it, so a
+    ``MICROCOSM_MEMORY_BUDGET`` or ``MICROCOSM_MAX_CORES`` that
+    :mod:`~microcosm.build.host_resources` refuses stops the build before its
+    first step. The plan records the sample a sampled rung builds on, and the
+    survey years the build reads and the copies it makes of each household,
+    which the per-stage cost model keeps builds apart by.
+    """
+
+    budget = host_resources.report_resource_budget(args)
+    return resource_plan(
+        budget,
+        options=args,
+        sample=SampleSize(float(args.sample_fraction)) if _is_sampled(args) else None,
+        household_recipe=HouseholdRecipe(
+            survey_years=len(args.frs_pool.vintages),
+            household_copies=int(args.n_clones),
+        ),
     )
-    return _ACTIVE_EMITTER
 
 
 def _telemetry_sample(
@@ -2563,8 +2458,8 @@ def prepare_uk_spine_execution(
     held to their register, the geographic clone count, the stage
     implementations (licensed or synthetic fixture), the sampling root, the
     optional observation wrap, the declared graph sources, the spine's
-    ``geography`` block (microcosm#931), the gate nodes bound to the rules
-    engine and, with ``--stage-profile-dir``, the profiled kernels.
+    ``geography`` block (microcosm#931) and the gate nodes bound to the rules
+    engine.
     ``observer`` is the staging run bundle's stage observer when that bundle
     is enabled; ``main`` supplies it, and a caller without telemetry passes
     none.
@@ -2773,7 +2668,6 @@ def prepare_uk_spine_execution(
             stage=stages_by_name["frs_person_draws"],
         ),
         "frs_household_draws": UKFRSHouseholdDrawsStageTransform(
-            contract=stochastic_contract,
             stage=stages_by_name["frs_household_draws"],
         ),
     }
@@ -3041,6 +2935,12 @@ def prepare_uk_spine_execution(
             stage=stages_by_name["pension_credit_take_up"],
             engine=engine,
         )
+    if "tv_licence_holding" in stage_names:
+        implementations["tv_licence_holding"] = UKTVLicenceHoldingStageTransform(
+            stage=stages_by_name["tv_licence_holding"],
+            engine=engine,
+            contract=stochastic_contract,
+        )
     if "child_benefit_take_up" in stage_names:
         implementations["child_benefit_take_up"] = UKChildBenefitTakeUpStageTransform(
             stage=stages_by_name["child_benefit_take_up"],
@@ -3253,10 +3153,6 @@ def prepare_uk_spine_execution(
     register_spine_gate_kernel(
         kernels, spec=spec, engine=engine, engine_identity=engine_identity
     )
-    if args.stage_profile_dir is not None:
-        # Each node's RSS and wall time, under its node id; the keys are the
-        # unprofiled kernels' (microcosm#931).
-        kernels = _profiled_kernels(kernels, args.stage_profile_dir.expanduser())
     return PreparedUKSpineExecution(
         graph=graph,
         kernels=kernels,
@@ -3305,7 +3201,20 @@ def _main(argv: list[str] | None = None) -> int:
     spool_dir = args.spine_h5.parent / "logbook-spool"
     staging_bundle: StagingRunBundleWriterV2 | None = None
     spine_battery: GateBatteryRun | None = None
-    emitter = _start_telemetry_emitter(args, state=state)
+    plan = _household_resource_plan(args)
+    checkpoint_root = spine_checkpoint_directory(args.spine_h5, args.checkpoint_dir)
+    emitter = start_telemetry_emitter(
+        args,
+        build_id=state.build_id,
+        pipeline=_PIPELINE,
+        run_kind="smoke" if args.smoke else "spine",
+        resource_plan=plan,
+    )
+    # Each step's figures as it ends, beside the graph store: a build stopped
+    # for lack of memory writes no record, but leaves this file.
+    keep_stage_resource_file(
+        checkpoint_root / STAGE_RESOURCE_USE_DIRECTORY / f"{state.build_id}.json"
+    )
     try:
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         digest = preflight_digest(_PIPELINE)
@@ -3322,6 +3231,7 @@ def _main(argv: list[str] | None = None) -> int:
             args.spine_h5.with_suffix(".build.json"),
             args.spine_h5.with_suffix(".hmrc_replay.json"),
             _spine_gate_report_path(args.spine_h5),
+            _spine_check_results_path(args.spine_h5),
             args.spine_h5.with_suffix(".rung_abort.json"),
         ]
         if args.emit_nonzero_shares is not None:
@@ -3341,6 +3251,7 @@ def _main(argv: list[str] | None = None) -> int:
             smoke=args.smoke,
             sample_mode=("fraction" if args.sample_fraction != 1.0 else "full"),
         )
+        _record_stage(staging_bundle, emitter, "input_verification", "started")
         code_pin = git_code_pin(_REPOSITORY)
         append_phase(state, "configured")
         prepared = prepare_uk_spine_execution(
@@ -3393,15 +3304,10 @@ def _main(argv: list[str] | None = None) -> int:
                 report_path=spine_gate_path,
                 release_candidate=args.release_candidate,
                 synthetic_smoke=args.synthetic_fixture_dir is not None,
-                registry=UK_GATE_REGISTRY,
+                registry=check_bindings("uk"),
             )
             if spine_gate_manifest is not None
             else None
-        )
-        checkpoint_root = (
-            args.checkpoint_dir
-            if args.checkpoint_dir is not None
-            else args.spine_h5.parent / f".{args.spine_h5.stem}.checkpoints"
         )
         compiled_graph = compile_graph(graph)
         # The spine reads only its final version from the manifest, so the run
@@ -3417,7 +3323,7 @@ def _main(argv: list[str] | None = None) -> int:
             decisions=(),
             retain_populations=(final_version,),
             _population_observer=_graph_progress_observer(
-                _ACTIVE_EMITTER, total=len(compiled_graph.order)
+                emitter, total=len(compiled_graph.order)
             ),
             _population_observer_detach=False,
         )
@@ -3479,7 +3385,17 @@ def _main(argv: list[str] | None = None) -> int:
             graph_manifest, graph_store, stage_names=stage_names
         )
         stored_evidence = spine_sidecar_evidence(stored_stages)
-        _record_stage(staging_bundle, emitter, "graph_evidence_capture", "completed")
+        _record_stage(
+            staging_bundle,
+            emitter,
+            "graph_evidence_capture",
+            "completed",
+            # The nodes found in the store rather than computed, as the
+            # calibration counts them.
+            nodes_reused=sum(
+                bool(receipt.hit) for receipt in graph_manifest.nodes.values()
+            ),
+        )
         sampling = stored_evidence["sampling"]
         sample = _telemetry_sample(args, sampling)
         if staging_bundle is not None and sample is not None:
@@ -3499,14 +3415,20 @@ def _main(argv: list[str] | None = None) -> int:
             ),
         )
         _record_stage(staging_bundle, emitter, "validation", "started")
+        spine_check_results = None
         if spine_battery is not None:
-            materialize_spine_gate_reports(
+            # spine_gates.json as before, then the household base's own part
+            # file, which stops the build when a stage blocks.
+            spine_check_results = write_spine_check_part(
                 graph_manifest,
                 graph_store,
                 battery=spine_battery,
                 gates=spine_gate_manifest,
+                spine_h5=args.spine_h5,
+                release_id=state.build_id,
+                release_candidate=args.release_candidate,
+                synthetic_smoke=args.synthetic_fixture_dir is not None,
             )
-        if spine_battery is not None:
             append_phase(state, "spine_gates_evaluated")
         _record_stage(
             staging_bundle,
@@ -3594,6 +3516,7 @@ def _main(argv: list[str] | None = None) -> int:
                 if spine_gate_path.is_file()
                 else None
             ),
+            spine_check_results=spine_check_results,
             engine=prepared.engine,
             geography=prepared.geography,
         )
@@ -3630,6 +3553,12 @@ def _main(argv: list[str] | None = None) -> int:
         fit_weight_records = stored_evidence["fit_weight_records"]
         if fit_weight_records:
             sidecar["fit_weight_records"] = fit_weight_records
+        # Run metadata: the plan the build ran under, and the figures of each
+        # step that ended before this write.
+        sidecar["resource_plan"] = plan
+        figures = stage_resource_use()
+        if figures is not None:
+            sidecar["stage_resource_use"] = figures
         atomic_write_json(sidecar_path, sidecar)
         _record_stage(
             staging_bundle,
@@ -3674,6 +3603,10 @@ def _main(argv: list[str] | None = None) -> int:
             )
             staging_bundle.validate_local_bundle()
             sidecar["staging_delivery"] = staging_bundle.delivery_summary
+            # Every step has ended by now.
+            figures = stage_resource_use()
+            if figures is not None:
+                sidecar["stage_resource_use"] = figures
             atomic_write_json(sidecar_path, sidecar)
         state.artifact_location = local_artifact_reference(
             output,
@@ -3743,13 +3676,29 @@ def _main(argv: list[str] | None = None) -> int:
         if spine_battery is not None:
             # A run the assembled gate blocked never returned a manifest for
             # the success-path materialisation; the refusal carries the
-            # stored report, and the battery writes ``spine_gates.json``
-            # before the block error replaces the graph's own wrapper, so
-            # the receipt and the operator message both name the report.
-            try:
-                materialize_blocked_spine_gate_report(error, battery=spine_battery)
-            except GateBatteryBlockedError as blocked:
-                error = blocked
+            # stored report and the stage its node saved. The battery writes
+            # ``spine_gates.json``, and finishing the household base's part
+            # with the saved stage writes its part file and raises the stop,
+            # which replaces the graph's own wrapper, so the receipt and the
+            # operator message both name the part file.
+            carried = materialize_blocked_spine_gate_report(
+                error, battery=spine_battery
+            )
+            if carried is not None:
+                try:
+                    finish_part(
+                        spine_gate_manifest,
+                        "spine",
+                        release_id=state.build_id,
+                        results_path=_spine_check_results_path(args.spine_h5),
+                        carried=carried,
+                        release_candidate=args.release_candidate,
+                        reduced_build=None,
+                        synthetic_smoke=args.synthetic_fixture_dir is not None,
+                        conditions=None,
+                    )
+                except GateBatteryBlockedError as blocked:
+                    error = blocked
         rung_abort = _is_sampled(args) and _exception_chain_contains(
             error, _RUNG_NAMED_EDGE_SIGNATURE
         )
@@ -3807,12 +3756,12 @@ def _main(argv: list[str] | None = None) -> int:
         return 1
     except BaseException as error:
         # Preserve operator interrupts and system exits after recording failure.
-        if emitter.available:
-            emitter.fail(error)
+        # Whether or not the emitter runs, the adapter ends the open step,
+        # whose figures the figures file keeps.
+        emitter.fail(error)
         raise
     else:
-        if emitter.available:
-            emitter.complete()
+        emitter.complete()
         return 0
     finally:
         emitter.close()

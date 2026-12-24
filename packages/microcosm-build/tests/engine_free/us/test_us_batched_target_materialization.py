@@ -54,7 +54,8 @@ def test_soi_filers_only_across_household_batches(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["files_return_for_aca_ptc", "would_file_taxes_voluntarily"]
+    "missing",
+    ["files_return_for_aca_ptc", "would_file_taxes_voluntarily", *helpers.ACA_INPUTS],
 )
 def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
     builder = _load_builder_module()
@@ -68,6 +69,35 @@ def test_soi_filers_require_engine_and_input(monkeypatch, missing) -> None:
     _install_fake_engine(builder, monkeypatch, reform_specs=())
     with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
         builder._materialize_target_frame_and_rows(frame, (_soi("returns", "count"),))
+
+
+def test_soi_filers_read_a_file_built_before_the_aca_price_response(
+    monkeypatch,
+) -> None:
+    """Certification scores the national release's current build, which can
+    predate the price response: with none of its inputs, the engine reads the
+    stored take-up flag. The check names the columns the take-up stage writes."""
+    from microcosm.build.us_runtime.aca_take_up import (
+        US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
+    )
+    from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
+
+    assert ACA_PRICE_RESPONSE_INPUTS == US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    older = frame.replace_tables(
+        tax_unit=frame.table("tax_unit").drop(columns=[*ACA_PRICE_RESPONSE_INPUTS])
+    )
+    _install_fake_engine(builder, monkeypatch, reform_specs=())
+    target = _soi("returns", "count")
+    now, before = (
+        _household_with_target_rows(
+            *builder._materialize_target_frame_and_rows(one, (target,))[:2]
+        )[target.measure]
+        for one in (frame, older)
+    )
+    assert now.gt(0).any()
+    pd.testing.assert_series_equal(now, before)
 
 
 @pytest.mark.parametrize("batch_size", [1, 2, 3, 0])

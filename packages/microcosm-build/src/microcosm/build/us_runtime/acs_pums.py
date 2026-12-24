@@ -117,7 +117,9 @@ _PERSON_REQUIRED = (
 # Preserve source hours and their universe/allocation evidence when supplied,
 # the citizenship, entry-year, birthplace, coverage, class-of-worker, school
 # and military-service fields the ACS local lane's immigration stage reads
-# (microcosm#1020, acs_local_immigration), the six disability-difficulty items
+# (microcosm#1020, acs_local_immigration; the ACS transfer's immigration
+# evidence reads the same CIT, POBP and YOEP and refuses a row without a
+# citizenship source, microcosm#767), the six disability-difficulty items
 # the local lane maps natively (microcosm#1021, acs_local_work_disability),
 # all other income (OIP), the local income pass's child-support predictor
 # (microcosm#1022, acs_local_income), and the public assistance income the
@@ -347,7 +349,15 @@ def build_acs_pums_unit_frame(
     *,
     chunksize: int = DEFAULT_CHUNKSIZE,
 ) -> tuple[Frame, dict[str, Any]]:
-    """Construct the ACS 2024 1-year US entity frame."""
+    """Construct the ACS 2024 1-year US entity frame.
+
+    The ACS carries no SPM unit id, so each household is one SPM unit (the
+    frame's documented fallback), adult roommates included. The pool lane
+    keeps that partition; the ACS local lane splits adult nonrelatives into
+    their own units afterwards
+    (:func:`~microcosm.build.us_runtime.acs_local_spm_units.
+    split_acs_adult_nonrelative_spm_units`, microcosm#1023).
+    """
 
     tables, metadata = load_acs_pums_tables(source, chunksize=chunksize)
     household = copy_for_pandas_writes(tables["household"])

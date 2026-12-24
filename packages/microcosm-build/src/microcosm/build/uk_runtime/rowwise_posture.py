@@ -3,8 +3,8 @@
 One driver builds both UK dataset lines. The role a run declares fixes every
 solve parameter that used to be a hard-wired constant or an argparse default:
 the doctrine object, the clone count, the solve length and learning rate, the
-seed, the target-weighting rule and its admissible overrides, the gate scope
-and posture, the Logbook pipeline and attempt-id prefix, the staging operation
+seed, the target-weighting rule and its admissible overrides, the part of
+``uk/checks.json`` its battery evaluates and its posture, the Logbook pipeline and attempt-id prefix, the staging operation
 id, the release id and the output filenames. The driver checks the declared
 role against the parameters it was given and refuses the other role's flags,
 so a national cut can never be a dense run in disguise and vice versa.
@@ -30,9 +30,7 @@ import numpy as np
 
 from microcosm.build.uk_runtime.calibration_run import (
     UK_CALIBRATION_ATTEMPT_ID_PREFIX,
-    UK_CALIBRATION_GATE_SCOPE,
     UK_CALIBRATION_PIPELINE,
-    UK_LOCAL_GATE_SCOPE,
 )
 from microcosm.build.uk_runtime.local_doctrine import (
     UK_LOCAL_CLONE_COUNT,
@@ -58,6 +56,7 @@ __all__ = [
     "UK_ROWWISE_POSTURES",
     "UK_ROWWISE_RELEASE_ROLES",
     "UKRowwisePosture",
+    "check_results_filename",
     "uk_rowwise_posture",
 ]
 
@@ -82,9 +81,9 @@ class UKRowwisePosture:
     seed: int
     target_weight_rule: str
     allowed_target_weight_rules: tuple[str, ...]
-    gate_scope: tuple[str, ...]
+    #: The part of ``uk/checks.json`` the role's battery evaluates.
+    gate_part: str
     gate_posture: str
-    gate_policy_suffix: str
     pipeline: str
     build_id_prefix: str
     staging_operation_id: str
@@ -161,11 +160,9 @@ class UKRowwisePosture:
                 f"{self.target_weight_rule!r} vs "
                 f"{self.doctrine.target_weight_rule!r}."
             )
-        if not self.gate_scope:
-            raise ValueError("posture gate_scope must name at least one gate.")
         for name in (
+            "gate_part",
             "gate_posture",
-            "gate_policy_suffix",
             "pipeline",
             "build_id_prefix",
             "staging_operation_id",
@@ -225,6 +222,16 @@ class UKRowwisePosture:
         return bounds
 
 
+def check_results_filename(vintage: str, part: str) -> str:
+    """A national build's part file for one FRS release vintage and part of
+    ``uk/checks.json``: ``microcosm_uk_2024_25.calibration.check_results.json``
+    for the ``calibration`` part of ``2024_25``."""
+
+    if not part or "/" in part or part != part.strip():
+        raise ValueError(f"a check part reads as a plain name, got {part!r}.")
+    return f"microcosm_uk_{_vintage(vintage)}.{part}.check_results.json"
+
+
 def _vintage(vintage: str) -> str:
     text = str(vintage)
     if (
@@ -247,10 +254,14 @@ UK_ROWWISE_NATIONAL_POSTURE = UKRowwisePosture(
     learning_rate=UK_NATIONAL_SOLVE_DOCTRINE.learning_rate,
     seed=UK_NATIONAL_SOLVE_DOCTRINE.seed,
     target_weight_rule=UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule,
-    allowed_target_weight_rules=("loss_family_equal", "family_equal", "uniform"),
-    gate_scope=tuple(UK_CALIBRATION_GATE_SCOPE),
+    allowed_target_weight_rules=(
+        "loss_family_sized",
+        "loss_family_equal",
+        "family_equal",
+        "uniform",
+    ),
+    gate_part="calibration",
     gate_posture="calibration_seam",
-    gate_policy_suffix="calibration_seam_scope",
     pipeline=UK_CALIBRATION_PIPELINE,
     build_id_prefix=UK_CALIBRATION_ATTEMPT_ID_PREFIX,
     staging_operation_id="uk_national_calibration",
@@ -278,9 +289,8 @@ UK_ROWWISE_DENSE_POSTURE = UKRowwisePosture(
         "uniform",
         *UK_LOCAL_ROW_METADATA_RULES,
     ),
-    gate_scope=tuple(UK_LOCAL_GATE_SCOPE),
+    gate_part="local",
     gate_posture="local_candidate",
-    gate_policy_suffix="local_candidate",
     pipeline="uk-local-candidate",
     build_id_prefix="uk-local-candidate-",
     staging_operation_id="uk_rowwise_candidate",

@@ -607,6 +607,22 @@ def test_a_compilation_held_for_free_memory_gives_the_serial_loop_s_bytes(
     assert held_lines[1].endswith(" s: the run ended.")
 
 
+def test_a_release_compilation_refuses_another_soi_population(
+    builder, tmp_path
+) -> None:
+    """The refusal comes before the worker plan picks the pool or this process."""
+    request = builder._target_compilation_pooling(
+        tmp_path, telemetry=None, stage="post_export_audit"
+    )
+    with pytest.raises(ValueError, match="requires SOI filers"):
+        builder._materialize_target_frame_and_rows(
+            "frame",
+            (),
+            target_compilation_workers=request,
+            soi_population="all-tax-units",
+        )
+
+
 def test_the_build_and_the_export_audit_ask_for_the_pool(
     builder, monkeypatch, tmp_path
 ) -> None:
@@ -675,20 +691,20 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
             "target_compilation",
             {
                 "message": "Planned target compilation's pool workers.",
-                "target_compilation_workers": planned,
+                "pool_records": {"pooled_target_compilation": planned},
             },
         ),
         (
             "target_compilation",
             {
                 "message": "Target compilation's pool finished.",
-                "target_compilation_workers": finished,
+                "pool_records": {"pooled_target_compilation": finished},
             },
         ),
     ]
-    assert stage_cost_readings.TARGET_COMPILATION_DETAIL == (
-        "target_compilation_workers"
-    )
+    # Under the detail every US pool reports under, by the pooled-stage
+    # planner's name for the stage (tracker task 3.1 · 2).
+    assert stage_cost_readings.POOL_RECORDS_DETAIL == "pool_records"
     record = planned
 
     class BrokenTelemetry:

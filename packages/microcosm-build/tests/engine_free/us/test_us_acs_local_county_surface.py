@@ -21,9 +21,6 @@ from scipy import sparse
 from microcosm.build.us_runtime.chronicle_feed import (
     load_us_chronicle_county_facts_pin,
 )
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetSpec
 from test_support.microcosm_build import us_county_tier as tier
 from test_support.microcosm_build.frame_contents import (
@@ -31,10 +28,19 @@ from test_support.microcosm_build.frame_contents import (
     frame_contents_sha256,
     with_receipts,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    open_local_check_run,
+    passing_self_employment_identity,
+    serve_staging_frame,
+)
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 
 @lru_cache
@@ -1012,17 +1018,15 @@ def _materialize_county_fixture(
 
     monkeypatch.setattr(module, "state_admin_surface", fake_admin_surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
-    # A reduced-size run reads the staging H5 in two parts: the columns the
-    # steps before the draw read, then the drawn households' rows. This
-    # fixture's frame stands for both.
-    monkeypatch.setattr(module, "_load_staging_columns", lambda *_a, **_k: frame)
-    monkeypatch.setattr(
-        module, "_with_drawn_households", lambda _path, drawn, **_k: drawn
-    )
+    # Materialize reads the staging H5 in parts: the columns its steps up to
+    # the take-up steps read, then the other columns of the households it
+    # keeps (tracker task 3.1 · 7). This fixture's frame stands for both.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_a: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -1031,21 +1035,26 @@ def _materialize_county_fixture(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # This county fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 
     # microcosm#1661: on a county SOI surface materialize computes each
     # household's AGI with the engine before minimum support; every household
     # here has one, so no county needs SOI support.
-    def household_agi(current, summary_path, *, period, hh_chunk, batch):
+    def household_agi(
+        current, _staging, summary_path, *, staging_h5, period, hh_chunk, batch
+    ):
         assert (hh_chunk, batch) == (7, 2)
         return np.ones(current.n("household"))
 
@@ -1073,6 +1082,14 @@ def _materialize_county_fixture(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_a: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_a: "stub")
     monkeypatch.setattr(
         module.cd_surface,
         "sample_staging_frame",
@@ -1109,7 +1126,7 @@ def _materialize_county_fixture(
         "prepare_materialize_chunks",
         materialize_stand_in(module, fake_materialize),
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     county_reads = []
 
     # The SOI rows plus every ACS county table, in the pinned row shape;
@@ -1297,6 +1314,13 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
         lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
     )
     monkeypatch.setattr(module, "_with_recorded_aca_take_up", lambda frame, *a: frame)
+    # microcosm#1712 part B: and the recorded SNAP take-up.
+    monkeypatch.setattr(
+        module,
+        "_recorded_snap_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(module, "_with_recorded_snap_take_up", lambda frame, *a: frame)
     monkeypatch.setattr(
         module,
         "_with_live_stored_inputs",
@@ -1307,13 +1331,16 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    module._write_calibrated_artifact(
-        run.args,
-        weights,
-        identity,
-        {},
-        code=module._repo_code_identity(allow_dirty=True),
-    )
+    # The calibrate step opens the check run the write's checks go through
+    # (microcosm#2172).
+    with open_local_check_run(module, run.args.checkpoint_dir):
+        module._write_calibrated_artifact(
+            run.args,
+            weights,
+            identity,
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
     return pd.read_hdf(out_h5, "household")
 
 

@@ -80,9 +80,9 @@ def _fresh(view):
 
 def test_caretaker_loss_control_and_initial_shortfall():
     frame = _frame()
-    frame.table("person")[FLAG] = True
+    frame = frame.with_columns("person", **{FLAG: True})
     before = medicaid_pass(frame, np.ones(4, dtype=bool))
-    frame.table("person")[FLAG] = [True, False, True, False]
+    frame = frame.with_columns("person", **{FLAG: [True, False, True, False]})
     original = frame.table("person").copy()
     result = national_medicaid_diagnostics(
         frame, before.iloc[[2, 0, 3, 1]], state_targets=_targets(), evaluate=_fresh
@@ -191,7 +191,17 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
         with_acs_local_ssi_medicaid_take_up,
     )
+    from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
+    from test_support.microcosm_build.us_local_gate_thresholds import (
+        with_declared_thresholds,
+    )
 
+    # The stage reads its SSI band tolerance from the materialize entry of
+    # us/checks.json, its only source (microcosm#1585 item 11).
+    stage = with_declared_thresholds(
+        with_acs_local_ssi_medicaid_take_up,
+        "us_local_ssi_medicaid_take_up_materialize",
+    )
     frame = _frame((2.5, 3.5, 4), donor=True)
     person = frame.table("person")
     person["SPORDER"] = [1, 2, 1, 2, 1]
@@ -200,25 +210,32 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
     person["takes_up_ssi_if_eligible"] = False
     # Preserve both caretakers and the second child's stored False flag.
     person[FLAG] = [True, None, True, False, True]
-    frame.table("household")["SERIALNO"] = ["mock-a", "mock-b", "mock-donor"]
+    frame = frame.replace_tables(person=person)
+    frame = frame.with_columns("household", SERIALNO=["mock-a", "mock-b", "mock-donor"])
     passes = []
 
-    def prepass(view):
-        # Only missing flags default to True in the pre-pass.
+    def prepass(mask, columns):
+        # The step hands a person mask and the columns to set; the view is
+        # built from them as the release tool builds it. Only missing flags
+        # default to True in the pre-pass.
+        view = take_up_engine_view(frame, mask, columns, entity="person")
         expected = {83001: True, 83002: True, 83003: True, 83004: False, 83005: True}
         rows = view.table("person")
         assert rows[FLAG].tolist() == rows["person_id"].map(expected).tolist()
         values = np.ones(len(view.table("person")), dtype=bool)
         passes.append(medicaid_pass(view, values))
-        return values
+        return pd.Series(values, index=rows["person_id"].to_numpy())
+
+    def no_ssi(mask, _columns):
+        return pd.Series(0.0, index=frame.table("person")["person_id"][mask].to_numpy())
 
     targets = _targets(target)
-    assigned, receipt = with_acs_local_ssi_medicaid_take_up(
+    assigned, receipt = stage(
         frame,
         seed=14,
         ssi_band_targets={"under_18": 1, "18_64": 1, "65_plus": 1},
         medicaid_state_targets=targets,
-        uncapped_ssi=lambda view: np.zeros(len(view.table("person"))),
+        uncapped_ssi=no_ssi,
         medicaid_eligibility=prepass,
     )
     assert len(passes) == 2
@@ -281,7 +298,7 @@ def test_actual_acs_stage_keeps_fixed_donor_evidence_separate(target):
 
 def test_missing_target_and_missing_people_have_no_fabricated_gap():
     frame = _frame()
-    frame.table("household")["state_fips"] = [6, 36]
+    frame = frame.with_columns("household", state_fips=[6, 36])
     before = medicaid_pass(frame, np.ones(4, dtype=bool))
     targets = pd.concat([_targets(), pd.DataFrame([{"state_fips": "48", "target": 1}])])
     result = national_medicaid_diagnostics(
@@ -430,7 +447,9 @@ def test_national_stage_matches_scaled_assignment_and_isolates_engine_edits():
     )
 
     frame = _frame()
-    frame.table("person")[US_MEDICAID_TAKE_UP_ANCHOR] = [True, False, True, False]
+    frame = frame.with_columns(
+        "person", **{US_MEDICAID_TAKE_UP_ANCHOR: [True, False, True, False]}
+    )
     eligible = np.ones(4, dtype=bool)
     before = medicaid_pass(frame, eligible)
     targets = _targets(12.0)
@@ -445,7 +464,9 @@ def test_national_stage_matches_scaled_assignment_and_isolates_engine_edits():
     )
 
     def evaluate(view):
-        view.table("person").drop(columns=["other_coverage"], inplace=True)
+        view = view.replace_tables(
+            person=view.table("person").drop(columns=["other_coverage"])
+        )
         return _fresh(view)
 
     result = national_medicaid_diagnostics(
@@ -497,7 +518,9 @@ def test_small_loss_survives_subtraction_of_large_enrollment_totals():
 
 def test_refuse_mixed_origin_household():
     frame = _frame()
-    frame.table("person").loc[0, spine_column("person")] = ASEC_PUF_DONOR_SPINE
+    person = frame.table("person")
+    person.loc[0, spine_column("person")] = ASEC_PUF_DONOR_SPINE
+    frame = frame.replace_tables(person=person)
     before = medicaid_pass(frame, np.ones(4, dtype=bool))
     with pytest.raises(ValueError, match="whole ACS households"):
         compare_medicaid_stage(

@@ -1190,6 +1190,7 @@ def test_a_native_table_that_declares_support_reports_the_same_rows() -> None:
     declared = copy.deepcopy(intervals)
     declared["tables"][0]["diagnostics"]["support_household_entity"] = "household"
     report = _report(declared, references, _toy_records())
+    assert len(report["rows"]) == len(intervals["tables"][0]["bands"])
     assert report["rows"] == plain["rows"]
     assert report["coarse"] == plain["coarse"]
     for basis in ("pre_fit", "post_fit"):
@@ -1387,9 +1388,17 @@ def test_property_coarse_bands_equal_their_members_against_the_coarse_table(case
 def test_property_post_fit_equals_pre_fit_at_equal_weights(case) -> None:
     intervals, references, records = _prepare(case)
     report = _report(intervals, references, records)
-    for row in report["rows"]:
-        if row["model"] is not None:
-            assert row["model"]["pre_fit"] == row["model"]["post_fit"]
+    positive_bands = {
+        band["id"]
+        for band in intervals["tables"][0]["bands"]
+        if band["kind"] == "positive"
+    }
+    models = {
+        row["band"]: row["model"] for row in report["rows"] if row["model"] is not None
+    }
+    assert positive_bands <= models.keys()
+    for model in models.values():
+        assert model["pre_fit"] == model["post_fit"]
     assert report["mass"]["pre_fit"] == report["mass"]["post_fit"]
 
 
@@ -1505,6 +1514,8 @@ def _native_world(
     problem_entity="household",
     artifact_types=None,
     edit=None,
+    edit_facts=None,
+    edit_targets=None,
 ):
     """The node, a frame, a pinned feed and the three artifacts run() reads.
 
@@ -1517,14 +1528,20 @@ def _native_world(
     ``native_entity`` put the preparation off; ``problem_bindings`` replaces
     the problem's preparation digest; ``problem_entity`` names the entity the
     problem calibrates; ``artifact_types`` retypes artifact inputs; ``edit``
-    changes the node.
+    changes the node, ``edit_facts`` the feed's rows and ``edit_targets`` the
+    target reference rows.
     """
 
     intervals = _intervals(NATIVE_CUTS, COARSE_CUTS, COARSE_FIRST)
     if native_entity is not None:
         intervals["tables"][0]["entity"] = native_entity
     targets, diagnostics, facts = _references(intervals, _toy_counts(intervals))
-    path, pin = write_pinned_artifact(tmp_path / "feed", _feed_facts(facts))
+    if edit_targets is not None:
+        edit_targets(targets["target_references"])
+    feed_facts = _feed_facts(facts)
+    if edit_facts is not None:
+        edit_facts(feed_facts)
+    path, pin = write_pinned_artifact(tmp_path / "feed", feed_facts)
     person = pd.DataFrame(
         {
             "person_id": np.asarray(NATIVE_PEOPLE["person_id"], dtype=np.int64),
@@ -1795,6 +1812,88 @@ def test_the_kernel_refuses_each_node_edit(tmp_path, edit) -> None:
     change, match = {**NODE_REFUSALS, **NATIVE_REFUSALS}[edit]
     context, *_ = _native_world(tmp_path, edit=change)
     with pytest.raises(ValueError, match=match):
+        NATIVE_BAND_REPORT.run(context)
+
+
+def _loads_seen(monkeypatch):
+    """The rows kept and read by each of the kernel's facts loads."""
+
+    seen = []
+
+    def load(*args, **options):
+        artifact = load_ledger_consumer_artifact(*args, **options)
+        seen.append((len(artifact.facts), artifact.fact_row_count))
+        return artifact
+
+    monkeypatch.setattr(income_evidence_kernels, "load_ledger_consumer_artifact", load)
+    return seen
+
+
+def test_the_kernel_keeps_only_its_references_facts(tmp_path, monkeypatch) -> None:
+    """Rows no reference selects are read and dropped; the bands don't move."""
+
+    def add_strays(facts):
+        facts[:0] = [toy_fact(f"stray_{i}", 1.0, entity="person") for i in range(3)]
+
+    seen = _loads_seen(monkeypatch)
+    plain = _native_world(tmp_path / "plain")[0]
+    stray = _native_world(tmp_path / "stray", edit_facts=add_strays)[0]
+    reports = [
+        json.loads(NATIVE_BAND_REPORT.run(context).artifacts["native_band_report"])
+        for context in (plain, stray)
+    ]
+    (kept, rows), with_strays = seen
+    assert kept == rows
+    assert with_strays == (rows, rows + 3)
+
+    def differing(left, right):
+        return {key for key in left if left[key] != right[key]}
+
+    # Only the feed's own identity moves, and the parameters that carry its pin.
+    assert differing(*reports) == {"feed", "inputs"}
+    assert differing(*(report["inputs"] for report in reports)) == {"params"}
+
+
+@pytest.mark.parametrize("selector", [{"source_name": []}, {}])
+def test_a_target_no_band_names_does_not_reach_the_filter(
+    tmp_path, monkeypatch, selector
+) -> None:
+    """A country's whole target document is passed; the bands name a few rows."""
+
+    seen = _loads_seen(monkeypatch)
+    context = _native_world(
+        tmp_path,
+        edit_facts=lambda facts: facts.append(toy_fact("stray", 1.0, entity="person")),
+        edit_targets=lambda rows: rows.append(
+            {"name": "unused", "ledger_selector": selector}
+        ),
+    )[0]
+    NATIVE_BAND_REPORT.run(context)
+    ((kept, rows),) = seen
+    assert kept == rows - 1
+
+
+def test_the_kernel_still_refuses_a_fact_only_a_coarse_band_selects(tmp_path) -> None:
+    """The coarse selectors are in the filter, so the extra member is seen."""
+
+    def add_member(rows):
+        rows[0]["ledger_selector"]["aggregate_fact_key"].append("fact:extra")
+
+    def add_fact(facts):
+        extra = copy.deepcopy(facts[0])
+        extra["aggregate_fact_key"] = "fact:extra"
+        facts.append(extra)
+
+    context = _native_world(tmp_path, edit_facts=add_fact, edit_targets=add_member)[0]
+    with pytest.raises(TilingError, match="not exactly its"):
+        NATIVE_BAND_REPORT.run(context)
+
+
+def test_the_kernel_still_refuses_a_native_fact_published_twice(tmp_path) -> None:
+    context = _native_world(
+        tmp_path, edit_facts=lambda facts: facts.append(copy.deepcopy(facts[0]))
+    )[0]
+    with pytest.raises(ValueError, match="matches 2 facts"):
         NATIVE_BAND_REPORT.run(context)
 
 
@@ -2325,11 +2424,11 @@ def test_the_module_stays_outside_the_batterys_binding_closure() -> None:
     # The registry and the composer import this module, and no battery
     # binding's identity covers it or them, so adding the kernels re-keys no
     # gates.battery@1 node.
+    from microcosm.build.check_registry import shared_check_bindings
     from microcosm.build.transport import binding_identity
-    from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 
     modules = set()
-    for name, binding in TRANSPORT_GATE_REGISTRY.items():
+    for name, binding in shared_check_bindings().items():
         _, digests = binding_identity.describe(binding, path=name)
         modules |= set(digests)
     assert "microcosm.build.transport.evidence_contract" in modules

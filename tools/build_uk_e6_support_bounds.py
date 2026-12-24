@@ -18,7 +18,7 @@ import pandas as pd
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime.etb_services import (
     clean_etb_services_table,
-    etb_donor_uprating,
+    etb_donor_aging_plan,
 )
 from microcosm.build.uk_runtime.etb_services import (
     donor_realized_ranges as etb_services_ranges,
@@ -34,7 +34,7 @@ from microcosm.build.uk_runtime.lcfs_consumption import (
     clean_lcfs_consumption_table,
     donor_consumption_floor,
     floor_negative_donor_consumption,
-    lcfs_donor_uprating,
+    lcfs_donor_aging_plan,
     lcfs_energy_pricing,
 )
 from microcosm.build.uk_runtime.lcfs_consumption import (
@@ -52,7 +52,7 @@ UK_PACKAGE = REPO_ROOT / "packages/microcosm-build/src/microcosm/build/uk"
 
 
 def _committed_stage(name: str):
-    """The committed UK manifest stage, so bounds use the declared donor uprating."""
+    """The committed UK manifest stage, so bounds use the declared donor aging."""
 
     spec = load_country_spec("uk")
     assert spec.sources is not None
@@ -65,11 +65,10 @@ def build_lcfs_support_bounds(
     hh_sha = _sha256(household_tab)
     person_sha = _sha256(person_tab)
     stage = _committed_stage("lcfs_consumption")
-    uprating, _receipt = lcfs_donor_uprating(stage)
     donor = clean_lcfs_consumption_table(
         pd.read_csv(person_tab, sep="\t", low_memory=False),
         pd.read_csv(household_tab, sep="\t", low_memory=False),
-        uprating=uprating,
+        aging=lcfs_donor_aging_plan(stage),
         energy=lcfs_energy_pricing(stage),
     )
     # The stage floors the donor before it reads clip ranges, so the bounds
@@ -139,9 +138,9 @@ def build_etb_vat_support_bounds(etb_tab: Path) -> dict[str, object]:
 
 def build_etb_services_support_bounds(etb_tab: Path) -> dict[str, object]:
     sha = _sha256(etb_tab)
-    uprating, _receipt = etb_donor_uprating(_committed_stage("etb_services"))
     donor = clean_etb_services_table(
-        pd.read_csv(etb_tab, sep="\t", low_memory=False), uprating=uprating
+        pd.read_csv(etb_tab, sep="\t", low_memory=False),
+        aging=etb_donor_aging_plan(_committed_stage("etb_services")),
     )
     return _payload(
         source={

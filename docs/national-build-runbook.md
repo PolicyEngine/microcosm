@@ -217,7 +217,7 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <
 `tools/uk_cut_inputs.json` says where each input lives. Every expected digest
 is read at run time from the pins the build already checks:
 `uk/source_stages.json`, `uk/frs_release.json`, `uk/chronicle_feed.json`,
-`uk/gates.json` and the register of conditioned atomic-area supports in
+`uk/checks.json` and the register of conditioned atomic-area supports in
 `uk/spec/sources.yaml`. A file is installed only if it is byte-identical to
 what the build accepts, and nothing unverified is ever left at an input's
 path.
@@ -232,7 +232,7 @@ approval is what admits a builder to the licensed inputs.
 | Input | Hosted at | Pinned by |
 | --- | --- | --- |
 | FRS 2024-25 (14 tabs) | `policyengine/policyengine-uk-data-private` `frs_2024_25.zip` (gated) | each member's digest |
-| SPI 2022-23, WAS round 8, ETB 1977-2024 | the same repository's `spi_2022_23.zip`, `was_2006_22.zip`, `etb_1977_24.zip` | each member's digest |
+| SPI 2023-24, WAS round 8, ETB 1977-2024 | the same repository's `spi_2023_24.zip`, `was_2006_22.zip`, `etb_1977_24.zip` | each member's digest |
 | HMRC personal incomes ODS | the gov.uk address in `source_stages.json` | its digest |
 | Chronicle UK consumer artifact (about 8 GB) | `policyengine/microcosm-uk-build-inputs` `chronicle-uk/<the feed's source commit>/` | both digests in `chronicle_feed.json`; each new pin needs its artifact hosted ([Rebuilding the Chronicle artifact](#rebuilding-the-chronicle-artifact)) |
 | NTS 2002-2024 (6 tabs) | `policyengine-uk-data-private` `nts_2002_24.zip` | revision and archive digest in `tools/uk_cut_inputs.json` |
@@ -351,13 +351,23 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
+The sparse cut of a dense build (microcosm#1928) is one command, with none of
+the steps below between: `bash tools/route_a/sparse_cut.sh`, with
+`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
+`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
+build's commit on the machine that holds the dense run. It builds on that
+run's base and compiled targets, cuts the L0+refit arm to that count,
+certifies the build and runs both preflights, then packs the evidence. See
+"The sparse cut of a dense build" in
+[tools/route_a/README.md](../tools/route_a/README.md).
+
 #### US host
 
 | Need | Value | Set in |
 | --- | --- | --- |
 | OS | Linux or macOS | the driver uses GNU or BSD `stat` and `df -P` |
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
-| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (12 GiB at 2,000-household batches with its interim figures) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
+| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (9.4 GiB at 2,000-household batches: 5.4 GiB and 4.0 GiB, each measured plus 25%) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
 | Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
 | Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
 | Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |
@@ -376,9 +386,13 @@ tracked), set the machine paths and inputs, and set `COMMIT` to the full SHA
 of the `main` commit to build, so `main` moving on cannot change what is
 built. The example file names every setting and its default; the build
 commit pins every input's digest (the ASEC pool and person archives, the
-Chronicle feed, the block ladder, the district crosswalk, the SCF summary
-extract and the export-mass comparison file), and `--resolve` refuses a file
-whose digest is not the commit's pin.
+Chronicle feed, the block ladder, the district crosswalk and the SCF summary
+extract), and `--resolve` refuses a file whose digest is not the commit's pin.
+The export input-mass check's reference is no setting: the run resolves the
+national line's current build from the Hub's `releases.json` at its start,
+with `tools/resolve_us_reference.py`, and keeps it in `$RUN_ROOT/reference`
+for every rerun (microcosm#2088). Set `REFERENCE_BUILD` only to compare with
+another listed build.
 
 - Build the Chronicle feed once, at the Chronicle commit
   `us/chronicle_feed.json` names, with
@@ -422,23 +436,34 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `STOP_BEFORE_RELEASE=1 bash tools/route_a/route_a.sh`. It runs the base,
    the base preflight, then a dry run of the build's checks on that base
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
-   before the build. The dry run grades every data-dependent register at
-   base weights: exit 0 (clean) or 2 (at risk only) passes, and exit 1, a
-   certain failure, stops the run with `ROUTE_A_FAILED`. Beside each check it
-   runs the same check from `gates.json` and records every difference in a
-   comparison file (`gate_battery_shadow/`); that comparison never stops a
-   run. A check whose stage the build doesn't run is recorded as not run, so
-   it is observed: the CPS educational-attainment entry
+   before the build. The base's checks are the ones `us/checks.json`
+   declares for its `base` part: a check that blocks stops the base before
+   it writes, and their results are in `base-out/check_results.json`. The
+   dry run grades every data-dependent
+   register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
+   exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. The
+   build's checks before the solve are the ones `us/checks.json` declares for
+   its `national` part up to the stage `national.ecps_parity`: the dry run
+   stops where a build would stop, and records every stage without stopping
+   at it in `release-dry-run.check_results.json`. A check whose stage the build doesn't
+   run is `not_applicable` where `us/checks.json` names the argument that runs
+   it: the CPS educational-attainment entry
    (`us_national_cps_educational_attainment`), for one, without
    `--cps-educational-attainment`.
 3. **Read the quick check** (minutes): the dry run's verdict is in
-   `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, and the two
-   comparisons in `base-out/gate_battery_shadow/us_base.gate_battery_shadow_comparison.json`
-   and `release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json`.
-   Go on when the dry run passed and neither comparison records a
-   difference, an error or (before the solve) an unobserved check; otherwise
-   send the evidence (below) to the release's owner and wait. The script in
-   [Reading the quick check](#reading-the-quick-check) applies these rules.
+   `run-<12-character commit>/release-dry-run-sup/ACCEPTED`, the base's
+   check results in `base-out/check_results.json`, and the dry run's in
+   `release-dry-run.check_results.json`.
+   Go on when the dry run passed, the base's results are of a finished
+   release candidate that stopped at no stage, and the dry run's results
+   have an outcome for every check of the stages before the solve (none
+   `evidence_absent`); otherwise send the
+   evidence (below) to the release's owner and wait. A failure an allow flag
+   waived still ships: the base's results record it `failed` with `waived`
+   true and its flags under `run.waivers`, and the base goes on. The
+   driver passes the base no allow flag, so a base it builds lists none. The
+   script in [Reading the quick check](#reading-the-quick-check) applies
+   these rules.
 4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
    the accepted base, preflight and dry run, and runs calibration, the export
    and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
@@ -477,17 +502,20 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
 
 Run this from the checkout at `COMMIT`. It
 prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
-comparison must be a finished run's: completed, no verdict difference, and no
-difference, error or unobserved check. The dry run's is a run that stops on
-purpose: no difference or error, `preflight` and `assembled` among its
-recorded phases, and no check of those two phases unobserved.
+check results must be of a finished release candidate that stopped at no
+stage. A failure an allow flag waived is recorded `failed`, its flags are
+under `run.waivers`, and it still ships, so the script prints each waived
+entry with its status and does not count it as a problem. The dry run's
+results are of a run that stops on purpose before the solve: no check of the
+stages up to `national.ecps_parity`, the last one it reaches, may be without
+an outcome.
 
 ```bash
-( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
-import json, subprocess, sys
+( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - <<'EOF'
+import json
 from pathlib import Path
 
-main, commit = sys.argv[1:]
+LAST_BEFORE_SOLVE = "national.ecps_parity"
 problems = []
 
 
@@ -499,30 +527,35 @@ def read(path):
         return {}
 
 
+def part(path, name):
+    found = [part for part in read(path).get("parts", ()) if part["part"] == name]
+    if len(found) != 1:
+        problems.append(f"{path} holds no results of the {name} part")
+        return {"run": {"waivers": {}}, "stages": []}
+    return found[0]
+
+
 accepted = Path("release-dry-run-sup/ACCEPTED")
 verdict = accepted.read_text().split()[0] if accepted.exists() else "not accepted"
 if verdict not in ("returncode=0", "returncode=2"):
     problems.append(f"the dry run of the build's checks: {verdict}")
-base = read("base-out/gate_battery_shadow/us_base.gate_battery_shadow_comparison.json")
-if base and (base.get("run_completed") is not True or base.get("verdict_difference")):
-    problems.append("base shadow: the run did not complete, or it records a verdict difference")
-for key in ("differences", "shadow_errors", "not_observed"):
-    if base.get(key):
-        problems.append(f"base shadow {key}: {base[key]}")
-dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json")
-for key in ("differences", "shadow_errors"):
-    if dry.get(key):
-        problems.append(f"dry run shadow {key}: {dry[key]}")
-manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
-shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
-phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
-before_solve = ("preflight", "assembled")
-if dry and not set(before_solve) <= set(dry.get("phases_recorded") or ()):
-    problems.append(f"dry run shadow phases_recorded: {dry.get('phases_recorded')}")
-unseen = [entry for entry in dry.get("not_observed") or () if phase.get(entry) in before_solve]
-if unseen:
-    problems.append(f"dry run shadow, not observed before the solve: {unseen}")
+
+base = part("base-out/check_results.json", "base")
+if base["stages"] and not (base["finished"] and base["stopped_at"] is None and base["run"]["release_candidate"]):
+    problems.append(f"base checks: not a finished release candidate, or stopped (at {base['stopped_at']})")
+dry = part("release-dry-run.check_results.json", "national")
+names = [stage["stage"] for stage in dry["stages"]]
+if names and LAST_BEFORE_SOLVE not in names:
+    problems.append(f"dry run checks: no stage {LAST_BEFORE_SOLVE}")
+elif names:
+    before_solve = dry["stages"][: names.index(LAST_BEFORE_SOLVE) + 1]
+    unseen = [row["entry"] for stage in before_solve for row in stage["outcomes"] if row["status"] == "evidence_absent"]
+    if unseen:
+        problems.append(f"dry run checks, not evaluated before the solve: {unseen}")
 print(f"dry run of the build's checks: {verdict}")
+statuses = {row["entry"]: row["status"] for stage in base["stages"] for row in stage["outcomes"]}
+for entry, flags in sorted(base["run"]["waivers"].items()):
+    print(f"base checks: {entry} is {statuses.get(entry)}, waived by {' '.join(flags)}")
 if problems:
     print("QUICK CHECK FOUND:\n- " + "\n- ".join(problems))
     print("Send the evidence and wait for the release's owner before the build.")
@@ -577,14 +610,18 @@ None runs again at upload for a build certified here:
 | Universal Credit coverage: claimant benefit units and spend in Great Britain within 10% of the figures the build calibrates to (`uk_universal_credit_coverage`, run in the national calibration) | | required passed |
 | The spine's geography binding, its area definition recomputed from the three conditioned supports, and its resource and stage artifact pins held to the checkout's | | yes |
 
-Before any check runs, the UK certification refuses a reform validation that
-is missing, incomplete or for another candidate or release. A US build that
+The UK certification's first checks (part `national_release` of
+`uk/checks.json`) stop it on a reform validation that is missing, incomplete
+or for another candidate or release, before it checks its commits or reads
+the Ledger. A US build that
 fails a check is refused, unless it is certified into the evidence release:
 with `--evidence-release`, every failure must have an owner issue, first in
 `--evidence-failure-owners` and then in the standing register
 `evidence_failure_owners.json`, and the failures go into the release
-manifest's `known_failures`. The evidence release, `microcosm-us-2024-evidence`,
-is never the US default. The US-only options (`--evidence-release`,
+manifest's `known_failures`. The reform-coverage smoke is a diagnostic, not one
+of these checks: a probe below its floor is listed in `reform_coverage_smoke.json`,
+and certification goes on, at either tier (microcosm#2088). The evidence release,
+`microcosm-us-2024-evidence`, is never the US default. The US-only options (`--evidence-release`,
 `--evidence-failure-owners`, `--no-staging`, `--staging-run-id`,
 `--staging-dir`, `--allow-incomplete-reform-validation`, `--ledger-facts`,
 `--reference-build`) are refused for a UK build. A US build is compared with
@@ -621,8 +658,12 @@ the packages' sources), changelog fragments and the standing evidence owners
 register; any other change needs a new build. Route A certifies in the
 build's own worktree; certifying at a later commit is done by hand from a
 checkout of that commit. UK certification refuses no change between the two
-commits; it only records them. The UK builder certifies at the build's own
-commit, since it names each build folder after the checkout's commit.
+commits; it only records them. A UK build that finished before a change to
+its parts' checks merged is also certified (a national build) and assembled
+from a checkout of its build commit, because the certifier and both
+assemblers compare the build's check digests with the checkout's, as upload
+does. The UK builder certifies at the build's own commit, since it names
+each build folder after the checkout's commit.
 
 **When certification refuses.** A failed check writes the reason and stops.
 A US certification that refuses at its final checks, after the manifests
@@ -692,7 +733,11 @@ commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
 of a run (with `--publish` it uploads the build itself, never making it
 current; a rerun uploads nothing once `releases.json` lists the build).
 
-Upload a UK build from a checkout at the build's own commit. On every
+Upload a UK build from a checkout at the build's own commit. A UK build
+that finished before a change to its parts' checks merged is also certified
+(a national build) and assembled from a checkout of its build commit,
+because the certifier and both assemblers compare the build's check digests
+with the checkout's, as upload does. On every
 upload the UK part of the release contract compares the certification
 record's check-declaration digests and scopes with the uploading checkout's
 pins, and those pins change often on `main`, so an upload from a newer
@@ -852,12 +897,16 @@ candidate at the local recipe, three FRS years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
-| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json` and `.hmrc_replay.json` side files, and the checkpoint store a resumed build reads |
-| `cuts/<label>-<sha9>/dense-spine-profile/stage_profile.json` | each graph node's peak memory and wall-clock time, and the failure message of a node that fails |
-| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the profile |
+| `cuts/<label>-<sha9>/dense-spine/` | the spine H5 with its `.sha256`, `.build.json`, `.spine_gates.json`, `.spine.check_results.json` (its own check results) and `.hmrc_replay.json` side files, and the checkpoint folder a resumed build reads |
+| `cuts/<label>-<sha9>/dense-spine/.uk_frs_spine_2024_25.checkpoints/stage-resource-use/<build ID>.json` | each step's peak memory footprint of the build's processes and its CPU and wall-clock time, written as each step ends, with the running step's figures so far every minute; each build attempt has its own file, in which a step loaded from the checkpoints shows only the cost of loading it |
+| `cuts/<label>-<sha9>/dense-spine-handoff/` | hard links to the files a local-area build binds, and to the step figures, as `uk_frs_spine_2024_25.stage_resource_use.json` |
 
-The command resumes: a finished spine is not built again, and an unfinished
-attempt stays until `--retry-spine` moves it and its profile aside. Once the
+The spine's `.build.json` holds the same step figures in its
+`stage_resource_use` block, with the whole build's peak footprint
+(`run_tree_peak_footprint_bytes`), which also covers the work between steps,
+and its `resource_plan`. The command resumes: a finished spine is not built
+again, and an unfinished attempt stays until `--retry-spine` moves it, with
+its step figures, aside. Once the
 spine is finished, the command prints its upload, a separate call that needs
 `HF_TOKEN` to write to `policyengine/microcosm-uk-build-inputs`:
 
@@ -883,8 +932,8 @@ spine at 5 copies measures its own, and the memory floor stays 72 GiB until
 it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
 GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
 build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The profile records each build's own
-figures.
+leaves room for the rest of the system. The step figures record each
+build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

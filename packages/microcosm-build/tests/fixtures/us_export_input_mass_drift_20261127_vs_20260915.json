@@ -1,0 +1,844 @@
+{
+ "description": "The drift table of the US export input-mass check (us_current_build_input_mass_parity_gate) for the 27 November 2026 certified build against the current build of the US national line, on the declarations of María's ruling of 16 December 2026 (microcosm#2088). Replayed on 16 December 2026 from each build's weighted national totals at its own weights. Ratios only: the totals stay with the run.",
+ "candidate": "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z",
+ "candidate_sha256": "67a2ed1c0f55a89da7bdbdb23220a3ff5e90098345d34473f83d3ac7986b399e",
+ "reference": "microcosm-us-2024-national@populace-us-2024-spm-20260915",
+ "reference_sha256": "6496cc4393d4d3c6574f76eca231de5898c803b9067645591fd5c4d3e65aee84",
+ "drift_table": [
+  {
+   "column": "age",
+   "class": "in_band",
+   "drift": 0.0005810715082763228
+  },
+  {
+   "column": "alimony_expense",
+   "class": "in_band",
+   "drift": -0.13050202374695488
+  },
+  {
+   "column": "alimony_income",
+   "class": "in_band",
+   "drift": 0.27763039036227743
+  },
+  {
+   "column": "attends_eligible_educational_institution_for_american_opportunity_credit",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "auto_loan_balance",
+   "class": "in_band",
+   "drift": 0.11564422176468532
+  },
+  {
+   "column": "auto_loan_interest",
+   "class": "in_band",
+   "drift": 0.2542282162796579
+  },
+  {
+   "column": "bank_account_assets",
+   "class": "in_band",
+   "drift": -0.013336642074693393
+  },
+  {
+   "column": "bond_assets",
+   "class": "in_band",
+   "drift": -0.2158997133978851
+  },
+  {
+   "column": "business_is_sstb",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "casualty_loss",
+   "class": "in_band",
+   "drift": 5.043903789033258
+  },
+  {
+   "column": "charitable_cash_donations",
+   "class": "in_band",
+   "drift": -0.08740827106564869
+  },
+  {
+   "column": "charitable_non_cash_donations",
+   "class": "in_band",
+   "drift": 0.05787346511777601
+  },
+  {
+   "column": "child_support_expense",
+   "class": "in_band",
+   "drift": 0.020101570170347114
+  },
+  {
+   "column": "child_support_received",
+   "class": "in_band",
+   "drift": 0.15077362071778683
+  },
+  {
+   "column": "cps_race",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "disability_benefits",
+   "class": "in_band",
+   "drift": 0.3443211219555993
+  },
+  {
+   "column": "domestic_production_ald",
+   "class": "in_band",
+   "drift": -0.2921541134357621
+  },
+  {
+   "column": "educational_assistance",
+   "class": "in_band",
+   "drift": -0.0015925535967290876
+  },
+  {
+   "column": "educator_expense",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "employer_sponsored_insurance_premiums",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "employment_income_before_lsr",
+   "class": "in_band",
+   "drift": -0.0010528018288382124
+  },
+  {
+   "column": "estate_income",
+   "class": "in_band",
+   "drift": -0.0009291671274918067
+  },
+  {
+   "column": "estate_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "farm_income",
+   "class": "in_band",
+   "drift": 1.1185537437642665
+  },
+  {
+   "column": "farm_operations_income",
+   "class": "in_band",
+   "drift": -0.29984353132808406
+  },
+  {
+   "column": "farm_operations_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "farm_rent_income",
+   "class": "in_band",
+   "drift": 1.7315799661896356
+  },
+  {
+   "column": "farm_rent_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "federal_parent_plus_loan_balance",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "federal_student_loan_balance",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "federal_student_loan_graduate_share",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "first_home_mortgage_balance",
+   "class": "in_band",
+   "drift": -0.05644378542389979
+  },
+  {
+   "column": "fsla_overtime_premium",
+   "class": "in_band",
+   "drift": 0.04484055104021646
+  },
+  {
+   "column": "has_american_opportunity_credit_1098_t_or_exception",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_american_opportunity_credit_institution_ein",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_champva_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_esi",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_indian_health_service_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_marketplace_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_medicaid_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_never_worked",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_non_marketplace_direct_purchase_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_other_means_tested_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_tricare_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "has_va_health_coverage_at_interview",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "health_insurance_premiums",
+   "class": "in_band",
+   "drift": -0.3699863833848692
+  },
+  {
+   "column": "health_insurance_premiums_without_medicare_part_b",
+   "class": "in_band",
+   "drift": -0.1326598381767923
+  },
+  {
+   "column": "health_savings_account_ald",
+   "class": "in_band",
+   "drift": -0.34326911643142544
+  },
+  {
+   "column": "home_mortgage_interest",
+   "class": "in_band",
+   "drift": -0.07856585875703866
+  },
+  {
+   "column": "hourly_wage",
+   "class": "in_band",
+   "drift": 0.03151982916367702
+  },
+  {
+   "column": "hours_worked_last_week",
+   "class": "in_band",
+   "drift": 0.020593214651859034
+  },
+  {
+   "column": "household_vehicles_owned",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "household_vehicles_value",
+   "class": "in_band",
+   "drift": 0.025551341086445623
+  },
+  {
+   "column": "investment_income_elected_form_4952",
+   "class": "in_band",
+   "drift": 1.1252703463182714
+  },
+  {
+   "column": "investment_interest_expense",
+   "class": "in_band",
+   "drift": -0.06531935621478885
+  },
+  {
+   "column": "is_blind",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_computer_scientist",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_disabled",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_enrolled_at_least_half_time_for_american_opportunity_credit",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_executive_administrative_professional",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_farmer_fisher",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_female",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_full_time_college_student",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_hispanic",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_household_head",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_incapable_of_self_care",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_income_based_repayment_new_borrower",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "is_military",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_paid_hourly",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_pregnant",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_pursuing_credential_for_american_opportunity_credit",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_related_to_head_or_spouse",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_self_employed",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_separated",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_snap_abawd_discretionary_exempt",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_spm_independent_minor_role",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_surviving_spouse",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "is_union_member_or_covered",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "keogh_distributions",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "long_term_capital_gains_before_response",
+   "class": "in_band",
+   "drift": -0.018933676438122063
+  },
+  {
+   "column": "long_term_capital_gains_on_collectibles",
+   "class": "in_band",
+   "drift": -0.7444546049284213
+  },
+  {
+   "column": "meets_ssi_disability_criteria",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "miscellaneous_income",
+   "class": "excluded",
+   "drift": -5.567897129935888
+  },
+  {
+   "column": "net_worth",
+   "class": "in_band",
+   "drift": 0.0007773310903648944
+  },
+  {
+   "column": "non_qualified_dividend_income",
+   "class": "in_band",
+   "drift": 0.07741408317291955
+  },
+  {
+   "column": "non_sch_d_capital_gains",
+   "class": "in_band",
+   "drift": -4.238319672976055e-05
+  },
+  {
+   "column": "other_health_insurance_premiums",
+   "class": "in_band",
+   "drift": -0.12944660818241072
+  },
+  {
+   "column": "other_medical_expenses",
+   "class": "in_band",
+   "drift": -0.0038369805091241584
+  },
+  {
+   "column": "over_the_counter_health_expenses",
+   "class": "in_band",
+   "drift": 0.001795059434670926
+  },
+  {
+   "column": "own_children_in_household",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "partnership_income",
+   "class": "in_band",
+   "drift": 0.0017475595003344148
+  },
+  {
+   "column": "partnership_s_corp_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "partnership_self_employment_net_earnings",
+   "class": "in_band",
+   "drift": -0.10819918749416926
+  },
+  {
+   "column": "passive_partnership_s_corp_income",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "pre_subsidy_care_expenses",
+   "class": "in_band",
+   "drift": -0.2662319950487906
+  },
+  {
+   "column": "pre_subsidy_rent",
+   "class": "in_band",
+   "drift": 0.22898074732912485
+  },
+  {
+   "column": "previous_year_income_available",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "qualified_bdc_income",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "qualified_dividend_income",
+   "class": "in_band",
+   "drift": -0.02503063592382284
+  },
+  {
+   "column": "qualified_passenger_vehicle_loan_interest",
+   "class": "in_band",
+   "drift": 0.06153406195601454
+  },
+  {
+   "column": "qualified_reit_and_ptp_income",
+   "class": "in_band",
+   "drift": 0.058534824666063405
+  },
+  {
+   "column": "qualified_tuition_expenses",
+   "class": "in_band",
+   "drift": -0.07305869645262657
+  },
+  {
+   "column": "real_estate_taxes",
+   "class": "in_band",
+   "drift": -0.1167906779718982
+  },
+  {
+   "column": "receives_housing_assistance",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "receives_snap",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "receives_tanf",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "receives_wic",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "rental_income",
+   "class": "in_band",
+   "drift": 1.5666113832245865
+  },
+  {
+   "column": "rental_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "roth_401k_contributions_desired",
+   "class": "in_band",
+   "drift": 0.06353466605811402
+  },
+  {
+   "column": "roth_ira_contributions_desired",
+   "class": "in_band",
+   "drift": 0.06498139329162106
+  },
+  {
+   "column": "s_corp_income",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "salt_refund_income",
+   "class": "in_band",
+   "drift": -0.24919758943840706
+  },
+  {
+   "column": "schedule_d_capital_gain_distributions",
+   "class": "in_band",
+   "drift": 0.16559516586324832
+  },
+  {
+   "column": "second_home_mortgage_balance",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "selected_marketplace_plan_benchmark_ratio",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "self_employed_pension_contributions_desired",
+   "class": "in_band",
+   "drift": 0.37766804356718026
+  },
+  {
+   "column": "self_employment_income_before_lsr",
+   "class": "in_band",
+   "drift": 0.05430930671989482
+  },
+  {
+   "column": "self_employment_income_last_year",
+   "class": "in_band",
+   "drift": -0.2714703675416181
+  },
+  {
+   "column": "self_employment_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "social_security_dependents",
+   "class": "in_band",
+   "drift": 0.11897462663070614
+  },
+  {
+   "column": "social_security_disability",
+   "class": "in_band",
+   "drift": 0.0004736929681578224
+  },
+  {
+   "column": "social_security_retirement",
+   "class": "in_band",
+   "drift": 0.000920929835192005
+  },
+  {
+   "column": "social_security_survivors",
+   "class": "in_band",
+   "drift": 0.00029951572486802024
+  },
+  {
+   "column": "spm_unit_energy_subsidy",
+   "class": "in_band",
+   "drift": -0.0776258135523329
+  },
+  {
+   "column": "spm_unit_pre_subsidy_childcare_expenses",
+   "class": "in_band",
+   "drift": -0.0673783887408492
+  },
+  {
+   "column": "sstb_self_employment_income_before_lsr",
+   "class": "in_band",
+   "drift": -0.003908997657107584
+  },
+  {
+   "column": "sstb_self_employment_income_would_be_qualified",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "sstb_unadjusted_basis_qualified_property",
+   "class": "in_band",
+   "drift": -0.2952996731774934
+  },
+  {
+   "column": "sstb_w2_wages_from_qualified_business",
+   "class": "in_band",
+   "drift": -0.0533707597910733
+  },
+  {
+   "column": "stock_assets",
+   "class": "in_band",
+   "drift": -0.20758348716868544
+  },
+  {
+   "column": "strike_benefits",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "student_loan_interest",
+   "class": "in_band",
+   "drift": 0.32747808957608115
+  },
+  {
+   "column": "takes_up_aca_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_eitc",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_head_start_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_housing_assistance_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_medicaid_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_medicare_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_snap_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_ssi_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_tanf_if_eligible",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "takes_up_wic_if_eligible",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "tax_exempt_interest_income",
+   "class": "in_band",
+   "drift": 0.006239706432545186
+  },
+  {
+   "column": "tax_exempt_ira_distributions",
+   "class": "in_band",
+   "drift": 0.1673649677151517
+  },
+  {
+   "column": "tax_exempt_private_pension_income",
+   "class": "in_band",
+   "drift": -0.24115641358881462
+  },
+  {
+   "column": "taxable_401k_distributions",
+   "class": "in_band",
+   "drift": 0.4035769456288706
+  },
+  {
+   "column": "taxable_403b_distributions",
+   "class": "in_band",
+   "drift": -0.008940536826232345
+  },
+  {
+   "column": "taxable_interest_income",
+   "class": "in_band",
+   "drift": -0.06564933695426084
+  },
+  {
+   "column": "taxable_ira_distributions",
+   "class": "in_band",
+   "drift": 0.0005803550577012698
+  },
+  {
+   "column": "taxable_private_pension_income",
+   "class": "in_band",
+   "drift": 0.00036022536106042867
+  },
+  {
+   "column": "taxable_sep_distributions",
+   "class": "excluded",
+   "drift": -0.992504961333872
+  },
+  {
+   "column": "tip_income",
+   "class": "in_band",
+   "drift": -0.17512861866942167
+  },
+  {
+   "column": "traditional_401k_contributions_desired",
+   "class": "in_band",
+   "drift": 0.06129715768635341
+  },
+  {
+   "column": "traditional_ira_contributions_desired",
+   "class": "in_band",
+   "drift": 0.03925162493466097
+  },
+  {
+   "column": "unadjusted_basis_qualified_property",
+   "class": "in_band",
+   "drift": 0.04181983879952567
+  },
+  {
+   "column": "unemployment_compensation",
+   "class": "in_band",
+   "drift": -0.0024938270112154493
+  },
+  {
+   "column": "unrecaptured_section_1250_gain",
+   "class": "in_band",
+   "drift": 0.592405017682871
+  },
+  {
+   "column": "unreimbursed_business_employee_expenses",
+   "class": "in_band",
+   "drift": 0.19772369240827772
+  },
+  {
+   "column": "veterans_benefits",
+   "class": "in_band",
+   "drift": 0.1200421915277915
+  },
+  {
+   "column": "w2_wages_from_qualified_business",
+   "class": "in_band",
+   "drift": -0.15199386979644586
+  },
+  {
+   "column": "weekly_hours_worked_before_lsr",
+   "class": "in_band",
+   "drift": 0.0005521731721750961
+  },
+  {
+   "column": "weeks_unemployed",
+   "class": "below_reference_floor",
+   "drift": null
+  },
+  {
+   "column": "weeks_worked",
+   "class": "in_band",
+   "drift": -0.0034431221641552674
+  },
+  {
+   "column": "worked_last_year",
+   "class": "candidate_only",
+   "drift": null
+  },
+  {
+   "column": "workers_compensation",
+   "class": "in_band",
+   "drift": 0.8392160516306397
+  },
+  {
+   "column": "would_file_taxes_voluntarily",
+   "class": "below_reference_floor",
+   "drift": null
+  }
+ ]
+}

@@ -1,11 +1,13 @@
 """The scoring route through ``prepare_uk_target_frame`` on a synthetic surface.
 
 The route is the calibration stage's resolve-inject-materialize path without
-the solve. Since the region fan-out, cross-grain measures inject one input
-name at two entities, which the prepared frame's global-column-uniqueness
-rule refuses unless the injected inputs are dropped after materialization;
-every score of a candidate export was refused that way and nothing in the
-suite caught it (review finding on PR #967). This fixture is that case.
+the solve: the caller resolves the measures (``resolve_target_measures``) and
+``prepare_uk_target_frame`` injects and materializes them. Since the region
+fan-out, cross-grain measures inject one input name at two entities, which the
+prepared frame's global-column-uniqueness rule refuses unless the injected
+inputs are dropped after materialization; every score of a candidate export
+was refused that way and nothing in the suite caught it (review finding on
+PR #967). This fixture is that case.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.target_materialization import resolve_target_measures
 from microcosm.build.uk_runtime import national_calibration
 from microcosm.build.uk_runtime.national_calibration import (
     CalibrationFrameAdapter,
@@ -130,11 +133,28 @@ def _registry() -> TargetRegistry:
     )
 
 
+def _resolved(frame, registry, resolver, *, band_edge_registry=None):
+    """The measures ``resolver`` computes for ``registry`` on ``frame``, as the
+    scorer resolves them before it prepares the frame."""
+
+    return resolve_target_measures(
+        lambda: CalibrationFrameAdapter(frame),
+        registry,
+        resolver,
+        period=2025,
+        band_edge_registry=band_edge_registry,
+    )
+
+
 def test_cross_grain_measures_materialize_and_the_injected_inputs_are_dropped():
     resolver = _CrossGrainResolver()
+    frame = _frame()
 
     prepared, receipt = prepare_uk_target_frame(
-        _frame(), _registry(), period=2025, measure_resolver=resolver
+        frame,
+        _registry(),
+        period=2025,
+        resolution=_resolved(frame, _registry(), resolver),
     )
 
     assert sorted(resolver.computed) == [
@@ -180,12 +200,15 @@ def test_the_band_edge_register_reaches_materialization(monkeypatch):
     monkeypatch.setattr(national_calibration, "materialize_uk_ledger_targets", spy)
     full = _registry()
     surface = TargetRegistry([full.specs[0]], country="uk")
+    frame = _frame()
 
     prepare_uk_target_frame(
-        _frame(),
+        frame,
         surface,
         period=2025,
-        measure_resolver=_CrossGrainResolver(),
+        resolution=_resolved(
+            frame, surface, _CrossGrainResolver(), band_edge_registry=full
+        ),
         band_edge_registry=full,
     )
 

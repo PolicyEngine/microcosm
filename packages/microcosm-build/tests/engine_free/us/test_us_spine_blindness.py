@@ -71,6 +71,8 @@ _TEST_PATHS = paths_for("microcosm-build")
 _REPOSITORY_ROOT = _TEST_PATHS.repository
 _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 _US_RUNTIME_IMPORT_PREFIX = "microcosm.build.us_runtime"
+_CHECK_REGISTRY = _US_RUNTIME.parent / "check_registry.py"
+_CHECK_REGISTRY_IMPORT = "microcosm.build.check_registry"
 _SPINE_BLIND_BUILD_TOOLS = (_REPOSITORY_ROOT / "tools" / "build_us_multispine_pool.py",)
 _REQUIRED_POOL_RUNTIME_MODULES = frozenset(
     {
@@ -125,6 +127,10 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # recorded re-application and report-only gate (#1720); exact
         # boundary functions are pinned below.
         "acs_local_aca_take_up.py",
+        # Local-lane ACS-row SNAP take-up from the national state stage,
+        # recorded re-application and release gate (#1712 part B); the
+        # exact boundary function is pinned below.
+        "acs_local_snap_take_up.py",
         # Local-lane ACS-unit voluntary-filing fill (#1720); the exact
         # boundary function is pinned below.
         "acs_local_voluntary_filing.py",
@@ -135,6 +141,9 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # never graded, never a population treatment; the exact boundary
         # functions are pinned below.
         "acs_local_start_receipts.py",
+        # Legacy local-lane per-origin ACS SPM-unit partition gate (#1023);
+        # the exact boundary function is pinned below.
+        "acs_local_spm_units.py",
         # Owner-approved release boundary: exact raw ACS join and receipt.
         "acs_release_predictors.py",
         "base_pool.py",  # Legacy late-spine assembly.
@@ -197,6 +206,8 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "adult_care.py",
     "alimony.py",
     "capital_gain_details.py",
+    "child_disability.py",
+    "child_disability_donor.py",
     "child_support.py",
     "childcare.py",
     "disability_benefits.py",
@@ -303,6 +314,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Legacy local-lane ACA take-up and plan-ratio assignment and its
         # report-only gate (#1720); outside the registry.
         "acs_local_aca_take_up.py",
+        # Local-lane SNAP take-up from the national state stage and its
+        # release gate (#1712 part B); outside the registry.
+        "acs_local_snap_take_up.py",
         # Legacy local-lane native FS receipt anchor and release gate (#1022);
         # outside the registry.
         "acs_local_receipt_anchors.py",
@@ -332,6 +346,13 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # families' call; tag-free (it selects donor rows through
         # resolve_acs_donor_channel). Outside the registry.
         "acs_local_tax_scale_predictors.py",
+        # Local-lane SNAP asset call of the shared transfer (#1712): the three
+        # liquid assets drawn again on the ACS-only frame after the shared
+        # calls, in a family that also reads household SNAP receipt (donor
+        # receives_snap, ACS FS) from temporary columns its result drops;
+        # tag-free (it selects donor rows through resolve_acs_donor_channel).
+        # Outside the registry.
+        "acs_local_snap_asset_predictors.py",
         # Local-lane voluntary-filing fill of ACS tax units with the donor's
         # SIPP model (#1720); outside the registry.
         "acs_local_voluntary_filing.py",
@@ -366,6 +387,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
         "acs_local_reviewed_fill_consumers.py",
+        # Legacy local-lane adult-nonrelative SPM-unit split and release gate
+        # (#1023); outside the registry.
+        "acs_local_spm_units.py",
         "acs_multispine.py",
         "acs_pums.py",
         "acs_release_predictors.py",  # Pinned release join; provenance owner.
@@ -377,7 +401,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # subject to the all-runtime source-identity scan.
         "asec_census_person_columns.py",
         "asec_checkpoint.py",  # Bounded checkpoint I/O; no population treatment.
+        "asec_household_type.py",  # Native Census code constants; no treatment.
         "asec_pool.py",
+        # Builds the processed ASEC census_cps_YYYY.h5 inputs from pinned
+        # Census archives, before any build stage runs; no population
+        # treatment. Remains subject to the all-runtime source-identity scan.
+        "asec_processed_source.py",
         # Pinned ASEC source coordinates and verified fetch; no population
         # treatment. Remains subject to the all-runtime source-identity scan.
         "asec_sources.py",
@@ -455,13 +484,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
-        # The four tool scopes of us/gates.json (#1585 item 11): manifests and
-        # their pinned digests only; no population treatment.
-        "gate_scopes.py",
-        # The gate battery in shadow beside today's US gates (#1585 item 11):
-        # compares verdicts and writes shadow files; no population treatment.
-        # Remains subject to the all-runtime source-identity scan.
-        "gate_shadow.py",
         "geography_ladder.py",
         "hours_worked.py",
         # Lists the engine columns a household pass reads, from the installed
@@ -479,7 +501,17 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # no population treatment.
         "household_batches.py",
         "immigration.py",
+        # Infant-support release signal (microcosm#1888): grades the age-0
+        # persons' count and records their effective sample size on the
+        # export frame at release weights; reads no spine or support-channel
+        # column and applies no population treatment.
+        "infant_support.py",
         "input_mass.py",
+        # The national export input-mass check's declarations, its current-
+        # build reference record and receipts on the shared rule
+        # (microcosm#2088): weighted totals of input columns, and a count of
+        # nonzero records per column; no population treatment.
+        "input_mass_reference.py",
         # The units and worker plan of the release's population-wide input
         # runs in the shared worker pool; reads no frame and treats no
         # population.
@@ -487,16 +519,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
-        # The worker plan, chunk files and worker entry points of the ACS
-        # local release's pooled materialize chunks (microcosm#1900); writes
-        # and reads back prepared household chunks unchanged and treats no
-        # population.
+        # The chunk and result types of the ACS local release's pooled
+        # materialize chunks (microcosm#1900); holds prepared household
+        # chunks unchanged and treats no population.
         "local_materialize_pool.py",
-        # The worker plan, batch jobs and worker entry points of the ACS local
-        # release's pooled SSI and Medicaid take-up engine runs (tracker task
-        # 2.5 · 2); hands prepared household batches to workers and their
-        # values back unchanged, and treats no population.
-        "local_take_up_pool.py",
         # Names and loads the ACS local release's declared target
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
@@ -514,6 +540,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "operator_boundary.py",  # Raw-stage validator; no population treatment.
         "org_wages.py",
         "parity_reference.py",
+        # The names the pool's records give its check verdicts (#1585 item
+        # 11); no population treatment. Remains subject to the all-runtime
+        # source-identity scan.
+        "pool_checks.py",
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.
         "population_structure_holdout.py",
@@ -530,6 +560,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
         "puf_capital_gains_tail.py",
+        # The PUF donor's declared aging to the build year (microcosm#1248);
+        # it ages donor columns and treats no population.
+        "puf_donor_aging.py",
         "puf_donor_io.py",  # Bounded donor artifact I/O; no population treatment.
         "puf_e01000_reconciliation.py",
         "puf_interest_components.py",
@@ -581,6 +614,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "snap_fill_asset_propensity.py",
         "snap_state_take_up.py",
         "snap_take_up.py",
+        # Read-only donor check for the microcosm#1178 Social Security erasure;
+        # resolves operator roles through support_role_series and treats no one.
+        "social_security_erasure_check.py",
         "source_coverage.py",
         "source_runtime.py",
         # Restamped-fact period correction over compiled target specs
@@ -620,6 +656,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.
         "survey_backcast.py",
+        # The survey backcast's registered pass rule over the harness's rows and
+        # standard errors; reads no frame and treats no population.
+        "survey_backcast_verdict.py",
         # Engine-free Social Security rows over committed SSA captures and
         # published constants; reads no frame and treats no population.
         "social_security_rows.py",
@@ -633,6 +672,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "support_provenance.py",
         "take_up.py",
         "take_up_contract.py",
+        # The view an ACS local take-up step's engine callable runs on: the
+        # masked persons' households with the handed columns set by ID.
+        # Reads no provenance tag and treats no population.
+        "take_up_engine_view.py",
         "target_aging.py",
         # The units, worker plan and worker entry points of the release's
         # target compilation in the shared worker pool; reads no frame and
@@ -3537,12 +3580,40 @@ def _imported_us_runtime_modules(source: str) -> tuple[str, ...]:
     return tuple(sorted(imported))
 
 
+def _reached_us_runtime_modules(source: str) -> tuple[str, ...]:
+    """The US runtime modules a source reaches by its own imports.
+
+    ``microcosm.build.check_registry`` lies outside ``us_runtime`` and imports
+    the US check bindings when it is asked for them, so a source that imports
+    it reaches what the registry imports too.
+    """
+
+    reached = set(_imported_us_runtime_modules(source))
+    if _imports_check_registry(source):
+        reached.update(_imported_us_runtime_modules(_CHECK_REGISTRY.read_text()))
+    return tuple(sorted(reached))
+
+
+def _imports_check_registry(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            if any(alias.name == _CHECK_REGISTRY_IMPORT for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            if node.module == _CHECK_REGISTRY_IMPORT or any(
+                f"{node.module}.{alias.name}" == _CHECK_REGISTRY_IMPORT
+                for alias in node.names
+            ):
+                return True
+    return False
+
+
 def _us_runtime_import_graph(
     root: Path,
 ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
     """Resolve the runtime portion of one tool's static import graph."""
 
-    pending = list(_imported_us_runtime_modules(root.read_text()))
+    pending = list(_reached_us_runtime_modules(root.read_text()))
     visited: set[str] = set()
     missing: set[str] = set()
     while pending:
@@ -3556,7 +3627,7 @@ def _us_runtime_import_graph(
             continue
         pending.extend(
             imported
-            for imported in _imported_us_runtime_modules(path.read_text())
+            for imported in _reached_us_runtime_modules(path.read_text())
             if imported not in visited
         )
     return (
@@ -4020,6 +4091,37 @@ def test_acs_local_aca_take_up_provenance_is_limited_to_reviewed_boundaries() ->
     assert not _source_spine_accesses(ast.unparse(remaining))
 
 
+def test_acs_local_snap_take_up_provenance_is_limited_to_reviewed_boundaries() -> None:
+    """Pin the ACS-row SNAP take-up boundary (#1712 part B).
+
+    The state targets, month shares, draw keys, state sums, receipt grading
+    and digest read no origin tag. Only ``_origin_masks`` does, four times:
+    it refuses incomplete tags on the SPM-unit, person and household tables
+    and an unknown spine, and picks the ACS SPM units for the stage, the
+    recorded re-application, the assignment export and the gate, and the
+    ACS persons for the stage.
+    """
+
+    source = (_US_RUNTIME / "acs_local_snap_take_up.py").read_text()
+    boundaries = ("_origin_masks",)
+    assert tuple(
+        sorted(caller for caller, _line in _function_callers(source, "spine_column"))
+    ) == tuple(sorted(boundaries * 4))
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
 def test_acs_local_receipt_anchors_provenance_is_limited_to_reviewed_boundaries() -> (
     None
 ):
@@ -4075,6 +4177,38 @@ def test_acs_local_start_receipts_provenance_is_limited_to_reviewed_boundaries()
             == boundaries
         )
     assert not _function_callers(source, "spine_source_id_column")
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
+def test_acs_local_spm_units_provenance_is_limited_to_reviewed_boundaries() -> None:
+    """Pin the per-origin ACS SPM-unit partition gate (#1023).
+
+    The split runs on the ACS-only loader frame before pooling, so it reads
+    no origin tag; only the release gate does.
+    """
+
+    source = (_US_RUNTIME / "acs_local_spm_units.py").read_text()
+    boundaries = ("acs_local_spm_unit_signal_gate",)
+    assert (
+        tuple(
+            sorted(
+                caller for caller, _line in _function_callers(source, "spine_column")
+            )
+        )
+        == boundaries
+    )
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[
@@ -4161,16 +4295,28 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # Schedule E line-32 and passive supplement (#1239). 83 adds
         # block_location.py and cps_source_geography.py, which the
         # --location-rule block_v1 household location reaches (#696). 86 adds
-        # battery_bindings.py, gate_scopes.py and gate_shadow.py, the gate
-        # battery the pool runs in shadow beside its gates (#1585 item 11).
+        # battery_bindings.py, gate_scopes.py and the module that ran the
+        # shared checks beside the pool's own to compare verdicts (#1585
+        # item 11);
+        # battery_bindings.py is reached through check_registry (#2177).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
         # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
         # sidecar that cps_carried.py splits public and private pensions from
         # (#1068).
         # 89 adds acs_bedrooms.py, which the pool calls before cloning.
-        assert len(runtime_graph) == 89, (
-            f"{tool.name} must reach the pinned 89-module runtime graph; "
+        # 91 adds puf_donor_aging.py, which ages the PUF donor
+        # (microcosm#1248), and target_aging.py, whose projection factors the
+        # donor shares with the targets.
+        # 90: gate_scopes.py went when each tool selected its part of
+        # us/checks.json, and the US runtime's own enforcement module went when
+        # the tools' checks ran one stage at a time (microcosm#2172).
+        # Still 90 when the pool's checks ran one stage at a time too: the
+        # module that compared the pool's verdicts with the shared checks'
+        # went, and pool_checks.py, which gives the stages' results the
+        # record names the pool's receipts use, came.
+        assert len(runtime_graph) == 90, (
+            f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (
@@ -4216,6 +4362,22 @@ from microcosm.build.us_runtime import puf_support
         "multispine_pool.py",
         "puf_support.py",
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from microcosm.build.check_registry import check_bindings",
+        "from microcosm.build import check_registry",
+        "import microcosm.build.check_registry as registry",
+    ],
+)
+def test_pool_build_import_graph_follows_the_check_registry(source) -> None:
+    """A tool that looks its checks up in the registry reaches their bindings."""
+
+    assert _imported_us_runtime_modules(source) == ()
+    assert _reached_us_runtime_modules(source) == ("battery_bindings.py",)
+    assert _reached_us_runtime_modules("from microcosm.build import gates") == ()
 
 
 def test_puf_clone_operators_resolve_clone_index_metadata() -> None:

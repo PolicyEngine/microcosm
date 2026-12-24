@@ -1,0 +1,28 @@
+{
+  "schema_version": 3,
+  "description": "Reviewed input-mass parity exclusions for the US export check, scoped per reference build (microcosm#2088, the UK design of microcosm#1095): each key is the <release>@<build> a run compared with, and an exclusion suppresses only while that build is the run's reference, so a promotion leaves it dormant. Each entry is a complete approval receipt (the schema of microcosm#610). The gate reports dormant entries, FAILS stale ones, and FAILS expired and premature ones until the adjudication is renewed. The nine entries of the release tool's US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS were adjudicated against the 1 July 2026 release and left with that reference. Against the current build (María's ruling of 16 December 2026), miscellaneous_income keeps a receipt, short_term_capital_gains is graded only inside the capital gains sum, and the other seven pass without one.",
+  "references": {
+    "microcosm-us-2024-national@populace-us-2024-spm-20260915": {
+      "miscellaneous_income": {
+        "reason": "A small signed net. The current build's weighted total is about -$1.35B, so a relative drift of this column is unstable. The 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z) carries about -$8.85B, a drift of -5.57: a more negative net, which fails any drop limit at or below 1. A gross-mass floor for signed columns is a follow-up.",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#2088: María's ruling in session, 2026-12-16, on the values of the US export check against the current build (tolerance 5.0439, drop limit 0.8, floor $1B), with receipts for miscellaneous_income and taxable_sep_distributions only",
+        "approved_on": "2026-12-16",
+        "expires_on": "2027-06-16",
+        "release_lines": [
+          "national"
+        ]
+      },
+      "taxable_sep_distributions": {
+        "reason": "An open finding, tracked in microcosm#2134. The weighted total is about $321.9B in the current build and about $2.4B in the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z), a drift of -0.9925. The four taxable account columns (401(k), 403(b), IRA and SEP) together fall from about $872.1B to about $577.6B, so the mass did not move into the other columns. It is open which build is wrong: $321.9B is about two-thirds of the current build's own taxable IRA distributions (about $485.1B).",
+        "approved_by": "juaristi22",
+        "adjudication": "microcosm#2088: María's ruling in session, 2026-12-16: builds pass this column against the current build while the finding is open. Without this receipt the 27 November build fails the check on this column only.",
+        "approved_on": "2026-12-16",
+        "expires_on": "2027-06-16",
+        "release_lines": [
+          "national"
+        ]
+      }
+    }
+  }
+}

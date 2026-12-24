@@ -3,6 +3,7 @@ from __future__ import annotations
 # ruff: noqa: F401
 import ast
 import copy
+import functools
 import hashlib
 import importlib
 import inspect
@@ -104,6 +105,8 @@ from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
 )
 from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
+from test_support.microcosm_build.us_pool_check_run import in_pool_check_run
+from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 
 _FIXTURE_SEED_PERSON_COLUMN = "takes_up_medicaid_if_eligible"
 
@@ -188,7 +191,7 @@ def _overlap_person_table() -> pd.DataFrame:
 
 
 _EXPECTED_SOURCE_OPERATOR_WRAPPERS = {
-    "with_us_hours_worked_inputs": "_with_gated_us_hours_worked_inputs",
+    "with_us_hours_worked_inputs": "hours_worked_inputs",
     "with_us_housing_inputs": "housing_inputs",
     "with_us_qbi_input_reconciliation": "reconcile_qbi_with_receipt",
 }
@@ -423,10 +426,10 @@ def _bedroom_donor() -> pd.DataFrame:
 
 def _bedroom_acs_source(native_bedrooms: int) -> Frame:
     frame = _source_frame(offset=100.0)
-    frame.table("person")["PERIDNUM"] = ["", "   "]
-    frame.table("household")["bedrooms"] = [float(native_bedrooms), np.nan]
-    frame.table("household")["TYPEHUGQ"] = [1, 2]
-    return frame
+    frame = frame.with_columns("person", PERIDNUM=["", "   "])
+    return frame.with_columns(
+        "household", bedrooms=[float(native_bedrooms), np.nan], TYPEHUGQ=[1, 2]
+    )
 
 
 class _RowSensitiveRentFitted:
@@ -771,6 +774,7 @@ def _producer_dtype_source_frame() -> Frame:
     person["PRCITSHP"] = [1, 5, 1, 5]
     person["PEINUSYR"] = [0, 24, 0, 24]
     person["PENATVTY"] = [57, 303, 57, 303]
+    person["A_LFSR"] = [1, 0, 1, 0]
     person["A_SPOUSE"] = 0
     person["CAID"] = 2
     person["IHSFLG"] = 2
@@ -808,6 +812,9 @@ def _producer_dtype_acs_source_frame() -> Frame:
     person["acs_social_security_income"] = [0.0, 12_000.0]
     person["acs_retirement_income"] = [0.0, 8_000.0]
     person["acs_interest_dividend_rental_income"] = [100.0, 2_000.0]
+    person["CIT"] = [1, 5]
+    person["POBP"] = [6, 373]
+    person["YOEP"] = [np.nan, 2022]
     household = tables["household"]
     household["state_fips"] = [6, 36]
     household["tenure_type"] = ["RENTED", "OWNED_WITH_MORTGAGE"]
@@ -1152,5 +1159,36 @@ def _assembled_cloned_with_partial_take_up() -> Frame:
 
     return clone_us_frame_for_puf_support(assembled)
 
+
+def pool_hours_worked_check(frame: Frame) -> GateResult:
+    """The pool tool's hours-worked stage, which the tool passes to
+    ``prepare_multispine_source_inputs_for_clone``."""
+
+    return load_us_gate_tool("pool")._pool_hours_worked_check(frame)
+
+
+def pool_legacy_spine_agreement(frame: Frame) -> GateResult:
+    """The pool tool's legacy end stage, which the tool passes to
+    ``run_multispine_pool_path``."""
+
+    return load_us_gate_tool("pool")._pool_legacy_spine_agreement(frame)
+
+
+# The pool's check places run their stages through the ``pool`` check run,
+# which the tool opens around its build and whose checks it passes in; a test
+# that calls them directly passes the tool's checks unless it gives its own,
+# and runs each call in a run of its own.
+prepare_multispine_source_inputs_for_clone = in_pool_check_run(
+    functools.partial(
+        prepare_multispine_source_inputs_for_clone,
+        hours_worked_check=pool_hours_worked_check,
+    )
+)
+run_multispine_pool_path = in_pool_check_run(
+    functools.partial(
+        run_multispine_pool_path, agreement_gate=pool_legacy_spine_agreement
+    ),
+    legacy_two_spine=True,
+)
 
 __all__ = [name for name in globals() if not name.startswith("__")]

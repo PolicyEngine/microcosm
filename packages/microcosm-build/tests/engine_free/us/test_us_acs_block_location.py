@@ -188,10 +188,11 @@ def _block_index(ladder: UsLocationLadder, blocks: pd.Series) -> np.ndarray:
 
 def test__block_v1__acs_blocks_lie_in_observed_puma(ladder: UsLocationLadder) -> None:
     acs = _acs(ladder)
+    # The pool empties the ACS frame it takes.
+    observed = acs.table("household")["puma"].astype(np.int64).to_numpy()
     pooled = _pool(ladder, _donor_base(ladder), acs)
     household = pooled.table("household")
     acs_rows = household[spine_column("household")].eq(ACS_2024_1YR_SPINE)
-    observed = acs.table("household")["puma"].astype(np.int64).to_numpy()
     index = _block_index(ladder, household.loc[acs_rows, "block_geoid"])
     assert ladder.puma is not None
     np.testing.assert_array_equal(ladder.puma[index], observed)
@@ -291,10 +292,11 @@ def test__block_v1__is_deterministic_and_seed_sensitive(
     ladder: UsLocationLadder,
 ) -> None:
     base = _donor_base(ladder)
-    acs = _acs(ladder, n=40)
-    first = _pool(ladder, base, acs, location_seed=3).table("household")
-    again = _pool(ladder, base, acs, location_seed=3).table("household")
-    other = _pool(ladder, base, acs, location_seed=4).table("household")
+    # The pool empties the ACS frame it takes, so each call gets a new one.
+    first, again, other = (
+        _pool(ladder, base, _acs(ladder, n=40), location_seed=seed).table("household")
+        for seed in (3, 3, 4)
+    )
     pd.testing.assert_frame_equal(first, again)
     assert not first["block_geoid"].equals(other["block_geoid"])
 
@@ -861,6 +863,7 @@ def _run_block_v1_main(
         "_require_donor_spm_independence_role",
         "_require_immigration_donor",
         "_require_income_donor",
+        "_require_snap_asset_donor",
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
         "_require_pooled_spm_independence_role",
@@ -876,6 +879,9 @@ def _run_block_v1_main(
     )
     monkeypatch.setattr(builder, "_drop_acs_group_quarters_children", lambda: False)
     monkeypatch.setattr(builder, "_require_local_receipt_anchors", lambda result: {})
+    # microcosm#1023: the stand-in build records no SPM-unit split; this test
+    # checks the block location only.
+    monkeypatch.setattr(builder, "_require_local_spm_units", lambda result: {})
     monkeypatch.setattr(
         builder,
         "_require_acs_self_employment_identity",
@@ -890,6 +896,9 @@ def _run_block_v1_main(
     monkeypatch.setattr(builder, "_require_local_income_transfer", lambda result: {})
     monkeypatch.setattr(
         builder, "_require_local_tax_scale_predictors", lambda result, **k: {}
+    )
+    monkeypatch.setattr(
+        builder, "_require_local_snap_asset_predictors", lambda result, **k: {}
     )
     monkeypatch.setattr(
         builder, "_with_local_ssi_disability", lambda result, **k: (result, {})
@@ -1006,6 +1015,9 @@ def test__legacy_tool__block_v1_main_records_rule_seed_gate_and_attributes(
         # microcosm#1720: lane A's staged-input stages run on every build.
         "status_inputs": True,
         "income_transfer": True,
+        # microcosm#1023: the ACS rows' adult nonrelatives get SPM units of
+        # their own on the loader frame.
+        "split_adult_nonrelative_spm_units": True,
         "se_health_premiums": True,
         "weeks_deferrals": True,
         "group_quarters_housing": True,
@@ -1019,6 +1031,7 @@ def test__legacy_tool__block_v1_main_records_rule_seed_gate_and_attributes(
         "donor_location_rule": "block_v1",
         "semp_covers_partnership_income": True,
         "tax_scale_predictors": True,
+        "snap_asset_predictors": True,
         "esi_premium_donor_factory": builder.prepare_acs_local_esi_premium_donor,
     }
 
@@ -1289,6 +1302,168 @@ def test__release__block_v1_limitations_state_the_rule(tmp_path: Path) -> None:
             assert legacy[key] == block[key]
 
 
+def test__release__block_v1_district_limitation_names_its_population_source(
+    tmp_path: Path,
+) -> None:
+    """A block_v1 run's district limitation says where its marginals' levels
+    come from (microcosm#2055). With the materialize receipt's
+    ``state_population`` from the compile's Census estimate (decision 4 of
+    microcosm#1760) it gives the Census wording; without the receipt, or with
+    the ladder's source, the ladder's. Either way it keeps the block rule's
+    own wording."""
+
+    from types import SimpleNamespace
+
+    from microcosm.build.us_runtime.target_nesting import (
+        PEP_STATE_AGE_ESTIMATES,
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
+    release = _load_release_tool()
+    estimate = PEP_STATE_AGE_ESTIMATES[0][1]
+    source = f"US Census Bureau {estimate} population estimates (PEP), state"
+    receipt = release.state_population_receipt(
+        SimpleNamespace(
+            population_specs=[
+                SimpleNamespace(
+                    family=POPULATION_FAMILY,
+                    source=source,
+                    metadata={
+                        "target_role": POPULATION_TOTAL_ROLE,
+                        "geography_level": "state",
+                    },
+                )
+            ],
+            compiled_registry=None,
+            age_receipt={"states": 51},
+        )
+    )
+    summary = _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64)
+
+    def district(materialize_rss):
+        return {
+            entry["id"]: entry
+            for entry in release.finalize_reviewed_limitations(
+                summary, {}, {}, materialize_rss=materialize_rss
+            )
+        }["cd_population_marginal_vintage_2020"]
+
+    assert estimate == "Vintage 2025"
+    assert receipt["source"] == source
+    census = district({"state_population": receipt})
+    assert census["reason"].startswith(
+        "Congressional-district population marginals keep each "
+        "119th-boundary district's 2020 Census share of its state's "
+        "population from the PUMA ladder and scale it to the state's "
+        f"Census estimate ({source}; microcosm#1760): "
+    )
+    assert census["reason"].endswith(" Boundaries are 2020-census-drawn.")
+    entries = [census]
+    for materialize_rss in (
+        None,
+        {"state_population": {"source": release.LADDER_POPULATION_SOURCE}},
+    ):
+        ladder = district(materialize_rss)
+        assert ladder["reason"].startswith(
+            "Congressional-district population marginals use "
+            "119th-boundary / 2020-apportionment Census populations from "
+            "the PUMA ladder; the build period is 2024. "
+        )
+        assert "Census estimate" not in ladder["reason"]
+        assert ladder["reason"].endswith(
+            " Boundaries are 2020-census-drawn (honest v1)."
+        )
+        entries.append(ladder)
+    for entry in entries:
+        assert entry["location_rule"] == "block_v1"
+        assert entry["household_district_plan"] == "119th_congress"
+        assert "district of its one 2020 census block" in entry["reason"]
+
+
+def test__release__block_v1_district_limitation_names_the_acs_district_totals(
+    tmp_path: Path,
+) -> None:
+    """Since microcosm#2036 a district's population row is the sum of its ACS
+    age bands nested in its state's Census age groups. The limitation keeps
+    its id and status, and reads its wording from the receipt: the ACS
+    district totals, or the ladder's district shares in a receipt from before
+    the ruling."""
+
+    from types import SimpleNamespace
+
+    from microcosm.build.us_runtime.target_nesting import (
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
+    release = _load_release_tool()
+    state = (
+        "US Census Bureau Vintage 2025 population estimates (PEP), state: the "
+        "sum of its age rows"
+    )
+    acs = (
+        "US Census Bureau 2024 ACS 1-year age bands (S0101), district: the sum "
+        "of its age rows, nested in the state's Vintage 2025 age groups"
+    )
+    shares = (
+        "US Census Bureau 2020 PUMA ladder district share of the state's "
+        "Vintage 2025 population estimate"
+    )
+
+    def receipt(district_source: str) -> dict:
+        return release.state_population_receipt(
+            SimpleNamespace(
+                population_specs=[
+                    SimpleNamespace(
+                        family=POPULATION_FAMILY,
+                        source=source,
+                        metadata={
+                            "target_role": POPULATION_TOTAL_ROLE,
+                            "geography_level": level,
+                        },
+                    )
+                    for level, source in (
+                        ("state", state),
+                        ("congressional_district", district_source),
+                    )
+                ],
+                compiled_registry=None,
+                age_receipt=None,
+            )
+        )
+
+    summary = _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64)
+
+    def district(materialize_rss):
+        return {
+            entry["id"]: entry
+            for entry in release.finalize_reviewed_limitations(
+                summary, {}, {}, materialize_rss=materialize_rss
+            )
+        }["cd_population_marginal_vintage_2020"]
+
+    totals = district({"state_population": receipt(acs)})
+    assert totals["reason"].startswith(
+        "Congressional-district population marginals are each "
+        "119th-boundary district's ACS age bands, nested in its state's "
+        f"Census age groups and summed ({acs}; microcosm#2036), so a state's "
+        "districts sum to its Census estimate. They carry the ACS sampling "
+        "error, and a household's district within its PUMA still comes from "
+        "2020 Census geography. Each household's congressional district is "
+    )
+    assert totals["reason"].endswith(" Boundaries are 2020-census-drawn.")
+    assert "PUMA ladder" not in totals["reason"]
+    before = district({"state_population": receipt(shares)})
+    assert (
+        "2020 Census share of its state's population from the PUMA ladder"
+        in before["reason"]
+    )
+    for entry in (totals, before):
+        assert entry["status"] == "reviewed_vintage"
+        assert entry["location_rule"] == "block_v1"
+
+
 def test__release__block_v1_refresh_recipe_parses_as_block_v1(tmp_path: Path) -> None:
     release = _load_release_tool()
     builder = _load_legacy_builder()
@@ -1414,6 +1589,9 @@ def _scenario_frames(
 def _pool_invariants(ladder: UsLocationLadder, scenario) -> None:
     donors, acs_picks, seed = scenario
     base, acs = _scenario_frames(ladder, donors, acs_picks)
+    # The pool empties the ACS frame it takes: read it first, and give each
+    # later call a new one.
+    acs_household = acs.table("household").copy()
     pooled = _pool(ladder, base, acs, location_seed=seed)
     household = pooled.table("household")
     is_acs = household[spine_column("household")].eq(ACS_2024_1YR_SPINE).to_numpy()
@@ -1430,11 +1608,11 @@ def _pool_invariants(ladder: UsLocationLadder, scenario) -> None:
     assert household.loc[~is_acs, "state_fips"].tolist() == [s for s, _ in donors]
     assert (
         household.loc[is_acs, "state_fips"].tolist()
-        == acs.table("household")["state_fips"].tolist()
+        == acs_household["state_fips"].tolist()
     )
     # ACS rows: the block lies in the observed PUMA.
     assert ladder.puma is not None
-    observed = acs.table("household")["puma"].astype(np.int64).to_numpy()
+    observed = acs_household["puma"].astype(np.int64).to_numpy()
     index = _block_index(ladder, household.loc[is_acs, "block_geoid"])
     np.testing.assert_array_equal(ladder.puma[index], observed)
     # Donor rows: every block is kept verbatim, never redrawn.
@@ -1451,13 +1629,14 @@ def _pool_invariants(ladder: UsLocationLadder, scenario) -> None:
     assert record["source_geography_households"][SOURCE_GEOGRAPHY_STATE] == 0
     assert record["seed"] == seed
     # Determinism.
-    again = _pool(ladder, base, acs, location_seed=seed).table("household")
+    _, new_acs = _scenario_frames(ladder, donors, acs_picks)
+    again = _pool(ladder, base, new_acs, location_seed=seed).table("household")
     pd.testing.assert_frame_equal(household, again)
     # Keyed draws: an ACS household's block does not depend on which blocks
     # the donors carry (the legacy rng.choice path couples them; this one
     # must not).
-    moved_base, _ = _scenario_frames(ladder, donors, acs_picks, block_shift=1)
-    moved = _pool(ladder, moved_base, acs, location_seed=seed)
+    moved_base, moved_acs = _scenario_frames(ladder, donors, acs_picks, block_shift=1)
+    moved = _pool(ladder, moved_base, moved_acs, location_seed=seed)
     assert (
         moved.table("household").loc[is_acs, "block_geoid"].tolist()
         == household.loc[is_acs, "block_geoid"].tolist()
@@ -1527,27 +1706,31 @@ def test__legacy__explicit_default_location_options_reproduce_the_puma_ladder_po
         weights=np.linspace(10.0, 50.0, 5),
         spine="asec_puf",
     )
-    acs = _frame(
-        pd.DataFrame(
-            {
-                "household_id": np.arange(1, 5, dtype=np.int64),
-                "state_fips": [1] * 4,
-                "puma": ["0100101", "0100202", "0100101", "0100202"],
-            }
-        ),
-        weights=np.full(4, 3.0),
-        spine=ACS_2024_1YR_SPINE,
-    )
+
+    def acs() -> Frame:
+        # The pool empties the ACS frame it takes, so each call gets a new one.
+        return _frame(
+            pd.DataFrame(
+                {
+                    "household_id": np.arange(1, 5, dtype=np.int64),
+                    "state_fips": [1] * 4,
+                    "puma": ["0100101", "0100202", "0100101", "0100202"],
+                }
+            ),
+            weights=np.full(4, 3.0),
+            spine=ACS_2024_1YR_SPINE,
+        )
+
     options = {
         "puma_ladder": _legacy_puma_ladder(),
         "geography_seed": 11,
         "expected_congressional_district_vintage": "119th_congress",
         "max_peak_bytes": None,
     }
-    implicit = with_optional_acs_spine(base, acs, **options)
+    implicit = with_optional_acs_spine(base, acs(), **options)
     explicit = with_optional_acs_spine(
         base,
-        acs,
+        acs(),
         location_rule="legacy",
         block_ladder=None,
         location_seed=0,

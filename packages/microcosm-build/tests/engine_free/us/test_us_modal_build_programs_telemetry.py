@@ -25,6 +25,7 @@ import pytest
 from microcosm_emitter_interface import client as interface_client
 from microcosm_emitter_interface import launcher as interface_launcher
 
+from microcosm.build.stage_resource_use import FIGURE_NAMES
 from microcosm.build.telemetry_emitter import (
     LocalTelemetryEmitter,
     TelemetryRequiredError,
@@ -42,6 +43,14 @@ INTERFACE_START_EMITTER = interface_launcher.start_emitter
 RUN_ID_VARIABLE = "MICROCOSM_TELEMETRY_RUN_ID"
 PARENT_PID_VARIABLE = "MICROCOSM_TELEMETRY_PARENT_PID"
 ACS_RELEASE_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
+ACS_STAGING_STEPS = (
+    "load_donor",
+    "fetch_acs_sources",
+    "build_multispine",
+    "local_inputs",
+    "audit_inputs",
+    "export",
+)
 
 
 @functools.cache
@@ -73,6 +82,18 @@ def _event_summary(emitter) -> list[tuple[str, str | None, str]]:
         (event["event_type"], event["stage_id"], event["status"])
         for event in emitter.events
     ]
+
+
+def _step_end(emitter, step: str, status: str) -> dict:
+    """The one event that ended ``step`` with ``status``."""
+    [ended] = [
+        event
+        for event in emitter.events
+        if event["event_type"] == "stage"
+        and event["stage_id"] == step
+        and event["status"] == status
+    ]
+    return ended
 
 
 def _arrange_unusable_emitter(monkeypatch, tmp_path: Path) -> None:
@@ -129,8 +150,11 @@ def _run_puf_support_base_compatibility_path(
         checkpoint_dir=None,
         out=tmp_path / "base-out",
         asec_max_households=household_limit,
+        ledger_facts=tmp_path / "consumer_facts.jsonl",
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    # The feed check that starts a build has its own tests.
+    monkeypatch.setattr(module, "_verify_puf_donor_aging_feed", lambda parsed: None)
     monkeypatch.setattr(module, "_run_all", lambda parsed: ran.append("all"))
     return (lambda: module.main([])), ran
 
@@ -681,8 +705,11 @@ def _arrange_staged_parent(
         checkpoint_dir=tmp_path / "checkpoints",
         out=tmp_path / "base-out",
         asec_max_households=None,
+        ledger_facts=tmp_path / "consumer_facts.jsonl",
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    # The feed check that starts a build has its own tests.
+    monkeypatch.setattr(module, "_verify_puf_donor_aging_feed", lambda parsed: None)
 
     class FreshRuntime:
         def __init__(self, *runtime_args, **runtime_options) -> None:
@@ -855,9 +882,15 @@ def test_a_puf_support_base_input_refusal_is_recorded_as_a_failure(
 # --------------------------------------------------------------------------- #
 
 
-def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
-    monkeypatch, tmp_path, fake_telemetry_emitters
-) -> None:
+def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
+    """The staging builder with each piece of its work replaced by a stand-in.
+
+    Every check passes, and every step returns what the next one reads, so
+    ``main`` runs all six steps and writes its summary to
+    ``tmp_path / "staging.summary.json"``. A test replaces one stand-in to
+    make that step fail.
+    """
+
     module = _acs_staging_builder()
     args = SimpleNamespace(
         chunksize=100_000,
@@ -882,8 +915,17 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         allow_default_donor_column=None,
         # The parser's default: no household limit.
         max_households=None,
+        # The parser's defaults for the multispine build's own options.
+        acs_share=0.5,
+        hours_under15_policy=None,
+        seed=0,
+        n_estimators=32,
+        max_targets_per_fit=8,
+        geography_seed=0,
     )
     base = SimpleNamespace(weights_for=lambda unit: SimpleNamespace(total=1.0))
+    pooled = SimpleNamespace(frame=object(), provenance={})
+    passed_check = SimpleNamespace(name="check", passed=True, failures=(), details={})
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     monkeypatch.setattr(module, "_validate_artifact_paths", _passes)
     monkeypatch.setattr(
@@ -900,10 +942,15 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         "_require_donor_spm_independence_role",
         "_require_immigration_donor",
         "_require_income_donor",
+        "_require_snap_asset_donor",
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
         "_require_dense_donor_coverage",
         "_qualify_esi_premium_donor",
+        "_require_puma_ladder_assignment",
+        "_require_benefit_participation_transfer",
+        "_require_pooled_spm_independence_role",
+        "_write_dataset",
     ):
         monkeypatch.setattr(module, check, _passes)
     monkeypatch.setattr(module, "declared_acs_transfer_target_families", tuple)
@@ -919,6 +966,72 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
     monkeypatch.setattr(module, "_load_obbba_input_donors", lambda args: {})
     monkeypatch.setattr(module, "_row_counts", lambda frame: {})
     monkeypatch.setattr(module, "load_us_puma_ladder", lambda path: None)
+    monkeypatch.setattr(
+        module.acs_sources,
+        "fetch_acs_pums_sources",
+        lambda inputs_dir, *, manifest: object(),
+    )
+    # The real decision asks the installed engine.
+    monkeypatch.setattr(module, "_drop_acs_group_quarters_children", lambda: True)
+    monkeypatch.setattr(
+        module, "build_optional_acs_multispine", lambda base, source, **options: pooled
+    )
+    # Each reads one input and returns the record the summary keeps.
+    for recording_step in (
+        "_require_local_receipt_anchors",
+        # microcosm#1023: the pooled frame's adult-nonrelative SPM units.
+        "_require_local_spm_units",
+        "_require_local_work_disability",
+        "_require_local_income_transfer",
+        "_engine_input_null_audit",
+        "_local_start_receipts",
+        "_base_location_rule",
+    ):
+        monkeypatch.setattr(module, recording_step, lambda step_input: {})
+    monkeypatch.setattr(
+        module, "_require_acs_self_employment_identity", lambda frame: passed_check
+    )
+    monkeypatch.setattr(module, "_local_coverage_plan", lambda *, esi_premiums: {})
+    monkeypatch.setattr(
+        module,
+        "_require_default_transfer_coverage",
+        lambda *arguments, **options: {},
+    )
+    monkeypatch.setattr(module, "_audit_fits", lambda result: None)
+    # Each reads the pooled result and the transfer plan, and returns the
+    # record the summary keeps; microcosm#1712 added the SNAP asset one.
+    for planned_check in (
+        "_require_local_tax_scale_predictors",
+        "_require_local_snap_asset_predictors",
+    ):
+        monkeypatch.setattr(module, planned_check, lambda result, *, plan: {})
+    for frame_step in (
+        "_with_local_immigration",
+        "_with_local_ssi_disability",
+        "_with_local_voluntary_filing",
+    ):
+        monkeypatch.setattr(module, frame_step, lambda result, **options: (result, {}))
+    monkeypatch.setattr(
+        module,
+        "acs_local_hours_signal_gate",
+        lambda frame, *, source_null_audit: passed_check,
+    )
+    monkeypatch.setattr(
+        module, "_local_esi_premium_evidence", lambda result, **options: {}
+    )
+    monkeypatch.setattr(module, "_preflight_staging_export", lambda frame: 0)
+    monkeypatch.setattr(
+        module,
+        "_build_summary",
+        lambda **parts: {"orchestration": {}, "reviewed_limitations": []},
+    )
+    return module
+
+
+def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    module = _stand_in_acs_staging_build(monkeypatch, tmp_path)
 
     def fetch(*fetch_args, **fetch_options):
         raise OSError("archive unavailable")
@@ -936,3 +1049,42 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         ("stage", "fetch_acs_sources", "failed"),
         ("run", "failed", "failed"),
     ]
+    # Tracker task 3.1 · 1: the adapter ends each step itself, the failing
+    # one too, so both ends carry the step's figures, and the failing step's
+    # end keeps the failure's details.
+    assert set(FIGURE_NAMES) <= set(
+        _step_end(emitter, "load_donor", "completed")["details"]
+    )
+    failed = _step_end(emitter, "fetch_acs_sources", "failed")["details"]
+    assert set(FIGURE_NAMES) <= set(failed)
+    assert (failed["error_type"], failed["failed_during"]) == (
+        "OSError",
+        "fetch_acs_sources",
+    )
+    [run_failure] = [event for event in emitter.events if event["event_type"] == "run"]
+    assert run_failure["details"]["failed_during"] == "fetch_acs_sources"
+
+
+def test_each_acs_staging_step_s_end_carries_its_memory_and_cpu_figures(
+    monkeypatch, tmp_path, fake_telemetry_emitters
+) -> None:
+    """Tracker task 3.1 · 1: the builder asks its telemetry adapter to record
+    each step's memory footprint and CPU time, so the event that ends each of
+    its six steps carries them, ``export`` too."""
+    module = _stand_in_acs_staging_build(monkeypatch, tmp_path)
+
+    assert module.main([]) == 0
+
+    [emitter] = fake_telemetry_emitters
+    assert emitter.start_options.get("record_stage_resources") is True
+    assert _event_summary(emitter) == [
+        *(
+            ("stage", step, status)
+            for step in ACS_STAGING_STEPS
+            for status in ("started", "completed")
+        ),
+        ("run", "complete", "completed"),
+    ]
+    for step in ACS_STAGING_STEPS:
+        ended = _step_end(emitter, step, "completed")
+        assert set(FIGURE_NAMES) <= set(ended["details"]), step

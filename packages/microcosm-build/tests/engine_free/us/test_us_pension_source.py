@@ -33,6 +33,7 @@ from microcosm.build.us_runtime.puf_support import (
     _reconcile_puf_pension_components,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.paths import paths_for
 
 
 def _minimal_us_frame(person: pd.DataFrame) -> Frame:
@@ -646,3 +647,233 @@ def test_split_rejects_invalid_source_codes_and_large_total_dollar_mismatch() ->
     person_with_codes = person_without_codes.assign(PEN_SC1=[4], PEN_SC2=[0])
     with pytest.raises(ValueError, match="non-integer PEN_SC1"):
         fill_asec_pension_source(person_with_codes, bad_sidecar)
+
+
+def test_federal_subset_preserves_original_pension_bytes() -> None:
+    # Each source appears in both positions, including mixed public sources,
+    # mixed public/private pensions, and a double federal pension.
+    first = np.array([3, 4, 5, 6, 7, 1, 3, 3])
+    second = np.array([4, 3, 6, 7, 5, 3, 1, 3])
+    val1 = np.arange(101.0, 109.0)
+    val2 = np.arange(301.0, 309.0)
+    annuity = np.arange(8.0)
+    raw = pd.DataFrame(
+        dict(
+            PEN_SC1=first,
+            PEN_SC2=second,
+            PEN_VAL1=val1,
+            PEN_VAL2=val2,
+            PNSN_VAL=val1 + val2,
+            ANN_VAL=annuity,
+        )
+    )
+    result = derive_us_cps_carried_inputs(_minimal_us_frame(raw)).table("person")
+    # Reproduce the pre-2173 formulas independently, including addition order.
+    pub1 = np.isin(first, [3, 4, 5, 6, 7])
+    pub2 = np.isin(second, [3, 4, 5, 6, 7])
+    public = np.where(pub1, val1, 0.0) + np.where(pub2, val2, 0.0)
+    private = np.where(~pub1, val1, 0.0) + np.where(~pub2, val2, 0.0) + annuity
+    for source, gross in (("public", public), ("private", private)):
+        for kind, fraction in (
+            ("taxable", TAXABLE_PENSION_FRACTION),
+            ("tax_exempt", 1 - TAXABLE_PENSION_FRACTION),
+        ):
+            column = f"{kind}_{source}_pension_income"
+            assert result[column].to_numpy().tobytes() == (gross * fraction).tobytes()
+
+    leaf = "taxable_federal_pension_income"
+    assert leaf in CPS_CARRIED_PERSON_INPUTS
+    assert {
+        "csrs_retirement_pay",
+        "military_retirement_pay",
+        "railroad_benefits",
+    }.isdisjoint(result.columns)
+    expected = np.array([101, 302, 0, 0, 0, 306, 107, 416]) * TAXABLE_PENSION_FRACTION
+    np.testing.assert_array_equal(result[leaf], expected)
+    # A four-leaf checkpoint needs only the new subset on re-entry.
+    legacy = result.drop(columns=leaf)
+    restored = derive_us_cps_carried_inputs(_minimal_us_frame(legacy)).table("person")
+    np.testing.assert_array_equal(restored[leaf], expected)
+    pd.testing.assert_frame_equal(restored[legacy.columns], legacy, check_exact=True)
+
+
+def test_mixed_public_sources_require_dollars_for_federal_subset() -> None:
+    raw = pd.DataFrame({"PEN_SC1": [4], "PEN_SC2": [3], "PNSN_VAL": [1000.0]})
+    incomplete = raw.assign(PEN_VAL1=1000.0, PEN_VAL2=np.nan)
+    blank = raw.assign(PEN_VAL1=1000.0, PEN_VAL2="")
+    for frame in (raw, incomplete, blank):
+        with pytest.raises(ValueError, match="PEN_VAL1/PEN_VAL2"):
+            derive_us_cps_carried_inputs(_minimal_us_frame(frame))
+
+
+def test_missing_private_slot_keeps_federal_equal_to_public() -> None:
+    raw = pd.DataFrame(
+        {
+            "PEN_SC1": [3, 3],
+            "PEN_SC2": [1, 4],
+            "PNSN_VAL": [100.0, 0.0],
+            "PEN_VAL1": [100.0, np.nan],
+            "PEN_VAL2": [np.nan, np.nan],
+        }
+    )
+    person = derive_us_cps_carried_inputs(_minimal_us_frame(raw)).table("person")
+    np.testing.assert_array_equal(person["taxable_public_pension_income"], [59, 0])
+    np.testing.assert_array_equal(person["taxable_federal_pension_income"], [59, 0])
+
+
+def test_reentry_uses_existing_public_when_only_federal_is_public() -> None:
+    legacy = pd.DataFrame(
+        {
+            "PEN_SC1": [3, 3, 1, 0, 4, np.nan],
+            "PEN_SC2": [1, 0, 3, 3, 5, np.nan],
+            "taxable_public_pension_income": [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
+            "tax_exempt_public_pension_income": 20.0,
+            "taxable_private_pension_income": 30.0,
+            "tax_exempt_private_pension_income": 40.0,
+        }
+    )
+    for frame in (legacy, legacy.assign(PNSN_VAL=1000.0)):
+        result = derive_us_cps_carried_inputs(_minimal_us_frame(frame)).table("person")
+        pd.testing.assert_frame_equal(result[frame.columns], frame, check_exact=True)
+        np.testing.assert_array_equal(
+            result["taxable_federal_pension_income"], [101, 102, 103, 104, 0, 0]
+        )
+    no_codes = legacy.drop(columns=["PEN_SC1", "PEN_SC2"])
+    result = derive_us_cps_carried_inputs(_minimal_us_frame(no_codes)).table("person")
+    np.testing.assert_array_equal(result["taxable_federal_pension_income"], np.zeros(6))
+    for bad_code in ("bad", 9):
+        invalid = legacy.assign(PEN_SC1=bad_code)
+        with pytest.raises(ValueError, match="invalid PEN_SC1"):
+            derive_us_cps_carried_inputs(_minimal_us_frame(invalid))
+
+
+def test_reentry_with_another_public_source_requires_slot_dollars() -> None:
+    legacy = pd.DataFrame(
+        {
+            "source_year": [2024],
+            "PERIDNUM": ["1".zfill(22)],
+            "PEN_SC1": [3],
+            "PEN_SC2": [4],
+            "taxable_public_pension_income": [590.0],
+            "tax_exempt_public_pension_income": [410.0],
+            "taxable_private_pension_income": [0.0],
+            "tax_exempt_private_pension_income": [0.0],
+        }
+    )
+    empty = legacy.assign(PEN_VAL1=np.nan, PEN_VAL2=np.nan)
+    for frame in (legacy, empty):
+        with pytest.raises(ValueError, match="PEN_VAL1/PEN_VAL2 or pension_source"):
+            derive_us_cps_carried_inputs(_minimal_us_frame(frame))
+
+    measured = legacy.assign(PEN_VAL1=400.0, PEN_VAL2=600.0)
+    sidecar = measured.assign(PH_SEQ=1, P_SEQ=1, A_LINENO=1, PNSN_VAL=1000.0)
+    for frame, source in ((measured, None), (legacy, sidecar), (empty, sidecar)):
+        result = derive_us_cps_carried_inputs(
+            _minimal_us_frame(frame), pension_source=source
+        ).table("person")
+        pd.testing.assert_frame_equal(result[frame.columns], frame, check_exact=True)
+        assert result["taxable_federal_pension_income"].item() == 236.0
+
+
+def test_federal_subset_uses_the_same_restored_slots() -> None:
+    raw = pd.DataFrame(
+        {
+            "source_year": [2024],
+            "PERIDNUM": ["1".zfill(22)],
+            "PEN_SC1": [3],
+            "PEN_SC2": [4],
+            "PNSN_VAL": [1000.0],
+        }
+    )
+    sidecar = raw.assign(PH_SEQ=1, P_SEQ=1, A_LINENO=1, PEN_VAL1=400.0, PEN_VAL2=600.0)
+    person = derive_us_cps_carried_inputs(
+        _minimal_us_frame(raw), pension_source=sidecar
+    ).table("person")
+    assert person["taxable_federal_pension_income"].item() == 236.0
+    assert person["taxable_public_pension_income"].item() == 590.0
+
+
+def test_unambiguous_federal_sources_and_missing_codes() -> None:
+    raw = pd.DataFrame(
+        {
+            "PEN_SC1": [3, 3, 4, 3],
+            "PEN_SC2": [0, 3, 5, 4],
+            "PNSN_VAL": [100, 200, 300, 0],
+        }
+    )
+    person = derive_us_cps_carried_inputs(_minimal_us_frame(raw)).table("person")
+    np.testing.assert_array_equal(
+        person["taxable_federal_pension_income"], [59, 118, 0, 0]
+    )
+    minimal = _minimal_us_frame(raw[["PNSN_VAL"]])
+    person = derive_us_cps_carried_inputs(minimal).table("person")
+    np.testing.assert_array_equal(person["taxable_federal_pension_income"], np.zeros(4))
+
+
+def test_split_rejects_public_second_slot_without_first_code_or_dollars() -> None:
+    raw = pd.DataFrame({"PEN_SC2": [3], "PNSN_VAL": [100]})
+    for person in (raw, raw.assign(PEN_SC1=0)):
+        with pytest.raises(ValueError, match=r"mixed public\+private"):
+            split_asec_pensions_public_private(person)
+        with pytest.raises(ValueError, match=r"mixed public\+private"):
+            derive_us_cps_carried_inputs(_minimal_us_frame(person))
+
+
+def test_federal_pension_is_excluded_from_income_and_predictors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from microcosm.build.us_runtime import (
+        acs_transfer,
+        housing_inputs,
+        input_mass,
+        puf_support,
+        scf_auto_loans,
+        scf_education_debt,
+        scf_wealth,
+        sipp_financial_assets,
+    )
+
+    leaf = "taxable_federal_pension_income"
+    for columns in (
+        *acs_transfer._DONOR_COMBINED_COMPONENTS.values(),
+        acs_transfer.ACS_PERSON_TRANSFER_PREDICTORS,
+        acs_transfer.ACS_OPTIONAL_PERSON_TRANSFER_PREDICTORS,
+        acs_transfer.ACS_GROUP_TRANSFER_PREDICTORS,
+        housing_inputs.US_HOUSING_REQUIRED_PERSON_SOURCE_COLUMNS,
+        *input_mass.US_PENSION_SPLIT_PAIRS,
+        puf_support.PUF_TAX_DETAIL_DEFAULT_PREDICTORS,
+        puf_support.PUF_TAX_DETAIL_PENSION_COMPONENT_OUTPUTS,
+        scf_auto_loans._RECIPIENT_SS_PENSION_COLUMNS,
+        scf_education_debt._RECIPIENT_HOUSEHOLD_INCOME_COLUMNS,
+        scf_education_debt._RECIPIENT_SS_PENSION_COLUMNS,
+        scf_wealth._RECIPIENT_SS_PENSION_COLUMNS,
+        sipp_financial_assets._RECIPIENT_PENSION_COLUMNS,
+    ):
+        assert leaf not in columns
+
+    monkeypatch.syspath_prepend(str(paths_for("microcosm-build").repository / "tools"))
+    import us_acs_local_county_surface as county
+
+    person = pd.DataFrame(
+        {
+            "is_household_head": [True],
+            "age": [67],
+            "is_female": [False],
+            "social_security_retirement": [0.0],
+            **{column: [0.0] for column in county.EARNINGS_COLUMNS},
+            "taxable_public_pension_income": [800.0],
+            leaf: [200.0],
+        }
+    )
+    frame = _minimal_us_frame(person)
+    frame = frame.replace_tables(
+        household=frame.table("household").assign(
+            state_fips=18, tenure_type="RENTED", household_spine=county.DONOR_SPINE
+        )
+    )
+    heads, _, _ = housing_inputs._recipient_head_features(frame)
+    assert heads["pension_income"].item() == 800.0
+    puf_support._add_predictor_aliases(person, ("taxable_pension_income",))
+    assert person["taxable_pension_income"].item() == 800.0
+    measures, _ = county.household_validation_measures(frame)
+    assert measures["household_income_approx"].item() == 800.0

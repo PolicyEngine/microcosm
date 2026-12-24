@@ -41,8 +41,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 TEST_MIN_ESS_FRACTION = 0.01
 TEST_MAX_TO_MEDIAN_WEIGHT_RATIO = 1_151.2542195939373
 VALIDATE_REFERENCE = (
-    "microcosm.build.uk_runtime.weighted_integrity."
-    "_validate_input_mass_reference_for_descriptor"
+    "microcosm.build.input_mass_policy.validate_input_mass_reference_for_descriptor"
 )
 
 
@@ -344,10 +343,10 @@ def test_export_surface_extras_are_not_exported_by_the_current_national_build() 
 
     gates = json.loads(
         (
-            Path(__file__).resolve().parents[3] / "src/microcosm/build/uk/gates.json"
+            Path(__file__).resolve().parents[3] / "src/microcosm/build/uk/checks.json"
         ).read_text()
     )
-    entry = next(gate for gate in gates["gates"] if gate["id"] == "uk_export_surface")
+    entry = next(gate for gate in gates["checks"] if gate["id"] == "uk_export_surface")
     assert entry["parameters"]["allowed_extra_columns"] == list(
         UK_ALLOWED_EXTRA_EXPORT_COLUMNS
     )
@@ -503,10 +502,11 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
     # (PolicyEngine/uk-autumn-budget-dashboard-2026#316), the WAS chain's kept
     # draw of the main residence (microcosm#1112, microcosm#931), the household
     # ISA totals policyengine-uk sums from the person balances
-    # (microcosm#1415), the root's area-conditioning carriers (microcosm#931)
-    # and the council-tax localisation's two carriers, each bill's provenance
-    # and the paid bill kept from before the localisation (microcosm#931), and
-    # nothing else.
+    # (microcosm#1415), the root's IMD decile carrier (microcosm#931; its band
+    # flag stays since microcosm#1521), the council-tax localisation's two
+    # carriers, each bill's provenance and the paid bill kept from before the
+    # localisation (microcosm#931), the LCFS licence gate's probability
+    # tv_licence_holding draws from (microcosm#2040), and nothing else.
     from microcosm.build.uk_runtime.frs_council_tax import (
         FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN,
     )
@@ -514,17 +514,20 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         UK_INTERNAL_DISABILITY_REPORTED_COLUMNS,
     )
     from microcosm.build.uk_runtime.frs_spine import (
-        FRS_AREA_CONDITIONING_COLUMNS,
         FRS_BONUS_CARRIER_COLUMN,
         FRS_CARE_RECIPIENTS_COLUMN,
         FRS_COMPANY_CAR_CARRIER_COLUMNS,
         FRS_CONDITION_LIMITS_COLUMN,
+        FRS_IMD_DECILE_COLUMN,
         FRS_IN_HOUSEHOLD_CARE_HOURS_COLUMN,
         FRS_LANDLORD_CARRIER_COLUMN,
         FRS_UC_CARER_ELEMENT_COLUMN,
         FRS_UC_CLAIM_MONTHS_COLUMN,
         FRS_UC_HOUSING_ELEMENT_COLUMN,
         FRS_UC_LCW_STATUS_COLUMN,
+    )
+    from microcosm.build.uk_runtime.lcfs_consumption import (
+        UK_TV_LICENCE_HOLDING_PROBABILITY,
     )
     from microcosm.build.uk_runtime.property_localisation import (
         RANK_BASIS_COLUMN,
@@ -562,20 +565,23 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         | {f"person.{column}" for column in FRS_COMPANY_CAR_CARRIER_COLUMNS}
         | {f"household.{RANK_BASIS_COLUMN}", f"household.{SLICE_POINT_COLUMN}"}
         | {"household.cash_isa", "household.stocks_and_shares_isa"}
-        | {f"household.{column}" for column in FRS_AREA_CONDITIONING_COLUMNS}
+        | {f"household.{FRS_IMD_DECILE_COLUMN}"}
         | {
             f"household.{FRS_COUNCIL_TAX_BILL_PROVENANCE_COLUMN}",
             f"household.{COUNCIL_TAX_FRS_BILL_COLUMN}",
         }
+        | {f"household.{UK_TV_LICENCE_HOLDING_PROBABILITY}"}
     )
     # A frame without the column passes through untouched.
     assert uk_release_export_frame(exported) is exported
 
 
-def test_the_release_boundary_drops_the_root_area_conditioning_carriers() -> None:
-    """The root's IMD decile and band flag leave at the release boundary
-    (microcosm#931): they are no engine inputs, and the clone-first spine's
-    area assignment is their only reader. Every other column stays."""
+def test_the_release_boundary_drops_the_imd_decile_and_keeps_the_band_flag() -> None:
+    """The root's IMD decile leaves at the release boundary (microcosm#931):
+    it is no engine input, and the clone-first spine's area assignment is its
+    only reader. The band flag stays, a reviewed extra of the export surface
+    (microcosm#1521): the household land overlay reads it to tell an observed
+    band from a placeholder or a drawn one. Every other column stays."""
     import numpy as np
     import pandas as pd
 
@@ -589,10 +595,21 @@ def test_the_release_boundary_drops_the_root_area_conditioning_carriers() -> Non
         uk_national_frame,
         uk_release_export_frame,
     )
-    from microcosm.build.uk_runtime.terminal_gates import uk_export_candidate_columns
+    from microcosm.build.uk_runtime.terminal_gates import (
+        UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
+        uk_export_candidate_columns,
+    )
 
-    assert set(FRS_AREA_CONDITIONING_COLUMNS) <= set(
-        UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"]
+    assert FRS_AREA_CONDITIONING_COLUMNS == (
+        FRS_IMD_DECILE_COLUMN,
+        FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN,
+    )
+    dropped = set(UK_RELEASE_EXPORT_DROPPED_COLUMNS["household"])
+    assert FRS_IMD_DECILE_COLUMN in dropped
+    assert FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN not in dropped
+    assert (
+        f"household.{FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN}"
+        in UK_ALLOWED_EXTRA_EXPORT_COLUMNS
     )
     frame = uk_national_frame(
         person=pd.DataFrame(
@@ -620,12 +637,13 @@ def test_the_release_boundary_drops_the_root_area_conditioning_carriers() -> Non
     exported = uk_release_export_frame(frame)
 
     household = exported.table("household")
-    assert set(FRS_AREA_CONDITIONING_COLUMNS).isdisjoint(household.columns)
+    assert FRS_IMD_DECILE_COLUMN not in household.columns
+    assert household[FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN].tolist() == [False, True]
     assert household["council_tax_band"].tolist() == ["D", "I"]
-    assert {
-        f"household.{column}" for column in FRS_AREA_CONDITIONING_COLUMNS
-    }.isdisjoint(uk_export_candidate_columns(exported))
-    # The spine keeps them: the boundary drops them from the export alone.
+    candidates = uk_export_candidate_columns(exported)
+    assert f"household.{FRS_IMD_DECILE_COLUMN}" not in candidates
+    assert f"household.{FRS_COUNCIL_TAX_BAND_OBSERVED_COLUMN}" in candidates
+    # The spine keeps both: the boundary drops the decile from the export alone.
     assert set(FRS_AREA_CONDITIONING_COLUMNS) <= set(frame.table("household").columns)
 
 

@@ -20,11 +20,8 @@ def test_strict_checkpoint_binds_contents_and_retains_gate_payload(tmp_path):
     [
         "missing_identity",
         "wrong_identity",
-        "bypass",
         "gate_bytes",
         "missing_gate_binding",
-        "gate_roster",
-        "gate_policy",
     ],
 )
 def test_strict_checkpoint_rejects_unbound_or_changed_evidence(tmp_path, mutation):
@@ -34,26 +31,10 @@ def test_strict_checkpoint_rejects_unbound_or_changed_evidence(tmp_path, mutatio
         sidecar.pop("uk_frame_content_identity")
     elif mutation == "wrong_identity":
         sidecar["uk_frame_content_identity"] = "f" * 64
-    elif mutation == "bypass":
-        sidecar["spine_gate_bypass"] = {"reviewed": True, "reason": "historical"}
     elif mutation == "gate_bytes":
         gate_path.write_text(gate_path.read_text() + "\n")
-    elif mutation == "missing_gate_binding":
-        sidecar.pop("spine_gate_report")
-    elif mutation == "gate_policy":
-        report = json.loads(gate_path.read_bytes())
-        report["policy_sha256"] = "f" * 64
-        gate_path.write_text(json.dumps(report))
-        sidecar["spine_gate_report"]["sha256"] = hashlib.sha256(
-            gate_path.read_bytes()
-        ).hexdigest()
     else:
-        report = json.loads(gate_path.read_bytes())
-        report["gates"].pop(next(iter(report["gates"])))
-        gate_path.write_text(json.dumps(report))
-        sidecar["spine_gate_report"]["sha256"] = hashlib.sha256(
-            gate_path.read_bytes()
-        ).hexdigest()
+        sidecar.pop("spine_gate_report")
     path.write_text(json.dumps(sidecar))
     with pytest.raises(ValueError):
         calibration_run.load_bound_spine_checkpoint(path, frame)
@@ -86,16 +67,117 @@ def test_strict_checkpoint_binds_the_recorded_output_digest(tmp_path):
         calibration_run.load_bound_spine_checkpoint(path, frame, input_sha256="b" * 64)
 
 
-def test_gate_scope_classifies_every_uk_gate():
-    all_ids = {entry.id for entry in load_country_spec("uk").gates.gates}
-    assert (
-        set(UK_CALIBRATION_GATE_SCOPE) | set(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS)
-        == all_ids
+def test_the_seam_battery_is_the_calibration_part():
+    """The seam's part holds the entries the check file declares at
+    ``calibration.household_base`` and ``calibration.end``, in declared
+    order, and no other: 14, with 2.1 · 2's
+    ``uk_local_household_base_release_candidate``."""
+    declared = load_country_spec("uk").gates
+    manifest = calibration_run._calibration_gate_manifest()
+    assert manifest.phases == ("calibration.household_base", "calibration.end")
+    assert [entry.id for entry in manifest.gates] == [
+        entry.id for entry in declared.gates if entry.phase in manifest.phases
+    ]
+    assert len(manifest.gates) == 14
+
+
+def test_a_bound_checkpoint_keeps_its_authentication_only(tmp_path):
+    """The bound checkpoint authenticates the household-base checks report
+    it embeds (its digest binding and bytes) and no longer judges it: a
+    reviewed bypass and a report of another policy load, and stage
+    ``calibration.household_base`` refuses them."""
+    frame = _frame()
+    path, gate_path, sidecar = _bound_checkpoint(tmp_path, frame)
+    sidecar["spine_gate_bypass"] = {"reviewed": True, "reason": "historical"}
+    report = json.loads(gate_path.read_bytes())
+    report["policy_sha256"] = "f" * 64
+    gate_path.write_text(json.dumps(report))
+    sidecar["spine_gate_report"]["sha256"] = hashlib.sha256(
+        gate_path.read_bytes()
+    ).hexdigest()
+    path.write_text(json.dumps(sidecar))
+    calibration_run.load_bound_spine_checkpoint(path, frame)
+    assert not hasattr(calibration_run, "load_bound_spine_sidecar")
+    assert not hasattr(calibration_run, "_assert_spine_gate_report_passed")
+
+
+def test_the_household_base_part_file_is_authenticated_against_its_sidecar(
+    tmp_path,
+):
+    """The household base's part file is read only through its sidecar's
+    binding: a sidecar that binds none gives nothing (the stage's entry then
+    has no evidence), and a bound file that is missing or whose bytes differ
+    is refused."""
+    frame = _frame()
+    path, _, sidecar = _bound_checkpoint(tmp_path, frame)
+    results = calibration_run.load_household_base_check_results(path, sidecar)
+    (part,) = results["parts"]
+    assert (part["part"], part["finished"]) == ("spine", True)
+    unbound = {key: value for key, value in sidecar.items()}
+    del unbound["spine_check_results"]
+    assert calibration_run.load_household_base_check_results(path, unbound) is None
+    bound = tmp_path / sidecar["spine_check_results"]["filename"]
+    bound.write_text(bound.read_text() + "\n")
+    with pytest.raises(ValueError, match="SHA-256"):
+        calibration_run.load_household_base_check_results(path, sidecar)
+    bound.unlink()
+    with pytest.raises(ValueError, match="absent"):
+        calibration_run.load_household_base_check_results(path, sidecar)
+
+
+@pytest.mark.parametrize(
+    ("release_candidate", "reduced_build", "conditions"),
+    [
+        pytest.param(
+            False,
+            None,
+            {"uk_national_role": True, "uk_household_base_from_file": True},
+            id="national",
+        ),
+        pytest.param(
+            True,
+            None,
+            {"uk_national_role": False, "uk_household_base_from_file": True},
+            id="local-area",
+        ),
+        pytest.param(
+            False,
+            {"sample_fraction": 0.5},
+            {"uk_national_role": False, "uk_household_base_from_file": False},
+            id="local-area-sample",
+        ),
+    ],
+)
+def test_the_household_base_stage_records_its_callers_settings(
+    tmp_path, release_candidate, reduced_build, conditions
+):
+    """The household-base stage's saved file records the release-candidate
+    setting, the reduction and the conditions its caller gives, which every
+    other run of the calibration part states the same."""
+    from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
+    from test_support.microcosm_build.uk_household_base import passing_registry
+
+    manifest = part_manifest(load_country_spec("uk").gates, "calibration")
+    save_path = tmp_path / ".check_runs" / "calibration.household_base.json"
+    result = calibration_run.run_household_base_stage(
+        EvidenceContext(),
+        release_id="uk-household-base-settings",
+        results_path=tmp_path / "calibration.check_results.json",
+        save_path=save_path,
+        release_candidate=release_candidate,
+        reduced_build=None if reduced_build is None else ReducedBuild(**reduced_build),
+        conditions=conditions,
+        registry=passing_registry(manifest),
     )
-    assert set(UK_CALIBRATION_GATE_SCOPE).isdisjoint(
-        UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS
-    )
-    assert all(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS.values())
+    assert result.stage == "calibration.household_base"
+    (part,) = json.loads(save_path.read_text())["parts"]
+    assert part["run"]["release_candidate"] is release_candidate
+    assert part["run"]["conditions"] == conditions
+    recorded = part["run"]["reduced_build"]
+    if reduced_build is None:
+        assert recorded is None
+    else:
+        assert recorded["sample_fraction"] == reduced_build["sample_fraction"]
 
 
 def test_import_hygiene_does_not_load_national_build_in_fresh_subprocess():
@@ -125,7 +207,9 @@ def test_aggregate_admin_measurement_convention_and_refusals():
     )
 
     stripped = _frame()
-    stripped.table("household").drop(columns=["electricity_consumption"], inplace=True)
+    stripped = stripped.replace_tables(
+        household=stripped.table("household").drop(columns=["electricity_consumption"])
+    )
     with pytest.raises(ValueError, match="household.electricity_consumption"):
         calibration_run.uk_aggregate_admin_totals(stripped, manifest)
 
@@ -144,6 +228,7 @@ def test_nhs_anchor_composes_from_the_columns_the_spine_actually_carries():
     person["nhs_a_and_e_spending"] = [20.0, 20.0, 20.0, 20.0]
     person["nhs_admitted_patient_spending"] = [25.0, 25.0, 25.0, 25.0]
     person["nhs_outpatient_spending"] = [5.0, 5.0, 5.0, 5.0]
+    frame = frame.replace_tables(person=person)
     manifest = calibration_run._calibration_gate_manifest()
 
     totals, receipt = calibration_run.uk_aggregate_admin_totals(frame, manifest)
@@ -161,10 +246,56 @@ def test_partly_carried_derived_anchor_refuses_and_names_the_missing_part():
     person = frame.table("person")
     person.drop(columns=["nhs_spending"], inplace=True)
     person["nhs_a_and_e_spending"] = [20.0, 20.0, 20.0, 20.0]
+    frame = frame.replace_tables(person=person)
     manifest = calibration_run._calibration_gate_manifest()
 
     with pytest.raises(ValueError, match="nhs_admitted_patient_spending"):
         calibration_run.uk_aggregate_admin_totals(frame, manifest)
+
+
+def test_aggregate_admin_totals_find_the_anchors_by_check_in_either_part():
+    """The national part holds uk_aggregate_admin, the calibration part its copy,
+    uk_calibration_aggregate_admin; both measure the same anchors (1.1 · 4)."""
+
+    frame = _frame()
+    entries = [
+        entry
+        for entry in load_country_spec("uk").gates.gates
+        if entry.gate == "uk_aggregate_admin"
+    ]
+    assert [(entry.id, entry.phase) for entry in entries] == [
+        ("uk_aggregate_admin", "national.end"),
+        ("uk_calibration_aggregate_admin", "calibration.end"),
+    ]
+    measured = [
+        calibration_run.uk_aggregate_admin_totals(frame, SimpleNamespace(gates=held))
+        for held in ((entries[0],), (entries[1],), tuple(entries))
+    ]
+    assert measured[0][0]["nhs_spending_total"] == pytest.approx(2000.0)
+    assert measured[1] == measured[0] == measured[2]
+    calibration = calibration_run._calibration_gate_manifest()
+    assert [
+        entry.id for entry in calibration.gates if entry.gate == "uk_aggregate_admin"
+    ] == ["uk_calibration_aggregate_admin"]
+    assert calibration_run.uk_aggregate_admin_totals(frame, calibration) == measured[0]
+
+
+def test_aggregate_admin_totals_refuse_entries_whose_anchors_differ():
+    (national,) = [
+        entry
+        for entry in load_country_spec("uk").gates.gates
+        if entry.id == "uk_aggregate_admin"
+    ]
+    anchors = list(national.parameters["anchors"])
+    differing = SimpleNamespace(
+        id="uk_calibration_aggregate_admin",
+        gate="uk_aggregate_admin",
+        parameters={**national.parameters, "anchors": anchors[:-1]},
+    )
+    with pytest.raises(ValueError, match="anchors differ"):
+        calibration_run.uk_aggregate_admin_totals(
+            _frame(), SimpleNamespace(gates=(national, differing))
+        )
 
 
 def test_seam_pipeline_derives_a_ratified_logbook_scope():

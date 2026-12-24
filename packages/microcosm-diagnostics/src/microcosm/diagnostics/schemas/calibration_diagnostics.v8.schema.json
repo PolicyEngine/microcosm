@@ -1170,7 +1170,9 @@
             "grain_family_equal",
             "grain_family_equal_sqrt_count",
             "nation_grain_family_equal",
-            "nation_grain_family_equal_sqrt_count"
+            "nation_grain_family_equal_sqrt_count",
+            "nation_nested_loss_family_sqrt_count",
+            "nation_nested_loss_family_sized_sqrt_count"
           ],
           "title": "Target Weight Rule",
           "type": "string"

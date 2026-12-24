@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,9 +12,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.pinned_inputs import read_pinned_columns, verify_pinned_file
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
-from microcosm.build.trace import sha256_file
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.annuity_trust_column import (
     ANNUITY_AND_TRUST_INCOME_COLUMN,
@@ -186,9 +187,12 @@ COUNCIL_TAX_BAND_MAP = {
 #: nation, and whether its council_tax_band is a band the FRS gives it that
 #: its region uses. The root writes them typed (an int64 decile, 0 where none
 #: is observed, since the root refuses NaN; a bool flag); neither is an engine
-#: input, so they leave at the release boundary
-#: (``national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS``), and they stay out
-#: of every receipt and of the spine sidecar's nonzero shares. The area
+#: input. The decile leaves at the release boundary
+#: (``national_frame.UK_RELEASE_EXPORT_DROPPED_COLUMNS``); the flag stays in
+#: the release, where the household land overlay reads it, and the area home
+#: values use it to distinguish observed FRS bands from placeholders. SPI
+#: rows use the housing shell's draw and export a false flag (microcosm#1521).
+#: Both stay out of every receipt and of the spine sidecar's nonzero shares. The area
 #: draw reads both here; the conditioned supports carry each area's decile in
 #: a code column of their own (``atomic_area_support.IMD_DECILE_COLUMN``).
 #: The two names live in ``frs_area_draw_columns``, which holds nothing else.
@@ -998,35 +1002,30 @@ def _read_pinned_tab(
 ) -> pd.DataFrame:
     """Read a size- and sha256-pinned tab with lower-cased column names.
 
-    ``columns`` (matched case-insensitively) reads only those columns, for wide
-    tabs where a full read costs gigabytes (the WAS round-8 person tab has
-    4,079 columns); every one must be present, and the pins are checked on the
-    whole file first either way.
+    The tab's path is resolved first, so a linked tab reads as the file it
+    links to, and that file is checked against the pins either way
+    (``pinned_inputs.verify_pinned_file``). ``columns`` (matched
+    case-insensitively) reads only those columns, a block of rows at a time
+    (``pinned_inputs.read_pinned_columns``), for wide or long tabs where a
+    full read costs gigabytes (the WAS round-8 person tab has 4,079 columns,
+    the NTS trip tab 1 GB); every one must be present once. The columns read
+    as text are converted afterwards as a whole read's are
+    (:func:`_numeric_columns`).
     """
 
     if not path.exists():
         raise FileNotFoundError(f"FRS spine tab is missing: {path}.")
-    expected_size = int(artifact["size_bytes"])
-    actual_size = path.stat().st_size
-    if actual_size != expected_size:
-        raise ValueError(
-            f"FRS spine tab {path.name} is {actual_size} bytes, "
-            f"not the pinned {expected_size}."
-        )
-    expected_sha = str(artifact["sha256"])
-    actual_sha = sha256_file(path)
-    if actual_sha != expected_sha:
-        raise ValueError(
-            f"FRS spine tab {path.name} hashes to {actual_sha}, "
-            f"not the pinned {expected_sha}."
-        )
+    resolved = Path(path).resolve()
     # The table, not the file name: an older vintage's administrative-data
     # tabs are named job_v2.tab and benefits_v2.tab (microcosm#1765).
     table = str(artifact.get("table") or path.stem)
     derived = _derived_columns(artifact, table)
     derived_names = {rule.column for rule in derived}
     if columns is None:
-        raw = pd.read_csv(path, sep="\t")
+        verify_pinned_file(resolved, artifact)
+        raw = pd.read_csv(resolved, sep="\t")
+        raw.columns = raw.columns.str.lower()
+        converted = raw.apply(pd.to_numeric, errors="coerce")
     else:
         requested = {str(column).lower() for column in columns}
         # A selective read derives only the derived columns it asks for, and
@@ -1035,34 +1034,96 @@ def _read_pinned_tab(
         wanted = (requested - derived_names) | {
             source for rule in derived for source in rule.sources
         }
-        # One pass over the selected columns: pandas' chunked parser
-        # mis-indexes a column whose type changes between chunks under a
-        # callable column filter, and raises IndexError on a long tab (FRS
-        # 2024-25 adult.tab). The values after the numeric conversion below
-        # are the chunked read's wherever that read succeeds.
-        raw = pd.read_csv(
-            path,
-            sep="\t",
-            usecols=lambda column: str(column).lower() in wanted,
-            low_memory=False,
-        )
-    raw.columns = raw.columns.str.lower()
-    if columns is not None:
-        if raw.columns.duplicated().any():
-            duplicates = sorted(set(raw.columns[raw.columns.duplicated()]))
-            raise ValueError(
-                f"{path.name} has duplicate column(s) after lower-casing: {duplicates}."
-            )
-        missing = sorted(wanted - set(raw.columns))
-        if missing:
-            raise ValueError(f"{path.name} is missing required column(s): {missing}.")
-    converted = raw.apply(pd.to_numeric, errors="coerce")
+        raw = read_pinned_columns(resolved, artifact, sorted(wanted))
+        raw.columns = raw.columns.str.lower()
+        converted = _numeric_columns(raw)
     if table == "job" and "salsac" in raw.columns:
         converted["salsac_raw"] = raw["salsac"].astype(str)
     # UCSTART is a month/day/year date, which numeric conversion would blank.
     if table == "benefits" and "ucstart" in raw.columns:
         converted["ucstart_raw"] = raw["ucstart"].astype("string")
     return harmonise_frs_tab(converted, derived)
+
+
+#: Integer text of 16 or more digits. ``pd.to_numeric`` converts some such
+#: text to a different float than pandas' typed read of the file gives (from
+#: 17 digits on), so a column holding any is converted by that typed read.
+_LONG_INTEGER_TEXT = r"^\s*[+-]?\d{16,}\s*$"
+
+#: Characters that make a value need quotes when it is written as one field:
+#: a tab or line break would end the field, and a quote would start one.
+_TEXT_NEEDING_QUOTES = r'[\t\r\n"]'
+
+
+def _typed_read_of_text(values: pd.Series) -> pd.Series:
+    """``values`` converted as pandas' typed read of the file converts them.
+
+    The column's text is read again, one value per row, by the same parser
+    with the same type rules (``low_memory=False``, as the old selective read
+    used), then converted to numbers with ``errors="coerce"``. A missing value
+    is an empty row. A value holding a tab, a line break or a quote is written
+    in quotes, with its quotes doubled, so the parser reads the same text as
+    in the file: ``"\t5"`` still reads as 5.
+    """
+
+    text = values.astype(object).where(values.notna(), "")
+    needs_quotes = values.fillna("").str.contains(_TEXT_NEEDING_QUOTES)
+    if needs_quotes.any():
+        text[needs_quotes] = text[needs_quotes].map(
+            lambda value: '"' + value.replace('"', '""') + '"'
+        )
+    parsed = pd.read_csv(
+        io.StringIO("\n".join(text.tolist()) + "\n"),
+        header=None,
+        names=["value"],
+        sep="\t",
+        skip_blank_lines=False,
+        low_memory=False,
+    )["value"]
+    parsed.index = values.index
+    return pd.to_numeric(parsed, errors="coerce")
+
+
+def _numeric_columns(text: pd.DataFrame) -> pd.DataFrame:
+    """Columns read as text, converted as a typed read of the tab converts them.
+
+    The typed read is pandas' read of the tab in one pass
+    (``low_memory=False``, as the old selective read used): it types each
+    column, then converts it to numbers with ``errors="coerce"``. A column whose present values are all true or
+    false text, in any capitals, is read as bool there, and stays bool when
+    no value is missing; with one missing it holds 1.0, 0.0 and NaN. Text
+    with spaces around it is not true or false text. Every other column's
+    text converts as pandas' own parse would: numbers to numbers, any other
+    text (a field of spaces, a date) to NaN. A column holding integer text of
+    16 or more digits goes through that typed read (``_typed_read_of_text``),
+    so each value gets the same float as there. A tab with no rows gives
+    empty object columns there, which the conversion leaves as they are.
+    """
+
+    converted = {}
+    for name in text.columns:
+        values = text[name]
+        if not len(values):
+            converted[name] = values.astype(object)
+            continue
+        present = values.notna()
+        lowered = values.str.lower()
+        truth_values = lowered[present]
+        if len(truth_values) and truth_values.isin(("true", "false")).all():
+            is_true = (lowered == "true").fillna(False).to_numpy(dtype=bool)
+            converted[name] = (
+                pd.Series(is_true, index=values.index)
+                if present.all()
+                else pd.Series(
+                    np.where(present.to_numpy(), is_true.astype(np.float64), np.nan),
+                    index=values.index,
+                )
+            )
+        elif len(truth_values) and values[present].str.match(_LONG_INTEGER_TEXT).any():
+            converted[name] = _typed_read_of_text(values)
+        else:
+            converted[name] = pd.to_numeric(values, errors="coerce")
+    return pd.DataFrame(converted, index=text.index)
 
 
 def mint_vintage_ids(table: pd.DataFrame, vintage_ordinal: int) -> pd.DataFrame:

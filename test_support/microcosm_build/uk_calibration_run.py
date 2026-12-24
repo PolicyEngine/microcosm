@@ -17,14 +17,10 @@ from microcosm.build.chronicle_epoch import (
     PUBLISHED_CONSUMER_ARTIFACT_SCHEMA_VERSION,
 )
 from microcosm.build.country_spec import load_country_spec
+from microcosm.build.gate_battery import part_manifest
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.staging_v2 import StagingReadBackError
 from microcosm.build.uk_runtime import calibration_run
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS,
-    UK_SPINE_GATE_SCOPE,
-)
 from microcosm.build.uk_runtime.content_identity import uk_frame_content_identity
 from microcosm.build.uk_runtime.etb_services import (
     UK_NHS_SPENDING_COMPONENT_COLUMNS,
@@ -45,6 +41,7 @@ from microcosm.calibrate import (
     TargetSpec,
 )
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_household_base import passing_household_base
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -272,11 +269,13 @@ def _write_spine_sidecar(
             {
                 "blocked_at_phase": None,
                 "gates": {
-                    gate_id: {
+                    entry.id: {
                         "criticality": "release_blocking",
                         "status": "passed",
                     }
-                    for gate_id in UK_SPINE_GATE_SCOPE
+                    for entry in part_manifest(
+                        load_country_spec("uk").gates, "spine"
+                    ).gates
                 },
             },
             indent=2,
@@ -291,7 +290,7 @@ def _write_spine_sidecar(
 def _admin_anchor_values():
     values = {}
     for entry in load_country_spec("uk").gates.gates:
-        if entry.id == "uk_aggregate_admin":
+        if entry.gate == "uk_aggregate_admin":
             for anchor in entry.parameters["anchors"]:
                 values[str(anchor["name"])] = float(anchor["value"])
     return values
@@ -302,13 +301,14 @@ def _manifest_with_small_anchor():
 
     The NEED mean-spend anchors left uk_aggregate_admin under microcosm#890
     (they are checked at stage time now), so the carrier-mean convention is
-    exercised with a synthetic small anchor on a frame column.
+    exercised with a synthetic small anchor on a frame column, on the
+    calibration part's copy, uk_calibration_aggregate_admin.
     """
 
     committed = calibration_run._calibration_gate_manifest()
     gates = []
     for gate in committed.gates:
-        if gate.id == "uk_aggregate_admin":
+        if gate.gate == "uk_aggregate_admin":
             anchors = [
                 *gate.parameters["anchors"],
                 {
@@ -323,7 +323,9 @@ def _manifest_with_small_anchor():
             ]
             gates.append(
                 SimpleNamespace(
-                    id=gate.id, parameters={**gate.parameters, "anchors": anchors}
+                    id=gate.id,
+                    gate=gate.gate,
+                    parameters={**gate.parameters, "anchors": anchors},
                 )
             )
         else:
@@ -420,8 +422,7 @@ def _bound_checkpoint(tmp_path, frame):
         "blocked_at_phase": None,
         "gates": {
             entry.id: {"status": "passed", "criticality": entry.criticality}
-            for entry in load_country_spec("uk").gates.gates
-            if entry.id in calibration_run.UK_SPINE_GATE_SCOPE
+            for entry in part_manifest(load_country_spec("uk").gates, "spine").gates
         },
     }
     report_path.write_text(json.dumps(report))
@@ -437,6 +438,9 @@ def _bound_checkpoint(tmp_path, frame):
         },
         "fit_weight_records": {"model": {"fit_weights_used": True}},
     }
+    # The household base's own part file, every entry passed, bound in its
+    # sidecar as a household-base build binds it.
+    passing_household_base(tmp_path, sidecar)
     sidecar_path = tmp_path / "spine.build.json"
     sidecar_path.write_text(json.dumps(sidecar))
     return sidecar_path, report_path, sidecar

@@ -7,7 +7,8 @@ This stage copies every owner household in the top stratum of its FRS region
 explicit lineage the copy readers read (``household_lineage.UK_COPY_LINEAGE``).
 Since microcosm#931 the
 stratum ranks England and Wales owners on the values ``was_wealth`` reads off
-their constituency's knots, which the regional property uprating returns them
+their (MSOA, council tax band) cell's knots, or their constituency's where they
+fall back (microcosm#1521), which the regional property uprating returns them
 to. Each copy then takes a place of its own, as another clone of its
 household would (María's ruling of 2026-11-25): its own geography key, an
 area drawn from its parent's draw inputs, so at its parent's level, its local
@@ -15,11 +16,12 @@ authority, BRMA and fuel-relief flag
 (:func:`~microcosm.build.uk_runtime.spine_geography.assign_uk_high_value_copy_areas`),
 in Great Britain its council tax rescaled to its new authority's Band D
 (:func:`~microcosm.build.uk_runtime.spine_council_tax.relocalise_uk_council_tax`),
-and, in England and Wales, where its constituency changed, its home read
-again off its new constituency's knots at the point its parent read its own
+and, in England and Wales, where the key its home is read at changed (its
+(MSOA, council tax band) cell, or its constituency where it falls back), its
+home read again off its new key's knots at the point its parent read its own
 (:func:`~microcosm.build.uk_runtime.area_home_values.reread_area_home_values`,
-María's ruling of 2026-11-30, microcosm#1815): a copy placed again reads
-every area-read column again. Every other column stays its parent's
+María's ruling of 2026-11-30, microcosm#1815; the key since microcosm#1521):
+a copy placed again reads every area-read column again. Every other column stays its parent's
 (``uk_copy_area_agreement`` checks its region and clone index).
 
 Deterministic and mass-conserving: every household's mass and the total
@@ -47,9 +49,15 @@ from microcosm.build.stochastic_assignment import keyed_tie_order
 from microcosm.build.uk_runtime import copy_id_table
 from microcosm.build.uk_runtime.area_home_values import (
     AREA_HOME_VALUES_REREAD_REWRITES,
+    BAND_COLUMN,
+    BAND_OBSERVED_COLUMN,
+    CELLS_ARTIFACT_ROLE,
+    CELLS_LEVEL,
+    CELLS_RESOURCE,
     KNOTS_ARTIFACT_ROLE,
     KNOTS_LEVEL,
     KNOTS_RESOURCE,
+    MSOA_COLUMN,
     REGIONAL_REFERENCE_ARTIFACT_ROLE,
     UKAreaHomeValuesReread,
     UKAreaHomeValuesResources,
@@ -130,7 +138,14 @@ from microcosm.build.uk_runtime.spine_geography import (
     uk_copy_area_artifacts,
     uk_copy_area_predictor_operation,
 )
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 __all__ = [
@@ -185,8 +200,8 @@ _CONSTITUENCY_COLUMN = AREA_TYPE_TO_CROSSWALK_COLUMN["constituency"]
 #: place (the geography key, the area and ladder, the local authority, the
 #: BRMA and the fuel-relief flag), then the household bill and rebate and the
 #: person council tax reduction G6 wrote at the parent's authority
-#: (microcosm#931), then the home G8 read at the parent's constituency and
-#: the property total that holds it (microcosm#1815).
+#: (microcosm#931), then the home G8 read at the parent's key and the
+#: property total that holds it (microcosm#1815).
 UK_HIGH_VALUE_SUPPORT_REWRITES = (
     *UK_HIGH_VALUE_COPY_AREAS_REWRITE_COLUMNS,
     *UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES,
@@ -196,11 +211,13 @@ UK_HIGH_VALUE_SUPPORT_REWRITES = (
 #: Every artifact the copies' placement, council tax and homes read, by (role,
 #: resource): the FRS release, the names roster, the BRMA layer and counts and
 #: the RFDR layer, then the two Band D resources G6 prices at, then the
-#: constituency knots and the regional reference G8 reads homes at.
+#: stock table's value block, the constituency knots and the regional
+#: reference G8 reads homes at.
 _ARTIFACTS = (
     *uk_copy_area_artifacts(),
     (UK_BAND_D_ARTIFACT_ROLE, UK_BAND_D_ENGLAND_WALES_RESOURCE),
     (SCOTLAND_BAND_D_ARTIFACT_ROLE, SCOTLAND_BAND_D_RESOURCE),
+    (CELLS_ARTIFACT_ROLE, CELLS_RESOURCE),
     (KNOTS_ARTIFACT_ROLE, KNOTS_RESOURCE),
     (REGIONAL_REFERENCE_ARTIFACT_ROLE, UK_REGIONAL_LAND_VALUES_RESOURCE),
 )
@@ -284,6 +301,10 @@ class UKHighValueHomeSupportResult:
             }
         if self.home_values is not None and self.reread_sources is not None:
             evidence["home_value"] = {
+                "cells": {
+                    "resource": CELLS_RESOURCE,
+                    "sha256": self.home_values.cells_sha256,
+                },
                 "knots": {
                     "resource": KNOTS_RESOURCE,
                     "sha256": self.home_values.knots_sha256,
@@ -310,7 +331,7 @@ def high_value_support_operation_parameters() -> tuple[
     the engine predictor Northern Ireland's copies consume for their BRMA;
     then the copies' placement (:func:`high_value_copy_area_parameters`),
     their council tax rescaled to their new authority (microcosm#931) and
-    their homes read again at their new constituency (microcosm#1815).
+    their homes read again at their new key (microcosm#1815, microcosm#1521).
     """
 
     return (
@@ -345,8 +366,8 @@ def high_value_support_operation_parameters() -> tuple[
                 "copy_index_column": HIGH_VALUE_SUPPORT_INDEX_COLUMN,
                 "values": (
                     "every column copied unchanged, then each copy placed, its "
-                    "council tax rescaled and its home read again at its new "
-                    "constituency by assign_high_value_copy_areas; every other "
+                    "council tax rescaled and its home read again at its new key "
+                    "by assign_high_value_copy_areas; every other "
                     "column stays its parent's"
                 ),
                 "weight_kind_out": "importance",
@@ -382,6 +403,11 @@ def high_value_support_operation_parameters() -> tuple[
                     "excluded_regions": list(UK_COUNCIL_TAX_LOCALISE_EXCLUDED_REGIONS),
                 },
                 "home_value": {
+                    "cells": CELLS_RESOURCE,
+                    "cells_level": CELLS_LEVEL,
+                    "msoa_column": MSOA_COLUMN,
+                    "band_column": BAND_COLUMN,
+                    "band_observed_column": BAND_OBSERVED_COLUMN,
                     "constituency_column": _CONSTITUENCY_COLUMN,
                     "knots": KNOTS_RESOURCE,
                     "knots_level": KNOTS_LEVEL,
@@ -390,13 +416,15 @@ def high_value_support_operation_parameters() -> tuple[
                     "factor_denominator": RANK_BASIS_COLUMN,
                     "rewritten_columns": list(AREA_HOME_VALUES_REREAD_REWRITES),
                     "rule": (
-                        "on each England and Wales copy whose constituency_code "
-                        "changed, main_residence_value is np.interp(the slice "
-                        "point was_wealth kept, grid, the new constituency's "
-                        "knots) divided by its FRS region's factor and multiplied "
-                        "back by it, a home at the knots' cap taking the largest "
-                        "quotient the factor multiplies back to the cap or below: "
-                        "the value was_wealth's area home values and "
+                        "on each England and Wales copy whose key changed (its "
+                        "(msoa_code, council_tax_band) cell where it reads one, "
+                        "else its constituency_code, as was_wealth's area home "
+                        "values key it), main_residence_value is np.interp(the "
+                        "slice point was_wealth kept, grid, the new key's knots) "
+                        "divided by its FRS region's factor and multiplied back by "
+                        "it, a home at its knots' cap taking the largest quotient "
+                        "the factor multiplies back to the cap or below: the "
+                        "value was_wealth's area home values and "
                         "regional_property_uprating leave a home of that point "
                         "there; the factor is regional_property_uprating's, taken "
                         "on the households before the split; property_wealth "
@@ -404,7 +432,7 @@ def high_value_support_operation_parameters() -> tuple[
                     ),
                     "kept": (
                         "a copy in Scotland or Northern Ireland, a copy whose "
-                        "constituency did not change and every root keep their "
+                        "key did not change and every root keep their "
                         "value; a frame whose WAS stage localised no home reads "
                         "none again"
                     ),
@@ -470,7 +498,7 @@ def select_high_value_support_households(
     taken within each region and clone, on that clone's owners alone, so
     clone 0 selects what a one-clone spine selects whatever the other clones'
     values are (microcosm#1815): since the area home values read each clone's
-    value in its own constituency, a household's clones no longer share one
+    value at its own place, a household's clones no longer share one
     value, and a rank over every clone's owners moved clone 0's selection. A
     region's receipt row adds its clones up. Without ``clone`` the rows are
     one clone.
@@ -529,6 +557,7 @@ def select_high_value_support_households(
     return selected, tuple(rows)
 
 
+@fragmentation_warnings_silenced()
 def split_high_value_support_households(
     frame: Frame,
     *,
@@ -554,9 +583,11 @@ def split_high_value_support_households(
     if isinstance(copies, bool) or copies < 2:
         raise ValueError("High-value support copies must be an integer of at least 2.")
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    # The person and benefit-unit tables are only read and joined below; the
+    # household table gains the stage's columns before it is joined.
+    person = frame.table("person")
+    benunit = frame.table("benunit")
+    household = copy_for_pandas_writes(frame.table("household"))
     for column in (
         HIGH_VALUE_SUPPORT_COPY_COLUMN,
         HIGH_VALUE_SUPPORT_COPIES_COLUMN,
@@ -745,22 +776,19 @@ def _copy_rows_off_declared(
 
 def _with_tables(frame: Frame, household: pd.DataFrame, person: pd.DataFrame) -> Frame:
     """``frame`` with ``household`` and ``person`` in place of its own tables;
-    ids, weights, strata, the mass log and the metadata are the frame's own."""
+    ids, weights, strata, the mass log and the metadata are the frame's own,
+    and the benefit-unit table and every column the two hold unchanged share
+    the frame's memory."""
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = household
-    tables["person"] = person
     # The household weights pass through unchanged. Annotated so the stage's
-    # static walk meets microcosm.frame's Weights module.
+    # static walk meets microcosm.frame's Weights module; the check after
+    # replace_tables is what uses the annotated name.
     weights: Weights = frame.weights_for("household")
-    result = Frame(
-        tables,
-        frame.schema,
-        {"household": weights},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.replace_tables(household=household, person=person)
+    if result.weights_for("household") is not weights:
+        raise ValueError(
+            "The high-value home support frame carries its input's household weights."
+        )
     validate_uk_national_frame(result)
     return result
 
@@ -794,9 +822,10 @@ def support_uk_high_value_homes(
     the person reduction G6 wrote at its parent's authority are rescaled to
     its new authority's Band D
     (:func:`~microcosm.build.uk_runtime.spine_council_tax.relocalise_uk_council_tax`).
-    Then each England and Wales copy whose constituency changed reads its
-    home again off its new constituency's knots, at the point ``was_wealth``
-    kept and under the regional uprating's factor, taken on ``frame``'s
+    Then each England and Wales copy whose key changed (its (MSOA, band)
+    cell, or its constituency where it falls back) reads its home again off
+    its new key's knots, at the point ``was_wealth`` kept and under the
+    regional uprating's factor, taken on ``frame``'s
     households before the split
     (:func:`~microcosm.build.uk_runtime.area_home_values.reread_area_home_values`,
     microcosm#1815). Every root and every other column keeps its values. The
@@ -836,6 +865,11 @@ def support_uk_high_value_homes(
     )
     constituencies_before = (
         split.frame.table("household")[_CONSTITUENCY_COLUMN].to_numpy(dtype=object)
+        if localised
+        else None
+    )
+    msoas_before = (
+        split.frame.table("household")[MSOA_COLUMN].to_numpy(dtype=object)
         if localised
         else None
     )
@@ -880,6 +914,7 @@ def support_uk_high_value_homes(
             household,
             rows=placed.copies,
             constituencies_before=constituencies_before,
+            msoas_before=msoas_before,
             factors=factors,
             resources=home_values,
         )
@@ -972,8 +1007,8 @@ class UKHighValueHomeSupportStageTransform:
     SPI-copy area stage's transform takes them. ``band_d`` is the Band D the
     copies' council tax is rescaled at: the committed resources
     (``load_uk_council_tax_band_d``) unless a test supplies one.
-    ``home_values`` holds the knots and the regional reference the moved
-    copies' homes are read at again: the committed ones
+    ``home_values`` holds the value block, the knots and the regional
+    reference the moved copies' homes are read at again: the committed ones
     (``load_committed_area_home_values_resources``) unless a test supplies
     them. Constructing
     the transform checks the stage it runs as, builds G2's definition with

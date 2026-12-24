@@ -1110,6 +1110,9 @@ def refuse_dense_role_arguments(
         refused.append("--households-only")
     if getattr(args, "rotated_holdout", False):
         refused.append("--rotated-holdout")
+    # Only the dense line composes the household land leaf (microcosm#1521).
+    if getattr(args, "allow_no_household_land", False):
+        refused.append("--allow-no-household-land")
     # The gate clock and the solve-reuse guard are the dense line's two-build
     # release (microcosm#1301); the national graph keeps one clock.
     if getattr(args, "gate_review_date", None) is not None:

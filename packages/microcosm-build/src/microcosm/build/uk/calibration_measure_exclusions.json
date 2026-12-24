@@ -1404,6 +1404,15 @@
       "adjudication": "María's ruling of 2026-11-06 on the #931 move (microcosm#931), in line with workstream 2 of microcosm#1521 and the first must item of Vahid's review there (record the corporate row as met by construction once the engine's parameter comes from the target's ONS series, and keep it out of the weight question): hold the corporate and total-economy land rows as measured diagnostics, keep ons.land.household_land_value bound and correct its note (E44N is the households sector alone, not households and NPISH). A calibrate-only rerun on the move's spine is to attribute the change. Expiry moved to 2027-02-15 on 2026-12-01 by juaristi22 for review in January 2027.",
       "approved_on": "2026-11-06",
       "expires_on": "2027-02-15"
+    },
+    {
+      "name": "ons.land.household_land_value",
+      "reason": "Diagnostic by design, not a weight question: ONS's preliminary end-2025 household land (E44N, the households sector alone, £4,485,171m) includes farmland and business land that policyengine-uk's household_land_value does not hold, so, bound, the row asks the weights to supply land the engine has no column for. It would also move the weights with every change to the land model (the stock cell land of microcosm#1524, the cost level, the household land lookup of workstream 4), and the epic's ground rule is that land is never a weight target. With the corporate (E43B) and total-economy (E44R) rows already held, no ons_land row binds weights. Measured on every evaluation; workstream 2 of microcosm#1521 states E44N's identity with the household land parts, and dense build 2 (microcosm#2123) reads the row's gap on the solved weights.",
+      "tracking": "microcosm#1521",
+      "approved_by": "juaristi22",
+      "adjudication": "María's ruling of 2026-12-15 on dense build 2 (microcosm#2123), in line with workstream 2 of microcosm#1521 (no land row binds weights) and the epic's ground rule that land is never a weight target: hold ons.land.household_land_value out of the weight solve as a measured diagnostic, beside the corporate and total-economy land rows held since the #931 move. Expiry 2027-02-15, as the other two land rows, for review in January 2027.",
+      "approved_on": "2026-12-15",
+      "expires_on": "2027-02-15"
     }
   ]
 }

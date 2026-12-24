@@ -40,7 +40,7 @@ def test_every_declared_input_resolves_to_a_committed_pin():
         "frs_2022_23",
         "frs_2023_24",
         "frs_2024_25",
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -92,7 +92,7 @@ def test_the_runner_pins_are_the_build_pins():
     stage_pins = cut.committed_source_pins()
     for key in (
         *frs_keys,
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -154,7 +154,7 @@ def test_a_member_outside_the_conditioned_register_is_refused(tmp_path):
 def test_the_chronicle_path_follows_the_feed_pin(tmp_path):
     """A re-pin of chronicle_feed.json needs no edit to the inputs manifest."""
 
-    for name in ("source_stages.json", "frs_release.json", "gates.json"):
+    for name in ("source_stages.json", "frs_release.json", "checks.json"):
         (tmp_path / name).write_bytes((cut.UK_DIR / name).read_bytes())
     feed = json.loads((cut.UK_DIR / "chronicle_feed.json").read_text())
     feed["source_commit"] = "f" * 40
@@ -689,6 +689,19 @@ def test_the_archive_digest_is_checked_when_pinned(tmp_path):
 BUILD_ROW = "d" * 64
 
 
+def _spine_part(*, stopped_at: str | None = None) -> str:
+    """The household base's own part file, as the spine build writes it beside
+    its H5 (2.1 · 1): finished, stopped at ``stopped_at`` or not stopped."""
+
+    return json.dumps(
+        {"parts": [{"part": "spine", "finished": True, "stopped_at": stopped_at}]}
+    )
+
+
+def _spine_part_path(h5: Path) -> Path:
+    return h5.with_suffix(".spine.check_results.json")
+
+
 class FakeBuild:
     """Stands in for the five tools: writes what each step writes."""
 
@@ -740,6 +753,7 @@ class FakeBuild:
         h5.with_name(h5.name + ".sha256").write_text(f"{_sha(b'spine')}  {h5.name}\n")
         h5.with_suffix(".build.json").write_text("{}")
         h5.with_suffix(".spine_gates.json").write_text(self._report(shippable=True))
+        _spine_part_path(h5).write_text(_spine_part())
 
     def national_dry_run(self, log_path):
         log_path.write_text('{"dry_run": true}')
@@ -761,6 +775,9 @@ class FakeBuild:
         ):
             (files / name).write_text("{}")
         (files / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(self._report())
+        (files / f"{cut.CANDIDATE_NAME}.calibration.check_results.json").write_text(
+            "{}"
+        )
         (folder / "build_record.json").write_text(
             json.dumps({"artifacts": {"staging_h5": {"sha256": _sha(b"candidate")}}})
         )
@@ -1148,6 +1165,43 @@ def test_a_retried_spine_keeps_the_failure_report(tmp_path):
     kept = list(paths.cut.glob("spine.failed-*/" + report.name))
     assert len(kept) == 1 and '"shippable": false' in kept[0].read_text()
     assert cut.spine_done(paths)[0]
+
+
+def test_a_spine_is_done_once_its_own_checks_finished_without_a_stop(tmp_path):
+    """The spine step's completion reads the household base's own part file
+    (2.1 · 1) in place of ``spine_gates.json``'s verdict: a spine whose part
+    file is missing, or stopped at a stage, is not done, whatever its
+    ``spine_gates.json`` says."""
+    runner, _ = _runner(tmp_path)
+    cut.run_spine(runner, staging_local_only=True)
+    paths = runner.paths
+    part = _spine_part_path(paths.spine_h5)
+    assert cut.spine_done(paths)[0]
+    part.write_text(_spine_part(stopped_at="spine.transferred"))
+    assert cut.spine_done(paths) == (False, "spine checks stopped at spine.transferred")
+    part.write_text(json.dumps({"parts": [{"part": "spine", "finished": False}]}))
+    assert cut.spine_done(paths) == (False, "spine checks did not finish")
+    part.unlink()
+    assert cut.spine_done(paths) == (
+        False,
+        f"spine check results {part.name} are missing",
+    )
+
+
+def test_a_national_build_is_done_once_its_calibration_part_file_exists(tmp_path):
+    """The national step's completion reads the calibration part file the
+    national build writes (2.1 · 1) in place of ``terminal_gates.json``."""
+    runner, _ = _runner(tmp_path)
+    cut.run_spine(runner, staging_local_only=True)
+    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
+    files = runner.paths.build_files
+    (files / f"{cut.CANDIDATE_NAME}.terminal_gates.json").unlink()
+    assert cut.national_done(runner.paths)[0]
+    part = files / f"{cut.CANDIDATE_NAME}.calibration.check_results.json"
+    part.unlink()
+    done, detail = cut.national_done(runner.paths)
+    assert not done
+    assert detail == f"{part.relative_to(runner.paths.cut)} is missing"
 
 
 def test_retried_score_and_certification_keep_the_earlier_evidence(tmp_path):
@@ -1945,13 +1999,24 @@ def test_the_dense_spine_is_a_release_candidate_at_the_doctrine_clones():
     assert args.release_candidate is True
     assert args.n_clones == UK_LOCAL_CLONE_COUNT
     assert str(args.spine_h5) == str(paths.dense_spine_h5)
-    assert str(args.stage_profile_dir) == str(paths.dense_spine_profile)
     assert args.staging_local_only is True
     national = cut.spine_argv(paths, python="py", staging_local_only=True)
     assert "--n-clones" not in national
-    assert "--stage-profile-dir" not in national
     assert paths.dense_spine_dir != paths.spine_dir
-    assert paths.dense_spine_profile.parent == paths.cut
+
+
+def test_no_spine_command_asks_for_the_old_per_node_profile():
+    """Each step's memory and CPU figures are in the spine's figures file
+    and its record (tracker task 3.2 · 2), so neither spine command passes
+    the per-node profile option the spine build no longer takes."""
+
+    paths = cut.CutPaths(Path("/w"), "t", "a" * 40)
+    for argv in (
+        cut.dense_spine_argv(paths, python="py"),
+        cut.spine_argv(paths, python="py", staging_local_only=True),
+    ):
+        assert not any("profile" in argument for argument in argv)
+    assert [name for name in dir(cut.CutPaths) if "profile" in name] == []
 
 
 def test_the_dense_spine_fetches_every_input_but_the_chronicle_artifact():
@@ -1974,8 +2039,20 @@ def test_the_dense_spine_fetches_every_input_but_the_chronicle_artifact():
         assert value in fetched or value == str(paths.inputs / "frs_2024_25")
 
 
+#: The dense spine's figures file, as the cut hands it over.
+DENSE_SPINE_FIGURES = "uk_frs_spine_2024_25.stage_resource_use.json"
+
+
+def _spine_figures_directory(h5: Path) -> Path:
+    """Where the spine build keeps its figures file: in its checkpoint
+    folder, which is beside the H5 when no --checkpoint-dir is given."""
+
+    return h5.parent / f".{h5.stem}.checkpoints" / "stage-resource-use"
+
+
 class FakeDenseSpine:
-    """Stands in for the spine tool: writes a dense spine where it is told."""
+    """Stands in for the spine tool: writes a dense spine where it is told,
+    and its figures file where the spine build keeps it."""
 
     def __init__(self, *, fail: bool = False) -> None:
         self.calls = 0
@@ -1987,10 +2064,14 @@ class FakeDenseSpine:
         self.calls += 1
         self.argv, self.env = argv, env
         h5 = Path(argv[argv.index("--spine-h5") + 1])
-        profile = Path(argv[argv.index("--stage-profile-dir") + 1])
         report = {"shippable": not self.fail}
         h5.with_suffix(".spine_gates.json").write_text(json.dumps(report))
-        (profile / "stage_profile.json").write_text('{"schema_version": 1}')
+        _spine_part_path(h5).write_text(
+            _spine_part(stopped_at="spine.assembled" if self.fail else None)
+        )
+        figures = _spine_figures_directory(h5)
+        figures.mkdir(parents=True, exist_ok=True)
+        (figures / f"uk-frs-spine-2026121{self.calls}T000000Z.json").write_text("[]")
         if self.fail:
             return 1
         h5.write_bytes(b"dense spine")
@@ -2010,6 +2091,18 @@ def _dense_runner(tmp_path: Path, fake: FakeDenseSpine):
     return runner, paths
 
 
+def test_a_dense_spine_hands_over_its_own_check_results(tmp_path):
+    """A local-area build given the dense spine reads the household base's
+    own part file beside its sidecar (stage ``calibration.household_base``,
+    2.1 · 1), so the handover carries it with the files the build binds."""
+    fake = FakeDenseSpine()
+    runner, paths = _dense_runner(tmp_path, fake)
+    cut.run_dense_spine(runner)
+    part = _spine_part_path(paths.dense_spine_h5).name
+    assert part in cut.DENSE_SPINE_BOUND_FILES
+    assert part in [file.name for file in cut.dense_spine_handoff(paths)]
+
+
 def test_a_dense_spine_is_built_once_then_handed_over(tmp_path):
     fake = FakeDenseSpine()
     runner, paths = _dense_runner(tmp_path, fake)
@@ -2021,16 +2114,17 @@ def test_a_dense_spine_is_built_once_then_handed_over(tmp_path):
     assert [file.name for file in files] == [
         *cut.DENSE_SPINE_BOUND_FILES,
         *cut.DENSE_SPINE_EXTRA_FILES,
-        "stage_profile.json",
+        DENSE_SPINE_FIGURES,
     ]
     for file in files:
         assert file.parent == paths.dense_spine_handoff
         origin = (
-            paths.dense_spine_profile
-            if file.name == "stage_profile.json"
-            else paths.dense_spine_dir
+            _spine_figures_directory(paths.dense_spine_h5)
+            / "uk-frs-spine-20261211T000000Z.json"
+            if file.name == DENSE_SPINE_FIGURES
+            else paths.dense_spine_dir / file.name
         )
-        assert file.samefile(origin / file.name)
+        assert file.samefile(origin)
     assert cut.dense_spine_handoff(paths) == files
     command = shlex.split(cut.dense_spine_upload_command(paths))
     assert command[:6] == [
@@ -2059,8 +2153,37 @@ def test_an_unfinished_dense_spine_is_kept_and_moved_aside_only_on_retry(tmp_pat
     cut.run_dense_spine(runner, retry=True)
     assert fake.calls == 2
     kept = sorted(p.name.split(".failed-")[0] for p in paths.cut.glob("*.failed-*"))
-    assert kept == ["dense-spine", "dense-spine-profile"]
+    # The failed attempt's figures file moved aside inside its spine folder.
+    assert kept == ["dense-spine"]
+    [aside] = paths.cut.glob("dense-spine.failed-*")
+    assert [
+        path.name for path in _spine_figures_directory(aside / cut.SPINE_NAME).iterdir()
+    ] == ["uk-frs-spine-20261211T000000Z.json"]
     assert cut.spine_done(paths, paths.dense_spine_h5)[0]
+    handed = cut.dense_spine_handoff(paths)[-1]
+    assert handed.name == DENSE_SPINE_FIGURES
+    assert handed.samefile(
+        _spine_figures_directory(paths.dense_spine_h5)
+        / "uk-frs-spine-20261212T000000Z.json"
+    )
+
+
+def test_the_handoff_takes_the_newest_figures_file_and_needs_none(tmp_path):
+    fake = FakeDenseSpine()
+    runner, paths = _dense_runner(tmp_path, fake)
+    cut.run_dense_spine(runner)
+    figures = _spine_figures_directory(paths.dense_spine_h5)
+    # A spine build run again by hand in the same folder: its own build id.
+    (figures / "uk-frs-spine-20261215T093000Z.json").write_text('[{"stage_id": "x"}]')
+
+    handed = cut.dense_spine_handoff(paths)[-1]
+
+    assert handed.name == DENSE_SPINE_FIGURES
+    assert handed.read_text() == '[{"stage_id": "x"}]'
+    for path in figures.iterdir():
+        path.unlink()
+    names = [file.name for file in cut.dense_spine_handoff(paths)]
+    assert names == [*cut.DENSE_SPINE_BOUND_FILES, *cut.DENSE_SPINE_EXTRA_FILES]
 
 
 def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeypatch):
@@ -2335,8 +2458,8 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     work = ["--label", "t", "--work-dir", str(tmp_path)]
     assert cut.main(["dense-spine", *work]) == 0
     assert seen["only"] == set(cut.SPINE_INPUT_KEYS)
-    assert cut.main(["dense-spine", *work, "--only", "spi_2022_23"]) == 0
-    assert seen["only"] == {"spi_2022_23"}
+    assert cut.main(["dense-spine", *work, "--only", "spi_2023_24"]) == 0
+    assert seen["only"] == {"spi_2023_24"}
     assert cut.main(["dense-spine", *work, "--only", "chronicle_uk"]) == 2
 
 

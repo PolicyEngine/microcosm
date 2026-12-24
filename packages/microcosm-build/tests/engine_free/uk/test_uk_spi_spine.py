@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import pytest
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.uk_runtime import spi_income, spi_spine, spi_support
 from microcosm.build.uk_runtime.content_identity import uk_frame_content_identity
+from microcosm.build.uk_runtime.frs_hmrc_source import FRS_HMRC_RETAINED_LEAF_COLUMNS
 from microcosm.build.uk_runtime.geographic_expand import expand_uk_geographic_clones
 from microcosm.build.uk_runtime.hmrc_income import (
     HMRC_SPI_BUILD_PERIOD,
@@ -25,6 +27,8 @@ from microcosm.build.uk_runtime.receipt_counts import rounded_count
 from microcosm.build.uk_runtime.spi_income import (
     FRS_ONLY_SPI_FILL_PERSON_COLUMNS,
     SPI_DONOR_REQUIRED_COLUMNS,
+    SPI_INCOME_BAND_CARRIER_COLUMN,
+    SPI_INCOME_BAND_LOWER_BOUND_COLUMN,
     SPI_INCOME_QRF_OUTPUT_COLUMNS,
     SPIDonorAgeModel,
     SPIEmploymentPayFloor,
@@ -47,9 +51,22 @@ from microcosm.build.uk_runtime.spi_support import (
     UKSPISupportResult,
     build_uk_spi_support_channel,
     support_channel_column,
+    support_source_id_column,
 )
 from microcosm.build.uk_runtime.terminal_gates import UKZeroWeightStratumDeclaration
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_spi_income import SPIChainDouble
 
 
@@ -479,7 +496,7 @@ class _FakeQRF(SPIChainDouble):
 
 
 def _donor_file(tmp_path: Path) -> Path:
-    path = tmp_path / "put2223uk.tab"
+    path = tmp_path / "put2324uk.tab"
     row = {column: 0.0 for column in SPI_DONOR_REQUIRED_COLUMNS}
     row.update(
         {
@@ -716,7 +733,7 @@ def test_spi_spine_parsed_inputs_match_the_path_resolution(
     def uprating_factors(year, *, rebased_columns=None):
         return (
             {column: 1.25 for column in SPI_INCOME_QRF_OUTPUT_COLUMNS},
-            {"from_period": 2022, "to_period": year, "basis": "synthetic_test"},
+            {"from_period": 2023, "to_period": year, "basis": "synthetic_test"},
         )
 
     monkeypatch.setattr(spi_income, "_spi_income_uprating_factors", uprating_factors)
@@ -869,11 +886,11 @@ def test_spi_spine_parsed_inputs_match_the_path_resolution(
         "has_trade",
     ]
     offsets = gate_level_evidence["offset_levels"]
-    assert any(key.startswith("uk_spi_2022_23_income:") for key in offsets)
+    assert any(key.startswith("uk_spi_2023_24_income:") for key in offsets)
     assert any(key.startswith("uk_frs_reference_conditional:") for key in offsets)
     # So does what each level fit came to, and the settings behind them.
     fits = gate_level_evidence["level_fits"]
-    assert any(key.startswith("uk_spi_2022_23_income:") for key in fits)
+    assert any(key.startswith("uk_spi_2023_24_income:") for key in fits)
     assert any(key.startswith("uk_frs_reference_conditional:") for key in fits)
     assert set(gate_level_evidence["settings"]) == {
         "min_rows_per_sign_class",
@@ -1539,7 +1556,7 @@ def _income_stage_evidence(
         "_spi_income_uprating_factors",
         lambda year, *, rebased_columns=None: (
             {column: 1.25 for column in SPI_INCOME_QRF_OUTPUT_COLUMNS},
-            {"from_period": 2022, "to_period": year, "basis": "synthetic_test"},
+            {"from_period": 2023, "to_period": year, "basis": "synthetic_test"},
         ),
     )
     monkeypatch.setattr(
@@ -1615,3 +1632,243 @@ def test_stage_18_records_its_forests_fold_only_on_more_than_one_clone(
         "varied_records": 0,
         "varied_share": 0,
     }
+
+
+# --- the three stages share the columns they leave unchanged ----------------
+
+
+def _spine_leaves_source():
+    """``_base_frame`` without the retained HMRC leaves, which the stage adds."""
+
+    frame = _base_frame()
+    person = frame.table("person").drop(columns=list(FRS_HMRC_RETAINED_LEAF_COLUMNS))
+    return with_receipts(
+        with_platform_independent_floats(frame.replace_tables(person=person))
+    )
+
+
+def _retain_spine_leaves(frame):
+    with tempfile.TemporaryDirectory() as directory:
+        stage = _leaves_stage(Path(directory))
+        return UKFRSHMRCSpineLeavesStageTransform(directory, stage=stage)(frame)
+
+
+def _support_channel_source():
+    return with_receipts(with_platform_independent_floats(_share_frame(200)))
+
+
+def _stack_support_channel(frame):
+    # 10,000 x 0.01 expected copies over 200 sources: a share of one half.
+    return UKSPISupportChannelStageTransform(
+        stage=_committed_stage("spi_support_channel"),
+        sample_fraction=0.01,
+        state_pension_age=66,
+    )(frame)
+
+
+#: The age given to person 2001 in the income stage's input: over the State
+#: Pension age of 66 the support channel is built with.
+_PENSIONER_AGE = 70
+
+
+def _income_spine_source_with_pensioner():
+    """The support channel's frame of ``_base_frame`` with person 2001 aged
+    70, both households copied, with the copy of person 1001 flagged as a
+    reserved carrier of the lowest income band, in the columns
+    ``spi_income_band_donors`` writes.
+
+    Person 2001's SPI copy is over State Pension age, so the income stage
+    keeps the pension-age reports stage 2 imputes for it, and each column
+    the stage writes holds values other than its input's."""
+
+    base = _base_frame(time_period=HMRC_SPI_BUILD_PERIOD)
+    base_person = base.table("person")
+    pensioner_ages = np.where(
+        base_person["person_id"].eq(2001), _PENSIONER_AGE, base_person["age"]
+    )
+    support = UKSPISupportChannelStageTransform(
+        stage=_committed_stage("spi_support_channel"),
+        sample_fraction=0.0002,
+        state_pension_age=66,
+    )(base.replace_tables(person=base_person.assign(age=pensioner_ages)))
+    person = support.table("person")
+    household = support.table("household")
+    carrier = person[support_channel_column("person")].eq(
+        SPI_SYNTHETIC_SUPPORT_CHANNEL
+    ) & person[support_source_id_column("person")].eq(1001)
+    carrier_households = person.loc[carrier, "person_household_id"]
+    band_lower_bound = np.where(
+        household["household_id"].isin(carrier_households), 200_000.0, 0.0
+    )
+    with_carrier = support.replace_tables(
+        person=person.assign(**{SPI_INCOME_BAND_CARRIER_COLUMN: carrier.to_numpy()}),
+        household=household.assign(
+            **{SPI_INCOME_BAND_LOWER_BOUND_COLUMN: band_lower_bound}
+        ),
+    )
+    return with_receipts(with_platform_independent_floats(with_carrier))
+
+
+def _band_donor_tape() -> pd.DataFrame:
+    """``_donor_file``'s record and one record in each reserved income band,
+    from which the carrier's leaves are drawn."""
+
+    records = []
+    for pay in (10.0, 260_000.0, 620_000.0, 1_300_000.0, 2_600_000.0):
+        record = dict.fromkeys(SPI_DONOR_REQUIRED_COLUMNS, 0.0)
+        record.update(
+            {
+                "SEX": 1,
+                "FACT": 1.0,
+                "GORCODE": 8,
+                "AGERANGE": 1 if pay < 200_000.0 else 4,
+                "PAY": pay,
+                "TEI": pay,
+                "TI": pay,
+                "MAINSRCE": 1,
+                "SEINC_NUM": 0,
+                "SPA": 0,
+            }
+        )
+        records.append(record)
+    return pd.DataFrame(records)
+
+
+def _use_engine_free_income_inputs(patch: pytest.MonkeyPatch) -> None:
+    """The stand-in forests, uprating and engine reads of
+    ``_income_stage_evidence``."""
+
+    patch.setattr(_FakeQRF, "events", [])
+    patch.setattr(_FakeQRF, "instances", [])
+    patch.setattr(spi_income, "QRF", _FakeQRF)
+    patch.setattr(
+        spi_income,
+        "_refresh_disability_derived_inputs",
+        lambda person, *, spi_people, category_rates=None, flag_rates=None: person,
+    )
+    patch.setattr(
+        spi_income,
+        "_spi_income_uprating_factors",
+        lambda year, *, rebased_columns=None: (
+            {column: 1.25 for column in SPI_INCOME_QRF_OUTPUT_COLUMNS},
+            {"from_period": 2023, "to_period": year, "basis": "synthetic_test"},
+        ),
+    )
+    patch.setattr(
+        spi_spine,
+        "load_spi_donor_age_model",
+        lambda _build_period: SPIDonorAgeModel(
+            populations={
+                (sex, age): 1.0 for sex in ("MALE", "FEMALE") for age in range(0, 91)
+            },
+            state_pension_age=66,
+            source="engine-free fixture",
+        ),
+    )
+    patch.setattr(
+        spi_spine,
+        "load_spi_employment_pay_floor",
+        lambda _build_period: SPIEmploymentPayFloor(
+            age_thresholds=(0.0, 18.0, 21.0),
+            hourly_rates=(6.40, 8.60, 11.44),
+            weeks_in_year=52.0,
+            instant="2024-04-30",
+            source="engine-free fixture",
+        ),
+    )
+
+
+def _impute_spine_incomes(frame):
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        pytest.MonkeyPatch.context() as patch,
+    ):
+        _use_engine_free_income_inputs(patch)
+        donor_path = Path(directory) / "put2324uk.tab"
+        _band_donor_tape().to_csv(donor_path, sep="\t", index=False)
+        tape = pd.read_csv(donor_path, delimiter="\t")
+        ods_path = Path(directory) / "synthetic-hmrc.ods"
+        ods_path.write_bytes(b"synthetic hmrc source")
+        return UKSPIIncomeSpineStageTransform(
+            donor_path,
+            ods_path,
+            stage=_with_mutated_operation(
+                _committed_stage("hmrc_spi_income_spine"),
+                "fit_weighted_qrf_stage1",
+                sample_size=len(tape),
+            ),
+            donor_sample_size=len(tape),
+            sampled_rung=True,
+            donor_table=tape,
+            source_targets=_synthetic_hmrc_targets(ods_path),
+        )(frame)
+
+
+#: The three stages. The support channel's stage also runs
+#: ``spi_support.create_uk_spi_support_tables``,
+#: ``spi_support._prepare_household_lineage``,
+#: ``spi_support._clone_support_frame`` and
+#: ``spi_support._allocate_spi_prior_mass``. The income stage also runs
+#: ``spi_income.impute_uk_spi_income_support`` and, from it,
+#: ``spi_income._initialize_frs_channel_columns``,
+#: ``spi_income._seed_frs_hmrc_auxiliary_leaves``,
+#: ``spi_income._resample_band_donor_leaves`` (the copy of person 1001 is a
+#: band carrier), ``spi_income._floor_employment_pay_at_minimum_wage`` (the
+#: copy of person 2001's drawn pay is below its floor),
+#: ``spi_income._derive_policyengine_employment_input`` and
+#: ``spi_income.derive_hmrc_income_auxiliaries``. The income stage fits
+#: stand-in forests here, but places each tape record in an income band by a
+#: matrix product (``spi_income._realised_total_income``), which decides the
+#: leaves the carrier takes, so its digest is recorded per machine. The other
+#: two stages fit nothing and compute no matrix product.
+_SHARING_STEPS = {
+    "spi_spine.UKFRSHMRCSpineLeavesStageTransform.__call__": SharingStep(
+        run=_retain_spine_leaves,
+        source=_spine_leaves_source,
+        digest="63c91c108c0ffe69c446f2b10247b91b3808c4c83523a0f58652f1faa9fb1e6d",
+    ),
+    "spi_spine.UKSPISupportChannelStageTransform.__call__": SharingStep(
+        run=_stack_support_channel,
+        source=_support_channel_source,
+        digest="0f84e3067b9166ba83215a961988e5ba85b45f46151468fc66ba7ca086c1ce79",
+        written_entities=("person", "benunit", "household"),
+    ),
+    "spi_spine.UKSPIIncomeSpineStageTransform.__call__": SharingStep(
+        run=_impute_spine_incomes,
+        source=_income_spine_source_with_pensioner,
+        digest=on_this_machine(
+            "7c62df1860ca98c73124bcd51571fedcd4245a029723637667618849192c5509"
+        ),
+    ),
+}
+
+
+#: The support channel's stage joins every table's rows to their SPI copies
+#: with ``pd.concat``, which puts every column in new memory, so its result
+#: shares no column with its input whatever it copies. Its tables are longer
+#: than the input's, so the sharing check, which compares columns of equal
+#: values, would pass whatever the stage copied. The sharing check is not
+#: run on it.
+_ROWS_REBUILT = frozenset({"spi_spine.UKSPISupportChannelStageTransform.__call__"})
+
+
+@pytest.mark.parametrize("step_name", sorted(set(_SHARING_STEPS) - _ROWS_REBUILT))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

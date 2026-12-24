@@ -10,12 +10,15 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import acs_local_snap_take_up as snap_stage
+from microcosm.build.us_runtime import acs_local_take_up as take_up_stage
+from microcosm.build.us_runtime.acs_local_snap_take_up import (
+    with_acs_local_snap_take_up,
+)
 from microcosm.build.us_runtime.acs_local_take_up import (
     ACS_LOCAL_TAKE_UP_GATE_NAME,
     US_EITC_TAKE_UP_OUTPUT_COLUMN,
     US_TANF_TAKE_UP_OUTPUT_COLUMN,
-    acs_local_take_up_signal_gate,
-    with_acs_local_take_up_inputs,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
 from microcosm.build.us_runtime.acs_transfer import ASEC_PUF_DONOR_SPINE
@@ -23,6 +26,10 @@ from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.snap_discretionary_exemption import (
     _stable_person_draws,
     us_snap_discretionary_exemption_stage_spec,
+)
+from microcosm.build.us_runtime.snap_fill_asset_propensity import (
+    SNAP_FILL_ASSET_BAND_LABELS,
+    SnapFillAssetOnlyPropensity,
 )
 from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
@@ -35,6 +42,21 @@ from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
     frame_contents_sha256,
     with_receipts,
+)
+from test_support.microcosm_build.us_local_gate_thresholds import (
+    with_declared_thresholds,
+)
+
+#: The stage and its gate at the thresholds the take-up entry of
+#: us/checks.json declares, their only source.
+with_acs_local_take_up_inputs = with_declared_thresholds(
+    take_up_stage.with_acs_local_take_up_inputs, "us_local_take_up"
+)
+acs_local_take_up_signal_gate = with_declared_thresholds(
+    take_up_stage.acs_local_take_up_signal_gate, "us_local_take_up"
+)
+acs_local_snap_take_up_signal_gate = with_declared_thresholds(
+    snap_stage.acs_local_snap_take_up_signal_gate, "us_local_snap_take_up_materialize"
 )
 
 SNAP = US_SNAP_TAKE_UP_OUTPUT_COLUMN
@@ -385,16 +407,106 @@ def test_gate_fails_when_a_reporter_does_not_take_up() -> None:
     assert "1 SPM unit(s) report SNAP receipt" in " ".join(gate.failures)
 
 
-def test_gate_fails_on_a_non_constant_share_outside_the_band() -> None:
+def test_gate_fails_on_a_non_constant_tanf_share_outside_the_band() -> None:
     frame = _filled()
     acs = _acs(frame)
     spm_unit = frame.table("spm_unit")
-    # Only reporters take up: a non-constant surface far below the FNS rate.
+    # One ACS unit in fifty takes TANF up: non-constant, far below the band.
+    low_tanf = spm_unit[TANF].where(~acs, np.arange(len(spm_unit)) % 50 == 0)
+    gate = acs_local_take_up_signal_gate(_with_spm(frame, **{TANF: low_tanf}))
+    assert not gate.passed
+    assert f"{ACS_2024_1YR_SPINE}: {TANF} take-up share" in " ".join(gate.failures)
+    assert f"{SNAP} take-up share" not in " ".join(gate.failures)
+
+
+def test_gate_reports_the_acs_snap_share_without_a_band() -> None:
+    """The ACS SNAP take-up is the SNAP state stage's (microcosm#1712 part B),
+    whose gate grades the state counts at materialize: this gate reports the
+    share of all ACS units taking up and holds it to no band; its anchor
+    and its two values still grade."""
+
+    frame = _filled()
+    acs = _acs(frame)
+    spm_unit = frame.table("spm_unit")
+    # Only reporters take up: a non-constant surface far below 0.70.
     low_snap = spm_unit[SNAP].where(~acs, spm_unit["receives_snap"])
     gate = acs_local_take_up_signal_gate(_with_spm(frame, **{SNAP: low_snap}))
-    assert not gate.passed
-    assert f"{ACS_2024_1YR_SPINE}: {SNAP} take-up share" in " ".join(gate.failures)
-    assert f"{TANF}" not in " ".join(gate.failures)
+    assert gate.passed, gate.failures
+    entry = gate.details["per_spine"][ACS_2024_1YR_SPINE]["columns"][SNAP]
+    assert entry["share_band"] is None
+    assert entry["take_up_share"] < 0.7
+    assert entry["reporters_not_taking_up"] == 0
+    tanf = gate.details["per_spine"][ACS_2024_1YR_SPINE]["columns"][TANF]
+    assert tanf["share_band"] == list(US_TAKE_UP_SHARE_BAND[TANF])
+
+
+def test_gate_passes_on_the_acs_snap_stage_output() -> None:
+    """Finalize's gate on the frame materialize hands on, where the SNAP
+    state stage (microcosm#1712 part B) has assigned the ACS SPM units' SNAP
+    take-up over the engine-free draw. Its share of all ACS units is well
+    below the band the national-rate draw was held to, which the gate
+    reports without grading; its anchors and its two values pass."""
+
+    filled = _filled()
+    n = len(filled.table("person"))  # one person per household and unit
+    rng = np.random.default_rng(11)
+    tables = {entity: filled.table(entity) for entity in filled.entities}
+    tables["household"] = tables["household"].assign(
+        state_fips=rng.choice(["06", "36"], n)
+    )
+    tables["person"] = tables["person"].assign(
+        bank_account_assets=rng.choice([0.0, 500.0, 5_000.0, 50_000.0], n),
+        stock_assets=0.0,
+        bond_assets=0.0,
+    )
+    frame = Frame(tables, filled.schema, {"household": filled.weights_for("household")})
+    share = pd.Series(
+        np.where(rng.random(n) < 0.3, rng.integers(1, 13, n) / 12.0, 0.0),
+        index=tables["spm_unit"]["spm_unit_id"].to_numpy(),
+    )
+    weights = np.asarray(frame.resolve_weights("spm_unit").values)
+    month_weight = weights * share.to_numpy()
+    donor = tables["spm_unit"][TAG].eq(ASEC_PUF_DONOR_SPINE).to_numpy()
+    takers = tables["spm_unit"][SNAP].astype(bool).to_numpy()
+    states = tables["household"]["state_fips"].to_numpy()
+    # Each count is the donor rows' takers plus a fifth of the ACS domain.
+    targets = pd.DataFrame(
+        {
+            "state_fips": ["06", "36"],
+            "target": [
+                month_weight[(states == code) & donor & takers].sum()
+                + 0.2 * month_weight[(states == code) & ~donor].sum()
+                for code in ("06", "36")
+            ],
+        }
+    )
+    bands = len(SNAP_FILL_ASSET_BAND_LABELS)
+    result, receipt = with_acs_local_snap_take_up(
+        frame,
+        seed=3,
+        state_targets=targets,
+        benefit_month_share=lambda mask, _columns: share.reindex(
+            tables["person"].loc[mask, "person_spm_unit_id"].unique()
+        ),
+        fill_propensity=SnapFillAssetOnlyPropensity(
+            factors=tuple(float(value) for value in np.linspace(1.6, 0.4, bands)),
+            donor_households=(100,) * bands,
+            observed_receipt=(0.3,) * bands,
+            expected_receipt=(0.3,) * bands,
+            state_fips=(6, 36),
+        ),
+    )
+    assert acs_local_snap_take_up_signal_gate(result, receipt=receipt).passed
+    assert receipt["engine_free_draw"]["acs_units_changed"] > 0
+    gate = acs_local_take_up_signal_gate(result)
+    assert gate.passed, gate.failures
+    entry = gate.details["per_spine"][ACS_2024_1YR_SPINE]["columns"][SNAP]
+    assert entry["share_band"] is None
+    assert entry["reporters_not_taking_up"] == 0
+    assert entry["take_up_share"] == pytest.approx(
+        receipt["engine_free_draw"]["weighted_take_up_share_after"]
+    )
+    assert entry["take_up_share"] < 0.7
 
 
 def test_gate_reports_but_does_not_grade_donor_shares_or_anchors() -> None:

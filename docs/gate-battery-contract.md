@@ -10,7 +10,7 @@ at the end.
 
 The battery exists so that gate *policy* is data and gate *execution* is
 shared. Countries differ in which gates they select, at which build
-phases, with which thresholds, against which references — never in how
+stages, with which thresholds, against which references — never in how
 gates are batched, reported, or enforced. Three disciplines carry that
 split:
 
@@ -27,15 +27,15 @@ split:
   reviewed non-selection is a receipt (`not_applicable`), and entries a
   block left behind are `unreached`. Silence is not in the vocabulary.
 
-## Declaring gates: `gates.json`
+## Declaring checks: `checks.json`
 
-A country's gate policy is one JSON resource, `<cc>/gates.json`, inside
+A country's gate policy is one JSON resource, `<cc>/checks.json`, inside
 its spec-only country package. It must be listed in
 `<cc>/country_package.json` `resources` — `load_country_spec` refuses
 undeclared files on disk and missing declared ones — and it is parsed and
 validated by canonical filename into `CountrySpec.gates`. A tool that needs
 only its gate policy reads it with `load_gates_manifest("<cc>")`, which
-parses and validates `gates.json` alone, with no bundle load or file-closure
+parses and validates `checks.json` alone, with no bundle load or file-closure
 check, and returns the manifest `load_country_spec("<cc>").gates` returns.
 
 The header:
@@ -45,26 +45,48 @@ The header:
 | `country` | Must equal the package directory name. |
 | `version` | Integer ≥ 1; the country's own manifest revision counter. |
 | `policy` | Prose stating the selection's intent — why these gates, and what is deliberately not selected. |
-| `phases` | The country's phase order, first to last, drawn from the shared vocabulary `{preflight, assembled, transferred, simulated, terminal}`. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. |
+| `stages` | The country's stages, first to last: a list of objects, each holding only `name`. A name is `part.step`, two lowercase snake_case words (`national.preflight`, `build.end`), and names are unique. The part names what runs the stage's entries (a build tool, or a step of a build graph); the step names the point in that part where they run. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. A stage may hold no entries. |
 
-Each entry in `gates`:
+Each entry in `checks`:
 
 | key | meaning |
 | --- | --- |
 | `id` | Unique, country-flavored (`uk_weight_ratio`). One gate function may be selected more than once under different ids and parameters. |
-| `gate` | Country-neutral, from `country_spec.ALLOWED_GATE_FUNCTIONS` (`weight_ratio`, `tail_concentration`, ...). The executor fails a gate closed if the evaluated result's name disagrees with this — one gate cannot impersonate another. |
-| `phase` | A member of the manifest's declared `phases`. |
+| `check` | The check's name, unique across countries: `us_<name>` for a US check, `uk_<name>` for a UK check (`uk_stage_<check>` for a stage receipt check), and the plain shared name (`weight_ratio`, `tail_concentration`, ...) for a check Belgium, New Zealand, Armenia and Canada share. Each name has exactly one binding, which `microcosm.build.check_registry.check_bindings("<cc>")` returns. The name alone says what runs: no entry has a `check` parameter that chooses a function. The executor fails a check closed if the evaluated result's name disagrees with this — one check cannot impersonate another. |
+| `stage` | One of the manifest's declared `stages`. |
 | `criticality` | `release_blocking` or `diagnostic`. At least one entry must be release-blocking — a country whose every gate is diagnostic has no release contract. |
 | `parameters` | Declarative gate inputs: tolerances, surfaces, exclusion registers, reference pins. Pure data, recursively frozen at load (mappings become read-only proxies, lists become tuples). Thresholds live *here*, covered by the policy hash — never in runner code. |
 | `not_applicable` | Reviewed reason this gate deliberately does not run for this country. Mutually exclusive with a non-empty `parameters`; the entry appears in every report as `not_applicable` and never evaluates. |
+| `applies_when` | `{"condition": "<name>", "otherwise": "<reason>"}`: the entry applies only on a run whose named condition is true. On a run where it is false, the entry is `not_applicable` with the `otherwise` reason and never evaluates. Names are lowercase snake case. Mutually exclusive with `not_applicable`; it combines with `parameters` and `evidence_absent_blocks`, which hold on a run where the entry applies (see [run conditions and waivers](#run-conditions-and-waivers)). |
 | `evidence_absent_blocks` | `true` makes an `evidence_absent` outcome block every posture, not only release candidates (see [outcomes and blocking](#outcomes-and-blocking)). Mutually exclusive with `not_applicable`. |
+| `waivable` | `true` lets a build waive the entry: a failure its gate measured is recorded and does not block (see [run conditions and waivers](#run-conditions-and-waivers)). Mutually exclusive with `not_applicable`. |
 | `population_fact_check` | `true` marks a gate that checks the frame against published population statistics. A synthetic smoke build records its failure without blocking on it; every other posture blocks. |
+| `size_dependent` | `{"classification": "size_dependent" or "unclear", "reason": "<reason>"}`: the gate's result can change with the number of households a build holds (`size_dependent`), or may, because the build does not record the full-size value that decides it (`unclear`). On a reduced build, a failure the gate measured is recorded with this class and reason and does not block (see [outcomes and blocking](#outcomes-and-blocking)). Every measured failure of the entry is let through, so a check of which only some failures depend on size is declared as separate entries. Mutually exclusive with `not_applicable`. |
 | `notes` | Free-text rationale and provenance. |
 
 Entry validation is closed-world: an unknown key is refused, not ignored,
 because a silently dropped key (a typo'd `parameters`) would run the gate
 on defaults while the declared intent vanished from the policy hash — an
-unattested threshold.
+unattested threshold. A file in the earlier `gates.json` form is refused:
+its header has `phases` and `gates` in place of `stages` and `checks`, and
+an entry's `phase` and `gate` are unknown keys.
+
+The loaded manifest keeps its Python names. `GatesManifest.phases` holds
+the stage names in declared order and `GatesManifest.gates` the entries;
+an entry's `GateSelectionSpec.phase` holds its stage and `.gate` its gate
+function. The runner's API and its reports call a stage a phase too
+(`run_phase`, `blocked_at_phase`, `phases_evaluated`, each outcome's
+`phase`), and the value is always the stage's full name.
+
+**Parts.** `GatesManifest.parts` lists the parts the stages name, in the
+order they first appear. A build tool or graph node that evaluates one part
+runs `part_manifest(gates, part)` (`microcosm.build.gate_battery`): the
+part's stages in declared order and the entries naming them in file order,
+with `; part <part>` added to `policy`, so each part has its own
+`gates_manifest_sha256`, `policy_sha256` and `spec_fingerprint` to pin. No
+code holds a table of a part's entry ids; the file records them. An entry
+belongs to one part, so a check two parts both run is declared once in
+each, under two ids.
 
 The same rule holds one level down, inside `parameters`. Every binding
 declares its parameter vocabulary (`parameter_keys` — the set of keys it
@@ -88,19 +110,28 @@ shaped like a dotted entry point. Name parameters accordingly.
 
 Three digests pin the declaration, all carried in every report:
 
-- `policy_sha256` — over each entry's `id`/`gate`/`phase`/`criticality`/
-  `parameters`/`not_applicable`, and `evidence_absent_blocks` when it is
-  true, sorted by id. **Excludes `notes`**: editing rationale does not move
-  gate policy.
+- `policy_sha256` — over each entry's `id`, gate function and stage (under
+  the payload keys `gate` and `phase`), `criticality`,
+  `parameters` and `not_applicable`, with `applies_when` and
+  `size_dependent` when declared and `evidence_absent_blocks` and `waivable`
+  when true, sorted by id. **Excludes `notes`**: editing rationale does not
+  move gate policy. An entry that declares none of the four keeps the digest
+  it had before they existed.
 - `gates_manifest_sha256` — over the full manifest including `notes` and
-  the phase order.
-- `spec_fingerprint` — the composition fingerprint of `gates.json` only.
+  the stage order.
+- `spec_fingerprint` — the composition fingerprint of `checks.json` only.
   Adding or editing a gate entry moves this value; unrelated country-package
   resources do not. Anything pinning it must be regenerated in the same
   change.
 
 `population_fact_check` is in neither digest. It changes only the synthetic
 smoke posture, which can never be a release candidate.
+
+`size_dependent` is in all three digests when declared, and in the manifest
+a graph gate node carries as a parameter, as `waivable` is. It decides which
+failures stop a reduced build, whose report may be checked and kept, so the
+declaration that decided the result is attested with it. A manifest in which
+no entry declares it keeps every digest.
 
 ## Supplying evidence: `EvidenceContext` and bindings
 
@@ -120,20 +151,26 @@ A **binding** connects an allowlisted gate name to evidence extraction
 and evaluation: it declares `required_artifacts` and `requires_frame`
 (both may depend on the entry's parameters), runs the gate, and
 optionally produces an evidence payload whose canonical sha256 lands in
-the report (`evidence_sha256` per entry; unattestable evidence downgrades
-a pass to a failure). The shared `DEFAULT_REGISTRY` binds gates whose
-evidence already travels as plain data; a country passes `registry=` to
-add or override bindings. A declared gate with no binding in the active
-registry is a named `evidence_absent` gap — an incomplete registry cannot
-manufacture a pass.
+the report (`evidence_sha256` per entry). Unattestable evidence fails the
+entry closed: a pass becomes a failure, and a failure keeps its own
+failures and details and records `evidence_error` beside them. Every
+runner call takes its bindings as a required argument, `registry=`, and
+every caller gets them from the one check registry:
+`microcosm.build.check_registry.check_bindings(country, *, checks=None,
+tool=None)`, which returns a new read-only mapping from check name to
+binding for `us`, `uk` or one of the countries that share their checks
+(`nz`, `be`, `am`, `ca`; `shared_check_bindings()` returns the same 18).
+`all_check_bindings()` merges all three and refuses a name bound twice. A
+declared check with no binding in the mapping a run is given is a named
+`evidence_absent` gap — an incomplete mapping cannot manufacture a pass.
 
 Two binding classes are shared. `FunctionBinding` routes declared parameters
 into a pure gate function's keyword arguments. `EvaluatorBinding` hands a
 country evaluator the whole `(context, parameters)` pair, may choose its
 artifacts and its need for a frame from the parameters, and re-mints a gate
 written before the battery: the executor fails any result whose name differs
-from the declared gate, so `legacy_name` names the one other name the
-evaluator may return, and that result is re-minted under the declared name.
+from the declared check, so `legacy_names` names the other names the
+evaluator may return, and such a result is re-minted under the declared name.
 The UK's `UKGateBinding` is an alias of it. A binding reads the packaged
 registers its declared `*_resource` parameters name with
 `country_resource("<cc>", name)`.
@@ -142,22 +179,23 @@ Canonical artifact keys:
 
 | key | supplied by | consumed by |
 | --- | --- | --- |
-| `fit_weight_records` | any build with production fits | `weights_audit` (the UK override fails the audit when the record set is empty — a fit stage that emitted nothing is not vacuously passing) |
+| `fit_weight_records` | any build with production fits | `weights_audit`, `us_weights_audit`, `uk_weights_audit` (the UK check fails the audit when the record set is empty — a fit stage that emitted nothing is not vacuously passing) |
 | `candidate_input_mass_totals`, `reference_input_mass_totals` | data-only builds | `input_mass_parity` (shared binding) |
 | `tail_concentration_values`, `tail_concentration_weights` | data-only builds | `tail_concentration` (shared binding) |
-| `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `release_input_coverage`, both phases |
-| `build_stage_names` | the UK national build preflight | `source_coverage` |
-| `parity_evidence` | the UK national build and the UK local-area (dense) build | `export_surface`, `target_surface`, `target_fit`, `named_target_fit` (UK binding; the named targets' rows, with no reviewed exclusion, microcosm#1876) |
-| `reference_surface` | the UK release cut (`--reference-surface`), and the dense build when given one | `export_surface` (the reference's exported columns), `release_input_coverage` (the inputs it carries), microcosm#1095 |
-| `input_mass_reference` | the UK release cut and the dense build: the current build's totals and carriers, from the cut's reference step | `input_mass_parity` (UK override) |
-| `reviewed_input_mass_exclusions` (optional override) | the UK national build | `input_mass_parity` (UK override) |
-| `uk_area_support_summary`, `exclusions_evaluated_on` | the UK local rowwise build | `area_support` (UK binding; reviewed exclusions state the area's figures beside the floors it misses, and stale entries fail; they are gate-only and defer none of the area's cells, microcosm#1301) |
-| `local_target_diagnostics`, `exclusions_evaluated_on` | the UK local rowwise build | `per_family_fit` (the diagnostics only); `target_fit` on `surface: local_candidate` (UK binding; the local cells stand on `local_target_fit_reviewed_exclusions.json`, keyed `family/area_code/metric`, which lifts the fence only and is evaluated on the build's review date, microcosm#1301) |
-| `cgt_projection` | the UK calibration seam: read from the installed engine's growth path and exempt amounts, or stated from the manifest pins when no engine is installed (the receipt's `projection_engine` names the source, and the release certifier refuses a seam part whose fence read the pins) | `cgt_projection_entrants` (UK binding; the count is a cumulative stock by year, the bound is the vendored HMRC thin-band taxpayer count as a plausibility ceiling, and the growth path and exempt amount are pinned in the manifest and drift-checked, microcosm#970) |
+| `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `uk_release_input_coverage_manifest_current` in the preflight (the engine only) and `uk_release_input_coverage` in the terminal phase |
+| `build_stage_names` | the UK national build preflight | `uk_source_coverage` |
+| `parity_evidence` | the UK national build and the UK local-area (dense) build | `uk_export_surface`, `uk_target_surface`, `uk_target_fit`, `uk_named_target_fit` (UK binding; the named targets' rows, with no reviewed exclusion, microcosm#1876) |
+| `reference_surface` | the UK release cut (`--reference-surface`), and the dense build when given one | `uk_export_surface` (the reference's exported columns), `uk_release_input_coverage` (the inputs it carries), microcosm#1095 |
+| `input_mass_reference` | the UK release cut and the dense build: the current build's totals and carriers, from the cut's reference step | `uk_input_mass_parity` (UK override) |
+| `reviewed_input_mass_exclusions` (optional override) | the UK national build | `uk_input_mass_parity` (UK override) |
+| `uk_area_support_summary`, `exclusions_evaluated_on` | the UK local rowwise build | `uk_area_support` (UK binding; reviewed exclusions state the area's figures beside the floors it misses, and stale entries fail; they are gate-only and defer none of the area's cells, microcosm#1301) |
+| `local_target_diagnostics`, `exclusions_evaluated_on` | the UK local rowwise build | `uk_per_family_fit` (the diagnostics only); `uk_target_fit` on `surface: local_candidate` (UK binding; the local cells stand on `local_target_fit_reviewed_exclusions.json`, keyed `family/area_code/metric`, which lifts the fence only and is evaluated on the build's review date, microcosm#1301) |
+| `cgt_projection` | the UK calibration seam: read from the installed engine's growth path and exempt amounts, or stated from the manifest pins when no engine is installed (the receipt's `projection_engine` names the source, and the release certifier refuses a seam part whose fence read the pins) | `uk_cgt_projection_entrants` (UK binding; the count is a cumulative stock by year, the bound is the vendored HMRC thin-band taxpayer count as a plausibility ceiling, and the growth path and exempt amount are pinned in the manifest and drift-checked, microcosm#970) |
 
-The UK registry
-(`microcosm.build.uk_runtime.battery_bindings.UK_GATE_REGISTRY`) is the
-reference implementation of a country registry. Its bindings adapt the
+The UK bindings
+(`microcosm.build.uk_runtime.battery_bindings.UK_CHECK_BINDINGS`, handed to
+a run by `check_bindings("uk")`) are the reference implementation of a
+country's bindings. They adapt the
 `Frame` onto the evidence surface the UK gate modules read, construct
 reviewed policy objects from the frozen declared parameters, hold
 runtime-supplied references to the spec-declared pins, declare the
@@ -180,10 +218,12 @@ Five statuses, one per declared entry per report:
 | `passed` | Evaluated, passed. |
 | `failed` | Evaluated and failed — including evaluator crashes, wrong-name results, and unattestable evidence, all failed closed. |
 | `evidence_absent` | Declared, but a required artifact, frame, or binding was missing; the gap is named. |
-| `not_applicable` | Declared with a reviewed reason not to run. Reported even if its phase never ran. |
-| `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry the run itself evaluated at its stage is never `unreached`. |
+| `not_applicable` | Declared with a reviewed reason not to run, or an `applies_when` entry whose condition is false on this run. Reported even if its phase never ran. |
+| `unreached` | Its phase never ran because an earlier phase blocked, or, in a phase evaluated stage by stage, an earlier stage of the same phase blocked before this entry's stage ran. Its reason then names the entry that blocked, and `blocked_at_phase` is that phase. An entry whose stage ran, in the run itself or in another process whose outcomes the run carries, is never `unreached`. |
 
-`passed` and `not_applicable` are the only shippable statuses.
+`passed` and `not_applicable` are the only shippable statuses, with one
+exception: a `failed` entry the run waives ships when its gate measured the
+failure (see [run conditions and waivers](#run-conditions-and-waivers)).
 
 Blocking is a two-axis decision at each phase boundary:
 
@@ -194,14 +234,39 @@ Blocking is a two-axis decision at each phase boundary:
   gets an honest non-shippable report instead of a crash, while a release
   build cannot excuse missing evidence. Entries may opt into
   `evidence_absent_blocks: true` when absence is itself a failed audit in
-  every posture; the UK `weights_audit` entry does this. The UK
-  `input_mass_parity` entry deliberately does not: missing licensed
+  every posture; the `uk_weights_audit` entry does this. The
+  `uk_input_mass_parity` entry deliberately does not: missing licensed
   reference totals record `evidence_absent`, and that gap blocks release
   candidates through the normal posture rule.
 - A synthetic smoke build (`synthetic_smoke=True`) runs on a fixture, not
   the population. It can never be a release candidate, its report and
   attestation say so, and a failed entry declaring `population_fact_check`
   does not block it.
+- A waived entry (the run's `waivers`) does not block on a failure its
+  gate measured. A failure the battery failed closed still blocks: the
+  evaluator raised, returned no `GateResult` or one under another name, or
+  the gate's evidence could not be attested, whether it passed or failed.
+  A waiver never excuses absent evidence.
+- A reduced build holds fewer households than a full build: a sample
+  fraction of them, a cap on them, or both
+  (`GateBatteryRun(reduced_build=ReducedBuild(sample_fraction=0.05))`; the
+  fraction is above 0 and at most 1, the cap 1 or more). The tool that
+  states the cap decides what it applies to: the US base's cap applies to
+  each raw ASEC source. It can never be a
+  release candidate. On it, a failed entry declaring `size_dependent` does
+  not block when its gate measured the failure, whatever its result's
+  details say: every measured failure of the entry is let through. A
+  failure the battery failed closed, absent evidence and every other
+  entry's failure block as on a full-size run. The report and its
+  attestation carry `reduced_build` (`{"sample_fraction": ...,
+  "household_cap": ...}`, both keys always present), and the row of each
+  failed entry the reduction lets through, whatever its criticality and
+  whether the run waives it, carries `reduced_build_record`: the class and
+  reason the entry declares. The outcome digest covers the records. A report
+  of a run that is not reduced carries neither key, and the schema versions
+  stay 5 and 7. The run passes its reduction to `blocking_outcomes`
+  (`reduced_build`), `enforce` and `record_phase`, and
+  `assemble_phase_report` takes the same `reduced_build`.
 
 The battery run (`GateBatteryRun`) executes phases in declared order:
 `run_phase` evaluates the batch and persists the full report atomically
@@ -221,8 +286,9 @@ current manifest, and `record_phase` persists it through the same
 write-then-block boundary as `run_phase` without running an evaluator. The UK
 graph replays its stored phase reports this way, and the transport graph's
 `gates.battery@1` kernel (`microcosm.build.transport.gate_kernels`) runs one
-phase of any country's `gates.json` as a graph gate node, whose report
-artifact carries that payload.
+stage of any country's `checks.json` (its `phase` parameter holds the stage
+name, such as `build.end`) as a graph gate node, whose report artifact
+carries that payload.
 
 A build may also evaluate a phase's gates where each one's evidence appears
 instead of in one batch at the boundary, which keeps it failing fast and gives
@@ -247,19 +313,28 @@ in an earlier phase cannot record the gate as never reached; the outcome counts
 toward `shippable` only once its phase is recorded. `record_phase` refuses a
 phase that marks one of those entries `unreached` or carries another outcome
 for it. Outcomes are compared by content, so the same outcomes carried
-through a phase payload and back still record. These checks see only the
-run's own stages: for an entry the run did not evaluate, such as one in a
-phase carried in from another process, it has no outcome of its own to
-compare. The report can then be assembled at the end, from phases carried
-between stages or processes. Stage-assembled phases are for `GateBatteryRun`
-only for now. The transport kernel evaluates each phase in one batch, so
-there `unreached` still means only that an earlier phase blocked, and its
-report check refuses a phase that stopped part way.
+through a phase payload and back still record. A build whose stages run as
+separate processes carries each earlier process's outcomes into the run
+that goes on (`carry_outcomes`), which holds them as its own stages'
+outcomes, with the same refusals and the same place in the report: an
+entry another process measured keeps its status even when a later process
+stops the build in an earlier phase. The run refuses an outcome for an
+entry its manifest does not declare as it stands, for one it already holds
+or whose phase it has recorded, an `unreached` one, and one that disagrees
+with its conditions, and checks them all before it holds any. These checks
+see only the outcomes of stages: for an entry of a whole phase carried in
+from another process, the run has no outcome of its own to compare. The
+report can then be assembled at the end, from phases carried between stages
+or processes. Stage-assembled phases are for `GateBatteryRun` only for now.
+The transport kernel evaluates each phase in one batch, so there
+`unreached` still means only that an earlier phase blocked, and its report
+check refuses a phase that stopped part way.
 
 A posture that must keep going past failed gates, such as an evidence build
 or a dry run, runs every phase and never calls `enforce`. Every phase is
 recorded, nothing is marked blocked, and the report stays unshippable while a
-release-blocking entry has not passed.
+release-blocking entry has not passed, unless the run waives a failure its
+gate measured.
 
 The report carries no signature, and writing it needs no key. Its
 attestation (schema 7) records the SHA-256 digests of the gates manifest,
@@ -269,19 +344,83 @@ UK report is tied to its build by its SHA-256: the release manifest lists
 it with that digest, a national release's certification records it, and the
 release contract compares both with the file's bytes.
 
+## Run conditions and waivers
+
+Some gates run only when a build uses an optional stage or input: an
+optional calibration arm, an optional reference file. On a build that
+leaves it out, the gate never runs, and that is not missing evidence. An
+entry says so with `applies_when`, naming the condition and the reviewed
+reason it does not apply otherwise. The run states each condition its
+manifest uses, as a bool: `GateBatteryRun(conditions={"exact_k": False})`.
+`run_conditions` checks them. A condition the manifest uses but the run
+leaves out is refused, because a forgotten condition must neither excuse an
+entry nor apply it silently. A condition no entry uses is refused too,
+since it would govern nothing.
+
+On a run where an entry's condition is false, the entry resolves
+`not_applicable` with the `otherwise` reason. It never evaluates, it is
+reported even if its phase never ran, and it counts as shippable, like a
+declared exemption. Where the condition is true, the entry is evaluated as
+any other, so a build that uses the stage without its evidence records
+`evidence_absent`, which blocks a release candidate. The module-level
+`evaluate_phase`, `evaluate_entries` and `assemble_phase_report` take the
+same `conditions`. An outcome for an `applies_when` entry that comes from
+elsewhere, a stage or another process, must agree with the run's
+conditions: `assemble_phase_report` and `record_phase` refuse an evaluated
+outcome for an entry whose condition is false, and a `not_applicable` one
+for an entry whose condition is true. The transport graph's
+`gates.battery@1` kernel states no conditions, so it refuses a manifest
+that uses `applies_when`.
+
+A build may also continue past a named gate on purpose, as with an allow
+flag. The entry is declared `waivable`, and the run names the entries it
+waives with the flags or reasons that waive them:
+`GateBatteryRun(waivers={"xx_input_mass": ["--allow-input-mass-drift"]})`.
+The run refuses an entry that is not declared waivable. A waiver of an
+entry that does not apply on the run, because its condition is false,
+would excuse nothing: the run checks it like any other, then drops it, so
+it neither acts nor appears in the report. The run passes its waivers to
+`blocking_outcomes` (`waived`), `enforce` and `record_phase`; its own
+`blocking_outcomes(outcomes)` applies them, with its posture, to the
+outcomes of a stage. A waived failure stays `failed` in the report, with
+the waiver beside it, and it does not keep the report from shipping, as an
+allow flag lets a build go on today. A failure the battery failed closed,
+and absent evidence, still block, and the report does not ship.
+
+The report and its attestation carry `conditions` when the manifest uses
+any, and `waivers` when one the run kept is in force. A report of a run
+with neither keeps its shape. The report's schema is 5, the first whose
+phase values are stage names, and the attestation's stays 7.
+
+The UK release contract (`microcosm.data.contract`) reads both keys. Its
+exact-k check accepts them beside the report's and the attestation's
+schema fields and still refuses any other extra field. Its exact-k and
+dense checks require `conditions` to map non-empty names to booleans,
+`waivers` to map entry ids among the report's gates to non-empty lists of
+non-empty flags or reasons, and the attestation to carry each key exactly
+as the report does. Where the contract recomputes shippability from the
+entries, a `failed` entry the run waives ships unless its details carry a
+key the battery writes when it fails a gate closed (`evaluation_error`,
+`evidence_error`, `returned_type`, `returned_gate`). The contract does not
+import the battery, so it keeps its own copy of those keys, and a
+build-shard test holds the copy equal to the battery's.
+
 ## The worked example
 
 `packages/microcosm-build/tests/engine_free/shared/test_gate_battery_contract_example.py` is
 this document's runnable companion: a minimal country (`xx`) declares
-three terminal gates and runs them on the shared registry alone. CI keeps
-it honest; change it and this section together.
+three checks at its one stage, `build.end`, and runs them on its own
+bindings: the shared `input_mass_parity` and `tail_concentration` bindings
+(`shared_check_bindings()`) and a `weights_audit` binding over the shared
+check function (`test_support/microcosm_build/xx_check_bindings.py`). CI
+keeps it honest; change it and this section together.
 
-The declaration inlines the `gates.json` shape: three entries —
+The declaration inlines the `checks.json` shape: three entries —
 `input_mass_parity` with a declared 10% tolerance, `tail_concentration`
 with declared `top_k`/`max_top_share`/`min_nonzero_records`, and
 `weights_audit` with no parameters. The build supplies totals and tail
 columns under the canonical artifact keys and deliberately omits
-`fit_weight_records`. One `run_phase("terminal", context)` resolves:
+`fit_weight_records`. One `run_phase("build.end", context)` resolves:
 
 - `xx_input_mass_parity` → `passed` (5% drift inside the declared 10%);
 - `xx_tail_concentration` → `failed` (one record carries ~98% of weighted
@@ -300,82 +439,330 @@ which reaches all five in one report.
 
 ## Two postures, one executor
 
-BE, AM and NZ declare only the `terminal` phase. Two of the country specs in
+AM, BE, CA and NZ declare one stage, `build.end`. Two of the country specs in
 the tree show how far the same executor stretches on declaration alone:
 
 | | BE | UK |
 | --- | --- | --- |
-| phases | `terminal` | `preflight`, `assembled`, `transferred`, `terminal` |
-| entries | 10 (2 declared not applicable) | 99 (91 national-line entries, 6 local-candidate entries and 2 local diagnostics) |
+| stages | `build.end` | `spine.assembled`, `spine.transferred`, `calibration.household_base`, `calibration.end`, `national.preflight`, `national.end`, `national_release.final`, `local.end`, `local_diagnostic.end`, `local_release.final` |
+| entries | 16 (1 declared not applicable) | 121 (66 spine, 14 calibration, 21 national, 5 national release, 6 local-candidate, 2 local diagnostics and 7 local-release) |
 | incumbent posture | none — incumbent-comparison gates deliberately not selected; external oracles, planned in microcosm#264, are to replace self-parity | full — export surface, input coverage and input mass against the current build of the cut's own line (microcosm#1095; until then the pinned enhanced-FRS incumbent) |
-| criticality mix | 9 blocking + 1 diagnostic | 97 blocking + 2 local diagnostics |
+| criticality mix | 15 blocking + 1 diagnostic | 117 blocking + 4 diagnostic |
 
 The differences are entirely in the two country inputs — the spec file
 and the registry — which is the point. The UK national build is the
 executor's production consumer: it constructs one `GateBatteryRun` per
-build and runs both phases under `BLOCKS_ARTIFACT` (preflight before the
-frame loads, terminal immediately before the staging writer), while BE
-remains spec-only.
+build and runs its stages under `BLOCKS_ARTIFACT` (`national.preflight`
+before the frame loads, the end stages immediately before the staging
+writer), while BE remains spec-only.
 
-UK evaluates the declaration through four producer scopes: spine,
-calibration seam, national release cut, and local candidate. One
-`GateBatteryRun` runs one manifest, each phase once and in order, so each
-scope is a manifest of its own, built by the shared `scoped_gate_manifest`
-(`uk_scoped_gate_manifest` supplies the UK spec), with its own pinned digests.
-The first three compose the national release certification. The six
-local-candidate entries are explicitly classified as excluded from that
-certification until the
-local publication work in #146; they are evaluated in their own
+UK declares six parts: `spine` (the spine build), `calibration` (the
+calibration step of a national or local-area build), `national` (the
+national release), `national_release` (the release certifier's own checks),
+`local` (the local-area candidate), `local_diagnostic` (two local-area
+diagnostics) and `local_release` (the local-area candidate's recorded
+settings and inputs, which `tools/preflight_uk_local_release_candidate.py
+--candidate-dir` decides on the finished build's candidate manifest and
+writes to `<candidate dir>/local_release.check_results.json`). The
+`calibration` part's first stage, `calibration.household_base`, checks the
+household base a build reads before the build composes its graph
+(`calibration_run.run_household_base_stage`); on a local-area build it also
+holds a release candidate's household base to a release's
+(`uk_local_household_base_release_candidate`), and the two checks of a
+household-base file apply under the run condition
+`uk_household_base_from_file`, which a `--spine-request` build states false;
+`national_release.final`
+holds the checks the release certifier runs before it checks its commits or
+reads the Ledger (`release_certification.run_uk_national_release_part`);
+these two and `local_release.final` run outside the build's graph, so the
+full build's manifest leaves them out. One `GateBatteryRun` runs one
+manifest, each stage once and in order, so each part is a manifest of its own (`part_manifest`), with its own
+pinned digests. The spine, calibration and national parts compose the
+national release certification. The aggregate-admin check runs in both the
+calibration step and the national release, so it is declared once in each
+part: `uk_calibration_aggregate_admin` at `calibration.end` and
+`uk_aggregate_admin` at `national.end`. The national-release entries are
+excluded from that certification, which the certifier writes after it has
+run them in their own part file. The local, local-diagnostic and
+local-release entries are explicitly excluded from that certification until
+the local publication work in #146; the local part is evaluated in its own
 `local_candidate` report rather than silently disappearing from union
-accounting.
+accounting. The full build's graph evaluates every UK stage except the
+spine's and the three that run outside it: its preflight node
+`national.preflight`, and its end node `calibration.end`, `national.end`,
+`local.end` and `local_diagnostic.end` in declared order, writing one stage
+report per stage. The end node runs each stage in a check run of its own and
+saves it as its output `check_results_<part>`; the preflight node, whose key
+the dense solve's holds, evaluates its stage outside any check run, and the
+build saves that stage from the report's outcomes after the graph
+(`graph_check_runs.saved_stage_from_outcomes`). The local-area build
+finishes its four parts with them and writes one part file each (2.1 · 2). Three local entries, `uk_local_target_fit`,
+`uk_local_per_family_fit` and `uk_local_area_support`, apply under the run
+condition `uk_local_targets_selected`: a build whose target selection holds
+no local targets records them `not_applicable`, and every build evaluates
+the same manifest.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 147 entries, each US build tool's share of
-them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
-A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
-`us_national` (the national release, 77) and `us_local` (ACS local, 27). A
-scope owns the entries whose id starts with its name, checked
-closed-world. In this step the battery runs **in shadow**: each tool still
-gates as it did, and beside each gate it evaluates the declared entry
-through its scope's `GateBatteryRun` on the same evidence, with the
-record-without-enforce posture, then compares the verdicts
-(`us_runtime/gate_shadow.py`). Verdicts are compared, not enforcement: a
-gate an `--allow-*` flag waives today matches if it fails in both, a crash
-in today's code matches an `evaluation_error`, and a gate today's code did
-not evaluate matches `evidence_absent`. The shadow writes its scope's
-report and the comparison beside the tool's outputs (never inside a
-release directory), and, once armed, never fails the build. A finished run flags a
-verdict difference in the comparison (`verdict_difference`) and prints a
-warning, because today's gates decide until the flip, and today's own
-exception always propagates unchanged. If the comparison cannot be
-written, the warning says so and still lists the differences. When today's code stops, the phase it stopped in is recorded
-only if every entry there without an outcome is one today's code never
-reached. The run refuses a phase that marks unreached an entry it
-evaluated, but a scope rebuilt from stages run as separate processes
-(Route A's checkpointed base, ACS local) holds only their outcomes, so each
-stage's saved observations also name every entry it reached, and a stage
-that ran and saved none leaves the stopped phase unrecorded. A finished run
-names that stage where it would otherwise call an unobserved entry unwired,
-and Route A's base locks the switch in its run config when it is off, so a
-resume cannot mix stages run with and without the shadow. The national
-release's shadow is armed before its preflight gates, which run ahead of
-the refusal to reuse a certified release directory, so it holds its files
-until that refusal has passed: a refused rerun leaves the certified
-build's shadow files as they were, and each
-release keeps its own, in `<out>/gate_battery_shadow/<release>`. Real
-builds always arm the shadow. The test suite turns it off for every test
-(`MICROCOSM_US_GATE_SHADOW=off`, in `packages/microcosm-build/tests/conftest.py`),
-because its tests stand stubs in for whole stages, and the shadow's own
-tests turn it back on.
+`us/checks.json` now declares 162 entries in five parts, one for each US
+build tool: `base` (Route A's base, 37), `pool` (the multispine pool, 8),
+`release_check_preflight` (Route A's release-check preflight, 7),
+`national` (the national release, 81) and `local` (ACS local, 29). Each
+entry id starts with `us_<part>`, except the preflight's, which start with
+`us_preflight_`. Each part has one stage per place where its tool hands its
+checks evidence, listed in the order the build reaches them
+(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 78
+`national` ones, and 29 `local` ones, which are 28 places and
+`local.finalize`.
+A one-entry stage is usually named for its entry without the
+`us_<part>_` prefix, such as `base.relationship_inputs`; `pool.immigration`
+is the exception, a shorter name than its entry's
+(`us_pool_immigration_composition`). `base.location` holds the block-location
+check and the geography ladder, which the block draw evaluates together and
+the older location rule's places evaluate alone, and `local.package_frame`
+holds the two checks package runs together on the packaged frame.
+`local.finalize` holds no entry: its call decides the stages finalize ran
+before it. `national.release_checks` holds the four release checks, which
+read one solve, and `national.end`, the last one, holds the check of the
+written H5. The pool's stages are `pool.location` (the PUMA ladder, and on
+`--location-rule block_v1` the block-location check after it, in the
+check file's order; the pool's receipt lists the block check first),
+`pool.hours_worked` (before the pool's clones are prepared),
+`pool.weights_audit` (after imputation), `pool.immigration` and `pool.end`
+(completeness and the by-origin comparison on the stacked path, the spine
+agreement on the legacy two-spine path), which decides `pool.immigration`
+with it. `release_check_preflight.inputs` holds the preflight's seven
+checks, which all read the run's inputs. For
+`us_national_infant_support`, the builder passes the release year as
+`period` so only national PEP age-0 targets with that year in their `cyYYYY`
+name or, for metadata-only matches, in `spec.period` count.
 
-Most US entries are `stage_health` entries whose `check` names the gate,
-and `us_runtime/battery_bindings.py` binds each check to the gate function
-its site calls, looked up in the tool's own globals or the runtime module
-where the site runs, so a test that patches one reaches both verdicts. A
+Every US tool has switched, and `us/checks.json` **decides** their parts'
+gates: Route A's base (`tools/build_us_puf_support_base.py`, the `base`
+part), the multispine pool (`tools/build_us_multispine_pool.py`, the `pool`
+part), Route A's release-check preflight
+(`tools/preflight_us_release_gates.py`, the `release_check_preflight` part),
+the national release (`tools/build_us_fiscal_refresh_release.py`, the
+`national` part) and the ACS local release
+(`tools/build_us_acs_local_release.py`, the `local` part). Each runs its part
+through one check run (`microcosm.build.check_run`). Each place calls
+`run_stage` with its stage's name and evidence where the check ran before,
+and the run stops its tool only where an entry blocks: a `release_blocking`
+failure in every posture, and an entry without an outcome on a release
+candidate. Moving an entry to `diagnostic` in `us/checks.json` is then the
+whole switch for it. The paragraphs on each tool below name any stop it
+keeps in its own code beside the run's.
+
+A check run writes one results file, `check_results.json` (`CheckResultsV1`,
+`kind` `microcosm_check_results`, one part), when it stops or finishes, and
+removes an earlier run's file when it opens. When a stage blocks, the run
+decides every stage before it, records the stages after it that no call made
+as `unreached`, writes the file, and the tool exits with the run's message.
+The part's `run.mode` is `enforce`, or `report` for a run that records every
+stage without stopping, such as a dry run.
+A tool whose steps run as separate processes opens one check run per step.
+Each step saves the stages it ran to
+`<checkpoint dir>/check_results/<step>.json` (`finished: false`) before it
+completes, a file without stages when it ran none, and each later step
+carries them, so the step that stops or finishes the part records every
+stage. The run holds each carried outcome as its own (`carry_outcomes`), and
+decides a carried stage again under its own waivers when it closes. A step
+notes, rather than loads, a file whose part, check file path, policy digest,
+conditions, release-candidate status or reduction differs from its own
+run's. A completed step whose file is missing, unreadable or noted leaves
+its entries without an outcome: on a release candidate the run stops at the
+first stage holding one of them (`evidence_absent`), and the stages after it
+are `unreached`. Where a file is missing, a local release runs that step
+again, and a base starts again in a new checkpoint directory, because it
+skips completed steps. A build resumed from steps that ran before the tools saved
+`check_results/<step>.json` files (microcosm#2172) has none of them: a local
+release starts again from `materialize`, and a base refuses the older
+checkpoint directory.
+
+A full base is a release candidate; a sample base
+(`--asec-max-households`, 1 or more) is not. A sample base that reads raw
+ASEC sources is also a reduced build, with that household cap; a base read
+from `--base-h5` is loaded whole whatever the cap says, so it states no
+reduction. No entry of the `base` part declares `size_dependent`, so the
+reduction changes no outcome; the sample base's results record it. The
+geography ladder applies when the run assigns one (`block_ladder_artifact`)
+and the block-location check on `--location-rule block_v1` runs
+(`location_rule_block_v1`). Both are declared `waivable`, and the base
+tool maps `--allow-geography-ladder-gate-failures` to them: a failure
+their check measured is recorded `failed` and waived and the base goes on,
+while a check that could not measure still stops it. The results are
+`<out>/check_results.json`, written when the base stops or before it writes
+the base. A resume after a change to the packaged code is refused before any
+step runs: the step run config records a digest of that code
+(`builder_code_identity`) and the household cap, and a step refuses a
+checkpoint directory locked with other values.
+
+The base keeps no stop of its own for a gate: every gate it runs stops it
+only through its check run, at its place. Its other refusals stop it as
+before, such as an input whose digest does not match or a stage's own
+contract, and one of them checks a measured result that `us/checks.json`
+does not declare: the capital-gains tail transfer stops the base when it
+does not clear its declared five-times positive-mass target
+(`_capital_gains_tail_transfer_stage`).
+
+A full national build is a release candidate; a sample build
+(`--sample-receipt`) is not. It is a reduced build with its receipt's
+sampled fraction, so a measured failure of one of the 33 entries of the
+part that declare `size_dependent` is recorded with its class and reason and
+does not stop it; the flag waives nothing. The release checks are four
+entries of one stage, evaluated one after another on the same solve
+(`_evaluate_release_checks`): `us_national_release_gates`, which fails a
+sample build too, and the zero-support, critical-target and SOI Table 1.4
+fits, which declare `size_dependent`. A stage before the solve stops the
+build at its place. The stages after it wait for `national.end`
+(`decide_at="national.end"`): their failures join the failures the build
+reports together when their entry blocks. The place that checks the written
+H5 runs `national.end`, which decides them all and writes the results, so a
+build that stops there keeps its H5 and record and exits 3 with the run's
+message, or 1 where the written file failed its own check.
+`national.retirement_distributions`, before the solve, waits as well, and so
+do `national.degenerate_input` and `national.ecps_parity` when an earlier
+failure is on record. With earlier failures on record, a waiting check that
+raised is one more failure line, as before (microcosm#547). The
+frozen-support, exact-k, CPS educational-attainment and SCF education-debt
+entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps each
+`--allow-*` flag to the `waivable` entries it waives. The run measures
+with the thresholds `us/checks.json` declares. A dry run
+(`--dry-run-gates-report`) records every stage without blocking and stops
+where a build would stop. The results are `<out>/check_results.json`, from a
+run opened once the build has refused to reuse a certified build's `--out`,
+or, for a dry run, `<report stem>.check_results.json` beside its report. The
+dry run's checks at base weights, the post-export probe and the US scorers
+evaluate the same gates through the bindings, outside any run
+(`_national_gate_verdict`).
+
+The national release keeps one stop of its own for a gate. The QRF tail
+gate's per-run register (`--qrf-tail-concentration-exclusions`) may name
+only columns the gate finds concentrated: an entry for a column it checked
+and found at or below the threshold, or did not check, joins the build's
+failures even where the gate's own entry passes
+(`us_national_qrf_tail_concentration`) or `--allow-qrf-tail-concentration`
+waives it (`_qrf_tail_gate_lines`), and no evidence-tier certification may
+own it. A sample build, where that entry declares `size_dependent`, lets the
+register's lines through and lists them in its build record's
+`sample.size_dependent_lines`. The release's other
+refusals stop it as before, such as an input whose digest does not match
+or a stage's own contract, and one of them checks a measured result that
+`us/checks.json` does not declare: with `--audit-export-targets`, the export
+audit materializes the calibrated targets again from the written H5 and
+fails the build where one differs from calibration's final estimate by
+more than its tolerance (`_assert_export_matches_calibration`). That
+failure is the written file's own, so the build exits 1 and no tier
+certifies it. Certifying a build (`certify_main`, which
+`tools/certify_build.py` runs) checks the written H5 outside the check run
+too: `us/checks.json` declares none of its checks, source coverage and the
+count-calibrated take-up columns among them. Its reform-coverage smoke is
+a diagnostic: a probe below its floor is recorded, and certification goes
+on (microcosm#2088).
+
+A full ACS local build is a release candidate; a sample build (a
+`--sample-fraction` below 1, or staging built with `--max-households`) is
+not. A sample build is also a reduced build, with that fraction, that
+household cap, or both, and never the number of households drawn, so every
+step of one run states the same reduction. No entry of the `local` part
+declares `size_dependent`, so the reduction changes no outcome. The
+block-location check applies on
+`block_v1` staging (`staging_location_rule_block_v1`, from the location
+rule the staging summary records), and the two ESI premium entries are
+declared `waivable`, which `--allow-esi-premium-gaps` waives. The tool's
+steps materialize, calibrate, finalize and package each open their own check
+run, whether they run as separate processes or in one, and each first
+removes the stages an earlier run saved for it and every later step, so a
+rerun step that stops leaves none of an earlier run's for a later step to
+take. Package, the last step, saves none. Finalize runs each of its stages
+without deciding it (`decide_at="local.finalize"`), writes its gate summary,
+then calls `local.finalize`, which decides them together. Package finishes
+the part, which writes `<checkpoint dir>/check_results.json`, before it
+writes the release, never inside it.
+
+The ACS local release keeps one stop of its own for a gate: under
+`--district-ess-gate-blocking`, its own code stops finalize when the
+district ESS gate fails at the floors the flags set
+(`--district-ess-relative-floor`, `--district-ess-floor`), and package
+refuses a gate summary in which that gate did not pass as blocking at the
+same floors. The check run records the district ESS entry, which is
+`diagnostic`, and never stops on it. Every other entry of the part stops
+the release only through its check run, at its place. Its other refusals stop
+it as before, such as a checkpoint or input whose digest does not match, a
+sample build at package, a stage's own contract, or a finalize gate
+summary that does not vouch for the bytes package ships (each verdict
+there, bound to those bytes and passing, or, for an ESI premium check
+under the flag, waived by finalize). Two of them are finalize's own
+checks, recorded in its gate summary, that `us/checks.json` does not
+declare (`do_finalize`). One checks a measured result: `calibration` stops
+finalize unless the solve's final loss is below its target loss cap and
+its initial loss and the calibrated weights keep the design weights' total
+to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
+export applied the engine-pass contract to the artifact and the QA probe
+loaded those bytes plain.
+
+The multispine pool runs its part through one check run per process, which
+is not a release candidate; a sample pool (`--sample-fraction` below 1) is a
+reduced build with that fraction. A blocking location, hours-worked or
+weights-audit stage stops the pool where it runs, as its own error did
+before. A blocking end stage marks the pool not ready, as its end checks'
+receipt did: the tool still writes its outputs, records the checks' failures
+by their record names (`us_stacked_completeness`, `us_by_origin_battery`,
+`immigration_composition`, `us_spine_agreement`) and exits 1. A check that
+raises now fails its entry, rather than the exception leaving the tool,
+and its stage then stops the pool or marks it not ready as above. The
+exception is a stacked completeness or by-origin check that raises: the
+pool's manifest accepts their results only as the checks seal them, so the
+build ends with a `RuntimeError` naming the check and its error's type and
+message, and the results file records the failed entry. The block-location entry applies only on
+`--location-rule block_v1` (`location_rule_block_v1`); the legacy two-spine
+path (`legacy_two_spine`) runs the spine agreement, and its weights audit
+and hours-worked check, and records its location, immigration, completeness
+and by-origin entries `not_applicable` or without an outcome, which a pool
+that is not a release candidate does not block on. The results are
+`<out dir>/<out stem>.check_results.json`. Before it writes each checkpoint,
+the pool saves the stages it ran since its previous checkpoint to
+`<checkpoint root>/check_results/<checkpoint stage>.json`, and a pool
+resumed from a checkpoint carries the files up to it and removes the later
+ones. A checkpoint written before the pool saved its check results has no
+file, so a pool resumed from it records the stages it holds without an
+outcome; a cold run records them.
+
+Route A's release-check preflight runs its part through one check run that
+records every stage without stopping (`report` mode, not a release
+candidate), and keeps its exit codes: 1 when a `release_blocking` entry
+fails, 2 when only a `diagnostic` one does, 0 otherwise. The selection
+carryover entry applies when a selection source is supplied
+(`selection_source_supplied`); a new-lineage run records it
+`not_applicable`. With `--json-out`, the results are written beside the
+report as `<report stem>.check_results.json`.
+
+Every US entry names its own check, `us_<check>`, or `us_local_<check>`
+where the local-area part's check calls another function or takes other
+arguments. `us_runtime/battery_bindings.py` holds one spec per check
+(`US_CHECK_SPECS`), and `USCheckBinding` binds it to the function its site
+calls: a `tool:` reference, looked up in the tool's own globals
+(`check_bindings("us", checks=..., tool=globals())`), or a function on its
+runtime module. A test that patches a `tool:` function in the tool's
+globals reaches both verdicts. A function on its runtime module is looked
+up there, so a test patches the check on its own module, such as
+`microcosm.build.us_runtime.puma_ladder.us_puma_ladder_gate` or
+`microcosm.build.gates.weights_audit_gate`. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
-to it until the flip, when the spec becomes the only source. The flip,
-the verifier and head-to-head certification are the next three steps.
+to it, so an entry whose constant moves fails closed until the two agree.
+The national and ACS local releases' own thresholds, which no other tool's
+code reads, have no constant left: the entry is their only source, and the
+gates take them as keywords without a default. For ACS local these are the
+take-up check's share factors and Medicare floor, those of its SSI and
+Medicaid take-up and ACA take-up checks, and the SNAP take-up check's
+residual tolerance, and materialize reads the ones its receipts record from
+the same entries. `us_declared_thresholds` gives an entry's thresholds to it
+and to any other caller outside the battery (a receipt script, a test). A
+threshold that other code still reads (the pool tool,
+the deprecated ACS staging builder, the release-gate preflight, the bundle
+contract, a stage's own helpers), such as the take-up check's TANF share
+band, stays pinned until no code reads it.
+The verifier and head-to-head certification are the next steps.
 
 ## The reference rule
 
@@ -403,34 +790,52 @@ reviewed exclusions. Until microcosm#1095 all three compared with the pinned
 enhanced FRS, through a closed registry of named identities with
 `totals_sha256` pins.
 
+The US export input-mass entry (`us_national_export_input_mass`) declares the
+same parameters on the same shared rule (`microcosm.build.input_mass_policy`,
+microcosm#2088): `reference: current_build`, the national line's current
+build, which route A resolves at `--resolve`; the numeric thresholds; and the
+schema-3 register `us/input_mass_reviewed_exclusions.json`. It also declares
+the columns it skips as codes on both sides (`structural_columns`) and the
+terms on which it compares columns (`comparison_terms`: a column graded as a
+sum, and a column a reference built before a split counts as both). The
+binding pins each declared value to the constant the runtime reads, so a
+declaration that drifts from the code is refused when the battery arms. The
+values come from the UK method on the latest certified pair (María's ruling
+of 16 December 2026): `tools/measure_input_mass_drift.py` reads a gate's
+drift table and prints the values the method gives, with the receipts each
+pair needs. It checks nothing, and the values stay a ruling.
+
 ## The onboarding checklist: every input a country supplies
 
-1. **The spec**: `<cc>/gates.json` (header, phase order, entries per the
+1. **The spec**: `<cc>/checks.json` (header, stage order, entries per the
    anatomy above), listed in `<cc>/country_package.json` `resources`.
    Loaded via `load_country_spec("<cc>").gates`, or alone via
    `load_gates_manifest("<cc>")`; nothing else is needed for the spec to
-   reach the battery. A country whose build tools each gate part of the
-   spec gives each tool its own scope (`scoped_gate_manifest`), each pinned
-   separately.
-2. **A registry**, if `DEFAULT_REGISTRY` does not already bind every
-   selected gate: bindings implementing the `GateBinding` protocol
-   (`FunctionBinding` over a pure gate function, `EvaluatorBinding` over a
-   country evaluator), passed as `GateBatteryRun(..., registry=...)`. A build
+   reach the battery. A country whose build tools each run part of the
+   spec names each tool's stages after its part, and each tool runs its
+   part's manifest (`part_manifest`), each pinned separately.
+2. **Bindings**, if the shared checks don't already cover every selected
+   check: bindings implementing the `GateBinding` protocol
+   (`FunctionBinding` over a pure check function, `EvaluatorBinding` over a
+   country evaluator), one per check name, added to the check registry
+   (`microcosm.build.check_registry`) and passed as
+   `GateBatteryRun(..., registry=check_bindings("<cc>"))`. A build
    that gates stage by stage evaluates through the run
    (`run.evaluate_entries`), so its stages use the same registry and the run
-   keeps the outcome each one produced.
+   keeps the outcome each one produced. A build whose stages run as separate
+   processes carries each one's outcomes into the next (`run.carry_outcomes`).
    Unbound declared gates are named gaps, so a country can land its spec
    before its bindings.
 3. **Runtime artifacts**, under the canonical keys each selected gate's
    binding declares (table above). Missing artifacts are named gaps that
    block release candidates only.
-4. **A `Frame`** at every phase whose gates read one; preflight-style
-   phases may run frameless.
+4. **A `Frame`** at every stage whose gates read one; preflight-style
+   stages may run frameless.
 5. **Run identity**: `release_id`, `release_candidate` (and
    `synthetic_smoke` for a build on a fixture), and a `report_path` for the
    atomically-written report.
 6. **Regenerated pins** wherever the country's spec shape is asserted:
-   adding or editing `gates.json` moves `CountrySpec.fingerprint`,
+   adding or editing `checks.json` moves `CountrySpec.fingerprint`,
    `gates_manifest_sha256`, and (unless only `notes` changed)
    `policy_sha256`. Anything that pins them — golden spec files, resource
    tuples in tests, release contracts — is a reviewed diff in the same

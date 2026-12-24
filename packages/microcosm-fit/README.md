@@ -51,12 +51,37 @@ The heavy dependencies (`scikit-learn`, `quantile-forest`) live here, never in
 `microcosm-frame`: an analyst doing imputation installs this shard; an analyst
 doing only calibration never pulls them.
 
-`scikit-learn` needs 1.9 or later (`>=1.9`) and has no upper bound; the
-workspace lock holds 1.9.1. 1.9 bins the inputs of the sign classifier (the
+`scikit-learn` needs 1.10 or later (`>=1.10`) and has no upper bound; the
+workspace lock holds 1.10.0. The sign classifier (the
 `HistGradientBoostingClassifier` that decides whether an imputed value is
-zero, positive or negative) at new edges (scikit-learn PR 29641), and some
-tree splits moved, so 1.8 imputes other values for the same seed
-(microcosm#1893).
+zero, positive or negative) is fitted with sample weights. 1.10 computes a
+weighted fit's bin edges with one call per input column (scikit-learn
+PR 34248), where 1.9 made one call per edge and sorted the column each time.
+Above 200,000 rows both versions bin a sample of 200,000 rows drawn in
+proportion to the weights, so the gain is in fits on 200,000 rows or fewer:
+a sign classifier given 207,692 rows and 55 columns fits on the 166,154 it
+does not hold out to stop its boosting, and bins them in 0.4 seconds of CPU
+time instead of 40, at the same edges (microcosm#2239). On the QRF test
+fixtures 1.10.0 imputes the same values as 1.9.1. 1.10 adds up each
+histogram's odd-position rows in a separate histogram, so a large weighted
+fit's probabilities can move in their last bits, and the sign classifier's
+calibration fits (`_fit_gate_calibration`, `_fit_gate_level_calibration`),
+which stop at no convergence tolerance, magnify such moves. Fitted on the
+real UK donors, the SPI self-employment income sign classifier's
+probabilities moved by at most 1.9e-15 (those below 1e-10 by up to 3.9e-6
+of their value), which changes a drawn sign only where its uniform falls
+between the two probabilities; the APS occupation stage's held-out
+calibration slope for skilled trades moved by 1.26e-9 of its value; and the
+LCFS TV licence classifier, whose probability a build stores, gave
+identical probabilities. 1.10 also rewrote
+`LogisticRegression`'s objective, so the multinomial logit in
+`microcosm.fit.categorical` gives probabilities that differ in their last
+bits: on the test fixtures the drawn categories are the same, and a few
+receipt values move by less than 1e-14 of their value. 1.10 deprecates
+`LogisticRegression`'s `C`, which `microcosm.fit.categorical` passes; 1.14
+removes it. 1.9 bins the classifier's inputs at new edges
+(scikit-learn PR 29641), and some tree splits moved, so 1.8 imputes other
+values for the same seed (microcosm#1893).
 
 `quantile-forest` needs 1.5 (`>=1.5,<1.6`); the workspace lock holds 1.5.0,
 which requires scikit-learn 1.9. 1.5 stores each tree's leaf training rows one

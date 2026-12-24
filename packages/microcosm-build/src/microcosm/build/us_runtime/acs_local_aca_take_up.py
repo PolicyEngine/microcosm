@@ -29,8 +29,11 @@ cells; donor values and any stored ACS value are kept.
   which places the unit in a CMS FPL band, and the weight of its people the
   engine counts as Marketplace enrollees where there is no credit (the
   unsubsidized pool): the fiscal lane's ACA tax-unit table. The caller
-  supplies it as a callable over a view of whole households (the builder
-  owns the simulations and their household batching). The stage calls it on
+  supplies it as a callable (:data:`AcaTaxUnitTable`) that receives a person
+  mask, the tax-unit columns to set by tax-unit ID and the target tables; it
+  builds its own view of the masked persons' whole households (the builder
+  owns the views, the simulations and their household batching). The stage
+  calls it on
   the donor households first, with their stored cells, then on the ACS
   households, where a missing cell reads its engine default (take-up
   ``True``, a ratio of ``1.0``, unsubsidized take-up ``True`` and the static
@@ -152,7 +155,6 @@ from microcosm.frame.units import US_SCHEMA
 __all__ = [
     "ACS_LOCAL_ACA_PLAN_RATIO_COLUMN",
     "ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS",
-    "ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE",
     "ACS_LOCAL_ACA_STAGE",
     "ACS_LOCAL_ACA_TAKE_UP_COLUMN",
     "ACS_LOCAL_ACA_TAKE_UP_COLUMNS",
@@ -162,6 +164,7 @@ __all__ = [
     "ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN",
     "AcaTaxUnitTable",
     "acs_local_aca_take_up_assignment",
+    "acs_local_aca_take_up_reads",
     "acs_local_aca_take_up_signal_gate",
     "with_acs_local_aca_take_up",
     "with_recorded_acs_local_aca_take_up",
@@ -191,12 +194,6 @@ ACS_LOCAL_ACA_TAKE_UP_COLUMNS: tuple[str, ...] = (
     ACS_LOCAL_ACA_PLAN_RATIO_COLUMN,
     *ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS,
 )
-#: Grading only: where the ACS capacity exceeds a state's residual in a
-#: binding table, the delivered ACS count should be within this share of the
-#: residual (or within one unit's weight, the greedy fill's step). The lane
-#: reports the verdict and never stops on it.
-ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE = 0.02
-
 _TAKE_UP = ACS_LOCAL_ACA_TAKE_UP_COLUMN
 _UNSUB = ACS_LOCAL_ACA_UNSUBSIDIZED_TAKE_UP_COLUMN
 _RATIO = ACS_LOCAL_ACA_PLAN_RATIO_COLUMN
@@ -349,17 +346,21 @@ _DERIVATION_TABLE_PARAMETERS = (
     "magi",
     "fpg",
 )
-#: A receipt's residual must be its count minus the donor contribution; the
-#: two are written from the same floats, so only a changed formula differs.
-_RESIDUAL_RELATIVE_TOLERANCE = 1e-9
-#: A saturated state assigns every unit in the domain: delivery equals
-#: capacity up to floating-point summation order.
-_SATURATED_RELATIVE_TOLERANCE = 1e-6
 _STATE_NUMBERS = ("target", "donor", "residual", "acs_capacity", "acs_delivered")
 
-#: The fiscal lane's ACA tax-unit table over a view of whole households,
-#: given the target tables its take-up rates and person weights read.
-AcaTaxUnitTable = Callable[[Frame, Mapping[str, pd.DataFrame]], pd.DataFrame]
+#: The fiscal lane's ACA tax-unit table over the households of the masked
+#: persons. The stage hands a boolean mask over the frame's person rows, the
+#: tax-unit columns to set on that view, each a Series indexed by
+#: ``tax_unit_id``, and the target tables the table's take-up rates and
+#: person weights read; never a frame. The callable builds the view from the
+#: frame it holds
+#: (:func:`~microcosm.build.us_runtime.take_up_engine_view.take_up_engine_view`)
+#: and returns one row per tax unit of the view, with its ``tax_unit_id``.
+#: The stage places the rows by tax-unit ID.
+AcaTaxUnitTable = Callable[
+    [np.ndarray, Mapping[str, pd.Series], Mapping[str, pd.DataFrame]],
+    pd.DataFrame,
+]
 
 
 @dataclass(frozen=True)
@@ -676,22 +677,45 @@ def _cells(values: pd.Series, column: str) -> tuple[np.ndarray, np.ndarray, np.n
     return _price_response_cells(values, column)
 
 
+def acs_local_aca_take_up_reads() -> dict[str, tuple[str, ...]]:
+    """The columns the stage reads of the frame, by table.
+
+    Besides each table's ID, the person table's memberships and the person
+    and tax-unit origin tags: on the person table ``SPORDER``, each person
+    aggregate of the manifest stage (observed Marketplace coverage and both
+    anchors, an absent anchor reading False) and the deprecated coverage
+    alias the stage falls back on; on the tax-unit table the stage's seven
+    columns; on the household table ``SERIALNO`` and ``state_fips``. The
+    stage builds no view of the rows: its engine callable does
+    (:data:`AcaTaxUnitTable`).
+    """
+
+    plan = _stage_plan()
+    return {
+        "person": (_SPORDER, *plan.aggregates, _COVERAGE_ALIAS),
+        "tax_unit": ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
+        "household": (_SERIALNO, _STATE),
+    }
+
+
 def _engine_table(
     function: AcaTaxUnitTable,
-    view: Frame,
+    mask: np.ndarray,
+    columns: Mapping[str, pd.Series],
     tables: Mapping[str, pd.DataFrame],
     *,
+    ids: np.ndarray,
     label: str,
 ) -> pd.DataFrame:
-    """The callable's table, one row per view tax unit, in the view's order."""
+    """The callable's table, placed by tax-unit ID in the order of ``ids``:
+    the tax units of the masked persons, in frame order."""
 
-    raw = function(view, tables)
+    raw = function(mask, columns, tables)
     missing = [column for column in _ENGINE_TABLE_COLUMNS if column not in raw]
     if missing:
         raise ValueError(
             f"The {label} ACA engine pre-pass table lacks column(s) {missing}."
         )
-    ids = view.table("tax_unit")[_ID].to_numpy()
     table = raw.loc[:, list(_ENGINE_TABLE_COLUMNS)].set_index(_ID)
     if not table.index.is_unique or len(table) != len(ids):
         raise ValueError(
@@ -1061,10 +1085,12 @@ def with_acs_local_aca_take_up(
             reads from a pinned asset (the CMS unsubsidized counts) is read
             from it when absent.
         aca_tax_units: Returns the fiscal lane's ACA tax-unit table for
-            every tax unit of the view it is given, with the target tables
-            its rates and person weights read: first the donor households
-            (their stored cells, the full tables), then the ACS households
-            (missing cells read their engine defaults, the residual tables).
+            every tax unit of the masked persons (:data:`AcaTaxUnitTable`),
+            with the target tables its rates and person weights read: first
+            the donor households (their stored cells, no column handed, the
+            full tables), then the ACS households (the stage's seven columns
+            handed, missing cells reading their engine defaults, the
+            residual tables).
         period: The year the stage runs for.
 
     Returns:
@@ -1077,7 +1103,7 @@ def with_acs_local_aca_take_up(
             column are missing, an ACS household holds a non-ACS person, an
             ACS row lacks what its draw key reads, a stored ACS cell is
             invalid, the targets are malformed, or the callable returns a
-            table that does not cover the view.
+            table that does not hold exactly the masked persons' tax units.
     """
 
     if frame.schema != US_SCHEMA:
@@ -1100,6 +1126,8 @@ def with_acs_local_aca_take_up(
         for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
         if column not in tax_unit
     ]
+    # The person memberships and SPORDER; the coverage columns are checked
+    # where the stage table is built, and an absent anchor reads False.
     absent += [
         f"person.{column}"
         for column in (_PERSON_TAX_UNIT, _SPORDER)
@@ -1179,9 +1207,19 @@ def with_acs_local_aca_take_up(
     }
     donor_takers = (0.0, 0.0)
     if donor_units.any():
-        view = frame.select(~acs_persons)
-        engine = _engine_table(aca_tax_units, view, tables, label="donor")
-        del view
+        donor_persons = ~acs_persons
+        engine = _engine_table(
+            aca_tax_units,
+            donor_persons,
+            {},
+            tables,
+            ids=unit_ids[
+                np.isin(
+                    unit_ids, person.loc[donor_persons, _PERSON_TAX_UNIT].to_numpy()
+                )
+            ],
+            label="donor",
+        )
         at = position.reindex(engine[_ID].to_numpy()).to_numpy()
         evaluated = _with_stored(
             engine,
@@ -1215,17 +1253,22 @@ def with_acs_local_aca_take_up(
         for name, table in tables.items()
     }
 
-    # Engine pre-pass over the ACS households only. ``select`` copied every
-    # table, so the view is this stage's own: its missing cells read the
-    # engine defaults, as the reviewed fill gave them before this stage.
-    view = frame.select(acs_persons)
-    view_units = view.table("tax_unit")
-    at = position.reindex(view_units[_ID].to_numpy()).to_numpy()
-    for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS:
-        view_units[column] = stored_or_default(column, at)
-    engine = _engine_table(aca_tax_units, view, residual_tables, label="ACS")
-    del view, view_units
-    engine = engine.set_index(_ID).reindex(acs_ids).reset_index()
+    # Engine pre-pass over the ACS households only, handed the stage's
+    # columns by tax-unit ID: missing cells read the engine defaults, as the
+    # reviewed fill gave them before this stage. The ACS persons' tax units
+    # are exactly the ACS-tagged ones (checked above), in frame order.
+    at = np.flatnonzero(acs_units)
+    engine = _engine_table(
+        aca_tax_units,
+        acs_persons,
+        {
+            column: pd.Series(stored_or_default(column, at), index=acs_ids)
+            for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+        },
+        residual_tables,
+        ids=acs_ids,
+        label="ACS",
+    )
     acs = {
         column: (values[acs_units], present[acs_units])
         for column, (values, present, _) in cells.items()
@@ -1712,8 +1755,14 @@ def with_recorded_acs_local_aca_take_up(
     return _with_filled_cells(frame, acs_units, values)
 
 
-def _residual_failures(name: str, rows: object) -> list[str]:
-    """Each state's residual must be its count minus the donor contribution."""
+def _residual_failures(
+    name: str, rows: object, *, residual_relative_tolerance: float
+) -> list[str]:
+    """Each state's residual must be its count minus the donor contribution.
+
+    The two are written from the same floats, so only a changed formula
+    differs by more than ``residual_relative_tolerance`` of the count.
+    """
 
     if not isinstance(rows, list) or not rows:
         return [f"receipt: no state rows for {name}."]
@@ -1730,7 +1779,7 @@ def _residual_failures(name: str, rows: object) -> list[str]:
             continue
         target, donor, residual = numbers[:3]
         expected = max(target - donor, 0.0)
-        if abs(residual - expected) > _RESIDUAL_RELATIVE_TOLERANCE * max(target, 1.0):
+        if abs(residual - expected) > residual_relative_tolerance * max(target, 1.0):
             failures.append(
                 f"receipt: {name} state {state} targets {residual:.0f}, not the "
                 f"donor residual {expected:.0f}."
@@ -1756,11 +1805,23 @@ def _keep_probabilities(
 
 
 def _binding_grades(
-    rows: list, keep: Mapping[str, float]
+    rows: list,
+    keep: Mapping[str, float],
+    *,
+    returns_relative_tolerance: float,
+    saturated_relative_tolerance: float,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """Grade each state of the binding table; return failures and statuses."""
+    """Grade each state of the binding table; return failures and statuses.
 
-    tolerance = ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE
+    A saturated state assigns every unit in the domain, so its delivery must
+    equal its capacity within ``saturated_relative_tolerance`` of it, the
+    play of floating-point summation order. Where the capacity exceeds the
+    residual, the delivered count must be within
+    ``returns_relative_tolerance`` of the residual, or within one unit's
+    weight, the greedy fill's step.
+    """
+
+    tolerance = returns_relative_tolerance
     failures: list[str] = []
     graded: list[dict[str, Any]] = []
     for row in rows:
@@ -1790,7 +1851,7 @@ def _binding_grades(
             status = "no_acs_capacity"
         elif capacity <= residual:
             status = "saturated"
-            if abs(delivered - capacity) > _SATURATED_RELATIVE_TOLERANCE * capacity:
+            if abs(delivered - capacity) > saturated_relative_tolerance * capacity:
                 failures.append(
                     f"state {state}: ACS capacity {capacity:.0f} cannot reach the "
                     f"residual {residual:.0f}, so every eligible unit should "
@@ -1831,7 +1892,13 @@ _BINDING_ENTRIES = (
 
 
 def _receipt_failures(
-    receipt: object, acs_units: int, details: dict[str, Any]
+    receipt: object,
+    acs_units: int,
+    details: dict[str, Any],
+    *,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
+    returns_relative_tolerance: float,
 ) -> list[str]:
     if (
         not isinstance(receipt, Mapping)
@@ -1891,7 +1958,9 @@ def _receipt_failures(
         return failures
     for name, entry in tables.items():
         rows = entry.get("states") if isinstance(entry, Mapping) else None
-        failures += _residual_failures(str(name), rows)
+        failures += _residual_failures(
+            str(name), rows, residual_relative_tolerance=residual_relative_tolerance
+        )
     for (_, anchor_key, prefix), binding in zip(
         _BINDING_ENTRIES, bindings, strict=True
     ):
@@ -1901,7 +1970,10 @@ def _receipt_failures(
         )
         keep = _keep_probabilities(receipt, anchor_key)
         binding_failures, graded = _binding_grades(
-            rows if isinstance(rows, list) else [], keep
+            rows if isinstance(rows, list) else [],
+            keep,
+            returns_relative_tolerance=returns_relative_tolerance,
+            saturated_relative_tolerance=saturated_relative_tolerance,
         )
         failures += [f"{binding}: {line}" for line in binding_failures]
         details[f"{prefix}binding_table"] = binding
@@ -1925,7 +1997,12 @@ def _receipt_failures(
 
 
 def acs_local_aca_take_up_signal_gate(
-    frame: Frame, *, receipt: Mapping[str, Any] | None
+    frame: Frame,
+    *,
+    receipt: Mapping[str, Any] | None,
+    residual_relative_tolerance: float,
+    saturated_relative_tolerance: float,
+    acs_local_aca_returns_relative_tolerance: float,
 ) -> GateResult:
     """Grade the ACS rows' ACA inputs. The lane only reports it.
 
@@ -1939,23 +2016,28 @@ def acs_local_aca_take_up_signal_gate(
     minus the donor contribution, and in each binding table (the CMS APTC
     recipient count, microcosm#1905, for take-up, and the CMS unsubsidized
     count for unsubsidized take-up) each state's delivered ACS count within
-    :data:`ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE` of its residual, or of
-    one unit's weight, where the ACS capacity exceeds it, and equal to the
-    capacity where it does not. States whose reported anchors the receipt
+    ``acs_local_aca_returns_relative_tolerance`` of its residual, or of one
+    unit's weight, where the ACS capacity exceeds it, and equal to the
+    capacity (within ``saturated_relative_tolerance``) where it does not.
+    States whose reported anchors the receipt
     thinned to the residual (the keep draw meets it in expectation only),
     states the donor rows already meet, states whose stored anchors alone
     meet the residual, states without ACS capacity, shortfalls, excesses,
     the kept anchors' excess over any table, the people per taker unit and
     the FPL-band mix are reported, not failed.
 
-    The ACS local release records this verdict in its receipt and in a
-    diagnostic shadow entry and never stops on it (microcosm#1720).
+    The ACS local release records this verdict in its receipt and in its
+    diagnostic gate battery entry, and never stops on it (microcosm#1720).
+    The three tolerances are that entry's in ``us/checks.json``, their only
+    source (microcosm#1585 item 11); ``residual_relative_tolerance`` bounds a
+    receipt residual's difference from its count minus the donor
+    contribution, relative to the count.
     """
 
     failures: list[str] = []
     details: dict[str, Any] = {
         "columns": list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
-        "relative_tolerance": ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE,
+        "relative_tolerance": acs_local_aca_returns_relative_tolerance,
     }
     try:
         _, acs_units = _acs_masks(frame)
@@ -1997,7 +2079,14 @@ def acs_local_aca_take_up_signal_gate(
                 failures.append(
                     f"{ACS_2024_1YR_SPINE}: {count} {key.replace('_', ' ')}."
                 )
-    failures += _receipt_failures(receipt, int(acs_units.sum()), details)
+    failures += _receipt_failures(
+        receipt,
+        int(acs_units.sum()),
+        details,
+        residual_relative_tolerance=residual_relative_tolerance,
+        saturated_relative_tolerance=saturated_relative_tolerance,
+        returns_relative_tolerance=acs_local_aca_returns_relative_tolerance,
+    )
     open_states = [
         row
         for row in details.get("binding_states", [])

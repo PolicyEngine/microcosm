@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import tempfile
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -38,6 +40,18 @@ from microcosm.build.uk_runtime.property_components import (
     frs_concept_rental_profit,
     impute_frs_property_finance_costs,
     spi_tape_finance_cost_donor,
+)
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
 )
 
 #: PRIS 2024-25 Table 13 counts (thousands, all tax entities).
@@ -145,7 +159,8 @@ class TestDeclaredParameters:
         ("key", "value"),
         [
             ("income_uprating_variables", {"property_income": "property_income"}),
-            ("donor_income_period", 2023),
+            # A declaration left on the 2022-23 tape (microcosm#1879).
+            ("donor_income_period", 2022),
             ("tape_preparation_seed", 7),
             ("amount_salt", "property_components:has_finance_costs"),
             ("add_back_to", "property_rental_income"),
@@ -984,3 +999,92 @@ class TestStageTransform:
         cloned = evidence(clone_first_frame(frame, 3))
         assert cloned["clone_count"] == 3
         assert set(cloned) == {*one, "clone_count"}
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    return with_receipts(
+        with_platform_independent_floats(TestStageTransform()._frame())
+    )
+
+
+def _synthetic_spi_tape() -> pd.DataFrame:
+    """The synthetic SPI tape the stage tests write, as read back from its file."""
+
+    from test_support.microcosm_build.uk_spi_income import _write_donor
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "donor.tab"
+        _write_donor(path)
+        return pd.read_csv(path, sep="\t")
+
+
+def _impute_property_components(frame):
+    from microcosm.build.uk_runtime.property_components import (
+        UKPropertyComponentsStageTransform,
+    )
+    from microcosm.build.uk_runtime.spi_income import SPIDonorAgeModel
+
+    person = frame.table("person")
+    household_weights = pd.Series(
+        frame.weights_for("household").values,
+        index=frame.table("household")["household_id"].to_numpy(),
+    )
+    person_weights = person["person_household_id"].map(household_weights).to_numpy()
+    property_income = person["property_income"].to_numpy()
+    transform = UKPropertyComponentsStageTransform(
+        stage=_stage(),
+        donor_table=_synthetic_spi_tape(),
+        age_model=SPIDonorAgeModel(
+            populations={
+                (sex, age): 1.0 for sex in ("MALE", "FEMALE") for age in range(91)
+            },
+            state_pension_age=66,
+            source="flat test populations",
+        ),
+        uprating_factors={"property_income": 1.0, "property_finance_costs": 1.0},
+        facts=_facts(
+            landlords=float(person_weights[property_income > 0].sum()),
+            receipts=1.65 * float((property_income * person_weights).sum()),
+        ),
+    )
+    return transform(frame)
+
+
+#: The stage, which rewrites and adds columns of the person table and passes
+#: the benefit unit and household tables on. It fits a quantile forest, so its
+#: digest is recorded per machine.
+_SHARING_STEPS = {
+    "property_components.UKPropertyComponentsStageTransform.__call__": SharingStep(
+        run=_impute_property_components,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "647faacfaf4b2ef244c55add7caa49f77d7e85e42e7b4fadb2807930df036145"
+        ),
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

@@ -97,7 +97,7 @@ the column.
 
 | column | restored | reader, or why not |
 |---|---|---|
-| `NOW_MCAID` | yes | `cps_carried._fill_health_coverage_inputs` → `has_medicaid_health_coverage_at_interview` |
+| `NOW_CAID` | yes | `cps_carried._fill_health_coverage_inputs` → `has_medicaid_health_coverage_at_interview` (#1412; replaced `NOW_MCAID`, which combines Medicaid, CHIP and other means-tested coverage) |
 | `NOW_NONM` | yes | same → `has_non_marketplace_direct_purchase_health_coverage_at_interview` |
 | `NOW_CHAMPVA` | yes | same → `has_champva_health_coverage_at_interview` |
 | `NOW_MIL` | yes | same → `has_tricare_health_coverage_at_interview` |
@@ -109,7 +109,8 @@ the column.
 | `PTOTVAL` | yes | `frame.units._is_microunit_optional_column` → microunit `_precompute_tax_unit_inputs` |
 | `A_ENRLW` | yes | `frame.units._is_microunit_optional_column` → microunit `_is_full_time_student` |
 | `A_FTPT` | yes | same; `eligibility_inputs.derive_us_eligibility_inputs_from_manifest` (`is_full_time_college_student`) |
-| `NOW_CAID`, `NOW_COV`, `NOW_DIR`, `NOW_MCARE`, `NOW_MRKUN`, `NOW_PCHIP`, `NOW_PRIV`, `NOW_PUB` | no | No build reader. Restoring them would only widen the exported person table. A test fails if code starts reading one. |
+| `NOW_MCAID` | no | Superseded by `NOW_CAID` (#1412): `NOW_MCAID` is the Census recode combining `NOW_CAID` (Medicaid), `NOW_PCHIP` (CHIP) and `NOW_OTHMT` (other means-tested coverage). `cps_carried._fill_health_coverage_inputs` reads `NOW_CAID` instead and refuses rows carrying `NOW_MCAID` without `NOW_CAID`. |
+| `NOW_COV`, `NOW_DIR`, `NOW_MCARE`, `NOW_MRKUN`, `NOW_PCHIP`, `NOW_PRIV`, `NOW_PUB` | no | No build reader (except `NOW_MRKUN`, which `cps_carried.reported_unsubsidized_marketplace_coverage_at_interview` recovers on 2023 ASEC from `NOW_MRK` and `NOW_MRKS`). Restoring them would only widen the exported person table. A test fails if code starts reading an unread column. |
 | `A_FAMTYP`, `A_FAMREL`, `PECOHAB` | no | Read only as optional cross-checks by the SPM role derivation (`spm_role_source._OPTIONAL_RAW_CHECKS`). That derivation reads this same member itself and derives the role from it, so restoring these columns would make the check compare the member with itself. #38's partner flag reads `PERRP` alone (see below), so it needs none of them. |
 | `LKWEEKS` | no | Already restored for 2022, the only vintage without it, by `weeks_unemployed.fill_asec_2022_weeks_unemployed_source` from the same pinned `pppub23.csv`. The 2023 and 2024 inputs carry it. On the real run it equals the 8/23 file on all 146,133 rows. |
 
@@ -136,7 +137,8 @@ The real-data run used route A's exact base inputs and flags
 
 The gate ran on `derive_us_cps_carried_inputs` of the ASEC raw-stage frame.
 "Before" is route A's raw-stage checkpoint (commit `47976be6c`); "after" is
-this branch.
+this branch. Note: these 2026-09-23 counts predate #1412 and measured `NOW_MCAID`
+before `has_medicaid_health_coverage_at_interview` switched to `NOW_CAID`.
 
 | | 2022 | 2023 | 2024 | gate |
 |---|---:|---:|---:|---|

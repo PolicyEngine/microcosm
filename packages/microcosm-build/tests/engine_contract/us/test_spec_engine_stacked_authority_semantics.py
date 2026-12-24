@@ -70,28 +70,28 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "677dcf2f3f68f0c665c14c65454931edbd23705e8d35d978ab2b8d9cce782eb8"
+        "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "04b10a2ebe0fc17679e30ee93d62848658fd98f98bff74689c5358482328f6b3"
+            "97ba7994c84191c8df96ad15ffe91a773be73a4fac07288a7a4c717415b725ea"
         ),
         "gap_fill_plan": (
-            "09028495292225a2b003cb66535b17f19af4a758d9bf264e441d87b73e1dca92"
+            "27f0f6cbd80f4c1013e70a5176590ba2ceb8ef3b2140cb1ed9800165e9b504de"
         ),
         "joint_metric_registry": (
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "7ca97a1bdd47b624b4af9b07ff675d6c978162085e9c2749a48a1530bcdffa16"
+            "fa7d81be61fc0e5813ab8eca32636d9173f1999e3127c58e7cca9945f93a2381"
         ),
         "metric_registry": (
-            "35f4874df257fda3b9568afe894e7b91077b289aac31ecfd74e6ada708fb9c22"
+            "800abf1d594c623ab8af2ac0f94f426687f1d7fdcbf6b8c0ed1748a219f6597f"
         ),
         "post_puf_transfer_surface": (
-            "4d8ddcaf93f297fdb8433cd6a65e5a7793bc5dd14ace00a91b89e933786f36c8"
+            "47872b6c2fbb56e9b8516c9ddeedf8cd59b7eb9c6b46692b99b6b5d453f4d955"
         ),
         "post_transfer_calibration": (
             "141519684c72ab84a077ae0f5716a0416f1e19da57262948e459633cbe560576"
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708"
+        == "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926"
     )
 
 

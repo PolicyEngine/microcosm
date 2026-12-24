@@ -161,7 +161,9 @@ def test_reconciliation_rejects_native_acs_in_universe_null() -> None:
 def test_change_receipt_binds_read_only_qbi_input_columns() -> None:
     baseline = _stacked_qbi_universe_frame()
     changed = _stacked_qbi_universe_frame()
-    changed.table("person").loc[0, "partnership_income"] = -500.0
+    person = changed.table("person")
+    person.loc[0, "partnership_income"] = -500.0
+    changed = changed.replace_tables(person=person)
 
     baseline_output = with_us_qbi_input_reconciliation(baseline)
     changed_output = with_us_qbi_input_reconciliation(changed)
@@ -186,7 +188,9 @@ def test_change_receipt_binds_read_only_qbi_input_columns() -> None:
 def test_change_receipt_rejects_undeclared_output_mutation() -> None:
     frame = _stacked_qbi_universe_frame()
     reconciled = with_us_qbi_input_reconciliation(frame)
-    reconciled.table("person").loc[0, "partnership_income"] = 999.0
+    person = reconciled.table("person")
+    person.loc[0, "partnership_income"] = 999.0
+    reconciled = reconciled.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="undeclared person column"):
         us_qbi_reconciliation_change_receipt(frame, reconciled)
@@ -198,8 +202,11 @@ def test_change_receipt_rejects_structural_universe_zero_mutation() -> None:
     person["self_employment_income_before_lsr"] = person[
         "self_employment_income_before_lsr"
     ].astype("Float64")
+    frame = frame.replace_tables(person=person)
     reconciled = with_us_qbi_input_reconciliation(frame)
-    reconciled.table("person").loc[10, "self_employment_income_before_lsr"] = 1.0
+    changed_person = reconciled.table("person")
+    changed_person.loc[10, "self_employment_income_before_lsr"] = 1.0
+    reconciled = reconciled.replace_tables(person=changed_person)
 
     with pytest.raises(ValueError, match="deterministic kernel"):
         us_qbi_reconciliation_change_receipt(frame, reconciled)
@@ -228,7 +235,9 @@ def test_change_receipt_rejects_forged_envelopes(tamper: str) -> None:
 def test_change_receipt_rejects_mutated_output_even_when_regenerated() -> None:
     frame = _stacked_qbi_universe_frame()
     reconciled = with_us_qbi_input_reconciliation(frame)
-    reconciled.table("person").loc[0, "qualified_bdc_income"] = 0.25
+    person = reconciled.table("person")
+    person.loc[0, "qualified_bdc_income"] = 0.25
+    reconciled = reconciled.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="deterministic kernel"):
         us_qbi_reconciliation_change_receipt(frame, reconciled)
@@ -237,7 +246,9 @@ def test_change_receipt_rejects_mutated_output_even_when_regenerated() -> None:
 def test_live_output_validation_rejects_post_receipt_mutation() -> None:
     frame = _stacked_qbi_universe_frame()
     reconciled, receipt = _authorized_qbi_output(frame)
-    reconciled.table("person").loc[0, "qualified_bdc_income"] = 0.25
+    person = reconciled.table("person")
+    person.loc[0, "qualified_bdc_income"] = 0.25
+    reconciled = reconciled.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="output digest"):
         validate_us_qbi_reconciliation_live_output(
@@ -272,6 +283,7 @@ def test_live_output_validation_rejects_rebound_driver_and_fixed_point_output() 
     person = reconciled.table("person")
     person.loc[0, "non_qualified_dividend_income"] = 100.0
     person.loc[0, "qualified_bdc_income"] = 50.0
+    reconciled = reconciled.replace_tables(person=person)
     forged = copy.deepcopy(receipt)
     forged["output_declared_person_values_sha256"] = (
         qbi_inputs_module._qbi_person_values_sha256(
@@ -333,7 +345,7 @@ def test_qbi_universe_receipt_rejects_boolean_count() -> None:
 def test_live_output_validation_rejects_undeclared_added_person_column() -> None:
     frame = _stacked_qbi_universe_frame()
     reconciled, receipt = _authorized_qbi_output(frame)
-    reconciled.table("person")["post_receipt_undeclared_tamper"] = 1
+    reconciled = reconciled.with_columns("person", post_receipt_undeclared_tamper=1)
 
     with pytest.raises(ValueError, match="person-column inventory changed"):
         validate_us_qbi_reconciliation_live_output(
@@ -350,6 +362,7 @@ def test_live_output_validation_rejects_receipt_laundered_added_column() -> None
     added = "post_receipt_undeclared_tamper"
     person = reconciled.table("person")
     person[added] = 1
+    reconciled = reconciled.replace_tables(person=person)
     forged = copy.deepcopy(receipt)
     forged["input_person_columns"].append(added)
     forged["input_person_table_sha256"] = qbi_inputs_module._qbi_person_values_sha256(
@@ -396,7 +409,7 @@ def test_live_output_validation_allows_only_canonical_seed_person_output() -> No
     frame = _stacked_qbi_universe_frame()
     reconciled, receipt = _authorized_qbi_output(frame)
     seed_column = "takes_up_medicaid_if_eligible"
-    reconciled.table("person")[seed_column] = False
+    reconciled = reconciled.with_columns("person", **{seed_column: False})
 
     assert (
         qbi_inputs_module.validate_us_qbi_reconciliation_live_output(

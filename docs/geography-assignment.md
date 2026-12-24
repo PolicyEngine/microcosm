@@ -271,7 +271,7 @@ order:
    household's BRMA off its drawn area through the area-to-BRMA layer. Northern
    Ireland has no open BRMA geography, so its households draw a BRMA from census
    counts, as `frs_brma` did.
-   `frs_household_draws` also stores `warm_home_discount_random_draw`, the
+   `frs_household_draws` stores `warm_home_discount_random_draw`, the
    Warm Home Discount receipt draw that policyengine-uk reads as an input: a
    uniform keyed on each household's own id. So each clone has its own draw,
    and clone 0's is the one-clone spine's. Without the column the engine
@@ -300,10 +300,17 @@ order:
      household's council tax to its drawn local authority (María's rulings of
      6, 13 and 14 November 2026).
    - In `was_wealth`, each England and Wales owner with a positive drawn main
-     residence reads its value off its constituency's sale-price distribution,
-     at a keyed point inside its weighted slice of that constituency and its
-     geographic clone, and the chain's later wealth draws condition on it
-     (María's rulings of 6 and 17 November 2026).
+     residence reads its value off its (MSOA, council tax band) cell of the
+     stock table when it has an observed FRS band or a drawn SPI band
+     and the cell holds owner-occupied homes. It reads at a keyed point
+     inside its weighted slice of the cell readers of its region, IMD decile
+     and band (the cell in which the area draw draws its area) and its
+     geographic clone. Otherwise it reads its constituency's sale-price
+     distribution, at a keyed point inside its weighted slice of that
+     constituency and its clone. The chain's later wealth draws condition on
+     the value (María's rulings of 6 and 17 November 2026 and her review of
+     microcosm#2117; method v3, microcosm#1521,
+     [uk-home-value-key-1521.md](uk-home-value-key-1521.md)).
 9. `high_value_home_support` gives each copy it makes a place of its own, as
    another clone of its household would get (María's ruling of 25 November
    2026). A copy gets its own key over its copy path. Its area is drawn from
@@ -311,14 +318,15 @@ order:
    level. Then it gets its local authority, BRMA and rural fuel duty relief
    flag. In Great Britain, its council tax, rebate and reduction are scaled by
    its new authority's Band D over its parent's. In England and Wales, a copy
-   whose constituency changed reads its home value again (María's ruling of
+   whose home's key changed reads its home value again (María's ruling of
    30 November 2026, microcosm#1815): `was_wealth` keeps the point at which
-   each owner read its constituency's knots
-   (`main_residence_value_slice_point`), and the copy reads its new
-   constituency's knots at its parent's point, under the regional uprating's
-   factor. Its property total moves by the same amount. A copy in Scotland or
-   Northern Ireland, and a copy whose constituency did not change, keeps its
-   parent's home value. Every other column stays its parent's.
+   each owner read its knots (`main_residence_value_slice_point`), and the
+   copy reads its new key's knots at its parent's point, under the regional
+   uprating's factor. The key is the copy's (MSOA, band) cell where it reads
+   one, else its constituency; a copy keeps its parent's band and band flag
+   (microcosm#1521). Its property total moves by the same amount. A copy in
+   Scotland or Northern Ireland, and a copy whose key did not change, keeps
+   its parent's home value. Every other column stays its parent's.
 10. Copies made after that, by `cgt_support_split`, `cgt_incidence_clone` and
     `cgt_residential_split`, keep their parent's key, area, ladder, local
     authority, BRMA, rural fuel duty relief flag, council tax and rebate.
@@ -328,8 +336,9 @@ A clone's draw keys on its geography key, on the stage's own stream
 inputs and the support. So its area does not depend on row order, on the
 sample or on any other household, and clone k draws the same area at every K
 above k. The engine reads each clone's local authority, BRMA and rural fuel
-duty relief flag. The decile and the band flag are not engine inputs, so the
-release boundary drops both.
+duty relief flag. The release drops the decile and keeps
+`council_tax_band_observed`. It marks SPI bands as drawn even when they
+match the FRS parent's band.
 
 The dense and national lines draw no areas of their own. Each builds only on a
 spine whose stages assign areas (`uk_runtime.spine_posture`), and takes that
@@ -365,7 +374,7 @@ the one-clone spine's values there (microcosm#1815): the band donors' mass
 scale, the gift anchor, the high-value stratum, the benefit coherence
 residual, the rental walk and the purchase threshold.
 
-Sixteen later stages pool the clones by design (María's ruling of 4 December
+Seventeen later stages pool the clones by design (María's ruling of 4 December
 2026). Each rakes, walks, solves, ranks or scales against a total, a rate or a
 share that it reads with the frame's weights. K clones at 1/K of each weight
 sum to one clone's weight, so the whole frame meets each figure at every K,
@@ -387,6 +396,7 @@ source households, or weight. What pooling costs:
 | `uc_take_up` | DWP's caseload by family type and award band, and DWP's counts behind the odds ratios |
 | `uc_legacy_closure_take_up` | DWP's rate for each legacy combination, given the weighted share that already claims |
 | `pension_credit_take_up` | Each band's take-up rate, given the entitled and the reporter weights |
+| `tv_licence_holding` | The BBC's paid licences, by one logit shift of the LCFS licence gate |
 | `child_benefit_take_up` | HMRC's claim rate at each age, and the published opt-out share |
 | `cgt_support_split` | The published support mass of each income band, walked by wealth |
 | `hmrc_cgt_gains_spine` | HMRC's Tables 3, 5 and 6, and the published gain-band masses and means |

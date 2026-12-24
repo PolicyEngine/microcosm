@@ -33,6 +33,7 @@ from test_support.microcosm_build.frame_contents import (
     frame_constructor_calls,
     frame_contents_sha256,
     h5_datasets_sha256,
+    number_columns_not_in_one_piece,
     numpy_columns,
 )
 
@@ -673,6 +674,55 @@ def test_household_selection_groups_columns_by_dtype(tmp_path) -> None:
     assert person._mgr.nblocks == len(numpy_dtypes) + extension_columns
 
 
+def _traced_selection_peak(path: Path, household_positions: np.ndarray) -> int:
+    """The traced peak, in bytes, of one household selection, above what was
+    held when it started."""
+
+    import gc
+    import tracemalloc
+
+    with LegacyCalibratedUSH5Households(path) as households:
+        gc.collect()
+        tracemalloc.start()
+        try:
+            held_before = tracemalloc.get_traced_memory()[0]
+            households.select(household_positions)
+            return tracemalloc.get_traced_memory()[1] - held_before
+        finally:
+            tracemalloc.stop()
+
+
+def test_household_selection_holds_its_number_columns_about_twice(tmp_path) -> None:
+    """A selection reads its number columns and builds its tables with at most
+    about two copies of them held at once (tracker task 3.1 · 7).
+
+    The take-up runs read each household batch with a selection, so its peak
+    is part of theirs. The same households are selected from a file and from
+    the file with 200 more person number columns; the wide selection's traced
+    peak exceeds the plain one's by less than three times the bytes the added
+    columns hold in the selection. Building the person table from a Series of
+    each column held about four such copies at once.
+    """
+
+    from test_support.microcosm_build.us_pool_stand_ins import staging_frame
+
+    added_columns = 200
+    peaks = {}
+    for name, extra in (("plain", 0), ("wide", added_columns)):
+        frame = staging_frame(
+            households_per_stratum=500,
+            persons_in_household_order=True,
+            extra_person_number_columns=extra,
+        )
+        path = _write_calibrated(tmp_path / f"{name}.h5", frame)
+        household_positions = np.arange(1_200, 1_500, dtype=np.int64)
+        with LegacyCalibratedUSH5Households(path) as households:
+            persons = households.select(household_positions).n("person")
+        peaks[name] = _traced_selection_peak(path, household_positions)
+    added_bytes = persons * added_columns * 8
+    assert peaks["wide"] - peaks["plain"] < 3 * added_bytes, (peaks, added_bytes)
+
+
 # --- Columns named by a prefix -------------------------------------------------
 
 
@@ -793,6 +843,19 @@ def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> N
         households.select(np.array([0, 3, 6], dtype=np.int64))
 
     assert calls == []
+
+
+def test_a_loaded_files_number_columns_each_lie_in_one_piece_of_memory(
+    tmp_path,
+) -> None:
+    """What the UK loaders' tests require of a loaded file, for the US one:
+    ``load_legacy_calibrated_us_h5`` keeps the tables it reads, so the reader
+    itself must give number columns that are not spread out."""
+
+    loaded = load_legacy_calibrated_us_h5(_write_calibrated(tmp_path / "pool.h5"))
+
+    tables = {entity: loaded.table(entity) for entity in loaded.entities}
+    assert number_columns_not_in_one_piece(tables) == {}
 
 
 def test_column_load_of_a_file_read_whole_holds_none_of_the_whole_load(

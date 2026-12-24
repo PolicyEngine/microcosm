@@ -30,7 +30,7 @@ import hashlib
 import json
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -76,6 +76,7 @@ from microcosm.build.uk_runtime.child_benefit_take_up import (
 from microcosm.build.uk_runtime.childcare_copy_take_up import (
     UKChildcareCopyTakeUpStageTransform,
 )
+from microcosm.build.uk_runtime.clone_strata import clone_strata
 from microcosm.build.uk_runtime.company_cars import UKCompanyCarsStageTransform
 from microcosm.build.uk_runtime.content_identity import uk_frame_content_identity
 from microcosm.build.uk_runtime.etb_services import UKETBServicesStageTransform
@@ -173,6 +174,7 @@ from microcosm.build.uk_runtime.property_components import (
 from microcosm.build.uk_runtime.property_purchases import (
     PROPERTY_PURCHASE_BAND_IDS,
     PROPERTY_PURCHASE_KINDS,
+    PURCHASE_MINIMUM_VALUE_SHARE,
     UKPropertyPurchasesStageTransform,
     UKPropertyPurchaseTarget,
     UKPropertyPurchaseTargets,
@@ -220,6 +222,9 @@ from microcosm.build.uk_runtime.take_up_contract import load_uk_take_up_contract
 from microcosm.build.uk_runtime.trading_allowance_receipts import (
     UKTradingAllowanceReceiptsStageTransform,
 )
+from microcosm.build.uk_runtime.tv_licence_holding import (
+    UKTVLicenceHoldingStageTransform,
+)
 from microcosm.build.uk_runtime.uc_capital_coherence import (
     UKUCCapitalCoherenceStageTransform,
 )
@@ -243,6 +248,7 @@ from microcosm.build.uk_runtime.was_lisa import UKWASLISAStageTransform
 from microcosm.build.uk_runtime.was_wealth import UKWASWealthStageTransform
 from microcosm.frame import Frame
 from microcosm.frame.adapters.policyengine_uk import PolicyEngineUKEngine
+from microcosm.frame.table_copies import copy_series, copy_table
 from microcosm.graph import graph_to_json
 
 _REPOSITORY = Path(__file__).resolve().parents[1]
@@ -273,13 +279,18 @@ _SPI_DONOR_SAMPLE_SIZE = 64
 #: ages a pooled frame's older FRS years before the clones, makes it 66, and
 #: scottish_council_tax_level, which levels Scotland's bills once after it,
 #: 67 (microcosm#1765).
-UK_FIXTURE_STAGE_COUNT = 67
+UK_FIXTURE_STAGE_COUNT = 68
 _QRF_ESTIMATORS = 4
 #: The fixture spine's geographic clone count K (microcosm#931). The config
 #: records it, the oracle builds geographic_expand and its engine with it, as
 #: the graph registry's fixture transforms do from the config, and the
 #: committed graph carries it on geographic_expand's node.
 _GEOGRAPHIC_CLONES = 1
+#: The clone count the after-merge H2 suite (test_h2_clone_first) runs the
+#: fixture's spine at beside its own one, and reads from here.
+#: property_purchases fits each geographic clone on its own (microcosm#1815),
+#: so the purchase targets are sized to every clone at both counts.
+H2_SUITE_CLONES = 4
 
 # These are the complete object-string surface observed in the unchanged
 # legacy output.  Graph storage uses pandas StringDtype/python.
@@ -1318,6 +1329,9 @@ def _lcfs_donors() -> tuple[pd.DataFrame, pd.DataFrame]:
     household["b1751"] = np.where(prepay, 5.0 + rows % 2, 0.0)
     household["b1701"] = np.where(prepay & (rows.astype(int) % 12 == 1), 3.0, 0.0)
     household["b017"] = np.where(rows.astype(int) % 10 == 7, 2.5, 0.0)
+    # The licence fee paid (b181) on four diaries in five, which the TV licence
+    # flag step reads (microcosm#2040).
+    household["b181"] = np.where(rows.astype(int) % 5 == 3, 0.0, 3.26)
     for position, source in enumerate(
         (
             "p601",
@@ -1391,7 +1405,15 @@ def _lcfs_donors() -> tuple[pd.DataFrame, pd.DataFrame]:
             "p047p": 1.0 + rows / 5.0,
             "p037p": rows / 10.0,
             "p049p": 4.0 + rows / 4.0,
+            # Each diary household's one member's age (a005p), 20 to 89, for
+            # the licence step's oldest-member age band (microcosm#2040).
+            "a005p": 20 + (rows.astype(int) * 7) % 70,
         }
+    )
+    # Pension Credit (p038) on every other member aged 75 or over, whose
+    # households the licence step's fit leaves out (microcosm#2040).
+    person["p038"] = np.where(
+        (person["a005p"] >= 75) & (rows.astype(int) % 2 == 0), 40.0, 0.0
     )
     return pd.DataFrame(household), person
 
@@ -2047,27 +2069,76 @@ _FIXTURE_PURCHASE_BANDS = (
     (2.0, 15.0),
     (1.0, 40.0),
 )
-#: The share of its non-residential value target the fixture's purchasers'
-#: stock carries: above the stage's 80% floor, so the stage runs the stock-cap
-#: fit, as the national spine's non-residential purchases do.
+#: The share of its non-residential value target carried by the stock of the
+#: clone whose purchasers hold the least, over every clone at each clone count
+#: the fixture's spine runs at: above the stage's 80% floor, so that clone runs
+#: the stock-cap fit, as the national spine's non-residential purchases do, and
+#: every other clone clears the floor.
 _FIXTURE_STOCK_CAP_FIT = 0.9
 
 
-def _property_purchase_targets(frame: Frame) -> UKPropertyPurchaseTargets:
-    """Synthetic purchase targets sized to the frame ``property_purchases`` reads.
+def _clone_purchase_fits(
+    frame: Frame, kind, transactions: float
+) -> list[tuple[float, float]]:
+    """The price floor and the stock of each geographic clone's purchasers.
 
-    The count is a fixed share of each kind's eligible owner weight, found with
-    the stage's own selection and streams. The non-residential value asks a
-    ninth more than the purchasers' stock, so the stage buys at the stock; the
-    additional-dwelling value lies midway between the price floor and the
-    stock, so the stage scales its band draws. One kind runs each fit, as on
-    the national spine.
+    The purchasers are selected as ``property_purchases`` selects them: on
+    the clone's own households, at the weights of a one-clone spine, with the
+    stage's streams (microcosm#1815).
     """
 
     household = frame.table("household")
     weights = np.asarray(frame.weights_for("household").values, dtype=float)
     sdlt = sdlt_region_mask(household["region"])
-    ids = household["household_id"].to_numpy()
+    stock = pd.to_numeric(household[kind.stock], errors="raise").to_numpy(dtype=float)
+    event_uniforms, _ = property_purchase_uniforms(
+        household["household_id"].to_numpy(), kind
+    )
+    fits = []
+    for stratum in clone_strata(
+        {"household": household}, "household", stage="The fixture's purchase targets"
+    ):
+        rows = stratum.rows
+        clone_weights = weights[rows] * stratum.weight_factor
+        purchased, _ = select_property_purchasers(
+            stock=stock[rows],
+            weights=clone_weights,
+            sdlt_mask=sdlt[rows],
+            event_uniforms=event_uniforms[rows],
+            transactions=transactions,
+            minimum_price=_FIXTURE_PURCHASE_MINIMUM,
+            property_type=kind.name,
+        )
+        fitted = clone_weights * (purchased & sdlt[rows])
+        fits.append(
+            (
+                _FIXTURE_PURCHASE_MINIMUM * float(fitted.sum()),
+                float(np.dot(stock[rows], fitted)),
+            )
+        )
+    return fits
+
+
+def _property_purchase_targets(frames: Sequence[Frame]) -> UKPropertyPurchaseTargets:
+    """Synthetic purchase targets sized to the frames ``property_purchases`` reads.
+
+    ``frames`` holds the frame before the purchases at each clone count the
+    fixture's spine runs at, the fixture's own first. The count is a fixed
+    share of each kind's eligible owner weight on that first frame. The stage
+    fits each geographic clone on its own (microcosm#1815), so each value is
+    set from every clone at every count, its purchasers found with the stage's
+    own selection and streams. The non-residential value asks a ninth more
+    than the stock of the clone whose purchasers hold the least, so that clone
+    buys at its stock and every clone clears the stage's 80% floor. The
+    additional-dwelling value lies midway between the price floor and the
+    stock of the clone where that midpoint is lowest, so every clone scales
+    its band draws. Where a clone would fail the stage's checks, this refuses
+    here, before the after-merge suite runs the fixture.
+    """
+
+    household = frames[0].table("household")
+    weights = np.asarray(frames[0].weights_for("household").values, dtype=float)
+    sdlt = sdlt_region_mask(household["region"])
     targets = {}
     for kind in PROPERTY_PURCHASE_KINDS:
         stock = pd.to_numeric(household[kind.stock], errors="raise").to_numpy(
@@ -2079,31 +2150,33 @@ def _property_purchase_targets(frame: Frame) -> UKPropertyPurchaseTargets:
             targets[kind.name] = None
             continue
         transactions = _FIXTURE_PURCHASE_RATE * float(weights[eligible].sum())
-        event_uniforms, _ = property_purchase_uniforms(ids, kind)
-        purchased, _ = select_property_purchasers(
-            stock=stock,
-            weights=weights,
-            sdlt_mask=sdlt,
-            event_uniforms=event_uniforms,
-            transactions=transactions,
-            minimum_price=_FIXTURE_PURCHASE_MINIMUM,
-            property_type=kind.name,
-        )
-        fitted = weights * (purchased & sdlt)
-        floor = _FIXTURE_PURCHASE_MINIMUM * float(fitted.sum())
-        capacity = float(np.dot(stock, fitted))
-        if not capacity > floor:
+        fits = [
+            fit
+            for frame in frames
+            for fit in _clone_purchase_fits(frame, kind, transactions)
+        ]
+        if not all(capacity > floor for floor, capacity in fits):
             raise RuntimeError(
-                f"The fixture's {kind.name} purchasers hold no stock above the floor."
+                f"The fixture's {kind.name} purchasers in a clone hold no stock "
+                "above the floor."
+            )
+        value = (
+            min(capacity for _, capacity in fits) / _FIXTURE_STOCK_CAP_FIT
+            if kind.name == "non_residential"
+            else min((floor + capacity) / 2.0 for floor, capacity in fits)
+        )
+        if not all(
+            capacity >= PURCHASE_MINIMUM_VALUE_SHARE * value and floor <= value
+            for floor, capacity in fits
+        ):
+            raise RuntimeError(
+                f"The fixture's {kind.name} value target fails a clone's "
+                "property_purchases checks."
             )
         targets[kind.name] = UKPropertyPurchaseTarget(
             property_type=kind.name,
             transactions=transactions,
-            value=(
-                capacity / _FIXTURE_STOCK_CAP_FIT
-                if kind.name == "non_residential"
-                else (floor + capacity) / 2.0
-            ),
+            value=value,
             band_ids=PROPERTY_PURCHASE_BAND_IDS,
             band_transactions=tuple(count for count, _ in _FIXTURE_PURCHASE_BANDS),
             band_values=tuple(
@@ -2507,7 +2580,7 @@ def _build_implementations(
             contract=contract, stage=stages["frs_person_draws"]
         ),
         "frs_household_draws": UKFRSHouseholdDrawsStageTransform(
-            contract=contract, stage=stages["frs_household_draws"]
+            stage=stages["frs_household_draws"]
         ),
         # Each clone's area, local authority and fuel-relief flag, drawn on
         # the toy conditioned supports before the draws, its BRMA in
@@ -2681,6 +2754,9 @@ def _build_implementations(
         "pension_credit_take_up": UKPensionCreditTakeUpStageTransform(
             stage=stages["pension_credit_take_up"], engine=engine
         ),
+        "tv_licence_holding": UKTVLicenceHoldingStageTransform(
+            stage=stages["tv_licence_holding"], engine=engine
+        ),
         "child_benefit_take_up": UKChildBenefitTakeUpStageTransform(
             stage=stages["child_benefit_take_up"], engine=engine
         ),
@@ -2745,9 +2821,39 @@ def _build_implementations(
     return implementations, root_capture
 
 
+def _given_copied_tables(
+    implementation: Callable[[Frame], Frame],
+) -> Callable[[Frame], Frame]:
+    """``implementation``, run on one copy of each column of its input frame.
+
+    ``uk_national_frame`` shares the columns it is given, so a stage of the
+    legacy plan would otherwise read the block layout the stage before it left.
+    The graph gives each of its stages ``copy_table`` copies
+    (``graph_kernels._minimal_frame``), and NumPy can round a sum of products
+    differently from one layout to another, so the legacy stages get them too.
+    """
+
+    def run_on_copies(frame: Frame) -> Frame:
+        return implementation(
+            Frame.adopt(
+                {entity: copy_table(frame.table(entity)) for entity in frame.entities},
+                frame.schema,
+                {
+                    entity: frame.weights_for(entity)
+                    for entity in frame.weighted_entities
+                },
+                copy_series(frame.strata),
+                mass_log=frame.mass_log,
+                metadata=frame.metadata,
+            )
+        )
+
+    return run_on_copies
+
+
 def _run_legacy_plan(
     stages: Iterable[SourceStageSpec],
-    implementations: Mapping[str, object],
+    implementations: Mapping[str, Callable[[Frame], Frame]],
 ) -> Frame:
     """Run the legacy StagePlan oracle and return its final frame."""
 
@@ -2763,7 +2869,13 @@ def _run_legacy_plan(
         ),
         geography_spine=None,
     )
-    plan = country_stage_plan(fixture_spec, implementations)
+    plan = country_stage_plan(
+        fixture_spec,
+        {
+            name: _given_copied_tables(implementation)
+            for name, implementation in implementations.items()
+        },
+    )
     # Pandas 3 infers its transitional ``str`` dtype for text by default;
     # the legacy spine contract predates that switch and its physical text
     # surface is object. Preserve that legacy side of the comparison; the
@@ -2901,13 +3013,21 @@ def generate(output: Path) -> None:
     )
     build_kwargs["property_rental_facts"] = property_rental_facts
     implementations, _ = _build_implementations(**build_kwargs)
-    # The purchase targets are sized to the frame property_purchases reads.
+    # The purchase targets are sized to the frames property_purchases reads:
+    # the fixture's own, and the after-merge H2 suite's, whose every clone the
+    # stage fits on its own (microcosm#1815).
     prefix = stages[: stage_names.index("property_purchases")]
     prefix_names = {stage.stage for stage in prefix}
-    before_purchases = _run_legacy_plan(
-        prefix,
-        {name: impl for name, impl in implementations.items() if name in prefix_names},
+    suite_implementations, _ = _build_implementations(
+        **{**build_kwargs, "geographic_clones": H2_SUITE_CLONES}
     )
+    before_purchases = [
+        _run_legacy_plan(
+            prefix,
+            {name: impl for name, impl in plan.items() if name in prefix_names},
+        )
+        for plan in (implementations, suite_implementations)
+    ]
     property_purchase_targets = _property_purchase_targets(before_purchases)
     _write_json(
         sources / "property_purchase_targets.json",

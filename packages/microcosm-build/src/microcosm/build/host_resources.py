@@ -614,7 +614,8 @@ def available_memory_bytes(
     Raises:
         HostResourcesError: For a Modal request that is set but is not one.
         ModuleNotFoundError: Where psutil is not installed and no reading is
-            given; the US engine environment installs it.
+            given; it comes with ``policyengine-core`` in both country
+            environments.
     """
     if machine_available_bytes is None:
         import psutil

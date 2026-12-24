@@ -1101,6 +1101,12 @@ def build_manifest(
                 stage_name="lcfs_consumption",
                 candidate_source=candidate_source,
             ),
+            # microcosm#2040: the TV licence inputs, drawn from the LCFS
+            # licence gate after Pension Credit take-up and levelled to the BBC.
+            "tv_licence_holding": _source_stage_family_coverage_contract(
+                stage_name="tv_licence_holding",
+                candidate_source=candidate_source,
+            ),
             "etb_vat": _source_stage_family_coverage_contract(
                 stage_name="etb_vat",
                 candidate_source=candidate_source,

@@ -86,8 +86,10 @@ UK_TARGET_COMPILE_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.calibrate.target_sets",
     # The dense measure step corrects each per-clone engine block to the
     # pool's share denominator and judges the whole-population formulas it
-    # runs with these, against the UK declaration (microcosm#931).
+    # runs with these, against the UK declaration (microcosm#931), and
+    # releases each block's simulations before the next block is built.
     "microcosm.frame.adapters.engine_population",
+    "microcosm.frame.adapters.engine_release",
     "microcosm.frame.adapters.policyengine_uk_population",
 )
 
@@ -151,9 +153,11 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
         "microcosm.frame.bundle": (
             "the population container: cgt_calibration builds the spine-side "
             "CGT calibration frame with it, ledger_targets' UKFrameTargetAdapter "
-            "reads and rebuilds the national calibration's population with it, "
-            "and calibrate.target measures a target on one; no target value "
-            "comes from it"
+            "reads and rebuilds the national calibration's population with it "
+            "and takes its working tables from its copy_for_pandas_writes, "
+            "target_materialization and the adapter insert columns under its "
+            "fragmentation_warnings_silenced, and calibrate.target measures a "
+            "target on one; no target value comes from it"
         ),
         "microcosm.frame.schema": (
             "cgt_calibration imports EntitySchema for the spine-side CGT "
@@ -183,9 +187,12 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
 #:   and re-keys only the problem besides;
 #: - the arithmetic of every rule is the shared
 #:   ``calibrate.target_loss_rules`` (microcosm#1729), which ``target_weights``
-#:   and ``national_doctrine`` call.
+#:   and ``national_doctrine`` call;
+#: - both read each national row's loss family from the UK declaration in
+#:   ``loss_families``.
 UK_FULL_PROBLEM_LOSS_WEIGHT_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.local_rowwise",
+    "microcosm.build.uk_runtime.loss_families",
     "microcosm.build.uk_runtime.national_doctrine",
     "microcosm.build.uk_runtime.target_weights",
     "microcosm.calibrate.geography_constants",

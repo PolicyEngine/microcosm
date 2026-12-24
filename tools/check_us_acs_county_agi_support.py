@@ -80,6 +80,7 @@ import gc
 import importlib.util
 import json
 import sys
+import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
@@ -96,6 +97,9 @@ if str(_TOOLS) not in sys.path:
 import check_us_acs_local_reviewed_fills as reviewed_fills  # noqa: E402
 import us_acs_local_county_surface as county_surface  # noqa: E402
 
+from microcosm.build.us_runtime.household_batch_files import (  # noqa: E402
+    remove_leftover_batch_directories,
+)
 from microcosm.data.us_engine_variables import (  # noqa: E402
     SOI_FILER_VARIABLE,
     require_soi_filer_inputs,
@@ -113,6 +117,11 @@ EXIT_R2_REFUSES = 3
 DEFAULT_HH_CHUNK = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK
 DEFAULT_BATCH = county_surface.DEFAULT_MATERIALIZE_BATCH
 _RELEASE_TOOL = _TOOLS / "build_us_acs_local_release.py"
+#: The start of the name of the directory beside the staging H5 that holds
+#: the take-up steps' batch files while ``--feed`` replays them (tracker task
+#: 3.1 · 7). Its own name, so that removing what a killed pre-check left
+#: touches no other run's batch files.
+COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY = "county_agi_take_up_batches"
 
 
 def _release_tool():
@@ -396,7 +405,7 @@ def household_agi(
         stage_filled=reviewed_fills.stage_filled_never_default(release),
         agi_inputs=agi_inputs,
     )
-    fills, drift = release.fill_reviewed_nulls(
+    projected, fills, drift = release.fill_reviewed_nulls(
         projected, summary_path, manifest_path=None, period=period, system=system
     )
     agi = release._chunked_soi_agi(
@@ -558,10 +567,20 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="R2 ledger feed to fill staging take-up inputs before checking AGI.",
     )
     parser.add_argument(
+        "--expect-feed-sha256",
+        help=(
+            "Require --feed to match the SHA-256 pinned for R2. For a feed "
+            "directory, this pins consumer_facts.jsonl. The loader then checks "
+            "manifest.json against those facts."
+        ),
+    )
+    parser.add_argument(
         "--seed", type=int, help="R2 build seed for take-up (default 0)."
     )
     parser.add_argument("--out", type=Path, help="JSON report path.")
     args = parser.parse_args(argv)
+    if args.expect_feed_sha256 is not None and args.feed is None:
+        parser.error("--expect-feed-sha256 requires --feed")
     if args.seed is not None and args.feed is None:
         parser.error("--seed requires --feed")
     if args.seed is None:
@@ -630,6 +649,34 @@ def exit_status(report: Mapping[str, Any]) -> int:
     return EXIT_AT_RISK if report["at_risk"] else 0
 
 
+def _copy_feed(
+    feed: Path, directory: Path, *, release, expected_sha256: str | None
+) -> tuple[Path, str, str | None]:
+    """Copy the files the Ledger loader reads and return the copy and its hashes."""
+    facts = county_surface.feed_path(feed)
+    copied_facts = directory / facts.name
+    copied_facts.write_bytes(facts.read_bytes())
+    facts_sha256 = release._sha256(copied_facts)
+    if expected_sha256 is not None and facts_sha256 != expected_sha256:
+        raise SystemExit(
+            f"feed sha256 mismatch for {feed}. Expected {expected_sha256}, "
+            f"got {facts_sha256}."
+        )
+    if facts == feed:
+        return copied_facts, facts_sha256, None
+
+    manifest = directory / "manifest.json"
+    try:
+        manifest_bytes = (feed / manifest.name).read_bytes()
+    except FileNotFoundError:
+        # Keep the loader's diagnostic for the original directory.
+        raise FileNotFoundError(
+            f"Ledger consumer artifact has no manifest.json: {feed}"
+        ) from None
+    manifest.write_bytes(manifest_bytes)
+    return directory, facts_sha256, release._sha256(manifest)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     started = time.time()
@@ -640,32 +687,79 @@ def main(argv: Sequence[str] | None = None) -> int:
             "fills need its reviewed_engine_input_nulls register."
         )
     release = _release_tool()
-    frame = release._load_staging_frame(args.h5)
-    feed_sha256 = None
-    if args.feed is not None:
-        feed_sha256 = release._sha256(args.feed)
-        # As in R2, assign take-up on the whole frame before the AGI chunks.
-        compiled = release._compiled_fiscal_registry(args.feed)
-        ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
-            args.feed, compiled=compiled
-        )
-        aca = release.acs_local_aca_take_up_targets(args.feed, compiled=compiled)
-        del compiled
+    feed_sha256 = feed_manifest_sha256 = None
+    if args.feed is None:
+        frame = release._load_staging_frame(args.h5)
+    else:
+        # As materialize does (tracker task 3.1 · 7): the take-up steps run on
+        # the columns they read, and their engine runs read every other
+        # column from the staging H5 in household batches, so the file is
+        # hashed first and every read refuses other bytes.
+        staging_sha256 = release._sha256(args.h5)
+        # Staging can replace the feed, even temporarily. Hash and compile
+        # the same private copy, including the manifest the loader verifies.
+        with tempfile.TemporaryDirectory() as directory:
+            feed, feed_sha256, feed_manifest_sha256 = _copy_feed(
+                args.feed,
+                Path(directory),
+                release=release,
+                expected_sha256=args.expect_feed_sha256,
+            )
+            frame = release._load_staging_columns(
+                args.h5,
+                release._materialize_columns(),
+                expected_sha256=staging_sha256,
+            )
+            # Take-up reads the full registry before selection and needs
+            # only the main feed, not county or ladder rows.
+            surface = release.state_admin_surface(
+                feed, ["medicaid", release.ACA_FAMILY]
+            )
+            compiled = (surface.compiled_registry, surface.ri_substitutions)
+            ssi_medicaid = release.acs_local_ssi_medicaid_take_up_targets(
+                feed, compiled=compiled
+            )
+            aca = release.acs_local_aca_take_up_targets(feed, compiled=compiled)
+            del compiled, surface
+        # As in R2, assign take-up on every household before the AGI chunks.
         frame, _ = release._with_local_take_up(frame, seed=args.seed)
-        frame, _ = release._with_local_ssi_medicaid_take_up(
-            frame,
-            seed=args.seed,
-            targets=ssi_medicaid,
-            summary_path=summary_path,
-            hh_chunk=args.hh_chunk,
-        )
-        frame, _ = release._with_local_aca_take_up(
-            frame,
-            seed=args.seed,
-            targets=aca,
-            summary_path=summary_path,
-            hh_chunk=args.hh_chunk,
-        )
+        # One context for both take-up steps' engine runs, with no request
+        # to plan a pool: every run computes its batches in this process
+        # (tracker task 3.1 · 5), from batch files in a new directory beside
+        # the staging H5, removed when the steps are done (tracker task
+        # 3.1 · 7). A killed pre-check leaves its directory behind, a copy
+        # of every column of its households that the free-disk check would
+        # count as used, so those are removed first.
+        for leftover in remove_leftover_batch_directories(
+            args.h5.parent, prefix=COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY
+        ):
+            print(
+                f"removed the take-up batch files a killed pre-check left: {leftover}",
+                flush=True,
+            )
+        with (
+            tempfile.TemporaryDirectory(
+                prefix=COUNTY_AGI_TAKE_UP_BATCH_DIRECTORY, dir=args.h5.parent
+            ) as batch_parent,
+            release._TakeUpEngineRuns(
+                staging_h5=args.h5,
+                staging_sha256=staging_sha256,
+                summary_path=summary_path,
+                hh_chunk=args.hh_chunk,
+                batch_parent=Path(batch_parent),
+            ) as take_up_engine,
+        ):
+            frame, _ = release._with_local_ssi_medicaid_take_up(
+                frame, seed=args.seed, targets=ssi_medicaid, engine=take_up_engine
+            )
+            frame, _ = release._with_local_aca_take_up(
+                frame, seed=args.seed, targets=aca, engine=take_up_engine
+            )
+        # The AGI pass reads every stored column of the households.
+        with release._open_staging_households(
+            args.h5, expected_sha256=staging_sha256
+        ) as staging:
+            frame = release._with_stored_columns(staging, frame, staging_h5=args.h5)
     households = frame.table("household")
     agi, engine = household_agi(
         frame, summary_path, release=release, hh_chunk=args.hh_chunk, batch=args.batch
@@ -699,6 +793,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "agi_engine": engine,
             "feed": str(args.feed) if args.feed is not None else None,
             "feed_sha256": feed_sha256,
+            "feed_manifest_sha256": feed_manifest_sha256,
+            "expect_feed_sha256": args.expect_feed_sha256,
             "seed": args.seed if args.feed is not None else None,
             "minimum_support": (
                 None
@@ -737,6 +833,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "seconds",
         )
     }
+    if feed_sha256 is not None:
+        summary["feed_sha256"] = feed_sha256
+    if feed_manifest_sha256 is not None:
+        summary["feed_manifest_sha256"] = feed_manifest_sha256
     print(json.dumps(summary, indent=2, sort_keys=True))
     return status
 

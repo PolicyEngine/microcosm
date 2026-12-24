@@ -140,7 +140,7 @@ def test_diagnostics_schema_admits_exactly_the_local_vocabulary() -> None:
 def test_dense_posture_allows_the_row_rules_and_keeps_its_default() -> None:
     assert (
         UK_ROWWISE_DENSE_POSTURE.target_weight_rule
-        == "nation_grain_family_equal_sqrt_count"
+        == "nation_nested_loss_family_sized_sqrt_count"
     )
     assert UK_ROWWISE_DENSE_POSTURE.allowed_target_weight_rules == (
         "grain_equal",

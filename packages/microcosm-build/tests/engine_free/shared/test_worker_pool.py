@@ -1514,3 +1514,51 @@ def test_canonical_bytes_refuse_pandas_values_they_cannot_encode_with_type_error
     timestamps = pd.Series(pd.array([1, 2], dtype=pd.ArrowDtype(pa.timestamp("ns"))))
     with pytest.raises(TypeError, match="canonical_result_bytes"):
         canonical_result_bytes(timestamps)
+
+
+def test_a_pool_s_report_is_written_out_as_run_metadata() -> None:
+    """Tracker task 3.1 · 2: ``pool_report_record``, beside the report it
+    writes out, gives each of its fields, and each failed attempt without
+    its worker's process ID. Every US pool sends it under ``pool_records``,
+    from which the stage cost model's reader takes the workers' peak."""
+    pool_report_record = worker_pool_module.pool_report_record
+    assert "pool_report_record" in worker_pool_module.__all__
+    report = worker_pool_module.WorkerPoolReport(
+        worker_starts=3,
+        units_completed=5,
+        failed_attempts=(
+            worker_pool_module.FailedAttempt(
+                unit_index=2,
+                label="household batch 3/5",
+                attempt=1,
+                worker_pid=4_321,
+                cause="the worker went over its memory cap",
+            ),
+        ),
+        max_live_workers=2,
+        peak_worker_memory_bytes=7 * 2**30,
+        workers_stopped_over_cap=1,
+        holds=1,
+        held_seconds=2.5,
+        lowest_free_memory_bytes=2**30,
+        units_sent_while_held=1,
+    )
+    assert pool_report_record(report) == {
+        "worker_starts": 3,
+        "units_completed": 5,
+        "failed_attempts": [
+            {
+                "unit_index": 2,
+                "label": "household batch 3/5",
+                "attempt": 1,
+                "cause": "the worker went over its memory cap",
+            }
+        ],
+        "max_live_workers": 2,
+        "peak_worker_memory_bytes": 7 * 2**30,
+        "workers_stopped_over_cap": 1,
+        "holds": 1,
+        "held_seconds": 2.5,
+        "lowest_free_memory_bytes": 2**30,
+        "units_sent_while_held": 1,
+    }

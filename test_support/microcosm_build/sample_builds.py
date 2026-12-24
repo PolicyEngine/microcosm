@@ -15,9 +15,10 @@ archive with the release's arrays (``target_names`` an object array); in
 for a build that failed its release checks only, the final household
 weights with their IDs and their metadata, which names the target-frame
 identity; and in ``gate_battery_shadow/`` the two records of
-the release checks evaluated a second way: a report holding the release ID,
-and a comparison record holding the report file's SHA-256. Each side
-differs from another side in its folder,
+the release checks evaluated a second way, as builds made before the gate
+battery decided the release's checks (microcosm#1585 item 11) left them: a
+report holding the release ID, and a comparison record holding the report
+file's SHA-256. Each side differs from another side in its folder,
 commit, release ID, times and file digests; a test changes the data it
 checks.
 """
@@ -328,8 +329,9 @@ def write_sample_side(
         evidence_changes(evidence)
     (build_dir / EVIDENCE_PATH).write_text(json.dumps(evidence, indent=1))
 
-    # The release checks evaluated a second way, as us_runtime.gate_shadow
-    # writes them: the comparison record holds the report file's digest.
+    # The release checks evaluated a second way, as an earlier comparison of
+    # the release's verdicts with the shared checks' wrote them: the
+    # comparison record holds the report file's digest.
     shadow_report: dict[str, Any] = {
         "schema_version": 1,
         "release_id": release_id,

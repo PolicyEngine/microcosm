@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.build.uk_runtime.regional_uprating import (
+    UKRegionalPropertyUpratingStageTransform,
     uprate_household_property_by_region,
+)
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
 )
 
 
@@ -143,6 +158,8 @@ def test_regional_property_uprating_keeps_the_total_the_sum_of_its_components():
             "main_residence_value": [100.0, 0.0],
             "owned_land": [10.0, 4.0],
             "other_residential_property_value": [30.0, 5.0],
+            # The buy-to-let part of it (microcosm#1521).
+            "buy_to_let_property_value": [12.0, 2.0],
             "non_residential_property_value": [10.0, 1.0],
             "property_wealth": [150.0, 10.0],
         }
@@ -166,6 +183,37 @@ def test_regional_property_uprating_keeps_the_total_the_sum_of_its_components():
         1.0,
         10.0,
     ]
+    assert uprated["buy_to_let_property_value"].tolist() == [36.0, 2.0]
+
+
+def test_the_buy_to_let_part_moves_with_its_total_and_stays_within_it() -> None:
+    """The factor scales the buy-to-let part of other residential property
+    with its total (microcosm#1521): on every row, owner or not, the part
+    keeps its share of the total and never passes it."""
+
+    import numpy as np
+
+    household = _random_household()
+    rng = np.random.default_rng(1521)
+    # Whole, none and partial shares of the total.
+    share = np.where(
+        rng.uniform(size=len(household)) < 0.2,
+        rng.choice([0.0, 1.0], len(household)),
+        rng.uniform(size=len(household)),
+    )
+    household["buy_to_let_property_value"] = (
+        share * household["other_residential_property_value"]
+    )
+
+    uprated = uprate_household_property_by_region(household, _RESOURCE)
+
+    part = uprated["buy_to_let_property_value"].to_numpy()
+    total = uprated["other_residential_property_value"].to_numpy()
+    assert ((part >= 0.0) & (part <= total)).all()
+    assert (part[share == 1.0] == total[share == 1.0]).all()
+    assert part == pytest.approx(share * total)
+    moved = total != household["other_residential_property_value"].to_numpy()
+    assert moved.any() and not moved.all()
 
 
 def _legacy_uprate(household: pd.DataFrame, resource: dict) -> pd.DataFrame:
@@ -451,3 +499,88 @@ def test_the_factor_is_geographic_clone_zeros_and_applies_to_every_clone() -> No
         uprated.loc[owners, "main_residence_value"]
         == many.loc[owners, "main_residence_value"] * one["LONDON"]
     ).all()
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _uprating_frame():
+    household = _random_household(n=80)
+    household_ids = household["household_id"].to_numpy()
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=pd.DataFrame(
+                    {
+                        "person_id": household_ids,
+                        "person_benunit_id": household_ids,
+                        "person_household_id": household_ids,
+                        "age": 20 + household_ids % 60,
+                    }
+                ),
+                benunit=pd.DataFrame(
+                    {
+                        "benunit_id": household_ids,
+                        "benunit_rent": 100.0 * (household_ids % 7),
+                    }
+                ),
+                household=household,
+                time_period="2024",
+                household_weights=np.linspace(1.0, 3.0, len(household_ids)),
+            )
+        )
+    )
+
+
+def _uprate_property(frame):
+    stage = SourceStageSpec.from_mapping(
+        {
+            "stage": "regional_property_uprating",
+            "survey": "test",
+            "source": "test",
+            "grain": "household",
+            "artifacts": [],
+            "operations": [{"kind": "uprate_to_regional_reference"}],
+            "outputs": [],
+            "rewrites": ["main_residence_value", "property_wealth"],
+        }
+    )
+    return UKRegionalPropertyUpratingStageTransform(stage=stage, resource=_RESOURCE)(
+        frame
+    )
+
+
+#: The stage, which also runs ``uprate_household_property_by_region``. It
+#: rewrites household columns and adds none.
+_SHARING_STEPS = {
+    "regional_uprating.UKRegionalPropertyUpratingStageTransform.__call__": (
+        SharingStep(
+            run=_uprate_property,
+            source=_uprating_frame,
+            digest="77b6fb198bdfe11b2bddcb0fdd663c61bd58b9c9031a4ff08369c6abeb520b52",
+            written_entities=("household",),
+        )
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

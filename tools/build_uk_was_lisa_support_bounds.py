@@ -7,6 +7,10 @@ figure so no committed number is a unit-record value (the rounding of
 ``tools/build_uk_was_wealth_support_bounds.py``). The donor is cleaned by the
 stage's own function under the packaged declaration, so the bounds describe
 exactly the credible holders the balance model is fitted on.
+
+They describe those holders at the donor's round-8 levels, before the stage's
+declared donor aging; the ``uk_support`` gate scales them by the ``was_lisa``
+plan's factors in ``uk/donor_aging.json``, resolved on the installed engine.
 """
 
 from __future__ import annotations

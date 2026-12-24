@@ -1,0 +1,3558 @@
+{
+  "outcomes": {
+    "base": {
+      "us_base_adult_care": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.adult_care",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_alimony": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_alimony_signal_gate: stand-in failure."
+        ],
+        "phase": "base.alimony",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_block_location": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.location",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_base_capital_gain_details": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_capital_gain_details_signal_gate: stand-in failure."
+        ],
+        "phase": "base.capital_gain_details",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_casualty_loss": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_casualty_loss_signal_gate: stand-in failure."
+        ],
+        "phase": "base.casualty_loss",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_child_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_child_support_signal_gate: stand-in failure."
+        ],
+        "phase": "base.child_support",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_childcare": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.childcare",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_disability_benefits": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.disability_benefits",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_domestic_production_ald": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.domestic_production_ald",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_education_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.education_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_educator_expense": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_educator_expense_signal_gate: stand-in failure."
+        ],
+        "phase": "base.educator_expense",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_eligibility_inputs": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_eligibility_inputs_signal_gate: stand-in failure."
+        ],
+        "phase": "base.eligibility_inputs",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_energy_subsidy": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_energy_subsidy_signal_gate: stand-in failure."
+        ],
+        "phase": "base.energy_subsidy",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_esi_premiums_post_clone": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.esi_premiums_post_clone",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_esi_premiums_pre_clone": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.esi_premiums_pre_clone",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_farm_business_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.farm_business_income",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_form_4952_election": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_form_4952_election_signal_gate: stand-in failure."
+        ],
+        "phase": "base.form_4952_election",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_geography_ladder": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.location",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_base_housing_inputs_post_clone": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_housing_inputs_signal_gate: stand-in failure."
+        ],
+        "phase": "base.housing_inputs_post_clone",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_housing_inputs_pre_clone": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_housing_inputs_signal_gate: stand-in failure."
+        ],
+        "phase": "base.housing_inputs_pre_clone",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_medicare_take_up_post_clone": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_medicare_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "base.medicare_take_up_post_clone",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_medicare_take_up_pre_clone": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_medicare_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "base.medicare_take_up_pre_clone",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_misc_itemized": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.misc_itemized",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_pregnancy": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_pregnancy_signal_gate: stand-in failure."
+        ],
+        "phase": "base.pregnancy",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_prior_year_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.prior_year_income",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_prior_year_income_source_reconciliation": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.prior_year_income_source_reconciliation",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_qbi_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.qbi_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_relationship_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.relationship_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_retirement_contributions": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.retirement_contributions",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_retirement_distributions": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.retirement_distributions",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_salt_refund_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.salt_refund_income",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_spm_independence_role": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_spm_independence_role_signal_gate: stand-in failure."
+        ],
+        "phase": "base.spm_independence_role",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_base_weeks_unemployed": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.weeks_unemployed",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_weights_audit": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {
+          "allowed_unweighted": {},
+          "fits_checked": 0,
+          "resolved_weight_kinds": {},
+          "unused_allowed_unweighted": [],
+          "unweighted_fits": []
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.weights_audit",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_wic_claim_post_clone": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.wic_claim_post_clone",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_wic_claim_pre_clone": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "base.wic_claim_pre_clone",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_base_workers_compensation": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_workers_compensation_signal_gate: stand-in failure."
+        ],
+        "phase": "base.workers_compensation",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      }
+    },
+    "local": {
+      "us_local_aca_take_up_materialize": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.aca_take_up_materialize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_block_location": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.block_location",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_district_ess_collapse": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {
+          "passed": true
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.district_ess_collapse",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_esi_premiums_anchor": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_esi_premium_anchor_gate: stand-in failure."
+        ],
+        "phase": "local.esi_premiums_anchor",
+        "reason": null,
+        "status": "failed",
+        "waived": true
+      },
+      "us_local_esi_premiums_signal": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.esi_premiums_signal",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_local_hours_calibrate": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.hours_calibrate",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_hours_finalize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.hours_finalize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_hours_materialize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.hours_materialize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_hours_package": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.package_frame",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_hours_worked": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_hours_worked_signal_gate: stand-in failure."
+        ],
+        "phase": "local.hours_worked",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_immigration": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.immigration",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_income_transfer": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_income_transfer_signal_gate: stand-in failure."
+        ],
+        "phase": "local.income_transfer",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_puma_ladder": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_puma_ladder_gate: stand-in failure."
+        ],
+        "phase": "local.puma_ladder",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_receipt_anchors": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_receipt_anchor_signal_gate: stand-in failure."
+        ],
+        "phase": "local.receipt_anchors",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_reviewed_fill_consumers_finalize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.reviewed_fill_consumers_finalize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_reviewed_fill_consumers_package": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.reviewed_fill_consumers_package",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_self_employment_identity_calibrate": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.self_employment_identity_calibrate",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_self_employment_identity_materialize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.self_employment_identity_materialize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_self_employment_identity_package": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.package_frame",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_snap_take_up_materialize": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_snap_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "local.snap_take_up_materialize",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_spm_measurement": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {
+          "passed": true
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.spm_measurement",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_spm_units": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_spm_unit_signal_gate: stand-in failure."
+        ],
+        "phase": "local.spm_units",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_ssi_disability": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_ssi_disability_signal_gate: stand-in failure."
+        ],
+        "phase": "local.ssi_disability",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_ssi_medicaid_take_up_finalize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.ssi_medicaid_take_up_finalize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_ssi_medicaid_take_up_materialize": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.ssi_medicaid_take_up_materialize",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_local_stored_inputs": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_require_stored_inputs: stand-in failure."
+        ],
+        "phase": "local.stored_inputs",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "local.take_up",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_work_disability": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "acs_local_work_disability_signal_gate: stand-in failure."
+        ],
+        "phase": "local.work_disability",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_local_work_experience_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.work_experience_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      }
+    },
+    "national": {
+      "us_national_alimony": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_alimony_signal_gate: stand-in failure."
+        ],
+        "phase": "national.alimony",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_base_population_scale": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_base_population_scale_gate: stand-in failure."
+        ],
+        "phase": "national.base_population_scale",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_capital_gain_details": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_capital_gain_details_signal_gate: stand-in failure."
+        ],
+        "phase": "national.capital_gain_details",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_capital_gains_tail_presence": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.capital_gains_tail_presence",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_capital_gains_tail_retention": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.capital_gains_tail_retention",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_casualty_loss": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_casualty_loss_signal_gate: stand-in failure."
+        ],
+        "phase": "national.casualty_loss",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_child_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_child_support_signal_gate: stand-in failure."
+        ],
+        "phase": "national.child_support",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_childcare": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.childcare",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_cps_educational_attainment": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.cps_educational_attainment",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_degenerate_input": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_degenerate_input_signal_gate: stand-in failure."
+        ],
+        "phase": "national.degenerate_input",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_disability_benefits": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.disability_benefits",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_domestic_production_ald": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.domestic_production_ald",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_ecps_parity": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.ecps_parity",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_national_education_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.education_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_educator_expense": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_educator_expense_signal_gate: stand-in failure."
+        ],
+        "phase": "national.educator_expense",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_eligibility_inputs": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_eligibility_inputs_signal_gate: stand-in failure."
+        ],
+        "phase": "national.eligibility_inputs",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_energy_subsidy": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_energy_subsidy_signal_gate: stand-in failure."
+        ],
+        "phase": "national.energy_subsidy",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_esi_anchor_feed": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_esi_premiums_anchor_feed_mismatches: stand-in failure."
+        ],
+        "phase": "national.esi_anchor_feed",
+        "reason": null,
+        "status": "failed",
+        "waived": true
+      },
+      "us_national_esi_premiums": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.esi_premiums",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_national_esi_premiums_anchor": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.esi_premiums_anchor",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_national_esi_premiums_export": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.esi_premiums_export",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_national_exact_k_frozen_register_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_exact_k_frozen_register_fit_gate: stand-in failure."
+        ],
+        "phase": "national.exact_k_frozen_register_fit",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_exact_k_puf_capital_gains_tail": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.exact_k_puf_capital_gains_tail",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_export_input_mass": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_export_input_mass_gate: stand-in failure."
+        ],
+        "phase": "national.export_input_mass",
+        "reason": null,
+        "status": "failed",
+        "waived": true
+      },
+      "us_national_farm_business_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.farm_business_income",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_form_4952_election": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_form_4952_election_signal_gate: stand-in failure."
+        ],
+        "phase": "national.form_4952_election",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_health_input": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_health_input_signal_gate: stand-in failure."
+        ],
+        "phase": "national.health_input",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_health_input_export": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_health_input_signal_gate: stand-in failure."
+        ],
+        "phase": "national.health_input_export",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_hours_worked": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_hours_worked_signal_gate: stand-in failure."
+        ],
+        "phase": "national.hours_worked",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_housing_inputs": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_housing_inputs_signal_gate: stand-in failure."
+        ],
+        "phase": "national.housing_inputs",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_immigration_composition": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_immigration_composition_gate: stand-in failure."
+        ],
+        "phase": "national.immigration_composition",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_immigration_composition_export": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_immigration_composition_gate: stand-in failure."
+        ],
+        "phase": "national.immigration_composition_export",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_infant_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_infant_support_signal_gate: stand-in failure."
+        ],
+        "phase": "national.infant_support",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_medicaid_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_medicaid_take_up_gate: stand-in failure."
+        ],
+        "phase": "national.medicaid_take_up",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_medicare_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_medicare_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "national.medicare_take_up",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_misc_itemized": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.misc_itemized",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_org_wages": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_org_wages_signal_gate: stand-in failure."
+        ],
+        "phase": "national.org_wages",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_other_health_insurance": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_other_health_insurance_signal_gate: stand-in failure."
+        ],
+        "phase": "national.other_health_insurance",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_other_health_insurance_export": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_other_health_insurance_signal_gate: stand-in failure."
+        ],
+        "phase": "national.other_health_insurance_export",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_pregnancy": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_pregnancy_signal_gate: stand-in failure."
+        ],
+        "phase": "national.pregnancy",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_prior_year_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.prior_year_income",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_qbi_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.qbi_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_qrf_tail_concentration": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.qrf_tail_concentration",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_national_register_consistency": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_register_consistency_gate: stand-in failure."
+        ],
+        "phase": "national.register_consistency",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_relationship_inputs": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.relationship_inputs",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_release_critical_target_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_release_critical_target_fit_failures: stand-in failure."
+        ],
+        "phase": "national.release_checks",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_release_gates": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.release_checks",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_release_input_coverage": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.release_input_coverage",
+        "reason": null,
+        "status": "passed",
+        "waived": true
+      },
+      "us_national_release_soi_table_1_4_national_dollar_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_release_soi_table_1_4_national_dollar_fit_failures: stand-in failure."
+        ],
+        "phase": "national.release_checks",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_release_zero_support_targets": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.release_checks",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_reported_coverage_vintage": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_reported_coverage_vintage_signal_gate: stand-in failure."
+        ],
+        "phase": "national.reported_coverage_vintage",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_reported_coverage_vintage_export": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_reported_coverage_vintage_signal_gate: stand-in failure."
+        ],
+        "phase": "national.reported_coverage_vintage_export",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_retirement_contributions": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.retirement_contributions",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_retirement_distributions": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.retirement_distributions",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_salt_refund_income": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.salt_refund_income",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_scf_auto_loans": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_scf_auto_loans_signal_gate: stand-in failure."
+        ],
+        "phase": "national.scf_auto_loans",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_scf_education_debt": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_scf_education_debt_signal_gate: stand-in failure."
+        ],
+        "phase": "national.scf_education_debt",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_scf_wealth": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.scf_wealth",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_sipp_head_start": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.sipp_head_start",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_sipp_tips": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.sipp_tips",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_sipp_vehicles": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.sipp_vehicles",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_snap_discretionary_exemption": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_snap_discretionary_exemption_signal_gate: stand-in failure."
+        ],
+        "phase": "national.snap_discretionary_exemption",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_snap_state_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_snap_state_take_up_gate: stand-in failure."
+        ],
+        "phase": "national.snap_state_take_up",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_snap_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_snap_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "national.snap_take_up",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_spm_composition": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {
+          "stand_in": true
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.spm_composition",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_spm_independence_role": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_spm_independence_role_signal_gate: stand-in failure."
+        ],
+        "phase": "national.spm_independence_role",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_ssi_disability_criteria": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.ssi_disability_criteria",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_ssi_take_up": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.ssi_take_up",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_ssi_take_up_delivery": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.ssi_take_up_delivery",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_ssi_take_up_final": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.ssi_take_up_final",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_stored_inputs": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "stand_in": true
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "_stored_input_gate_failures: stand-in failure."
+        ],
+        "phase": "national.stored_inputs",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_stored_inputs_written": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "_written_stored_input_verdict_mismatch: stand-in failure."
+        ],
+        "phase": "national.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_take_up_signal_gate: stand-in failure."
+        ],
+        "phase": "national.take_up",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_target_parity": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_release_target_parity_gate: stand-in failure."
+        ],
+        "phase": "national.target_parity",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_target_profile_coverage": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "target_profile_coverage_gate: stand-in failure."
+        ],
+        "phase": "national.target_profile_coverage",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_validation_input_coverage": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_validation_input_coverage_gate: stand-in failure."
+        ],
+        "phase": "national.validation_input_coverage",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_national_voluntary_filing": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.voluntary_filing",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_weeks_unemployed": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.weeks_unemployed",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_weeks_unemployed_post_selection": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.weeks_unemployed_post_selection",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_wic_claim": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.wic_claim",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_national_workers_compensation": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_workers_compensation_signal_gate: stand-in failure."
+        ],
+        "phase": "national.workers_compensation",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      }
+    },
+    "pool": {
+      "us_pool_block_location": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "pool.location",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_pool_by_origin_battery": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "pool.end",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_pool_hours_worked": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_hours_worked_signal_gate: stand-in failure."
+        ],
+        "phase": "pool.hours_worked",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_pool_immigration_composition": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_immigration_composition_gate: stand-in failure."
+        ],
+        "phase": "pool.immigration",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_pool_puma_ladder": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [
+          "us_puma_ladder_gate: stand-in failure."
+        ],
+        "phase": "pool.location",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "us_pool_stacked_completeness": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "pool.end",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "us_pool_weights_audit": {
+        "blocking": false,
+        "criticality": "release_blocking",
+        "details": {
+          "allowed_unweighted": {},
+          "fits_checked": 0,
+          "resolved_weight_kinds": {},
+          "unused_allowed_unweighted": [],
+          "unweighted_fits": []
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "pool.weights_audit",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      }
+    },
+    "uk": {
+      "uk_aggregate_admin": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "anchors_checked": 0
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "nhs_spending_total: declared as an admin anchor but the build did not measure it."
+        ],
+        "phase": "national.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_atomic_area_mapping_integrity": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.assembled",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_brma_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_calibration_aggregate_admin": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "anchors_checked": 0
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "nhs_spending_total: declared as an admin anchor but the build did not measure it."
+        ],
+        "phase": "calibration.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_calibration_reference_coverage": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "'activated_reference_count'",
+            "type": "KeyError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with KeyError: 'activated_reference_count'"
+        ],
+        "phase": "calibration.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_capital_gains_asset_type_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_cgt_projection_entrants": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "calibration.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_copy_area_agreement": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_council_tax_band_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_council_tax_band_domain_terminal": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_council_tax_reduction_within_bill": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_degenerate_release_surface": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_export_surface": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "'dict' object has no attribute 'candidate_columns'",
+            "type": "AttributeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with AttributeError: 'dict' object has no attribute 'candidate_columns'"
+        ],
+        "phase": "national.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_geography_ladder": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_high_value_copy_area_mapping_integrity": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_high_value_homes_benchmarks": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {
+          "england_owner_occupied_by_band_2026": null,
+          "maximum_regional_share_gap": 0.1,
+          "minimum_rank_correlation": 0.6,
+          "obr": null,
+          "regional_over_2m_share": {
+            "derived_stock": null,
+            "frame": null,
+            "largest_gap": 0.0
+          },
+          "scope": {
+            "label": "owner_occupied_main_residences_only",
+            "note": "The frame values each owner-occupier household's main residence. Second homes, let property and homes owned by companies or non-residents are outside this family and this evidence; the OBR costing note puts the properties in scope that are not owner-occupied at 40 per cent (microcosm#1278)."
+          },
+          "seat_rank_correlation": {}
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local_diagnostic.end",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "uk_high_value_homes_support": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {
+          "cells": {},
+          "dominance_share": 0.5,
+          "minimum_distinct_sources": 3,
+          "minimum_target_homes": 100.0,
+          "scope": {
+            "label": "owner_occupied_main_residences_only",
+            "note": "The frame values each owner-occupier household's main residence. Second homes, let property and homes owned by companies or non-residents are outside this family and this evidence; the OBR costing note puts the properties in scope that are not owner-occupied at 40 per cent (microcosm#1278)."
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local_diagnostic.end",
+        "reason": null,
+        "status": "passed",
+        "waived": false
+      },
+      "uk_input_mass_parity": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_ledger_compile_parity_incumbent_2025": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "\"UK Ledger compile parity artifact 'uk_ledger_compiled_registries' has no registry for target period 2025; available periods: [].\"",
+            "type": "KeyError"
+          },
+          "evidence_error": {
+            "message": "\"UK Ledger compile parity artifact 'uk_ledger_compiled_registries' has no registry for target period 2025; available periods: [].\"",
+            "type": "KeyError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with KeyError: \"UK Ledger compile parity artifact 'uk_ledger_compiled_registries' has no registry for target period 2025; available periods: [].\"",
+          "Gate failed and its evidence could not be attested: KeyError: \"UK Ledger compile parity artifact 'uk_ledger_compiled_registries' has no registry for target period 2025; available periods: [].\""
+        ],
+        "phase": "national.preflight",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_ledger_compile_parity_local_incumbent_2025": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "\"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\"",
+            "type": "KeyError"
+          },
+          "evidence_error": {
+            "message": "\"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\"",
+            "type": "KeyError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with KeyError: \"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\"",
+          "Gate failed and its evidence could not be attested: KeyError: \"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\""
+        ],
+        "phase": "national.preflight",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_local_area_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "exclusions_evaluated_on must be a datetime.date, got dict; expiry must be evaluated on one shared clock.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with ValueError: exclusions_evaluated_on must be a datetime.date, got dict; expiry must be evaluated on one shared clock."
+        ],
+        "phase": "local.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_local_authority_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_local_geography_ladder_post_calibration": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_local_per_family_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "local_target_diagnostics must be a DataFrame or a sequence of rows.",
+            "type": "TypeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with TypeError: local_target_diagnostics must be a DataFrame or a sequence of rows."
+        ],
+        "phase": "local.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_local_target_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "local_target_diagnostics must be a DataFrame or a sequence of rows.",
+            "type": "TypeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with TypeError: local_target_diagnostics must be a DataFrame or a sequence of rows."
+        ],
+        "phase": "local.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_local_weight_ess": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_local_weight_ratio": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "local.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_nonnegative_columns": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_ons_household_type_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.assembled",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_release_family_build_stages": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "UK national build omits required release family stage(s) for family/families ['cgt_incidence_anchor', 'cgt_incidence_clone', 'cgt_residential_split', 'cgt_support_split', 'company_cars', 'council_tax_localise', 'etb_services', 'etb_vat', 'geographic_expand', 'high_value_home_support', 'hmrc_cgt_asset_type_spine', 'hmrc_cgt_gains_spine', 'hmrc_spi_income', 'isa_subscriptions', 'lcfs_consumption', 'nts_bus_travel', 'pip_points', 'private_rent', 'private_school_attendance', 'property_components', 'property_purchases', 'regional_property_uprating', 'salary_sacrifice', 'spi_income_band_donors', 'student_loans', 'trading_allowance_receipts', 'tv_licence_holding', 'uc_housing_costs_claim', 'uc_limited_capability', 'uc_new_claimant_draw', 'was_lisa', 'was_wealth']; family_coverage status='required_at_build' is an executable contract, not documentation.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "f119cea556d0483c5bca3228c7f57456d8251ebbca6b8d74e8d012493008cb6f",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: UK national build omits required release family stage(s) for family/families ['cgt_incidence_anchor', 'cgt_incidence_clone', 'cgt_residential_split', 'cgt_support_split', 'company_cars', 'council_tax_localise', 'etb_services', 'etb_vat', 'geographic_expand', 'high_value_home_support', 'hmrc_cgt_asset_type_spine', 'hmrc_cgt_gains_spine', 'hmrc_spi_income', 'isa_subscriptions', 'lcfs_consumption', 'nts_bus_travel', 'pip_points', 'private_rent', 'private_school_attendance', 'property_components', 'property_purchases', 'regional_property_uprating', 'salary_sacrifice', 'spi_income_band_donors', 'student_loans', 'trading_allowance_receipts', 'tv_licence_holding', 'uc_housing_costs_claim', 'uc_limited_capability', 'uc_new_claimant_draw', 'was_lisa', 'was_wealth']; family_coverage status='required_at_build' is an executable contract, not documentation."
+        ],
+        "phase": "national.preflight",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_release_input_coverage": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_release_input_coverage_manifest_current": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "'dict' object has no attribute 'variables'",
+            "type": "AttributeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with AttributeError: 'dict' object has no attribute 'variables'"
+        ],
+        "phase": "national.preflight",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_soc2020_major_group_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_soc2020_sub_major_group_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_spi_copy_area_mapping_integrity": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_stage_age_tail_targets": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "age_tail.achieved_weighted must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "0ca25d9b33333b3d43f4460b5ffe4d54a19ac48716f37a99f697fb7ca0b29d49",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: age_tail.achieved_weighted must be an object."
+        ],
+        "phase": "spine.assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_aps_occupation_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "aps_occupation.held_out must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "bebbbd12545603718dd8fa294f0d8c9edffa121c76b7e1538164ec3c9f34dfa2",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: aps_occupation.held_out must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_area_home_values_ranking": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "area_home_values",
+          "regions": [
+            "E12000001",
+            "E12000002",
+            "E12000003",
+            "E12000004",
+            "E12000005",
+            "E12000006",
+            "E12000007",
+            "E12000008",
+            "E12000009",
+            "W92000004"
+          ],
+          "stage": "was_wealth"
+        },
+        "evidence_sha256": "1ff65fbfe2e5940711cd6d08399f92106427aad4c6126b0541c15306fdb7b3a3",
+        "failures": [
+          "was_wealth: area_home_values: the receipt carries no area home values block."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_cgt_incidence_anchor_composition": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "cgt_incidence_anchor.liable_mass must be finite, got None.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "ad20fc0f6acbe65c99bd0a850625d4096caec92cae9065678d5d17ba18a48483",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: cgt_incidence_anchor.liable_mass must be finite, got None."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_cgt_incidence_clone_mass": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "cgt_incidence_clone.mass_by_clone_flag must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "b6538134f9445cd7c84df4509871f50f6c5237f24da5ec1a5012c7b7cc879ecb",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: cgt_incidence_clone.mass_by_clone_flag must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_cgt_residential_split_mass": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "cgt_residential_split.mass must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "2ec8c56ba162a8aae710b9c981520d0ff116ce3f8ffa3f50888cef4310d689e7",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: cgt_residential_split.mass must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_cgt_support_split_mass": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "cgt_support_split.parameters must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "c5e841c964f9b9cef55c9c4966e707dd96c86fe3af1b0a627984491f270d61b6",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: cgt_support_split.parameters must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_child_benefit_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "child_benefit_take_up.claims must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "ba86db504f91a820a3a05d31ac7a3fdead70fb1e1ea45cc24f3815f21e45c4ce",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: child_benefit_take_up.claims must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_childcare_copy_take_up_signal": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "childcare_copy_take_up.take_up_signal must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "bb720c53d199753345835c74fd6bdad6544751592a4efd7faf21bb0b24fe8a58",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: childcare_copy_take_up.take_up_signal must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_company_cars_invariants": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "company_cars.checks must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "1f35bee2e02ea9e45f97b34048f456dd69a47abdd509b40685f187c1db448183",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: company_cars.checks must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_etb_services_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "etb_services.support_clip must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "6cbac17ee4e924f033b7fc2ccd3e3d45a47f6008894e67b1460d29ca69b94637",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: etb_services.support_clip must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_etb_services_support_pricing": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "etb_services.bus_support_pricing must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "6cbac17ee4e924f033b7fc2ccd3e3d45a47f6008894e67b1460d29ca69b94637",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: etb_services.bus_support_pricing must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_etb_vat_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "etb_vat.support_clip must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "aa680ce60887bb4f1c4be83818f8a856fb4249e8192500a216b04aee5a383cd6",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: etb_vat.support_clip must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_frs_annual_income_spells": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "annual_over_current_earners": null,
+          "check": "frs_annual_income_spells",
+          "other_spells_pay_observed_share": null,
+          "pay_concept_ratio": null,
+          "stage": "frs_annual_income_spells"
+        },
+        "evidence_sha256": "e56f75149cf6aad68db8391f1b9a0e4d854ed31ff9330319db0a55db92082bb0",
+        "failures": [
+          "frs_annual_income_spells: full_year_rows_not_whole is None, not 0.",
+          "frs_annual_income_spells: rows_outside_share_bounds is None, not 0.",
+          "frs_annual_income_spells: rows_negative_other_spells is None, not 0.",
+          "frs_annual_income_spells: pay_concept_ratio is None, not a measured ratio.",
+          "frs_annual_income_spells: annual_over_current_earners is None, not a measured ratio.",
+          "frs_annual_income_spells: other_spells_pay_observed_share is None."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_frs_hmrc_spine_leaves_signal": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "frs_hmrc_spine_leaves.source_signal_rows must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "99f35a477c90cf1464ca77743771faa75178ddbd1dfa13b6eb05acb73b3ce5b6",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: frs_hmrc_spine_leaves.source_signal_rows must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_frs_person_draws_apprentices": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "frs_person_draws.apprentice_receipt must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "302e07e4dbe2044c5a4f21384a483385cdf1453fcb0a103b773e023ab43eaefa",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: frs_person_draws.apprentice_receipt must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_frs_person_draws_take_up_signal": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "frs_person_draws.take_up_signal must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "302e07e4dbe2044c5a4f21384a483385cdf1453fcb0a103b773e023ab43eaefa",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: frs_person_draws.take_up_signal must be an object."
+        ],
+        "phase": "spine.assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_frs_relationships_composition": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "household_composition",
+          "relhrp_unmapped_codes": null,
+          "stage": "frs_relationships"
+        },
+        "evidence_sha256": "a620b07584026f15d594020bd5a8a8127abf6318bb557fa8b58641b23e9f1951",
+        "failures": [
+          "frs_relationships: receipt is missing head_invariant_violations.",
+          "frs_relationships: receipt is missing hrpnum_mismatches.",
+          "frs_relationships: receipt is missing person_index_gaps.",
+          "frs_relationships: receipt is missing multi_partner_persons.",
+          "frs_relationships: receipt is missing family_index_violations.",
+          "frs_relationships: receipt is missing domain_violations.",
+          "frs_relationships: receipt is missing grid_reciprocity_mismatches.",
+          "frs_relationships: receipt is missing relhrp_unmapped_codes.",
+          "frs_relationships: receipt is missing household_type_counts or households."
+        ],
+        "phase": "spine.assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_frs_take_up_signal": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "frs_take_up.take_up_signal must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "2868184e38a73b1437882887862d9877342ee0f01c278826975ddcebabab0a81",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: frs_take_up.take_up_signal must be an object."
+        ],
+        "phase": "spine.assembled",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_high_value_home_support_mass": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "high_value_home_support.parameters must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "c6e65e687bf83a072da4537c1b53c20e77bbf6e6ccd5b6ec5974b15051023ba9",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: high_value_home_support.parameters must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_hmrc_cgt_asset_type_spine_summary": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "hmrc_cgt_asset_type_spine.residential must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "fa9e596de72601da19befa7cd945dee40fc48f1b5464b1dce3f6d217545ca73b",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: hmrc_cgt_asset_type_spine.residential must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_hmrc_cgt_gains_spine_summary": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "hmrc_cgt_gains_spine.rows must be a list.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "c633c87febce296342111c0a802d4801cf220cb91d3d13511f6c4c3609ca83d9",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: hmrc_cgt_gains_spine.rows must be a list."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_hmrc_spi_income_spine_hourly_pay": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "spi_hourly_pay",
+          "stage": "hmrc_spi_income_spine"
+        },
+        "evidence_sha256": "188b6effe8b0ab66c41e0447245f068ae82c052563d37478af7d78edda0eb06f",
+        "failures": [
+          "hmrc_spi_income_spine: the receipt carries no employment pay floor."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_hmrc_spi_income_spine_identity": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "hmrc_spi_income_spine.post_draw_identity must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "188b6effe8b0ab66c41e0447245f068ae82c052563d37478af7d78edda0eb06f",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: hmrc_spi_income_spine.post_draw_identity must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_isa_subscriptions": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "isa_subscriptions.growth must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "279d82a7d905516f7022fa7091090de2dcb1fea34795e56e07b9bdcf05b1d47a",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: isa_subscriptions.growth must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_isa_subscriptions_invariants": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "isa_subscriptions.checks must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "279d82a7d905516f7022fa7091090de2dcb1fea34795e56e07b9bdcf05b1d47a",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: isa_subscriptions.checks must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_basis": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "consumption_basis",
+          "period": [
+            "calendar_year",
+            2024
+          ],
+          "stage": "lcfs_consumption",
+          "steps": {}
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "lcfs_consumption: the stage recorded no donor_aging receipt.",
+          "lcfs_consumption: the stage recorded no energy_pricing receipt.",
+          "lcfs_consumption: the stage recorded no bus_pricing receipt.",
+          "lcfs_consumption: the stage recorded no road_fuel_level receipt."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_bus_pricing": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.bus_pricing must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.bus_pricing must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_decile_fit": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.decile_fit must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.decile_fit must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_energy_rake": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.energy_rake must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.energy_rake must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_excise_quantities": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.excise_quantities must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.excise_quantities must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_gambling_participation": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.gambling_participation must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.gambling_participation must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_recomposed_totals": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.recomposed_totals must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.recomposed_totals must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_road_fuel_incidence": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.road_fuel_incidence must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.road_fuel_incidence must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_road_fuel_level": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.road_fuel_level must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.road_fuel_level must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_lcfs_consumption_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "lcfs_consumption.support_clip must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "9edfc43dd73a0e0a8b6bd24a21b9828bb53d4b688c2ef1b4b8b9721f2df78809",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: lcfs_consumption.support_clip must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_nts_bus_travel_facts": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "nts_bus_travel.incidence must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "99638ef66620a68dea00cabb04853980ed44f97b139a6bee00667dea6da52462",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: nts_bus_travel.incidence must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_nts_bus_travel_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "nts_bus_travel.support_clip must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "99638ef66620a68dea00cabb04853980ed44f97b139a6bee00667dea6da52462",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: nts_bus_travel.support_clip must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_pension_credit_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "pension_credit_take_up",
+          "stage": "pension_credit_take_up"
+        },
+        "evidence_sha256": "16c88f8d46f7096ef709bd97df91bb2d88171fd9f0b10f8aff99ddd2eb3b73e3",
+        "failures": [
+          "pension_credit_take_up: the receipt carries no take-up bands.",
+          "pension_credit_take_up: the receipt does not count its units among geographic clone 0's."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_property_components": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "property_components.receipts must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "2a4ade3ae136a9f37c247c53e3a0acdb10751e981a286dbcc4af4d908c6a0d51",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: property_components.receipts must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_property_purchases_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "property_purchases",
+          "kinds_unchecked_small_cells": [],
+          "stage": "property_purchases"
+        },
+        "evidence_sha256": "50ab6c89228e6babee1d89b10bb810d5372c671a154daae6c8835e22ff1a9706",
+        "failures": [
+          "property_purchases: the receipt draws kinds [], not ['additional_residential', 'non_residential'].",
+          "property_purchases: the receipt carries no individuals' shares."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_property_purchases_take_up_signal": {
+        "blocking": false,
+        "criticality": "diagnostic",
+        "details": {
+          "evaluation_error": {
+            "message": "property_purchases.take_up_signal must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "50ab6c89228e6babee1d89b10bb810d5372c671a154daae6c8835e22ff1a9706",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: property_purchases.take_up_signal must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_salary_sacrifice_realization": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "salary_sacrifice.headcount_receipt must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "cffc06442e3d98bbad7ba23f5b66dce876465d7a6778b0d01705c1e668df4daa",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: salary_sacrifice.headcount_receipt must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_spi_benefit_coherence": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "spi_benefit_coherence.zeroed must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "2088e82cfd27016bce6a3c7a703b5cb26cad845ee1a4443304412fd271f8a00e",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: spi_benefit_coherence.zeroed must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_spi_employment_shell_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "spi_employment_shell.held_out must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "97fce0fe1854607afeb8565a99fd948704458b20de95e04a68c89e77e54f313f",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: spi_employment_shell.held_out must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_spi_income_band_donors_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "spine.transferred",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_stage_spi_support_channel_mass": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "spi_support_channel.spi_prior_mass_share must be finite, got None.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "f01518f450d5ab5198445cb0c8cb841c865afed829d85d34bc20683133c3dbc7",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: spi_support_channel.spi_prior_mass_share must be finite, got None."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_student_loans_realization": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "student_loans.plans must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "b45b72a29d48959e1d1cda1fa75e08c1be89fb9c5b146c452186adc4f43baf5a",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: student_loans.plans must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_uc_deduction_attributes": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "uc_deduction_attributes.incidence_by_region must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "13efe71cfeae8cd72447fe60126f9d47455be3705d8aa88c43a1fdd926ff433b",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: uc_deduction_attributes.incidence_by_region must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_uc_legacy_closure_take_up_contract": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "uc_legacy_closure_take_up.great_britain_weighted_share_claiming_at_closure must be finite, got None.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "1766fa7f99a6121ceca36d155a161ea5c2b37c1654eaaed3e8f4678a0c8c698d",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: uc_legacy_closure_take_up.great_britain_weighted_share_claiming_at_closure must be finite, got None."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_uc_take_up": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "changed_outside_draw": null,
+          "check": "uc_take_up",
+          "family_types_unchecked_small_cells": [],
+          "reporters_not_claiming": null,
+          "stage": "uc_take_up"
+        },
+        "evidence_sha256": "1117f12c1497a77550b78e3ca1499e6fe96d2f12850e8147499da33f3fbe53f5",
+        "failures": [
+          "uc_take_up: reporters_not_claiming is None, not 0.",
+          "uc_take_up: changed_outside_draw is None, not 0.",
+          "uc_take_up: the receipt carries no family types."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_was_lisa_anchor": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "was_lisa.ownership_model must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "a659596b934bf0bc48aaa48f849892643bab470870c5975f82e86c76a26d77c9",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: was_lisa.ownership_model must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_was_lisa_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "was_lisa.support_clip must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "a659596b934bf0bc48aaa48f849892643bab470870c5975f82e86c76a26d77c9",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: was_lisa.support_clip must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_was_wealth_coherence": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "check": "wealth_coherence",
+          "stage": "was_wealth"
+        },
+        "evidence_sha256": "1ff65fbfe2e5940711cd6d08399f92106427aad4c6126b0541c15306fdb7b3a3",
+        "failures": [
+          "was_wealth: receipt is missing tenure_coherence.",
+          "was_wealth: receipt is missing identities."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_stage_was_wealth_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "was_wealth.support_clip must be an object.",
+            "type": "ValueError"
+          }
+        },
+        "evidence_sha256": "1ff65fbfe2e5940711cd6d08399f92106427aad4c6126b0541c15306fdb7b3a3",
+        "failures": [
+          "Gate evaluation failed closed with ValueError: was_wealth.support_clip must be an object."
+        ],
+        "phase": "spine.transferred",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_student_loan_plan_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_support": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_take_up_signal": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_target_fit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "'dict' object has no attribute 'target_relative_errors'",
+            "type": "AttributeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with AttributeError: 'dict' object has no attribute 'target_relative_errors'"
+        ],
+        "phase": "calibration.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_target_surface": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "'dict' object has no attribute 'candidate_targets'",
+            "type": "AttributeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with AttributeError: 'dict' object has no attribute 'candidate_targets'"
+        ],
+        "phase": "national.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_target_surface_local_default_2025": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "\"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\"",
+            "type": "KeyError"
+          },
+          "evidence_error": {
+            "message": "\"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\"",
+            "type": "KeyError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with KeyError: \"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\"",
+          "Gate failed and its evidence could not be attested: KeyError: \"UK Ledger compile parity artifact 'uk_ledger_compiled_local_registries' has no registry for target period 2025; available periods: [].\""
+        ],
+        "phase": "national.preflight",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_uc_capital_coherence": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_uc_deduction_combination_enum_domain": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "national.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_universal_credit_coverage": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evaluation_error": {
+            "message": "'dict' object has no attribute 'target_relative_errors'",
+            "type": "AttributeError"
+          }
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "Gate evaluation failed closed with AttributeError: 'dict' object has no attribute 'target_relative_errors'"
+        ],
+        "phase": "calibration.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_weight_ess": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "calibration.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_weight_ratio": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "calibration.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      },
+      "uk_weights_audit": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {
+          "evidence_missing": true,
+          "fits_checked": 0
+        },
+        "evidence_sha256": null,
+        "failures": [
+          "A production fit stage ran but emitted no FitWeightRecord evidence; an absent audit is not a passing audit."
+        ],
+        "phase": "national.end",
+        "reason": null,
+        "status": "failed",
+        "waived": false
+      },
+      "uk_zero_weight_strata": {
+        "blocking": true,
+        "criticality": "release_blocking",
+        "details": {},
+        "evidence_sha256": null,
+        "failures": [],
+        "phase": "calibration.end",
+        "reason": "missing evidence: frame",
+        "status": "evidence_absent",
+        "waived": false
+      }
+    }
+  },
+  "procedure": "Run with main's code at recorded_at, before microcosm.build.check_registry existed, and its own name tables. Each US part's tool loaded, its gates replaced with test_support.microcosm_build.check_outcomes.install_stand_in_gates, and every stage run with comparison_outcomes on us_comparison_context; the UK file run the same way on uk_comparison_context, with its real gates.",
+  "recorded_at": "d093942a6847c80c7f50936521338267f0fe0813"
+}

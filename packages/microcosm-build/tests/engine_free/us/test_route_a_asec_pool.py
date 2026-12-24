@@ -427,8 +427,9 @@ def test_staging_moves_the_verified_path_not_a_file_of_the_same_name(
 
 
 #: The SOI district draw that block_v1 replaces: two flags with a value, one without.
-_LEGACY_LOCATION_FLAGS = {
-    "--ledger-facts": 1,
+#: The legacy rule's district draw, which block_v1 drops. Both rules keep the
+#: feed: the base ages the PUF donor from it (microcosm#1248).
+_DISTRICT_DRAW_FLAGS = {
     "--assign-congressional-districts": 0,
     "--congressional-district-seed": 1,
 }
@@ -462,7 +463,7 @@ def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
     legacy = _driver_base_argv(tmp_path)
     assert "--location-rule" not in legacy
     block_v1 = _driver_base_argv(tmp_path, {"LOCATION_RULE": "block_v1"})
-    assert not set(_LEGACY_LOCATION_FLAGS) & set(block_v1)
+    assert not set(_DISTRICT_DRAW_FLAGS) & set(block_v1)
     rule = block_v1.index("--location-rule")
     assert block_v1[rule : rule + 4] == [
         "--location-rule",
@@ -471,16 +472,17 @@ def test_block_v1_swaps_only_the_base_s_district_draw(tmp_path: Path) -> None:
         "0",
     ]
     # Everything else is the legacy command: the same inputs, pool and order,
-    # and the ladder both draws sample. The crosswalks differ: the legacy draw
-    # reads the pinned facts file's district rows, so it takes the crosswalk of
-    # their plan. block_v1 reads no district row, and keeps the 117th's.
+    # with the feed that ages the PUF donor and the ladder both draws sample. The
+    # crosswalks differ: the legacy draw reads the pinned facts file's district
+    # rows, so it takes the crosswalk of their plan. block_v1 reads no district
+    # row, and keeps the 117th's.
     crosswalk = "--congressional-district-vintage-crosswalk"
     location = {"--location-rule": 1, "--location-seed": 1, crosswalk: 1}
     assert _without(block_v1, location) == _without(
-        legacy, {**_LEGACY_LOCATION_FLAGS, crosswalk: 1}
+        legacy, {**_DISTRICT_DRAW_FLAGS, crosswalk: 1}
     )
-    ladder = "--block-ladder-artifact"
-    assert block_v1[block_v1.index(ladder) + 1] == legacy[legacy.index(ladder) + 1]
+    for flag in ("--ledger-facts", "--block-ladder-artifact"):
+        assert block_v1[block_v1.index(flag) + 1] == legacy[legacy.index(flag) + 1]
     assert [
         PurePosixPath(argv[argv.index(crosswalk) + 1]).name
         for argv in (legacy, block_v1)
@@ -498,7 +500,7 @@ def test_the_base_tool_accepts_the_driver_s_block_v1_command(tmp_path: Path) -> 
     args = builder._parse_args(argv[3:])
     assert args.location_rule == "block_v1"
     assert args.location_seed == 0
-    assert args.ledger_facts is None
+    assert args.ledger_facts == Path(argv[argv.index("--ledger-facts") + 1])
     assert not args.assign_congressional_districts
 
 

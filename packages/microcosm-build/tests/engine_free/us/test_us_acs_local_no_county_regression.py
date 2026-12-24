@@ -15,17 +15,23 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from microcosm.build.us_runtime.local_materialize_pool import (
-    LOCAL_MATERIALIZE_WORKERS_VARIABLE,
-)
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build import us_population_tier
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    passing_self_employment_identity,
+    serve_staging_frame,
+)
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
+
+#: The setting the materialize stage's pools read (``workers_setting`` of
+#: ``pool_planner.LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+LOCAL_MATERIALIZE_WORKERS = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
 _HT2 = "irs_soi.historic_table_2.state_broad_totals.v1"
 _CD = "irs_soi.congressional_district_2022.all_returns.v1"
@@ -132,8 +138,10 @@ def _input_specs():
     ]
     # Each state's Census PEP age rows (one all-ages row of the Vintage 2024
     # estimates), whose sum the compile takes as the state's population total
-    # (microcosm#1760, decision 4). Each total is the ladder's state total, so
-    # every district row keeps its ladder value.
+    # (microcosm#1760, decision 4). Each total is the ladder's state total,
+    # and each district's one ACS age band is its ladder population, so every
+    # district row, the sum of its nested band (microcosm#2036), keeps its
+    # ladder value.
     for state, total in _POPULATIONS["state"].items():
         rows.append(
             spec(
@@ -303,9 +311,15 @@ def test_no_county_materialization_matches_pre_county_surface(
     ):
         # The compile nests the SOI state and district rows and makes the
         # population rows from the ladder in one call (microcosm#1760); the
-        # stub keeps that step real.
+        # stub keeps that step real. The district age tier nests the bands
+        # before it, here in the oracle's one age row of each state.
+        nested = us_population_tier.with_nested_district_bands(
+            inputs,
+            _POPULATIONS["cd"],
+            state_record_set_spec_id="census_pep.v2024.state_resident_population_age.v1",
+        )
         return fiscal_targets._nest_soi_levels(
-            TargetRegistry(inputs, country="us"),
+            TargetRegistry(nested, country="us"),
             (),
             crosswalk=congressional_district_vintage_crosswalk,
             population_ladder=population_ladder,
@@ -336,10 +350,14 @@ def test_no_county_materialization_matches_pre_county_surface(
             layer_vintages={"county": "2020_census", "puma": "2020_puma"},
         ),
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
+    # Materialize reads the staging H5 in parts (tracker task 3.1 · 7); this
+    # fixture's frame stands for each.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
-        module, "_require_acs_self_employment_identity", lambda *_: None
+        module,
+        "_require_acs_self_employment_identity",
+        passing_self_employment_identity,
     )
     # microcosm#1019: the ACS take-up stage needs SPM-unit origin tags this
     # geography fixture does not carry; this test checks county hooks only.
@@ -348,14 +366,17 @@ def test_no_county_materialization_matches_pre_county_surface(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    # microcosm#1020/#1021/#1022: this fixture's staging summary records no
-    # immigration, work/disability, income-transfer, SSI disability-criteria or
-    # SNAP receipt-anchor stage; this test checks county hooks only.
+    # microcosm#1020/#1021/#1022/#1023: this fixture's staging summary records
+    # no immigration, work/disability, income-transfer, SSI disability-criteria,
+    # SNAP receipt-anchor or SPM-unit stage; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
+    monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)
+    # This geography fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_: None)
     # Nor does it record the staging's engine, which materialize refuses
     # (microcosm#1661); the release-tool tests cover that refusal.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
@@ -381,6 +402,14 @@ def test_no_county_materialization_matches_pre_county_surface(
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
+    # microcosm#1712 part B: likewise the SNAP take-up stage.
+    monkeypatch.setattr(module, "acs_local_snap_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_snap_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_snap_take_up", lambda *_: "stub")
     monkeypatch.setattr(module, "log", lambda *_: None)
 
     def materialize(_frame, specs, **_kwargs):
@@ -402,7 +431,7 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(
         module, "prepare_materialize_chunks", materialize_stand_in(module, materialize)
     )
-    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS_VARIABLE, "serial")
+    monkeypatch.setenv(LOCAL_MATERIALIZE_WORKERS, "serial")
     captured = {}
 
     def checkpoint(_struct, matrix, specs, roles, directory):

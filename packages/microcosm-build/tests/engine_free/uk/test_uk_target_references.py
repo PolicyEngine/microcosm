@@ -28,7 +28,9 @@ from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.ledger_targets import (
     LedgerTargetReference,
     compile_ledger_target_references,
+    reference_fact_selectors,
     restamp_reference_period,
+    selected_fact_filter,
 )
 from microcosm.build.target_reference_authoring import (
     TargetReferenceAuthoringConfig,
@@ -148,8 +150,10 @@ _TEST_PATHS = paths_for("microcosm-build")
 # parent cells of age-eligible 3- and 4-year-olds in England (its non-employee
 # cell is a diagnostic, María's ruling of 2026-11-24); microcosm#1868: + 2,
 # Scottish taxpayers' property income, count and amount, from the Scottish
-# Government's published 2023-24 shares of SPI Table 3.11's Scottish totals
-ACTIVE_REFERENCE_COUNT = 1721
+# Government's published 2023-24 shares of SPI Table 3.11's Scottish totals;
+# microcosm#1999: + 16, the same two totals split over eight merged SPI Table
+# 3.7 income bands by the SPI 2023-24 Public Use Tape's shares
+ACTIVE_REFERENCE_COUNT = 1737
 REGION_TIER_LEVEL = {code: level for level, code in UK_REGION_TIER}
 
 
@@ -308,12 +312,16 @@ def test_committed_surfaces_regenerate_from_pinned_feed(
         assert _LEDGER_FACT_FEED_PIN["facts_sha256"] == facts_sha256
         assert _LEDGER_FACT_FEED_PIN["manifest_sha256"] == manifest_sha256
         assert int(_LEDGER_FACT_FEED_PIN["fact_row_count"]) == expected_rows
+    # The digests and the row count describe the whole file, so the check
+    # holds no row; the generator below reads the file itself.
     artifact = load_ledger_consumer_artifact(
         artifact_path,
         expected_facts_sha256=facts_sha256,
         expected_manifest_sha256=manifest_sha256,
+        keep_fact=lambda fact: False,
     )
     assert artifact.fact_row_count == expected_rows
+    assert artifact.facts == ()
     facts_path = (
         artifact.path / "consumer_facts.jsonl"
         if artifact.path.is_dir()
@@ -346,9 +354,22 @@ def test_committed_surfaces_regenerate_from_pinned_feed(
     ]
     if surface == "local":
         arguments.extend(["--crosswalk", str(package / "local_area_crosswalk.json")])
-    subprocess.run(arguments, cwd=root, check=True)
+    run = subprocess.run(arguments, cwd=root, capture_output=True, text=True)
+    # The pre-build check reports only failing test names: carry the
+    # generator's own error into the failure.
+    assert run.returncode == 0, run.stderr
     for name in (references_name, membership_name):
         assert _sha256(generated / name) == _sha256(package / name), name
+    # The generator read every row of the pinned file and kept only the rows
+    # its selectors match.
+    counts = dict(
+        field.split("=")
+        for line in run.stdout.splitlines()
+        if line.startswith("fact_rows_read=")
+        for field in line.split()
+    )
+    assert int(counts["fact_rows_read"]) == expected_rows
+    assert 0 < int(counts["fact_rows_kept"]) < expected_rows
 
 
 def _contract_targets_by_id() -> dict[str, dict]:
@@ -588,22 +609,16 @@ def test_childcare_and_bus_references_compile_with_declared_provenance() -> None
         for reference in load_country_spec("uk").target_references
         if reference.family in {"hmrc_tfc", "dfe_funded_childcare", "dft_local_bus"}
     ]
-    facts = []
-    for line in feed.open():
-        fact = json.loads(line)
-        source_name = fact.get("source", {}).get("source_name") or fact.get(
-            "observed_measure", {}
-        ).get("source_name")
-        if source_name in {
-            "hmrc",
-            "dfe",
-            "dft",
-            "scotgov",
-            "welshgov",
-            "dfi_ni",
-            "nithc",
-        }:
-            facts.append(fact)
+    facts = load_ledger_consumer_artifact(
+        feed,
+        keep_fact=selected_fact_filter(
+            [
+                selector
+                for reference in references
+                for selector in reference_fact_selectors(reference)
+            ]
+        ),
+    ).facts
 
     from microcosm.build.uk_runtime.ledger_targets import apply_declared_uk_uprating
 
@@ -741,13 +756,14 @@ def test_dfe_extended_sum_refuses_the_suppressed_2024_member() -> None:
         for reference in load_country_spec("uk").target_references
         if reference.name == "dfe.funded_childcare.working_parent_children_2_to_4"
     )
-    facts = [json.loads(line) for line in feed.open() if '"source_name": "dfe"' in line]
-
     # Model year 2023 reads the January 2024 census, which has no working
     # parent "2 years" cell: restamping the row moves its observation period
     # with it (microcosm#1095 D5; the review of microcosm#1422).
     restamped = restamp_reference_period(reference, 2023)
     assert restamped.observation_period == "2024-01"
+    facts = load_ledger_consumer_artifact(
+        feed, keep_fact=selected_fact_filter(reference_fact_selectors(restamped))
+    ).facts
     with pytest.raises(ValueError, match="expected 2 members.*resolved 1"):
         compile_ledger_target_references(facts, [restamped], country="uk")
 
@@ -2081,6 +2097,7 @@ def test_current_national_compile_parity_regenerates_and_passes_with_pinned_feed
     from microcosm.build.uk_runtime.battery_bindings import (
         _load_ledger_compile_parity_fixture,
     )
+    from microcosm.build.uk_runtime.ledger_targets import uk_fact_filter
 
     configured = os.environ.get("CHRONICLE_UK_FACTS")
     if not configured:
@@ -2089,12 +2106,16 @@ def test_current_national_compile_parity_regenerates_and_passes_with_pinned_feed
     if path.is_file():
         path = path.parent
     pin = load_uk_chronicle_feed()
+    # The national compiles read only the facts the national references and
+    # their required diagnostics select, as the national build does (3.2 · 3).
     artifact = load_ledger_consumer_artifact(
         path,
         expected_facts_sha256=pin.facts_sha256,
         expected_manifest_sha256=pin.manifest_sha256,
+        keep_fact=uk_fact_filter(national=True, local=False),
     )
     assert artifact.fact_row_count == pin.fact_row_count
+    assert len(artifact.facts) < artifact.fact_row_count
     for spec in RECEIPTS:
         if spec.surface != "national":
             continue

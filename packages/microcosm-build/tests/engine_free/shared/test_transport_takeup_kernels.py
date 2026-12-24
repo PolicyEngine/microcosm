@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import replace
 
 import numpy as np
@@ -225,10 +226,11 @@ def test_neutral_kernel_contracts_and_idempotent_registration() -> None:
     registry = KernelRegistry()
     for _ in range(2):
         register_takeup_kernels(registry)
-    for kernel in (TAKEUP_GAP, TAKEUP_BANDS):
+    for kernel in (TAKEUP_GAP, TAKEUP_BANDS, TAKEUP_CELL_DIAGNOSTICS):
         assert isinstance(kernel, Kernel)
         assert "nz" not in kernel.ref
-        assert kernel.implementation_hash() == kernel.implementation_hash()
+        assert registry.get(kernel.ref) is kernel
+        assert re.fullmatch(r"[0-9a-f]{64}", kernel.implementation_hash())
         assert kernel.capabilities.consumes_se is False
 
 
@@ -414,6 +416,11 @@ def test_bands_ordered_with_each_bound_naming_its_scenario(
         }
         for payload in payloads
     }
+    assert {(row["name"], row["period"], row["metric"]) for row in bands["bands"]} == {
+        (name, period, metric)
+        for name, period in source_rows["S0"]
+        for metric in ("E", "A", "gap")
+    }
     for row in bands["bands"]:
         assert row["low"]["value"] <= row["baseline"]["value"] <= row["high"]["value"]
         assert row["baseline"]["scenario"] == "S0"
@@ -447,7 +454,9 @@ def test_equal_bounds_choose_first_scenario_label_deterministically(
     payloads = [
         _gap(tmp_path, values=[value] * 8, scenario=label) for label in ("Z", "S0", "A")
     ]
-    for row in decode_bands(_bands(payloads))["bands"]:
+    rows = decode_bands(_bands(payloads))["bands"]
+    assert len(rows) == len(_FACT_NAMES) * 3
+    for row in rows:
         assert row["low"]["scenario"] == "A"
         assert row["high"]["scenario"] == "A"
 

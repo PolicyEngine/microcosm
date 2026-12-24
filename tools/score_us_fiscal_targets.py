@@ -14,19 +14,37 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import build_us_fiscal_refresh_release as release
 import h5py
 import numpy as np
 import pandas as pd
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.calibrate import score_targets
 from microcosm.calibrate.diagnostics import write_calibration_diagnostics
 from microcosm.calibrate.solve import CalibrationResult
+from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
+
+
+def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--soi-population",
+        choices=("filers", "all-tax-units"),
+        default="filers",
+        help=(
+            "Score IRS SOI counts and amounts for filers (default). Filer scoring "
+            "requires both the voluntary filing flag and the ACA take-up flag, "
+            "and all four ACA price-response inputs or none. Use all-tax-units "
+            "to include nonfilers in every SOI comparison."
+        ),
+    )
 
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    add_soi_population_argument(parser)
     parser.add_argument(
         "--h5",
         type=Path,
@@ -147,15 +165,21 @@ def _legacy_period_dataset(
     name: str,
     *,
     period: int = release.PERIOD,
-) -> h5py.Dataset:
+) -> h5py.Dataset | None:
     obj = root[name]
     if isinstance(obj, h5py.Dataset):
         return obj
+    if name in ACA_PRICE_RESPONSE_INPUTS and not isinstance(obj, h5py.Group):
+        raise ValueError(f"legacy flat H5 root key {name!r} is not a dataset or group")
     period_key = str(period)
     if period_key in obj:
         child = obj[period_key]
         if isinstance(child, h5py.Dataset):
             return child
+        if name in ACA_PRICE_RESPONSE_INPUTS:
+            raise ValueError(f"legacy flat H5 key {child.name!r} is not a dataset")
+    elif name in ACA_PRICE_RESPONSE_INPUTS:
+        return None
     dataset_children = [
         child for child in obj.values() if isinstance(child, h5py.Dataset)
     ]
@@ -263,8 +287,15 @@ def _load_legacy_pe_flat_frame(
         for name in h5.keys():
             try:
                 dataset = _legacy_period_dataset(h5, name, period=period)
-                arrays[name] = _legacy_h5_values(dataset)
-            except ValueError as exc:
+                if dataset is not None:
+                    arrays[name] = _legacy_h5_values(dataset)
+            except (KeyError, OSError, ValueError) as exc:
+                # A dangling link or a failed dataset read also makes an
+                # existing ACA input unreadable for this period.
+                if name not in ACA_PRICE_RESPONSE_INPUTS and not isinstance(
+                    exc, ValueError
+                ):
+                    raise
                 skipped.append({"column": name, "reason": str(exc)})
 
     lengths_by_entity = _legacy_entity_lengths(arrays)
@@ -287,6 +318,10 @@ def _load_legacy_pe_flat_frame(
         table_columns[entity][name] = values
         if note == "inferred_by_unique_row_count":
             inferred_unknown_columns.setdefault(entity, []).append(name)
+
+    aca_inputs = set(ACA_PRICE_RESPONSE_INPUTS)
+    unread = aca_inputs.intersection(item["column"] for item in skipped_columns)
+    absent = aca_inputs.difference(arrays, unread)
 
     missing_weight = "household_weight" not in table_columns["household"]
     if missing_weight:
@@ -329,11 +364,24 @@ def _load_legacy_pe_flat_frame(
             for entity, columns in inferred_unknown_columns.items()
         },
         "skipped_columns": skipped_columns,
+        "unreadable_aca_price_response_inputs": sorted(unread),
+        "absent_aca_price_response_inputs": sorted(absent),
         "entity_row_counts": dict(lengths_by_entity),
         "dropped_zero_weight_households": dropped_zero_weight_households,
         "dropped_zero_weight_persons": dropped_zero_weight_persons,
     }
     return frame, metadata
+
+
+def _check_legacy_aca_inputs(layout: Mapping[str, Any], soi_population: str) -> None:
+    # With all four inputs absent, the engine uses the stored take-up flag.
+    # A failed read must not silently select that behavior for filers.
+    unread = layout.get("unreadable_aca_price_response_inputs")
+    if soi_population == "filers" and unread:
+        raise ValueError(
+            "legacy flat H5 has ACA price-response inputs that cannot be read: "
+            f"{', '.join(unread)}"
+        )
 
 
 def _drop_legacy_formula_owned_inputs(frame) -> tuple[object, dict[str, list[str]]]:
@@ -396,6 +444,7 @@ def score_frame(
     congressional_district_vintage_crosswalk: Path | None = None,
     target_materialization_cache_dir: Path | None = None,
     legacy_pe_flat_h5: bool = False,
+    soi_population: str = "filers",
 ) -> tuple[CalibrationResult, object, dict[str, object], dict[str, object]]:
     if congressional_district_vintage_crosswalk is None:
         congressional_district_vintage_crosswalk = (
@@ -428,13 +477,22 @@ def score_frame(
     )
     target_specs = target_registry.specs
 
-    target_profile_gate = release.target_profile_coverage_gate(
-        target_specs,
-        release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+    # The release's gates, through the gate battery's bindings.
+    target_profile_gate = release._national_gate_verdict(
+        "us_national_target_profile_coverage",
+        EvidenceContext(
+            artifacts={
+                "target_specs": target_specs,
+                "target_coverage_requirements": (
+                    release.US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                ),
+            }
+        ),
     )
     legacy_h5_layout: dict[str, object] = {}
     if legacy_pe_flat_h5:
         base_frame, legacy_h5_layout = _load_legacy_pe_flat_frame(h5)
+        _check_legacy_aca_inputs(legacy_h5_layout, soi_population)
     else:
         base_frame = release._load_frame(h5)
     legacy_formula_owned_inputs: dict[str, list[str]] = {}
@@ -445,11 +503,16 @@ def score_frame(
     base_frame, base_population_repair = release._with_base_population_mass_repair(
         base_frame
     )
-    base_population_gate = release._base_population_scale_gate(
-        base_frame,
-        mass_repair=base_population_repair,
+    base_population_gate = release._national_gate_verdict(
+        "us_national_base_population_scale",
+        EvidenceContext(
+            frame=base_frame,
+            artifacts={"base_population_mass_repair": base_population_repair},
+        ),
     )
-    health_input_gate = release._health_input_signal_gate(base_frame)
+    health_input_gate = release._national_gate_verdict(
+        "us_national_health_input", EvidenceContext(frame=base_frame)
+    )
     target_materialization_cache_context = (
         {
             "base_dataset_sha256": release._sha256(h5),
@@ -478,8 +541,10 @@ def score_frame(
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             target_materialization_cache_dir=target_materialization_cache_dir,
             target_materialization_cache_context=target_materialization_cache_context,
+            soi_population=soi_population,
         )
     )
+    compilation = {**compilation, "soi_population": soi_population}
     target_loss_weights = release._fiscal_target_loss_weights(registry)
     result = score_targets(
         target_frame,
@@ -546,6 +611,7 @@ def _summary_payload(
 ) -> dict[str, object]:
     return {
         "scored_at": datetime.now(UTC).isoformat(),
+        "soi_population": compilation["soi_population"],
         "h5": str(h5),
         "h5_sha256": release._sha256(h5),
         "ledger_facts": str(ledger_facts),
@@ -596,6 +662,7 @@ def main() -> None:
             args.congressional_district_vintage_crosswalk
         ),
         legacy_pe_flat_h5=args.legacy_pe_flat_h5,
+        soi_population=args.soi_population,
         target_materialization_cache_dir=(
             None
             if args.no_target_materialization_cache

@@ -16,11 +16,12 @@ can cut at the policyengine-uk version their checkout locks::
 
 ``dense-spine`` builds only the dense line's spine (microcosm#931): a
 release candidate at the local doctrine's geographic clones and FRS years
-(microcosm#1765), on the same pinned inputs, with the spine's per-node
-memory profile beside it, in
-``<cut>/dense-spine/``. It needs no reference, emitter or publication
-access, and it fetches every input but the Chronicle artifact. Once the
-spine is done it links the files a dense build binds, and the profile, into
+(microcosm#1765), on the same pinned inputs, in ``<cut>/dense-spine/``. The
+spine's build record holds each step's memory and CPU figures
+(``stage_resource_use``), and its checkpoint folder keeps them as each step
+ends. It needs no reference, emitter or publication access, and it fetches
+every input but the Chronicle artifact. Once the spine is done it links the
+files a dense build binds, and the step figures, into
 ``<cut>/dense-spine-handoff/`` and prints the command that uploads them to
 the build-inputs repository; like publication, that upload is a separate,
 deliberate call.
@@ -143,7 +144,7 @@ SPINE_INPUT_KEYS = frozenset(
         "frs_2022_23",
         "frs_2023_24",
         "frs_2024_25",
-        "spi_2022_23",
+        "spi_2023_24",
         "was_round_8",
         "etb_1977_2024",
         "nts_2002_2024",
@@ -402,7 +403,7 @@ def load_input_sources(
             else:
                 raise CutError(
                     f"{key}: no committed pin for {member}; every input must be "
-                    "pinned in source_stages.json, chronicle_feed.json or gates.json."
+                    "pinned in source_stages.json, chronicle_feed.json or checks.json."
                 )
         if raw.get("archive_sha256_pin") == "frs_release":
             acquisition = _frs_release_entry(frs_release, raw)["acquisition"]
@@ -789,13 +790,6 @@ class CutPaths:
         return self.dense_spine_dir / SPINE_NAME
 
     @property
-    def dense_spine_profile(self) -> Path:
-        """The dense spine's per-node memory profile. A node's record keeps
-        the message of a failure it raised, so it lies outside the spine's
-        folder and outside every git work tree (the work dir)."""
-        return self.cut / "dense-spine-profile"
-
-    @property
     def dense_spine_handoff(self) -> Path:
         return self.cut / "dense-spine-handoff"
 
@@ -858,6 +852,26 @@ class CutPaths:
         return self.build_files / f"{CANDIDATE_NAME}.release_cut_gates.json"
 
     @property
+    def calibration_check_results(self) -> Path:
+        """The national build's ``calibration`` part of the check results, in
+        ``build/``."""
+        return self.build_files / f"{CANDIDATE_NAME}.calibration.check_results.json"
+
+    @property
+    def national_check_results(self) -> Path:
+        """Certification's ``national`` part of the check results, in
+        ``build/``."""
+        return self.build_files / f"{CANDIDATE_NAME}.national.check_results.json"
+
+    @property
+    def national_release_check_results(self) -> Path:
+        """Certification's own checks, the ``national_release`` part of the
+        check results, in ``build/``."""
+        return (
+            self.build_files / f"{CANDIDATE_NAME}.national_release.check_results.json"
+        )
+
+    @property
     def certification(self) -> Path:
         """Certification's record, in ``build/``, where the build record's
         ``certification.expected_artifact`` names it."""
@@ -895,7 +909,6 @@ def spine_argv(
     staging_local_only: bool,
     spine_h5: Path | None = None,
     n_clones: int = 1,
-    stage_profile_dir: Path | None = None,
     frs_years: Sequence[str] | None = None,
 ) -> list[str]:
     """The spine command, every input taken from the verified inputs dir.
@@ -917,7 +930,7 @@ def spine_argv(
         python,
         str(REPO_ROOT / "tools/build_uk_frs_spine.py"),
         "--frs-raw-dir", str(paths.inputs / f"frs_{anchor}"),
-        "--spi-tab", tab("spi_2022_23", "put2223uk.tab"),
+        "--spi-tab", tab("spi_2023_24", "put2324uk.tab"),
         "--hmrc-ods", tab("hmrc", "Collated_Tables_3_1_to_3_11_2324.ods"),
         "--was-tab", tab("was_round_8", "was_round_8_hhold_eul_may_2025_230525.tab"),
         "--was-person-tab",
@@ -951,8 +964,6 @@ def spine_argv(
                 argv.append(
                     f"--frs-raw-dir={vintage}={paths.inputs / f'frs_{vintage}'}"
                 )
-    if stage_profile_dir is not None:
-        argv += ["--stage-profile-dir", str(stage_profile_dir)]
     if staging_local_only:
         argv.append("--staging-local-only")
     return argv
@@ -963,8 +974,7 @@ def dense_spine_argv(
 ) -> list[str]:
     """The dense line's spine (microcosm#931): a release candidate at the
     local doctrine's geographic clones and FRS years (microcosm#1765), the
-    local recipe, with the per-node memory profile the plan's guard reads.
-    Its telemetry stays local. ``min_memory_gib`` is the memory floor this
+    local recipe. Its telemetry stays local. ``min_memory_gib`` is the memory floor this
     command was given, which the spine build holds too (microcosm#1815);
     without it the spine build holds its own default."""
 
@@ -979,7 +989,6 @@ def dense_spine_argv(
         staging_local_only=True,
         spine_h5=paths.dense_spine_h5,
         n_clones=UK_LOCAL_CLONE_COUNT,
-        stage_profile_dir=paths.dense_spine_profile,
         frs_years=UK_LOCAL_FRS_YEARS,
     )
     if min_memory_gib is not None:
@@ -1124,8 +1133,16 @@ def spine_sha256(paths: CutPaths, h5: Path | None = None) -> str | None:
         return None
 
 
+def spine_check_results(h5: Path) -> Path:
+    """The household base's own part file of check results, which the spine
+    build writes beside its H5 and binds in its build sidecar."""
+
+    return h5.with_suffix(".spine.check_results.json")
+
+
 def spine_done(paths: CutPaths, h5: Path | None = None) -> tuple[bool, str]:
-    """A complete spine: H5, sidecars, matching digest, shippable gate report.
+    """A complete spine: H5, sidecars, matching digest, and its own checks
+    finished without a stop, as its ``spine`` part file records them.
 
     ``h5`` names another spine of the cut (the dense spine's); by default the
     national cut's.
@@ -1142,9 +1159,18 @@ def spine_done(paths: CutPaths, h5: Path | None = None) -> tuple[bool, str]:
         return False, "spine .sha256 sidecar is missing"
     if _sha256_file(h5) != recorded:
         return False, "spine H5 does not match its .sha256 sidecar"
-    gates = _read_json(h5.with_suffix(".spine_gates.json")) or {}
-    if gates.get("shippable") is not True:
-        return False, "spine gate report is not shippable"
+    results = spine_check_results(h5)
+    if not results.exists():
+        return False, f"spine check results {results.name} are missing"
+    parts = (_read_json(results) or {}).get("parts") or []
+    part = next(
+        (row for row in parts if isinstance(row, dict) and row.get("part") == "spine"),
+        {},
+    )
+    if part.get("stopped_at") is not None:
+        return False, f"spine checks stopped at {part['stopped_at']}"
+    if part.get("finished") is not True:
+        return False, "spine checks did not finish"
     return True, f"spine {recorded}"
 
 
@@ -1155,7 +1181,7 @@ def national_done(paths: CutPaths) -> tuple[bool, str]:
     for path in (
         paths.candidate_h5,
         paths.build_files / "calibration_diagnostics.json",
-        paths.build_files / f"{CANDIDATE_NAME}.terminal_gates.json",
+        paths.calibration_check_results,
         paths.build_files / "national_target_registry.json",
         paths.build_files / "national_contract_registry.json",
     ):
@@ -1739,16 +1765,21 @@ def run_spine(runner: Runner, *, staging_local_only: bool, retry: bool = False) 
 
 _SPINE_STEM = SPINE_NAME.removesuffix(".h5")
 #: What a dense build binds from a spine it did not build: the H5
-#: (``--input-h5``), its digest (``--input-sha256``), its build sidecar and
-#: its gate report.
+#: (``--input-h5``), its digest (``--input-sha256``), its build sidecar, its
+#: gate report, and the part file of its own checks, which the sidecar binds
+#: and stage ``calibration.household_base`` reads beside it.
 DENSE_SPINE_BOUND_FILES = (
     SPINE_NAME,
     f"{SPINE_NAME}.sha256",
     f"{_SPINE_STEM}.build.json",
     f"{_SPINE_STEM}.spine_gates.json",
+    f"{_SPINE_STEM}.spine.check_results.json",
 )
 #: Handed over beside them when the spine wrote it: the HMRC replay report.
 DENSE_SPINE_EXTRA_FILES = (f"{_SPINE_STEM}.hmrc_replay.json",)
+#: The name the spine build's figures file, each step's memory and CPU
+#: figures, is handed over under.
+DENSE_SPINE_FIGURES_NAME = f"{_SPINE_STEM}.stage_resource_use.json"
 
 
 def run_dense_spine(
@@ -1756,8 +1787,8 @@ def run_dense_spine(
 ) -> None:
     """Build the dense line's spine once; resumable like every step.
 
-    An unfinished attempt is kept. With ``--retry-spine`` it moves aside
-    with its memory profile, so a profile never mixes two attempts.
+    An unfinished attempt is kept. With ``--retry-spine`` it moves aside,
+    with its checkpoint folder and the step figures there.
     """
 
     paths = runner.paths
@@ -1765,12 +1796,7 @@ def run_dense_spine(
     if done:
         runner.log(f"[dense-spine] done: {detail}")
         return
-    started = [
-        path
-        for path in (paths.dense_spine_dir, paths.dense_spine_profile)
-        if path.exists() and any(path.iterdir())
-    ]
-    if started:
+    if paths.dense_spine_dir.exists() and any(paths.dense_spine_dir.iterdir()):
         if not retry:
             raise CutError(
                 f"{paths.dense_spine_dir} holds an unfinished spine attempt "
@@ -1778,13 +1804,12 @@ def run_dense_spine(
                 "fresh one."
             )
         stamp = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
-        for path in (paths.dense_spine_dir, paths.dense_spine_profile):
-            if path.exists():
-                aside = path.with_name(f"{path.name}.failed-{stamp}")
-                path.rename(aside)
-                runner.log(f"[dense-spine] moved the unfinished attempt to {aside}")
+        aside = paths.dense_spine_dir.with_name(
+            f"{paths.dense_spine_dir.name}.failed-{stamp}"
+        )
+        paths.dense_spine_dir.rename(aside)
+        runner.log(f"[dense-spine] moved the unfinished attempt to {aside}")
     paths.dense_spine_dir.mkdir(parents=True, exist_ok=True)
-    paths.dense_spine_profile.mkdir(mode=0o700, parents=True, exist_ok=True)
     runner.run(
         "dense-spine",
         dense_spine_argv(paths, python=runner.python, min_memory_gib=min_memory_gib),
@@ -1794,15 +1819,32 @@ def run_dense_spine(
         raise CutError(f"the dense spine finished but is not usable: {detail}")
 
 
+def _dense_spine_figures(paths: CutPaths) -> Path | None:
+    """The dense spine's figures file, each step's memory and CPU figures:
+    the newest in its checkpoint folder, by build ID, or None."""
+
+    from microcosm.build.uk_runtime.rowwise_staging import (
+        STAGE_RESOURCE_USE_DIRECTORY,
+    )
+    from microcosm.build.uk_runtime.spine_build import spine_checkpoint_directory
+
+    figures = (
+        spine_checkpoint_directory(paths.dense_spine_h5, None)
+        / STAGE_RESOURCE_USE_DIRECTORY
+    )
+    if not figures.is_dir():
+        return None
+    files = sorted(path for path in figures.glob("*.json") if path.is_file())
+    return files[-1] if files else None
+
+
 def dense_spine_handoff(paths: CutPaths) -> list[Path]:
-    """Link a done dense spine's files and its memory profile into
+    """Link a done dense spine's files and its step figures into
     ``<cut>/dense-spine-handoff/``, the folder the printed upload sends.
 
     Nothing leaves the machine here. Hard links take no space; a filesystem
     without them gets copies. Returns the handed-over files.
     """
-
-    from microcosm.build.stage_profile import STAGE_PROFILE_FILENAME
 
     done, detail = spine_done(paths, paths.dense_spine_h5)
     if not done:
@@ -1811,15 +1853,17 @@ def dense_spine_handoff(paths: CutPaths) -> list[Path]:
     missing = [path.name for path in required if not path.is_file()]
     if missing:
         raise CutError(f"the dense spine lacks {', '.join(missing)}.")
-    optional = [
-        *(paths.dense_spine_dir / name for name in DENSE_SPINE_EXTRA_FILES),
-        paths.dense_spine_profile / STAGE_PROFILE_FILENAME,
-    ]
+    optional = [paths.dense_spine_dir / name for name in DENSE_SPINE_EXTRA_FILES]
     handoff = paths.dense_spine_handoff
     handoff.mkdir(parents=True, exist_ok=True)
-    files = [*required, *(path for path in optional if path.is_file())]
-    for source in files:
-        target = handoff / source.name
+    handed = {
+        source: source.name for source in [*required, *optional] if source.is_file()
+    }
+    figures = _dense_spine_figures(paths)
+    if figures is not None:
+        handed[figures] = DENSE_SPINE_FIGURES_NAME
+    for source, name in handed.items():
+        target = handoff / name
         if target.exists():
             if target.samefile(source):
                 continue
@@ -1829,7 +1873,7 @@ def dense_spine_handoff(paths: CutPaths) -> list[Path]:
             os.link(source, target)
         except OSError:
             shutil.copy2(source, target)
-    return [handoff / source.name for source in files]
+    return [handoff / name for name in handed.values()]
 
 
 def dense_spine_upload_command(paths: CutPaths) -> str:
@@ -2111,7 +2155,14 @@ def run_certify(runner: Runner) -> dict[str, Any]:
     # Certification chains its Logbook row on the build's own row; refused
     # here before the step starts.
     national_logbook_row(paths)
-    _set_aside(runner, "certify", paths.release_cut_gates, paths.certification)
+    _set_aside(
+        runner,
+        "certify",
+        paths.release_cut_gates,
+        paths.national_release_check_results,
+        paths.national_check_results,
+        paths.certification,
+    )
     runner.run("certify", certify_argv(paths, python=runner.python))
     # tools/certify_build.py prints the assembly's summary last.
     summary = _last_json_object((paths.logs / "certify.log").read_text())

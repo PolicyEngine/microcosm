@@ -39,19 +39,20 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
+from microcosm.build.check_run import StageResult
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import (
     EvidenceContext,
+    GatePhaseReport,
     _gates_binding_payload,
     _json_safe,
-    evaluate_phase,
     gate_phase_report_payload,
+    part_manifest,
 )
 from microcosm.build.target_materialization import assert_calibration_input_finite
 from microcosm.calibrate import TargetRegistry, build_constraint_matrix
@@ -84,31 +85,34 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
+from ..check_registry import check_bindings
 from . import (
     calibration_run,
     full_measure,
     full_targets,
     ledger_targets,
+    loss_families,
     measure_simulation,
     national_calibration,
     national_doctrine,
 )
 from . import support_floor as support_floor_rules
-from .battery_bindings import UK_GATE_REGISTRY, uk_gate_registry_modules
-from .calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS,
-    uk_local_gate_scope_exclusions,
-)
+from .battery_bindings import uk_gate_registry_modules
 from .cgt_projection import UK_CGT_PROJECTION_ARTIFACT_KEY
 from .content_identity import uk_frame_content_identity
 from .diagnostics import uk_target_geography_levels
 from .full_targets import CHRONICLE_SOURCE_CODEC, load_uk_national_target_inputs
-from .gate_scopes import uk_scoped_gate_manifest
 from .graph_build import SPINE_PROVENANCE_TYPE
 from .graph_calibration import (
     UKCalibrationNodes,
     UKGraphCalibrationConfig,
     uk_calibration_nodes,
+)
+from .graph_check_runs import (
+    CHECK_RESULTS_STAGE_TYPE,
+    NODE_RUN_RELEASE_ID,
+    finish_part,
+    run_stage_in_node,
 )
 from .graph_population import context_frame, population_columns, population_slices
 from .graph_targets import (
@@ -134,12 +138,17 @@ from .rowwise_posture import (
     UK_ROWWISE_NATIONAL_POSTURE,
     UKRowwisePosture,
 )
-from .spine_posture import require_national_spine
 from .target_sets import uk_target_level
 from .weight_year import uk_dataset_year_frame, uk_weight_projection_factor
 
 NATIONAL_TARGET_TYPE = ArtifactType("microcosm.uk.national-target-registry", 1)
-NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 1)
+#: Version 2 names the ``part`` it evaluated in place of version 1's
+#: ``policy_suffix``, ``scope`` and ``scope_exclusions`` (1.1 · 4).
+NATIONAL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.national-gate-report", 2)
+#: The national check node's saved stage: one unfinished ``calibration`` part
+#: file holding ``calibration.end``.
+NATIONAL_CHECK_RESULTS_TYPE = CHECK_RESULTS_STAGE_TYPE
+NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION = 2
 NATIONAL_EVIDENCE_TYPE = ArtifactType("microcosm.uk.national-calibration-evidence", 1)
 NATIONAL_READBACK_TYPE = ArtifactType("microcosm.uk.national-export-readback", 1)
 NATIONAL_MATERIALIZATION = "uk_national_measure"
@@ -261,20 +270,26 @@ NATIONAL_TARGETS_NODE = "uk.full.national_targets"
 NATIONAL_PROBLEM_NODE = "uk.full.national_problem"
 NATIONAL_GATES_NODE = "uk.full.gates.calibrated"
 NATIONAL_READBACK_NODE = "uk.full.national.readback"
-#: The bound spine's build sidecar, the source the bound checkpoint
-#: authenticates against its frame; the national problem reads it for the
-#: spine's roster and clone count (microcosm#931).
-SPINE_SIDECAR_SOURCE = "uk_spine_evidence"
+#: The stage the national check node runs, after ``calibration.household_base``,
+#: which the build runs before its graph.
+NATIONAL_GATE_STAGE = "calibration.end"
+#: The conditions every run of the national build's calibration part states:
+#: the entries that apply to the national build run, and it reads its
+#: household base from a file. Its runs are never a release candidate and
+#: never reduced.
+NATIONAL_CHECK_CONDITIONS: Mapping[str, bool] = MappingProxyType(
+    {"uk_household_base_from_file": True, "uk_national_role": True}
+)
 
 
 def uk_national_gate_manifest(posture: UKRowwisePosture = UK_ROWWISE_NATIONAL_POSTURE):
-    """The calibration-seam scope, filtered from the declared spec."""
+    """The posture's part of ``uk/checks.json`` (``calibration`` for the seam)."""
 
-    return uk_scoped_gate_manifest(
-        tuple(posture.gate_scope),
-        phases=("terminal",),
-        policy_suffix=posture.gate_policy_suffix,
-    )
+    return _uk_part_manifest(posture.gate_part)
+
+
+def _uk_part_manifest(part: str):
+    return part_manifest(load_country_spec("uk").gates, part)
 
 
 def uk_national_graph(
@@ -290,26 +305,22 @@ def uk_national_graph(
     """Append the national line to a bound spine checkpoint graph.
 
     ``spine`` must end in a node that emits the bound spine's provenance
-    artifact and reads its build sidecar
-    (:class:`~.graph_build.UKBoundSpineKernel`): the national line solves the
-    checkpoint as bound, never a sampled or cloned pool, and its problem reads
-    the same sidecar to refuse a spine it cannot build on (microcosm#931).
+    artifact (:class:`~.graph_build.UKBoundSpineKernel`): the national line
+    solves the checkpoint as bound, never a sampled or cloned pool. The build
+    refuses a spine it cannot build on before the graph, in stage
+    ``calibration.household_base`` (microcosm#931).
     """
 
     if posture.role != "national":
         raise ValueError("uk_national_graph composes the national posture only.")
     holder = spine.node(spine_population)
-    if (
-        not any(
-            output.name == "spine_provenance" and output.type == SPINE_PROVENANCE_TYPE
-            for output in holder.artifact_outputs
-        )
-        or SPINE_SIDECAR_SOURCE not in holder.sources
+    if not any(
+        output.name == "spine_provenance" and output.type == SPINE_PROVENANCE_TYPE
+        for output in holder.artifact_outputs
     ):
         raise ValueError(
             "The national line requires a bound spine checkpoint population "
-            "that emits its spine_provenance artifact and reads its build "
-            f"sidecar ({SPINE_SIDECAR_SOURCE})."
+            "that emits its spine_provenance artifact."
         )
     review_date = date.today().isoformat() if review_date is None else review_date
     date.fromisoformat(review_date)
@@ -349,9 +360,6 @@ def uk_national_graph(
             UKNationalProblemKernel.ref,
             population=spine_population,
             inputs=slices,
-            # The bound spine's build sidecar, for the refusal that runs
-            # before anything is resolved (microcosm#931).
-            sources=(SPINE_SIDECAR_SOURCE,),
             params={
                 "time_period": str(config.time_period),
                 "target_weight_rule": doctrine.target_weight_rule,
@@ -392,10 +400,10 @@ def uk_national_graph(
                 "time_period": str(config.time_period),
                 "review_date": review_date,
                 "gate_posture": posture.gate_posture,
-                "gate_policy_suffix": posture.gate_policy_suffix,
-                # The scope the kernel evaluates is the posture's, read from
-                # the node; the manifest digest below pins its compilation.
-                "gate_scope": canonical_json(list(posture.gate_scope)).decode(),
+                # The part of uk/checks.json the kernel evaluates is the
+                # posture's, read from the node; the manifest digest below
+                # pins its compilation.
+                "gate_part": posture.gate_part,
                 "gate_manifest": canonical_json(_gates_binding_payload(gates)).decode(),
                 "doctrine": canonical_json(
                     national_doctrine_payload(doctrine)
@@ -416,6 +424,7 @@ def uk_national_graph(
             artifact_outputs=(
                 ArtifactOutput("gate_report", NATIONAL_GATE_REPORT_TYPE),
                 ArtifactOutput("calibration_evidence", NATIONAL_EVIDENCE_TYPE),
+                ArtifactOutput("check_results", NATIONAL_CHECK_RESULTS_TYPE),
             ),
             description="Evaluate the calibration-seam gate scope on the calibrated national population.",
         )
@@ -489,7 +498,11 @@ class _NationalKernel(KernelBase):
         import microcosm.calibrate.matrix as calibrate_matrix
         import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
         import microcosm.calibrate.target_sets as calibrate_target_sets
-        from microcosm.build import chronicle_epoch, declared_registers
+        from microcosm.build import (
+            chronicle_epoch,
+            declared_registers,
+            reviewed_exclusions,
+        )
 
         from . import graph_targets, receipt_counts, target_sets, weighted_integrity
         from .target_compile_modules import uk_target_compile_modules
@@ -509,9 +522,10 @@ class _NationalKernel(KernelBase):
             national_calibration,
             national_doctrine,
             # national_doctrine computes the problem's loss weights with the
-            # shared rules (microcosm#1729): an edit to a shared rule must
-            # re-key the national problem.
+            # shared rules (microcosm#1729), on the loss families the UK
+            # declares: an edit to either must re-key the national problem.
             calibrate_target_loss_rules,
+            loss_families,
             # The national problem writes each row's level, which the
             # declared UK level rule gives (uk/spec/target_sets.yaml through the
             # shared target sets, microcosm#1759).
@@ -532,9 +546,12 @@ class _NationalKernel(KernelBase):
             # full_targets takes its exclusion clock from here; hashed
             # directly, as the dense target kernels do. Its input-mass gate
             # counts source households with receipt_counts (microcosm#1095),
-            # hashed beside it so every import it makes is hashed.
+            # hashed beside it so every import it makes is hashed, with the
+            # shared reviewed exclusions its receipts' windows come from
+            # (microcosm#2088).
             weighted_integrity,
             receipt_counts,
+            reviewed_exclusions,
             *uk_target_compile_modules(),
             # What both kernels also compute through (microcosm#931): the
             # Chronicle schema versions and fact-key epochs the facts are
@@ -664,9 +681,9 @@ def materialize_uk_national_rows(
     :func:`~.full_measure.resolve_uk_full_measures` runs (one block, no local
     grains), on a frame that must hold one geographic clone: the national
     line builds at K = 1 (microcosm#931). Without one (``None``) the register
-    materialises from the frame's own columns, the seam's
-    ``measure_resolver=None`` route: the hermetic tests' path, and a
-    data-only environment's.
+    materialises from the frame's own columns, as scoring does with no
+    resolved measures (``prepare_uk_target_frame`` with ``resolution=None``):
+    the hermetic tests' path, and a data-only environment's.
     """
 
     if resolver_factory is None:
@@ -706,43 +723,15 @@ def materialize_uk_national_rows(
     return prepared, restore, rows, dict(evidence)
 
 
-def require_national_bound_spine(sidecar_path: str | Path) -> None:
-    """Refuse a bound spine the national line cannot build on (microcosm#931).
-
-    The national line builds on a geography-first spine of one geographic
-    clone. ``sidecar_path`` is the bound spine's build sidecar, which the
-    bound checkpoint authenticated against its frame (its clone count among
-    what it holds to the frame's); this reads only the sidecar's roster and
-    clone count and refuses the spine through
-    :func:`~microcosm.build.uk_runtime.spine_posture.require_national_spine`,
-    whose sentence names K and what the roster lacks, never a row count, an
-    id or a value; a sidecar that is not JSON is refused in the sentence that
-    refuses one that is not a JSON object. The national problem, the first
-    national node that reads the bound frame, calls it before it reads the
-    frame or resolves anything.
-    """
-
-    try:
-        sidecar = json.loads(Path(sidecar_path).read_bytes())
-    except (json.JSONDecodeError, UnicodeError):
-        raise ValueError(
-            "The national line builds only on a bound spine whose build "
-            "sidecar is a JSON object (microcosm#931)."
-        ) from None
-    require_national_spine(sidecar)
-
-
 class UKNationalProblemKernel(_NationalKernel):
     """One ordered national problem with the doctrine bound into it.
 
     ``resolver_factory`` is instance state like the gate kernels' coverage
     engine: the engine identity the run stands on is provenance recorded by
     the driver, and the dependency declaration on the capabilities binds the
-    installed engine version into the node key. The first national node that
-    reads the bound frame, it refuses, before anything else, a bound spine
-    that is not geography-first or not of one geographic clone, by the
-    spine's build sidecar (:func:`require_national_bound_spine`,
-    microcosm#931).
+    installed engine version into the node key. The build refuses a bound
+    spine that is not geography-first or not of one geographic clone before
+    the graph, in stage ``calibration.household_base`` (microcosm#931).
     """
 
     ref = "uk.full.national_problem@1"
@@ -752,6 +741,7 @@ class UKNationalProblemKernel(_NationalKernel):
 
     def implementation_hash(self) -> str:
         import microcosm.calibrate.monetary_binding as monetary_binding
+        from microcosm.diagnostics import check_constants
         from microcosm.frame import materialize as frame_materialize
         from microcosm.frame import shared_columns as frame_shared_columns
         from microcosm.frame import table_copies as frame_table_copies
@@ -810,6 +800,7 @@ class UKNationalProblemKernel(_NationalKernel):
                         national_frame,
                         uc_target_measurements,
                         gate_battery,
+                        check_constants,
                         monetary_binding,
                         frame_materialize,
                         frame_shared_columns,
@@ -820,7 +811,6 @@ class UKNationalProblemKernel(_NationalKernel):
         ).hexdigest()
 
     def run(self, context: KernelContext) -> KernelResult:
-        require_national_bound_spine(context.sources[SPINE_SIDECAR_SOURCE])
         frame = context_frame(context)
         registry_document = _registry_artifact(context)
         with tempfile.TemporaryDirectory(
@@ -921,9 +911,11 @@ def encode_uk_national_problem(
             f"{item.target.key}: {item.reason}" for item in problem.skipped
         )
         raise ValueError("National constraints failed to compile: " + failures)
-    clean = restore(prepared)
-    for entity in frame.entities:
-        pd.testing.assert_frame_equal(clean.table(entity), frame.table(entity))
+    # The restored frame holds the frame's own tables, which share their
+    # columns with the adapter's working tables, and restore refuses a raw
+    # write into any of them. Comparing the tables with the frame's would
+    # compare each column with itself.
+    restore(prepared)
     if len(problem.targets) != len(compiled.specs):
         raise ValueError(
             "UK national calibration matrix did not contain every activated "
@@ -946,7 +938,7 @@ def encode_uk_national_problem(
         floor_receipt = applied.receipt
     families = [spec.family for spec in registry.specs]
     rule = str(doctrine["target_weight_rule"])
-    # loss_family_equal places a split family's rows by contract target
+    # The loss-family rules place a split family's rows by contract target
     # (microcosm#1710); the register family stays every row's family below.
     target_loss_weights = uk_national_target_loss_weights(
         families,
@@ -1133,12 +1125,8 @@ def decode_national_result(context: KernelContext, frame: Frame):
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         context.artifacts["result"].payload, frame=initial_frame, problem=problem
@@ -1168,25 +1156,27 @@ class UKNationalGateKernel(_NationalKernel):
         import microcosm.calibrate.registry as calibrate_registry
         import microcosm.calibrate.solve as calibrate_solve
         import microcosm.calibrate.target as calibrate_target
+        from microcosm.diagnostics import check_constants, check_results
         from microcosm.frame import table_copies as frame_table_copies
 
-        from .. import declared_registers, gate_battery, gates
+        from .. import check_run, declared_registers, gate_battery, gates
         from . import (
             battery_bindings,
             cgt_projection,
             diagnostics,
-            donor_uprating,
+            donor_aging,
             etb_services,
-            gate_scopes,
             geographic_clones,
+            graph_check_runs,
             graph_population,
             graph_targets,
             national_frame,
             receipt_counts,
+            spi_support,
             weighted_integrity,
         )
 
-        # The battery evaluates whichever gates its node's gate scope names,
+        # The battery evaluates whichever part of the check file its node names,
         # so it keys on everything the gate registry's bindings compute
         # through (uk_gate_registry_modules; microcosm#931 ruling 6). Its own
         # code also computes through the shared gates' evaluators (gates),
@@ -1195,7 +1185,7 @@ class UKNationalGateKernel(_NationalKernel):
         # the frame it rebuilds (graph_population, national_frame), the
         # manifest's effective sample size (calibrate.solve), the admin
         # totals' derived anchors (etb_services), the CGT projection
-        # (cgt_projection, donor_uprating) and the canonical encoding of its
+        # (cgt_projection, donor_aging) and the canonical encoding of its
         # artifacts (microcosm#931). Its support-family fold reads the
         # geographic clone index columns the national frame carries from a
         # clone-first spine, by the names geographic_clones gives them
@@ -1206,10 +1196,15 @@ class UKNationalGateKernel(_NationalKernel):
                     "code": source_hash(
                         type(self),
                         sys.modules[__name__],
+                        # The check run its stage runs in, and the saved
+                        # file it returns.
+                        graph_check_runs,
+                        check_run,
+                        check_results,
                         gate_battery,
+                        check_constants,
                         battery_bindings,
                         calibration_run,
-                        gate_scopes,
                         weighted_integrity,
                         # The reviewed exclusions' strict reader and windows
                         # (microcosm#1759).
@@ -1233,7 +1228,9 @@ class UKNationalGateKernel(_NationalKernel):
                         national_frame,
                         etb_services,
                         cgt_projection,
-                        donor_uprating,
+                        donor_aging,
+                        # The export's band flag uses the SPI channel names.
+                        spi_support,
                         canonical_json,
                         *uk_gate_registry_modules(),
                     ),
@@ -1251,14 +1248,13 @@ class UKNationalGateKernel(_NationalKernel):
         )
         national = solved_national_registry(registry_document, measure_exclusions)
         doctrine = json.loads(str(context.params["doctrine"]))
-        scope = tuple(
-            str(gate) for gate in json.loads(str(context.params["gate_scope"]))
-        )
-        gates = uk_scoped_gate_manifest(
-            scope,
-            phases=("terminal",),
-            policy_suffix=str(context.params["gate_policy_suffix"]),
-        )
+        part = str(context.params["gate_part"])
+        gates = _uk_part_manifest(part)
+        # The node runs the part's last stage; the build ran the household
+        # base's before the graph.
+        stage = NATIONAL_GATE_STAGE
+        if stage not in gates.phases:
+            raise ValueError(f"UK national check part {part!r} has no stage {stage!r}.")
         if (
             canonical_json(_gates_binding_payload(gates)).decode()
             != context.params["gate_manifest"]
@@ -1297,24 +1293,32 @@ class UKNationalGateKernel(_NationalKernel):
             ),
             "release_line": "national",
         }
-        report = evaluate_phase(
+        # The stage runs in a check run of the node's own, which records it
+        # without stopping; the build carries the saved stage into the part it
+        # finishes after the graph (graph_check_runs).
+        result, saved = run_stage_in_node(
             gates,
-            "terminal",
-            EvidenceContext(frame=frame, artifacts=artifacts),
-            registry=UK_GATE_REGISTRY,
+            part,
+            stage,
+            release_id=NODE_RUN_RELEASE_ID,
+            release_candidate=False,
+            reduced_build=None,
+            synthetic_smoke=False,
+            conditions=NATIONAL_CHECK_CONDITIONS,
+            evidence=EvidenceContext(frame=frame, artifacts=artifacts),
+            registry=check_bindings("uk"),
         )
-        blocking = report.blocking_outcomes(release_candidate=False)
+        report = GatePhaseReport(stage, tuple(result.outcomes.values()))
+        blocking = result.blocking
         report_payload = gate_phase_report_payload(report, gates=gates)
         payload = {
-            "schema_version": 1,
+            "schema_version": NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION,
             "kind": "uk_national_gate_report",
             "posture": str(context.params["gate_posture"]),
-            "policy_suffix": str(context.params["gate_policy_suffix"]),
-            "scope": list(scope),
-            "scope_exclusions": dict(UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS),
+            "part": part,
             "report": report_payload,
             "aggregate_admin_measurement": _json_safe(admin_receipt),
-            "blocking": [outcome.entry.id for outcome in blocking],
+            "blocking": list(blocking),
             "artifact_permitted": not blocking,
             "artifacts": {name: value.key for name, value in context.artifacts.items()},
         }
@@ -1330,6 +1334,7 @@ class UKNationalGateKernel(_NationalKernel):
             artifacts={
                 "gate_report": canonical_json(_json_safe(payload)),
                 "calibration_evidence": canonical_json(evidence),
+                "check_results": saved,
             },
             receipt={"outcome": "pass" if not blocking else "fail"},
         )
@@ -1347,10 +1352,12 @@ class UKNationalReadbackKernel(KernelBase):
         from .. import artifact_files, trace
         from . import (
             content_identity,
+            frs_area_draw_columns,
             geography_ladder,
             graph_population,
             hmrc_uprating,
             national_frame,
+            spi_support,
             weight_year,
         )
 
@@ -1365,6 +1372,8 @@ class UKNationalReadbackKernel(KernelBase):
             type(self),
             content_identity,
             national_frame,
+            frs_area_draw_columns,
+            spi_support,
             weight_year,
             artifact_files,
             trace,
@@ -1511,12 +1520,8 @@ def national_result_from_manifest(
         problem_sha256=problem.sha256,
         entity_ids=_axis(frame),
     )
-    initial_frame = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
-        frame.schema,
-        {"household": problem.problem.initial_weights},
-        frame.strata,
-        metadata=frame.metadata,
+    initial_frame = frame.replace_tables(
+        weights={"household": problem.problem.initial_weights}, mass_log=()
     )
     result = decode_calibration_result(
         store.load_bytes(dense["result"]), frame=initial_frame, problem=problem
@@ -1546,18 +1551,30 @@ def replay_uk_national_gate_battery(
     report_path: Path,
     release_id: str,
     diagnostics_sha256: str,
+    household_base: StageResult | None,
     posture: UKRowwisePosture = UK_ROWWISE_NATIONAL_POSTURE,
 ) -> dict[str, object]:
-    """Persist and enforce the seam battery from the graph's phase report.
+    """Write ``terminal_gates.json`` from the household-base stage and the
+    graph's ``calibration.end`` report.
 
-    The graph evaluated the gates once (``uk.full.gates.calibrated``); the
-    battery is replayed from that stored phase report through the same
-    write-then-block boundary the seam used (``GateBatteryRun.record_phase``,
-    microcosm#901), the diagnostics digest measured from the written file
-    rides its attestation, and the scoped trio is grafted exactly as the
-    seam grafted it. A blocking outcome raises
-    :class:`~microcosm.build.gate_battery.GateBatteryBlockedError` after the
-    report, block included, is on disk.
+    The build ran stage ``calibration.household_base`` before its graph
+    (``household_base``, the result ``calibration_run.run_household_base_stage``
+    returned) and the graph evaluated ``calibration.end`` once
+    (``uk.full.gates.calibrated``). Both are recorded, in order, through the
+    same write-then-block boundary the seam used
+    (``GateBatteryRun.record_phase``, microcosm#901), under the national
+    build's condition (``uk_national_role``); the diagnostics digest measured
+    from the written file rides its attestation, and the part report's fields
+    are grafted exactly as the seam grafted them. A blocking stage is marked
+    (``BlockingMode.MARKS_ARTIFACT``): the report, block included, is written
+    without the grafted fields, as before, and returned without raising. The
+    build stops when it finishes the calibration part
+    (:func:`finish_uk_national_checks`).
+
+    Raises:
+        ValueError: ``household_base`` is not the result of stage
+            ``calibration.household_base``, or the report document is not the
+            national check node's for the posture's part.
     """
 
     from microcosm.build.gate_battery import (
@@ -1566,40 +1583,112 @@ def replay_uk_national_gate_battery(
         gate_phase_report_from_payload,
     )
 
+    from .household_base_checks import HOUSEHOLD_BASE_STAGE
+
+    if household_base is None or household_base.stage != HOUSEHOLD_BASE_STAGE:
+        given = "none" if household_base is None else repr(household_base.stage)
+        raise ValueError(
+            "The national replay records stage "
+            f"{HOUSEHOLD_BASE_STAGE!r}, which the build runs before its graph, "
+            f"before the graph's stage; it was given {given}."
+        )
     if (
         report_document.get("kind") != "uk_national_gate_report"
-        or report_document.get("schema_version") != 1
+        or report_document.get("schema_version")
+        != NATIONAL_GATE_DOCUMENT_SCHEMA_VERSION
     ):
         raise ValueError("Unsupported UK national gate report artifact.")
-    gates = uk_scoped_gate_manifest(
-        tuple(posture.gate_scope),
-        phases=("terminal",),
-        policy_suffix=posture.gate_policy_suffix,
-    )
-    if report_document.get("policy_suffix") != posture.gate_policy_suffix:
-        raise ValueError("UK national gate report was evaluated under another scope.")
+    gates = _uk_part_manifest(posture.gate_part)
+    if report_document.get("part") != posture.gate_part:
+        raise ValueError("UK national gate report was evaluated for another part.")
     report = gate_phase_report_from_payload(report_document["report"], gates=gates)
     battery = GateBatteryRun(
         gates,
         release_id=release_id,
         report_path=report_path,
         # The seam never runs release-candidate posture: its scoped battery
-        # covers the eight entries and must never make a shippability claim;
-        # shippability comes only from the release-cut certification.
+        # must never make a shippability claim; shippability comes only from
+        # the release-cut certification.
         release_candidate=False,
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
+        conditions=NATIONAL_CHECK_CONDITIONS,
         release_evidence={"calibration_diagnostics_sha256": diagnostics_sha256},
     )
-    battery.record_phase(report)
-    battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+    for stage_report in (
+        GatePhaseReport(HOUSEHOLD_BASE_STAGE, tuple(household_base.outcomes.values())),
+        report,
+    ):
+        battery.record_phase(stage_report)
+        if battery.enforce(stage_report.phase, mode=BlockingMode.MARKS_ARTIFACT):
+            return battery.report_payload()
     payload = battery.report_payload()
     calibration_run.finalize_uk_scoped_gate_report(
         payload,
         posture=str(report_document["posture"]),
-        scope_exclusions=dict(report_document["scope_exclusions"]),
         aggregate_admin_measurement=report_document["aggregate_admin_measurement"],
     )
     calibration_run._write_json(report_path, payload)
+    return payload
+
+
+def finish_uk_national_checks(
+    manifest: Any,
+    store: Any,
+    *,
+    household_base: StageResult | None,
+    household_base_save_path: Path,
+    report_path: Path,
+    results_path: Path,
+    release_id: str,
+    diagnostics_sha256: str,
+    posture: UKRowwisePosture = UK_ROWWISE_NATIONAL_POSTURE,
+    registry: Mapping[str, Any] | None = None,
+) -> dict[str, object]:
+    """Write ``terminal_gates.json`` and finish the national build's
+    calibration part, after its graph.
+
+    The replay (:func:`replay_uk_national_gate_battery`) writes
+    ``terminal_gates.json`` from the household-base stage and the check
+    node's report. The calibration part is then finished with the stage the
+    preparation saved (``household_base_save_path``) and the stage the node
+    saved, which writes the part file at ``results_path`` and stops the build
+    on a block.
+
+    Returns:
+        The ``terminal_gates.json`` payload.
+
+    Raises:
+        StageBlockedError: A stage blocks; both files are written first.
+    """
+
+    from .household_base_checks import HOUSEHOLD_BASE_STAGE
+
+    artifacts = manifest.nodes[NATIONAL_GATES_NODE].opaque_artifacts
+    document = json.loads(store.load_bytes(artifacts["gate_report"]))
+    saved = store.load_bytes(artifacts["check_results"])
+    payload = replay_uk_national_gate_battery(
+        document,
+        report_path=report_path,
+        release_id=release_id,
+        diagnostics_sha256=diagnostics_sha256,
+        household_base=household_base,
+        posture=posture,
+    )
+    finish_part(
+        _uk_part_manifest(posture.gate_part),
+        posture.gate_part,
+        release_id=release_id,
+        results_path=results_path,
+        carried=(
+            (HOUSEHOLD_BASE_STAGE, Path(household_base_save_path)),
+            (NATIONAL_GATE_STAGE, saved),
+        ),
+        release_candidate=False,
+        reduced_build=None,
+        synthetic_smoke=False,
+        conditions=NATIONAL_CHECK_CONDITIONS,
+        registry=registry,
+    )
     return payload
 
 
@@ -1622,21 +1711,22 @@ def replay_uk_dense_gate_battery(
 
     The graph evaluated every UK gate once (``uk.full.gates.calibrated``);
     the dense line ships the six-gate local battery, bound to its Logbook
-    attempt by release id. The stored terminal outcomes are projected onto the
-    local scope in the scoped manifest's order — nothing is re-evaluated:
-    both manifests hold the same frozen declarations, and the projection
-    checks it — then replayed through the battery's write boundary under
-    ``MARKS_ARTIFACT`` (the graph's own enforcement decides the build's exit
-    status, so the replay never raises a block), and the scoped-report trio
-    is grafted as the legacy local battery grafted it.
+    attempt by release id. The outcomes of the full document's ``local.end``
+    stage report are projected onto the ``local`` part in the part's order —
+    nothing is re-evaluated: both manifests hold the same frozen
+    declarations, and the projection checks it — then replayed through the
+    battery's write boundary under ``MARKS_ARTIFACT`` (the graph's own
+    enforcement decides the build's exit status, so the replay never raises a
+    block), and the part report's fields are grafted as the legacy local
+    battery grafted them.
 
     A build no attempt bound (``release_id`` is ``None``) writes the report
     under :data:`UK_DENSE_UNBOUND_RELEASE_ID`, and it is never shippable.
 
     A target filter that selects no local targets drops the local fit claim:
-    the graph excluded the local fit entries, and recording them as
-    ``not_applicable`` would read as shippable, so no report is written and
-    ``None`` is returned.
+    the graph recorded the local fit entries ``not_applicable`` (their run
+    condition ``uk_local_targets_selected`` is false), which would read as
+    shippable, so no report is written and ``None`` is returned.
     """
 
     from microcosm.build.gate_battery import (
@@ -1645,27 +1735,29 @@ def replay_uk_dense_gate_battery(
         GatePhaseReport,
     )
 
-    from .full_gates import uk_full_gate_scope_receipt
+    from .full_gates import UK_LOCAL_TARGETS_SELECTED, uk_full_gate_scope_receipt
     from .graph_terminal import decode_full_gate_report
 
-    report, _ = decode_full_gate_report(gate_document)
-    if report.phase != "terminal":
-        raise ValueError("The dense gate report replays the terminal phase only.")
+    stage_reports, _ = decode_full_gate_report(gate_document)
+    gates = _uk_part_manifest(posture.gate_part)
+    (stage,) = gates.phases
+    by_stage = {report.phase: report for report in stage_reports}
+    if stage not in by_stage:
+        raise ValueError(
+            f"The dense gate report replays the full document's {stage} stage "
+            "report; the document holds none."
+        )
+    report = by_stage[stage]
     if bool(gate_document["release_candidate"]) != bool(release_candidate):
         raise ValueError("The graph evaluated the gates under another release posture.")
     scope = uk_full_gate_scope_receipt(gate_document["selection_receipt"])
     if not scope["local_fit_claim"]:
         return None
-    gates = uk_scoped_gate_manifest(
-        tuple(posture.gate_scope),
-        phases=("terminal",),
-        policy_suffix=posture.gate_policy_suffix,
-    )
     by_id = {outcome.entry.id: outcome for outcome in report.outcomes}
     missing = [entry.id for entry in gates.gates if entry.id not in by_id]
     if missing:
         raise ValueError(
-            f"The graph's terminal gate report has no outcome for local gate(s) "
+            f"The graph's {stage} stage report has no outcome for local gate(s) "
             f"{missing}."
         )
     projected = tuple(by_id[entry.id] for entry in gates.gates)
@@ -1673,22 +1765,24 @@ def replay_uk_dense_gate_battery(
         raise ValueError(
             "The graph evaluated a local gate under a different declaration."
         )
+    # The replay runs only when the selection claims local fit, so the local
+    # fit entries apply (full_gates.uk_full_gate_conditions).
     battery = GateBatteryRun(
         gates,
         release_id=release_id or UK_DENSE_UNBOUND_RELEASE_ID,
         report_path=report_path,
         release_candidate=release_candidate,
-        registry=UK_GATE_REGISTRY,
+        registry=check_bindings("uk"),
+        conditions={UK_LOCAL_TARGETS_SELECTED: True},
     )
-    battery.record_phase(GatePhaseReport("terminal", projected))
-    battery.enforce("terminal", mode=BlockingMode.MARKS_ARTIFACT)
+    battery.record_phase(GatePhaseReport(stage, projected))
+    battery.enforce(stage, mode=BlockingMode.MARKS_ARTIFACT)
     payload = battery.report_payload()
     if release_id is None:
         payload["shippable"] = False
     calibration_run.finalize_uk_scoped_gate_report(
         payload,
         posture="local_candidate",
-        scope_exclusions=uk_local_gate_scope_exclusions(),
         aggregate_admin_measurement=None,
     )
     calibration_run._write_json(report_path, payload)

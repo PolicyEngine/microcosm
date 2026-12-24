@@ -14,7 +14,15 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
+from microcosm.frame.table_copies import copy_table
 
 from .canonical import canonical_json
 from .decl import (
@@ -53,6 +61,10 @@ __all__ = [
 ]
 
 _MASS_RTOL = 1e-9
+#: A table a step writes is rebuilt in one copy once it holds more NumPy blocks
+#: than this: the number of blocks above which pandas warns that a table is
+#: fragmented.
+_MOST_NUMPY_BLOCKS = 100
 _WEIGHT_ORDER = (
     WeightKind.DESIGN,
     WeightKind.IMPORTANCE,
@@ -616,7 +628,8 @@ def _assert_cached_expand_strata(
     if not after_ids.equals(expected_ids):
         raise PopulationError(f"Cached EXPAND node {node.id!r} reordered person ids.")
     entrant_strata = _cached_entrant_strata(before, node, lineage, receipt)
-    expected = before.strata.astype(object).tolist()
+    before_strata = before.strata
+    expected = before_strata.astype(object).tolist()
     entrant_positions: list[int] = []
     for target, source in zip(person_lineage.index, person_lineage.array, strict=True):
         if pd.isna(source):
@@ -625,7 +638,7 @@ def _assert_cached_expand_strata(
             expected.append(entrant_strata.loc[target])
             continue
         source_position = before_ids.get_loc(source)
-        expected.append(before.strata.iloc[source_position])
+        expected.append(before_strata.iloc[source_position])
     actual = after.strata.astype(object).reset_index(drop=True)
     if not actual.equals(pd.Series(expected, dtype=object)):
         raise PopulationError(
@@ -1438,12 +1451,15 @@ def _patch_expand(
 
     lineage = _validate_expand_lineage(before, node, result.expand)
 
+    # Each ``table`` or ``strata`` access builds a new pandas object, so the
+    # loops over columns and added persons below read these.
+    source_tables = {entity: before.table(entity) for entity in before.entities}
+    source_strata = before.strata
     lineage_positions: dict[str, np.ndarray] = {}
     target_ids: dict[str, pd.Index] = {}
-    for entity in before.entities:
+    for entity, source_table in source_tables.items():
         id_column = before.schema.entity_id_column(entity)
         entity_lineage = lineage[entity]
-        source_table = before.table(entity)
         source_ids = pd.Index(
             source_table[id_column].to_numpy(copy=True), name=id_column
         )
@@ -1502,7 +1518,7 @@ def _patch_expand(
             dtype,
             label=f"EXPAND node {node.id!r} cell {entity}.{column}",
         )
-        source_table = before.table(entity)
+        source_table = source_tables[entity]
         if column in source_table:
             carried_dtype = token_for_dtype(source_table[column].dtype)
             if dtype != carried_dtype:
@@ -1519,9 +1535,8 @@ def _patch_expand(
         aligned_cells[coordinate] = aligned
 
     tables: dict[str, pd.DataFrame] = {}
-    for entity in before.entities:
+    for entity, source_table in source_tables.items():
         id_column = before.schema.entity_id_column(entity)
-        source_table = before.table(entity)
         positions = lineage_positions[entity]
         addition_positions = positions[len(source_table) :]
         if len(source_table):
@@ -1589,29 +1604,31 @@ def _patch_expand(
     person_positions = lineage_positions[person]
     if entrant_strata is None:
         strata = pd.Series(
-            before.strata.iloc[person_positions].array.copy(),
+            source_strata.iloc[person_positions].array.copy(),
             index=tables[person].index,
-            name=before.strata.name,
-            dtype=before.strata.dtype,
+            name=source_strata.name,
+            dtype=source_strata.dtype,
         )
     else:
         additions: list[object] = []
         entrant_values = iter(entrant_strata.array)
-        for source_position in person_positions[len(before.table(person)) :]:
+        for source_position in person_positions[len(source_tables[person]) :]:
             additions.append(
                 next(entrant_values)
                 if source_position < 0
-                else before.strata.iloc[source_position]
+                else source_strata.iloc[source_position]
             )
         strata = pd.concat(
             [
-                before.strata.astype(object).reset_index(drop=True),
+                source_strata.astype(object).reset_index(drop=True),
                 pd.Series(additions, dtype=object),
             ],
             ignore_index=True,
         )
-        strata.name = before.strata.name
-    frame = Frame(
+        strata.name = source_strata.name
+    # The tables, weights and strata are new, built from the expansion's row
+    # positions, so the frame takes them over instead of copying them.
+    frame = Frame.adopt(
         tables,
         before.schema,
         weights,
@@ -1670,6 +1687,9 @@ def expand_writes_receipt(
         else frozenset()
     )
 
+    before_columns = {
+        entity: before.table(entity).columns for entity in before.entities
+    }
     writes: dict[str, list[str]] = {}
     for entity, column, _ in sorted(cells):
         coordinate = (entity, column)
@@ -1679,14 +1699,14 @@ def expand_writes_receipt(
             classes.append("entrant")
         if (
             (~source_is_null).any()
-            and column in before.table(entity)
+            and column in before_columns[entity]
             and (
                 coordinate in rewrite_coordinates
                 or coordinate in copied_membership_rewrites
             )
         ):
             classes.append("copied-rewrite")
-        if column not in before.table(entity) and after.n(entity):
+        if column not in before_columns[entity] and after.n(entity):
             classes.append("new-column")
         if classes:
             writes[f"{entity}.{column}"] = classes
@@ -1748,88 +1768,138 @@ def _assert_expand_weights(
 def _patch_columns(
     population: Population, node: Node, result: KernelResult
 ) -> tuple[Frame, dict[tuple[str, str], str]]:
-    tables = _copied_tables(population.frame)
+    """Store a node's columns, sharing every column and table it leaves alone.
+
+    Each table the node writes is taken with ``copy_for_pandas_writes``, and
+    each written column is a new Series assigned to it, so no write reaches
+    memory the incumbent frame holds. ``Frame.replace_tables`` shares every
+    other column and table with the incumbent frame, and compares the recorded
+    digests of the columns it replaces. A written table that pandas holds in
+    more than :data:`_MOST_NUMPY_BLOCKS` NumPy blocks is rebuilt once with
+    ``copy_table``: each column assignment splits a block into views, and the
+    views keep the whole old block alive.
+    """
+
+    frame = population.frame
+    written_tables: dict[str, pd.DataFrame] = {}
     owners = dict(population.owners)
-    for owned in node.outputs:
-        table = tables[owned.entity]
-        ids = owned_ids(population, owned)
-        incoming = result.columns[(owned.entity, owned.column)]
-        if not isinstance(incoming, pd.Series):
-            raise PopulationError(
-                f"Node {node.id!r} output {owned.entity}.{owned.column} is not a Series."
-            )
-        assert_dtype(
-            incoming,
-            owned.dtype,
-            label=f"Node {node.id!r} output {owned.entity}.{owned.column}",
-        )
-        if (
-            not incoming.index.is_unique
-            or len(incoming) != len(ids)
-            or set(incoming.index) != set(ids)
-        ):
-            raise PopulationError(
-                f"Node {node.id!r} output {owned.entity}.{owned.column} ids must "
-                "equal the declared owned ids exactly."
-            )
-        incoming = incoming.reindex(ids)
-        if owned.ownership is Ownership.ABSENT and not incoming.isna().all():
-            raise PopulationError(
-                f"Node {node.id!r} declared {owned.entity}.{owned.column} ABSENT "
-                "but returned a non-null value."
-            )
-
-        id_column = population.frame.schema.entity_id_column(owned.entity)
-        entity_ids = table[id_column]
-        owned_mask = entity_ids.isin(ids).to_numpy(dtype=np.bool_)
-        if owned.column in table:
-            incumbent = table[owned.column].copy(deep=True)
-            if not dtype_matches(incumbent, owned.dtype):
-                if owned.rows != ROWS_ALL:
-                    raise PopulationError(
-                        f"Node {node.id!r} cannot change dtype of masked cell "
-                        f"{owned.entity}.{owned.column}: incumbent is "
-                        f"{incumbent.dtype!s}, declaration is {owned.dtype!r}."
-                    )
-                # A full-cell rewrite may intentionally replace the physical
-                # dtype (the UK age-tail stage is int64 -> float64).  There are
-                # no unowned positions whose storage needs protection.
-                table[owned.column] = pd.Series(
-                    incoming.array.copy(),
-                    index=table.index,
-                    name=owned.column,
-                    dtype=dtype_for_token(owned.dtype),
+    with fragmentation_warnings_silenced():
+        for owned in node.outputs:
+            table = written_tables.get(owned.entity)
+            if table is None:
+                table = copy_for_pandas_writes(frame.table(owned.entity))
+                written_tables[owned.entity] = table
+            ids = owned_ids(population, owned)
+            incoming = result.columns[(owned.entity, owned.column)]
+            if not isinstance(incoming, pd.Series):
+                raise PopulationError(
+                    f"Node {node.id!r} output {owned.entity}.{owned.column} is not "
+                    "a Series."
                 )
-                owners[(owned.entity, owned.column)] = node.id
-                continue
-        else:
-            # The placeholder is built positionally; bind it to the table's own
-            # index before insertion. A filtered population (a sampled rung)
-            # carries a non-contiguous index, and a label-aligned insert would
-            # NaN-fill the gaps and silently widen an int64 or bool column.
-            incumbent = _empty_column(len(table), owned.dtype, owned_mask)
-            incumbent.index = table.index
-            table[owned.column] = incumbent
-
-        positions = pd.Series(
-            np.arange(len(table), dtype=np.int64), index=entity_ids.to_numpy()
-        ).loc[ids]
-        updated = table[owned.column].copy(deep=True)
-        updated.iloc[positions.to_numpy(dtype=np.int64)] = incoming.array
-        assert_dtype(
-            updated,
-            owned.dtype,
-            label=f"Patched {owned.entity}.{owned.column}",
-        )
-        if not storage_equal(incumbent, updated, ~owned_mask):
-            raise PopulationError(
-                f"Node {node.id!r} changed non-owned storage in "
-                f"{owned.entity}.{owned.column}."
+            assert_dtype(
+                incoming,
+                owned.dtype,
+                label=f"Node {node.id!r} output {owned.entity}.{owned.column}",
             )
-        table[owned.column] = updated
-        owners[(owned.entity, owned.column)] = node.id
+            if not _names_exactly(incoming.index, ids):
+                raise PopulationError(
+                    f"Node {node.id!r} output {owned.entity}.{owned.column} ids must "
+                    "equal the declared owned ids exactly."
+                )
+            incoming = incoming.reindex(ids)
+            if owned.ownership is Ownership.ABSENT and not incoming.isna().all():
+                raise PopulationError(
+                    f"Node {node.id!r} declared {owned.entity}.{owned.column} ABSENT "
+                    "but returned a non-null value."
+                )
 
-    return _rebuild_frame(population.frame, tables), owners
+            id_column = frame.schema.entity_id_column(owned.entity)
+            entity_ids = table[id_column]
+            owned_mask = entity_ids.isin(ids).to_numpy(dtype=np.bool_)
+            if owned.column in table:
+                # Only read: the written column below is a new Series.
+                incumbent = table[owned.column]
+                if not dtype_matches(incumbent, owned.dtype):
+                    if owned.rows != ROWS_ALL:
+                        raise PopulationError(
+                            f"Node {node.id!r} cannot change dtype of masked cell "
+                            f"{owned.entity}.{owned.column}: incumbent is "
+                            f"{incumbent.dtype!s}, declaration is {owned.dtype!r}."
+                        )
+                    # A full-cell rewrite may intentionally replace the physical
+                    # dtype (the UK age-tail stage is int64 -> float64).  There
+                    # are no unowned positions whose storage needs protection.
+                    table[owned.column] = pd.Series(
+                        incoming.array.copy(),
+                        index=table.index,
+                        name=owned.column,
+                        dtype=dtype_for_token(owned.dtype),
+                    )
+                    owners[(owned.entity, owned.column)] = node.id
+                    continue
+            else:
+                # The placeholder is built positionally; bind it to the table's
+                # own index before it is assigned. A filtered population (a
+                # sampled rung) carries a non-contiguous index, and a
+                # label-aligned assignment would NaN-fill the gaps and silently
+                # widen an int64 or bool column.
+                incumbent = _empty_column(len(table), owned.dtype, owned_mask)
+                incumbent.index = table.index
+
+            positions = pd.Series(
+                np.arange(len(table), dtype=np.int64), index=entity_ids.to_numpy()
+            ).loc[ids]
+            updated = incumbent.copy(deep=True)
+            updated.iloc[positions.to_numpy(dtype=np.int64)] = incoming.array
+            assert_dtype(
+                updated,
+                owned.dtype,
+                label=f"Patched {owned.entity}.{owned.column}",
+            )
+            if not storage_equal(incumbent, updated, ~owned_mask):
+                raise PopulationError(
+                    f"Node {node.id!r} changed non-owned storage in "
+                    f"{owned.entity}.{owned.column}."
+                )
+            table[owned.column] = updated
+            owners[(owned.entity, owned.column)] = node.id
+
+    for entity, table in written_tables.items():
+        if _numpy_block_count(table) > _MOST_NUMPY_BLOCKS:
+            written_tables[entity] = copy_table(table)
+    return frame.replace_tables(**written_tables), owners
+
+
+def _names_exactly(labels: pd.Index, ids: pd.Index) -> bool:
+    """Whether ``labels`` name each of ``ids`` once, and nothing else.
+
+    The labels are unique and as many as the ids, so finding every id among
+    them shows the two sets are equal; Python sets of the ids would hold an
+    object for each row. ``Index.get_indexer`` casts labels and ids of
+    different types to a common one, where two int64 ids above 2**53 can match
+    one float64 label, and finds no int64 id among boolean labels. Labels of
+    another type are therefore also compared as Python sets, which compare an
+    integer and a float exactly.
+    """
+
+    if not labels.is_unique or len(labels) != len(ids):
+        return False
+    if (labels.get_indexer(ids) < 0).any():
+        return False
+    return labels.dtype == ids.dtype or set(labels) == set(ids)
+
+
+def _numpy_block_count(table: pd.DataFrame) -> int:
+    """How many of the blocks pandas holds ``table`` in hold NumPy arrays.
+
+    These are the blocks a column assignment splits into views. A nullable or
+    string column is always a block of its own, which ``copy_table`` cannot
+    merge, so those are not counted.
+    """
+
+    # ``table._mgr`` is only read: pandas has no public way to list the blocks
+    # a table is held in.
+    return sum(isinstance(block.values, np.ndarray) for block in table._mgr.blocks)
 
 
 def _patch_structural(
@@ -2017,18 +2087,7 @@ def _apply_weight_update(
 
 
 def _replace_weights(frame: Frame, entity: str, replacement: Weights) -> Frame:
-    weights = {
-        weighted: frame.weights_for(weighted) for weighted in frame.weighted_entities
-    }
-    weights[entity] = replacement
-    return Frame(
-        _copied_tables(frame),
-        frame.schema,
-        weights,
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(weights={entity: replacement})
 
 
 def _assert_no_ordinary_structural_outputs(population: Population, node: Node) -> None:
@@ -2256,14 +2315,7 @@ def _append_frame_mass_log(
             f"Node {node.id!r} frame mass log ends at {last.new_total!r}; "
             f"the resulting {last.entity!r} total is {after_total!r}."
         )
-    return Frame(
-        _copied_tables(frame),
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=(*frame.mass_log, *records),
-        metadata=frame.metadata,
-    )
+    return frame.replace_tables(mass_log=(*frame.mass_log, *records))
 
 
 def _design_cap(node: Node) -> tuple[str, float] | None:
@@ -2717,23 +2769,6 @@ def _empty_column(length: int, token: str, owned_mask: np.ndarray) -> pd.Series:
     # No unowned position observes this temporary value; the incoming full-row
     # result replaces every element before the Frame is rebuilt.
     return pd.Series(np.zeros(length, dtype=dtype))
-
-
-def _copied_tables(frame: Frame) -> dict[str, pd.DataFrame]:
-    tables = {entity: frame.table(entity).copy(deep=True) for entity in frame.entities}
-    tables.update({link: frame.link(link).copy(deep=True) for link in frame.links})
-    return tables
-
-
-def _rebuild_frame(frame: Frame, tables: Mapping[str, pd.DataFrame]) -> Frame:
-    return Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
 
 
 def _object_storage_values(values: np.ndarray) -> bytes:

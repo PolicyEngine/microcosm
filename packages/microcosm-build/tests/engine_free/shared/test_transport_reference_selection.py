@@ -843,6 +843,7 @@ def test_calibration_inputs_refuse_non_mapping_entity_domains(with_tables):
 def test_v2_assignment_node_validates_its_own_receipt_contract(change):
     spec, assignment = _v2_spec()
     contract = deepcopy(spec["resources"]["receipt_contract"]["receipts"])
+    contract["seed_column"] = "alternate_seed"
     if change == "drop_assignment_knob":
         del contract["assignment_knob"]
     elif change == "unknown_field":
@@ -857,7 +858,11 @@ def test_v2_assignment_node_validates_its_own_receipt_contract(change):
         # string parameter need not be; the kernel refuses it at run time.
         assignment["params"]["receipt_contract"] = '["receives_benefit"]'
     if change in ("valid_contract", "literal_not_an_object"):
-        compose._node(spec, assignment, CONFIG, {}, profile_selection={})
+        node = compose._node(spec, assignment, CONFIG, {}, profile_selection={})
+        expected = (
+            ["receives_benefit"] if change == "literal_not_an_object" else contract
+        )
+        assert json.loads(node.params["receipt_contract"]) == expected
         return
     with pytest.raises(
         ValueError,

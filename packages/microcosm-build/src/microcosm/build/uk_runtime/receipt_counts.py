@@ -7,7 +7,9 @@ that, beside a published sample size or another receipt, narrows a small
 group by difference. A count a gate must read exactly, such as the zero a
 check requires, stays a count of zero. A share follows the same rule: an
 unweighted share is floored to two decimals, since an exact one gives back
-its count, and a weighted share carried by one or two records is "<3".
+its count, and a weighted share carried by one or two records is "<3". A
+share of a total that two groups split is "<3" when either group has one or
+two records, since the other group's share is its complement.
 
 Three is CD171's absolute floor. The build used ten, CD171's working minimum
 against secondary disclosure across outputs, until María's ruling of
@@ -20,10 +22,11 @@ beyond the End User Licence (microcosm#1278): the FRS 2024-25 (SN 9563) has
 none (checked 2026-10-16), and neither have the LCFS, ETB, WAS and NTS studies
 (checked 2026-10-14) or the APS, April 2024 - March 2025 (SN 9408, checked
 2026-11-04), whose access and copyright terms read as the FRS's. The SPI
-2022-23 Public Use Tape (SN 9422, checked 2026-10-16) adds two: no attempt may
-be made to attribute a record to a named individual, and material that
-includes analyses of the tape goes to HMRC at least ten working days before it
-is distributed or published. The move to three changes neither. The build
+2023-24 Public Use Tape (SN 9638, checked 2026-12-10, microcosm#1879), as the
+2022-23 one (SN 9422, checked 2026-10-16), adds two: no attempt may be made
+to attribute a record to a named individual, and material that includes
+analyses of the tape goes to HMRC at least ten working days before it is
+distributed or published. The move to three changes neither. The build
 marks the outputs that rest on the tape
 (:mod:`microcosm.build.uk_runtime.spi_dependency`).
 """
@@ -377,6 +380,28 @@ def small_cell_share(share: float, count: int) -> float | str:
     if 0 < value < UK_DISCLOSURE_FLOOR:
         return UK_WITHHELD
     return float(share)
+
+
+def split_share(share: float, inside: int, outside: int) -> float | str:
+    """A weighted share of a total that two groups split, or "<3" when either
+    group has one or two records.
+
+    ``inside`` and ``outside`` count the records of the group the share is
+    of and of the other group. The other group's share is the complement, so
+    a group of one or two records on either side would be read off by
+    difference. A group of no records carries nothing and withholds nothing
+    (the second review of microcosm#2115).
+    """
+
+    counts = (int(inside), int(outside))
+    if min(counts) < 0:
+        raise ValueError(f"a record count cannot be negative: {min(counts)}.")
+    value = float(share)
+    if not 0.0 <= value <= 1.0:
+        raise ValueError(f"a share must lie in [0, 1]: {value}.")
+    if any(0 < count < UK_DISCLOSURE_FLOOR for count in counts):
+        return UK_WITHHELD
+    return value
 
 
 def distinct_carriers(

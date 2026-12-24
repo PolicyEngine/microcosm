@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 
 import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
 import microcosm.build.us_runtime.acs_transfer_bank as acs_transfer_bank_module
+import microcosm.build.us_runtime.immigration as immigration_module
 from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.us_runtime.acs_transfer import (
@@ -22,6 +24,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ACS_PERSON_TRANSFER_PREDICTORS,
     AcsTransferResult,
     acs_adult_care_qualifying_rows,
+    acs_transfer_donor_requirements,
     declared_acs_transfer_target_families,
     default_acs_transfer_target_families,
     transfer_acs_inputs,
@@ -29,9 +32,14 @@ from microcosm.build.us_runtime.acs_transfer import (
 from microcosm.build.us_runtime.acs_transfer_bank import (
     AcsTransferTargetBankStore,
 )
+from microcosm.build.us_runtime.immigration import (
+    HumanitarianDraw,
+    ImmigrationControls,
+    UndocumentedControls,
+)
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
 from microcosm.build.us_runtime.spine_assembly import assemble_spines
-from microcosm.fit import Regime
+from microcosm.fit import QRF, Regime
 from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSVariableMetadataIndex,
@@ -85,6 +93,9 @@ def _donor_frame() -> Frame:
             ),
             "age": [45.0, 43.0, 30.0, 8.0, 68.0, 66.0, 39.0, 17.0],
             "is_female": [False, True, True, False, False, True, True, False],
+            "PRCITSHP": [1, 1, 1, 1, 1, 1, 5, 5],
+            "PENATVTY": [57, 57, 57, 57, 57, 57, 164, 373],
+            "PEINUSYR": [0, 0, 0, 0, 0, 0, 28, 24],
             "is_household_head": [True, False, True, False, True, False, True, False],
             "employment_income_before_lsr": [
                 80_000.0,
@@ -209,6 +220,9 @@ def _recipient_frame() -> Frame:
             ),
             "age": [41.0, 40.0, 27.0, 72.0, 69.0, 15.0],
             "is_female": [False, True, True, False, True, False],
+            "CIT": [1, 1, 5, 1, 1, 5],
+            "POBP": [6, 6, 164, 36, 36, 373],
+            "YOEP": [np.nan, np.nan, 2023, np.nan, np.nan, 2015],
             "is_household_head": [True, False, True, True, False, False],
             "employment_income_before_lsr": [
                 65_000.0,
@@ -261,6 +275,90 @@ def _recipient_frame() -> Frame:
         SCHEMA,
         {"household": Weights(np.asarray([50.0, 60.0, 70.0]), WeightKind.DESIGN)},
         pd.Series("acs_2024_1yr", index=person.index, dtype=object),
+    )
+
+
+def _mixed_immigration_recipient() -> Frame:
+    """One immutable ASEC row followed by ACS rows with paired null targets."""
+
+    base = _recipient_frame()
+    tables = {entity: base.table(entity).copy() for entity in base.entities}
+    person = tables["person"]
+    for column in ("PRCITSHP", "PENATVTY", "PEINUSYR"):
+        person[column] = np.nan
+    immutable_index = person.index[0]
+    person.loc[immutable_index, ["CIT", "POBP", "YOEP"]] = np.nan
+    person.loc[immutable_index, ["PRCITSHP", "PENATVTY", "PEINUSYR"]] = [
+        5,
+        200,
+        27,
+    ]
+    person["ssn_card_type"] = pd.Series(
+        ["OTHER_NON_CITIZEN", *([np.nan] * (len(person) - 1))],
+        index=person.index,
+        dtype=object,
+    )
+    person["immigration_status_str"] = pd.Series(
+        ["PAROLED_ONE_YEAR", *([np.nan] * (len(person) - 1))],
+        index=person.index,
+        dtype=object,
+    )
+    return Frame(
+        tables,
+        base.schema,
+        {entity: base.weights_for(entity) for entity in base.weighted_entities},
+        base.strata,
+        mass_log=base.mass_log,
+    )
+
+
+def _small_immigration_controls(
+    *,
+    ukraine_target: float = 60.0,
+) -> ImmigrationControls:
+    source = "https://example.com/immigration-control"
+    return ImmigrationControls(
+        undocumented=UndocumentedControls(
+            workers=1.0,
+            students=1.0,
+            population_anchor=1.0,
+            sources={
+                "undocumented_workers": source,
+                "undocumented_students": source,
+                "undocumented_population_anchor": source,
+            },
+        ),
+        humanitarian=(
+            HumanitarianDraw(
+                category="paroled_one_year",
+                origin="afghanistan",
+                status="PAROLED_ONE_YEAR",
+                target=50.0,
+                source=source,
+            ),
+            HumanitarianDraw(
+                category="paroled_one_year",
+                origin="ukraine",
+                status="PAROLED_ONE_YEAR",
+                target=ukraine_target,
+                source=source,
+            ),
+            HumanitarianDraw(
+                category="tps",
+                origin="venezuela",
+                status="TPS",
+                target=70.0,
+                source=source,
+            ),
+        ),
+    )
+
+
+def _no_humanitarian_controls() -> ImmigrationControls:
+    controls = _small_immigration_controls()
+    return ImmigrationControls(
+        undocumented=controls.undocumented,
+        humanitarian=(),
     )
 
 
@@ -700,7 +798,6 @@ def test_explicit_declared_plan_preserves_deferred_geography(
         lambda: plan,
     )
     monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
-
     result = transfer_acs_inputs(
         _recipient_frame(),
         _donor_frame(),
@@ -768,6 +865,59 @@ def test_declared_families_are_independent_of_release_coverage_surface() -> None
     assert "receives_wic" in production_declared["person"]["model_required_boolean"]
 
 
+def test_donor_requirements_include_immigration_source_evidence_triplet() -> None:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "immigration_status_str": ["CITIZEN"] * 6
+            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+        },
+    )
+    plan = {
+        "person": {
+            "source_operator_immigration": (
+                "ssn_card_type",
+                "immigration_status_str",
+            )
+        }
+    }
+
+    requirements = acs_transfer_donor_requirements(donor, plan)
+
+    assert {"PRCITSHP", "PENATVTY", "PEINUSYR"}.issubset(requirements["person"])
+
+    acs_tables = {entity: donor.table(entity).copy() for entity in donor.entities}
+    acs_person = acs_tables["person"].rename(
+        columns={"PRCITSHP": "CIT", "PENATVTY": "POBP"}
+    )
+    acs_person = acs_person.drop(columns=["PEINUSYR"])
+    acs_person["YOEP"] = [np.nan] * 6 + [2023, 2015]
+    acs_tables["person"] = acs_person
+    acs_donor = Frame(
+        acs_tables,
+        donor.schema,
+        {entity: donor.weights_for(entity) for entity in donor.weighted_entities},
+        donor.strata,
+        mass_log=donor.mass_log,
+    )
+    acs_requirements = acs_transfer_donor_requirements(acs_donor, plan)
+    assert {"CIT", "POBP", "YOEP"}.issubset(acs_requirements["person"])
+
+    tables = {entity: donor.table(entity).copy() for entity in donor.entities}
+    tables["person"] = tables["person"].drop(columns=["PEINUSYR"])
+    incomplete = Frame(
+        tables,
+        donor.schema,
+        {entity: donor.weights_for(entity) for entity in donor.weighted_entities},
+        donor.strata,
+        mass_log=donor.mass_log,
+    )
+    with pytest.raises(ValueError, match="incomplete donor evidence triplet"):
+        acs_transfer_donor_requirements(incomplete, plan)
+
+
 def test_declared_plan_carries_the_23_stage_base_surface() -> None:
     """The M/N/O donor repairs must reach the ACS spine through the plan."""
 
@@ -819,6 +969,9 @@ def test_declared_plan_carries_the_23_stage_base_surface() -> None:
 def test_explicit_transfer_adds_requested_model_inputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(
+        immigration_module, "us_immigration_controls", _no_humanitarian_controls
+    )
     donor = _with_columns(
         _donor_frame(),
         "person",
@@ -826,9 +979,9 @@ def test_explicit_transfer_adds_requested_model_inputs(
             "has_esi": [True, False, True, False, True, False, True, False],
             "is_blind": [False, False, False, False, True, False, False, False],
             "other_medical_expenses": [10.0, 0.0, 5.0, 0.0, 8.0, 1.0, 0.0, 2.0],
-            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "ssn_card_type": ["CITIZEN"] * 6 + ["OTHER_NON_CITIZEN", "NONE"],
             "immigration_status_str": ["CITIZEN"] * 6
-            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+            + ["LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"],
         },
     )
     required = {
@@ -872,7 +1025,9 @@ def test_explicit_transfer_adds_requested_model_inputs(
         "model_required_categorical",
         "model_required_numeric",
     }
-    assert set(person["ssn_card_type"]) <= {"CITIZEN", "NONE"}
+    assert (
+        person["ssn_card_type"].eq("CITIZEN").tolist() == person["CIT"].ne(5).tolist()
+    )
     observed_pairs = set(
         zip(
             donor.person["ssn_card_type"],
@@ -898,6 +1053,381 @@ def test_explicit_transfer_adds_requested_model_inputs(
         "ssn_card_type" not in call["targets"]
         and "immigration_status_str" not in call["targets"]
         for call in joint_calls
+    )
+    assert {
+        "__acs_transfer_is_us_citizen",
+        "__acs_transfer_birth_country_code",
+        "__acs_transfer_arrival_year",
+    }.issubset(joint_calls[0]["predictors"])
+
+
+def test_joint_immigration_codec_never_emits_constrained_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    constrained = [
+        "PAROLED_ONE_YEAR",
+        "REFUGEE",
+        "ASYLEE",
+        "DEPORTATION_WITHHELD",
+        "TPS",
+        "CUBAN_HAITIAN_ENTRANT",
+        "DACA",
+        "REFUGEE",
+    ]
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["OTHER_NON_CITIZEN"] * 8,
+            "immigration_status_str": constrained,
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
+
+    result = transfer_acs_inputs(
+        _recipient_frame(),
+        donor,
+        target_families={
+            "person": {
+                "source_operator_immigration": (
+                    "ssn_card_type",
+                    "immigration_status_str",
+                )
+            }
+        },
+        donor_channel=None,
+        n_estimators=1,
+    )
+
+    assert set(result.frame.person["immigration_status_str"]) <= {
+        "CITIZEN",
+        "LEGAL_PERMANENT_RESIDENT",
+    }
+    encoding = acs_transfer_module._target_encodings(
+        donor.person,
+        targets=("ssn_card_type", "immigration_status_str"),
+    )["immigration_status_str"]
+    assert not {pair[1] for pair in encoding.categories}.intersection(constrained)
+
+
+def test_transfer_rederives_entrant_and_daca_only_on_compatible_acs_cohorts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["NON_CITIZEN_VALID_EAD"] * 8,
+            "immigration_status_str": [
+                "CUBAN_HAITIAN_ENTRANT",
+                "DACA",
+            ]
+            * 4,
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "age": [50.0, 50.0, 29.0, 50.0, 40.0, 70.0],
+            "CIT": [5, 5, 5, 5, 1, 5],
+            "POBP": [327, 164, 312, 312, 6, 332],
+            "YOEP": [2000, 2020, 2005, 2020, np.nan, 1970],
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
+
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={
+            "person": {
+                "source_operator_immigration": (
+                    "ssn_card_type",
+                    "immigration_status_str",
+                )
+            }
+        },
+        donor_channel=None,
+        n_estimators=1,
+    )
+
+    assert result.frame.person["immigration_status_str"].tolist() == [
+        "CUBAN_HAITIAN_ENTRANT",
+        "LEGAL_PERMANENT_RESIDENT",
+        "DACA",
+        "LEGAL_PERMANENT_RESIDENT",
+        "CITIZEN",
+        "LEGAL_PERMANENT_RESIDENT",
+    ]
+    receipt = next(
+        item.reconciliation
+        for item in result.imputed_inputs
+        if item.column == "immigration_status_str"
+    )
+    assert receipt is not None
+    assert receipt["special_status_assignments"] == 2
+
+
+@pytest.mark.parametrize(
+    "family", ["source_operator_immigration", "model_required_categorical"]
+)
+def test_humanitarian_reconciliation_uses_residual_targets_and_records_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+    family: str,
+) -> None:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["OTHER_NON_CITIZEN"] * 8,
+            "immigration_status_str": ["LEGAL_PERMANENT_RESIDENT"] * 8,
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _small_immigration_controls,
+    )
+
+    targets = ("ssn_card_type", "immigration_status_str")
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=targets
+    )
+    result = transfer_acs_inputs(
+        _mixed_immigration_recipient(),
+        donor,
+        target_families={"person": {family: targets}},
+        execution_contract=contract,
+        donor_channel=None,
+        seed=19,
+        n_estimators=1,
+    )
+
+    person = result.frame.person
+    assert person["immigration_status_str"].tolist() == [
+        "PAROLED_ONE_YEAR",  # immutable Afghanistan contribution
+        "CITIZEN",  # source CIT repairs the imputed baseline pair
+        "PAROLED_ONE_YEAR",  # compatible Ukrainian residual
+        "CITIZEN",
+        "CITIZEN",
+        "TPS",  # compatible Venezuelan residual
+    ]
+    assert person.loc[person.index[0], "ssn_card_type"] == "OTHER_NON_CITIZEN"
+    reconciled = [
+        item
+        for item in result.imputed_inputs
+        if item.column in {"ssn_card_type", "immigration_status_str"}
+    ]
+    assert len(reconciled) == 2
+    assert reconciled[0].reconciliation == reconciled[1].reconciliation
+    receipt = reconciled[0].reconciliation
+    structure = contract["post_transfer_structure"]["humanitarian_immigration"]
+    assert structure["enabled"] is (receipt is not None)
+    assert receipt is not None
+    assert receipt["mutable_rows"] == 5
+    assert receipt["immutable_rows"] == 1
+    draws = receipt["draws"]
+    assert draws["paroled_one_year:afghanistan"] == {
+        "target": 50.0,
+        "immutable_population": 50.0,
+        "residual_target": 0.0,
+        "eligible_recipient_population": 0.0,
+        "selected_recipient_population": 0.0,
+        "achieved_population": 50.0,
+        "absolute_error": 0.0,
+        "selection_threshold_tie_population": 0.0,
+        "residual_selection_error": 0.0,
+        "within_residual_discrete_weight_bound": True,
+        "immutable_overshoot": 0.0,
+        "within_discrete_weight_bound": True,
+        "candidates_exhausted": False,
+        "candidate_shortfall_population": 0.0,
+    }
+    assert draws["paroled_one_year:ukraine"]["residual_target"] == 60.0
+    assert draws["paroled_one_year:ukraine"]["achieved_population"] == 60.0
+    assert draws["tps:venezuela"]["achieved_population"] == 70.0
+    assert all(draw["within_discrete_weight_bound"] for draw in draws.values())
+
+
+def _transfer_mixed_immigration(ukraine_target: float, monkeypatch) -> object:
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "ssn_card_type": ["OTHER_NON_CITIZEN"] * 8,
+            "immigration_status_str": ["LEGAL_PERMANENT_RESIDENT"] * 8,
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        lambda: _small_immigration_controls(ukraine_target=ukraine_target),
+    )
+    return transfer_acs_inputs(
+        _mixed_immigration_recipient(),
+        donor,
+        target_families={
+            "person": {
+                "source_operator_immigration": (
+                    "ssn_card_type",
+                    "immigration_status_str",
+                )
+            }
+        },
+        donor_channel=None,
+        seed=19,
+        n_estimators=1,
+    )
+
+
+def test_humanitarian_reconciliation_takes_every_candidate_when_they_fall_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Ukrainian candidates hold 60 weighted persons against a residual of
+    # 61, as a stacked pool's ACS arm can hold fewer recent arrivals than a
+    # draw's residual: the draw takes them all and records the gap.
+    result = _transfer_mixed_immigration(61.0, monkeypatch)
+
+    person = result.frame.person
+    assert person["immigration_status_str"].tolist() == [
+        "PAROLED_ONE_YEAR",
+        "CITIZEN",
+        "PAROLED_ONE_YEAR",
+        "CITIZEN",
+        "CITIZEN",
+        "TPS",
+    ]
+    receipt = next(
+        item.reconciliation
+        for item in result.imputed_inputs
+        if item.column == "immigration_status_str"
+    )
+    assert receipt is not None
+    ukraine = receipt["draws"]["paroled_one_year:ukraine"]
+    assert ukraine == {
+        "target": 61.0,
+        "immutable_population": 0.0,
+        "residual_target": 61.0,
+        "eligible_recipient_population": 60.0,
+        "selected_recipient_population": 60.0,
+        "achieved_population": 60.0,
+        "absolute_error": 1.0,
+        "selection_threshold_tie_population": 0.0,
+        "residual_selection_error": 1.0,
+        "within_residual_discrete_weight_bound": False,
+        "immutable_overshoot": 0.0,
+        "within_discrete_weight_bound": False,
+        "candidates_exhausted": True,
+        "candidate_shortfall_population": 1.0,
+    }
+    others = [
+        draw
+        for label, draw in receipt["draws"].items()
+        if label != "paroled_one_year:ukraine"
+    ]
+    assert all(not draw["candidates_exhausted"] for draw in others)
+    assert all(draw["within_discrete_weight_bound"] for draw in others)
+
+
+def test_humanitarian_reconciliation_refuses_a_shortfall_below_the_band_floor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 60 candidates reach 0.30 of a 200 target, under the composition gate's
+    # floor of 0.35.
+    with pytest.raises(
+        ValueError,
+        match=r"candidate shortfall for 'paroled_one_year:ukraine' leaves it "
+        r"below 0\.35 of its target",
+    ):
+        _transfer_mixed_immigration(200.0, monkeypatch)
+
+
+def test_transferred_entry_clock_never_exceeds_the_recipients_life(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The chained transfer caps the clock it draws at floor(age) + 1.
+
+    Every donor's clock equals age, so the clock's donor support is
+    {8, 17, 30, 39, 43, 45, 66, 68}. Without the cap every 3-year-old
+    recipient draws one of those, past the five-year bar; with it each one
+    carries 4, the longest a 3-year-old can have been in the US. The first
+    recipient already holds a clock of 66, above that bound; the transfer
+    fills only the other five, so the cap leaves the 66 alone.
+    """
+
+    # This six-child fixture exercises the age cap without national stock targets.
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
+    donor_frame = _donor_frame()
+    donor = _with_columns(
+        donor_frame,
+        "person",
+        {
+            "ssn_card_type": ["CITIZEN"] * 6 + ["NONE", "NONE"],
+            "immigration_status_str": ["CITIZEN"] * 6
+            + ["UNDOCUMENTED", "UNDOCUMENTED"],
+            "years_since_us_entry": donor_frame.person["age"].to_numpy(copy=True),
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "age": [3.0] * 6,
+            "years_since_us_entry": [66.0] + [np.nan] * 5,
+        },
+    )
+    family = ("immigration_status_str", "ssn_card_type", "years_since_us_entry")
+
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"source_operator_immigration": family}},
+        seed=0,
+        n_estimators=5,
+    )
+
+    clock = result.frame.person["years_since_us_entry"]
+    assert clock.tolist() == [66.0] + [4.0] * 5
+    receipts = [
+        (entry.imputed_recipient_rows, entry.reconciliation)
+        for entry in result.imputed_inputs
+        if entry.column == "years_since_us_entry"
+    ]
+    assert receipts == [(5, {"cells_checked": 5, "cells_capped_at_age_plus_one": 5})]
+    structure = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=family
+    )["post_transfer_structure"]
+    assert structure["humanitarian_immigration"]["enabled"] is True
+    contract = structure["immigration_clock_age_bound"]
+    assert contract == {
+        "enabled": True,
+        "target": "years_since_us_entry",
+        "age": "age",
+        "rule": "cap_at_floor_age_plus_one",
+        "mutable_rows": "newly_imputed_clock_cells_only",
+    }
+    assert (
+        acs_transfer_module.acs_transfer_execution_contract_identity(
+            targets=family[:2]
+        )["post_transfer_structure"]["immigration_clock_age_bound"]["enabled"]
+        is False
     )
 
 
@@ -1186,6 +1716,11 @@ def test_target_bank_resumes_joint_immigration_codec_as_one_model_target(
     tmp_path: Path,
 ) -> None:
     _lock_bank_fixture_threads(monkeypatch)
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        _no_humanitarian_controls,
+    )
     donor = _with_columns(
         _donor_frame(),
         "person",
@@ -2920,9 +3455,9 @@ def test_no_op_transfer_canonicalizes_object_strings(
     families: dict[str, dict[str, tuple[str, ...]]],
 ) -> None:
     recipient = _recipient_frame()
-    recipient.table("person")["native_label"] = recipient.table("person")[
-        "native_label"
-    ].astype(object)
+    recipient = recipient.with_columns(
+        "person", native_label=recipient.table("person")["native_label"].astype(object)
+    )
 
     result = transfer_acs_inputs(
         recipient,
@@ -3084,14 +3619,18 @@ def test_adult_care_qualifying_rows_fails_closed_on_missing_structure(
 #: The execution contract's SHA-256 before person predictor extensions
 #: existed. Every caller that passes none (the shared plan, the pool lane,
 #: banked checkpoints and the spec projection) must keep these.
+#: The schema-3 contract binds humanitarian reconciliation and the discrete
+#: numeric targets, which gain years_since_us_entry, and the
+#: post_transfer_structure entry immigration_clock_age_bound (enabled
+#: only when the clock is a target).
 _DEFAULT_CONTRACT_SHA256 = (
-    "a9032eba97420ea9eb5c217bde1f6ce320a49b8f05658cf5f4c3e341df410805"
+    "9efdcfed4f5a1d0c2caa47100208aa75794a210b58d4f7749e708c17870e166d"
 )
 _DECLARED_PLAN_CONTRACT_SHA256 = (
-    "e22a1cd59f976224a044664296d6597af9f732a9a70f5258f21d854815395821"
+    "fbb0abe0a94b216afac99045286b0225978180609e1ed62e8c8866a46ff2b8ca"
 )
 _PREGNANCY_CONTRACT_SHA256 = (
-    "0172898e4bc7411f475b6961256f6ca5999d3ce80d905fcf6430909ef59e9ee2"
+    "8bf39d740db714932cc53648afd570f0f620fbf0639cdb85ae352c9aac9b07ee"
 )
 _EXTENSION_FEATURE = "__acs_transfer_fixture_interest_total"
 _EXTENSION_FAMILIES = {
@@ -3785,3 +4324,476 @@ def test_transfer_reconciles_imputed_passive_subsets_and_records_it(
         "cleared_subset_without_line_32": 4,
         "remaining_nonzero_subset_rows": 1,
     }
+
+
+def test_acs_federal_share_scales_the_actual_public_draw(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            public: [0.0, 0.0, 100.0, 300.0, 100.0, 300.0, 100.0, 300.0],
+            federal: [0.0, 0.0, 100.0, 0.0, 100.0, 0.0, 100.0, 0.0],
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            public: [0.0, 800.0, 40.0, np.nan, np.nan, np.nan],
+            federal: [np.nan, np.nan, 12.0, np.nan, np.nan, np.nan],
+        },
+    )
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    plan = declared_acs_transfer_target_families()["person"]["puf_tax_itemization"]
+    pension_targets = tuple(name for name in plan if name in {public, federal})
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"puf_tax_itemization": pension_targets}},
+    )
+    person = result.frame.table("person")
+    # The two rows with missing employment data have no public pension.
+    # The other six donors average $200 public and a one-half federal share.
+    np.testing.assert_array_equal(person[public], [0, 800, 40, 200, 200, 200])
+    np.testing.assert_array_equal(person[federal], [0, 400, 12, 100, 100, 100])
+    assert np.isfinite(person[federal]).all()
+    assert person[federal].between(0, person[public]).all()
+    for call in _MeanQRF.calls:
+        assert federal not in call["predictors"]
+        if federal in call["targets"]:
+            assert list(call["targets"]) == [federal]
+            assert set(call["targets"][federal]) == {0, 1}
+
+
+def test_acs_federal_subset_preserves_existing_draws_and_rejects_bad_donors(
+    monkeypatch,
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    # Frozen pre-federal batches, family seeds and pattern seeds for seed 0.
+    # Fit the old chains directly so the reference never adds a companion.
+    batches = (
+        (
+            "puf_tax_itemization__batch_1",
+            ("qualified_dividend_income", "non_qualified_dividend_income"),
+            289155149,
+            3180740654,
+        ),
+        (
+            "puf_tax_itemization__batch_2",
+            ("taxable_private_pension_income", "taxable_public_pension_income"),
+            2951867070,
+            767954589,
+        ),
+    )
+    rng = np.random.default_rng(2173)
+    values = {
+        name: rng.integers(10, 10_000, size=8).astype(float)
+        for _, targets, _, _ in batches
+        for name in targets
+    }
+    values[federal] = values[public] / 4
+    donor = _with_columns(_donor_frame(), "person", values)
+    # One recipient pattern observes both employment predictors, head and tenure.
+    recipient = _with_columns(
+        _recipient_frame(),
+        "person",
+        {
+            "employment_income_before_lsr": 1200.0,
+            "self_employment_income_before_lsr": 150.0,
+        },
+    )
+    plan = declared_acs_transfer_target_families()["person"]["puf_tax_itemization"]
+    requested = tuple(name for name in plan if name in values)
+
+    def transfer(targets):
+        return transfer_acs_inputs(
+            recipient,
+            donor,
+            target_families={"person": {"puf_tax_itemization": targets}},
+            max_targets_per_fit=2,
+            n_estimators=5,
+            seed=0,
+        )
+
+    surface = acs_transfer_module._person_feature_surface(donor, recipient)
+    predictors = list(surface.donor)
+    complete = surface.donor.notna().all(axis=1)
+    weights = donor.resolve_weights("person").values[complete.to_numpy()]
+    # A family that previously fit one batch also keeps its unsuffixed name.
+    single = (
+        "puf_tax_itemization",
+        ("taxable_private_pension_income", "taxable_public_pension_income"),
+        3839461465,
+        1156348536,
+    )
+    for plan_targets, original in ((requested, batches), (single[1], (single,))):
+        result = transfer(plan_targets)
+        records = result.imputed_inputs
+        assert [item.column for item in records] == [
+            *(name for _, targets, _, _ in original for name in targets),
+            federal,
+        ]
+        for family, targets, family_seed, pattern_seed in original:
+            entries = [item for item in records if item.family == family]
+            assert tuple(item.column for item in entries) == targets
+            for entry in entries:
+                assert entry.seed == family_seed
+                assert [pattern.seed for pattern in entry.patterns] == [pattern_seed]
+            training = surface.donor.join(donor.person.loc[:, list(targets)])
+            expected = (
+                QRF(n_estimators=5, seed=pattern_seed)
+                .fit(training.loc[complete], predictors, list(targets), weights=weights)
+                .predict(surface.recipient)
+            )
+            for name in targets:
+                assert (
+                    result.frame.person[name].to_numpy().tobytes()
+                    == expected[name].to_numpy().tobytes()
+                )
+        np.testing.assert_array_equal(
+            result.frame.person[federal], result.frame.person[public] / 4
+        )
+    donor = donor.with_columns("person", **{federal: donor.person[public] + 1.0})
+    with pytest.raises(ValueError, match="taxable_federal_pension_income"):
+        transfer((public, federal))
+
+
+def test_acs_federal_share_bank_rebuilds_missing_or_changed_policy(
+    tmp_path, monkeypatch
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    recipient = _with_columns(_recipient_frame(), "person", {public: 800.0})
+
+    def transfer(bank):
+        return transfer_acs_inputs(
+            recipient,
+            donor,
+            target_families={"person": {"pensions": (public,)}},
+            n_estimators=1,
+            target_bank=bank,
+        )
+
+    bank = _bank_store(tmp_path)
+    write = bank.write_target
+    entries = []
+
+    def capture(checkpoint):
+        entries.append(checkpoint)
+        write(checkpoint)
+
+    monkeypatch.setattr(bank, "write_target", capture)
+    cold = transfer(bank)
+    (entry,) = entries
+    contract = acs_transfer_module.acs_transfer_execution_contract_identity(
+        targets=(public, federal)
+    )
+    policy = contract["structural_target_policies"][federal]
+    assert entry.federal_pension_policy == policy
+    warm = _bank_store(tmp_path)
+    _assert_transfer_results_exact(transfer(warm), cold)
+    assert warm.receipt()["targets"]["1"]["source"] == "checkpoint"
+
+    # A direct load that names no policy must not replay the federal draw.
+    probe = _bank_store(tmp_path)
+    load = probe.load_target
+    calls = []
+
+    def record(**kwargs):
+        calls.append(kwargs)
+        return load(**kwargs)
+
+    monkeypatch.setattr(probe, "load_target", record)
+    _assert_transfer_results_exact(transfer(probe), cold)
+    (federal_call,) = [call for call in calls if "federal_pension_policy" in call]
+    assert _bank_store(tmp_path).load_target(**federal_call) is not None
+    unnamed = {
+        key: value
+        for key, value in federal_call.items()
+        if key != "federal_pension_policy"
+    }
+    direct = _bank_store(tmp_path)
+    assert direct.load_target(**unnamed) is None
+    assert (
+        "federal pension share policy"
+        in (direct.receipt()["targets"]["1"]["invalid_checkpoint"]["message"])
+    )
+
+    # Re-serialize so the metadata digest is valid even for the stale policy.
+    for stale in (None, {**policy, "zero_public_recipient": "draw"}):
+        write(replace(entry, federal_pension_policy=stale))
+        rebuilt_bank = _bank_store(tmp_path)
+        _assert_transfer_results_exact(transfer(rebuilt_bank), cold)
+        record = rebuilt_bank.receipt()["targets"]["1"]
+        assert record["source"] == "rebuilt"
+        assert record["load_status"] == "invalid_rebuild"
+        assert (
+            "federal pension share policy" in (record["invalid_checkpoint"]["message"])
+        )
+
+
+def test_acs_transfer_bank_with_the_earlier_load_signature_serves_other_targets(
+    tmp_path, monkeypatch
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    store = _bank_store(tmp_path / "earlier-bank")
+
+    class EarlierSignatureBank:
+        """A bank written before load_target took a federal pension policy."""
+
+        def load_target(
+            self,
+            *,
+            target_index,
+            total_targets,
+            entity,
+            family,
+            family_targets,
+            model_targets,
+            model_target,
+            exported_targets,
+            recipient_rows,
+            expected_states,
+        ):
+            return store.load_target(
+                target_index=target_index,
+                total_targets=total_targets,
+                entity=entity,
+                family=family,
+                family_targets=family_targets,
+                model_targets=model_targets,
+                model_target=model_target,
+                exported_targets=exported_targets,
+                recipient_rows=recipient_rows,
+                expected_states=expected_states,
+            )
+
+        def write_target(self, checkpoint) -> None:
+            store.write_target(checkpoint)
+
+    unbanked = _run_bank_fixture()
+    cold = _run_bank_fixture(EarlierSignatureBank())
+    _assert_transfer_results_exact(cold, unbanked)
+    warm = _run_bank_fixture(EarlierSignatureBank())
+    _assert_transfer_results_exact(warm, unbanked)
+
+
+@pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
+def test_acs_federal_share_skips_zero_public_patterns(
+    banked, tmp_path, monkeypatch
+) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    # Only donors missing employment have positive public dollars. They can
+    # train a share for recipient 1, but not for any other recipient.
+    donor = _with_columns(
+        _donor_frame(),
+        "person",
+        {
+            "employment_income_before_lsr": [1.0, np.nan, np.nan, 1, 1, 1, 1, 1],
+            public: [0.0, 400.0, 800.0, 0, 0, 0, 0, np.nan],
+            federal: [0.0, 100.0, 200.0, 0, 0, 0, 0, np.nan],
+        },
+    )
+    recipient = _with_columns(
+        _recipient_frame(), "person", {public: [0.0, 800.0, 0, 0, 0, 0]}
+    )
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families={"person": {"pensions": (public,)}},
+        n_estimators=1,
+        target_bank=_bank_store(tmp_path / "mixed") if banked else None,
+    )
+    np.testing.assert_array_equal(result.frame.person[federal], [0, 200, 0, 0, 0, 0])
+    (record,) = result.imputed_inputs
+    assert record.column == federal
+    assert record.imputed_recipient_rows == 6
+    assert record.unmodeled_recipient_rows == 0
+    assert [(p.donor_rows, p.recipient_rows) for p in record.patterns] == [(2, 1)]
+
+
+@pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
+def test_acs_zero_public_draw_needs_no_share_fit(banked, tmp_path, monkeypatch) -> None:
+    _lock_bank_fixture_threads(monkeypatch)
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 0.0})
+    bank = _bank_store(tmp_path / "zero") if banked else None
+    result = transfer_acs_inputs(
+        _recipient_frame(),
+        donor,
+        target_families={"person": {"pensions": (public,)}},
+        n_estimators=1,
+        target_bank=bank,
+    )
+    np.testing.assert_array_equal(result.frame.person[public], np.zeros(6))
+    np.testing.assert_array_equal(result.frame.person[federal], np.zeros(6))
+    public_record, federal_record = result.imputed_inputs
+    assert public_record.patterns
+    assert federal_record.column == federal
+    assert federal_record.weight_kind == "structural"
+    assert federal_record.patterns == ()
+    assert federal_record.imputed_recipient_rows == 6
+    if bank is not None:
+        assert not bank.target_path(1, federal).exists()
+
+
+@pytest.mark.parametrize("banked", [False, True], ids=["ordinary", "banked"])
+def test_acs_federal_share_requires_positive_public_donor(banked, tmp_path) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    recipient = _with_columns(
+        _recipient_frame(), "person", {public: [800.0, 0, 0, 0, 0, 0]}
+    )
+    # Recipient 0 observes employment. Donor 1 does not. Cover both an
+    # unsupported pattern and a donor pool with no positive public dollars.
+    for amount in (400.0, 0.0):
+        donor = _with_columns(
+            _donor_frame(),
+            "person",
+            {public: [0.0, amount, 0, 0, 0, 0, 0, 0], federal: 0.0},
+        )
+        with pytest.raises(ValueError, match="no donor with positive public pension"):
+            transfer_acs_inputs(
+                recipient,
+                donor,
+                target_families={"person": {"pensions": (public, federal)}},
+                target_bank=_bank_store(tmp_path / "missing") if banked else None,
+            )
+
+
+def test_acs_federal_share_refuses_partial_donor_pairs() -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    recipient = _with_columns(_recipient_frame(), "person", {public: 800.0})
+    for pair in ((np.nan, 0.0), (100.0, np.nan)):
+        donor = _with_columns(
+            _donor_frame(),
+            "person",
+            {public: [pair[0], *([400.0] * 7)], federal: [pair[1], *([100.0] * 7)]},
+        )
+        with pytest.raises(ValueError, match="taxable_federal_pension_income"):
+            transfer_acs_inputs(
+                recipient,
+                donor,
+                target_families={"person": {"pensions": (public, federal)}},
+            )
+
+
+def test_acs_federal_share_reports_original_donor_row() -> None:
+    donor = pd.DataFrame(
+        {
+            "taxable_public_pension_income": [np.nan, 100.0],
+            "taxable_federal_pension_income": [np.nan, 101.0],
+        },
+        index=[101, 102],
+    )
+    with pytest.raises(ValueError, match=r"row\(s\): \[1\]"):
+        acs_transfer_module._positive_public_donors(donor)
+
+
+def test_acs_pension_source_codes_require_rebuilt_donor() -> None:
+    public = "taxable_public_pension_income"
+    for code_column in ("PEN_SC1", "PEN_SC2"):
+        donor = _with_columns(_donor_frame(), "person", {public: 800.0, code_column: 3})
+        with pytest.raises(ValueError, match="Rebuild the donor"):
+            transfer_acs_inputs(
+                _recipient_frame(),
+                donor,
+                target_families={"person": {"pensions": (public,)}},
+            )
+
+
+def test_acs_federal_share_requires_same_family_before_fit(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    monkeypatch.setattr(acs_transfer_module, "QRF", lambda **kw: pytest.fail("fit"))
+    with pytest.raises(ValueError, match="same family"):
+        transfer_acs_inputs(
+            _recipient_frame(),
+            donor,
+            target_families={"person": {"a": (federal,), "b": (public,)}},
+        )
+
+
+def test_acs_federal_batch_rejects_custom_family_name_collision() -> None:
+    public = "taxable_public_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0})
+    with pytest.raises(
+        ValueError, match="Duplicate ACS transfer batch name 'pensions__batch_2'"
+    ):
+        transfer_acs_inputs(
+            _recipient_frame(),
+            donor,
+            target_families={
+                "person": {
+                    "pensions": (public,),
+                    "pensions__batch_2": ("qualified_dividend_income",),
+                }
+            },
+        )
+
+
+def test_acs_contract_binds_federal_share_only_when_requested(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    identity = acs_transfer_module.acs_transfer_execution_contract_identity
+    baseline = identity(targets=("qualified_dividend_income",))
+    assert baseline["structural_target_policies"][federal]["enabled"] is False
+    requested = identity(targets=(public,))
+    assert requested == identity(targets=(public, federal))
+    assert requested == identity(targets=(federal,))
+    assert identity()["structural_target_policies"][federal]["enabled"] is False
+    assert requested["sha256"] != baseline["sha256"]
+    policy = dict(requested["structural_target_policies"][federal])
+    assert len(policy.pop("sha256")) == 64
+    assert policy == {
+        "enabled": True,
+        "target": federal,
+        "parent": public,
+        "encoding": "federal_dollars_divided_by_public_dollars",
+        "donor_filter": "observed_pair_with_positive_public_dollars",
+        "zero_public_recipient": "zero_without_draw",
+        "positive_public_recipient": "drawn_share_times_resolved_public_dollars",
+        "invalid_pairs": "refuse",
+    }
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    result = transfer_acs_inputs(
+        _recipient_frame(),
+        donor,
+        target_families={"person": {"pensions": (public,)}},
+        execution_contract=requested,
+    )
+    np.testing.assert_array_equal(result.frame.person[federal], np.full(6, 200.0))
+
+
+def test_acs_federal_share_refuses_out_of_bounds_recipient(monkeypatch) -> None:
+    public = "taxable_public_pension_income"
+    federal = "taxable_federal_pension_income"
+    donor = _with_columns(_donor_frame(), "person", {public: 800.0, federal: 200.0})
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    for other in (0.0, np.nan):
+        recipient = _with_columns(
+            _recipient_frame(),
+            "person",
+            {public: [0.0, 800, 800, 800, 800, 800], federal: [1.0] + [other] * 5},
+        )
+        with pytest.raises(ValueError, match="taxable_federal_pension_income"):
+            transfer_acs_inputs(
+                recipient,
+                donor,
+                target_families={"person": {"pensions": (public, federal)}},
+            )

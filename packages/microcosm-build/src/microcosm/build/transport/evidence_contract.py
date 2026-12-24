@@ -125,7 +125,7 @@ __all__ = [
 
 #: The battery's reserved alias: one row per declared artifact edge.
 GRAPH_EVIDENCE = "graph_evidence"
-#: Aliases a battery binding reads; none may be a ``gates.json`` parameter.
+#: Aliases a battery binding reads; none may be a ``checks.json`` parameter.
 DONOR_ARTIFACT_RECEIPT = "donor_artifact_receipt"
 AXIOM_INPUT_CLOSURE = "axiom_input_closure"
 
@@ -192,6 +192,11 @@ EVIDENCE_KERNEL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
             "microcosm.calibrate.hierarchy",
             "microcosm.frame.schema",
             "microcosm.frame.weights",
+            # Weights hands out its values as read-only arrays
+            # (frame.read_only), over frame.shared_columns' read-only memory
+            # (microcosm#2198).
+            "microcosm.frame.read_only",
+            "microcosm.frame.shared_columns",
             _CANONICAL,
             _LEAF,
         ),
@@ -199,6 +204,7 @@ EVIDENCE_KERNEL_MODULES: Mapping[str, tuple[str, ...]] = MappingProxyType(
         SUPPORT_BOUNDS_REF: (
             _KERNELS,
             "microcosm.build.transport.money_kernels",
+            "microcosm.build.transport.fact_filters",
             "microcosm.build.money_normalization",
             "microcosm.build.reference_factors",
             "microcosm.build.ledger_artifact",
@@ -1308,8 +1314,20 @@ def closure_partition(
             for entity, names in live_roots[binding].items()
             for name in names
         }
+        # A module may have another binding that alone exposes a view.
+        # Its live roots belong to the shared closure, but this binding
+        # cannot read them. Still flag roots missing from its own entities.
+        own_entities = mapped | view_entities[binding]
         unexpected = (
-            sorted(_label(ref.entity, ref.name) for ref in entries if ref not in live)
+            sorted(
+                _label(ref.entity, ref.name)
+                for ref in entries
+                if ref not in live
+                and (
+                    ref.entity in own_entities
+                    or ref.name not in path_roots[path].get(ref.entity, ())
+                )
+            )
             if listed
             else []
         )

@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from microcosm.diagnostics import check_constants
 from microcosm.graph import (
     ArtifactInput,
     ArtifactOutput,
@@ -27,13 +28,12 @@ from microcosm.graph import (
     source_hash,
 )
 
-from .. import gate_battery
+from .. import check_registry, gate_battery
 from ..country_spec import CountrySpec, GatesManifest
 from ..gate_battery import (
     BlockingMode,
     EvidenceContext,
     GateBatteryRun,
-    evaluate_phase,
     gate_phase_report_from_payload,
     gate_phase_report_payload,
 )
@@ -46,15 +46,24 @@ from . import battery_bindings, stage_health
 from .atomic_area_support import CONDITIONED_SOURCES, SYSTEMS
 from .cgt_asset_type import CGT_ASSET_TYPE_DOMAIN
 from .frs_relationships import CHRONICLE_ONS_HOUSEHOLD_TYPE_VALUE_IDS
-from .gate_scopes import UK_SPINE_GATE_SCOPE, uk_scoped_gate_manifest
 from .geography_first_roster import ATOMIC_AREA_ASSIGN_STAGE
 from .graph import UK_SPINE_ASSEMBLED_FINAL_STAGE
+from .graph_check_runs import (
+    CHECK_RESULTS_STAGE_TYPE,
+    NODE_RUN_RELEASE_ID,
+    run_stage_in_node,
+    saved_without_stages,
+)
 
 #: The spine checkpoint's build state the terminal gates read as the spine
 #: frame: household weight kind, period and mass log (microcosm#1115).
 SPINE_BUILD_STATE_TYPE = ArtifactType("microcosm.uk.spine-build-state", 1)
 
 SPINE_GATE_REPORT_TYPE = ArtifactType("microcosm.gate-phase-report", 1)
+#: The spine check node's saved stage: one unfinished ``spine`` part file,
+#: which the household-base build carries into the part it finishes after the
+#: graph.
+SPINE_CHECK_RESULTS_TYPE = CHECK_RESULTS_STAGE_TYPE
 
 
 class SpineGateBlockedError(ValueError):
@@ -73,8 +82,13 @@ class SpineGateBlockedError(ValueError):
         self,
         report: gate_battery.GatePhaseReport,
         blocking: Sequence[gate_battery.GateOutcome],
+        *,
+        check_results: tuple[tuple[str, bytes], ...] = (),
     ) -> None:
         self.report = report
+        #: The stage the gate node saved, as ``(stage, bytes)`` pairs, which
+        #: the driver carries into the ``spine`` part it finishes.
+        self.check_results = check_results
         self.phase = report.phase
         self.blocking_gate_ids = tuple(outcome.entry.id for outcome in blocking)
         super().__init__(
@@ -84,9 +98,16 @@ class SpineGateBlockedError(ValueError):
 
 
 def require_uk_spine_gate_admission(
-    context: KernelContext, *, alias: str = "spine_gate"
+    context: KernelContext,
+    *,
+    alias: str = "spine_gate",
+    check_results_alias: str = "spine_check_results",
 ) -> None:
-    """Enforce a declared, already persisted spine phase before doing more work."""
+    """Enforce a declared, already persisted spine phase before doing more work.
+
+    A refusal carries the stage the gate node saved (``check_results_alias``),
+    for the driver to finish the household-base part with.
+    """
     artifact = context.artifacts.get(alias)
     if artifact is None:
         if any(edge.name == alias for edge in context.node.artifact_inputs):
@@ -98,14 +119,30 @@ def require_uk_spine_gate_admission(
         json.loads(artifact.payload),
         gates=uk_spine_gate_manifest(load_country_spec("uk")),
     )
-    if report.phase != context.params["spine_gate_phase"]:
-        raise ValueError("Spine admission report belongs to a different phase.")
+    if report.phase != f"spine.{context.params['spine_gate_phase']}":
+        raise ValueError("Spine admission report belongs to a different stage.")
     blocking = report.blocking_outcomes(
         release_candidate=bool(context.params["spine_gate_release_candidate"]),
         synthetic_smoke=bool(context.params["spine_gate_synthetic_smoke"]),
     )
     if blocking:
-        raise SpineGateBlockedError(report, blocking)
+        saved = context.artifacts.get(check_results_alias)
+        raise SpineGateBlockedError(
+            report,
+            blocking,
+            check_results=() if saved is None else ((report.phase, saved.payload),),
+        )
+
+
+def _blocked_spine_gate_error(error: BaseException) -> SpineGateBlockedError | None:
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, SpineGateBlockedError):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def blocked_spine_gate_report(
@@ -116,46 +153,42 @@ def blocked_spine_gate_report(
     Walks the cause/context chain the executor builds around a kernel
     refusal; ``None`` when the run failed for any other reason.
     """
-    seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, SpineGateBlockedError):
-            return current.report
-        current = current.__cause__ or current.__context__
-    return None
+    refusal = _blocked_spine_gate_error(error)
+    return None if refusal is None else refusal.report
 
 
 def materialize_blocked_spine_gate_report(
     error: BaseException, *, battery: GateBatteryRun
-) -> None:
-    """Apply the write-before-block policy to a run ``run_graph`` refused.
+) -> tuple[tuple[str, bytes], ...] | None:
+    """Record the stored report of a run ``run_graph`` refused, and return
+    the stage its gate node saved.
 
     The success path restores every stored phase through
     :func:`materialize_spine_gate_reports`; a run the assembled gate blocks
     never returns a manifest, so the report reaches the operator from the
-    refusal itself. Recording it through ``battery`` writes the sidecar with
-    ``blocked_at_phase`` set and the later phase ``unreached``, then raises
-    :class:`~microcosm.build.gate_battery.GateBatteryBlockedError` naming the
-    report path, exactly as the in-process battery did. A failure that is not
-    a gate refusal, or a battery that already blocked, leaves nothing to do.
+    refusal itself. Recording it through ``battery`` writes ``spine_gates.json``
+    with ``blocked_at_phase`` set and the later phase ``unreached``, as
+    before, without raising: the build stops when it finishes its
+    household-base (``spine``) part with the returned ``(stage, bytes)``
+    pairs (``graph_check_runs.finish_part``). A failure that is not a gate
+    refusal returns ``None``; a battery that already blocked records nothing
+    more.
     """
-    report = blocked_spine_gate_report(error)
-    if report is None or battery.blocked_at_phase is not None:
-        return
-    battery.record_phase(report)
-    battery.enforce(report.phase, mode=BlockingMode.BLOCKS_ARTIFACT)
+    refusal = _blocked_spine_gate_error(error)
+    if refusal is None:
+        return None
+    if battery.blocked_at_phase is None:
+        battery.record_phase(refusal.report)
+        battery.enforce(refusal.report.phase, mode=BlockingMode.MARKS_ARTIFACT)
+    return refusal.check_results
 
 
 def uk_spine_gate_manifest(spec: CountrySpec) -> GatesManifest | None:
+    """The ``spine`` part of the country's check file, or ``None`` without one."""
+
     if getattr(spec, "gates", None) is None:
         return None
-    return uk_scoped_gate_manifest(
-        UK_SPINE_GATE_SCOPE,
-        phases=("assembled", "transferred"),
-        policy_suffix="spine_build_scope",
-        source=spec.gates,
-    )
+    return gate_battery.part_manifest(spec.gates, "spine")
 
 
 def uk_spine_gate_artifacts(engine: object) -> dict[str, object]:
@@ -352,6 +385,7 @@ def add_uk_spine_gate_nodes(
                 ),
                 artifact_outputs=(
                     ArtifactOutput("gate_report", SPINE_GATE_REPORT_TYPE),
+                    ArtifactOutput("check_results", SPINE_CHECK_RESULTS_TYPE),
                 ),
                 params={
                     "phase": phase,
@@ -384,6 +418,14 @@ def add_uk_spine_gate_nodes(
                         "spine.gates.assembled",
                         "gate_report",
                         SPINE_GATE_REPORT_TYPE,
+                    ),
+                    # The stage the gate node saved, which a refusal carries
+                    # to the driver (SpineGateBlockedError.check_results).
+                    ArtifactInput(
+                        "spine_check_results",
+                        "spine.gates.assembled",
+                        "check_results",
+                        SPINE_CHECK_RESULTS_TYPE,
                     ),
                 ),
                 params={
@@ -448,6 +490,8 @@ class UKSpineGateKernel(KernelBase):
         import microcosm.calibrate.geography_constants as geography_constants
         import microcosm.graph.canonical as graph_canonical
         import microcosm.graph.randomness as graph_randomness
+        from microcosm.diagnostics import check_results
+        from microcosm.diagnostics import schema as diagnostics_schema
         from microcosm.frame import table_copies as frame_table_copies
         from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
         from microcosm.graph.canonical import canonical_json
@@ -455,9 +499,12 @@ class UKSpineGateKernel(KernelBase):
         from .. import (
             atomic_geography,
             atomic_support_conditioning,
+            check_run,
             gates,
+            input_mass,
             source_lineage,
             stage_evidence,
+            trace,
         )
         from . import (
             atomic_area_conditioning,
@@ -465,6 +512,7 @@ class UKSpineGateKernel(KernelBase):
             brma_area_layer,
             council_tax_constants,
             frs_area_draw_columns,
+            graph_check_runs,
             graph_kernels,
             household_lineage,
             national_frame,
@@ -484,8 +532,15 @@ class UKSpineGateKernel(KernelBase):
         # national_frame, and the one copy of each table it makes,
         # frame_table_copies, microcosm#1746) and the evidence it decodes
         # (stage_evidence); the
-        # battery and the gate registry (gate_battery, battery_bindings,
-        # gates); the stage-health checks (stage_health, the independent
+        # check run its stage runs in and the saved file it returns
+        # (graph_check_runs, check_run, check_results, with the trace record
+        # the run keeps and the file model's shared types, trace and
+        # diagnostics_schema); the
+        # battery, the check registry and the UK bindings it hands a UK run
+        # (gate_battery, check_registry, battery_bindings, gates, with the
+        # structural columns the shared input-mass check skips on both
+        # sides, input_mass; microcosm#931, microcosm#2088); the
+        # stage-health checks (stage_health, the independent
         # review of microcosm#1420, finding 5), with the receipt bands of the
         # take-up checks both phases declare (receipt_counts); the enum
         # gate's nation partition (council_tax_constants, the region tier);
@@ -518,10 +573,18 @@ class UKSpineGateKernel(KernelBase):
                 {
                     "code": source_hash(
                         type(self),
+                        graph_check_runs,
+                        check_run,
+                        check_results,
+                        trace,
+                        diagnostics_schema,
                         gate_battery,
+                        check_registry,
+                        check_constants,
                         battery_bindings,
                         stage_health,
                         gates,
+                        input_mass,
                         stage_evidence,
                         graph_kernels,
                         national_frame,
@@ -571,6 +634,9 @@ class UKSpineGateKernel(KernelBase):
         # refused before anything is read or evaluated (microcosm#931, ruled
         # 9 Nov (late)), as the full gates refuse theirs.
         require_current_phase_code(context.params, phase, battery="spine")
+        # The node's ``phase`` names the step; it evaluates the spine part's
+        # stage with that step.
+        spine_stage = f"spine.{phase}"
         release_candidate = bool(context.params["release_candidate"])
         synthetic_smoke = bool(context.params["synthetic_smoke"])
         previous = context.artifacts.get("previous_gate")
@@ -583,7 +649,7 @@ class UKSpineGateKernel(KernelBase):
                 synthetic_smoke=synthetic_smoke,
             ):
                 report = gate_battery.GatePhaseReport(
-                    phase=phase,
+                    phase=spine_stage,
                     outcomes=tuple(
                         gate_battery.GateOutcome(
                             entry=entry,
@@ -591,14 +657,24 @@ class UKSpineGateKernel(KernelBase):
                             reason="The assembled spine gate blocked this phase.",
                         )
                         for entry in self.gates.gates
-                        if entry.phase == phase
+                        if entry.phase == spine_stage
                     ),
                 )
                 return KernelResult(
                     artifacts={
                         "gate_report": encode_stage_evidence(
                             gate_phase_report_payload(report, gates=self.gates)
-                        )
+                        ),
+                        # No stage ran: a saved file without stages.
+                        "check_results": saved_without_stages(
+                            self.gates,
+                            "spine",
+                            release_id=NODE_RUN_RELEASE_ID,
+                            release_candidate=release_candidate,
+                            reduced_build=None,
+                            synthetic_smoke=synthetic_smoke,
+                            conditions=None,
+                        ),
                     },
                     receipt={"outcome": "unreached", "phase": report.phase},
                 )
@@ -619,10 +695,19 @@ class UKSpineGateKernel(KernelBase):
         frame = _minimal_frame(
             context, mass_log=tuple(mass_records), metadata=root_context["metadata"]
         )
-        report = evaluate_phase(
+        # The stage runs in a check run of the node's own, which records it
+        # without stopping; the driver carries the saved stage into the part
+        # it finishes after the graph (graph_check_runs).
+        result, saved = run_stage_in_node(
             self.gates,
-            phase,
-            EvidenceContext(
+            "spine",
+            spine_stage,
+            release_id=NODE_RUN_RELEASE_ID,
+            release_candidate=release_candidate,
+            reduced_build=None,
+            synthetic_smoke=synthetic_smoke,
+            conditions=None,
+            evidence=EvidenceContext(
                 frame=frame,
                 artifacts={
                     **evidence,
@@ -630,19 +715,22 @@ class UKSpineGateKernel(KernelBase):
                     **uk_spine_geography_artifacts(context),
                 },
             ),
-            registry=battery_bindings.UK_GATE_REGISTRY,
+            registry=check_registry.check_bindings("uk"),
         )
-        blocked = report.blocking_outcomes(
-            release_candidate=release_candidate,
-            synthetic_smoke=synthetic_smoke,
+        report = gate_battery.GatePhaseReport(
+            phase=spine_stage, outcomes=tuple(result.outcomes.values())
         )
         return KernelResult(
             artifacts={
                 "gate_report": encode_stage_evidence(
                     gate_phase_report_payload(report, gates=self.gates)
-                )
+                ),
+                "check_results": saved,
             },
-            receipt={"outcome": "fail" if blocked else "pass", "phase": report.phase},
+            receipt={
+                "outcome": "fail" if result.blocking else "pass",
+                "phase": report.phase,
+            },
         )
 
 
@@ -664,17 +752,35 @@ def register_spine_gate_kernel(
 
 def materialize_spine_gate_reports(
     manifest, store, *, battery: GateBatteryRun, gates: GatesManifest
-) -> None:
-    """Restore cached verdicts, then use the original write-before-block policy."""
+) -> list[tuple[str, bytes]]:
+    """Record each stored stage report in ``spine_gates.json``, and return the
+    stages the gate nodes saved.
+
+    Each stage is recorded and its block marked
+    (``BlockingMode.MARKS_ARTIFACT``), so ``spine_gates.json`` is written as
+    before; the recording stops at the first stage that blocks. The returned
+    ``(stage, bytes)`` pairs, in stage order up to that stage, are what the
+    driver finishes the household-base (``spine``) part with
+    (``graph_check_runs.finish_part``), which stops the build on a block.
+    """
+    carried: list[tuple[str, bytes]] = []
     for phase in gates.phases:
-        node = f"spine.gates.{phase}"
+        # A spine stage ``spine.<step>`` is evaluated by node ``spine.gates.<step>``.
+        node = f"spine.gates.{phase.split('.', 1)[1]}"
         if node not in manifest.nodes:
             continue
-        key = manifest.nodes[node].opaque_artifacts.get("gate_report")
+        artifacts = manifest.nodes[node].opaque_artifacts
+        key = artifacts.get("gate_report")
         if key is None:
             raise ValueError(f"Spine gate {phase!r} produced no persisted report.")
+        saved = artifacts.get("check_results")
+        if saved is None:
+            raise ValueError(f"Spine gate {phase!r} saved no check results.")
         report = gate_phase_report_from_payload(
             json.loads(store.load_bytes(key)), gates=gates
         )
         battery.record_phase(report)
-        battery.enforce(phase, mode=BlockingMode.BLOCKS_ARTIFACT)
+        carried.append((phase, store.load_bytes(saved)))
+        if battery.enforce(phase, mode=BlockingMode.MARKS_ARTIFACT):
+            break
+    return carried

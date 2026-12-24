@@ -41,14 +41,32 @@ weight-calibration target (``snap_persons``, microcosm#1843) over the
 SNAP-unit members of these units, so it moves weight between taker units
 rather than choosing them.
 
-**Fill order by liquid assets** (microcosm#1712 part 2). Where the builder
-passes ``fill_propensity``, each unit's stable draw is divided by its
-relative take-up propensity for its household's liquid-asset band
-(:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`, measured from
-the build's SIPP rows). The rate prior and the count calibration both read
-the divided draw (``snap_fill_draw``), so a low-asset unit is assigned and
-added before a high-asset one at the same raw draw. Without it every
-propensity is 1 and the fill draw is the stable draw.
+**Fill order by income and assets.** Both the rate prior and count
+calibration use ``snap_fill_draw``, the stable draw divided by the joint
+propensity for the SPM unit's carried income relative to its 2024 Census
+poverty threshold and its household's imputed liquid assets. A unit with a
+higher factor comes forward at the same draw. The builder measures the
+factors once on small December SIPP households
+(:mod:`~microcosm.build.us_runtime.snap_fill_asset_propensity`). Eligibility
+and month weights set each state's rate and counts but no unit's factor.
+Without a propensity the fill uses the stable draw unchanged.
+
+**A supplied anchor and supplied draw keys** (microcosm#1712 part B). The
+ACS local lane runs this stage on its ACS rows
+(:mod:`~microcosm.build.us_runtime.acs_local_snap_take_up`). Those rows carry
+no ASEC ``SPM_SNAPSUB`` and no ASEC source identity, so the caller passes
+each SPM unit's reported-receipt anchor (``reported_receipt``) and the keys of
+its stable draws (``draw_keys``). Without them the stage reads the anchor
+from ``SPM_SNAPSUB`` and keys each draw as before.
+
+**Off-domain rates for residual targets** (microcosm#1712 part B). That
+lane fills only part of each state's count, so its ``state_targets`` are
+residuals and the in-build rate is the residual over its rows'
+eligibles: 0 where other rows already deliver the count, 1 where the
+residual exceeds its eligibles. It also passes each state's full rate
+(``off_domain_state_rates``), at which its units outside the domain draw
+instead, as the first carry-over below intends. The count calibration
+reads only units in the domain, so no count changes.
 
 Two deliberate carry-overs from the Medicaid stage:
 
@@ -75,6 +93,7 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.snap_take_up import (
     US_SNAP_TAKE_UP_OUTPUT_COLUMN,
     US_SNAP_TAKE_UP_RAW_COLUMN,
@@ -132,6 +151,8 @@ def us_snap_source_spm_unit_table(
     seed: int,
     fill_propensity: np.ndarray | None = None,
     benefit_month_share: np.ndarray | None = None,
+    reported_receipt: np.ndarray | None = None,
+    draw_keys: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Assemble the SPM-unit-grain stage table the manifest operations consume.
 
@@ -139,11 +160,12 @@ def us_snap_source_spm_unit_table(
     the builder owns the simulation, this module owns assembly. The
     reported-receipt anchor is derived here from the person table's raw ASEC
     ``SPM_SNAPSUB`` column, matching the national ``snap_take_up`` stage's
-    anchor exactly.
+    anchor exactly, unless the caller supplies it (``reported_receipt``).
 
     Args:
         frame: A US-schema frame whose person table still carries the raw
-            ``SPM_SNAPSUB`` column.
+            ``SPM_SNAPSUB`` column (not read when ``reported_receipt`` is
+            given).
         is_snap_eligible: SPM-unit-aligned boolean eligibility from the
             engine (``is_snap_eligible`` at spm_unit grain).
         state_fips: SPM-unit-aligned state FIPS codes (any numeric/str form;
@@ -156,12 +178,25 @@ def us_snap_source_spm_unit_table(
             a positive benefit if the unit takes up (microcosm#1713). It must
             be positive exactly where ``is_snap_eligible`` is true. ``None``
             uses the eligibility flag itself (share 1 or 0).
+        reported_receipt: SPM-unit-aligned boolean reported-receipt anchor,
+            for rows without ``SPM_SNAPSUB`` (microcosm#1712 part B: the ACS
+            local lane's ``receives_snap``). ``None`` derives it from
+            ``SPM_SNAPSUB``.
+        draw_keys: SPM-unit-aligned text keys of the stable draws, for units
+            without source identity (microcosm#1712 part B: the ACS local
+            lane keys a unit on its housing unit's ``SERIALNO`` and its
+            lowest ``SPORDER``). Each unit draws
+            ``stable_identity_uniforms`` of its key, salted with the take-up
+            variable, as a unit with source identity draws on that identity.
+            ``None`` keys each unit as before.
 
     Raises:
         ValueError: If the frame is not US-schema, the raw anchor column is
-            missing, the supplied arrays do not align with the spm_unit
-            table, a propensity is not positive and finite, or a month
-            share is outside [0, 1] or disagrees with the eligibility flag.
+            missing with no supplied anchor, the supplied arrays do not
+            align with the spm_unit table, a supplied anchor is not boolean,
+            a draw key is missing or repeats, a propensity is not positive
+            and finite, or a month share is outside [0, 1] or disagrees with
+            the eligibility flag.
     """
     if frame.schema != US_SCHEMA:
         raise ValueError("US SNAP state take-up requires the US schema.")
@@ -174,7 +209,7 @@ def us_snap_source_spm_unit_table(
             f"{len(state_fips)} state codes."
         )
     person = frame.table("person")
-    if US_SNAP_TAKE_UP_RAW_COLUMN not in person.columns:
+    if reported_receipt is None and US_SNAP_TAKE_UP_RAW_COLUMN not in person.columns:
         raise ValueError(
             f"US SNAP state take-up requires the raw {US_SNAP_TAKE_UP_RAW_COLUMN!r} "
             "reported-subsidy column on the person table."
@@ -183,18 +218,21 @@ def us_snap_source_spm_unit_table(
     table = _units_with_source_identity(frame, "spm_unit").rename(
         columns={"_weight": _WEIGHT_COLUMN}
     )
-    subsidy = pd.to_numeric(person[US_SNAP_TAKE_UP_RAW_COLUMN], errors="coerce").fillna(
-        0.0
-    )
-    reported = (
-        person.assign(_subsidy=subsidy)
-        .groupby("person_spm_unit_id")["_subsidy"]
-        .max()
-        .gt(0.0)
-    )
-    table[US_SNAP_STATE_TAKE_UP_ANCHOR] = (
-        reported.reindex(table["spm_unit_id"]).fillna(False).to_numpy(dtype=bool)
-    )
+    if reported_receipt is None:
+        subsidy = pd.to_numeric(
+            person[US_SNAP_TAKE_UP_RAW_COLUMN], errors="coerce"
+        ).fillna(0.0)
+        reported = (
+            person.assign(_subsidy=subsidy)
+            .groupby("person_spm_unit_id")["_subsidy"]
+            .max()
+            .gt(0.0)
+        )
+        table[US_SNAP_STATE_TAKE_UP_ANCHOR] = (
+            reported.reindex(table["spm_unit_id"]).fillna(False).to_numpy(dtype=bool)
+        )
+    else:
+        table[US_SNAP_STATE_TAKE_UP_ANCHOR] = _supplied_anchor(reported_receipt, count)
     eligible = np.asarray(is_snap_eligible, dtype=bool)
     table[US_SNAP_ELIGIBILITY_COLUMN] = eligible
     share = _benefit_month_share(benefit_month_share, eligible)
@@ -204,18 +242,59 @@ def us_snap_source_spm_unit_table(
         * share
     )
     table["state_fips"] = _normalize_state_fips(state_fips)
-    table[_DRAW_COLUMN] = _stable_unit_draws(
-        table,
-        id_column="spm_unit_id",
-        seed=seed,
-        variable=US_SNAP_TAKE_UP_OUTPUT_COLUMN,
-    )
+    if draw_keys is None:
+        table[_DRAW_COLUMN] = _stable_unit_draws(
+            table,
+            id_column="spm_unit_id",
+            seed=seed,
+            variable=US_SNAP_TAKE_UP_OUTPUT_COLUMN,
+        )
+    else:
+        table[_DRAW_COLUMN] = stable_identity_uniforms(
+            _supplied_draw_keys(draw_keys, count),
+            seed=seed,
+            salt=US_SNAP_TAKE_UP_OUTPUT_COLUMN,
+        )
     propensity = _fill_propensity(fill_propensity, count)
     table[US_SNAP_FILL_PROPENSITY_COLUMN] = propensity
     table[US_SNAP_FILL_DRAW_COLUMN] = (
         pd.to_numeric(table[_DRAW_COLUMN], errors="coerce").to_numpy() / propensity
     )
     return table
+
+
+def _supplied_anchor(reported_receipt: np.ndarray, count: int) -> np.ndarray:
+    anchor = np.asarray(reported_receipt)
+    if anchor.shape != (count,):
+        raise ValueError(
+            "US SNAP state take-up reported_receipt must align with the spm_unit "
+            f"table: {count} units, {anchor.shape[0] if anchor.ndim else 0} "
+            "anchors."
+        )
+    if anchor.dtype != np.bool_:
+        raise ValueError(
+            "US SNAP state take-up reported_receipt must be boolean, not "
+            f"{anchor.dtype}."
+        )
+    return anchor.copy()
+
+
+def _supplied_draw_keys(draw_keys: np.ndarray, count: int) -> pd.Series:
+    keys = pd.Series(np.asarray(draw_keys, dtype=object))
+    if len(keys) != count:
+        raise ValueError(
+            "US SNAP state take-up draw_keys must align with the spm_unit "
+            f"table: {count} units, {len(keys)} keys."
+        )
+    if keys.isna().any():
+        raise ValueError("US SNAP state take-up draw_keys contains missing keys.")
+    keys = keys.astype(str)
+    if keys.duplicated().any():
+        raise ValueError(
+            f"{int(keys.duplicated().sum())} US SNAP state take-up draw key(s) "
+            "repeat; each key must identify one SPM unit."
+        )
+    return keys
 
 
 def _fill_propensity(fill_propensity: np.ndarray | None, count: int) -> np.ndarray:
@@ -322,6 +401,55 @@ def _require_target_columns(state_targets: pd.DataFrame) -> None:
         )
 
 
+def _with_off_domain_rates(
+    table: pd.DataFrame, off_domain_state_rates: pd.DataFrame
+) -> pd.DataFrame:
+    """Draw every unit outside the domain at its state's supplied rate.
+
+    ``off_domain_state_rates`` holds one rate in [0, 1] per state
+    (``state_fips``, ``rate``). A unit with ``is_snap_eligible`` false
+    takes its state's rate in place of the in-build one; a unit whose
+    state has no rate is refused, so none keeps the in-build rate unseen.
+    """
+    missing = [
+        column
+        for column in ("state_fips", "rate")
+        if column not in off_domain_state_rates
+    ]
+    if missing:
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates require columns "
+            f"['state_fips', 'rate']; missing {missing}."
+        )
+    states = pd.Series(
+        _normalize_state_fips(off_domain_state_rates["state_fips"].to_numpy())
+    )
+    if states.duplicated().any():
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates repeat state(s) "
+            f"{sorted(states[states.duplicated()].unique())}."
+        )
+    rates = pd.to_numeric(off_domain_state_rates["rate"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    if not np.isfinite(rates).all() or (rates < 0).any() or (rates > 1).any():
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates must lie in [0, 1]."
+        )
+    result = copy_for_pandas_writes(table)
+    outside = ~result[US_SNAP_ELIGIBILITY_COLUMN].fillna(False).astype(bool)
+    codes = result.loc[outside, "state_fips"]
+    mapped = codes.map(pd.Series(rates, index=states.to_numpy()))
+    if mapped.isna().any():
+        raise ValueError(
+            "US SNAP state take-up off_domain_state_rates hold no rate for "
+            f"state(s) {sorted(codes[mapped.isna()].unique())}, where units "
+            "outside the domain draw."
+        )
+    result.loc[outside, _RATE_COLUMN] = mapped.to_numpy(dtype=np.float64)
+    return result
+
+
 def with_us_snap_state_take_up(
     frame: Frame,
     *,
@@ -332,6 +460,9 @@ def with_us_snap_state_take_up(
     fill_propensity: np.ndarray | None = None,
     fill_propensity_record: dict[str, object] | None = None,
     benefit_month_share: np.ndarray | None = None,
+    reported_receipt: np.ndarray | None = None,
+    draw_keys: np.ndarray | None = None,
+    off_domain_state_rates: pd.DataFrame | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign ``takes_up_snap_if_eligible`` onto the frame's spm_unit table.
 
@@ -341,9 +472,19 @@ def with_us_snap_state_take_up(
     the final surface; the national ``snap_take_up`` fill it replaces is the
     assignment prior, not the answer.
 
-    ``fill_propensity`` and ``benefit_month_share`` are passed to
-    :func:`us_snap_source_spm_unit_table`; ``fill_propensity_record`` (how
-    it was measured) rides the diagnostics.
+    ``fill_propensity``, ``benefit_month_share``, ``reported_receipt`` and
+    ``draw_keys`` are passed to :func:`us_snap_source_spm_unit_table`;
+    ``fill_propensity_record`` (how it was measured) rides the diagnostics.
+    The national tool passes neither ``reported_receipt`` nor ``draw_keys``.
+
+    ``off_domain_state_rates`` (``state_fips``, ``rate``) sets the draw rate
+    of every unit outside the domain (``is_snap_eligible`` false) to its
+    state's, for a caller whose ``state_targets`` are residuals
+    (microcosm#1712 part B): their in-build rate is the residual over the
+    caller's eligibles, 0 where other rows already deliver the count. The
+    count calibration reads only units in the domain, so the counts do not
+    move. ``None`` keeps every unit at the in-build rate; the national tool
+    passes none.
 
     Returns:
         The new frame and the release diagnostics payload
@@ -352,7 +493,9 @@ def with_us_snap_state_take_up(
     Raises:
         ValueError: If ``state_targets`` is empty or malformed — an empty
             feed would silently revert every state to the national fill, so
-            it refuses to run rather than degrade.
+            it refuses to run rather than degrade. Also if
+            ``off_domain_state_rates`` is malformed or holds no rate for a
+            state with a unit outside the domain.
     """
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
         US_SOURCE_MANIFEST,
@@ -372,8 +515,12 @@ def with_us_snap_state_take_up(
         seed=seed,
         fill_propensity=fill_propensity,
         benefit_month_share=benefit_month_share,
+        reported_receipt=reported_receipt,
+        draw_keys=draw_keys,
     )
     table = with_us_snap_state_take_up_rate(table, state_targets)
+    if off_domain_state_rates is not None:
+        table = _with_off_domain_rates(table, off_domain_state_rates)
 
     stage = US_SOURCE_MANIFEST.stage_map()[US_SNAP_STATE_TAKE_UP_STAGE]
     output = run_source_stage(

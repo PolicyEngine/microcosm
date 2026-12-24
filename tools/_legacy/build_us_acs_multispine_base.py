@@ -53,6 +53,11 @@ Telemetry: after parsing its arguments the builder starts the emitter
 records a stage change at each main phase (``load_donor``,
 ``fetch_acs_sources``, ``build_multispine``, ``local_inputs``,
 ``audit_inputs``, ``export``) and then completion, or failure with the error.
+The adapter records each phase's memory footprint and CPU time over the
+builder's process tree (``microcosm.build.stage_resource_use``): the event
+that ends each phase carries them, and the summary's ``stage_resource_use``
+lists the five phases that end before it is written. ``export`` is still open
+then, so its figures are in telemetry only (tracker task 3.1 · 1).
 With ``MICROCOSM_TELEMETRY_REQUIRED=1``, which the Modal stage runner sets, an
 emitter that cannot be used stops the builder before it reads any input.
 """
@@ -107,6 +112,7 @@ from microcosm.build.resource_plan import (
     resource_plan,
 )
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
+from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -146,6 +152,16 @@ from microcosm.build.us_runtime.acs_local_overtime import (
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     ACS_LOCAL_RECEIPT_ANCHOR_ISSUE,
     acs_local_receipt_anchor_signal_gate,
+)
+from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
+    ACS_LOCAL_SNAP_ASSET_PREDICTORS_ISSUE,
+    ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY,
+    acs_local_snap_asset_predictor_signal_gate,
+    require_acs_snap_asset_donor,
+)
+from microcosm.build.us_runtime.acs_local_spm_units import (
+    ACS_LOCAL_SPM_UNIT_ISSUE,
+    acs_local_spm_unit_signal_gate,
 )
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_ISSUE,
@@ -729,7 +745,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     with program_telemetry(
-        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+        pipeline=TELEMETRY_PIPELINE,
+        resource_plan=plan,
+        record_stage_resources=True,
     ) as telemetry:
         summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
         invocation = InvocationPlans(
@@ -779,6 +797,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     _require_donor_spm_independence_role(base)
     _require_immigration_donor(base, period=args.period)
     _require_income_donor(base)
+    _require_snap_asset_donor(base)
     _require_ssi_disability_donor(base)
     _require_donor_work_experience(base)
     transfer_plan = declared_acs_transfer_target_families()
@@ -862,6 +881,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # microcosm#1720: ACS MAR, MIL and OCCP under the donor's rules.
         status_inputs=True,
         income_transfer=True,
+        # microcosm#1023: adult roommates and other nonrelatives get SPM
+        # units of their own on the loader frame.
+        split_adult_nonrelative_spm_units=True,
         # microcosm#1720: the donor's self-employed premium attribution, and
         # weeks unemployed and three deferrals from the ASEC observations.
         se_health_premiums=True,
@@ -879,6 +901,10 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # every donor row and read RETP and INTP on that donor's scale; every
         # other family fits as before, on --donor-channel.
         tax_scale_predictors=True,
+        # microcosm#1712: bank, bond and stock assets drawn again in a call of
+        # their own that reads household SNAP receipt (donor receives_snap,
+        # ACS FS), on --donor-channel; every other draw is unchanged.
+        snap_asset_predictors=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -903,6 +929,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     receipt_anchors = _require_local_receipt_anchors(result)
     self_employment_gate = _require_acs_self_employment_identity(result.frame)
     _require_pooled_spm_independence_role(result)
+    # microcosm#1023: the ACS rows' adult roommates and other nonrelatives got
+    # SPM units of their own on the loader frame; gate the pooled partition.
+    spm_units = _require_local_spm_units(result)
     transfer_coverage = _require_default_transfer_coverage(
         result,
         base,
@@ -934,6 +963,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # microcosm#2022: the shared transfer's aligned predictors kept every
     # reporter and sign and left no temporary column on the frame.
     tax_scale = _require_local_tax_scale_predictors(result, plan=transfer_plan)
+    # microcosm#1712: the three liquid assets were drawn again with household
+    # SNAP receipt, on the shared call's rows, and no temporary column is left.
+    snap_assets = _require_local_snap_asset_predictors(result, plan=transfer_plan)
     gc.collect()
     # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
     # the ACS rows (it reads the income pass's disability_benefits) and gate
@@ -1085,14 +1117,22 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     # car-loan interest from the donor's own models; recorded, never graded.
     for key in _OBBBA_INPUT_RECEIPTS:
         summary[key] = result.provenance.get(key)
+    summary.update(spm_units)
     summary.update(immigration)
     summary.update(work_disability)
     summary.update(income)
     summary.update(tax_scale)
+    summary.update(snap_assets)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
     summary[ACS_LOCAL_START_RECEIPTS_KEY] = start_receipts
+    # Each step's memory footprint and CPU time, run metadata like the
+    # manifests' block of the same name: the steps that ended before this
+    # one. ``export`` is still open, so its figures are in telemetry only.
+    summary["stage_resource_use"] = stage_resource_use_block(
+        telemetry.completed_stage_resource_use()
+    )
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
@@ -1247,7 +1287,7 @@ def _with_local_immigration(
         raise SystemExit(
             f"ACS local immigration stage failed ({ACS_LOCAL_IMMIGRATION_ISSUE}): {exc}"
         ) from exc
-    gate = acs_local_immigration_signal_gate(frame)
+    gate = acs_local_immigration_signal_gate(frame, time_period=period)
     if not gate.passed:
         raise SystemExit(
             "Local staging immigration gate failed: " + "; ".join(gate.failures)
@@ -1322,6 +1362,39 @@ def _require_local_receipt_anchors(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_receipt_anchors": receipt,
         "acs_local_receipt_anchors_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_spm_units(result: AcsMultispineResult) -> dict[str, object]:
+    """Gate the ACS adult-nonrelative SPM units; return the summary entries.
+
+    ``build_optional_acs_multispine(split_adult_nonrelative_spm_units=True)``
+    splits the loader frame's household SPM units and records the receipt in
+    its provenance. The gate must pass before the staging H5 is written, and
+    the release tool refuses a staging summary without both entries
+    (``acs_local_spm_units`` and ``acs_local_spm_units_gate``).
+    """
+
+    receipt = result.provenance.get("acs_local_spm_units")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no SPM-unit receipt "
+            f"({ACS_LOCAL_SPM_UNIT_ISSUE}); the ACS rows' adult roommates and "
+            "other nonrelatives would share the reference person's SPM unit."
+        )
+    gate = acs_local_spm_unit_signal_gate(result.frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging SPM-unit gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        "acs_local_spm_units": receipt,
+        "acs_local_spm_units_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -1431,6 +1504,58 @@ def _require_local_tax_scale_predictors(
     return {
         ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY: receipt,
         f"{ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY}_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_snap_asset_donor(base: Frame) -> None:
+    """Refuse, before any fetch or fit, a donor without readable SNAP receipt."""
+
+    try:
+        require_acs_snap_asset_donor(base)
+    except ValueError as exc:
+        raise SystemExit(
+            "Dense ASEC-by-PUF donor cannot give the ACS local asset call its "
+            f"SNAP receipt predictor ({ACS_LOCAL_SNAP_ASSET_PREDICTORS_ISSUE}): {exc}"
+        ) from exc
+
+
+def _require_local_snap_asset_predictors(
+    result: AcsMultispineResult, *, plan: TargetFamilies
+) -> dict[str, object]:
+    """Gate the asset call's SNAP receipt predictor; return the summary entries.
+
+    ``build_optional_acs_multispine(snap_asset_predictors=True)`` records the
+    asset call's receipt in its provenance. The gate refuses a structural
+    break (an asset not drawn again on every ACS person, other donor rows
+    than the shared call's, a predictor constant on either side, other
+    extensions than the reviewed ones, a temporary column left on the
+    frame); the liquid-asset shares are recorded, never graded. R2 requires
+    neither entry.
+    """
+
+    receipt = result.provenance.get(ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no SNAP asset predictor receipt "
+            f"({ACS_LOCAL_SNAP_ASSET_PREDICTORS_ISSUE}); the ACS rows' liquid "
+            "assets were drawn without household SNAP receipt."
+        )
+    gate = acs_local_snap_asset_predictor_signal_gate(
+        result.frame, receipt=receipt, target_families=plan
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging SNAP asset predictor gate failed: "
+            + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY: receipt,
+        f"{ACS_LOCAL_SNAP_ASSET_PREDICTORS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -2670,46 +2795,84 @@ def _group_quarters_children_limitation(
     }
 
 
-def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
-    """Document the ACS arm of the SPM independence role and what it cannot see."""
+_SPM_ROLE_GROUP_QUARTERS_CHILDREN = (
+    "Group-quarters persons under 15 have no classified adult under any role; "
+    "the source places group quarters outside the ACS SPM universe. When the "
+    "staging drops them, the acs_group_quarters_children_outside_spm_universe "
+    "limitation records it."
+)
 
-    return {
-        "id": "acs_spm_independence_role_household_partition",
+
+def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
+    """Document the ACS arm of the SPM independence role and what it cannot see.
+
+    A receipt that counts split-off SPM units was derived on the local lane's
+    split partition (microcosm#1023); any other, on the household partition.
+    """
+
+    counts = [
+        "persons",
+        "role_true_persons",
+        "independent_minor_persons",
+        "housing_units_classified_only_by_role",
+        "group_quarters_units_without_classified_adult",
+    ]
+    split = "split_off_spm_units" in receipt
+    if split:
+        counts += ["split_off_spm_units", "split_off_persons_aged_15_to_17"]
+        reason = (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID. The staging "
+            "splits each ACS household's SPM unit: adult roommates and other "
+            "nonrelatives (RELSHIPP 34 or 36, aged 15 or over) head one-person "
+            f"units of their own ({ACS_LOCAL_SPM_UNIT_ISSUE}), and everyone else "
+            "stays in the reference person's unit. There the ASEC rule's unit "
+            "head is the reference person and its family branch is the "
+            "reference person's spouse; a split-off unit's head is its only "
+            "person, as is a group-quarters record's."
+        )
+        treatment = (
+            "Derive the role from RELSHIPP and the split; never default it. A "
+            "split-off person holds the role as their unit's head, so a "
+            "split-off 15-to-17-year-old is an independent minor. The ASEC "
+            "rule's unrelated-subfamily branch has no ACS counterpart. "
+            + _SPM_ROLE_GROUP_QUARTERS_CHILDREN
+        )
+    else:
+        reason = (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
+            "household is one SPM unit. On that partition the ASEC rule's unit "
+            "head is the reference person (or a group-quarters record's sole "
+            "person) and its family branch is the reference person's spouse."
+        )
+        treatment = (
+            "Derive the role from RELSHIPP on the household partition; never "
+            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
+            "counterpart, and a household unit cannot see a teen who would head "
+            "a separate Census SPM unit. " + _SPM_ROLE_GROUP_QUARTERS_CHILDREN
+        )
+    limitation: dict[str, object] = {
+        "id": (
+            "acs_spm_independence_role_split_partition"
+            if split
+            else "acs_spm_independence_role_household_partition"
+        ),
         "status": "reviewed_source_derivation",
         "affected_spine": ACS_2024_1YR_SPINE,
         "affected_columns": {"person": [NATIVE_SPM_ROLE]},
         "rule": receipt.get("rule"),
         "partition": receipt.get("partition"),
         "asec_rule": receipt.get("asec_rule"),
-        "reason": (
-            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
-            "household is one SPM unit. On that partition the ASEC rule's unit "
-            "head is the reference person (or a group-quarters record's sole "
-            "person) and its family branch is the reference person's spouse."
-        ),
-        "treatment": (
-            "Derive the role from RELSHIPP on the household partition; never "
-            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
-            "counterpart, and a household unit cannot see a teen who would head "
-            "a separate Census SPM unit. Group-quarters persons under 15 have "
-            "no classified adult under any role; the source places group "
-            "quarters outside the ACS SPM universe. When the staging drops "
-            "them, the acs_group_quarters_children_outside_spm_universe "
-            "limitation records it."
-        ),
-        "counts": {
-            key: receipt.get(key)
-            for key in (
-                "persons",
-                "role_true_persons",
-                "independent_minor_persons",
-                "housing_units_classified_only_by_role",
-                "group_quarters_units_without_classified_adult",
-            )
-        },
+        "reason": reason,
+        "treatment": treatment,
+        "counts": {key: receipt.get(key) for key in counts},
         "validation": "experiments/acs-spm-role-asec-validation.md",
         "calibration_blocker": False,
     }
+    if split:
+        limitation["split_validation"] = (
+            "experiments/acs-spm-role-split-heads-receipt.json"
+        )
+    return limitation
 
 
 def _block_v1_sub_puma_limitation(geography: dict[str, object]) -> dict[str, object]:

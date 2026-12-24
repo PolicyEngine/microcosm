@@ -9,6 +9,7 @@ from test_support.microcosm_build.us_multispine_pool_tool import *
     [
         ("success", 0, "iterating"),
         ("red", 1, "failed"),
+        ("immigration_red", 1, "failed"),
         ("error", None, "failed"),
     ],
 )
@@ -43,7 +44,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
     assert row.seed == 578
     assert row.pipeline == "us-stacked-pool"
     assert len(row.input_pins_digest) == len(row.identity_digest) == 64
-    assert "f001-s578-asec1-acs1" in row.build_id
+    assert "-f001-s578-asec1-acs12-" in row.build_id
     assert full_puf_rows == 7
     if terminal == "error":
         assert order == [
@@ -69,6 +70,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
             "derive",
             "seed",
             "simulate",
+            "immigration",
             "completeness",
             "battery",
             "publish",
@@ -89,6 +91,29 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         manifest = json.loads(
             (tmp_path / "stacked-pool.manifest.json").read_text(encoding="utf-8")
         )
+        if terminal == "immigration_red":
+            assert manifest["status"] == "gate_failed"
+            assert manifest["simulation_ready"] is False
+            assert manifest["terminal_gates"]["passed"] is False
+            assert (
+                manifest["terminal_gates"]["gates"]["us_by_origin_battery"]["passed"]
+                is True
+            )
+            assert manifest["terminal_gates"]["gates"]["immigration_composition"] == {
+                "passed": False,
+                "failures": ["fixture immigration terminal failure"],
+                "details": {},
+            }
+            assert row.gate_verdicts["us_by_origin_battery"]["verdict"] == "passed"
+            assert row.gate_verdicts["immigration_composition"]["verdict"] == "failed"
+            immigration_receipt = json.loads(
+                _receipt_file_from_reference(
+                    row.gate_verdicts["immigration_composition"]["receipt"]
+                ).read_text(encoding="utf-8")
+            )
+            assert immigration_receipt["terminal_gates"]["gates"][
+                "immigration_composition"
+            ]["failures"] == ["fixture immigration terminal failure"]
         assert manifest["schema_version"] == pool_tool.POOL_MANIFEST_SCHEMA_VERSION
         assert manifest["pipeline"] == "us-stacked-pool"
         assert manifest["pool_h5"]["materializer_version"] == (
@@ -106,7 +131,7 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
         assert published_transfer["completion"] == {
             "status": "complete",
             "group_count": 19,
-            "target_count": 71,
+            "target_count": 72,
             "residual_null_rows": 0,
         }
         calibrated = [
@@ -157,13 +182,14 @@ def test_stacked_tool_entrypoint_fixture_e2e_emits_one_logbook_row_at_every_term
             "materialize_multispine_agreement_outputs",
             "stacked_completeness_gate",
             "by_origin_battery",
+            "us_immigration_composition_gate",
         ]
         assert manifest["sampling"] == {
             **manifest["sampling"],
             "sample_fraction": 0.01,
             "fraction_token": "f001",
             "sample_seed": 578,
-            "realized_households": {"asec": 1, "acs": 1},
+            "realized_households": {"asec": 1, "acs": 12},
         }
 
 
@@ -415,7 +441,44 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # and scf_auto_loans moves it again through the seed protocol.
             # The US runtime stage functions building their results without
             # copying every table move it again through the seed protocol.
-            "spec_sha256": "6870d8aeb40443b444d6fff94a941ffd0028770f03b11e14bad92a769ef6e17f",
+            # microcosm#1973's local ssa clause moves it again.
+            # microcosm#2040's positive_probability in microcosm.fit.qrf moves
+            # it again through the module's attested bytes; no draw changes.
+            # microcosm#1712 part B's SNAP state stage moves it again through
+            # the seed protocol; without its three new arguments no draw
+            # changes.
+            # microcosm#2133's export input-mass receipt register joins the
+            # package's declared resources, which moves it again.
+            # microcosm#776's entry clock and arrival-year seed site move it
+            # again.
+            # microcosm#2125's joint SNAP fill note in the stage assets moves
+            # it again.
+            # Taking the national gates' thresholds from us/checks.json alone
+            # (microcosm#1585 item 11) moves it again through the seed protocol.
+            # microcosm#2040's regularised sign gate moves it again.
+            # microcosm#453's child-disability stage moves it again.
+            # microcosm#2173's federal pension leaf moves it again.
+            # microcosm#767's humanitarian immigration controls, its attested
+            # immigration kernel and its frozen legacy schedule move it again.
+            # microcosm#1928's adult-band fence for the L0+refit arm, in
+            # ssi_take_up's docstring, moves it again through the seed protocol.
+            # The capital-gains tail reading its input tables without copying
+            # them moves it again through the seed protocol; no draw changes.
+            # One check file per country (microcosm#2174) moves it again: the
+            # package declares us/checks.json, and attested modules name it.
+            # Caching the sparse constraint transpose in microcosm.calibrate.solve moves
+            # it again through its attested bytes; no draw or solve changes.
+            # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again
+            # through the seed protocol: each QRF seed site's rng_version names
+            # the installed scikit-learn.
+            # Multiplying the sparse constraint matrix by a vector in
+            # microcosm.calibrate.solve moves it again through its attested
+            # bytes. No draw changes. Calibrations on macOS arm64 keep their
+            # bytes. On Linux x86_64, where torch multiplies through MKL,
+            # weights move in their last bits and loss histories by at most
+            # 1e-5 of their largest value, which Anthony accepted on
+            # 2026-12-22.
+            "spec_sha256": "884dda73bf63f0c4ea8b9d011e8c0711461522a339a7f6b55530ce2304e1574a",
         },
     }
 
@@ -583,7 +646,7 @@ def test_constants_adapter_fixture_checkpoints_are_byte_identical_and_only_recei
                 pool_tool,
                 "_new_stacked_release_id",
                 lambda **_kwargs: (
-                    "populace-us-2024-stacked-f001-s578-asec1-acs1-"
+                    "populace-us-2024-stacked-f001-s578-asec1-acs12-"
                     "20260817T000000Z-deadbeef"
                 ),
             )
@@ -711,12 +774,13 @@ def test_publication_error_keeps_gate_receipts_and_does_not_claim_stale_h5(
     row = load_logbook_row(next((tmp_path / "logbook-spool").glob("*.json")))
     assert row.artifact_location is None
     assert set(row.gate_verdicts) == {
-        "fixture_completeness",
-        "fixture_battery",
+        "us_stacked_completeness",
+        "us_by_origin_battery",
+        "immigration_composition",
         "pipeline_error",
     }
     terminal_path = _receipt_file_from_reference(
-        row.gate_verdicts["fixture_battery"]["receipt"]
+        row.gate_verdicts["us_by_origin_battery"]["receipt"]
     )
     assert terminal_path.is_file()
     assert stale_h5.read_bytes() == b"prior-build-artifact"
@@ -737,7 +801,7 @@ def test_logbook_gate_receipts_are_immutable_across_later_attempts(
     assert pool_tool.main(_stacked_main_argv(tmp_path)) == 0
     first_row = load_logbook_row(next((tmp_path / "logbook-spool").glob("*.json")))
     first_receipt = _receipt_file_from_reference(
-        first_row.gate_verdicts["fixture_battery"]["receipt"]
+        first_row.gate_verdicts["us_by_origin_battery"]["receipt"]
     )
     first_bytes = first_receipt.read_bytes()
 
@@ -745,7 +809,7 @@ def test_logbook_gate_receipts_are_immutable_across_later_attempts(
         pool_tool,
         "by_origin_battery",
         lambda _frame, *, tail_manifest: GateResult(
-            name="fixture_battery",
+            name="us_by_origin_battery",
             passed=False,
             failures=("later red verdict",),
         ),
@@ -762,17 +826,19 @@ def test_logbook_gate_receipts_are_immutable_across_later_attempts(
         row for row in rows if row.prev_row_digest == first_row.row_digest
     )
     second_receipt = _receipt_file_from_reference(
-        second_row.gate_verdicts["fixture_battery"]["receipt"]
+        second_row.gate_verdicts["us_by_origin_battery"]["receipt"]
     )
     assert second_receipt != first_receipt
     assert first_receipt.read_bytes() == first_bytes
     assert (
-        json.loads(first_bytes)["terminal_gates"]["gates"]["fixture_battery"]["passed"]
+        json.loads(first_bytes)["terminal_gates"]["gates"]["us_by_origin_battery"][
+            "passed"
+        ]
         is True
     )
     assert (
         json.loads(second_receipt.read_bytes())["terminal_gates"]["gates"][
-            "fixture_battery"
+            "us_by_origin_battery"
         ]["passed"]
         is False
     )
@@ -840,7 +906,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 50
+    assert producer_schedule["target_count"] == 51
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()
@@ -955,7 +1021,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
 
     current = identity()
     pool_code = current["pool_code"]
-    assert current["materializer_version"] == 14
+    assert current["materializer_version"] == 15
     assert current["stacked_authority"]["version"] == 12
     assert current["geography_assignment"] == (
         pool_tool._stacked_geography_assignment_contract()
@@ -978,6 +1044,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
         "materialize_multispine_agreement_outputs",
         "stacked_completeness_gate",
         "by_origin_battery",
+        "us_immigration_composition_gate",
     ]
     assert pool_code["late_producer_schedule"] == pool_tool._json_ready(
         pool_tool.us_late_producer_schedule_receipt()
@@ -1183,7 +1250,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
         )
     )
 
-    assert current["materializer_version"] == stale_qrf["materializer_version"] == 14
+    assert current["materializer_version"] == stale_qrf["materializer_version"] == 15
     assert stale_qrf["pool_code"]["primary_qrf_checkpoint_schema_version"] == 5
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
@@ -1231,11 +1298,15 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
     assert "checkpoint base identity is stale" in capsys.readouterr().out
 
 
-def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
+# 8 predates the PUF donor aging (microcosm#1248) and 9 the ACS humanitarian
+# immigration statuses (microcosm#767); version 10 carries both.
+@pytest.mark.parametrize("older_version", (8, 9))
+def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    older_version: int,
 ) -> None:
     __import__("policyengine_us")
     verified = _verified_inputs_fixture(pool_tool, tmp_path / "pins")
@@ -1264,7 +1335,7 @@ def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
         legacy.setattr(
             pool_tool,
             "POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION",
-            6,
+            older_version,
         )
         assert identity() == current_identity
         legacy_store = pool_tool._PoolStageCheckpointStore(
@@ -1285,7 +1356,7 @@ def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
         )
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 8
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 10
     assert identity() == current_identity
     current_store = pool_tool._PoolStageCheckpointStore(
         checkpoint_root,
@@ -1296,7 +1367,9 @@ def test_pool_envelope_v8_preserves_stacked_bank_identity_but_rejects_v6(
     assert "unsupported binding" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))
+@pytest.mark.parametrize(
+    "legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+)
 def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -1350,7 +1423,7 @@ def test_legacy_stacked_materializer_checkpoint_is_not_discovered(
             )
         )
 
-    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 14
+    assert pool_tool._STACKED_CHECKPOINT_MATERIALIZER_VERSION == 15
     assert (
         pool_tool._discover_stacked_checkpoint_identity(
             checkpoint_root,
@@ -1434,12 +1507,14 @@ def test_stacked_entrypoint_resumes_each_checkpoint_boundary(
         "derive",
         "seed",
         "simulate",
+        "immigration",
         "completeness",
         "battery",
         "publish",
     ]
     assert simulated_resume_order == [
         "build_stacked_pool",
+        "immigration",
         "completeness",
         "battery",
         "publish",
@@ -1450,6 +1525,7 @@ def test_stacked_entrypoint_resumes_each_checkpoint_boundary(
         "derive",
         "seed",
         "simulate",
+        "immigration",
         "completeness",
         "battery",
         "publish",
@@ -1464,6 +1540,7 @@ def test_stacked_entrypoint_resumes_each_checkpoint_boundary(
         "derive",
         "seed",
         "simulate",
+        "immigration",
         "completeness",
         "battery",
         "publish",
@@ -1513,7 +1590,7 @@ def test_stacked_resume_error_uses_realized_stack_identity(
     failed_row = next(
         row for row in rows if row.prev_row_digest == first_row.row_digest
     )
-    assert "f001-s578-asec1-acs1" in failed_row.build_id
+    assert "-f001-s578-asec1-acs12-" in failed_row.build_id
     assert failed_row.identity_digest == first_row.identity_digest
     assert "checkpoint_loaded" in failed_row.phases_reached
     assert "resume_donors_loaded" not in failed_row.phases_reached

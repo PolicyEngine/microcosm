@@ -6,7 +6,6 @@ consumers receive compiled numerical contributions, never injected engine state.
 
 from __future__ import annotations
 
-import gc
 import math
 from collections.abc import Mapping
 from pathlib import Path
@@ -38,6 +37,7 @@ from microcosm.frame.adapters.engine_population import (
     factor_spread,
     pool_shares,
 )
+from microcosm.frame.adapters.engine_release import collect_pass_garbage
 from microcosm.frame.adapters.policyengine_uk_population import UK_ENGINE_POPULATION
 
 #: The engine variables of the national rows that read policyengine-uk's share
@@ -222,7 +222,9 @@ def _engine_block_frames(
                 "resolution only, discarded after resolution"
             ),
         )
-        block = Frame(
+        # The block's tables are new, from its selection; the scratch frame
+        # takes them over without copying them again.
+        block = Frame.adopt(
             {
                 **{name: block.table(name) for name in block.entities},
                 **{name: block.link(name) for name in block.links},
@@ -697,14 +699,20 @@ def _run_engine_blocks(
             close = getattr(resolver, "close_engine_block", None)
             if callable(close):
                 close()
+            # The bound method holds the resolver.
+            del close
         resolver_receipts.append(
             _without_scratch_paths(dict(resolver.receipt()), scratch_dir)
         )
         # A policyengine simulation is a large cyclic object graph; the
-        # collector does not reclaim it on `del`. Collect before the next
-        # block loads so one engine is alive at a time.
-        del resolution, resolver
-        gc.collect()
+        # collector does not reclaim it on `del`. Release the block's
+        # simulations, which empties their holders, and collect before the
+        # next block loads, so one engine is alive at a time.
+        release = getattr(resolver, "release", None)
+        if callable(release):
+            release()
+        del resolution, resolver, release
+        collect_pass_garbage()
         simulation_input = block_scratch / "simulation-input.h5"
         simulation_input.unlink(missing_ok=True)
         try:
@@ -1008,14 +1016,11 @@ def _materialize_national_problem(
             raise ValueError(
                 "Selected national constraints failed to compile: " + failures
             )
-    # The materialization is scratch state: restoring the prepared frame must
-    # give the block's own tables back, column for column.
-    clean = adapter.restore(prepared)
-    for entity in block_frame.entities:
-        if not clean.table(entity).equals(block_frame.table(entity)):
-            raise RuntimeError(
-                f"national target materialization altered the {entity} table."
-            )
+    # The materialization is scratch state: the restored frame holds the
+    # block's own tables, which share their columns with the adapter's working
+    # tables, and restore refuses a raw write into any of them. Comparing the
+    # tables with the block's would compare each column with itself.
+    adapter.restore(prepared)
     return problem, materialized.report()
 
 

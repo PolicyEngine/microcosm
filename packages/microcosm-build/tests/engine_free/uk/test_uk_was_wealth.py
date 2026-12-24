@@ -8,6 +8,11 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime.donor_aging import (
+    RecipientDeflation,
+    RecipientDeflationPart,
+    resolve_recipient_deflation,
+)
 from microcosm.build.uk_runtime.household_income import (
     UK_HBAI_NET_INCOME_PREDICTOR,
     UK_HBAI_NET_INCOME_VARIABLE,
@@ -18,6 +23,12 @@ from microcosm.build.uk_runtime.was_wealth import (
     REGIONS,
     UK_WAS_APPENDED_DRAWN_COLUMNS,
     UK_WAS_APPENDED_OUTPUT_COLUMNS,
+    UK_WAS_BUY_TO_LET_COLUMN,
+    UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
+    UK_WAS_BUY_TO_LET_OF_COLUMN,
+    UK_WAS_CAPITAL_INCOME_PARTS,
+    UK_WAS_CAPITAL_THRESHOLDS,
+    UK_WAS_DECILE_EQUIVALISATION_VARIABLE,
     UK_WAS_DERIVED_TOTALS,
     UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,
     UK_WAS_DRAWN_ONLY_COLUMNS,
@@ -31,7 +42,9 @@ from microcosm.build.uk_runtime.was_wealth import (
     UK_WAS_STRATIFIED_TARGETS,
     UK_WAS_TENURE_CATEGORY_COLUMN,
     UK_WAS_TENURE_PREDICTORS,
+    UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
     UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
+    UK_WAS_WEALTH_ENGINE_PREDICTORS,
     UK_WAS_WEALTH_OUTPUT_COLUMNS,
     UK_WAS_WEALTH_PREDICTORS,
     UK_WAS_WEALTH_STAGE_NAME,
@@ -39,15 +52,37 @@ from microcosm.build.uk_runtime.was_wealth import (
     UKWASWealthStageTransform,
     allocate_student_loan_balance_to_people,
     cap_derived_totals_to_donor_range,
+    capital_income_deflation_receipt,
+    capital_threshold_receipt,
     clean_was_household_table,
     impute_was_wealth,
     recipient_predictors,
+    recipient_predictors_with_receipt,
     recipient_tenure_category,
     support_clip_to_donor,
     tenure_coherence_receipt,
+    was_capital_income_deflation,
+    was_capital_threshold_inputs,
     was_tenure_category,
     wealth_identity_violations,
+    write_buy_to_let_split,
     write_share_split_and_secured_debt,
+)
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
+from test_support.microcosm_build.uk_donor_aging import (
+    install_invented_engine_indices,
+    invented_engine_indices,
 )
 
 _DRAW_COLUMNS = [
@@ -92,13 +127,19 @@ def _chain_operation(n_estimators: int = 2) -> dict[str, object]:
             "undrawn_fraction": UK_WAS_UNDRAWN_DIRECT_SHARE_FRACTION,
         },
         "secured_debt_within": UK_WAS_SECURED_DEBT_WITHIN,
+        "buy_to_let_split": {
+            "fraction": UK_WAS_BUY_TO_LET_FRACTION_COLUMN,
+            "of": UK_WAS_BUY_TO_LET_OF_COLUMN,
+            "output": UK_WAS_BUY_TO_LET_COLUMN,
+            "undrawn_fraction": UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION,
+        },
     }
 
 
 def _materialize_operation() -> dict[str, object]:
     return {
         "kind": "materialize_rules_engine_predictors",
-        "predictors": list(UK_WAS_ENGINE_PREDICTORS),
+        "predictors": list(UK_WAS_WEALTH_ENGINE_PREDICTORS),
         "consumed_only": True,
     }
 
@@ -283,6 +324,11 @@ def test_was_donor_cleaning_arithmetic_and_exact_case_insensitive_columns() -> N
     # Buy-to-let joins the other houses in other residential property, so
     # the undrawn remainder shrinks by it (microcosm#1095).
     assert donor["other_residential_property_value"].tolist() == [1000.0, 2300.0]
+    # The buy-to-let fraction of it, which the chain draws last
+    # (microcosm#1521).
+    assert donor[UK_WAS_BUY_TO_LET_FRACTION_COLUMN].tolist() == pytest.approx(
+        [0.0, 300.0 / 2300.0]
+    )
     assert donor["other_property_value"].tolist() == [90.0, 100.0]
     assert donor["other_financial_assets"].tolist() == [5.0, 14.0]
     assert donor["main_residence_mortgage"].tolist() == [1000.0, 0.0]
@@ -383,6 +429,17 @@ def test_was_donor_secured_debt_is_read_beside_its_property() -> None:
     # make up together; the buildings' debt beside the buildings.
     assert donor["other_residential_property_secured_debt"].tolist() == [100.0, 0.0]
     assert donor["non_residential_property_secured_debt"].tolist() == [50.0, 0.0]
+
+
+@pytest.mark.parametrize("column", ["DVHseValR8_sum", "DVBltValR8_sum"])
+def test_was_donor_negative_other_residential_parts_are_refused(column) -> None:
+    # Either part negative would put the buy-to-let fraction outside [0, 1]
+    # (microcosm#1521).
+    raw = _raw_was()
+    raw.loc[1, column] = -1.0
+
+    with pytest.raises(ValueError, match="negative values"):
+        clean_was_household_table(raw)
 
 
 @pytest.mark.parametrize(
@@ -556,7 +613,7 @@ def test_household_income_is_the_engine_hbai_income_under_one_name() -> None:
     direct_maps = declared["derive"]["direct_maps"]
     assert direct_maps[UK_HBAI_NET_INCOME_PREDICTOR] == "DVTotinc_bhcR8"
     engine_reads = declared["materialize_rules_engine_predictors"]["predictors"]
-    assert tuple(engine_reads) == UK_WAS_ENGINE_PREDICTORS
+    assert tuple(engine_reads) == UK_WAS_WEALTH_ENGINE_PREDICTORS
     chain_predictors = declared["fit_weighted_qrf_chain"]["predictors"]
     assert tuple(chain_predictors) == UK_WAS_WEALTH_PREDICTORS
     module._assert_chain_declaration(stage)
@@ -707,17 +764,21 @@ def test_support_clip_and_integer_vehicle_output(
         "rows_considered": 2,
     }
     evidence = transform.checkpoint_metadata()["evidence"]
-    # The drawn-only components never reach the frame; the split and the
-    # secured debts do.
+    # The drawn-only components never reach the frame; the split, the
+    # secured debts and the buy-to-let part do.
     household = transformed.table("household")
     assert not set(UK_WAS_DRAWN_ONLY_COLUMNS) & set(household.columns)
     assert UK_WAS_DIRECT_SHARE_FRACTION_COLUMN not in household.columns
+    assert UK_WAS_BUY_TO_LET_FRACTION_COLUMN not in household.columns
     assert set(UK_WAS_APPENDED_OUTPUT_COLUMNS) <= set(household.columns)
     assert (
         household["directly_held_shares"]
         + household["unit_and_investment_trusts"]
         + household["stocks_and_shares_isa"]
     ).tolist() == pytest.approx(household["corporate_wealth"].tolist())
+    # The donors' own buy-to-let property, written on their other residential
+    # property (microcosm#1521).
+    assert household[UK_WAS_BUY_TO_LET_COLUMN].tolist() == pytest.approx([0.0, 300.0])
     assert evidence["identities"] == {
         "property_wealth_violation_rows": 0,
         "corporate_wealth_violation_rows": 0,
@@ -726,6 +787,7 @@ def test_support_clip_and_integer_vehicle_output(
         "net_financial_wealth_violation_rows": 0,
         "share_split_violation_rows": 0,
         "secured_debt_violation_rows": 0,
+        "buy_to_let_violation_rows": 0,
         "property_wealth_capped_rows": 0,
         "corporate_wealth_capped_rows": 0,
         "gross_financial_wealth_capped_rows": 0,
@@ -735,6 +797,7 @@ def test_support_clip_and_integer_vehicle_output(
         "share_split_undrawn_fraction_rows": 0,
         "secured_debt_zeroed_without_asset_rows": 0,
         "secured_debt_scaled_to_other_mortgage_rows": 0,
+        "buy_to_let_undrawn_fraction_rows": 0,
     }
     tenure = evidence["tenure_coherence"]
     assert tenure["main_residence_mortgage_off_mortgaged_tenure_rows"] == 0
@@ -816,7 +879,7 @@ def test_stage_transform_refuses_sha_mismatched_tab(tmp_path) -> None:
         was_tab_path=tab,
     )
 
-    with pytest.raises(ValueError, match="hashes to"):
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
         transform(_frame())
 
 
@@ -908,10 +971,12 @@ def test_was_imputer_uses_checkpointed_chain_segments(
         ("main_residence_mortgage",),
         ("other_mortgage",),
         ("consumer_debt",),
-        # The appended draws, each from its holders (microcosm#1095).
+        # The appended draws, each from its holders (microcosm#1095), the
+        # buy-to-let fraction last (microcosm#1521).
         (UK_WAS_DIRECT_SHARE_FRACTION_COLUMN,),
         ("other_residential_property_secured_debt",),
         ("non_residential_property_secured_debt",),
+        (UK_WAS_BUY_TO_LET_FRACTION_COLUMN,),
     ]
     base = calls[0][0]
     assert set(UK_WAS_TENURE_PREDICTORS) <= set(base)
@@ -939,10 +1004,15 @@ def test_was_imputer_uses_checkpointed_chain_segments(
     )
     assert calls[9][0] == debt_base
     assert calls[10][0] == (*debt_base, "other_residential_property_secured_debt")
+    assert calls[11][0] == (
+        *debt_base,
+        "other_residential_property_secured_debt",
+        "non_residential_property_secured_debt",
+    )
     # The stratified targets are fitted on their stratum's donors only: the one
     # mortgaged owner of the two donors; the other mortgages on both; both
     # donors hold share-like wealth outside ISAs and both kinds of property.
-    assert donors == [2, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2]
+    assert donors == [2, 1, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2]
     # Both recipients are owners, one of them mortgaged: the outright owner
     # holds no main-residence mortgage by rule but may hold other mortgages,
     # and mortgage_debt is the sum of the two.
@@ -966,7 +1036,7 @@ def test_was_imputer_uses_checkpointed_chain_segments(
     assert {record.weight_kind for record in result.fit_weight_records} == {"explicit"}
     # One independent RNG root per segment, derived from the declared seed.
     assert seeds == list(module.was_wealth_segment_seeds(0))
-    assert len(set(seeds)) == module.UK_WAS_CHAIN_SEGMENTS == 11
+    assert len(set(seeds)) == module.UK_WAS_CHAIN_SEGMENTS == 12
     assert result.segment_seeds == tuple(seeds)
 
 
@@ -1051,7 +1121,7 @@ def test_chain_declaration_drift_is_refused() -> None:
     materialize = _materialize_operation()
     materialize["predictors"] = [
         "household_net_income",
-        *UK_WAS_ENGINE_PREDICTORS[1:],
+        *UK_WAS_WEALTH_ENGINE_PREDICTORS[1:],
     ]
     with pytest.raises(ValueError, match="engine predictors drifted"):
         module._assert_chain_declaration(stage_with(materialize, _chain_operation()))
@@ -1076,6 +1146,21 @@ def test_chain_declaration_drift_is_refused() -> None:
     module._assert_chain_declaration(
         stage_with(derive, _materialize_operation(), _chain_operation())
     )
+    # The buy-to-let split declared on another total, or not at all
+    # (microcosm#1521).
+    for drifted in ({"of": "non_residential_property_value"}, None):
+        operation = _chain_operation()
+        if drifted is None:
+            operation.pop("buy_to_let_split")
+        else:
+            operation["buy_to_let_split"] = {
+                **operation["buy_to_let_split"],
+                **drifted,
+            }
+        with pytest.raises(ValueError, match="appended draws drifted"):
+            module._assert_chain_declaration(
+                stage_with(_materialize_operation(), operation)
+            )
 
 
 def test_private_pension_wealth_split_preserves_the_old_corporate_wealth_identity() -> (
@@ -1115,9 +1200,10 @@ def test_segment_seeds_are_distinct_and_deterministic() -> None:
 
     # Golden pin: the production roots for the declared stage seed 0. Moving
     # them is a spec-visible RNG change, never an accident. The first four are
-    # the roots the four-segment chain used before microcosm#1063, and the
-    # first eight the roots of the chain before its appended draws
-    # (microcosm#1095).
+    # the roots the four-segment chain used before microcosm#1063, the first
+    # eight the roots of the chain before its appended draws (microcosm#1095),
+    # and the first eleven the roots before the buy-to-let draw
+    # (microcosm#1521).
     assert seeds == (
         3757552657,
         673228719,
@@ -1130,9 +1216,10 @@ def test_segment_seeds_are_distinct_and_deterministic() -> None:
         3031610183,
         2976135721,
         556745865,
+        4118645239,
     )
-    assert len(seeds) == 11
-    assert len(set(seeds)) == 11
+    assert len(seeds) == 12
+    assert len(set(seeds)) == 12
     assert seeds[:3] == module.was_wealth_segment_seeds(0, segments=3)
     assert seeds == module.was_wealth_segment_seeds(0)
     assert seeds != module.was_wealth_segment_seeds(1)
@@ -1250,9 +1337,20 @@ def test_real_chain_holds_the_tenure_rules_and_the_identities() -> None:
         for column in clipped.receipt.evidence()["columns"].values()
     )
     written, _ = write_share_split_and_secured_debt(clipped.clipped)
+    written, buy_to_let_rows = write_buy_to_let_split(
+        written, drawn=draws[UK_WAS_BUY_TO_LET_OF_COLUMN].to_numpy() > 0.0
+    )
     assert set(wealth_identity_violations(written).values()) == {0}
+    assert buy_to_let_rows == {"buy_to_let_undrawn_fraction_rows": 0}
     assert (written["directly_held_shares"] > 0.0).any()
     assert (written["unit_and_investment_trusts"] > 0.0).any()
+    # The fixture donors hold their other residential property either as
+    # other houses or as buy-to-let, and the draw keeps both kinds of holder
+    # (microcosm#1521).
+    holders = written[UK_WAS_BUY_TO_LET_OF_COLUMN] > 0.0
+    part = written.loc[holders, UK_WAS_BUY_TO_LET_COLUMN]
+    assert (part > 0.0).any()
+    assert (part < written.loc[holders, UK_WAS_BUY_TO_LET_OF_COLUMN]).any()
     assert set(fired) == {
         "property_wealth_capped_rows",
         "corporate_wealth_capped_rows",
@@ -1360,6 +1458,53 @@ def test_split_and_secured_debt_are_written_on_the_final_totals() -> None:
     assert identities["secured_debt_violation_rows"] == 1
 
 
+def test_buy_to_let_part_is_written_on_the_final_total() -> None:
+    """microcosm#1521: the part is the drawn fraction of the final other
+    residential property, so it lies between zero and that total."""
+
+    draws = pd.DataFrame(
+        {
+            # The second row's total was lowered after the draw; the third
+            # holds a total the chain drew none for (a lifted zero); the
+            # fourth holds none; the fifth's fraction is out of range.
+            UK_WAS_BUY_TO_LET_OF_COLUMN: [1000.0, 400.0, 250.0, 0.0, 600.0],
+            UK_WAS_BUY_TO_LET_FRACTION_COLUMN: [0.25, 1.0, 0.0, 0.0, 1.5],
+        }
+    )
+    drawn = np.array([True, True, False, False, True])
+
+    written, rows = write_buy_to_let_split(draws, drawn=drawn)
+
+    assert written[UK_WAS_BUY_TO_LET_COLUMN].tolist() == [
+        250.0,
+        400.0,
+        UK_WAS_UNDRAWN_BUY_TO_LET_FRACTION * 250.0,
+        0.0,
+        600.0,
+    ]
+    assert rows == {"buy_to_let_undrawn_fraction_rows": 1}
+    with pytest.raises(ValueError, match="every household once"):
+        write_buy_to_let_split(draws, drawn=drawn[:2])
+    # The identity reads the part against its total, on the stage's columns.
+    totals = dict.fromkeys(
+        (
+            *UK_WAS_DERIVED_TOTALS,
+            *(c for parts in UK_WAS_DERIVED_TOTALS.values() for c in parts),
+            "net_financial_wealth",
+            *UK_WAS_NET_FINANCIAL_LIABILITIES,
+        ),
+        0.0,
+    )
+    totals.pop(UK_WAS_BUY_TO_LET_OF_COLUMN)
+    identities = wealth_identity_violations(written.assign(**totals))
+    assert identities["buy_to_let_violation_rows"] == 0
+    broken = written.copy()
+    broken.loc[0, UK_WAS_BUY_TO_LET_COLUMN] = 1000.5
+    broken.loc[3, UK_WAS_BUY_TO_LET_COLUMN] = -1.0
+    identities = wealth_identity_violations(broken.assign(**totals))
+    assert identities["buy_to_let_violation_rows"] == 2
+
+
 def test_total_cap_takes_the_excess_from_the_remainder_first() -> None:
     donor = clean_was_household_table(_raw_was())
     draws = donor.loc[[0], _DRAW_COLUMNS].reset_index(drop=True)
@@ -1423,13 +1568,21 @@ def _doubling_localiser(calls: list, *, rows: np.ndarray | None = None):
             # An invented point for each row, by its position.
             slice_point=(np.arange(len(value), dtype=float) + 0.5) / len(value),
             rewritten=rewritten,
+            source=rewritten.astype(np.int64),
             clone_count=1,
             sources_rewritten_by_region={},
+            sources_by_home_value_source={},
             sources_at_cap=0,
-            ranking="weighted_slice_within_constituency_and_clone",
+            ranking="weighted_slice_within_region_imd_decile_band_and_clone",
+            fallback_ranking="weighted_slice_within_constituency_and_clone",
+            rank_groups=0,
+            ranked_sources=0,
+            sources_alone_in_group=0,
+            sources_sharing_group=0,
             knots_basis_year=2024,
             knots_sha256="0" * 64,
             regional_reference_sha256="0" * 64,
+            cells_sha256="0" * 64,
         )
 
     return localise
@@ -1487,8 +1640,8 @@ def test_segments_one_and_two_draw_bit_for_bit_with_a_localiser() -> None:
 def test_every_segment_from_three_on_conditions_on_the_localised_home(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Segments 3 to 11 read the localiser's main residence: segment 3 and
-    segments 6 to 11 as a predictor, segments 4 and 5 through the property
+    """Segments 3 to 12 read the localiser's main residence: segment 3 and
+    segments 6 to 12 as a predictor, segments 4 and 5 through the property
     total, which sums it."""
 
     import microcosm.build.uk_runtime.was_wealth as module
@@ -1552,14 +1705,14 @@ def test_every_segment_from_three_on_conditions_on_the_localised_home(
     ]
     assert segment_three["main_residence_value"].tolist() == [200.0, 200.0]
     assert "main_residence_value" not in seen[("main_residence_value",)]
-    # Segment 3 and segments 6 to 11 read the main residence (the mortgage
+    # Segment 3 and segments 6 to 12 read the main residence (the mortgage
     # segments the mortgaged stratum's one row), each the localised value.
     reading = {
         targets: predictors
         for targets, predictors in seen.items()
         if "main_residence_value" in predictors
     }
-    assert len(reading) == 7, sorted(reading)
+    assert len(reading) == 8, sorted(reading)
     for targets, predictors in reading.items():
         assert set(predictors["main_residence_value"].tolist()) == {200.0}, targets
     # Every drawn component is 100 and the localiser doubled the home, so the
@@ -1809,9 +1962,26 @@ def test_the_cap_counts_sources_in_clone_zero_not_the_union_over_clones() -> Non
     assert over_clones["property_wealth_capped_rows"] == "3-9"
 
 
+def _area_cells() -> tuple[str, str, str]:
+    """An English (MSOA, band) cell of the committed value block, and a Welsh
+    MSOA."""
+
+    from microcosm.build.uk_runtime.area_home_values import (
+        load_committed_area_home_values_resources,
+    )
+
+    keys = load_committed_area_home_values_resources().cells.keys
+    msoa, band = next(key for key in keys if key.startswith("E02")).split("|")
+    welsh = next(key for key in keys if key.startswith("W02")).split("|")[0]
+    return msoa, band, welsh
+
+
 def _area_frame() -> object:
     """``_frame``'s two owners placed in a London and a Welsh constituency of
-    the committed knots, each its own source household."""
+    the committed knots, each its own source household: the London owner in
+    an English cell of the committed value block, its band observed, which it
+    reads; the Welsh owner's band a placeholder, so it reads its
+    constituency (microcosm#1521)."""
 
     from microcosm.build.uk_runtime.area_home_values import (
         load_committed_area_home_values_resources,
@@ -1820,10 +1990,17 @@ def _area_frame() -> object:
     seats = sorted(load_committed_area_home_values_resources().knots.quantiles)
     english = next(code for code in seats if code.startswith("E"))
     welsh = next(code for code in seats if code.startswith("W"))
+    msoa, band, welsh_msoa = _area_cells()
     frame = _frame()
     household = frame.table("household").copy()
     household["region"] = ["LONDON", "WALES"]
     household["constituency_code"] = pd.array([english, welsh], dtype="string")
+    household["msoa_code"] = pd.array([msoa, welsh_msoa], dtype="string")
+    household["council_tax_band"] = [band, "D"]
+    household["council_tax_band_observed"] = np.array([True, False])
+    # The root's IMD decile, which the cell rank reads beside the region and
+    # the band; the Welsh row's is the code for none observed.
+    household["imd_decile"] = np.array([3, 0], dtype=np.int64)
     household["source_household_id"] = household["household_id"].to_numpy()
     household["household_support_channel"] = ["frs", "frs"]
     return uk_national_frame(
@@ -1863,6 +2040,7 @@ def _area_stage() -> SourceStageSpec:
                 "runtime_sha256_required": True,
             }
             for role, resource in (
+                (ahv.CELLS_ARTIFACT_ROLE, ahv.CELLS_RESOURCE),
                 (ahv.KNOTS_ARTIFACT_ROLE, ahv.KNOTS_RESOURCE),
                 (
                     ahv.REGIONAL_REFERENCE_ARTIFACT_ROLE,
@@ -1921,17 +2099,16 @@ def test_the_stage_builds_the_localiser_only_where_it_is_declared(
 
 def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> None:
     """End to end on two invented owners: the WAS stage reads their homes off
-    their constituencies' committed knots inside the chain, keeps the draw,
-    leaves the two exempt columns to the support clip and records the
-    evidence block; the regional uprating, dividing by the kept draw, lands
-    each home on its knot value to one rounding."""
+    the committed value block's cell and a committed constituency's knots
+    inside the chain, keeps the draw, leaves the two exempt columns to the
+    support clip and records the evidence block; the regional uprating,
+    dividing by the kept draw, lands each home on its knot value to one
+    rounding."""
 
     from microcosm.build.uk_runtime import area_home_values as ahv
     from microcosm.build.uk_runtime.property_localisation import (
         RANK_BASIS_COLUMN,
         SLICE_POINT_COLUMN,
-        localise_main_residence_values,
-        owner_slice_uniforms,
     )
     from microcosm.build.uk_runtime.regional_uprating import (
         UKRegionalPropertyUpratingStageTransform,
@@ -1961,6 +2138,9 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
         resources=resources,
     )
     assert expected.rewritten.all()
+    # The London owner reads its cell; the Welsh owner, its band a
+    # placeholder, its constituency.
+    assert expected.source.tolist() == [1, 2]
     assert _bits(household["main_residence_value"]) == _bits(expected.value)
     # The point each owner read its knots at is kept beside the draw
     # (microcosm#1815).
@@ -1998,26 +2178,17 @@ def test_a_declared_stage_localises_its_owners_and_the_uprating_lands_them() -> 
         stage=uprating_stage(RANK_BASIS_COLUMN)
     )
     landed = uprating(result).table("household")["main_residence_value"].to_numpy()
-    rank, _ = owner_slice_uniforms(
-        key=household["household_id"].astype(str).to_numpy(dtype=object),
-        cell=household["constituency_code"].astype(object).to_numpy(dtype=object),
-        stratum=(
-            household["household_clone_index"].to_numpy(dtype=np.int64)
-            if "household_clone_index" in household.columns
-            else np.zeros(len(household), dtype=np.int64)
-        ),
-        tenure_type=household["tenure_type"].to_numpy(),
-        value=drawn,
-        weight=frame.weights_for("household").values,
-        stream=ahv.AREA_HOME_VALUES_STREAM,
-    )
-    knot, _ = localise_main_residence_values(
-        u=rank,
+    knot = ahv.read_home_values(
+        household[SLICE_POINT_COLUMN].to_numpy(dtype=float),
         constituency_code=household["constituency_code"].to_numpy(dtype=object),
+        msoa_code=household["msoa_code"].to_numpy(dtype=object),
+        council_tax_band=household["council_tax_band"].to_numpy(dtype=object),
+        band_available=ahv.home_value_band_available(household),
         tenure_type=household["tenure_type"].to_numpy(),
         value=drawn,
         knots=resources.knots,
-    )
+        cells=resources.cells,
+    ).value
     assert np.all(np.abs(landed - knot) <= np.spacing(knot))
     # Form F's two halves come together: an uprating that divides by the
     # main residence refuses the localised households (C-15).
@@ -2083,7 +2254,16 @@ def test_the_stage_hands_the_cap_the_rows_its_localiser_rewrote(
             }
         },
     }
+    from test_support.microcosm_build.uk_area_home_values import toy_cells_payload
+
+    msoa, band, _ = _area_cells()
+    cells = toy_cells_payload(
+        {(msoa, band): [4_000_000.0, 5_000_000.0, 6_000_000.0]},
+        grid=[0.0, 0.5, 1.0],
+        cap=20_000_000.0,
+    )
     toy = ahv.load_area_home_values_resources(
+        cells=json.dumps(cells).encode(),
         knots=json.dumps(knots).encode(),
         regional_reference=files("microcosm.build.uk")
         .joinpath("regional_land_values.json")
@@ -2267,3 +2447,374 @@ def test_a_declared_stage_on_a_frame_without_areas_refuses_before_drawing(
     )
     with pytest.raises(ValueError, match="constituency_code"):
         transform(_frame())
+
+
+def _parts_frame(capital_shift: float = 0.0) -> object:
+    """The test frame with the engine's capital-income parts and HBAI
+    equivalence scale. Household 1 holds interest, household 2 dividends and
+    other investment income; each person's parts sum to their capital_income
+    unless ``capital_shift`` moves the second person's."""
+
+    frame = _frame()
+    person = frame.table("person").copy()
+    parts = {
+        "savings_interest_income": [0.5, 2.0, 0.0, 0.0],
+        "tax_free_savings_income": [0.5, 0.0, 0.0, 0.0],
+        "dividend_income": [0.0, 0.0, 2.5, 0.0],
+        "individual_savings_account_dividend_income": [0.0, 0.0, 1.0, 0.0],
+        "other_investment_income": [0.0, 0.0, 0.5, 0.0],
+    }
+    for variable, values in parts.items():
+        person[variable] = values
+    person["capital_income"] = person["capital_income"] + [0.0, capital_shift, 0, 0]
+    household = frame.table("household").copy()
+    household[UK_WAS_DECILE_EQUIVALISATION_VARIABLE] = [1.5, 1.2]
+    return uk_national_frame(
+        person=person,
+        benunit=frame.table("benunit"),
+        household=household,
+        time_period="2023",
+        household_weights=frame.weights_for("household").values,
+    )
+
+
+def _deflation(interest: float = 4.0, other: float = 1.25) -> RecipientDeflation:
+    return RecipientDeflation(
+        plan="was_wealth",
+        column="capital_income",
+        total="capital_income",
+        parts=(
+            RecipientDeflationPart(
+                name="interest",
+                variables=("savings_interest_income", "tax_free_savings_income"),
+                factor=interest,
+                lineage={"basis": "engine_parameter"},
+            ),
+            RecipientDeflationPart(
+                name="dividends_and_other",
+                variables=(
+                    "dividend_income",
+                    "individual_savings_account_dividend_income",
+                    "other_investment_income",
+                ),
+                factor=other,
+                lineage={"basis": "engine_variable"},
+            ),
+        ),
+    )
+
+
+def test_the_recipients_capital_income_is_its_parts_each_taken_back() -> None:
+    frame = _parts_frame()
+    predictors, receipt = recipient_predictors_with_receipt(
+        frame, _FakeEngine(), capital_income_deflation=_deflation()
+    )
+    # Household 1's interest of 3 comes back by 4, household 2's dividends and
+    # other investment income of 4 by 1.25.
+    assert predictors["capital_income"].tolist() == pytest.approx([0.75, 3.2])
+    plain, none = recipient_predictors_with_receipt(frame, _FakeEngine())
+    assert none is None
+    assert plain["capital_income"].tolist() == [3.0, 4.0]
+    pd.testing.assert_frame_equal(
+        predictors.drop(columns="capital_income"),
+        plain.drop(columns="capital_income"),
+    )
+    # The receipt records the parts and withholds what two households carry.
+    assert set(receipt["parts"]) == {"interest", "dividends_and_other"}
+    assert receipt["parts"]["interest"]["factor"] == 4.0
+    assert receipt["all"] == {
+        "implied_factor": "<3",
+        "shares": {"interest": "<3", "dividends_and_other": "<3"},
+        "support": "<3",
+    }
+
+
+def test_parts_that_miss_the_engines_capital_income_stop_the_stage() -> None:
+    with pytest.raises(ValueError, match="is not the sum of"):
+        recipient_predictors_with_receipt(
+            _parts_frame(capital_shift=1.0),
+            _FakeEngine(),
+            capital_income_deflation=_deflation(),
+        )
+
+
+def _deflation_receipt(interest, dividends, *, sources=None, weights=None) -> dict:
+    rows = len(interest)
+    zeros = np.zeros(rows)
+    return capital_income_deflation_receipt(
+        _deflation(),
+        {
+            "savings_interest_income": np.asarray(interest, dtype=float),
+            "tax_free_savings_income": zeros,
+            "dividend_income": np.asarray(dividends, dtype=float),
+            "individual_savings_account_dividend_income": zeros,
+            "other_investment_income": zeros,
+        },
+        income=np.arange(rows, dtype=float),
+        equivalisation=np.ones(rows),
+        weights=np.ones(rows) if weights is None else np.asarray(weights, float),
+        sources=np.arange(rows) if sources is None else np.asarray(sources),
+    )
+
+
+def test_the_capital_income_receipt_gives_the_factor_the_parts_come_to() -> None:
+    # Six households live on interest of 4 and six on dividends of 1.25: on
+    # round-8 terms each holds 1.
+    receipt = _deflation_receipt([4.0] * 6 + [0.0] * 6, [0.0] * 6 + [1.25] * 6)
+    assert receipt["all"]["implied_factor"] == pytest.approx(31.5 / 12.0)
+    assert receipt["all"]["shares"] == pytest.approx(
+        {"interest": 24.0 / 31.5, "dividends_and_other": 7.5 / 31.5}
+    )
+    assert receipt["all"]["support"] == "10-29"
+    assert receipt["unit"] == "recipient household"
+    # Twelve households over ten deciles leave one or two in each.
+    deciles = receipt["by_income_decile"]
+    assert set(deciles) == {str(decile) for decile in range(1, 11)}
+    assert {cell["implied_factor"] for cell in deciles.values()} == {"<3"}
+
+
+def test_the_capital_income_receipt_withholds_what_one_or_two_carry() -> None:
+    # Ten households on interest and two on dividends: the factor and either
+    # share would give the two households' dividends back.
+    receipt = _deflation_receipt([4.0] * 10 + [0.0] * 2, [0.0] * 10 + [1.25] * 2)
+    assert receipt["all"]["implied_factor"] == "<3"
+    assert receipt["all"]["shares"] == {
+        "interest": "<3",
+        "dividends_and_other": "<3",
+    }
+    assert receipt["all"]["support"] == "10-29"
+    # A household's clones count once, and a row of zero weight carries nothing.
+    clones = _deflation_receipt(
+        [4.0] * 6,
+        [0.0] * 6,
+        sources=[1, 1, 1, 2, 2, 3],
+        weights=[1.0, 1.0, 1.0, 1.0, 1.0, 0.0],
+    )
+    assert clones["all"]["support"] == "<3"
+    assert clones["all"]["implied_factor"] == "<3"
+    # Without capital income there is no factor to give.
+    empty = _deflation_receipt([0.0] * 4, [0.0] * 4)
+    assert empty["all"] == {
+        "implied_factor": None,
+        "shares": {"interest": None, "dividends_and_other": None},
+        "support": 0,
+    }
+
+
+def _capital_draws(capital) -> pd.DataFrame:
+    """Draws whose financial capital is ``capital``, over the three columns."""
+
+    capital = np.asarray(capital, dtype=float)
+    return pd.DataFrame(
+        {
+            "savings": capital / 2.0,
+            "cash_isa": capital / 4.0,
+            "corporate_wealth": capital / 4.0,
+        }
+    )
+
+
+_CAPITAL_FACTORS = {"savings": 2.0, "cash_isa": 2.0, "corporate_wealth": 2.0}
+
+
+def test_the_threshold_receipt_counts_households_each_side_of_the_aging() -> None:
+    # Ten households below the threshold either way, ten above it only as
+    # drawn (half that without the aging) and ten above it both ways.
+    receipt = capital_threshold_receipt(
+        _capital_draws([50.0] * 10 + [150.0] * 10 + [300.0] * 10),
+        factors=_CAPITAL_FACTORS,
+        thresholds={"limit": ("gov.invented.limit", 100.0)},
+        weights=np.full(30, 2.0),
+        sources=np.arange(30),
+    )
+    assert receipt["withheld_for_a_small_group"] is False
+    assert receipt["capital"] == ["savings", "cash_isa", "corporate_wealth"]
+    assert receipt["thresholds"]["limit"] == {
+        "parameter": "gov.invented.limit",
+        "value": 100.0,
+        "above": {"weighted": 40.0, "support": "10-29"},
+        "above_without_aging": {"weighted": 20.0, "support": "10-29"},
+        "crossing": {"weighted": 20.0, "support": "10-29"},
+    }
+
+
+def test_the_threshold_receipt_withholds_what_differences_could_give_back() -> None:
+    # One household sits between two cut points, so the two thresholds'
+    # counts would give it back by difference: every figure but an exact zero
+    # is withheld.
+    receipt = capital_threshold_receipt(
+        _capital_draws([50.0] * 10 + [150.0] * 10 + [300.0] * 10 + [110.0]),
+        factors=_CAPITAL_FACTORS,
+        thresholds={
+            "low": ("gov.invented.low", 100.0),
+            "high": ("gov.invented.high", 120.0),
+            "top": ("gov.invented.top", 1000.0),
+        },
+        weights=np.ones(31),
+        sources=np.arange(31),
+    )
+    assert receipt["withheld_for_a_small_group"] is True
+    weighted = {
+        key: cell[key]["weighted"]
+        for cell in receipt["thresholds"].values()
+        for key in ("above", "above_without_aging", "crossing")
+        if cell[key]["support"] != 0
+    }
+    assert set(weighted.values()) == {"<3"}
+    assert receipt["thresholds"]["low"]["above"]["support"] == "10-29"
+    assert receipt["thresholds"]["top"]["above"] == {"weighted": 0.0, "support": 0}
+    # The clones of two households count as two.
+    receipt = capital_threshold_receipt(
+        _capital_draws([300.0] * 10 + [150.0] * 4),
+        factors=_CAPITAL_FACTORS,
+        thresholds={"limit": ("gov.invented.limit", 100.0)},
+        weights=np.ones(14),
+        sources=np.array([*range(10), 50, 50, 51, 51]),
+    )
+    cell = receipt["thresholds"]["limit"]
+    assert cell["crossing"] == {"weighted": "<3", "support": "<3"}
+    assert cell["above_without_aging"]["weighted"] == "<3"
+    assert cell["above"] == {"weighted": "<3", "support": "10-29"}
+
+
+def test_a_stage_without_a_plan_neither_deflates_nor_counts_thresholds() -> None:
+    assert was_capital_income_deflation(_stage()) is None
+    assert was_capital_threshold_inputs(_stage()) is None
+
+
+def test_the_packaged_stage_deflates_the_engines_parts_and_reads_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import microcosm.build.uk_runtime.was_wealth as module
+
+    indices = install_invented_engine_indices(monkeypatch)
+    stage = load_country_spec("uk").sources.stage_map()["was_wealth"]
+    deflation = was_capital_income_deflation(stage)
+    assert deflation is not None
+    assert sorted(deflation.variables) == sorted(UK_WAS_CAPITAL_INCOME_PARTS)
+    inputs = was_capital_threshold_inputs(stage)
+    assert inputs is not None
+    factors, thresholds = inputs
+    assert set(factors) == {"savings", "cash_isa", "corporate_wealth"}
+    assert set(thresholds) == set(UK_WAS_CAPITAL_THRESHOLDS)
+    for name, path in UK_WAS_CAPITAL_THRESHOLDS.items():
+        assert thresholds[name][0] == path
+        assert thresholds[name][1] == pytest.approx(indices.read(path, 2024))
+    # A plan that deflates other parts than the stage reads is refused.
+    drifted = RecipientDeflation(
+        plan="was_wealth",
+        column="capital_income",
+        total="capital_income",
+        parts=_deflation().parts[:1],
+    )
+    monkeypatch.setattr(module, "resolve_recipient_deflation", lambda plan: drifted)
+    with pytest.raises(ValueError, match="reads capital_income as"):
+        was_capital_income_deflation(stage)
+
+
+def test_a_planned_stage_deflates_its_recipients_and_writes_both_receipts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import microcosm.build.uk_runtime.was_wealth as module
+
+    install_invented_engine_indices(monkeypatch)
+    seen: dict[str, pd.DataFrame] = {}
+
+    def fake_impute(donor, predictors, *args, **kwargs):
+        seen["predictors"] = predictors.copy()
+        return module.UKWASWealthImputationResult(
+            draws=donor.loc[:, _DRAW_COLUMNS].reset_index(drop=True),
+            fit_weight_records=(),
+        )
+
+    monkeypatch.setattr(module, "impute_was_wealth", fake_impute)
+    stage = SourceStageSpec.from_mapping(
+        {
+            "stage": "was_wealth",
+            "survey": "test",
+            "source": "test",
+            "grain": "household",
+            "artifacts": [],
+            "operations": [
+                {
+                    "kind": "age_donor_columns",
+                    "spec": "donor_aging.json",
+                    "plan": "was_wealth",
+                },
+                _materialize_operation(),
+                _chain_operation(),
+            ],
+            "outputs": list(UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS),
+            "nonnegative_outputs": [
+                name
+                for name in UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS
+                if name != "net_financial_wealth"
+            ],
+        }
+    )
+    transform = UKWASWealthStageTransform(
+        stage=stage, engine=_FakeEngine(), donor=_raw_was()
+    )
+    transform(_parts_frame())
+    deflation = resolve_recipient_deflation(
+        "was_wealth", indices=invented_engine_indices()
+    )
+    factor = {part.name: part.factor for part in deflation.parts}
+    assert seen["predictors"]["capital_income"].tolist() == pytest.approx(
+        [3.0 / factor["interest"], 4.0 / factor["dividends_and_other"]]
+    )
+    evidence = transform.checkpoint_metadata()["evidence"]
+    assert evidence["donor_aging"] is not None
+    assert evidence["capital_income_deflation"]["all"]["support"] == "<3"
+    thresholds = evidence["capital_thresholds"]
+    assert set(thresholds["thresholds"]) == set(UK_WAS_CAPITAL_THRESHOLDS)
+    assert thresholds["unit"] == "recipient household"
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    return with_receipts(with_platform_independent_floats(_frame()))
+
+
+def _impute_wealth(frame):
+    return UKWASWealthStageTransform(
+        stage=_stage(), engine=_FakeEngine(), donor=_raw_was()
+    )(frame)
+
+
+#: The stage, which adds its columns to the person and household tables and
+#: passes the benefit unit table on. It fits a chain of quantile forests, so
+#: its digest is recorded per machine.
+_SHARING_STEPS = {
+    "was_wealth.UKWASWealthStageTransform.__call__": SharingStep(
+        run=_impute_wealth,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "b62fc2b389734f6688d4ced237011e19e70264085d87248308a2789681dbccd4"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

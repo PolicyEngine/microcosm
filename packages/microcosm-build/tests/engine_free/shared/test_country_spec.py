@@ -26,6 +26,7 @@ from microcosm.build import (
     country_stage_plan,
     load_country_spec,
 )
+from microcosm.build.country_spec import GateSelectionSpec, SizeDependence
 from microcosm.build.ledger_targets import compile_ledger_target_references
 from microcosm.build.spec_engine import SpecValidationError, load_bundle
 from microcosm.build.spec_engine.compiler_ir import compile_spec
@@ -190,18 +191,18 @@ def _minimal_package(**overrides) -> dict[str, dict]:
             "schema_version": 1,
             "country": "xx",
             "policy": "spec-only test package",
-            "resources": ["gates.json"],
+            "resources": ["checks.json"],
         },
-        "gates.json": {
+        "checks.json": {
             "version": 1,
             "country": "xx",
             "policy": "test gates",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "fit",
-                    "gate": "per_family_fit",
-                    "phase": "terminal",
+                    "check": "per_family_fit",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                 }
             ],
@@ -287,7 +288,7 @@ class TestArmenianPackage:
             "source_stages.json",
             "geography_spine.json",
             "target_references.json",
-            "gates.json",
+            "checks.json",
             "release_contract.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
@@ -547,20 +548,23 @@ class TestBelgianPackage:
             "spec/vintages.yaml",
             "source_stages.json",
             "geography_spine.json",
+            "additional_tax_rates.json",
             "axiom_input_closure.json",
             "axiom_rules_bindings.json",
             "chronicle_feed.json",
             "target_references.json",
             "precal_references.json",
             "holdout_references.json",
+            "diagnostic_references.json",
             "money_normalization.json",
+            "money_normalization_hold_fixed.json",
             "quantile_surfaces.json",
             "receipt_contract.json",
             "reference_aging.json",
             "reference_intervals.json",
             "reference_inventory.json",
             "reference_profiles.json",
-            "gates.json",
+            "checks.json",
             "release_contract.json",
             "unit_declarations.json",
             "mass_references.json",
@@ -571,6 +575,7 @@ class TestBelgianPackage:
             "calibration_settings.json",
             "concept_mapping.json",
             "donor_profile.json",
+            "earnings_bands.json",
             "reference_selection.json",
             "scenarios.json",
             "transport_graph.json",
@@ -580,24 +585,32 @@ class TestBelgianPackage:
         }
 
     def test_source_stage_pins_the_us_donor_support_contract(self, spec) -> None:
+        from microcosm.frame.transport import _PROFILE_COLUMNS
+
         assert tuple(spec.sources.stage_map()) == ("load_populace_us_support_pool",)
         stage = spec.sources.stage_map()["load_populace_us_support_pool"]
         assert stage.grain == "person"
         assert [operation.kind for operation in stage.operations] == ["read_tables"]
         assert stage.operations[0].parameters["weight"] == "household_weight"
+        # The stage declares every donor table the profile reader opens.
+        tables = stage.operations[0].parameters["tables"]
+        assert tables == ["person", "household", "spm_unit"]
+        assert set(_PROFILE_COLUMNS) <= set(tables)
         assert len(stage.artifacts) == 3
         artifact = stage.artifacts[0]
         assert artifact["kind"] == "public_microdata"
         assert artifact["format"] == "hdf5"
         assert artifact["vintage"] == "2024"
-        assert artifact["locator"] == "populace_us_2024.h5"
-        assert artifact["revision"] == (
-            "populace-us-2024-buildp-sparse-rmloss100-cae8640-20260728T011454Z"
+        assert artifact["locator"] == (
+            "releases/microcosm-us-2024-national/"
+            "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/"
+            "microcosm_us_2024.h5"
         )
+        assert artifact["revision"] == "03f441158180d89646a2c0c20df16aa959bd8284"
         assert artifact["sha256"] == (
-            "48b9d479fb4fd1c3537f9383ce4697d130b6f618658409d74f6233c43b994c7e"
+            "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864"
         )
-        assert artifact["size_bytes"] == 462915783
+        assert artifact["size_bytes"] == 2594251268
         repository = artifact["repository"]
         assert repository["provider"] == "huggingface"
         assert repository["owner"] == "policyengine"
@@ -677,16 +690,15 @@ class TestBelgianPackage:
             "statbel_a1_standin_taxable_income_by_band",
             "statbel_b4_declarations_by_type",
             "statbel_b1_enrolled_tax_by_rank_group",
-            "onss_worker_personal_contributions",
             "onem_complete_unemployment_recipients",
             "fpb_unemployment_benefit_expenditure",
             "fpb_grapa_expenditure",
-            "fpb_net_mixed_income",
         }
         for name in (
             "target_references.json",
             "precal_references.json",
             "holdout_references.json",
+            "diagnostic_references.json",
             "reference_intervals.json",
             "reference_profiles.json",
         ):
@@ -707,7 +719,7 @@ class TestBelgianPackage:
                 "statbel_population_structure",
                 "people",
                 "calendar_year",
-                2026,
+                2025,
                 "nuts1",
                 "identity",
             ),
@@ -743,14 +755,6 @@ class TestBelgianPackage:
                 "country",
                 "identity",
             ),
-            "onss_worker_personal_contributions": (
-                "onss_contributions",
-                "worker_article_17_uncapped_component_contribution",
-                "calendar_year",
-                2024,
-                "country",
-                rolled,
-            ),
             "onem_complete_unemployment_recipients": (
                 "onem_rva_unemployment",
                 "receives_unemployment_benefit",
@@ -766,12 +770,11 @@ class TestBelgianPackage:
                     "calendar_year",
                     2025,
                     "country",
-                    rolled,
+                    "identity",
                 )
                 for contract in (
                     "fpb_unemployment_benefit_expenditure",
                     "fpb_grapa_expenditure",
-                    "fpb_net_mixed_income",
                 )
             },
         }
@@ -792,12 +795,13 @@ class TestBelgianPackage:
             assert selector["geography_level"] == geography_level
             assert reference.value_operation == operation
             if operation == rolled:
-                assert reference.period == 2026
+                assert reference.period == 2025
                 assert reference.period_match_policy == "latest_not_after"
-                assert reference.assertion_policy == "allow_source_projection"
+                assert reference.assertion_policy == "observed_only"
             else:
-                # Identity rows never relabel a period: the 2026 cells are
-                # 2026 observations, and parked rows keep source periods.
+                # Identity rows never relabel a period: the 2025 cells and FPB
+                # levels are 2025 observations, and other parked rows keep
+                # their source periods.
                 assert reference.period == source_period
                 assert reference.period_match_policy == "exact"
                 assert reference.assertion_policy == "observed_only"
@@ -834,7 +838,7 @@ class TestBelgianPackage:
         assert {
             reference.metadata["method_card_status"]
             for reference in spec.target_references
-        } == {"adopted_d3517", "proposed_pending_d1902"}
+        } == {"adopted_d3517", "pending_d4553", "pending_session_decision"}
 
     def test_target_tolerances_and_roles_are_declaration_only(self, spec) -> None:
         assert all(reference.tolerance is None for reference in spec.target_references)
@@ -844,7 +848,8 @@ class TestBelgianPackage:
             )
         )["description"]
         assert "Selectors only" in description
-        assert "proposed pending d1902" in description
+        assert "pending_d4553" in description
+        assert "pending_session_decision" in description
         assert "BE-MC6 was adopted (Max, 2026-12-07, d3517)" in description
         assert "Belgian terminal gate posture" in spec.gates.policy
         assert "not implemented here" in spec.gates.policy
@@ -855,7 +860,7 @@ class TestBelgianPackage:
             for reference in spec.target_references
             if reference.metadata["activation_status"] != "active"
         ]
-        assert len(parked) == 42
+        assert len(parked) == 40
         for reference in parked:
             with pytest.raises(
                 ValueError,
@@ -1008,8 +1013,8 @@ class TestBelgianPackage:
         )
 
     def test_gates_declare_their_phase_order(self, spec) -> None:
-        assert spec.gates.phases == ("terminal",)
-        assert {gate.phase for gate in spec.gates.gates} == {"terminal"}
+        assert spec.gates.phases == ("build.end",)
+        assert {gate.phase for gate in spec.gates.gates} == {"build.end"}
 
     def test_fingerprint_is_stable_across_loads(self, spec) -> None:
         assert load_country_spec("be").fingerprint == spec.fingerprint
@@ -1134,14 +1139,19 @@ class TestUKCountryPackage:
             # engine levels.
             "frs_record_aging.json",
             "frs_record_aging_engine_pins.json",
+            # The declared aging of every UK imputation donor.
+            "donor_aging.json",
             "chronicle_feed.json",
-            "gates.json",
+            "checks.json",
             "brma_private_rented_households.json",
             "calibration_measure_exclusions.json",
             "hmrc_cgt_conditioning_facts.json",
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1267,6 +1277,8 @@ class TestUKCountryPackage:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
+            "hmrc_spi_scotland_property_band_shares.json",
         )
 
     def test_uk_source_manifest_contains_only_canonical_spine_stages(self) -> None:
@@ -1306,8 +1318,9 @@ class TestUKCountryPackage:
         # microcosm#1095 uc_new_claimant_draw last, after
         # trading_allowance_receipts; B1 of microcosm#1710 uc_housing_costs_claim
         # after uc_limited_capability; microcosm#1765 frs_year_aging after
-        # frs_annual_income_spells, and scottish_council_tax_level after it.
-        assert len(spec.sources.stages) == 67
+        # frs_annual_income_spells, and scottish_council_tax_level after it;
+        # microcosm#2040 tv_licence_holding after pension_credit_take_up.
+        assert len(spec.sources.stages) == 68
         assert not {
             "frs_hmrc_retained_leaves",
             "hmrc_spi_income",
@@ -1351,14 +1364,19 @@ class TestExistingPackagesGeneralize:
             # engine levels.
             "frs_record_aging.json",
             "frs_record_aging_engine_pins.json",
+            # The declared aging of every UK imputation donor.
+            "donor_aging.json",
             "chronicle_feed.json",
-            "gates.json",
+            "checks.json",
             "brma_private_rented_households.json",
             "calibration_measure_exclusions.json",
             "hmrc_cgt_conditioning_facts.json",
             "hmrc_cgt_asset_type_facts.json",
             "hmrc_property_rental_income_facts.json",
             "hmrc_stamp_tax_facts.json",
+            # microcosm#1521: HMRC's purchases by the purchaser's age and by
+            # region, which the purchase probability leaf reads after the solve.
+            "hmrc_stamp_tax_purchaser_facts.json",
             "hmrc_isa_statistics_facts.json",
             "hmrc_benefits_in_kind_facts.json",
             # microcosm#1095: no spine stage reads it since the dense band node
@@ -1484,6 +1502,8 @@ class TestExistingPackagesGeneralize:
             "desnz_constituency_energy_facts.json",
             "local_small_cell_rule.json",
             "hmrc_spi_table_3_11_uk_rows.json",
+            "hmrc_spi_table_3_11_regional_top_range_rows.json",
+            "hmrc_spi_scotland_property_band_shares.json",
         )
 
     def test_uk_target_references_accept_regenerated_contract_fields(self) -> None:
@@ -1556,7 +1576,7 @@ class TestResolvedCountrySpecSeam:
         files = _minimal_package()
         files["country_package.json"]["resources"] = [
             {
-                "path": "gates.json",
+                "path": "checks.json",
                 "kind": "legacy_json",
                 "schema_id": "legacy_json",
             },
@@ -1577,7 +1597,7 @@ class TestResolvedCountrySpecSeam:
 
         spec = load_country_spec(package_dir)
 
-        assert spec.resources == ("gates.json", "spec/bundle.yaml")
+        assert spec.resources == ("checks.json", "spec/bundle.yaml")
         assert spec.gates is not None
         assert spec.resource_rows[1] == CountryResourceRow(
             path="spec/bundle.yaml",
@@ -1586,7 +1606,7 @@ class TestResolvedCountrySpecSeam:
         )
         assert set(spec.resource_hashes) == {
             "country_package.json",
-            "gates.json",
+            "checks.json",
             "spec/bundle.yaml",
         }
         assert spec.resolved_spec is not None
@@ -1638,7 +1658,7 @@ class TestResolvedCountrySpecSeam:
         )
         spec = load_country_spec(_write_package(tmp_path, files))
 
-        assert set(spec.resource_hashes) == {"country_package.json", "gates.json"}
+        assert set(spec.resource_hashes) == {"country_package.json", "checks.json"}
         assert all("lock.json" not in resource for resource in spec.resources)
 
     @pytest.mark.parametrize(
@@ -1691,7 +1711,7 @@ class TestResolvedCountrySpecSeam:
     def test_duplicate_typed_paths_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
         row = {
-            "path": "gates.json",
+            "path": "checks.json",
             "kind": "legacy_json",
             "schema_id": "legacy_json",
         }
@@ -1704,7 +1724,7 @@ class TestResolvedCountrySpecSeam:
 class TestUKGatesManifest:
     """The UK battery declared as data (microcosm#611 increment 1).
 
-    Every threshold in ``uk/gates.json`` is pinned against the module
+    Every threshold in ``uk/checks.json`` is pinned against the module
     constant the legacy battery still runs on, so spec and code cannot
     drift apart during the migration window (the constants retire when
     the national build swaps onto the battery executor).
@@ -1714,13 +1734,21 @@ class TestUKGatesManifest:
     def manifest(self):
         return load_country_spec("uk").gates
 
-    def test_declares_the_uk_phases_in_order(self, manifest) -> None:
+    def test_declares_the_uk_stages_in_order(self, manifest) -> None:
         assert manifest is not None
         assert manifest.phases == (
-            "preflight",
-            "assembled",
-            "transferred",
-            "terminal",
+            "spine.assembled",
+            "spine.transferred",
+            # 2.1 · 1: the household base's admission checks, run before the
+            # graph, and the certifier's own checks.
+            "calibration.household_base",
+            "calibration.end",
+            "national.preflight",
+            "national.end",
+            "national_release.final",
+            "local.end",
+            "local_diagnostic.end",
+            "local_release.final",
         )
 
     def test_declares_the_full_june_battery(self, manifest) -> None:
@@ -1785,7 +1813,7 @@ class TestUKGatesManifest:
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            "uk_stage_property_purchases_take_up_signal",
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_isa_subscriptions_invariants",
             "uk_stage_isa_subscriptions",
@@ -1802,6 +1830,7 @@ class TestUKGatesManifest:
             "uk_uc_capital_coherence",
             "uk_support",
             "uk_aggregate_admin",
+            "uk_calibration_aggregate_admin",
             "uk_export_surface",
             "uk_take_up_signal",
             "uk_brma_enum_domain",
@@ -1821,6 +1850,20 @@ class TestUKGatesManifest:
             "uk_universal_credit_coverage",
             "uk_cgt_projection_entrants",
             "uk_input_mass_parity",
+            # 2.1 · 1: the household base's admission checks.
+            "uk_household_base_spine_checks_passed",
+            "uk_household_base_roster",
+            "uk_household_base_national_shape",
+            "uk_household_base_isa_income_contract",
+            "uk_national_area_basis_exclusion_signed",
+            # 2.1 · 2: a local-area release candidate's household base.
+            "uk_local_household_base_release_candidate",
+            # 2.1 · 1: the certifier's own checks.
+            "uk_national_household_base_geography",
+            "uk_national_household_base_package",
+            "uk_national_reform_validation_complete",
+            "uk_national_no_clone_index",
+            "uk_national_score_receipt",
             "uk_local_geography_ladder_post_calibration",
             "uk_local_area_support",
             "uk_local_target_fit",
@@ -1830,15 +1873,28 @@ class TestUKGatesManifest:
             # microcosm#1240: the two report-only high-value homes gates.
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
+            # The local-area release candidate's data checks, which the
+            # candidate preflight decides on the finished build.
+            "uk_local_doctrine",
+            "uk_local_size_doctrine",
+            "uk_local_measure_resolution",
+            "uk_local_holdout_record",
+            "uk_local_census_uprating",
+            "uk_local_measure_exclusions_in_force",
+            # 2.1 · 2: the candidate's household-base geography.
+            "uk_local_household_base_geography",
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the
-        # microcosm#1240 high-value homes benchmarks and support reports and
-        # the microcosm#1717 decile fit of the LCFS spending.
+        # microcosm#1240 high-value homes benchmarks and support reports,
+        # the microcosm#1717 decile fit of the LCFS spending and the
+        # microcosm#1521 take-up check of the two main-home purchase flags
+        # (María's ruling of 2026-12-21).
         diagnostic: set[str] = {
             "uk_high_value_homes_benchmarks",
             "uk_high_value_homes_support",
             "uk_stage_lcfs_consumption_decile_fit",
+            "uk_stage_property_purchases_take_up_signal",
         }
         assert {
             gate.id for gate in manifest.gates if gate.criticality == "diagnostic"
@@ -1938,7 +1994,8 @@ class TestUKGatesManifest:
             "uk_stage_frs_person_draws_apprentices",
             "uk_stage_frs_take_up_signal",
             "uk_stage_frs_person_draws_take_up_signal",
-            "uk_stage_frs_household_draws_take_up_signal",
+            # uk_stage_property_purchases_take_up_signal is a diagnostic
+            # (microcosm#1521), so an absent receipt does not block it.
             "uk_stage_childcare_copy_take_up_signal",
             "uk_stage_isa_subscriptions_invariants",
             "uk_stage_isa_subscriptions",
@@ -1949,6 +2006,9 @@ class TestUKGatesManifest:
             # The #970 projection fence: a seam that cannot project cannot
             # certify the candidate's sub-exempt gainers.
             "uk_cgt_projection_entrants",
+            # 2.1 · 1: a household base whose own check results are missing
+            # is refused, whatever the build.
+            "uk_household_base_spine_checks_passed",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)
 
@@ -1968,20 +2028,32 @@ class TestUKGatesManifest:
             ("uk_local_authority_enum_domain", "local_authority"),
         ):
             entry = entries[gate_id]
-            assert entry.phase == "transferred"
-            assert entry.gate == "enum_domain"
+            assert entry.phase == "spine.transferred"
+            assert entry.gate == "uk_enum_domain"
             assert entry.parameters == {"columns": (column,)}
             assert entry.criticality == "release_blocking"
         assert "uk_local_brma_enum_domain" in entries["uk_brma_enum_domain"].notes
         ladder = entries["uk_geography_ladder"]
-        assert (ladder.gate, ladder.phase) == ("spine_agreement", "transferred")
+        assert (ladder.gate, ladder.phase) == (
+            "uk_spine_agreement",
+            "spine.transferred",
+        )
         assert ladder.population_fact_check is True
 
-    def test_gate_names_are_country_neutral(self, manifest) -> None:
+    def test_every_check_name_carries_the_country_prefix(self, manifest) -> None:
+        """Each UK entry names a UK check, ``uk_<name>``, and says which
+        receipt check or coverage mode it runs by that name alone, never by a
+        ``check`` parameter."""
+
         by_id = {gate.id: gate.gate for gate in manifest.gates}
-        # The legacy name the bindings re-mint to the shared vocabulary.
-        assert by_id["uk_release_input_coverage"] == "release_input_coverage"
-        assert not any(name.startswith("uk_") for name in by_id.values())
+        assert all(name.startswith("uk_") for name in by_id.values())
+        assert by_id["uk_release_input_coverage"] == "uk_release_input_coverage"
+        assert (
+            by_id["uk_release_input_coverage_manifest_current"]
+            == "uk_release_input_coverage_manifest_current"
+        )
+        assert by_id["uk_stage_uc_take_up"] == "uk_stage_uc_take_up"
+        assert not any("check" in gate.parameters for gate in manifest.gates)
 
     def test_thresholds_match_the_schema4_manifest(self, manifest) -> None:
         params = {gate.id: gate.parameters for gate in manifest.gates}
@@ -2015,7 +2087,10 @@ class TestUKGatesManifest:
             "nhs_spending_total",
         ]
         energy_rake = params["uk_stage_lcfs_consumption_energy_rake"]
-        assert energy_rake["check"] == "energy_rake"
+        checks = {gate.id: gate.gate for gate in manifest.gates}
+        assert checks["uk_stage_lcfs_consumption_energy_rake"] == (
+            "uk_stage_energy_rake"
+        )
         assert list(energy_rake["margins"]) == [
             "income",
             "tenure",
@@ -2078,6 +2153,128 @@ class TestUKGatesManifest:
         )
 
 
+_SIZE_REASON = "Decided by the count of households in the smallest state."
+
+
+class TestSizeDependentEntries:
+    """An entry declares whether its check's result depends on the number of
+    households (``size_dependent``), so a reduced build can record its
+    measured failure instead of stopping (tracker task 1.1 · 1)."""
+
+    @staticmethod
+    def _load_entry(tmp_path, size_dependent, **entry_keys) -> GateSelectionSpec:
+        files = _minimal_package()
+        entry = files["checks.json"]["checks"][0]
+        entry["size_dependent"] = size_dependent
+        entry.update(entry_keys)
+        (loaded,) = load_country_spec(_write_package(tmp_path, files)).gates.gates
+        return loaded
+
+    @pytest.mark.parametrize("classification", ["size_dependent", "unclear"])
+    def test_an_entry_declares_its_class_and_reason(
+        self, tmp_path, classification
+    ) -> None:
+        declared = {"classification": classification, "reason": _SIZE_REASON}
+
+        entry = self._load_entry(tmp_path, declared)
+
+        assert entry.size_dependent == SizeDependence(
+            classification=classification, reason=_SIZE_REASON
+        )
+        assert entry.size_dependent.to_payload() == declared
+
+    def test_an_entry_without_the_key_declares_none(self, tmp_path) -> None:
+        (entry,) = load_country_spec(
+            _write_package(tmp_path, _minimal_package())
+        ).gates.gates
+
+        assert entry.size_dependent is None
+
+    @pytest.mark.parametrize(
+        ("size_dependent", "message"),
+        [
+            pytest.param("size_dependent", "must be a JSON object", id="a_string"),
+            pytest.param(True, "must be a JSON object", id="a_boolean"),
+            pytest.param(None, "must be a JSON object", id="null"),
+            pytest.param(
+                ["size_dependent", _SIZE_REASON], "must be a JSON object", id="a_list"
+            ),
+            pytest.param(
+                {"classification": "size_dependent"},
+                r"missing \['reason'\]",
+                id="no_reason",
+            ),
+            pytest.param(
+                {"reason": _SIZE_REASON}, r"missing \['classification'\]", id="no_class"
+            ),
+            pytest.param(
+                {
+                    "classification": "size_dependent",
+                    "reason": _SIZE_REASON,
+                    "checks": ["small_states"],
+                },
+                r"unknown \['checks'\]",
+                id="an_unknown_key",
+            ),
+            pytest.param(
+                {"classification": "sample_only", "reason": _SIZE_REASON},
+                "classification must be one of",
+                id="another_class",
+            ),
+            pytest.param(
+                {"classification": "size_dependent", "reason": "  "},
+                "reason must be a non-empty string",
+                id="a_blank_reason",
+            ),
+            pytest.param(
+                {"classification": "size_dependent", "reason": 3},
+                "reason must be a non-empty string",
+                id="a_reason_that_is_not_text",
+            ),
+        ],
+    )
+    def test_any_other_form_is_refused(self, tmp_path, size_dependent, message) -> None:
+        with pytest.raises(ValueError, match=f"gate 'fit': size_dependent.*{message}"):
+            self._load_entry(tmp_path, size_dependent)
+
+    def test_an_entry_declared_not_applicable_cannot_declare_it(self, tmp_path) -> None:
+        with pytest.raises(
+            ValueError, match="size_dependent and not_applicable are mutually exclusive"
+        ):
+            self._load_entry(
+                tmp_path,
+                {"classification": "unclear", "reason": _SIZE_REASON},
+                not_applicable="reviewed: no surface yet",
+            )
+
+    def test_the_dataclasses_refuse_the_same_forms(self) -> None:
+        with pytest.raises(ValueError, match="classification must be one of"):
+            SizeDependence(classification="sample_only", reason=_SIZE_REASON)
+        with pytest.raises(ValueError, match="reason must be a non-empty string"):
+            SizeDependence(classification="unclear", reason="")
+        with pytest.raises(
+            TypeError, match="size_dependent must be a SizeDependence or None"
+        ):
+            GateSelectionSpec(
+                id="fit",
+                gate="per_family_fit",
+                phase="build.end",
+                criticality="release_blocking",
+                size_dependent={"classification": "unclear", "reason": _SIZE_REASON},
+            )
+        with pytest.raises(ValueError, match="not_applicable excludes"):
+            GateSelectionSpec(
+                id="fit",
+                gate="per_family_fit",
+                phase="build.end",
+                criticality="release_blocking",
+                not_applicable="reviewed: no surface yet",
+                size_dependent=SizeDependence(
+                    classification="unclear", reason=_SIZE_REASON
+                ),
+            )
+
+
 class TestRefusals:
     def test_undeclared_file_on_disk_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
@@ -2088,28 +2285,21 @@ class TestRefusals:
 
     def test_missing_declared_resource_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["country_package.json"]["resources"] = ["gates.json", "absent.json"]
+        files["country_package.json"]["resources"] = ["checks.json", "absent.json"]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(FileNotFoundError, match="absent.json"):
             load_country_spec(package_dir)
 
     def test_country_mismatch_in_a_resource_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["country"] = "yy"
+        files["checks.json"]["country"] = "yy"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="declares country 'yy'"):
             load_country_spec(package_dir)
 
-    def test_unknown_gate_function_is_refused(self, tmp_path) -> None:
-        files = _minimal_package()
-        files["gates.json"]["gates"][0]["gate"] = "vibes"
-        package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="unknown gate function 'vibes'"):
-            load_country_spec(package_dir)
-
     def test_non_bool_evidence_absent_blocks_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["evidence_absent_blocks"] = "yes"
+        files["checks.json"]["checks"][0]["evidence_absent_blocks"] = "yes"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="evidence_absent_blocks must be"):
             load_country_spec(package_dir)
@@ -2118,7 +2308,7 @@ class TestRefusals:
         self, tmp_path
     ) -> None:
         files = _minimal_package()
-        entry = files["gates.json"]["gates"][0]
+        entry = files["checks.json"]["checks"][0]
         entry.pop("parameters", None)
         entry["not_applicable"] = "reviewed: no surface yet"
         entry["evidence_absent_blocks"] = True
@@ -2128,66 +2318,67 @@ class TestRefusals:
 
     def test_all_diagnostic_gates_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["criticality"] = "diagnostic"
+        files["checks.json"]["checks"][0]["criticality"] = "diagnostic"
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="release_blocking"):
             load_country_spec(package_dir)
 
-    def test_gate_without_a_phase_is_refused(self, tmp_path) -> None:
+    def test_check_without_a_stage_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        del files["gates.json"]["gates"][0]["phase"]
+        del files["checks.json"]["checks"][0]["stage"]
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="phase must be a non-empty string"):
+        with pytest.raises(ValueError, match="stage must be a non-empty string"):
             load_country_spec(package_dir)
 
-    def test_unknown_gate_phase_is_refused(self, tmp_path) -> None:
+    def test_a_stage_name_without_its_part_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["phase"] = "someday"
+        files["checks.json"]["checks"][0]["stage"] = "someday"
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="unknown phase 'someday'"):
+        with pytest.raises(ValueError, match="stage name 'someday' must be part.step"):
             load_country_spec(package_dir)
 
-    def test_missing_phase_order_is_refused(self, tmp_path) -> None:
+    def test_missing_stage_order_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        del files["gates.json"]["phases"]
+        del files["checks.json"]["stages"]
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="phases must be a non-empty list"):
+        with pytest.raises(ValueError, match="stages must be a non-empty list"):
             load_country_spec(package_dir)
 
-    def test_gate_phase_outside_the_declared_order_is_refused(self, tmp_path) -> None:
+    def test_check_stage_outside_the_declared_order_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["phase"] = "preflight"
+        files["checks.json"]["checks"][0]["stage"] = "build.preflight"
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="not in the declared phase order"):
+        with pytest.raises(ValueError, match="not in the declared stages"):
             load_country_spec(package_dir)
 
-    def test_duplicate_phases_are_refused(self, tmp_path) -> None:
+    def test_duplicate_stages_are_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["phases"] = ["terminal", "terminal"]
+        files["checks.json"]["stages"] = [{"name": "build.end"}, {"name": "build.end"}]
         package_dir = _write_package(tmp_path, files)
-        with pytest.raises(ValueError, match="duplicate phase"):
+        with pytest.raises(ValueError, match="duplicate stage"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_entry_key_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["paramters"] = {"within": 0.1}
+        files["checks.json"]["checks"][0]["paramters"] = {"within": 0.1}
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(
-            ValueError, match=r"gate entry 'fit' has unknown keys \['paramters'\]"
+            ValueError,
+            match=r"checks.json entry 'fit' has unknown keys \['paramters'\]",
         ):
             load_country_spec(package_dir)
 
     def test_not_applicable_with_parameters_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["not_applicable"] = "no surface yet"
-        files["gates.json"]["gates"][0]["parameters"] = {"within": 0.1}
+        files["checks.json"]["checks"][0]["not_applicable"] = "no surface yet"
+        files["checks.json"]["checks"][0]["parameters"] = {"within": 0.1}
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="mutually exclusive"):
             load_country_spec(package_dir)
 
     def test_empty_not_applicable_reason_is_refused(self, tmp_path) -> None:
         files = _minimal_package()
-        files["gates.json"]["gates"][0]["not_applicable"] = "  "
+        files["checks.json"]["checks"][0]["not_applicable"] = "  "
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(
             ValueError, match="not_applicable must be a non-empty string"
