@@ -1447,7 +1447,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "microcosm#1689",
         "LKWEEKS",
         "RETCB_VAL",
-        "weeks 0 without UC",
+        # ACS rows keep the rule that the national base's PUF half dropped.
+        "weeks 0 without UC, which the national base no longer does on its PUF "
+        "half (microcosm#2340)",
         "SIPP 2023",
         "microcosm#975",
     ):
