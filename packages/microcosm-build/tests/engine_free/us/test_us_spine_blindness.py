@@ -578,6 +578,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "puma_county_vintage.py",
         "puma_ladder.py",
         "puma_ladder_sources.py",
+        # Reads one base dataset's receipts from the committed list of reviewed
+        # QRF tail-concentration exceptions (us/qrf_tail_reviewed_exclusions.json,
+        # microcosm#2285); reads no frame and treats no population.
+        "qrf_tail_exclusions.py",
         "reform_coverage_smoke.py",
         "reform_validation.py",
         "register_consistency.py",

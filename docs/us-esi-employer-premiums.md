@@ -197,8 +197,9 @@ hold them together. A test compares the anchor with the three facts the
 committed re-pin report says the pinned feed added, so changing one without
 the other fails CI. And the release tool refuses a feed whose values differ
 from the stage's (`us_esi_premiums_anchor_feed_mismatches`); a diagnostic run
-under `--allow-unpinned-feed` or `--allow-esi-premium-gaps` continues and
-records the difference in `esi_premiums.json`, or in the report of a
+under `--allow-unpinned-feed` (which waives that check) or `--checks report`
+(which records every failed check and goes on) continues and records the
+difference in `esi_premiums.json`, or in the report of a
 `--dry-run-gates-report` run, which stops before that file is written.
 
 Two facts differ from what #454 recorded in July:
@@ -485,35 +486,34 @@ without refusing it, the failures and every recorded figure agree bit for bit.
   it stops finalize.
 - **Package.** By default, package refuses a report without both verdicts,
   with a verdict bound to other bytes, or with a red verdict, before a
-  release directory exists. With `--allow-esi-premium-gaps`, package also
-  takes a red verdict bound to those bytes that finalize recorded as waived
-  (`enforced: false`), and nothing else (see below).
+  release directory exists. Under `--checks report` or `--checks skip`,
+  package also takes a red or skipped verdict bound to those bytes, and
+  nothing else (see below).
 - **`fill_reviewed_nulls`** still refuses a frame whose column is null on some
   rows. A current staging frame has none. A staging H5 built before this
   change has them, and so does one whose donor qualification a diagnostic
   build waived.
 
-`--allow-esi-premium-gaps`, on both tools, is for diagnostic builds only, for
-example from a donor that predates the stage. In staging it turns a refused
+Two settings are for diagnostic builds only, for example from a donor that
+predates the stage. In staging, `--allow-esi-premium-gaps` turns a refused
 donor and red gates into records in `local_esi_premiums` instead of failures.
 From a refused donor the lane transfers nothing: if the donor lacks the
 column, no row carries it; if it carries the column but fails qualification,
-the ACS rows stay null and `fill_reviewed_nulls` refuses the frame. In
-finalize the flag records a red verdict without failing, and the gate entry
-keeps the failures with `enforced: false`. Package takes a red verdict only as
-that recorded waiver: with the flag it still refuses a red verdict finalize
-enforced. Both ESI entries are declared `waivable` in `us/checks.json`, and
-the release tool maps the flag to them: under it the check run records a red
-verdict its gate measured as `failed`, beside the flag, and the step goes on,
-while a gate that could not run still stops it. Each step process applies the
-flags it runs with, so a package run without the flag stops on
-the red verdicts finalize recorded, as its own check of the gate report does.
-A release that package ships under the
-waiver still fails the local-area release contract (`microcosm.data.contract`),
-which accepts only gates that passed. A Modal plan can set the waiver for the
-release tool (`allow_esi_premium_gaps`) but not for staging: the staging
-runner owns the flag and never passes it, so every Modal staging run qualifies
-the donor and enforces both gates.
+the ACS rows stay null and `fill_reviewed_nulls` refuses the frame. The
+local-area release tool's `--allow-esi-premium-gaps` went in 2.1 · 4; its
+steps take `--checks report` (or `skip`) instead. In finalize that records a
+red verdict without failing, and the ESI check's entry in the finalize report
+keeps the failures with `enforced: false`. The check run records the failed entries, and every other
+failed entry of the part, and no step stops on them. Each step process runs
+its checks in the mode it was given, so a package run under
+`--checks enforce` stops on the red verdicts finalize recorded, as its own
+reading of the finalize report does. A release that package writes under
+`--checks report` still fails the local-area release contract
+(`microcosm.data.contract`), which accepts only checks that passed, so it
+stays without the record of its checks. Modal plans pass neither setting:
+the staging runner owns `--allow-esi-premium-gaps` and never passes it, and
+the release tool's Modal steps always enforce, so every Modal staging run
+qualifies the donor and enforces both ESI checks.
 
 No ACS local build has run this pass on real inputs yet, so the lane's fill
 is unmeasured. The first staging build records it in `local_esi_premiums`.
@@ -586,10 +586,12 @@ column, so the anchor gate is what holds a release's total after reweighting
 and sparse selection. `esi_premiums.json` is required release evidence: it
 carries the anchor verdict, both cross-checks, the base and export signal
 verdicts and the anchor-versus-feed verdict, and both manifests record it.
-`--allow-esi-premium-gaps` stops the gates failing a diagnostic build, for
-example on a base built before this stage; the failures it waives, including
-a feed whose B4923C facts differ from the anchor, are still written to that
-file.
+A national build with `--checks report` records the ESI checks' failures
+without stopping, for example on a base built before this stage, and
+`--allow-unpinned-feed` waives the anchor-versus-feed check alone; the
+failures either lets through, including a feed whose B4923C facts differ from
+the anchor, are still written to that file. (The national tool's
+`--allow-esi-premium-gaps` went in 2.1 · 4.)
 
 ## Lineage
 

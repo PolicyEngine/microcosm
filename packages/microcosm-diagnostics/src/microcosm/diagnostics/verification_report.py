@@ -64,18 +64,21 @@ _GROUP_MODE_DESCRIPTION: Final = (
 
 
 class ReportGroupV1(DiagnosticsModel):
-    """One group's mode and verdict, how many entries it covers, and the ids of
-    those that block.
+    """One group's mode and verdict, how many entries it covers, the ids of
+    those that block, and the ids of those whose failure a waiver excused.
 
     A group whose mode is ``skip`` fails, so a reader that looks only at the
     verdict never takes it as passed. It can still hold the entries and
-    blocking ids of the parts that ran.
+    blocking ids of the parts that ran. A waived outcome never blocks, so it
+    doesn't change the verdict; automatic promotion refuses a build that has
+    one.
     """
 
     mode: CheckGroupMode = Field(description=_GROUP_MODE_DESCRIPTION)
     verdict: Verdict
     entries: NonNegativeInt
     blocking: list[NonBlankText]
+    waived: list[NonBlankText]
 
     @model_validator(mode="after")
     def verdict_matches_blocking(self) -> ReportGroupV1:
@@ -91,6 +94,21 @@ class ReportGroupV1(DiagnosticsModel):
             raise ValueError(
                 "a group fails exactly when at least one of its entries blocks or "
                 "its mode is skip"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def waived_entries_are_unique_and_not_blocking(self) -> ReportGroupV1:
+        repeated = repeated_values(self.waived)
+        if repeated:
+            raise ValueError(f"waived entries {repeated} are repeated")
+        both = [entry for entry in self.waived if entry in set(self.blocking)]
+        if both:
+            raise ValueError(f"entries {both} are both waived and blocking")
+        if len(self.blocking) + len(self.waived) > self.entries:
+            raise ValueError(
+                f"{len(self.blocking) + len(self.waived)} blocking or waived "
+                f"entries are more than the group's {self.entries} entries"
             )
         return self
 

@@ -106,9 +106,11 @@ overall result of verifying a build for a release. It names the release, the
 build, the commit the build was made at and the commit of the code that
 verified it, and records the `verdict` (`passed` or `failed`), whether every
 part is a release candidate, each reduced part's reduction, the `build` and
-`promotion` groups' modes and verdicts with the entries that block, and the
-SHA-256 of the build's `check_results.json` and of each data file the verdict
-covers. Their paths are relative to the build folder; neither the model nor the
+`promotion` groups' modes and verdicts with the entries that block and the
+entries whose failure a waiver excused (`waived`), and the SHA-256 of the
+build's `check_results.json` and of each data file the verdict covers. A waived
+outcome never blocks, so it leaves the verdict as it is; automatic promotion
+refuses a build that has one. Their paths are relative to the build folder; neither the model nor the
 schema checks that, so a reader that opens them must.
 
 The `build` group's mode is the least strict of the modes its parts ran in:

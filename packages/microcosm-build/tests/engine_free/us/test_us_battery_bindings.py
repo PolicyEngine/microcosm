@@ -143,16 +143,21 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): seven
+        # entries are no longer waivable, the notes that named a removed option
+        # say what happens now (the QRF tail entry's name the committed list),
+        # and the feed-pin and dollar-target-aging entries are added, each
+        # waivable by its kept setting.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "9c8378e6a31614bd3ff9fccac04d3bfeae97e2e9998c2273abcb5acb89b08c20"
+            "e072459188e1056b6d67817c02b221719e25c823f70da4b546274269cca40446"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "2b9225e6ea3ce5fdfcd59aa41a00e9a2499324100192ebe9c40a3e66cbe780f0"
         ),
         "spec_fingerprint": (
-            "ed6b67fdbec46a83c2fb43c71ae519c8bdfb038b1205c233ea7c0bcb4159c6f2"
+            "3ed3803f47048e12a5b10a3966a9a1938c9862a4555019e0f00f95b344aed0fe"
         ),
     },
     "local": {
@@ -169,16 +174,19 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): the two
+        # ESI premium entries are no longer waivable, and their notes no longer
+        # name a removed option.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "252b7295fdbf1f2470f11b2a3632dc166cd7b82becddd6628d36b9acc7a31b20"
+            "8982645ff1d01da782f35e307f9a4a421713a98b4555486e13a074f86c7912fc"
         ),
         "policy_sha256": (
-            "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
+            "e94c1a6eca2d1ef2678fc74176c95405a8444dcf4200d2210f3b5a95105d8d9e"
         ),
         "spec_fingerprint": (
-            "f545c76bc94426294bdf60bbbd6c3b5c5dfa981a04caba1455b22f414128c4e7"
+            "750df452ed3cdf679558f190d427427cc8298f8d60093fe730e075cf1bd564a0"
         ),
     },
 }
