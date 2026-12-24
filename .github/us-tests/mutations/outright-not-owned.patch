@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: a tax-file home owned outright counts as owned
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1489,7 +1489,7 @@
+         else 0.0
+     )
+     tax_mean = float(weights @ owner_tax) / owner_weight if owner_weight > 0 else 0.0
+-    homeowner = person_tenure.isin(_HOMEOWNER_TENURES).to_numpy()
++    homeowner = person_tenure.eq(_ACS_OWNER_TENURE_FILTER).to_numpy()
+     tax_file_owners = household_ids.isin(membership[tax_file & homeowner]).to_numpy()
+     tax_file_paying = household_ids.isin(
+         membership[tax_file & (taxes > 0.0)]

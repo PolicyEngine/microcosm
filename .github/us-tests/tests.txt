@@ -1,0 +1,5 @@
+packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_gate_battery.py
+packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py
+packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+packages/microcosm-build/tests/engine_free/us/test_us_battery_bindings.py

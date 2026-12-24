@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py::test_pool_draws_housing_again_and_then_adds_bedrooms
+# rule: a frame that passes the housing check is still drawn again
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1400,6 +1400,8 @@
+     if frame.schema != US_SCHEMA:
+         raise ValueError("US housing inputs require the US schema.")
+     us_housing_inputs_stage_spec()
++    if us_housing_inputs_signal_gate(frame).passed:
++        return frame
+     growth = _acs_owner_growth(time_period)
+     carried = derive_us_housing_inputs(frame)
+     heads = _recipient_head_features(carried)

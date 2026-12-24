@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_housing_inputs.py
+# rule: a missing tax-file amount is refused
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/housing_inputs.py
+@@ -1568,7 +1568,7 @@
+         ),
+         "negative_real_estate_taxes": int(np.count_nonzero(survey & (taxes < 0))),
+         "nonfinite_tax_file_real_estate_taxes": int(
+-            np.count_nonzero(tax_file & ~np.isfinite(taxes))
++            0
+         ),
+         "negative_tax_file_real_estate_taxes": int(
+             np.count_nonzero(tax_file & (taxes < 0))
