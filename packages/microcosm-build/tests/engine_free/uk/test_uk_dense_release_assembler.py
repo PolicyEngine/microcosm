@@ -223,7 +223,11 @@ SKIPPED_HOLDOUT = {
 
 
 def _candidate_dir(
-    root: Path, *, with_incumbent: bool = False, holdout: str = "skipped"
+    root: Path,
+    *,
+    with_incumbent: bool = False,
+    holdout: str = "skipped",
+    policy_digests: dict[str, str] | None = None,
 ) -> tuple[Path, Path, Path | None]:
     """A synthetic finished release-candidate run.
 
@@ -231,6 +235,8 @@ def _candidate_dir(
     comparison (microcosm#1301); ``holdout="measured"`` records a measured
     holdout and ``with_incumbent`` adds the score, the surface evaluation and
     the incumbent extraction manifest (returned third, else None).
+    ``policy_digests`` gives each of the build's four part files the policy
+    digest it records.
     """
     candidate = root / "f100-k5-RC"
     (candidate / "logbook-spool").mkdir(parents=True)
@@ -471,7 +477,9 @@ def _candidate_dir(
     }
     # The build's four part files, which the pre-flight reads.
     manifest["outputs"].update(
-        write_build_part_files(candidate, stem="microcosm_uk_2024_25_local")
+        write_build_part_files(
+            candidate, stem="microcosm_uk_2024_25_local", policy_digests=policy_digests
+        )
     )
     (candidate / "rowwise_candidate_manifest.json").write_text(json.dumps(manifest))
     if not with_incumbent:
@@ -893,6 +901,42 @@ def test_assembler_refuses_a_run_whose_progress_uploads_never_arrived(
         (release_dir / "sha256sums.txt").read_text().splitlines()
     )
     dc.validate_release_dir(release_dir)
+
+
+def test_uk_local_assembly_records_each_part_s_own_digest(
+    tmp_path: Path, capsys
+) -> None:
+    """Tracker task 2.1 · 6: the build manifest's ``code`` names, beside the
+    build's commit, each part's policy digest as the part's own file records
+    it: the build's four parts, which ran before the assembler and may have
+    run at an earlier commit, and ``local_release``, which the pre-flight
+    decides. The assembler computes none of them from its own checkout."""
+    assembler = _load("assemble_uk_dense_release_dir")
+    build_parts = ("calibration", "national", "local", "local_diagnostic")
+    digests = {
+        part: hashlib.sha256(f"{part} at an earlier commit".encode()).hexdigest()
+        for part in build_parts
+    }
+    candidate, spine, _ = _candidate_dir(tmp_path, policy_digests=digests)
+    out = tmp_path / "releases"
+
+    assert assembler.main(_assemble_args(candidate, spine, None, out)) == 0
+    capsys.readouterr()
+
+    build_manifest = json.loads(
+        (out / UK_DENSE_RELEASE_ID / "build_manifest.json").read_text()
+    )
+    local_release = json.loads(
+        (candidate / "local_release.check_results.json").read_text()
+    )
+    (local_release_part,) = local_release["parts"]
+    code = build_manifest["code"]
+    assert code["git_commit"] == "b" * 40
+    assert code["check_parts"] == {
+        **digests,
+        "local_release": local_release_part["run"]["policy_sha256"],
+    }
+    assert list(code["check_parts"]) == [*build_parts, "local_release"]
 
 
 @pytest.mark.parametrize(

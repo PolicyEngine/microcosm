@@ -128,19 +128,23 @@ def test_release_fixture_passes_the_models_and_the_committed_schema(
 def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> None:
     # What the models can't check, because they don't read check_results.json:
     # the report binds the file by its bytes, is a release candidate exactly
-    # when every part is, lists every reduced part's reduction, gives the build
-    # group the least strict mode of its parts, and counts every entry and names
-    # each one that blocks and each one a waiver excused.
+    # when the release's deciding part ran as one and no part is reduced
+    # (report_release_candidate), lists every reduced part's reduction, gives
+    # the build group the least strict mode of its parts, and counts every
+    # entry and names each one that blocks and each one a waiver excused.
     report = _fixture(release)
     check_results_text = _fixture_text("check_results", release)
     parts = load_strict_json(check_results_text)["parts"]
+    check_results = diagnostics.CheckResultsV1.model_validate(
+        load_strict_json(check_results_text)
+    )
 
     assert report["check_results"] == {
         "path": "check_results.json",
         "sha256": hashlib.sha256(check_results_text.encode("utf-8")).hexdigest(),
     }
-    assert report["release_candidate"] is all(
-        part["run"]["release_candidate"] for part in parts
+    assert report["release_candidate"] is diagnostics.report_release_candidate(
+        release, check_results.parts
     )
     assert report["reduced_parts"] == {
         part["part"]: part["run"]["reduced_build"]
@@ -154,9 +158,8 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
         for outcome in stage["outcomes"]
     ]
     groups = report["groups"]
-    assert groups["build"]["mode"] == max(
-        (part["run"]["mode"] for part in parts),
-        key=diagnostics.CHECK_GROUP_MODES.index,
+    assert groups["build"]["mode"] == diagnostics.least_strict_check_group_mode(
+        part["run"]["mode"] for part in parts
     )
     assert groups["build"]["entries"] + groups["promotion"]["entries"] == len(outcomes)
     assert groups["build"]["blocking"] + groups["promotion"]["blocking"] == [

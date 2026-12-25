@@ -19,6 +19,7 @@ from microcosm.build.check_run import (
     StageBlockedError,
     checks_file_record,
     open_check_run,
+    recorded_part_policy,
     run_stage,
 )
 from microcosm.build.country_spec import GatesManifest
@@ -1191,3 +1192,56 @@ def test_a_finished_file_states_its_stop_and_every_block(tmp_path, build) -> Non
                 and not row["waived"]
             ):
                 assert row["blocking"] is True, row["entry"]
+
+
+def _one_part_file(tmp_path, part="national", **changes):
+    """A UK part file of one finished part, with ``changes`` to the part."""
+
+    from test_support.microcosm_build.uk_local_candidate import part_file_document
+
+    document = part_file_document(part, policy_sha256="a" * 64)
+    document["parts"][0].update(changes)
+    part_path = tmp_path / f"{part}.check_results.json"
+    part_path.write_text(json.dumps(document))
+    return part_path, document
+
+
+def test_recorded_part_policy_reads_a_part_file_s_one_finished_part(tmp_path):
+    """Tracker task 2.1 · 6: the build-manifest writers copy each part's
+    name and policy digest from its own file."""
+
+    part_path, _ = _one_part_file(tmp_path)
+
+    assert recorded_part_policy(part_path) == ("national", "a" * 64)
+    assert recorded_part_policy(part_path, part="national") == ("national", "a" * 64)
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected_part", "message"),
+    [
+        pytest.param({"finished": False}, None, "is not finished", id="unfinished"),
+        pytest.param({}, "national_release", "not 'national_release'", id="another"),
+        pytest.param({"part": 7}, None, "is not a check results file", id="invalid"),
+    ],
+)
+def test_recorded_part_policy_refuses_anything_but_the_finished_part(
+    tmp_path, changes, expected_part, message
+):
+    part_path, _ = _one_part_file(tmp_path, **changes)
+
+    with pytest.raises(ValueError, match=message):
+        recorded_part_policy(part_path, part=expected_part)
+
+
+def test_recorded_part_policy_refuses_a_file_of_several_parts(tmp_path):
+    part_path, document = _one_part_file(tmp_path)
+    document["parts"].append({**document["parts"][0], "part": "spine"})
+    part_path.write_text(json.dumps(document))
+
+    with pytest.raises(ValueError, match="holds 2 parts"):
+        recorded_part_policy(part_path)
+
+
+def test_recorded_part_policy_refuses_a_missing_file(tmp_path):
+    with pytest.raises(ValueError, match="cannot read"):
+        recorded_part_policy(tmp_path / "national.check_results.json")

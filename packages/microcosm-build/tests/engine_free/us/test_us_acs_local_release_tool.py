@@ -6938,6 +6938,37 @@ def test_the_package_stage_runs_the_release_contract_and_records_that_it_did(
     assert f"{digest}  build_manifest.json" in ledger
 
 
+def test_us_local_package_records_each_part_s_own_digest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 2.1 · 6: the build manifest's ``code`` names the build's
+    full commit and, for the ``local`` part, the policy digest the part's
+    own file records, which the release contract compares with
+    ``check_results.json``."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    part_file = json.loads(
+        (Path(args.checkpoint_dir) / "check_results.json").read_text()
+    )
+    (local_part,) = part_file["parts"]
+    assert local_part["part"] == "local"
+    code = build_manifest["code"]
+    assert code["git_commit"] == module._repo_code_identity(True)["commit"]
+    assert len(code["git_commit"]) == 40
+    assert code["check_parts"] == {"local": local_part["run"]["policy_sha256"]}
+    assert code["git_commit"].startswith(build_manifest["build_sha"])
+
+
 def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
     tmp_path: Path, monkeypatch
 ) -> None:
