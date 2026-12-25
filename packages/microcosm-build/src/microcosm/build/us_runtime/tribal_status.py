@@ -27,8 +27,9 @@ a share of the people who report the race:
 
 The three targets are data, not code: they are in the ``tribal_status`` stage
 of ``microcosm/build/us/source_stages.json``, each with its source. They split
-2.8 million people, the Indian Health Service's service population, used as a
-stand-in for the people the law covers.
+2.8 million people: KFF's number of members of federally recognized tribes, used
+as a stand-in for the Indian Health Service's service population, the people the
+law covers.
 
 What the stage can't see:
 
@@ -592,8 +593,10 @@ def us_tribal_status_totals_gate(
     that chance alone can miss by more, so it may miss by
     ``hispanic_standard_errors`` standard errors of its drawn total where that
     is larger. A household shares one draw, so the standard error adds up a
-    household's weight before it squares it. The details carry the report by
-    State, which never fails the check.
+    household's weight before it squares it. Group H's details also say whether
+    the group would pass with nobody drawn; where it would, this check can't see
+    a draw that misses the whole group. The details carry the report by State
+    too, which never fails the check.
     """
 
     name = "tribal_status_totals"
@@ -650,6 +653,10 @@ def us_tribal_status_totals_gate(
         }
         if standard_error is not None:
             summary[group]["standard_error"] = standard_error
+            # With nobody drawn, only the weight with IHS coverage has the status.
+            summary[group]["would_pass_with_nobody_drawn"] = (
+                base - ihs_weight <= allowed
+            )
     return GateResult(
         name=name,
         passed=not failures,

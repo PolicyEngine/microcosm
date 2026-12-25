@@ -727,11 +727,15 @@ entries:
         note: >-
           No effect for 2024. Medicaid reads the exemption only through the
           community-engagement pass-through, and policyengine-us applies Medicaid's work
-          requirement from 2027. From then, an adult whose understated SNAP falls to zero
-          loses that pass-through, so Medicaid is understated. It is overstated for an
-          adult aged 60 to 64 whose household still receives SNAP: the pass-through goes
-          to people subject to the time limit (is_subject_to_snap_abawd), and at False
-          they count as subject to it.
+          requirement from 2027. From then, an adult whose household's SNAP falls to zero
+          at False loses that pass-through, so Medicaid is understated. It is overstated
+          for an adult aged 60 to 64 whose household still receives SNAP: the
+          pass-through goes to people subject to the time limit
+          (is_subject_to_snap_abawd), and at False they count as subject to it. SNAP
+          receipt can also appear at False (the SNAP note above). That gives the
+          pass-through to the household's adults who are subject to a SNAP work
+          requirement, and overstates Medicaid for one whose own tax unit has too little
+          income to meet Medicaid's requirement on income alone.
       - programs: [aca_ptc]
         verdict: known_bias
         direction: mixed

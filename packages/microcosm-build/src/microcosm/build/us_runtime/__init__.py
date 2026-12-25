@@ -2623,8 +2623,9 @@ US_DONORS: Mapping[str, DonorSpec] = {
     ),
     US_TRIBAL_STATUS_STAGE_NAME: DonorSpec(
         survey=(
-            "Census CPS ASEC + the Indian Health Service's service population, "
-            "used as a stand-in (KFF, 19 December 2025)"
+            "Census CPS ASEC + members of federally recognized tribes (KFF, 19 "
+            "December 2025), used as a stand-in for the Indian Health Service's "
+            "service population"
         ),
         source=(
             "https://www.kff.org/racial-equity-and-health-policy/"

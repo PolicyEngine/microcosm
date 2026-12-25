@@ -243,11 +243,33 @@ class TestTheDraw:
         assert _status(_draw(_frame(people))).tolist() == [True] + [False] * 20
 
 
+#: The race codes that mention American Indian or Alaska Native, with the Census
+#: Bureau's labels, copied from the ASEC's list of codes:
+#: https://api.census.gov/data/2025/cps/asec/mar/variables/PRDTRACE.json. Written
+#: out here so that a wrong code in the stage's own list fails.
+_AIAN_CODE_LABELS = {
+    3: "American Indian, Alaskan Native Only",
+    7: "White-AI",
+    10: "Black-AI",
+    13: "AI-Asian",
+    14: "AI-HP",
+    16: "W-B-AI",
+    19: "W-AI-A",
+    20: "W-AI-HP",
+    22: "B-AI-A",
+    23: "W-B-AI-A",
+    24: "W-AI-A-HP",
+    # These two don't say which races. Most of what they cover includes AIAN.
+    25: "Other 3 Race Combinations",
+    26: "Other 4 and 5 Race Combinations",
+}
+
+
 class TestRaceCodes:
     def test_every_code_has_its_group(self) -> None:
         race = np.arange(1, 27)
-        aian = set(US_TRIBAL_STATUS_AIAN_RACE_CODES)
-        assert len(aian) == 13
+        aian = set(_AIAN_CODE_LABELS)
+        assert set(US_TRIBAL_STATUS_AIAN_RACE_CODES) == aian
 
         not_hispanic = us_tribal_status_groups(race, np.zeros(26, dtype=int))
         assert set(race[not_hispanic == "A"].tolist()) == {3}
@@ -705,6 +727,37 @@ class TestTheTotalsCheck:
         drawn_weight = 4 if share_a_draw == "nobody" else 8
         assert measured["total_with_status"] == 10 + drawn * drawn_weight
         assert gate.passed is passes, gate.failures
+        # The 10 with IHS coverage are within 18.7 of the target alone.
+        assert measured["would_pass_with_nobody_drawn"] is True
+
+    @pytest.mark.parametrize(
+        ("ihs_weight", "people", "weight", "would_pass"),
+        [
+            # The target is 20. Three standard errors are 18.7, then 13.3.
+            (10, 100, 4, True),
+            (0, 1_000, 1, False),
+            # Three standard errors are under 1 here, so the 15% decides: 3.
+            (18, 1_000, 0.01, True),
+            (16, 1_000, 0.01, False),
+        ],
+    )
+    def test_it_says_whether_group_h_would_pass_with_nobody_drawn(
+        self, ihs_weight: float, people: int, weight: float, would_pass: bool
+    ) -> None:
+        frame = _frame(
+            [
+                *[_person("H", weight=ihs_weight, ihs=True, status=True)]
+                * bool(ihs_weight),
+                *[_person("H", weight=weight, status=False)] * people,
+                *self._on_target("A", "M"),
+            ]
+        )
+        gate = us_tribal_status_totals_gate(frame)
+        details = gate.details["groups"]
+        assert details["H"]["would_pass_with_nobody_drawn"] is would_pass
+        # Nobody in group H is drawn here, so the check itself must agree.
+        assert gate.passed is would_pass, gate.failures
+        assert "would_pass_with_nobody_drawn" not in details["A"]
 
     def test_only_group_h_has_the_wider_band(self) -> None:
         # Group A at the numbers that pass for group H: 18 away from 20.
