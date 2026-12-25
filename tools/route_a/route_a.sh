@@ -627,10 +627,11 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
-  # Only where the run may build a base (RUN_STAGES, below); --resolve checks the
-  # commit before it sets CERTIFY_ONLY.
+  # Only where the run may build a base (RUN_STAGES, below), which a release on
+  # BASE_FROM_RUN's base never does; --resolve checks the commit before it sets
+  # CERTIFY_ONLY.
   if [ "$LOCATION_RULE" = legacy ] && [ "$BASE_LEDGER_FACTS_SHA" != "$FEED_SHA" ] && [ "$MODE" != sample ] \
-    && { [ "${CERTIFY_ONLY:-0}" != 1 ] || [ "$REBUILD" = 1 ]; }; then
+    && [ -z "${BASE_FROM_RUN:-}" ] && { [ "${CERTIFY_ONLY:-0}" != 1 ] || [ "$REBUILD" = 1 ]; }; then
     COMMIT_BLOCKERS+=("BASE_LEDGER_FACTS_SHA $BASE_LEDGER_FACTS_SHA is not FEED_SHA $FEED_SHA: the legacy base draws districts from this file, which must be the feed the commit pins; unset BASE_LEDGER_FACTS and BASE_LEDGER_FACTS_SHA")
   fi
   check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
@@ -1491,9 +1492,9 @@ fi
 # asecpub23csv.zip, in every mode; it is not a pooled year. The driver passes
 # no --asec-2023-weeks-unemployed-source: the base fetches the archive into
 # ~/.cache/microcosm/cps/asec_2023/ (the prefetch above warms it) and checks
-# its pin, and the Modal registration seeds the same cache, so a local legacy
-# base and a Modal base lock the same run config. The Modal registration keeps
-# the legacy location flags, so a LOCATION_RULE=block_v1 base is local only.
+# its pin, and the Modal registrations seed the same cache, so a local base and
+# a Modal base of the same LOCATION_RULE lock the same run config
+# (us-puf-support-base-block-v1 builds a block_v1 base on Modal).
 BASE_CKPT=$RUN/base-checkpoints
 BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5

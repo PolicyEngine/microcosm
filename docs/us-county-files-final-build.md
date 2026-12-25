@@ -67,7 +67,7 @@ export PYTHONUNBUFFERED=1
   assets, and its ACS units are placed by their own income. A national
   built before `b225af4479` has no such record, `12693b9db` among them, and
   materialize refuses its file in its first minutes.
-- The ladder is the one the proof of concept used. A copy is in the private
+- The ladder is the one the proof of concept used. A copy is in the public
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The feed is the pin in `us/chronicle_feed.json`: Chronicle
@@ -167,6 +167,13 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
   result or a refusal calls for other evidence.
 
 ## 4. Steps
+
+The commands below run on the build machine. Step 1, step 2's AGI check and
+step 3 can also run on Modal, each from a plan that takes the same settings:
+see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
+A Modal build may skip the AGI check, because materialize makes it too. It may
+not skip step 2's check of the reviewed fills, which runs on your machine
+before materialize.
 
 ### Step 1: R1, the staging (about 2 hours)
 

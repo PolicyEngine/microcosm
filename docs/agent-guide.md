@@ -809,14 +809,15 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its materialize also reads the donor's `us_snap_state_take_up.json`
-(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
-stage, so materialize runs locally.
+(`--donor-snap-take-up`, microcosm#1712), which a Modal plan must give as
+`donor_snap_take_up`. Modal plans take the settings of a county or district
+build; see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;
 `us/chronicle_county_facts.json`, microcosm#922) beside the main feed, and
-matching county boundaries. County materialize runs are local: the Modal stage
-runner cannot pass `--county-facts`. Full runs require all 3,144
+matching county boundaries. On Modal the county facts are the plan's
+`county_facts` input. Full runs require all 3,144
 county-equivalents and write `county_reliability.json`; the base year is 2024.
 County solves use a run-level loss cap of 10 and a per-record weight cap of 5,
 configurable with `--county-target-loss-cap` and `--county-max-weight-ratio`

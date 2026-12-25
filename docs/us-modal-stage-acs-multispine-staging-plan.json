@@ -27,6 +27,26 @@
     "puma_ladder": {
       "uri": "volume://cas/sha256/39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8/us_puma_ladder_2020.npz",
       "sha256": "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
+    },
+    "sipp_2023_csv": {
+      "uri": "volume://cas/sha256/5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2/pu2023.csv",
+      "sha256": "5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2"
+    },
+    "sipp_2023_tips_csv": {
+      "uri": "volume://cas/sha256/1f0bcb8e045ef1118e8eba4b4a2997bdaaf947bd0dd09d41fa7c7d5657a3d7d5/pu2023_slim.csv",
+      "sha256": "1f0bcb8e045ef1118e8eba4b4a2997bdaaf947bd0dd09d41fa7c7d5657a3d7d5"
+    },
+    "scf_2022_summary_dta": {
+      "uri": "volume://cas/sha256/ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a/rscfp2022.dta",
+      "sha256": "ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a"
+    },
+    "scf_2022_full_dta": {
+      "uri": "volume://cas/sha256/61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a/p22i6.dta",
+      "sha256": "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a"
+    },
+    "org_2024_wages_gz": {
+      "uri": "volume://cas/sha256/a7a895c5cc5f3941a42ac4fd6277fc07b9abcd7aa4095cdcb2543b77f3b2c938/census_cps_org_2024_wages.csv.gz",
+      "sha256": "a7a895c5cc5f3941a42ac4fd6277fc07b9abcd7aa4095cdcb2543b77f3b2c938"
     }
   },
   "options": {
@@ -41,7 +61,9 @@
     "period": 2024
   },
   "env": {
-    "PYTHONUNBUFFERED": "1"
+    "PYTHONUNBUFFERED": "1",
+    "POPULACE_ACS_POOL_PEAK_LIMIT_BYTES": "100000000000",
+    "POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES": "100000000000"
   },
   "max_wall_seconds": 57600,
   "nonpreemptible": true

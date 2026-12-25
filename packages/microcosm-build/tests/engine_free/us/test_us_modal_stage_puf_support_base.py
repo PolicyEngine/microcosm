@@ -51,6 +51,7 @@ from test_support.microcosm_build.us_modal_stage_plan_tool import (
     base_plan_data,
     load_app,
     plan_lib,
+    registered_plan_data,
 )
 
 BASE = plan_lib.US_PUF_SUPPORT_BASE
@@ -2746,11 +2747,23 @@ def test_a_hand_off_guard_checks_its_paths_whatever_the_caller_declared(
     assert _entries(run) == before
 
 
+@pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
+@pytest.mark.parametrize("option", ["location_rule", "location_seed"])
+def test_no_base_plan_can_choose_its_location_rule(name: str, option: str) -> None:
+    # The tool a plan names fixes the rule, so its receipt and its command
+    # cannot disagree about which base it made.
+    tool = plan_lib.TOOLS[name]
+    assert plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS <= tool.owned_flags
+    data = registered_plan_data(name, "all", options={option: 0})
+    with pytest.raises(plan_lib.PlanError, match=f"option.*{option}"):
+        plan_lib.parse_plan(data)
+
+
 def test_the_runbook_names_every_registered_tool() -> None:
     text = RUNBOOK.read_text()
     intro = text[: text.index("Two files do the work")]
-    assert len(plan_lib.TOOLS) == 6
-    assert "Six tools are registered" in intro
+    assert len(plan_lib.TOOLS) == 8
+    assert "Eight tools are registered" in intro
     for name, tool in plan_lib.TOOLS.items():
         assert f"`{name}`" in intro, name
         if tool.script is not None:
