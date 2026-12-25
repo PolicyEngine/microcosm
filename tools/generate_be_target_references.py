@@ -532,7 +532,7 @@ PENSIONER_SOURCE = "sfpd_pensions"  # not checked against the feed
 PENSIONER_CONCEPT = "pensionstat.gepensioneerden.aantal"  # not checked against the feed
 PENSIONER_SEX = "pensionstat.geslacht"  # not checked against the feed
 PENSIONER_HOME = "pensionstat.woonplaats"  # not checked against the feed
-PENSIONER_AGE = "pensionstat.leeftijdsklasse"  # not checked against the feed
+PENSIONER_AGE_CLASS = "pensionstat.leeftijdsklasse"  # not checked against the feed
 PENSIONER_SCHEME = "pensionstat.stelsel"  # not checked against the feed
 PENSIONER_SEXES = {"female": "V", "male": "M"}  # not checked against the feed
 # "BUI" (abroad) is published too. No row reads it.
@@ -2346,7 +2346,7 @@ def _pensioners(inventory):
     regions = {home: region for region, home in PENSIONER_HOMES.items()}
     sexes = {label: sex for sex, label in PENSIONER_SEXES.items()}
     bands = {label: band for band, labels, *_ in PENSION_AGES for label in labels}
-    names = {PENSIONER_SEX, PENSIONER_HOME, PENSIONER_AGE, *PENSIONER_ROSTERS}
+    names = {PENSIONER_SEX, PENSIONER_HOME, PENSIONER_AGE_CLASS, *PENSIONER_ROSTERS}
     cells, seen = {}, set()
     for fact in inventory.cells(PENSIONER_RECORD_SET, measure=PENSIONER_MEASURE):
         read = fact["dimensions"]
@@ -2356,7 +2356,10 @@ def _pensioners(inventory):
                 f"not {sorted(read)}."
             )
         # People abroad and people under 60 are published too. No row reads them.
-        region, band = regions.get(read[PENSIONER_HOME]), bands.get(read[PENSIONER_AGE])
+        region, band = (
+            regions.get(read[PENSIONER_HOME]),
+            bands.get(read[PENSIONER_AGE_CLASS]),
+        )
         if region is None or band is None:
             continue
         unknown = {
@@ -2412,7 +2415,7 @@ def _pensioner_selector(inventory, facts, sex, home, classes):
             {
                 PENSIONER_SEX: PENSIONER_SEXES[sex],
                 PENSIONER_HOME: home,
-                PENSIONER_AGE: _roster(classes),
+                PENSIONER_AGE_CLASS: _roster(classes),
                 **{name: _roster(values) for name, values in PENSIONER_ROSTERS.items()},
             }.items()
         )

@@ -15,6 +15,7 @@ is made up. So are all amount bands, the removed shares, the stretch and the tai
 from __future__ import annotations
 
 import copy
+import functools
 import itertools
 import json
 
@@ -304,3 +305,88 @@ def activate(rows, note="The pension step reads this row."):
         del row["metadata"]["parking_reason"]
         row["notes"] = note
     return rows
+
+
+def made_up_declarations():
+    """The parked declarations with the constants that are still open made up."""
+
+    parked = json.loads(builder.LEGAL_PENSIONS.read_text())
+    constants = parked["constants"]
+    constants["removed_share"]["values"] = dict(REMOVED)
+    constants["tail_exponent"]["value"] = TAIL
+    constants["civil_service_stretch"]["values"] = dict(STRETCH)
+    return parked
+
+
+def pensions_on_documents(amounts=False):
+    """The documents that the switches change, as copies, keyed by stem.
+
+    ``amounts`` switches both on, and False only who receives a pension.
+    """
+
+    documents = jobs_on_documents()
+    inventory = generator.Inventory(pension_facts())
+    references, listed = (
+        documents["precal_references"],
+        documents["reference_inventory"],
+    )
+    added = activate(generator.pension_rate_references(inventory))
+    rows = references["target_references"]
+    if amounts:
+        # The 98 rows take the place of today's 26, and of their exemptions.
+        old = {
+            row["name"]
+            for row in rows
+            if row["metadata"]["contract_target_id"] == generator.PENSION_CONTRACT
+        }
+        rows = [row for row in rows if row["name"] not in old]
+        listed["resolved_reads"] = [
+            entry for entry in listed["resolved_reads"] if entry["name"] not in old
+        ]
+        selection = builder.read("reference_selection")
+        exempt = selection["resources"]["precal_references"]
+        exempt["exempt"] = [
+            entry for entry in exempt["exempt"] if entry["name"] not in old
+        ]
+        documents["reference_selection"] = selection
+        added += activate(
+            generator.pension_band_references(inventory, REMOVED, STRETCH, TAIL)
+        )
+        references["allowed_value_operations"] = [
+            *references["allowed_value_operations"],
+            "linear_combination",
+        ]
+    rows = [*rows, *added]
+    labels = {
+        **references["hierarchy"]["target_labels"],
+        **generator.PENSION_STEP_LABELS,
+    }
+    references["target_references"] = rows
+    references["hierarchy"] = generator._hierarchy(rows, labels)
+    listed["resolved_reads"] += [
+        generator._resolved_row(inventory, row, "precal") for row in added
+    ]
+    documents["donor_profile"]["version"] = 5
+    return documents
+
+
+def turn_pensions_on(monkeypatch, tmp_path, amounts=False):
+    """Switch the step on for every document the builder reads, and return them.
+
+    With ``amounts``, the builder also reads made-up constants, and takes the missing
+    holiday pay for settled. Nothing else may do that.
+    """
+
+    documents = pensions_on_documents(amounts)
+    if amounts:
+        declarations = tmp_path / "be_legal_pensions.json"
+        declarations.write_text(json.dumps(made_up_declarations()))
+        monkeypatch.setattr(builder, "LEGAL_PENSIONS", declarations)
+        monkeypatch.setattr(
+            builder,
+            "pension_amounts_released",
+            functools.partial(
+                builder.pension_amounts_released, require_holiday_pay=False
+            ),
+        )
+    return serve(monkeypatch, tmp_path, documents)

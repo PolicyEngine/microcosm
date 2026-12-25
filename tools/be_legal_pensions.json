@@ -1,0 +1,1000 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "status": "pending_d4553",
+  "description": "Belgium's pension step, kept outside the package while the step is off. The graph builder reads the constants, and merges the rules declarations into copies of its documents, only when the step's reference rows are active. The step is a stand-in: Belgian counts say how many people receive a state pension, US records only who comes first, and no US dollar becomes a euro. A null constant keeps the amounts and their tax off.",
+  "constants": {
+    "removed_share": {
+      "values": {
+        "female": null,
+        "male": null
+      },
+      "basis": "The share of SFPD's bands under EUR 1,000 that is taken out, by sex. Set later, from the real bands."
+    },
+    "tail_exponent": {
+      "value": null,
+      "basis": "The Pareto exponent of the open band. Set later, from the real bands."
+    },
+    "civil_service_stretch": {
+      "values": {
+        "female": 1.882,
+        "male": 1.762
+      },
+      "basis": "Ours, from PensionStat's average gross pensions in January 2025 (Federal Pensions Service and Sigedis, CC0), with a civil-service pension over without: women 3,050.45 / 1,621.00, men 3,548.76 / 2,014.04."
+    },
+    "january_to_year": {
+      "value": "12.2198",
+      "basis": "1 + 11 x 1.7410 / 1.7069: one month at January's index and eleven at February's, the index rise of February 2025."
+    },
+    "groups": {
+      "receipt": [],
+      "amount": [],
+      "basis": "People whose pension is computed another way. Nobody has one yet."
+    },
+    "holiday_pay_2025": {
+      "value": null,
+      "basis": "No sourced figure yet. Holiday pay is taxed but bears no contributions, so it may not be added to the gross pension that the tax reads. No node can add it yet, so a number is refused too."
+    }
+  },
+  "bindings": [
+    {
+      "id": "pensioner_tax",
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "sha256": "0ddb549dc8e9bdbd842be392002a976753874dd702550e70b7f51507dc2abd58",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2025",
+      "role": "amount",
+      "variables": [
+        "belgium_pit_pensioner_tax_after_tax_free_amount",
+        "belgium_pit_pensioner_net_pension",
+        "belgium_pit_pensioner_taxable_income",
+        "belgium_pit_pensioner_annual_social_withholding",
+        "belgium_pit_pensioner_replacement_reduction_after_limits",
+        "belgium_pit_pensioner_reduced_state_tax_after_autonomy_factor",
+        "belgium_pit_pensioner_local_additional_tax",
+        "belgium_pit_pensioner_federal_and_local_tax_before_withholding"
+      ],
+      "relations_declared": false,
+      "imports_declared": true,
+      "root_input_count": 99,
+      "rule_dates": {
+        "first_day": "2025-01-01",
+        "last_day": "2025-12-31",
+        "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
+      },
+      "notes": "Income tax and pension contributions of a person with a state pension, each person assessed alone. The person's pay is in it too, but no profit from self-employment. Two graph nodes run this module. The first gives the tax before reductions. The second takes the part of that tax that falls on the pension, which article 153 uses to cap the reductions. WORKAROUND: the module adds no regional tax, and takes communal tax on the State's part alone. The law takes communal tax on State plus regional tax. So the communal rate input holds (1 + regional rate) x (1 + communal rate) - 1, and belgium_pit_pensioner_local_additional_tax holds regional and communal tax together. It is not the communal tax. A corrected module would count regional tax twice, so the graph builder accepts only this file's SHA-256. The tax leaves out unemployment, sickness and invalidity benefit, couples, children, movable income, holiday pay and the 0.5% funeral levy on civil servants' retirement pensions. The work-bonus credit uses the pinned module's order (rulespec-be#162)."
+    }
+  ],
+  "runs": {
+    "pensioner_tax": [
+      {
+        "node": "be.rules.pensioner_tax_before_reductions",
+        "variables": [
+          "belgium_pit_pensioner_tax_after_tax_free_amount",
+          "belgium_pit_pensioner_net_pension",
+          "belgium_pit_pensioner_taxable_income",
+          "belgium_pit_pensioner_annual_social_withholding"
+        ],
+        "left_out_inputs": [
+          "belgium_pit_pensioner_article_153_tax_share_attributable_to_pension_income"
+        ]
+      },
+      {
+        "node": "be.rules.pensioner_tax",
+        "variables": [
+          "belgium_pit_pensioner_replacement_reduction_after_limits",
+          "belgium_pit_pensioner_reduced_state_tax_after_autonomy_factor",
+          "belgium_pit_pensioner_local_additional_tax",
+          "belgium_pit_pensioner_federal_and_local_tax_before_withholding"
+        ],
+        "left_out_inputs": []
+      }
+    ]
+  },
+  "rulespec_paths": {
+    "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml": "0ddb549dc8e9bdbd842be392002a976753874dd702550e70b7f51507dc2abd58"
+  },
+  "mapping_bindings": [
+    {
+      "module": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "engine_input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "engine_entity": "Person",
+      "concepts": [
+        "fact:person.employment_income"
+      ],
+      "transform": {
+        "kind": "scale",
+        "factor": 1.1601963409192324
+      },
+      "relation": "approximate",
+      "canonical_input": "be:regulations/social_security/workers/work_bonus#input.belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "note": "Pay for a full-time year: pay x 260 / 224.1. 224.1 is the average paid days, premiums included, behind the RSZ pay map. 260 is a labelled assumption with no legal basis found. It gives everyone the average work time, so it misses part-time work. The factor belongs to the pay map, and each sensitivity run states its own."
+    }
+  ],
+  "mapping_removals": [
+    {
+      "module": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "engine_entity": "Family",
+      "engine_input": "belgium_pension_solidarity_monthly_gross_complementary_pensions"
+    },
+    {
+      "module": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "engine_entity": "Family",
+      "engine_input": "belgium_pension_solidarity_monthly_gross_legal_pensions"
+    }
+  ],
+  "texts": {
+    "receipt": {
+      "reasons": {
+        "belgium_self_employed_receives_retirement_or_survivor_pension": "The pension step's own flag, receives_legal_pension: a stand-in, not a finding. The mapping binds this input to public_pension_income, which transport drops. Two other runs say that everyone past pension age receives a pension, and that nobody does.",
+        "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling": "The pension step gives some people under pension age a pension. It doesn't know their income ceiling, so nobody's pension counts as suspended."
+      }
+    },
+    "amounts": {
+      "bindings": {
+        "description": "This file binds fifteen modules. The pensioner tax module computes contributions and income tax for people with a state pension, each person assessed alone, on Person for the calendar year 2025. Two graph nodes run it. The rest of this text covers the other fourteen:",
+        "period_note": "The pensioner tax binding runs for 2025 too, a calendar year. The rest of this text covers the other fourteen bindings:",
+        "rulespec.verification": "This check covers fifteen modules. The pensioner tax module's SHA-256 at the pin equals the committed input surface's. The rest of this text covers the other fourteen:",
+        "input_surface.notes": "The root_input_count of the pensioner tax module, 99, counts its Person, Household and Family inputs. Belgium's graph has no Family entity, so its 13 Family inputs stay open. No variable that is bound reads them. The rest of this text covers the other fourteen modules:"
+      },
+      "closure": {
+        "description": "This closure covers fifteen modules. The pensioner tax module has 86 entries, 77 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. Its 13 Family inputs aren't here, because Belgium's graph has no Family entity. The rest of this text covers the other fourteen modules:",
+        "status": "The Belgium session set the 77 defaults of the pensioner tax module, and Max hasn't ruled on them. The rest of this text covers the other fourteen modules:"
+      },
+      "holdout_notes": [
+        "be.rules.individual_income_tax writes the measure after calibration, from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, and",
+        "be.income_tax.total writes the measure after calibration. For someone with a state pension it takes the total of pensioner_pit_oracle_pipeline.yaml, or the larger of the two totals if they also have a profit or loss. For everyone else it takes the total of self_employed_oracle_pipeline.yaml. Then"
+      ],
+      "holdout_scope": [
+        "The rule covers work income only and assesses each person alone.",
+        "The rules cover work income and state pensions only and assess each person alone."
+      ]
+    }
+  },
+  "entries": [
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_agglomeration_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_132_child_count",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 132bis and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_134_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14531_home_security_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/31",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14531_home_security_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/31",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14532_development_fund_ceded_before_60_months",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/32",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14532_development_fund_reduction_previously_obtained",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/32",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14532_development_fund_remaining_full_months",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/32",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14532_development_fund_subscription",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/32",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14533_eligible_gifts",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/33",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14533_total_net_income_for_gift_cap",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/33",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14534_domestic_employee_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/34",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14534_domestic_employee_remuneration",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/34",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14535_childcare_complementary_base",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/35",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14535_childcare_complementary_fraction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/35",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14535_childcare_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/35",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14535_childcare_days",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/35",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14535_childcare_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/35",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14548_adoption_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/48",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14548_adoption_expenses",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/48",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14549_legal_protection_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/49",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_14549_legal_protection_premiums",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/49",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_1457_employer_share_cash_subscription",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/7",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_1457_employer_share_eligibility_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/7",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_1458_pension_savings_payments",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/8",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_1458_pension_savings_reduction_claimed",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/8",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_1458_uses_higher_pension_savings_ceiling",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 145/8",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_147_net_income_for_replacement_reduction",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 147",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_147_pension_and_other_replacement_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 147",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_147_sickness_invalidity_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 147",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_147_unemployment_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 147",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_151_older_unemployed_with_seniority_supplement",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 151",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_23_worker_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289bis_current_qualifying_net_business_assets",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289bis_prior_three_year_max_qualifying_net_business_assets",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289bis_self_employed_credit_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter1_work_bonus_a_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter/1",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter1_work_bonus_b_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter/1",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter1_work_bonus_credit_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter/1",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_activity_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_is_assisting_spouse",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_is_covered_public_worker_without_contract",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_net_professional_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_total_net_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466_total_tax_before_communal_additions",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+      "class": "defaulted",
+      "value": false,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 466bis",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_children_under_3_without_childcare_reduction_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_communal_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 465",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_dependent_elderly_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_other_dependent_count",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "None of the pensioner file's bound outputs reads it.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 132",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_agglomeration_additional_tax_rate",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "The Brussels agglomeration's rate is 0 for income year 2025.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 468",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_annual_gross_pension",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.pension_tax.gross",
+      "reason": "The stand-in's gross pension for the year, in euros. The mapping binds this input to public_pension_income, which transport drops."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_annual_legal_pension",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.pension_tax.legal",
+      "reason": "The same amount as the gross pension: the graph holds no complementary pension here. The mapping binds this input to public_pension_income, which transport drops."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_article_153_tax_share_attributable_to_pension_income",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.pension_tax.share",
+      "reason": "The tax before reductions times the net pension over taxable income, all three from be.rules.pensioner_tax_before_reductions."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_beneficiary_has_family_charge",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The model doesn't know who has a family charge. The scale for a single person gives slightly too high contributions for some couples.",
+      "citation": "Law of 30 March 1994 on social provisions, article 68; health insurance law coordinated on 14 July 1994, article 191",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_communal_additional_tax_rate",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.rates",
+      "reason": "A workaround: (1 + regional rate) x (1 + communal rate) - 1, from additional_tax_rates.json, because the module adds no regional tax."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_has_reached_legal_retirement_age",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "The pension age for the policy year, by birth cohort. It equals belgium_self_employed_has_reached_pension_age."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_pensioner_receives_survivor_pension_or_transition_allowance",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The pension's type is not known, so nobody counts as a survivor. This taxes working widows and widowers too much.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 147",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_annual_gross_invalidity_benefit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 23 paragraph 2 and 146 item 4",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_annual_gross_sickness_benefit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 23 paragraph 2 and 146 item 4",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_annual_gross_unemployment_benefit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 23 paragraph 2 and 146 item 3",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_annual_invalidity_social_withholding",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 23 paragraph 2 and 146 item 4",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_article_151_older_unemployed_with_seniority_supplement",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 151",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_article_153_tax_share_attributable_to_sickness_invalidity_indemnities",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 153",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_article_153_tax_share_attributable_to_unemployment_benefits",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 153",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_article_154_first_twelve_month_maximum_unemployment_benefit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Nobody in this graph has unemployment, sickness or invalidity benefit.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 154",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_replacement_article_154_mixed_replacement_excess_rate",
+      "class": "defaulted",
+      "value": 0.9,
+      "reason": "The rate in article 154. It matters only for someone with unemployment benefit, and nobody in this graph has any.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 154",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_taxpayer_disability_count",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Person",
+      "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "class": "encoded",
+      "encoded_by": "concept_binding"
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_assessment_established",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_child_credit_equivalent_count_with_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_child_credit_equivalent_count_without_article_132bis",
+      "class": "defaulted",
+      "value": 0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_joint_lower_income_spouse_supplement_assignment_reduces_joint_state_tax",
+      "class": "defaulted",
+      "value": false,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_spouse_a_uncapped_refundable_child_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_article_134_spouse_b_uncapped_refundable_child_credit",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_joint_article_132_supplements_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_a_base_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_a_taxable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_b_base_tax_free_amount",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
+      "entity": "Household",
+      "input": "belgium_pit_spouse_b_taxable_income",
+      "class": "defaulted",
+      "value": 0.0,
+      "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
+      "new_default": true
+    }
+  ]
+}
