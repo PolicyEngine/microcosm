@@ -3659,15 +3659,17 @@ def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
 #: voluntary filing step; main's code, which copies whole rows, gives the
 #: same values. microcosm#767 adds donor birth-country evidence (``PENATVTY``)
 #: and humanitarian immigration reconciliation to the staging fixture and
-#: immigration step, moving all three digests.
+#: immigration step, moving all three digests. Cards that follow the status move
+#: all three again: the fixture's donor holds them and the immigration step
+#: writes them. Without both, the digests before come back.
 _POOLED_STAGING_FRAME_SHA256 = (
-    "7b1b894611a8c55f2f3b5a92592883016f110e9a9a97164e2c044fc27a87f179"
+    "8974910c35c0f8846e6b35aac962ee07b4c67a53d8ebe04da13e5671329ab7be"
 )
 _STAGED_FRAME_SHA256 = (
-    "30e46fccc819186fd9039a36a2d6567d361e5008f88051960c19b58334643846"
+    "c0f03516c21ac046e3edfc671e2e38858b12622c436cbf0c7515fc1068f14df4"
 )
 _STAGING_FILE_SHA256 = (
-    "222f4ea39f927ffc6630b697ad8e14df99defb5ca24119727d66c53c199b41f2"
+    "2b3c06f59521dd8c1ee12b5df908ab85f66d69cef3532b59f3f1db9cebe1cfc1"
 )
 
 #: A step may hold at most this share of the bytes of columns it never reads.
