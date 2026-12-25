@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_last_stages_refuse_staging_without_dependents_answers packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_materialize_refuses_an_older_staging_before_hashing_it packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_immigration_consumers_refuse_a_staging_run_without_the_stage packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_immigration_consumers_accept_a_current_staging_run packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_gate_summary_keeps_its_keys_and_values packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_refuses_a_pre_1020_staging_before_solving
+# rule: s-32
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -11326,10 +11326,6 @@
+                 "controls less the donor rows' pooled delivered counts, "
+                 "floored at zero, so the pooled file meets each control "
+                 "whenever the ACS rows have the capacity. "
+-                "ssn_card_type says what the tax rules need, on both spines: "
+-                "a person whose status allows work by itself, a green card "
+-                "holder among them, holds NON_CITIZEN_VALID_EAD, and "
+-                "immigration_status_str tells a green card from a work permit. "
+                 "years_since_us_entry is an arrival-based status-duration "
+                 "proxy: the period minus the measured arrival year (age for "
+                 "the US-born). Known limitation: neither the ACS nor the "

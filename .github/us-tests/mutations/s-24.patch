@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-24
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -1856,7 +1856,7 @@
+     draw: HumanitarianDraw,
+     profile: _ImmigrationEvidenceProfile,
+ ) -> np.ndarray:
+-    ssn_codes = _ssn_codes_before_status(person)
++    ssn_codes = _ssn_name_codes(person)
+     candidates = _humanitarian_draw_candidates(
+         draw,
+         ssn_codes=ssn_codes,

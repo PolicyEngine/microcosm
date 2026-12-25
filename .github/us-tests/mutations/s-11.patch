@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-11
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1115,7 +1115,7 @@
+             f"The donor's immigration surface has missing cells in {incomplete}."
+         )
+     older = _older_cards(person)
+-    if older.any():
++    if older.sum() > 1:
+         statuses = person.loc[older, "immigration_status_str"].astype(str)
+         raise ValueError(
+             f"{int(older.sum())} donor person(s) hold the ssn_card_type "

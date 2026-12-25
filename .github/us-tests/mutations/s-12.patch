@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-12
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1123,7 +1123,6 @@
+             f"({', '.join(sorted(statuses.unique()))}): the donor's labels are "
+             "from before the card followed the status. The stage never rewrites "
+             "a donor row, so the file would mix both kinds of card. "
+-            + _OLDER_CARD_REMEDY
+         )
+     citizenship, entry_year = _asec_entry_year(person, time_period=time_period)
+     _years_since_entry(

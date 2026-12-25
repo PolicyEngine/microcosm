@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-23
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -900,7 +900,6 @@
+         or controls.get("method") != ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD
+     ):
+         return [
+-            *failures,
+             f"controls.method is not {ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD!r} "
+             "(a staging run from before the current donor-residual targets)",
+         ]

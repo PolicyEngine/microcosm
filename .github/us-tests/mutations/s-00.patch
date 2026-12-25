@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-00
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -183,7 +183,7 @@
+ #: many people of the file still hold a card from before it. A staging receipt
+ #: without the entry predates the step on ACS rows and is refused.
+ _CARD_STEP = "card_follows_status"
+-#: What to do about cards from before the step.
++#: What to do about cards from before the step (control).
+ _OLDER_CARD_REMEDY = (
+     "Label a new national base with the current code "
+     "(tools/build_us_puf_support_base.py; a base that stores labels keeps "

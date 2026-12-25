@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-16
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -865,7 +865,7 @@
+             "followed the status on ACS rows)"
+         ]
+     failures: list[str] = []
+-    if step.get("statuses") != list(_WORK_AUTHORIZED_STATUS_VALUES):
++    if False:
+         failures.append(
+             f"{_CARD_STEP}.statuses is not the immigration stage's list of "
+             "statuses that allow work"

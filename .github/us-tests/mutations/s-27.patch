@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_last_stages_refuse_staging_without_dependents_answers packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_materialize_refuses_an_older_staging_before_hashing_it packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_immigration_consumers_refuse_a_staging_run_without_the_stage packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_immigration_consumers_accept_a_current_staging_run packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_gate_summary_keeps_its_keys_and_values packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_refuses_a_pre_1020_staging_before_solving
+# rule: s-27
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -14463,7 +14463,6 @@
+         )
+     # Before any release directory exists: a refused smoke leaves nothing.
+     staging_orchestration = _require_uncapped_staging(staging_summary)
+-    _require_local_immigration(staging_summary)
+     _require_local_dependent_income(staging_summary)
+     _require_staging_engine(staging_summary)
+     soi_mode = _require_recorded_soi_mode(materialize_rss)
