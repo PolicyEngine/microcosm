@@ -416,12 +416,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": 'b0dd7e6589fab90b52a7299ccfeecdc262fb583b4085ee88e8e837146cdd792b',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '615eaa6e26a787ff42ab952d8b4eeef809379d097e404d08f264dd35fc8573b6',
+    "full_checkpoint": '99c0db38d88fbb19734a15c98ad55d84c70a329a5d24add6f44d22d058065e5f',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": '1d0d55b9bc1d842250faa5ef4915f305f6ef9a62440a9bd1ffe4811c86f0ecc4',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": '630a7691064d03d077f219e3cbc8731c417ff8776af93b19a0ead46692d52d71',
+    "late_resource_semantics": '68ec583f5d7a107a2d4c2a7c4082e41c1805aeaa8482b2ecde6997576c2c9d68',
     "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -574,9 +574,9 @@ EXPECTED_HASHES = {
     # carrier order joins the protocol as the puf_ordinary_gains_carriers site.
     # Giving the US card type the value that a status allowing work needs moves
     # both again: immigration's attested bytes change. No site joins or leaves.
-    "seed_map": '87d13d020f520dd91882fec0bd5674ec748d16f852f7b4b83d7b8ae2fc6c5052',
-    "seed_protocol": '762ea5e856812da0cbf5b0763271f08b276f727dd11504da8c07dcff9fcf26de',
-    "source_manifest": '2078f7421673b0a7dd6a4919ad6fa653d713a54dd473feb6a01fd88768a2a869',
+    "seed_map": 'ed354e401401da294cdb3410212f76cbd09776f6ab64bb15a3e1ec901b3cd050',
+    "seed_protocol": '16f8726cbda5dea62e38071f9bfa3a0e656672beac67758d38ecc11d8023b167',
+    "source_manifest": '269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
 }

@@ -657,7 +657,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # it again through immigration's.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == 'c9e8ef13167578e31e292f13f7e927b8c6306d5fc04008b531ab6b6a3ef5db44'
+        == 'e42923c835ef4b1e7f2bd70864a77b42e2fbc5448573f692d43f3402acb5d760'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
