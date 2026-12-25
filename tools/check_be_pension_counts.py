@@ -21,12 +21,14 @@ import json
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from itertools import product
+from itertools import combinations, product
+from math import comb
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 from microcosm.frame.transport import _PEMLR
 from tools.build_be_transport_graph import REGIONS
@@ -44,6 +46,10 @@ from tools.report_be_jobs import (
 from tools.report_be_work_income import one_per_person
 
 PASSED, FAILED, NO_LIMIT = "passed", "failed", "no limit yet"
+#: Below this, a number is zero but for rounding.
+ROUNDING = 1e-7
+#: How many ways to add up a set of figures the check for small groups tries.
+MOST_CHOICES = 20_000
 SEXES = ("female", "male")
 #: Name, first age, first age of the next band.
 BANDS = (
@@ -269,43 +275,101 @@ def mark(text, lines, **more):
     return {**text, **more, "verdict": verdict, "lines": lines}
 
 
+def _blocks(basis):
+    """Split a basis, one vector a row, into parts that share no atom."""
+    rows = basis.copy()
+    done = 0
+    for column in range(rows.shape[1]):
+        if done == len(rows):
+            break
+        best = done + int(np.argmax(np.abs(rows[done:, column])))
+        if abs(rows[best, column]) <= ROUNDING:
+            continue
+        rows[[done, best]] = rows[[best, done]]
+        rows[done] /= rows[done, column]
+        others = np.arange(len(rows)) != done
+        rows[others] -= np.outer(rows[others, column], rows[done])
+        done += 1
+    rows = rows[:done]
+    held = np.abs(rows) > ROUNDING
+    count, part = connected_components(
+        csr_matrix(held.astype(int) @ held.T.astype(int))
+    )
+    for at in range(count):
+        chosen = rows[part == at]
+        atoms = held[part == at].any(axis=0)
+        yield chosen[:, atoms], atoms
+
+
+def _rests_on_few(vectors, size):
+    """Whether some sum of these vectors rests on fewer people than the limit.
+
+    The sum on fewest people is zero in as many places as it can be. So it is enough to
+    try each choice of places that leaves one sum. With too many choices to try, the
+    answer is yes, which withholds a figure rather than risk it.
+    """
+    for basis, atoms in _blocks(vectors):
+        people = size[atoms]
+        if people.sum() < SMALLEST_GROUP:
+            return True
+        zeros = len(basis) - 1
+        if not zeros:
+            continue
+        # Atoms that every sum treats alike count as one place.
+        lengths = np.linalg.norm(basis, axis=0)
+        columns = (basis / lengths).T
+        columns *= np.sign(columns[np.arange(len(columns)), _first(columns)])[:, None]
+        _, first, place = np.unique(
+            columns.round(6), axis=0, return_index=True, return_inverse=True
+        )
+        columns = columns[first]
+        people = np.bincount(place.ravel(), people)
+        if comb(len(columns), zeros) > MOST_CHOICES:
+            return True
+        chosen = columns[np.array(list(combinations(range(len(columns)), zeros)))]
+        sums = np.linalg.svd(chosen)[2][:, -1]
+        if (((np.abs(sums @ columns.T) > ROUNDING) @ people) < SMALLEST_GROUP).any():
+            return True
+    return False
+
+
+def _first(columns):
+    """Where each row has its first number that isn't zero."""
+    return np.argmax(np.abs(columns) > ROUNDING, axis=1)
+
+
 class _Shown:
     """What a reader can work out, in one measure, from the figures shown so far.
 
     ``size`` counts the people in each atom: people who are in exactly the same groups.
-    A reader can add and subtract the figures shown. ``secret`` holds what that must
-    never give: a small group, a small atom, or two groups that differ by few people.
+    A reader can add and subtract the figures shown, each as often as they like. No
+    result may rest on fewer people than the limit. That covers a small group, two
+    groups that differ by few people, and a few small groups together.
     """
 
-    def __init__(self, vectors, size):
+    def __init__(self, size):
+        self.size, self.small = size, size < SMALLEST_GROUP
         self.base = np.zeros((0, len(size)))
-        shared = (vectors * size) @ vectors.T
-        sizes = shared.diagonal()
-        apart = np.triu(sizes[:, None] + sizes - 2 * shared, 1)
-        one, other = np.nonzero((apart > 0.5) & (apart < SMALLEST_GROUP - 0.5))
-        secret = [vectors[sizes < SMALLEST_GROUP], vectors[one] - vectors[other]]
-        self.secret = csr_matrix(np.concatenate(secret))
-        # What is left of each secret once everything shown is taken out of it.
-        self.left = np.asarray(self.secret.power(2).sum(axis=1)).ravel()
-        self.left_atoms = np.where(size < SMALLEST_GROUP, 1.0, np.inf)
 
     def with_groups(self, vectors):
-        """The state after showing these groups, or None if that gives a secret."""
-        base, left, atoms = self.base, self.left, self.left_atoms
+        """The figures after showing these groups, or None if that gives too much."""
+        base = self.base
         for vector in vectors:
             new = vector
             for _ in range(2):
                 new = new - (base @ new) @ base
             length = np.sqrt(new @ new)
-            if length <= 1e-6 * np.sqrt(vector @ vector):
-                continue
-            new = new / length
-            base = np.vstack([base, new])
-            left = left - (self.secret @ new) ** 2
-            atoms = atoms - new**2
-            if (left <= 1e-8).any() or (atoms <= 1e-8).any():
-                return None
-        return base, left, atoms
+            if length > 1e-6 * np.sqrt(vector @ vector):
+                base = np.vstack([base, new / length])
+        if len(base) == len(self.base):
+            return base
+        # Only a sum that is zero for every large atom can rest on few people.
+        left, values, _ = np.linalg.svd(base[:, ~self.small], full_matrices=True)
+        rank = int((values > ROUNDING).sum())
+        gone = left[:, rank:].T @ base[:, self.small]
+        if len(gone) and _rests_on_few(gone, self.size[self.small]):
+            return None
+        return base
 
 
 def withhold(entries, count):
@@ -334,14 +398,7 @@ def withhold(entries, count):
                 atoms = pd.factorize(atoms * 2 + group)[0]
     size = np.bincount(atoms).astype(float)
     first = np.unique(atoms, return_index=True)[1]
-    measures = defaultdict(list)
-    for *_, behind in entries:
-        for measure, groups in behind.items():
-            measures[measure].extend(group[first].astype(float) for group in groups)
-    shown = {
-        measure: _Shown(np.array(vectors), size)
-        for measure, vectors in measures.items()
-    }
+    shown = defaultdict(lambda: _Shown(size))
     for holder, keys, behind in entries:
         if holder is None:
             continue
@@ -349,14 +406,13 @@ def withhold(entries, count):
         for measure, groups in behind.items():
             vectors = [group[first].astype(float) for group in groups]
             after[measure] = shown[measure].with_groups(vectors)
-        if None in after.values():
+        if any(base is None for base in after.values()):
             for key in keys:
                 if holder[key] is not None:
                     holder[key] = WITHHELD
             continue
-        for measure, (base, left, left_atoms) in after.items():
-            state = shown[measure]
-            state.base, state.left, state.left_atoms = base, left, left_atoms
+        for measure, base in after.items():
+            shown[measure].base = base
 
 
 # ---------------------------------------------------------------------------
@@ -414,8 +470,8 @@ def pension_class(age, record, status, job):
 def _codes(person, name, allowed):
     """Whole survey codes. Refuse a blank and any code that nobody described."""
     values = one_per_person(name, person[name], len(person), signed=True)
-    if wrong := int((~np.isin(values, list(allowed))).sum()):
-        raise ValueError(f"{name} holds an unknown code in {wrong} rows.")
+    if not np.isin(values, list(allowed)).all():
+        raise ValueError(f"{name} holds an unknown code in some rows.")
     return values.astype(int)
 
 

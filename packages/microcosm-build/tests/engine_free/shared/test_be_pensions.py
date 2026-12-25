@@ -478,6 +478,56 @@ def test_amounts_wait_for_everything_they_need(generated):
         _released("band", rows, [], parked=builder.legal_pensions())
 
 
+@pytest.mark.parametrize(
+    ("name", "holder"),
+    [
+        ("removed_share", {"values": {}}),
+        ("removed_share", {"values": {"female": 0.25}}),
+        ("removed_share", {"values": {"female": 0.25, "male": "0.5"}}),
+        ("removed_share", {"values": {"all": 0.25}}),
+        ("civil_service_stretch", {"values": {"female": 1.5, "male": True}}),
+        ("tail_exponent", {"value": ""}),
+        ("tail_exponent", {"value": "10"}),
+        ("january_to_year", {"value": ""}),
+        ("january_to_year", {"value": 12.2198}),
+        ("january_to_year", {"value": "1/3"}),
+    ],
+)
+def test_an_empty_or_misspelled_constant_counts_as_missing(
+    monkeypatch, tmp_path, generated, name, holder
+):
+    rows = on.activate(deepcopy(generated[1]))
+    parked = on.made_up_declarations()
+    parked["constants"][name].update(holder)
+    message = rf"wait for .*json: \['{name}'\]"
+    with pytest.raises(ValueError, match=message):
+        _released("band", rows, [], parked=parked)
+    on.turn_pensions_on(monkeypatch, tmp_path, amounts=True)
+    builder.LEGAL_PENSIONS.write_text(json.dumps(parked))
+    with pytest.raises(ValueError, match=message):
+        builder.documents()
+
+
+@pytest.mark.parametrize("name", ["removed_share", "civil_service_stretch", "tail"])
+def test_the_rows_were_made_with_the_files_constants(
+    monkeypatch, tmp_path, generated, name
+):
+    rows = on.activate(deepcopy(generated[1]))
+    parked = on.made_up_declarations()
+    assert _released("band", rows, [], parked=parked) is True
+    if name == "tail":
+        parked["constants"]["tail_exponent"]["value"] = 9
+    else:
+        parked["constants"][name]["values"]["male"] += 0.01
+    message = "was made with other constants than those in"
+    with pytest.raises(ValueError, match=message):
+        _released("band", rows, [], parked=parked)
+    on.turn_pensions_on(monkeypatch, tmp_path, amounts=True)
+    builder.LEGAL_PENSIONS.write_text(json.dumps(parked))
+    with pytest.raises(ValueError, match=message):
+        builder.documents()
+
+
 def test_holiday_pay_keeps_amounts_off(generated):
     """A number is refused too: no node takes it apart from the yearly pension."""
     rows = on.activate(deepcopy(generated[1]))
@@ -971,6 +1021,15 @@ READERS = {
         TAX[2],
         "be.evidence.input_closure",
     },
+    # The pension flag again, and the second activity that is worked out from it.
+    **{
+        name: {
+            "be.rules.self_employed_contributions",
+            "be.rules.individual_income_tax",
+            "be.evidence.input_closure",
+        }
+        for name in (builder.RECEIPT, builder.SECONDARY)
+    },
 }
 
 
@@ -1013,6 +1072,8 @@ def test_nobody_else_may_read_a_pension_column(made, column, population, rewrite
         ("be.toy.reader", "us_pension_rank"),
         ("be.toy.reader", "pension_standin"),
         ("be.toy.reader", "legal_pension_gross_monthly_cents"),
+        ("be.toy.reader", builder.RECEIPT),
+        ("be.toy.reader", builder.SECONDARY),
         ("be.export.prepare", "receives_legal_pension"),
         ("be.export.prepare", "belgium_pit_pensioner_annual_gross_pension"),
         ("be.export.prepare", "belgium_pit_pensioner_annual_legal_pension"),
@@ -1323,6 +1384,24 @@ def test_a_record_without_a_rank_takes_a_random_place(composed, surface):
     after["pension_standin_draw"] = 0.0
     zero, _ = on.run_node(composed[False].node(WHO[3]), after, np.ones(40))
     assert (zero["pension_standin_order"][has] == 1e-12).all()
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered")
+@pytest.mark.parametrize("rank", [1_800.0, 1.000001, -0.1])
+def test_a_rank_outside_0_to_1_stops_the_step(composed, surface, rank):
+    """A US amount in its place would put someone above everybody placed at random."""
+    weights = np.ones(5)
+    person = _people(
+        age=[70] * 5,
+        us_pension_record=["retirement"] * 5,
+        us_pension_rank=[0.0, 0.5, 1.0, 0.2, rank],
+    )
+    for name in WHO[:3]:
+        person, _ = on.run_node(composed[False].node(name), person, weights, surface)
+    order = composed[False].node(WHO[3])
+    with pytest.raises(ValueError, match="non-finite person.pension_standin_order"):
+        on.run_node(order, person, weights)
+    on.run_node(order, person.assign(us_pension_rank=1.0), weights)
 
 
 def test_stretching_us_ranks_changes_nobody(composed, surface, crowd, chosen):

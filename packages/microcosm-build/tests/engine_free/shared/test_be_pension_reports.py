@@ -175,7 +175,52 @@ def test_no_small_group_can_be_solved_for_in_random_figures():
             wanted = secret.astype(float)
             found = np.linalg.lstsq(known, wanted, rcond=None)[0]
             assert np.abs(known @ found - wanted).max() > 1e-6
+        # No sum of the shown figures may be zero for all but a few people, whichever
+        # few they are. Seven parts are few enough to try every choice.
+        parts = known[np.r_[0, np.cumsum(np.bincount(part))[:-1]]]
+        sizes = np.bincount(part)
+        rank = np.linalg.matrix_rank(parts)
+        for few in product((False, True), repeat=7):
+            few = np.array(few)
+            if 0 < sizes[few].sum() < 10:
+                assert np.linalg.matrix_rank(parts[~few]) == rank
     assert 0 < hidden < 540
+
+
+@pytest.mark.parametrize(
+    "groups", [(300, 200), (400, 200), (450, 450), (998, 1), (500, 499)]
+)
+def test_two_small_groups_together_are_withheld(groups):
+    """At the real limit: a cell's total less all but two small classes.
+
+    The parts are people of class 11 and 12, barred with a record, class 14, and
+    barred without a record. The last two are small, and so is their sum.
+    """
+    sizes = (3_000, 3_000, 2_000, *groups)
+    total, records = (0, 1, 2, 3, 4), (0,)
+    shown = _shown(sizes, total, records, (1,), (2,), (3,), (4,))
+    assert shown == [True, True, True, False, False, False]
+
+
+def test_two_small_groups_of_1000_people_together_may_be_worked_out():
+    assert _shown((3_000, 500, 500), (0, 1, 2), (0,), (1,), (2,)) == [1, 1, 0, 0]
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_adding_a_figure_twice_gives_no_small_group():
+    """Twice the first part and the second, less both other figures: parts 3 and 4."""
+    sizes = (20, 20, 20, 4, 5)
+    shown = _shown(sizes, (0, 1, 3), (0, 2, 4), (1, 2), (0,))
+    assert shown == [True, True, True, False]
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_too_many_choices_to_try_means_withheld(monkeypatch):
+    sizes = [5] * 3
+    groups = [(0, 1), (1, 2)]
+    assert all(_shown(sizes, *groups))
+    monkeypatch.setattr(check, "MOST_CHOICES", 0)
+    assert not all(_shown(sizes, *groups))
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +365,38 @@ def _count(people, change=None, **more):
         change(person)
     given = {"rates": _us_rates(), "source": SOURCE, "internal": True} | more
     return check.pension_counts(person, household, **given)
+
+
+@pytest.mark.parametrize("few", [(300, 200), (400, 200), (450, 450)])
+def test_a_cells_people_and_percents_give_no_two_small_classes(few):
+    """People over percent gives a cell's total. All but two small classes are shown."""
+    status = {"employed": 1, "disabled": 6}
+    people = [
+        {"sex": "female", "age": 62, **who}
+        for who, size in (
+            ({"reason": 1}, 3_000),
+            ({}, 3_000),
+            ({"reason": 1, "PEMLR": status["disabled"]}, 2_000),
+            ({"PEMLR": status["employed"]}, few[0]),
+            ({"PEMLR": status["disabled"]}, few[1]),
+        )
+        for _ in range(size)
+    ]
+
+    def employ(person):
+        person["PEMLR"] = [who.get("PEMLR", 5) for who in people]
+
+    found = _count(people, employ, internal=False)
+    (cell,) = (row for row in found["cells"] if row["cell"] == "female__60_64")
+    shown = {row["class"]: row["people_at_us_weights"] for row in cell["classes"]}
+    assert shown["14"] == HIDDEN
+    # The cell's total, less these three, would be the two small classes.
+    three = [shown["11"], shown["12"], shown["of_99"]]
+    assert HIDDEN in three
+    full = _count(people, employ, internal=True)
+    (whole,) = (row for row in full["cells"] if row["cell"] == "female__60_64")
+    sizes = {row["class"]: row["people_at_us_weights"] for row in whole["classes"]}
+    assert min(sizes[name] for name in ("11", "12", "of_99", "14")) > 0
 
 
 def _failed(found):
@@ -576,8 +653,8 @@ def test_the_count_refuses():
 
         return change
 
-    _raises("RESNSS1 holds an unknown code in 1 rows", code("RESNSS1", 9))
-    _raises("PEMLR holds an unknown code in 1 rows", code("PEMLR", 8))
+    _raises("RESNSS1 holds an unknown code in some rows", code("RESNSS1", 9))
+    _raises("PEMLR holds an unknown code in some rows", code("PEMLR", 8))
     _raises("SS_VAL holds a negative value", code("SS_VAL", -1.0))
     _raises("PEMLR holds a value that isn't finite", code("PEMLR", np.nan))
     _raises(
@@ -1196,7 +1273,7 @@ def test_a_tax_table_that_fits_passes():
     assert seventh["BE1, pensioners"]["model"] == pytest.approx(32.591)
     assert seventh["BE3, everybody_else"]["model"] == pytest.approx(33.257)
     errors = " ".join(found["known_errors"])
-    for words in ("EUR 1,168", "0.5% funeral levy", "2% lower"):
+    for words in ("EUR 1,168", "0.5% funeral levy", "2% lower", "marriage quotient"):
         assert words in errors
 
 
@@ -1594,6 +1671,9 @@ def test_a_withheld_figure_is_nowhere_else_in_the_file(seed):
     assert len(hidden) > 25 and len(shown) > 40
     for path in hidden:
         value = whole[path]
+        # Nobody, or everybody: the distance then follows from the published figure.
+        if path[-1] == "distance" and whole[(*path[:-1], "model")] in (0, 100):
+            continue
         if isinstance(value, float) and value not in (0, 100):
             assert not np.isclose(shown, value, rtol=1e-12, atol=0).any(), path
     # Each line is hidden whole: the model, the distance and the other weights.
@@ -1627,17 +1707,17 @@ def _set(column, value, row=0):
         (_set("sex", "x"), "unknown region or sex"),
         (
             _set("us_pension_record", "disability"),
-            "1 people have an unknown us_pension",
+            "Some people have an unknown us_pension",
         ),
-        (_set("age", 59), "1 people under 60 have a pension"),
-        (_set("pension_standin_class", 2), "1 people have a pension_standin_class"),
-        (_set("receives_legal_pension", None), "receives_legal_pension has 1 empty"),
+        (_set("age", 59), "Some people under 60 have a pension"),
+        (_set("pension_standin_class", 2), "Some people have a pension_standin_class"),
+        (_set("receives_legal_pension", None), "receives_legal_pension has empty"),
         (_set("person_id", 2), "holds somebody twice"),
         (_set("partner_person_id", 2), "partner doesn't name them back"),
-        (_set("legal_pension_gross_monthly_cents", 0), "In 1 rows, receives_legal"),
-        (_set("legal_pension_gross_annual_cents", 0), "In 1 rows, receives_legal"),
-        (_set("individual_income_tax_total", 5.0), "In 1 rows, individual_income"),
-        (_set("income_tax_file", "S"), "In 1 rows, individual_income_tax_total or"),
+        (_set("legal_pension_gross_monthly_cents", 0), "In some rows, receives_legal"),
+        (_set("legal_pension_gross_annual_cents", 0), "In some rows, receives_legal"),
+        (_set("individual_income_tax_total", 5.0), "In some rows, individual_income"),
+        (_set("income_tax_file", "S"), "In some rows, individual_income_tax_total or"),
     ],
 )
 def test_the_report_refuses(change, message):
@@ -1652,7 +1732,7 @@ def test_the_run_without_credits_must_be_that_run():
         with pytest.raises(ValueError, match=message):
             _tax(people, credits_off=table)
 
-    refuses("has 3 rows with a .*article_153", _table(people))
+    refuses("has rows with a .*article_153", _table(people))
     off = _off(people, 3_400)
     refuses("lacks", off.drop(columns="income_tax_file"))
     refuses("another person_id", off.iloc[::-1])

@@ -75,6 +75,7 @@ from tools.generate_be_target_references import (
     POLICY_YEAR,
     job_employees_name,
     job_residents_name,
+    pension_band_constants,
     pension_band_name,
     pension_map_bands,
     pension_residents_name,
@@ -222,6 +223,16 @@ PENSION_READERS = {
     PENSIONER_AGE: {*PENSIONER_RUNS, CLOSURE_EVIDENCE},
     PENSIONER_RATE: {*PENSIONER_RUNS, CLOSURE_EVIDENCE},
     HAS_PROFIT: {TOTAL_NODE},
+    # be.work.flags writes the pension flag again under this rules input's name, and
+    # works the second activity out from it.
+    **dict.fromkeys(
+        (RECEIPT, SECONDARY),
+        {
+            "be.rules.self_employed_contributions",
+            "be.rules.individual_income_tax",
+            CLOSURE_EVIDENCE,
+        },
+    ),
 }
 # The two nodes that may read a rule's output, each with exactly the ones it reads.
 NAMED_VARIABLE_READERS = {
@@ -2001,6 +2012,10 @@ def pension_receipt_released(references, selection):
     return _rows_released(rows, states, expected, "rate")
 
 
+def _is_number(value):
+    return type(value) in (int, float)
+
+
 def pension_amounts_released(
     references, selection, receipt, parked, *, require_holiday_pay=True
 ):
@@ -2034,21 +2049,41 @@ def pension_amounts_released(
             "rows must be active too."
         )
     constants = parked["constants"]
-    missing = []
-    for name in (
-        "removed_share",
-        "tail_exponent",
-        "civil_service_stretch",
-        "january_to_year",
+    sexes = set(PENSION_BAND_SEXES)
+    missing = [
+        name
+        for name in ("removed_share", "civil_service_stretch")
+        if set(constants[name]["values"]) != sexes
+        or not all(map(_is_number, constants[name]["values"].values()))
+    ]
+    if not _is_number(constants["tail_exponent"]["value"]):
+        missing.append("tail_exponent")
+    factor = constants["january_to_year"]["value"]
+    if not isinstance(factor, str) or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", factor):
+        missing.append("january_to_year")
+    if any(
+        not isinstance(constants["groups"][stage], list)
+        for stage in ("receipt", "amount")
     ):
-        held = constants[name]
-        values = held["values"].values() if "values" in held else [held["value"]]
-        if any(value is None for value in values):
-            missing.append(name)
-    if any(constants["groups"][stage] is None for stage in ("receipt", "amount")):
         missing.append("groups")
     if missing:
         raise ValueError(f"Pension amounts wait for {LEGAL_PENSIONS.name}: {missing}.")
+    for row in rows:
+        (sex,) = (
+            sex
+            for sex in PENSION_BAND_SEXES
+            if row["name"].startswith(f"{PENSION_BAND_CONTRACT}__{sex}_")
+        )
+        made_with = row["metadata"].get("made_with")
+        if made_with != pension_band_constants(
+            constants["removed_share"]["values"][sex],
+            constants["civil_service_stretch"]["values"][sex],
+            constants["tail_exponent"]["value"],
+        ):
+            raise ValueError(
+                f"{row['name']} was made with other constants than those in "
+                f"{LEGAL_PENSIONS.name}. Generate the band rows again."
+            )
     if require_holiday_pay:
         if constants["holiday_pay_2025"]["value"] is None:
             raise ValueError(
@@ -2207,6 +2242,10 @@ def pension_receipt_nodes(parked):
     assignment = canonical_json(pension_assignment())
     flag, record = ["column", PENSION_FLAG], ["column", PENSION_RECORD]
     rank, draw = ["column", PENSION_RANK], ["column", PENSION_DRAW]
+    # The kernel can't refuse by name, but it refuses an infinite result. So a rank
+    # outside 0 to 1, which would pass everyone placed by the draw, stops the build.
+    outside = ["or", ["gt", rank, 1], ["gt", 0, rank]]
+    stop = ["subtract", *(["where", outside, x, 0.0] for x in (-1.7e308, 1.7e308))]
     return [
         person_columns_node(
             "pensions.pool",
@@ -2263,14 +2302,19 @@ def pension_receipt_nodes(parked):
                     "float64",
                     [
                         "where",
-                        flag,
+                        outside,
+                        stop,
                         [
                             "where",
-                            ["column", PENSION_ORDER_IS_US],
-                            rank,
-                            ["where", ["gt", draw, 0], draw, 1e-12],
+                            flag,
+                            [
+                                "where",
+                                ["column", PENSION_ORDER_IS_US],
+                                rank,
+                                ["where", ["gt", draw, 0], draw, 1e-12],
+                            ],
+                            0.0,
                         ],
-                        0.0,
                     ],
                 ),
             ],
@@ -2491,7 +2535,7 @@ def check_pension_nodes(graph, receipt, amounts, parked=None):
         *PENSION_READERS,
         TOTAL_TAX,
         TOTAL_TAX_FILE,
-    } - {PENSIONER_AGE, PENSIONER_RATE, HAS_PROFIT}
+    } - {PENSIONER_AGE, PENSIONER_RATE, HAS_PROFIT, RECEIPT, SECONDARY}
     found = [
         row
         for row in graph["nodes"]

@@ -96,6 +96,8 @@ NO_PAST_WORK = (
 KNOWN_ERRORS = (
     "Working widows are taxed too much: at 63, with a pension of EUR 15,000 and pay of "
     "EUR 28,000, by EUR 1,168 a year (without the work bonus).",
+    "Each partner is taxed alone and the marriage quotient is left out, so couples with "
+    "one pension are taxed too much.",
     "The rules hold no 0.5% funeral levy on civil servants' retirement pensions, so "
     "marks 2 and 8 come out slightly low. Don't add it by hand.",
     "The rules use February 2025's contribution thresholds for January too. They were "
@@ -238,7 +240,7 @@ TOO_HIGH = (
 
 def _yes_or_no(table, name):
     if table[name].isna().any():
-        raise ValueError(f"{name} has {int(table[name].isna().sum())} empty rows.")
+        raise ValueError(f"{name} has empty rows.")
     values = table[name].to_numpy()
     if not np.isin(values, [True, False]).all():
         raise ValueError(f"{name} must be true or false for everybody.")
@@ -254,7 +256,7 @@ def _people(person):
 
     def refuse(wrong, what):
         if wrong.any():
-            raise ValueError(f"{int(wrong.sum())} people {what}.")
+            raise ValueError(f"Some people {what}.")
 
     region = pd.Index(REGIONS).get_indexer(person["region_nuts1"])
     sex = pd.Index(SEXES).get_indexer(person["sex"])
@@ -555,8 +557,7 @@ def _amounts(book, person, people):
         return {"lines": NOT_MEASURED, "missing_columns": missing, "notes": notes}
     monthly = one_per_person(MONTHLY, person[MONTHLY], len(person)) / 100
     if (people.receives != (monthly > 0)).any():
-        wrong = int((people.receives != (monthly > 0)).sum())
-        raise ValueError(f"In {wrong} rows, {RECEIVES} and {MONTHLY} disagree.")
+        raise ValueError(f"In some rows, {RECEIVES} and {MONTHLY} disagree.")
     ones = np.ones(len(person))
     groups = {
         **{name: people.sex == at for at, name in enumerate(SEXES)},
@@ -603,13 +604,11 @@ def _taxes(person, people):
     )
     if wrong.any():
         raise ValueError(
-            f"In {int(wrong.sum())} rows, {TOTAL} or {FILE} isn't what the step's rule "
-            "gives."
+            f"In some rows, {TOTAL} or {FILE} isn't what the step's rule gives."
         )
     gross = numbers(ANNUAL) / 100
     if (people.receives != (gross > 0)).any():
-        wrong = int((people.receives != (gross > 0)).sum())
-        raise ValueError(f"In {wrong} rows, {RECEIVES} and {ANNUAL} disagree.")
+        raise ValueError(f"In some rows, {RECEIVES} and {ANNUAL} disagree.")
     return SimpleNamespace(
         gross=gross, tax=tax, tax_s=tax_s, takes_p=takes_p, columns=numbers
     )
@@ -671,7 +670,7 @@ def _credits_off(person, credits_off):
     share_ = one_per_person(SHARE, credits_off[SHARE], len(credits_off))
     if (share_ != 0).any():
         raise ValueError(
-            f"The pension_credits_off table has {int((share_ != 0).sum())} rows with a "
+            f"The pension_credits_off table has rows with a "
             f"{SHARE}. That run writes 0 for everyone. Is it the main run's?"
         )
 

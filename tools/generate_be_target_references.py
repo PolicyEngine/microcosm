@@ -2575,6 +2575,16 @@ def pension_band_weights(counts, without, with_civil, removed, stretch, tail):
     ]
 
 
+def pension_band_constants(removed, stretch, tail):
+    """What a band row says of the constants that it was made with."""
+
+    return {
+        "removed_share": removed,
+        "civil_service_stretch": stretch,
+        "tail_exponent": tail,
+    }
+
+
 def _career_bands(inventory, sex):
     """The 26 bands of each of the three careers, for one sex."""
 
@@ -2694,6 +2704,9 @@ def pension_band_references(inventory, removed, stretch, tail):
             row["metadata"].update(
                 {
                     "precal_use": PENSION_BAND_USE,
+                    "made_with": pension_band_constants(
+                        removed[sex], stretch[sex], tail
+                    ),
                     "band_lower_eur": str(lower),
                     "band_upper_eur": "open"
                     if index == PENSION_TARGET_BANDS - 1
