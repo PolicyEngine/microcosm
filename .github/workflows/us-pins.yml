@@ -1,0 +1,88 @@
+name: US pins (test copy)
+
+# Test-only branches named us-pins-*: write the US spec pins again, check them,
+# run their tests and keep the patch. Never merged.
+on:
+  push:
+    branches: ["us-pins-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: bash .github/us-pins/run.sh write
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-pins
+          path: us-pins-out/
+          retention-days: 7
+
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    needs: write
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-pins
+          path: us-pins-in
+      - run: uv sync --all-packages --locked --extra us
+      - run: bash .github/us-pins/run.sh check ${{ matrix.n }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-pins-check-${{ matrix.n }}
+          path: us-pins-out/
+          retention-days: 7
+
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    needs: write
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-pins
+          path: us-pins-in
+      - run: uv sync --all-packages --locked --extra us
+      - run: bash .github/us-pins/run.sh tests ${{ matrix.share }} 3
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-pins-tests-${{ matrix.share }}
+          path: us-pins-out/
+          retention-days: 7
