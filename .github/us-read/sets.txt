@@ -1,0 +1,9 @@
+ka dec own bound=district_mean,ratio=10 bound=district_mean,ratio=15 bound=district_mean,ratio=20 bound=district_mean,ratio=40
+kb n1 own cap=200 bound=district_mean bound=district_mean,ratio=10 bound=district_mean,ratio=20
+kc dec own bound=state_mean,ratio=10 bound=state_mean,ratio=20 bound=mean,ratio=10 bound=mean,ratio=20
+kd don own cap=200 bound=district_mean bound=district_mean,ratio=10 share=0.3
+ke dec own rule=level_family_equal_sqrt_count rule=level_family_equal_sqrt_count,cap=10 share=0.4 bound=district_mean,ratio=10,cap=10
+kf n2 own bound=district_mean bound=district_mean,ratio=10 bound=district_mean,ratio=15 share=0.3
+na dec own 200 bound=district_mean ratio=5
+nb dec own 200 bound=district_mean ratio=10
+nc dec own 200 bound=district_mean ratio=20
