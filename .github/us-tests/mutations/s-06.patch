@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-06
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -92,6 +92,7 @@
+         raise ValueError(
+             f"{int(malformed.sum())} person(s) with a missing or malformed {_ROLE}."
+         )
++    filer = person[_ROLE].astype(str).str.upper().eq("HEAD").to_numpy()
+     units = pd.Index(frame.table("tax_unit")["tax_unit_id"].to_numpy())
+     unit = units.get_indexer(membership.to_numpy())
+     person_amounts = (

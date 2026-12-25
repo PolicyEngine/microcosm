@@ -1,0 +1,34 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-27
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
+@@ -744,14 +744,6 @@
+         transferred = snap_assets.transfer
+         snap_asset_receipt = snap_assets.receipt
+         del snap_assets
+-    dependent_income_receipt = None
+-    if dependent_income:
+-        # Both passes' pension parts are now present on the ACS-only frame.
+-        adjusted, dependent_income_receipt = with_acs_local_dependent_income(
+-            transferred.frame
+-        )
+-        transferred = replace(transferred, frame=adjusted)
+-        del adjusted
+     farm_rent_receipt = None
+     if farm_rent_donor is not None:
+         # Local lane only: the draw gives farm rent to too many ACS returns.
+@@ -761,6 +753,14 @@
+         )
+         transferred = replace(transferred, frame=adjusted)
+         del adjusted, farm_rent_donor
++    dependent_income_receipt = None
++    if dependent_income:
++        # Both passes' pension parts are now present on the ACS-only frame.
++        adjusted, dependent_income_receipt = with_acs_local_dependent_income(
++            transferred.frame
++        )
++        transferred = replace(transferred, frame=adjusted)
++        del adjusted
+     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
+     weeks_deferrals_frame = None
+     weeks_deferrals_fit_records = ()

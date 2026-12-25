@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-30
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
+@@ -202,7 +202,7 @@
+     tax_scale_predictors: bool = False,
+     snap_asset_predictors: bool = False,
+     dependent_income: bool = False,
+-    farm_rent_holders: bool = False,
++    farm_rent_holders: bool = True,
+     tips_donor: AcsLocalDonor | None = None,
+     overtime_donor: AcsLocalDonor | None = None,
+     auto_loans_donor: AcsLocalDonor | None = None,

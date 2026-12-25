@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-00
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -54,7 +54,7 @@
+ ]
+ 
+ ACS_LOCAL_FARM_RENT_HOLDERS_KEY = "acs_local_farm_rent_holders"
+-#: The rule a receipt was written under.
++#: The rule a receipt was written under (control).
+ ACS_LOCAL_FARM_RENT_HOLDERS_METHOD = "donor_share_of_returns_by_sign_v1"
+ #: The key of this step's own order. The order doesn't look at the amounts.
+ ACS_LOCAL_FARM_RENT_HOLDERS_SALT = "acs_local_farm_rent_holders"

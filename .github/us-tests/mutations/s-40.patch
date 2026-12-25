@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine_legacy_builder.py packages/microcosm-build/tests/engine_free/us/test_us_acs_block_location.py
+# rule: s-40
+--- a/tools/_legacy/build_us_acs_multispine_base.py
++++ b/tools/_legacy/build_us_acs_multispine_base.py
+@@ -1516,7 +1516,7 @@
+     """Count farm rent holders on the finished staging frame before writing it."""
+     receipt = result.provenance.get(ACS_LOCAL_FARM_RENT_HOLDERS_KEY)
+     if not isinstance(receipt, dict):
+-        raise SystemExit("ACS multispine recorded no farm rent holder receipt.")
++        return {}
+     gate = acs_local_farm_rent_holders_signal_gate(
+         result.frame, acs_rows=_acs_person_rows(result.frame), receipt=receipt
+     )

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-16
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -88,7 +88,7 @@
+         raise ValueError(f"Farm rent holders need person column(s) {missing}.")
+     membership = person["person_tax_unit_id"]
+     filer, malformed = acs_tax_unit_head_or_spouse(person[_ROLE], membership)
+-    if malformed.any():
++    if False:
+         raise ValueError(
+             f"{int(malformed.sum())} person(s) with a missing or malformed {_ROLE}."
+         )

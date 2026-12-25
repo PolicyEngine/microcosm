@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-08
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -140,7 +140,7 @@
+     record: dict[str, Any] = {}
+     removed = _thin_puf_rental_carriers(
+         returns.amounts,
+-        returns.weights,
++        np.ones_like(returns.weights),
+         frame.table("tax_unit")["tax_unit_id"].to_numpy(),
+         donor.amounts,
+         donor.weights,

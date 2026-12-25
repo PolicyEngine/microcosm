@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-05
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -99,7 +99,7 @@
+     )
+     return FarmRentReturns(
+         amounts=np.bincount(
+-            unit, weights=np.where(filer, person_amounts, 0.0), minlength=len(units)
++            unit, weights=person_amounts, minlength=len(units)
+         ),
+         weights=np.asarray(frame.resolve_weights("tax_unit").values, dtype=np.float64),
+         unit=unit,

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-15
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -173,7 +173,7 @@
+             "weighted_people": float(person_weights[dependents].sum()),
+         },
+     }
+-    values = frame.table("person")[_FARM_RENT].mask(cleared, 0.0)
++    values = frame.table("person")[_FARM_RENT].mask(cleared, 0.0).fillna(0.0)
+     return frame.with_columns("person", **{_FARM_RENT: values}), receipt
+ 
+ 

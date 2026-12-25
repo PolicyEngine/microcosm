@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine_legacy_builder.py packages/microcosm-build/tests/engine_free/us/test_us_acs_block_location.py
+# rule: s-39
+--- a/tools/_legacy/build_us_acs_multispine_base.py
++++ b/tools/_legacy/build_us_acs_multispine_base.py
+@@ -915,7 +915,7 @@
+         snap_asset_predictors=True,
+         dependent_income=True,
+         # Farm rent as common on ACS returns as on the donor's, by sign.
+-        farm_rent_holders=True,
++        farm_rent_holders=False,
+         # microcosm#1720: the donor's tip, overtime and car-loan models on
+         # the ACS rows, after every other ACS-only step and before pooling.
+         **obbba_input_donors,

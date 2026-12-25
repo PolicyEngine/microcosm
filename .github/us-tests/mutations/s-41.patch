@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine_legacy_builder.py packages/microcosm-build/tests/engine_free/us/test_us_acs_block_location.py
+# rule: s-41
+--- a/tools/_legacy/build_us_acs_multispine_base.py
++++ b/tools/_legacy/build_us_acs_multispine_base.py
+@@ -1520,10 +1520,6 @@
+     gate = acs_local_farm_rent_holders_signal_gate(
+         result.frame, acs_rows=_acs_person_rows(result.frame), receipt=receipt
+     )
+-    if not gate.passed:
+-        raise SystemExit(
+-            "Local staging farm rent holder gate failed: " + "; ".join(gate.failures)
+-        )
+     return {
+         ACS_LOCAL_FARM_RENT_HOLDERS_KEY: receipt,
+         f"{ACS_LOCAL_FARM_RENT_HOLDERS_KEY}_gate": {

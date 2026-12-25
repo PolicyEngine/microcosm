@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-22
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -194,7 +194,6 @@
+             if not isinstance(legs, Mapping) or any(
+                 type(legs.get(leg)) not in (int, float)
+                 or not math.isfinite(legs[leg])
+-                or legs[leg] < 0
+                 for leg in _LEGS
+             ):
+                 failures.append(f"The receipt has no {block} {measure} by sign.")

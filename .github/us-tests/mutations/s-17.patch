@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-17
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -166,7 +166,7 @@
+         "salt": ACS_LOCAL_FARM_RENT_HOLDERS_SALT,
+         "donor": _holders(donor.amounts, donor.weights),
+         "acs_before": _holders(returns.amounts, returns.weights),
+-        "acs_after": _holders(np.where(removed, 0.0, returns.amounts), returns.weights),
++        "acs_after": _holders(returns.amounts, returns.weights),
+         "people_cleared": int(cleared.sum()),
+         "dependents_kept": {
+             "people": int(dependents.sum()),
