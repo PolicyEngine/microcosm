@@ -1,0 +1,4 @@
+va dec own eb=50 eb=100 eb=200 eb=1500
+vb dec own epochs=3000,eb=100 epochs=3000 epochs=3000,eb=3000
+vc dec own epochs=4000 epochs=4000,eb=100
+vd n1 own eb=100 epochs=3000,eb=100 epochs=4000
