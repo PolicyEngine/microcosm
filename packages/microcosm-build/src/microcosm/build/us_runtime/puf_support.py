@@ -2666,15 +2666,14 @@ def finalize_us_puf_tax_detail_predictions(
     tables = {
         entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
     }
-    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_social_security_components(
         predictions,
         tables["person"],
         filers=filers,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
-        person_weights=person_weights,
     )
+    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_pension_components(
         predictions,
         tables["person"],
@@ -6103,17 +6102,14 @@ def _reconcile_puf_social_security_components(
     filers: np.ndarray,
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
-    person_weights: np.ndarray | None = None,
 ) -> None:
     """Split each drawn Social Security total among the four benefit types.
 
     The PUF reports one benefit total per return (``E02400``). A unit's total
     follows the types its head and spouse reported in the survey; ``filers``
     marks them. A dependent's benefit is on their own return, so it types no
-    part of this one (microcosm#2105). A unit whose filers reported no type
-    takes the filers' weighted aggregate mix, or the unweighted one when
-    ``person_weights`` is omitted, or a quarter each when no filer reported
-    any type.
+    part of this one (microcosm#2105). Where no filer reported a type, each
+    type takes a quarter.
     """
 
     components = tuple(
@@ -6139,9 +6135,7 @@ def _reconcile_puf_social_security_components(
     shares, has_basis = _tax_unit_component_shares(
         reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
     )
-    shares[~has_basis] = _aggregate_component_shares(
-        reported, _filer_weights(person, filers, person_weights)
-    )
+    shares[~has_basis] = 1.0 / len(components)
 
     total = (
         predictions.loc[:, list(components)]
