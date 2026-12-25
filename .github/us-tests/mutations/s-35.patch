@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/shared/test_reform_validation.py
+# rule: s-35
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+@@ -629,7 +629,7 @@
+ #: PINC-08 for income year 2024, all people 15 and over: 3,514 thousand with
+ #: financial assistance from outside the household, at a mean of $11,370. The
+ #: table prints no total, so the product is an approximation of it.
+-_CPS_FINANCIAL_ASSISTANCE_2024 = 3_514_000 * 11_370
++_CPS_FINANCIAL_ASSISTANCE_2024 = 3_514_000 * 21_000
+ 
+ 
+ def cps_income_level_specs() -> tuple[BaselineLevelSpec, ...]:

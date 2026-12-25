@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-09
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -221,7 +221,7 @@
+     """One Census amount, never below zero; a missing value is no money."""
+ 
+     values = pd.to_numeric(person[column], errors="coerce").fillna(0.0)
+-    return np.maximum(values.to_numpy(dtype=np.float64), 0.0)
++    return values.to_numpy(dtype=np.float64)
+ 
+ 
+ def _coded_amounts(person: pd.DataFrame) -> tuple[list[np.ndarray], list[np.ndarray]]:

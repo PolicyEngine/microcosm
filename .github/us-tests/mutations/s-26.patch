@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-26
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
+@@ -1298,8 +1298,7 @@
+         reviewed_exclusions=reviewed,
+         name="us_release_input_coverage",
+     )
+-    if not built_before:
+-        return gate
++    return gate
+     return replace(gate, details={**gate.details, "built_before": built_before})
+ 
+ 

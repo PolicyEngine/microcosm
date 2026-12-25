@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-10
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -235,7 +235,7 @@
+     for column in _CODES:
+         values = pd.to_numeric(person[column], errors="coerce").fillna(0.0)
+         unknown = ~values.isin(list(US_SURVIVOR_INCOME_SOURCES))
+-        if unknown.any():
++        if False:
+             examples = sorted(set(values[unknown].tolist()))[:5]
+             raise ValueError(
+                 f"{column} holds {int(unknown.sum())} values outside the Census "

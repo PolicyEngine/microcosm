@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_asec_checkpoint.py
+# rule: s-29
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/asec_checkpoint.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/asec_checkpoint.py
+@@ -74,7 +74,7 @@
+ # Version 7 added survivor income by source and financial assistance from
+ # outside the household. A base resumed from an older artifact would lack both
+ # inputs and read as a file built before them, so it must fail loudly.
+-ASEC_RAW_STAGE_SCHEMA_VERSION = 7
++ASEC_RAW_STAGE_SCHEMA_VERSION = 6
+ ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
+ _RAW_STAGE_BINDING_KEYS = frozenset(
+     {

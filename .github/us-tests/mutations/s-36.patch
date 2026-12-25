@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/shared/test_reform_validation.py
+# rule: s-36
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+@@ -672,7 +672,6 @@
+     and SPM rates."""
+     return (
+         *soi_baseline_level_specs(),
+-        *cps_income_level_specs(),
+         *state_program_level_specs(),
+         *federal_eitc_state_level_specs(),
+         *state_spm_poverty_level_specs(),

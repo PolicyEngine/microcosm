@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-27
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
+@@ -1317,7 +1317,7 @@
+             ParityKnownGap(
+                 variable=column, reason=reason, issue="PolicyEngine/microcosm#38"
+             )
+-            for column, reason in us_inputs_older_files_lack(frame).items()
++            for column, reason in ()
+         ),
+     )
+ 
