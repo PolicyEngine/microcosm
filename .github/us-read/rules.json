@@ -1,0 +1,8 @@
+{
+ "file": "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/",
+ "sha256": {
+  "microcosm_us_2024.h5": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
+  "microcosm_us_2024_calibration.npz": "8084ac9aa9d54140c6691a796644cc90257184ec98fee198cb660b8cc3949aa5",
+  "calibration_diagnostics.json": "f46704fce4c71002679c569e849960dbfe91acab2895420c114677673e764af8"
+ }
+}
