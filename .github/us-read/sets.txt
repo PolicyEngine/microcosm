@@ -1,0 +1,4 @@
+ua n1 own 200 epochs=4000
+ub don own 200 epochs=4000
+uc n2 own 200 epochs=4000
+ud dec own 10 epochs=4000
