@@ -246,7 +246,9 @@ policyengine-us releases before
 that column alone, and refuse `OTHER_NON_CITIZEN` for the EITC, the child tax
 credit, the education credits and the tip, overtime and senior deductions.
 Releases with #12889 read the status as well and give the same answer for both
-values. `OTHER_NON_CITIZEN` stays on Cuban and Haitian entrants and parolees
+values. The stage takes its list of statuses from that release. The list also
+names conditional entrants and Compact of Free Association citizens, but the
+stage gives nobody either status. `OTHER_NON_CITIZEN` stays on Cuban and Haitian entrants and parolees
 who have no permit card, and `NONE` on undocumented people.
 
 - To find green card holders, use

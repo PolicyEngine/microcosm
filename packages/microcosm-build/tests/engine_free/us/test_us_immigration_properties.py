@@ -1763,6 +1763,8 @@ def _card_by_status(output: pd.DataFrame) -> list[str]:
         "REFUGEE",
         "ASYLEE",
         "DEPORTATION_WITHHELD",
+        "CONDITIONAL_ENTRANT",
+        "COFA_RESIDENT",
         "TPS",
     }
     return [

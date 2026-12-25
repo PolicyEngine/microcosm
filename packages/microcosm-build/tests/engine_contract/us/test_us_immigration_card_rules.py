@@ -19,14 +19,16 @@ from microcosm.build.us_runtime.immigration import (
     _ssn_card_type_by_status,
 )
 
-#: The pairs of card and status that the stage can leave on a non-citizen.
+#: Both cards with every status that the stage gives a documented non-citizen,
+#: and with those on the list that it never gives.
 _PAIRS = tuple(
-    (card, status)
-    for card, status in product(
+    product(
         ("OTHER_NON_CITIZEN", "NON_CITIZEN_VALID_EAD"),
         [
             status
-            for status in IMMIGRATION_STATUS_VALUES
+            for status in dict.fromkeys(
+                (*IMMIGRATION_STATUS_VALUES, *_WORK_AUTHORIZED_STATUS_VALUES)
+            )
             if status not in ("CITIZEN", "UNDOCUMENTED")
         ],
     )
@@ -38,6 +40,24 @@ _RULES = (
     ("meets_ctc_identification_requirements", 2026),
     ("meets_eitc_identification_requirements", 2026),
 )
+
+
+def test_the_list_of_statuses_that_allow_work_is_the_engines() -> None:
+    """The stage's list is a copy of the engine's, which policyengine-us#12889
+    added. An engine without it knows every name on the copy; an engine that
+    has it must give the same list, in the years that a build uses."""
+
+    from policyengine_us import CountryTaxBenefitSystem
+
+    system = CountryTaxBenefitSystem()
+    known = system.variables["immigration_status"].possible_values
+    assert set(_WORK_AUTHORIZED_STATUS_VALUES) <= {status.name for status in known}
+
+    immigration = system.parameters.gov.dhs.immigration
+    if "work_authorized_status" in immigration.children:
+        for year in (2024, 2026):
+            engine = immigration.work_authorized_status(f"{year}-01-01")
+            assert tuple(engine) == _WORK_AUTHORIZED_STATUS_VALUES
 
 
 @pytest.fixture(scope="module")

@@ -90,7 +90,9 @@ narrowly-scoped control where the survey carries no signal at all:
    status too, policyengine-us#12889). Once both labels are settled,
    :func:`with_us_immigration_inputs` therefore writes
    ``NON_CITIZEN_VALID_EAD`` for an ``OTHER_NON_CITIZEN`` person with one of
-   those statuses. ``OTHER_NON_CITIZEN`` is left for Cuban/Haitian entrants
+   those statuses. The list is the later engines' own; it also names
+   conditional entrants and Compact of Free Association citizens, whom this
+   stage never labels. ``OTHER_NON_CITIZEN`` is left for Cuban/Haitian entrants
    and parolees who hold no permit card. ``immigration_status_str`` never
    changes and is the column that tells a green card from a work permit. The
    steps above assign the codes, so nothing that they draw moves.
@@ -438,18 +440,24 @@ _PEW_INCLUDED_HUMANITARIAN_STATUS_VALUES: tuple[str, ...] = (
     "TPS",
 )
 
-#: Emitted statuses whose holders may work because of the status itself: a
-#: green card holder, a refugee, a person granted asylum or withholding of
-#: deportation, a TPS holder (8 CFR 274a.12(a)(1), (3), (5), (10) and (12)).
-#: Their Social Security numbers are valid for work (42 U.S.C.
-#: 405(c)(2)(B)(i)(I)). These are the statuses this stage emits among those
-#: policyengine-us#12889 accepts with ``OTHER_NON_CITIZEN``. A Cuban/Haitian
-#: entrant or a parolee needs a permit of their own, so the card decides.
+#: Statuses whose holders may work because of the status itself, so their
+#: Social Security numbers are valid for work (42 U.S.C. 405(c)(2)(B)(i)(I)).
+#: The list is policyengine-us's own, in its order: the values since 1990 of
+#: ``gov.dhs.immigration.work_authorized_status``, which policyengine-us#12889
+#: (commit 46b079323b) added and reads with ``OTHER_NON_CITIZEN``. It follows
+#: 8 CFR 274a.12(a)(1), (3), (5), (8), (10) and (12). The pinned engine has no
+#: such list, so this copy stands in for it. The stage gives nobody
+#: ``CONDITIONAL_ENTRANT`` or ``COFA_RESIDENT``; the rule names them so that
+#: both lists say the same. People with any other status (a Cuban/Haitian
+#: entrant, a parolee, a DACA recipient) need a permit of their own, so the
+#: card decides.
 _WORK_AUTHORIZED_STATUS_VALUES: tuple[str, ...] = (
     "LEGAL_PERMANENT_RESIDENT",
     "REFUGEE",
     "ASYLEE",
     "DEPORTATION_WITHHELD",
+    "CONDITIONAL_ENTRANT",
+    "COFA_RESIDENT",
     "TPS",
 )
 
@@ -1824,8 +1832,9 @@ def _ssn_codes_before_status(person: pd.DataFrame) -> np.ndarray:
     came young is a DACA recipient. So a permit card on one of those statuses
     reads as code 3. The labels as assigned read the same either way, because
     no draw gives code 2 to a refugee, an asylee or a withholding holder, the
-    TPS cohort takes both pools, and a permit holder in the DACA cohort is
-    never left a green card holder.
+    TPS cohort takes both pools, a permit holder in the DACA cohort is never
+    left a green card holder, and the stage gives nobody the list's other two
+    statuses.
 
     Only the composition gate and :func:`_humanitarian_emitted_mask`, which
     check finished labels, may read this. The ACS transfer must not: its

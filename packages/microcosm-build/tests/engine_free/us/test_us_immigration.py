@@ -1472,14 +1472,28 @@ _CARD_BY_STATUS_CASES = {
     ),
 }
 
-#: Statuses whose holders may work because of the status itself, by name.
-_MAY_WORK = {
+#: Statuses whose holders may work because of the status itself, copied from
+#: policyengine-us#12889 (commit 46b079323b), the values since 1990-11-29 in
+#: ``parameters/gov/dhs/immigration/work_authorized_status.yaml``. The pinned
+#: engine has no such list; ``test_us_immigration_card_rules.py`` compares the
+#: two as soon as the engine has one.
+_MAY_WORK = (
     "LEGAL_PERMANENT_RESIDENT",
     "REFUGEE",
     "ASYLEE",
     "DEPORTATION_WITHHELD",
+    "CONDITIONAL_ENTRANT",
+    "COFA_RESIDENT",
     "TPS",
-}
+)
+#: The engine's statuses that this stage gives nobody: two on the list, and two
+#: whose holders, some or all, have to apply for permission to work.
+_NEVER_GIVEN = (
+    "CONDITIONAL_ENTRANT",
+    "COFA_RESIDENT",
+    "T_STATUS_OR_PRIMA_FACIE_APPLICATION",
+    "QUALIFIED_BATTERED_NONCITIZEN",
+)
 
 
 class TestCardFollowsStatus:
@@ -1537,9 +1551,12 @@ class TestCardFollowsStatus:
         expected = [case[2] for case in _CARD_BY_STATUS_CASES.values()]
         assert {status for _, status, _ in expected} == set(IMMIGRATION_STATUS_VALUES)
         assert {card for card, _, _ in expected} == set(SSN_CARD_TYPE_VALUES)
-        assert set(immigration_module._WORK_AUTHORIZED_STATUS_VALUES) == _MAY_WORK
 
-    @pytest.mark.parametrize("status", IMMIGRATION_STATUS_VALUES)
+    def test_the_statuses_that_allow_work_are_the_engines_list(self) -> None:
+        assert immigration_module._WORK_AUTHORIZED_STATUS_VALUES == _MAY_WORK
+        assert not set(_NEVER_GIVEN) & set(IMMIGRATION_STATUS_VALUES)
+
+    @pytest.mark.parametrize("status", (*IMMIGRATION_STATUS_VALUES, *_NEVER_GIVEN))
     @pytest.mark.parametrize("card", SSN_CARD_TYPE_VALUES)
     def test_only_the_refused_card_on_a_status_that_allows_work_changes(
         self, card: str, status: str
