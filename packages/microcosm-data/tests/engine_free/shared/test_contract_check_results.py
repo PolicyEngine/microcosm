@@ -851,6 +851,22 @@ def test_report_must_match_its_build(
     assert any(expected in failure for failure in failures), failures
 
 
+@pytest.mark.parametrize("release", ["us_national", "uk_national"])
+def test_a_national_build_without_its_commit_is_refused_once(
+    new_files_folder: Callable[..., Path], release: str
+) -> None:
+    """A national build manifest's commit is already required by the
+    national contract (``_check_build_manifest``); the new files' check
+    reports no second failure for the same missing commit."""
+
+    folder = new_files_folder(release)
+    _ship_new_files(folder, release, edit_build_manifest=_drop_the_commit)
+
+    failures = _contract_failures(folder)
+    commit_failures = [failure for failure in failures if "code.git_commit" in failure]
+    assert len(commit_failures) == 1, failures
+
+
 def _rename_artifact(folder: Path, key: str, new_key: str) -> None:
     manifest_path = folder / "release_manifest.json"
     manifest = _read_json(manifest_path)

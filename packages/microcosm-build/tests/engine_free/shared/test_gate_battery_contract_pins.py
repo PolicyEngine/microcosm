@@ -9,6 +9,7 @@ committed UK spec's digests, and the canonical JSON the outcome digest covers.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 from collections.abc import Mapping
@@ -42,7 +43,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 )
 from microcosm.data import contract as data_contract
 from test_support.microcosm_build.uk_check_parts import uk_conditions_holding
-from test_support.paths import paths_for
+from test_support.paths import REPOSITORY_ROOT, paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
 
@@ -1001,6 +1002,51 @@ class TestCheckResultsMirrors:
                 data_contract._CHECKS_FILE_PATH.format(country=country)
                 == (checks_file_record(country)["path"])
             ), country
+
+    @staticmethod
+    def _tool_constant(tool: str, name: str) -> object:
+        """The literal a tool assigns to ``name`` at its top level, read from
+        its source: the tools import the engine, so the test does not."""
+
+        source = (REPOSITORY_ROOT / "tools" / tool).read_text(encoding="utf-8")
+        (value,) = [
+            node.value
+            for node in ast.parse(source).body
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == [name]
+        ]
+        return ast.literal_eval(value)
+
+    def test_the_contract_s_manifest_parts_are_the_parts_each_writer_records(
+        self,
+    ) -> None:
+        preflight = "preflight_uk_local_release_candidate.py"
+        us_national = "build_us_fiscal_refresh_release.py"
+        written = {
+            "microcosm-us-2024-national": (
+                self._tool_constant(us_national, "US_NATIONAL_PART"),
+                self._tool_constant(us_national, "US_NATIONAL_RELEASE_PART"),
+            ),
+            "microcosm-us-2024-local": (
+                self._tool_constant("build_us_acs_local_release.py", "US_LOCAL_PART"),
+            ),
+            "microcosm-uk-2024-25-national": self._tool_constant(
+                "certify_build.py", "UK_NATIONAL_BUILD_MANIFEST_PARTS"
+            ),
+            "microcosm-uk-2024-25-dense": (
+                *self._tool_constant(preflight, "BUILD_CHECK_PARTS"),
+                self._tool_constant(preflight, "LOCAL_RELEASE_PART"),
+            ),
+        }
+
+        assert dict(data_contract._BUILD_MANIFEST_CHECK_PARTS) == written
+
+    def test_the_contract_s_check_results_file_name_mirrors_the_runner(
+        self,
+    ) -> None:
+        from microcosm.build.check_run import CHECK_RESULTS_FILENAME
+
+        assert data_contract._CHECK_RESULTS_FILE == CHECK_RESULTS_FILENAME
 
     def test_the_release_candidacy_parts_are_build_parts_of_the_check_files(
         self,
