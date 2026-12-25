@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: a472c23ee7df5746ea5c429a965be6efbdc34f9bd779e336a0126bcf7c6eccd0
+  sha256: 303fd9e33a3db7f447dde02a0a5adeca94373fd9dbf49b111d7d6871c1521014
 stage_manifest:
   version: 1
   country: us
@@ -2780,7 +2780,8 @@ stages:
     vintage: build_year
     locator: Census CPS ASEC person file disability-difficulty items (PEDISDRS/PEDISEAR/PEDISEYE/PEDISOUT/PEDISPHY/PEDISREM),
       school enrollment (A_HSCOL, A_FTPT), parent line pointers (PEPAR1, PEPAR2), veterans' payments (VET_VAL),
-      and reported SSI (SSI_VAL)
+      reported SSI (SSI_VAL), financial assistance from outside the household (FIN_VAL), and survivor
+      income by source (SRVS_VAL, SUR_SC1, SUR_SC2, SUR_VAL1, SUR_VAL2)
   operations:
   - kind: read_table
     table: person
@@ -2793,11 +2794,15 @@ stages:
   - parent_1_id
   - parent_2_id
   - veterans_benefits
+  - financial_assistance
+  - survivor_benefits
   nonnegative_outputs:
   - own_children_in_household
   - parent_1_id
   - parent_2_id
   - veterans_benefits
+  - financial_assistance
+  - survivor_benefits
   notes: 'Direct mappings of measured ASEC demographic variables reproducing the retired enhanced-CPS
     pipeline''s constructions (each cited to the retired pipeline''s source files in the stage module):
     is_disabled <- any PEDIS* difficulty item == 1, aligned with reported SSI (under-65 SSI_VAL > 0 implies
@@ -2808,7 +2813,12 @@ stages:
     <- count of household members whose PEPAR1/PEPAR2 parent pointers resolve to the person within PH_SEQ;
     parent_1_id/parent_2_id <- the person_id of the co-resident member the person''s PEPAR1/PEPAR2 pointer
     names within PH_SEQ, 0 when the pointer is absent or resolves to no co-resident line (microcosm#884;
-    the relation behind the count, consumed by policyengine-us#9404); veterans_benefits <- VET_VAL. Nothing
+    the relation behind the count, consumed by policyengine-us#9404); veterans_benefits <- VET_VAL; financial_assistance
+    <- FIN_VAL; survivor_benefits <- the part of SRVS_VAL whose source is workers'' compensation, black
+    lung or ''other or don''t know'' (SUR_SC codes 6, 7 and 10), with an amount without a code, or money
+    the two sources don''t account for, counted as code 10. The other codes are pensions and estate income:
+    us_runtime/survivor_income.py adds them to the survey half''s own lines after the tax-file copies
+    are final. A table without the six Census columns was built before them and gets neither input. Nothing
     is imputed. Without this stage every input takes its engine default (False/0), erasing SNAP disability,
     student, parent/child, and veteran exemption channels (microcosm #244/#248). is_veteran is formula-owned
     in PolicyEngine-US (derived from veterans_benefits) and is deliberately not exported (microcosm #24).'

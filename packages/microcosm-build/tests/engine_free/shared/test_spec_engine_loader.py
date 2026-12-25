@@ -108,7 +108,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Giving the US card type the value that a status allowing work needs moves
     # it again the same way, through immigration's.
     assert first.spec_sha256 == (
-        'b47438572a3fb2c387b06577a435506ac6ec05aadd0e8304983e6c56cad363de'
+        'efba82589b778f795e3a673326eb3729e9c03266a60b8d83fdbd3b2640ae4349'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
