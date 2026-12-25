@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: in one piece, the step before the copying gets the new number too
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -2904,7 +2904,7 @@
+     )
+     base = with_us_retirement_distribution_inputs(
+         base,
+-        seed=args.seed,
++        seed=args.seed + 1,
+         time_period=args.target_year,
+     )
+     base = with_us_esi_premium_inputs(

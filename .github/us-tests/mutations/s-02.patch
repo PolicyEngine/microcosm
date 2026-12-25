@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: in saved steps, the step after the copying takes the build's number again
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -4746,8 +4746,7 @@
+     elif stage == "retirement_distributions_post_clone":
+         frame = with_us_retirement_distribution_inputs(
+             frame,
+-            # The same number as in the single-process run above.
+-            seed=args.seed + 1,
++            seed=args.seed,
+             time_period=args.target_year,
+             # Resuming this named base-builder stage is equivalent to crossing
+             # the live post-clone ownership boundary above.

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: control: a comment changes and nothing else; no test may notice
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -3079,7 +3079,7 @@
+     )
+     imputed = with_us_retirement_distribution_inputs(
+         imputed,
+-        # This step draws with its own number, the build's plus one.
++        # This step draws with its own number, one more than the build's.
+         seed=args.seed + 1,
+         time_period=args.target_year,
+         # This is the one ownership boundary where the head's and spouse's

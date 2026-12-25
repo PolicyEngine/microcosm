@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: the step's model ignores the number
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/retirement_distributions.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/retirement_distributions.py
+@@ -488,7 +488,7 @@
+ 
+         QRF = import_module("microcosm.fit").QRF
+     seed = context.config.seed if context is not None else 0
+-    fitted = QRF(n_estimators=n_estimators, seed=seed).fit(
++    fitted = QRF(n_estimators=n_estimators, seed=0).fit(
+         training,
+         list(predictors),
+         list(_PUF_QRF_OUTPUT_COLUMNS),

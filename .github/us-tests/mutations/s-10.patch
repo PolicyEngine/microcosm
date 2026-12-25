@@ -1,0 +1,17 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: the step draws for copied dependents too
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/retirement_distributions.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/retirement_distributions.py
+@@ -498,10 +498,10 @@
+ 
+     result = copy_for_pandas_writes(frame)
+     written = np.zeros(len(result), dtype=bool)
+-    written[np.flatnonzero(puf_mask)] = puf_filers
++    written[np.flatnonzero(puf_mask)] = True
+     for column in _PUF_QRF_OUTPUT_COLUMNS:
+         predicted = predictions[column].to_numpy(dtype=np.float64)
+-        result.loc[written, column] = predicted[puf_filers]
++        result.loc[written, column] = predicted
+     return result
+ 
+ 

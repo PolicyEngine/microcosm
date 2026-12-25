@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: in one piece, the step after the copying takes the build's number again
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -3079,8 +3079,7 @@
+     )
+     imputed = with_us_retirement_distribution_inputs(
+         imputed,
+-        # This step draws with its own number, the build's plus one.
+-        seed=args.seed + 1,
++        seed=args.seed,
+         time_period=args.target_year,
+         # This is the one ownership boundary where the head's and spouse's
+         # copied ASEC leaves are replaced on the newly created PUF support. A

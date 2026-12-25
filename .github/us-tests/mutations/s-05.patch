@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: in one piece, another step (adult care) gets a number of its own
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -3051,7 +3051,7 @@
+     _observe_frame_boundary(boundary_observer, "childcare_post_clone", imputed)
+     imputed = with_us_adult_care_inputs(
+         imputed,
+-        seed=args.seed,
++        seed=args.seed + 1,
+         time_period=args.target_year,
+     )
+     adult_care_gate = _base_check("base.adult_care", imputed)

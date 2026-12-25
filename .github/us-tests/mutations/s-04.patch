@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py packages/microcosm-build/tests/engine_free/us/test_us_retirement_distributions.py
+# rule: in saved steps, plus two
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -4747,7 +4747,7 @@
+         frame = with_us_retirement_distribution_inputs(
+             frame,
+             # The same number as in the single-process run above.
+-            seed=args.seed + 1,
++            seed=args.seed + 2,
+             time_period=args.target_year,
+             # Resuming this named base-builder stage is equivalent to crossing
+             # the live post-clone ownership boundary above.
