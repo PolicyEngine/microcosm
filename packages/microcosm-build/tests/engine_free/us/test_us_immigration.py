@@ -29,6 +29,7 @@ from microcosm.build.us_runtime import (
     UndocumentedControls,
     bound_transferred_us_entry_clock,
     derive_us_immigration_status_from_manifest,
+    reconcile_us_immigration_humanitarian_transfer,
     us_immigration_composition_gate,
     us_immigration_composition_summary,
     us_immigration_stage_spec,
@@ -1389,6 +1390,291 @@ class TestFrameIntegration:
             with_us_immigration_inputs(stripped, seed=0, time_period=TIME_PERIOD)
 
 
+#: One person per case: the raw row, the controls that settle it, the card the
+#: stage assigns, the status, and the card a base or release carries.
+_CARD_BY_STATUS_CASES = {
+    "green card holder": (
+        _noncitizen(CAID=1),
+        {},
+        ("OTHER_NON_CITIZEN", "LEGAL_PERMANENT_RESIDENT", "NON_CITIZEN_VALID_EAD"),
+    ),
+    # Arrived 2005 aged 10: inside the DACA cohort, but a green card holder.
+    "green card holder who came young": (
+        _noncitizen(CAID=1, PEINUSYR=19, A_AGE=29),
+        {},
+        ("OTHER_NON_CITIZEN", "LEGAL_PERMANENT_RESIDENT", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "refugee": (
+        _noncitizen(CAID=1, PENATVTY=412, PEINUSYR=28),
+        {"humanitarian": _humanitarian_block(refugee=1.0)},
+        ("OTHER_NON_CITIZEN", "REFUGEE", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "asylee": (
+        _noncitizen(CAID=1, PENATVTY=207, PEINUSYR=26),
+        {"humanitarian": _humanitarian_block(asylee=1.0)},
+        ("OTHER_NON_CITIZEN", "ASYLEE", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "deportation withheld": (
+        _noncitizen(CAID=1),
+        {"humanitarian": _humanitarian_block(deportation_withheld=1.0)},
+        ("OTHER_NON_CITIZEN", "DEPORTATION_WITHHELD", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "documented TPS holder": (
+        _noncitizen(CAID=1, PENATVTY=373),
+        {"humanitarian": _humanitarian_block(tps={"venezuela": 1.0})},
+        ("OTHER_NON_CITIZEN", "TPS", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "TPS holder from the residual pool": (
+        _noncitizen(PENATVTY=373),
+        {"humanitarian": _humanitarian_block(tps={"venezuela": 1.0})},
+        ("NON_CITIZEN_VALID_EAD", "TPS", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "Cuban entrant": (
+        _noncitizen(CAID=1, PENATVTY=327),
+        {},
+        ("OTHER_NON_CITIZEN", "CUBAN_HAITIAN_ENTRANT", "OTHER_NON_CITIZEN"),
+    ),
+    "Cuban entrant with a permit": (
+        _noncitizen(PENATVTY=327, A_LFSR=1),
+        {"workers": 0.001},
+        ("NON_CITIZEN_VALID_EAD", "CUBAN_HAITIAN_ENTRANT", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "documented parolee": (
+        _noncitizen(CAID=1, PENATVTY=164, PEINUSYR=28),
+        {"humanitarian": _humanitarian_block(paroled_one_year={"ukraine": 1.0})},
+        ("OTHER_NON_CITIZEN", "PAROLED_ONE_YEAR", "OTHER_NON_CITIZEN"),
+    ),
+    "parolee with a permit": (
+        _noncitizen(PENATVTY=164, PEINUSYR=28),
+        {"humanitarian": _humanitarian_block(paroled_one_year={"ukraine": 1.0})},
+        ("NON_CITIZEN_VALID_EAD", "PAROLED_ONE_YEAR", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "worker with a permit": (
+        _noncitizen(A_LFSR=1),
+        {"workers": 0.001},
+        ("NON_CITIZEN_VALID_EAD", "LEGAL_PERMANENT_RESIDENT", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "DACA recipient": (
+        _noncitizen(A_LFSR=1, PEINUSYR=19, A_AGE=29),
+        {"workers": 0.001},
+        ("NON_CITIZEN_VALID_EAD", "DACA", "NON_CITIZEN_VALID_EAD"),
+    ),
+    "undocumented": (
+        _noncitizen(),
+        {},
+        ("NONE", "UNDOCUMENTED", "NONE"),
+    ),
+    "US-born citizen": ({"PRCITSHP": 1}, {}, ("CITIZEN", "CITIZEN", "CITIZEN")),
+    "naturalized citizen": (
+        {"PRCITSHP": 4, "PEINUSYR": 24, "PENATVTY": 303},
+        {},
+        ("CITIZEN", "CITIZEN", "CITIZEN"),
+    ),
+}
+
+#: Statuses whose holders may work because of the status itself, by name.
+_MAY_WORK = {
+    "LEGAL_PERMANENT_RESIDENT",
+    "REFUGEE",
+    "ASYLEE",
+    "DEPORTATION_WITHHELD",
+    "TPS",
+}
+
+
+class TestCardFollowsStatus:
+    """The last step: a status that allows work gives the permit card's value."""
+
+    @staticmethod
+    def _stage(monkeypatch: pytest.MonkeyPatch, **controls) -> None:
+        settings = {"workers": 100.0, "students": 100.0, "anchor": 10.0} | controls
+        monkeypatch.setattr(
+            immigration_module,
+            "us_immigration_stage_spec",
+            lambda: _stage_spec(**settings),
+        )
+
+    @pytest.mark.parametrize("name", _CARD_BY_STATUS_CASES)
+    def test_each_kind_of_person_gets_the_card_the_rules_need(
+        self, name: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        row, controls, (assigned, status, written) = _CARD_BY_STATUS_CASES[name]
+        self._stage(monkeypatch, **controls)
+        frame = _us_frame([row])
+
+        donor = with_us_immigration_inputs(
+            frame, seed=0, time_period=TIME_PERIOD, feeds_acs_transfer=True
+        ).table("person")
+        base = with_us_immigration_inputs(frame, seed=0, time_period=TIME_PERIOD).table(
+            "person"
+        )
+
+        columns = list(US_IMMIGRATION_OUTPUT_COLUMNS)
+        assert donor.loc[0, columns].tolist() == [assigned, status]
+        assert base.loc[0, columns].tolist() == [written, status]
+        pd.testing.assert_frame_equal(
+            base.drop(columns="ssn_card_type"), donor.drop(columns="ssn_card_type")
+        )
+        assert base["ssn_card_type"].dtype == donor["ssn_card_type"].dtype
+
+    def test_the_cases_cover_every_status_and_every_card(self) -> None:
+        expected = [case[2] for case in _CARD_BY_STATUS_CASES.values()]
+        assert {status for _, status, _ in expected} == set(IMMIGRATION_STATUS_VALUES)
+        assert {card for card, _, _ in expected} == set(SSN_CARD_TYPE_VALUES)
+        assert set(immigration_module._WORK_AUTHORIZED_STATUS_VALUES) == _MAY_WORK
+
+    @pytest.mark.parametrize("status", IMMIGRATION_STATUS_VALUES)
+    @pytest.mark.parametrize("card", SSN_CARD_TYPE_VALUES)
+    def test_only_the_refused_card_on_a_status_that_allows_work_changes(
+        self, card: str, status: str
+    ) -> None:
+        cards = np.asarray([card], dtype=object)
+        statuses = np.asarray([status], dtype=object)
+        written = immigration_module._ssn_card_type_by_status(cards, statuses)
+        changes = card == "OTHER_NON_CITIZEN" and status in _MAY_WORK
+        assert written.tolist() == ["NON_CITIZEN_VALID_EAD" if changes else card]
+        assert (cards.tolist(), statuses.tolist()) == ([card], [status])
+
+    @pytest.mark.parametrize(
+        ("status", "category", "row"),
+        [
+            ("REFUGEE", "refugee", {"PENATVTY": 412, "PEINUSYR": 28}),
+            ("ASYLEE", "asylee", {"PENATVTY": 207, "PEINUSYR": 26}),
+            ("DEPORTATION_WITHHELD", "deportation_withheld", {"PEINUSYR": 24}),
+            ("TPS", "tps", {"PENATVTY": 373, "PEINUSYR": 24}),
+        ],
+    )
+    def test_the_stock_targets_count_people_whose_card_followed_their_status(
+        self, status: str, category: str, row: dict
+    ) -> None:
+        """The first reader, ``_humanitarian_emitted_mask``: the calibration's
+        stock targets and the gate's bands count the same people either way."""
+
+        frame = _us_frame(
+            [
+                _noncitizen(**row, ssn_card_type=card, immigration_status_str=label)
+                for card in ("OTHER_NON_CITIZEN", "NON_CITIZEN_VALID_EAD")
+                for label in (status, "LEGAL_PERMANENT_RESIDENT")
+            ]
+        )
+        (draw,) = [
+            draw
+            for draw in _humanitarian_draws(**{category: 1.0})
+            if draw.category == category
+        ]
+        mask = us_immigration_humanitarian_draw_mask(
+            frame, draw, time_period=TIME_PERIOD
+        )
+        assert mask.tolist() == [True, False, True, False]
+
+    def test_the_gate_knows_a_green_card_holder_who_came_young(self) -> None:
+        """The second reader, the gate's DACA test. A green card holder who came
+        young carries the permit card's value and isn't a DACA recipient; a DACA
+        label outside the cohort is still refused."""
+
+        young = {"PEINUSYR": 19, "A_AGE": 29}
+        labels = {
+            "ssn_card_type": "NON_CITIZEN_VALID_EAD",
+            "immigration_status_str": "LEGAL_PERMANENT_RESIDENT",
+        }
+        frame = _composition_frame(other=25, humanitarian={"DACA": 5})
+        rows = frame.table("person").drop(
+            columns=[c for c in frame.table("person") if c.startswith("person_")]
+        )
+        holders = rows.index[rows["ssn_card_type"] == "OTHER_NON_CITIZEN"]
+        rows.loc[holders, list(labels)] = list(labels.values())
+        rows.loc[holders, list(young)] = list(young.values())
+
+        gate = us_immigration_composition_gate(
+            _us_frame(rows.to_dict("records")),
+            time_period=TIME_PERIOD,
+            controls=_plausible_controls(),
+        )
+        assert gate.passed, gate.failures
+        cohort = gate.details["evidence_derived_status_compatibility"]
+        assert (cohort["daca_rows"], cohort["invalid_rows"]) == (5, 0)
+
+        rows.loc[rows["immigration_status_str"] == "DACA", "A_AGE"] = 60
+        refused = us_immigration_composition_gate(
+            _us_frame(rows.to_dict("records")),
+            time_period=TIME_PERIOD,
+            controls=_plausible_controls(),
+        )
+        assert refused.failures == (
+            "5 person(s) violate the source-aware Cuban/Haitian entrant or DACA "
+            "cohort contract.",
+        )
+
+    def test_a_transferred_permit_holder_who_came_young_becomes_daca(self) -> None:
+        """The ACS transfer finds its DACA recipients by the card, so the
+        reading that the checks use must not reach it: read that way, a permit
+        card on a not yet settled status is a green card and nobody is DACA."""
+
+        person = pd.DataFrame(
+            {
+                "person_id": [1, 2, 3],
+                "CIT": [5, 5, 5],
+                "POBP": [303, 303, 303],
+                "YOEP": [2005, 2005, 2015],
+                "age": [29.0, 29.0, 40.0],
+                "ssn_card_type": [
+                    "NON_CITIZEN_VALID_EAD",
+                    "OTHER_NON_CITIZEN",
+                    "NON_CITIZEN_VALID_EAD",
+                ],
+                "immigration_status_str": ["LEGAL_PERMANENT_RESIDENT"] * 3,
+            }
+        )
+        result, receipt = reconcile_us_immigration_humanitarian_transfer(
+            person,
+            weights=np.ones(3),
+            mutable_rows=np.ones(3, dtype=bool),
+            seed=0,
+            time_period=TIME_PERIOD,
+            controls=_plausible_controls(),
+        )
+        assert result["immigration_status_str"].tolist() == [
+            "DACA",
+            "LEGAL_PERMANENT_RESIDENT",
+            "LEGAL_PERMANENT_RESIDENT",
+        ]
+        assert result["ssn_card_type"].tolist() == person["ssn_card_type"].tolist()
+        assert receipt["special_status_assignments"] == 1
+
+    def test_the_transfer_refuses_donors_whose_card_followed_their_status(
+        self,
+    ) -> None:
+        """Why the pool's ASEC rows keep the stage's cards: with the permit
+        card's value a green card holder who came young breaks the transfer's
+        DACA contract, and with the stage's own card the transfer accepts it."""
+
+        def reconcile(card: str) -> pd.DataFrame:
+            person = _person_table(
+                [
+                    _noncitizen(
+                        CAID=1,
+                        PEINUSYR=19,
+                        A_AGE=29,
+                        ssn_card_type=card,
+                        immigration_status_str="LEGAL_PERMANENT_RESIDENT",
+                    )
+                ]
+            )
+            return reconcile_us_immigration_humanitarian_transfer(
+                person,
+                weights=np.ones(1),
+                mutable_rows=np.zeros(1, dtype=bool),
+                seed=0,
+                time_period=TIME_PERIOD,
+                controls=_plausible_controls(),
+            )[0]
+
+        kept = reconcile("OTHER_NON_CITIZEN")
+        assert kept["ssn_card_type"].tolist() == ["OTHER_NON_CITIZEN"]
+        with pytest.raises(ValueError, match="DACA cohort invariants; invalid_rows=1"):
+            reconcile("NON_CITIZEN_VALID_EAD")
+
+
 def _humanitarian_draws(**targets: float) -> tuple[HumanitarianDraw, ...]:
     """Zero-target draw per category, overridden by keyword (national sums)."""
 
@@ -1533,12 +1819,17 @@ class TestCompositionGate:
                 invalid = gate.details["evidence_derived_status_compatibility"][
                     "invalid_rows"
                 ]
-                if gate_period == stage_period:
-                    assert gate.passed, (stage_period, gate.failures)
-                    assert invalid == 0
-                else:
+                if (stage_period, gate_period) == (2025, 2024):
+                    # A DACA label on a row outside the gate's cohort.
                     assert gate.failures == (cohort_failure,)
                     assert invalid == 1
+                else:
+                    # At 2025 the row labelled in 2024 belongs in the cohort,
+                    # but a green card holder with the permit card's value is
+                    # what every green card holder looks like once the card
+                    # follows the status, so the gate can't tell.
+                    assert gate.passed, (stage_period, gate_period, gate.failures)
+                    assert invalid == 0
 
     def test_fails_when_columns_missing(self) -> None:
         gate = us_immigration_composition_gate(
@@ -2270,7 +2561,9 @@ class TestEntryClockSummaryAndGate:
 
     def test_gate_tolerates_a_pre_776_frame_without_the_clock(self) -> None:
         gate = us_immigration_composition_gate(
-            _composition_frame(), time_period=TIME_PERIOD, controls=_plausible_controls()
+            _composition_frame(),
+            time_period=TIME_PERIOD,
+            controls=_plausible_controls(),
         )
         assert gate.passed, gate.failures
 

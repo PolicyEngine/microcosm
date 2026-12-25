@@ -230,3 +230,30 @@ reports the issue, and the policyengine-us changelog records two fixes. Version
 and 2.29.9 starts the cap from the actual pre-credit tax, with its SALT
 deduction, in any request order
 ([policyengine-us#9741](https://github.com/PolicyEngine/policyengine-us/pull/9741)).
+
+## `ssn_card_type` doesn't tell a green card from a work permit
+
+`ssn_card_type` says what the tax rules need: whether a person's Social
+Security number is valid for work. It doesn't say which document the person
+holds. `immigration_status_str` does.
+
+Green card holders, refugees, people granted asylum or withholding of
+deportation, and people with Temporary Protected Status may work because of
+their status (8 CFR 274a.12(a)). The immigration stage therefore gives them
+`NON_CITIZEN_VALID_EAD`, the same value as a person with a work permit.
+policyengine-us releases before
+[#12889](https://github.com/PolicyEngine/policyengine-us/pull/12889) decide on
+that column alone, and refuse `OTHER_NON_CITIZEN` for the EITC, the child tax
+credit, the education credits and the tip, overtime and senior deductions.
+Releases with #12889 read the status as well and give the same answer for both
+values. `OTHER_NON_CITIZEN` stays on Cuban and Haitian entrants and parolees
+who have no permit card, and `NONE` on undocumented people.
+
+- To find green card holders, use
+  `immigration_status_str == "LEGAL_PERMANENT_RESIDENT"`. The stage also gives
+  that status to people with a work permit who fit no other status.
+- A reform that changes a list of accepted card values can't treat green card
+  holders and permit holders differently.
+- Files built before this change, the ACS people in the local-area release and
+  the multispine pool still carry `OTHER_NON_CITIZEN` for green card holders,
+  refugees and the other statuses above.

@@ -398,6 +398,11 @@ us_immigration_composition_gate
     frame at `POOL_TIME_PERIOD`. It checks the SSN and immigration labels
     against source evidence, cohort rules and weighted population controls,
     and validates the stored entry clock. Its result is `immigration_composition`.
+    The pool's ASEC rows keep the cards that the immigration stage assigns
+    (`feeds_acs_transfer=True`), because the transfer finds DACA recipients by
+    the permit card. A Route A base writes the permit card's value for green
+    card holders, refugees and the other statuses that allow work; the gate
+    reads both by status.
 11. Only after all three gates run does publication write the nullable H5,
     diagnostics, and readiness manifest. Success, failed gate, and exception
     paths each append a durable Logbook spool row beside the output, with the
