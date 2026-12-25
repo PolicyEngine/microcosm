@@ -1,9 +1,8 @@
 """Belgium's pension step: who receives a state pension, and how much.
 
-The package keeps both switches off, because the pinned feed holds neither
-PensionStat's counts nor SFPD's bands by sex. These tests switch them on in memory, on
-the facts of ``be_pensions_on``. Every person and weight here is made up. The tax on
-pensions is in ``test_be_pension_tax``.
+The package keeps both switches off: the generator doesn't write their rows yet. These
+tests switch them on in memory, on the facts of ``be_pensions_on``. Every person and
+weight here is made up. The tax on pensions is in ``test_be_pension_tax``.
 """
 
 from __future__ import annotations
@@ -341,7 +340,7 @@ def test_a_band_that_moved_is_refused(facts):
 
 
 def test_the_generator_writes_no_pension_row_into_the_package():
-    """They wait for a feed that holds the counts and the bands by sex."""
+    """The pinned feed holds their facts. They wait for the step's own release."""
     rows = READ("precal_references")["target_references"]
     contracts = [row["metadata"]["contract_target_id"] for row in rows]
     assert not set(contracts) & set(generator.PENSION_STEP_LABELS)

@@ -1821,10 +1821,9 @@ def jobs_nodes(jobs):
 def jobs_step_released(references, selection):
     """True only when all 360 job rows are active and none is exempt.
 
-    The rows are the switch, so there is no flag to forget. The package holds none of
-    them yet, because the pinned feed lacks ONSS's table 6. This is the only guard on
-    their status: the shared activation check doesn't see the names in a cell's
-    numerator and denominator.
+    The rows are the switch, so there is no flag to forget. The package holds them
+    parked and exempt. This is the only guard on their status: the shared activation
+    check doesn't see the names in a cell's numerator and denominator.
     """
     rows = [
         row
@@ -2066,7 +2065,7 @@ def pension_receipt_released(references, selection):
     """True only when all 72 rate rows are active and none is exempt.
 
     The rows are the switch, so there is no flag to forget. The package holds none of
-    them yet, because the pinned feed lacks PensionStat's counts.
+    them: the generator doesn't write them yet, although the pinned feed has the facts.
     """
     rows, states = _switch_rows(
         references,
@@ -3013,9 +3012,9 @@ def unemployment_nodes(released, pensions=False):
 def unemployment_step_released(precal, targets, selection):
     """True only when the 21 rate rows and ONEM's 2025 target are active.
 
-    The rows are the switch, so there is no flag to forget. The package holds no rate
-    row yet, because the pinned feed lacks ONEM's 2025 facts. Any mix is refused. So
-    is a target that counts anything but the step's flag, over everybody.
+    The rows are the switch, so there is no flag to forget. The package holds them all
+    parked and exempt. Any mix is refused. So is a target that counts anything but the
+    step's flag, over everybody.
     """
     rows = [
         row

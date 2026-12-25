@@ -1,6 +1,6 @@
 """Belgium's unemployment step: who receives the benefit, decided before calibration.
 
-The package keeps the step off, because the pinned feed holds no ONEM fact for 2025.
+The package holds the step's 21 rate rows and ONEM's 2025 target parked and exempt.
 These tests switch it on in memory, on the facts that ``be_unemployment_on`` makes up.
 Every person, weight and count here is made up. The tables are typed by hand.
 """
@@ -429,11 +429,16 @@ def test_the_generator_makes_nothing_without_the_facts():
     old = generator.Inventory([f for f in unemployment_facts() if not _is_2025_onem(f)])
     assert generator.onem_facts(old) is None
     assert generator.unemployment_references(old) == ([], {})
+    # Without 2025's facts the target falls back to 2024's total, parked for good.
     row, label = generator.unemployment_target(old)
-    packaged = READ("target_references")
-    (today,) = (row for row in packaged["target_references"] if row["name"] == TARGET)
-    assert json.dumps(row) == json.dumps(today)
-    assert label == packaged["hierarchy"]["target_labels"][TARGET]
+    assert row["ledger_selector"]["record_set_id"] == (
+        "onem_rva.unemployment.cy2024.complete_unemployment.country"
+    )
+    assert row["period"] == row["ledger_selector"]["period_value"] == 2024
+    assert row["metadata"]["activation_status"] == (
+        "requires_ageing_ruling_and_receipt_binding"
+    )
+    assert label.endswith("2024 monthly average (parked, unaged)")
 
     # Last year's total is still there, under the same specification id.
     facts = unemployment_facts()

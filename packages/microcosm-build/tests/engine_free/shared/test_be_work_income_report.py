@@ -819,12 +819,7 @@ def test_each_run_makes_its_one_change(switch_on, run):
             assert after["description"].endswith(before["description"])
             before["description"] = after["description"]
         if run in _COMBINED:
-            assert before["allowed_value_operations"] == ["identity", "sum"]
-            before["allowed_value_operations"] = [
-                "identity",
-                "sum",
-                "linear_combination",
-            ]
+            assert "linear_combination" in after["allowed_value_operations"]
         if run == "q4_classes":
             labels = before["hierarchy"]["target_labels"]
             pay = "rsz_employed_workers_by_daily_wage_class"
@@ -863,11 +858,17 @@ def test_a_run_declares_the_operations_its_rows_use(switch_on, run):
     used = {
         row.get("value_operation", "identity")
         for row in references["target_references"]
+        if row["metadata"].get("precal_use") == builder.PAY_USE
     }
     assert used <= set(references["allowed_value_operations"])
     assert ("linear_combination" in used) == (run in _COMBINED)
-    # The packaged list stays restricted.
-    assert READ("precal_references")["allowed_value_operations"] == ["identity", "sum"]
+    # The packaged list holds what the unemployment step's rows add, and no more.
+    assert READ("precal_references")["allowed_value_operations"] == [
+        "identity",
+        "sum",
+        "scaled_by_ratio",
+        "linear_combination",
+    ]
 
 
 @pytest.mark.parametrize("run", _RUNS)

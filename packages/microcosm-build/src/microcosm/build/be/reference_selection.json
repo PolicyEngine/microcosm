@@ -190,8 +190,8 @@
         },
         {
           "name": "onem_complete_unemployment_recipients",
-          "activation_status": "requires_ageing_ruling_and_receipt_binding",
-          "reason": "No declared ageing pair: FPB publishes jobseeker levels, not benefit recipients. Chronicle holds no 2025 ONEM/RVA count, so this 2024 count is never fitted. Kept unaged at its 2024 source period. Also needs W3's receipt contract for unemployment."
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
         },
         {
           "name": "fpb_unemployment_benefit_expenditure",
@@ -336,6 +336,1911 @@
           "name": "sfpd_legal_pension_recipients_by_monthly_amount_band__3125_plus",
           "activation_status": "requires_pension_route_d1902",
           "reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__15_19__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__15_19__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__15_19__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__15_19__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__20_24__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__20_24__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__20_24__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__20_24__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__25_29__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__25_29__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__25_29__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__25_29__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__30_34__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__30_34__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__30_34__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__30_34__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__35_39__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__35_39__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__35_39__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__35_39__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__40_44__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__40_44__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__40_44__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__40_44__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__45_49__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__45_49__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__45_49__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__45_49__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__50_54__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__50_54__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__50_54__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__50_54__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__55_59__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__55_59__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__55_59__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__55_59__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__60_64__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__60_64__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__60_64__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__60_64__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__65_69__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__65_69__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__65_69__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__65_69__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__70_plus__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__70_plus__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__70_plus__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__male__70_plus__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__15_19__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__15_19__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__15_19__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__15_19__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__20_24__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__20_24__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__20_24__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__20_24__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__25_29__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__25_29__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__25_29__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__25_29__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__30_34__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__30_34__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__30_34__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__30_34__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__35_39__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__35_39__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__35_39__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__35_39__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__40_44__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__40_44__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__40_44__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__40_44__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__45_49__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__45_49__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__45_49__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__45_49__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__50_54__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__50_54__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__50_54__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__50_54__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__55_59__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__55_59__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__55_59__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__55_59__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__60_64__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__60_64__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__60_64__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__60_64__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__65_69__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__65_69__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__65_69__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__65_69__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__70_plus__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__70_plus__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__70_plus__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be1__female__70_plus__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__15_19__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__15_19__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__15_19__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__15_19__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__20_24__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__20_24__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__20_24__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__20_24__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__25_29__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__25_29__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__25_29__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__25_29__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__30_34__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__30_34__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__30_34__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__30_34__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__35_39__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__35_39__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__35_39__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__35_39__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__40_44__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__40_44__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__40_44__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__40_44__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__45_49__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__45_49__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__45_49__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__45_49__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__50_54__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__50_54__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__50_54__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__50_54__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__55_59__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__55_59__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__55_59__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__55_59__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__60_64__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__60_64__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__60_64__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__60_64__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__65_69__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__65_69__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__65_69__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__65_69__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__70_plus__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__70_plus__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__70_plus__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__male__70_plus__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__15_19__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__15_19__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__15_19__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__15_19__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__20_24__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__20_24__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__20_24__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__20_24__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__25_29__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__25_29__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__25_29__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__25_29__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__30_34__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__30_34__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__30_34__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__30_34__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__35_39__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__35_39__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__35_39__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__35_39__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__40_44__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__40_44__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__40_44__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__40_44__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__45_49__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__45_49__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__45_49__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__45_49__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__50_54__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__50_54__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__50_54__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__50_54__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__55_59__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__55_59__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__55_59__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__55_59__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__60_64__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__60_64__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__60_64__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__60_64__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__65_69__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__65_69__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__65_69__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__65_69__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__70_plus__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__70_plus__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__70_plus__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be2__female__70_plus__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__15_19__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__15_19__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__15_19__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__15_19__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__20_24__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__20_24__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__20_24__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__20_24__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__25_29__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__25_29__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__25_29__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__25_29__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__30_34__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__30_34__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__30_34__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__30_34__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__35_39__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__35_39__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__35_39__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__35_39__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__40_44__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__40_44__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__40_44__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__40_44__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__45_49__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__45_49__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__45_49__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__45_49__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__50_54__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__50_54__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__50_54__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__50_54__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__55_59__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__55_59__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__55_59__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__55_59__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__60_64__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__60_64__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__60_64__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__60_64__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__65_69__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__65_69__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__65_69__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__65_69__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__70_plus__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__70_plus__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__70_plus__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__male__70_plus__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__15_19__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__15_19__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__15_19__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__15_19__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__20_24__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__20_24__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__20_24__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__20_24__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__25_29__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__25_29__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__25_29__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__25_29__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__30_34__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__30_34__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__30_34__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__30_34__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__35_39__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__35_39__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__35_39__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__35_39__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__40_44__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__40_44__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__40_44__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__40_44__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__45_49__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__45_49__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__45_49__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__45_49__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__50_54__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__50_54__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__50_54__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__50_54__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__55_59__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__55_59__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__55_59__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__55_59__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__60_64__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__60_64__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__60_64__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__60_64__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__65_69__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__65_69__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__65_69__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__65_69__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__70_plus__2025q1",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__70_plus__2025q2",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__70_plus__2025q3",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "rsz_employees_by_residence_region_sex_age__be3__female__70_plus__2025q4",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__15_19",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__20_24",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__25_29",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__30_34",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__35_39",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__40_44",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__45_49",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__50_54",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__55_59",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__60_64",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__65_69",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__male__70_plus",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__15_19",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__20_24",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__25_29",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__30_34",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__35_39",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__40_44",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__45_49",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__50_54",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__55_59",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__60_64",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__65_69",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be1__female__70_plus",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__15_19",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__20_24",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__25_29",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__30_34",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__35_39",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__40_44",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__45_49",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__50_54",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__55_59",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__60_64",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__65_69",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__male__70_plus",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__15_19",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__20_24",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__25_29",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__30_34",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__35_39",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__40_44",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__45_49",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__50_54",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__55_59",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__60_64",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__65_69",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be2__female__70_plus",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__15_19",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__20_24",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__25_29",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__30_34",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__35_39",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__40_44",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__45_49",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__50_54",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__55_59",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__60_64",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__65_69",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__male__70_plus",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__15_19",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__20_24",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__25_29",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__30_34",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__35_39",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__40_44",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__45_49",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__50_54",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__55_59",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__60_64",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__65_69",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "statbel_residents_by_region_sex_job_age__be3__female__70_plus",
+          "activation_status": "requires_job_step_release",
+          "reason": "The job step is off. be.jobs.choose reads this row only when all 360 rows of the step are active and none is exempt. Turning them on needs an independent review of the rows."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__brussels__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__brussels__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__flanders__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__flanders__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__wallonia_excl_dg__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__wallonia_excl_dg__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__german_speaking_community__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_jobseekers_by_area_sex__german_speaking_community__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "onem_other_payments",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_jobseekers__be1__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_jobseekers__be1__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_jobseekers__be2__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_jobseekers__be2__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_jobseekers__be3__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_jobseekers__be3__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_other_payments__be1__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_other_payments__be1__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_other_payments__be2__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_other_payments__be2__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_other_payments__be3__male",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
+        },
+        {
+          "name": "statbel_people_18_64_for_other_payments__be3__female",
+          "activation_status": "requires_unemployment_step",
+          "reason": "The unemployment step reads this row before calibration. It runs only when all its rows are active, ONEM's 2025 target is active and the jobs step is on."
         }
       ]
     },

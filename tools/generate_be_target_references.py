@@ -459,7 +459,7 @@ PENSION_REASON = (
 )
 # The job step's rows: employees by where they live over residents, in 72 cells
 # (3 regions, 2 sexes, 12 age bands). be.jobs.choose reads them before calibration.
-# The pinned feed doesn't hold ONSS's table 6 yet, so job_references writes nothing.
+# The package holds the rows parked, by JOB_STATUS.
 JOB_SPEC = "rsz.t6.residence_district.v1"
 JOB_QUARTERS = tuple(f"{POLICY_YEAR}-Q{quarter}" for quarter in (1, 2, 3, 4))
 JOB_SEXES = {"male": "Man-Homme", "female": "Vrouw-Femme"}
@@ -523,35 +523,37 @@ JOB_SENTENCE = (
 # The pension step's rows (be.pensions.*). The package holds none of them: the functions
 # below run on made-up facts in the tests, and build_reference_documents doesn't call
 # them. The labels follow Chronicle's packages sfpd/legal_pension_caseload_2025 and
-# sfpd/pension_amount_bands_2025. The pinned feed holds neither the counts nor the bands
-# by sex, so each constant that carries a label says so.
+# sfpd/pension_amount_bands_2025, and the feed audit in test_be_target_references checks
+# each one against the pinned feed. The feed holds the counts, the residents and the
+# bands by sex. pension_band_references still refuses its bands: the Pensions Service
+# prints fewer than 26 for some careers.
 PENSIONER_RECORD_SET = "pensionstat.2025.gepensioneerden"
-PENSIONER_MEASURE = "aantal"  # not checked against the feed
-PENSIONER_PERIOD = {"type": "month", "value": "2025-01"}  # not checked against the feed
-PENSIONER_SOURCE = "sfpd_pensions"  # not checked against the feed
-PENSIONER_CONCEPT = "pensionstat.gepensioneerden.aantal"  # not checked against the feed
-PENSIONER_SEX = "pensionstat.geslacht"  # not checked against the feed
-PENSIONER_HOME = "pensionstat.woonplaats"  # not checked against the feed
-PENSIONER_AGE_CLASS = "pensionstat.leeftijdsklasse"  # not checked against the feed
-PENSIONER_SCHEME = "pensionstat.stelsel"  # not checked against the feed
-PENSIONER_SEXES = {"female": "V", "male": "M"}  # not checked against the feed
+PENSIONER_MEASURE = "aantal"
+PENSIONER_PERIOD = {"type": "month", "value": "2025-01"}
+PENSIONER_SOURCE = "sfpd_pensions"
+PENSIONER_CONCEPT = "pensionstat.gepensioneerden.aantal"
+PENSIONER_SEX = "pensionstat.geslacht"
+PENSIONER_HOME = "pensionstat.woonplaats"
+PENSIONER_AGE_CLASS = "pensionstat.leeftijdsklasse"
+PENSIONER_SCHEME = "pensionstat.stelsel"
+PENSIONER_SEXES = {"female": "V", "male": "M"}
 # "BUI" (abroad) is published too. No row reads it.
 PENSIONER_HOMES = {
-    "BE1": "BRU",  # not checked against the feed
-    "BE2": "VLA",  # not checked against the feed
-    "BE3": "WAL",  # not checked against the feed
+    "BE1": "BRU",
+    "BE2": "VLA",
+    "BE3": "WAL",
 }
 # The four dimensions that every row adds up, with every value that they may take.
 PENSIONER_ROSTERS = {
-    "pensionstat.burgerlijke_staat": (  # not checked against the feed
+    "pensionstat.burgerlijke_staat": (
         "Gehuwd",
         "Gescheiden",
         "Ongehuwd",
         "Weduwnaar/Weduwe",
     ),
-    "pensionstat.nationaliteit": ("BE", "EU", "N-EU"),  # not checked against the feed
-    "pensionstat.pensioentype": ("OP", "RP", "RP_OP"),  # not checked against the feed
-    PENSIONER_SCHEME: (  # not checked against the feed
+    "pensionstat.nationaliteit": ("BE", "EU", "N-EU"),
+    "pensionstat.pensioentype": ("OP", "RP", "RP_OP"),
+    PENSIONER_SCHEME: (
         "Ambtenaar",
         "Werknemer",
         "Werknemer_Ambtenaar",
@@ -561,16 +563,16 @@ PENSIONER_ROSTERS = {
         "Zelfstandige_Ambtenaar",
     ),
 }
-CIVIL_SERVICE = "Ambtenaar"  # in a scheme's name; not checked against the feed
+CIVIL_SERVICE = "Ambtenaar"  # in a scheme's name
 # Name, PensionStat's classes, first age, age after the last. Statbel's band has the
 # same name.
 PENSION_AGES = (
-    ("60_64", ("b) 60-64",), 60, 65),  # not checked against the feed
-    ("65_69", ("c) 65-69",), 65, 70),  # not checked against the feed
-    ("70_74", ("d) 70-74",), 70, 75),  # not checked against the feed
-    ("75_79", ("e) 75-79",), 75, 80),  # not checked against the feed
-    ("80_84", ("f) 80-84",), 80, 85),  # not checked against the feed
-    ("85_plus", ("g) 85-89", "h) >=90"), 85, None),  # not checked against the feed
+    ("60_64", ("b) 60-64",), 60, 65),
+    ("65_69", ("c) 65-69",), 65, 70),
+    ("70_74", ("d) 70-74",), 70, 75),
+    ("75_79", ("e) 75-79",), 75, 80),
+    ("80_84", ("f) 80-84",), 80, 85),
+    ("85_plus", ("g) 85-89", "h) >=90"), 85, None),
 )
 PENSIONERS_CONTRACT = "pensionstat_legal_pensioners"
 PENSION_RESIDENTS_CONTRACT = "statbel_residents_by_region_sex_pension_age"
@@ -604,13 +606,13 @@ PENSION_BAND_STEP_REASON = (
 )
 # The three careers without a civil-service pension.
 PENSION_CAREERS = (
-    "Zuivere loopbaan werknemer",  # not checked against the feed
-    "Zuivere loopbaan zelfstandige",  # not checked against the feed
-    "Gemengde loopbaan werknemer en zelfstandige",  # not checked against the feed
+    "Zuivere loopbaan werknemer",
+    "Zuivere loopbaan zelfstandige",
+    "Gemengde loopbaan werknemer en zelfstandige",
 )
 PENSION_BAND_SEXES = {
-    "female": "Vrouwen",  # not checked against the feed
-    "male": "Mannen",  # not checked against the feed
+    "female": "Vrouwen",
+    "male": "Mannen",
 }
 # SFPD prints 26 bands of EUR 125, the last open. The rows have 49, the last open too.
 PENSION_BAND_WIDTH, PENSION_SOURCE_BANDS, PENSION_TARGET_BANDS = 125, 26, 49
@@ -891,7 +893,7 @@ DEFERRED_JRC = (
     "jrc-euromod-be-baseline-statistics-2025 is outside the Chronicle be suite "
     "while d1822 (move it to the scorecard, its only consumer) is open; no "
     "reference selects JRC. August took two calibration rows from it: the "
-    "unemployment recipient count, now read from ONEM/RVA's own 2024 count "
+    "unemployment recipient count, now read from ONEM/RVA's own count for 2025 "
     "(a different concept, parked), and the RIS amount and recipient count, "
     "for which the suite holds no source, so no RIS reference exists."
 )
@@ -1381,7 +1383,7 @@ def onem_facts(inventory):
 
 
 def unemployment_target(inventory):
-    """The national ONEM row and its label: 2025's payments, or 2024's until then."""
+    """The national ONEM row and its label: 2025's payments, or 2024's without them."""
 
     shared = {
         "name": UNEMPLOYMENT_TARGET,
@@ -1398,7 +1400,7 @@ def unemployment_target(inventory):
     facts = onem_facts(inventory)
     if facts is None:
         row = _reference(
-            # By record set: the 2025 fact will have the same specification id.
+            # By record set: the 2025 fact has the same specification id.
             inventory.one(
                 f"{_ONEM}unemployment.cy2024.complete_unemployment.country",
                 geography="BE",

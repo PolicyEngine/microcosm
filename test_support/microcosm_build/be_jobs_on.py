@@ -1,8 +1,8 @@
 """Belgium's job step switched on, in memory only and on made-up facts.
 
-The pinned feed holds no ONSS table 6, so the package holds no job row and the step is
-off. ``turn_jobs_on`` lets the generator write its 360 rows from the facts below,
-marks them active in copies, and serves the copies to the builder.
+The package holds the step's 360 rows parked, so the step is off. ``turn_jobs_on`` takes
+them out of copies, lets the generator write its 360 rows from the facts below, marks
+those active, and serves the copies to the builder.
 
 No value here is a published count. ``job_facts`` works each one out from its
 quarter, place, sex and age. The 72 rates all differ, and so do a cell's quarters: no

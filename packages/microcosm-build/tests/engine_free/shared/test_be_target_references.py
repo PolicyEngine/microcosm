@@ -999,7 +999,8 @@ def test_documents_are_value_free_uniquely_named_and_registered():
 
 def test_undecided_rows_say_who_decides_them():
     # Max decided legal pensions, and GRAPA with them (d4553), but that step isn't
-    # built. The rest is the Belgium session's to settle.
+    # built. The rest is the Belgium session's to settle: 360 rows of the job step and
+    # 21 of the unemployment step among them.
     labels = collections.Counter(
         row["metadata"]["method_card_status"]
         for reference_set in SETS
@@ -1008,7 +1009,7 @@ def test_undecided_rows_say_who_decides_them():
     )
     assert labels == {
         "pending_d4553": 26 + 1,
-        "pending_session_decision": 45,
+        "pending_session_decision": 45 + 360 + 21,
     }
     assert generator.SESSION_REVIEWED == COMPARED_LABEL
     for name in (WAGE_DIAGNOSTIC, *COMBINATIONS):
@@ -1041,7 +1042,7 @@ def test_counts_by_family_and_reference_set():
     inventory = _document("reference_inventory.json")["reference_counts"]
     assert {name: counts["total"] for name, counts in inventory.items()} == {
         "target_references.json": 58,
-        "precal_references.json": 565 + 5 + 26,
+        "precal_references.json": 565 + 5 + 26 + 360 + 21,
         "holdout_references.json": 8,
         "diagnostic_references.json": 3,
     }
@@ -1049,6 +1050,8 @@ def test_counts_by_family_and_reference_set():
         "geography_support": 565,
         "wage_distribution": 5,
         "pension_distribution": 26,
+        "employee_rates": 360,
+        "unemployment_receipt": 21,
     }
     assert inventory["target_references.json"]["by_family"] == {
         "demography": 18,
@@ -1263,20 +1266,24 @@ def test_combined_diagnostics_read_their_reviewed_facts():
     """What the two RSZ rows add up, written by hand."""
 
     documents = _documents()
-    rows = {
-        row["name"]: row
-        for document in documents.values()
-        for row in document["target_references"]
-        if _combined(row)
-    }
-    assert rows.keys() == COMBINATIONS.keys()
-    assert _weight_violations(documents) == []
-    # Only this document may weigh operands.
-    assert {
-        reference_set
+    combined = {
+        reference_set: {
+            row["name"]: row for row in document["target_references"] if _combined(row)
+        }
         for reference_set, document in documents.items()
         if "linear_combination" in document["allowed_value_operations"]
-    } == {"diagnostic"}
+    }
+    # Only these two documents may weigh operands. The second holds the unemployment
+    # step's rows of residents, each with its reviewed weight.
+    assert {name: rows.keys() for name, rows in combined.items()} == {
+        "diagnostic": COMBINATIONS.keys(),
+        "precal": RATE_WEIGHTS.keys(),
+    }
+    assert sum(len(rows) for rows in combined.values()) == sum(
+        _combined(row) for reference_set in SETS for row in _rows(reference_set)
+    )
+    assert _weight_violations(documents) == []
+    rows = combined["diagnostic"]
     for row in rows.values():
         assert "expected_member_count" not in row
         assert "record_set_id" not in row["ledger_selector"]
@@ -3000,9 +3007,10 @@ def test_no_operand_reads_a_projection():
         if not _combined(row)
         for operand in row.get("value_operands", ())
     ]
-    # A base operand names no fact: the row's own selector does.
+    # A base operand names no fact: the row's own selector does. ONEM's eight rows of
+    # jobseekers by area are split by two facts each.
     pinned = [operand for operand in operands if operand["role"] != "base"]
-    assert len(pinned) == 2 * (18 + 6)
+    assert len(pinned) == 2 * (18 + 6 + 8)
     assert {operand["assertion"] for operand in pinned} == {"observation"}
     assert not [
         operand
@@ -3925,7 +3933,7 @@ def test_reference_selection_exempts_all_parked_rows():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
         "target_references": 40,
-        "precal_references": 26,
+        "precal_references": 26 + 360 + 21,
         "holdout_references": 6,
         "diagnostic_references": 0,
     }
@@ -4086,7 +4094,8 @@ def test_jrc_is_deferred_and_august_gaps_are_named():
     onem = next(
         row for row in _rows() if row["name"] == "onem_complete_unemployment_recipients"
     )
-    assert onem["metadata"]["activation_status"].startswith("requires_ageing_ruling")
+    assert onem["metadata"]["activation_status"] == "requires_unemployment_step"
+    assert onem["period"] == 2025
 
 
 def test_unemployment_choice_names_the_larger_line():
@@ -4181,7 +4190,23 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
         document = _document(name)
         for row in document["target_references"]:
             if _combined(row):
-                continue  # The next test compiles these.
+                if name == SETS["diagnostic"]:
+                    continue  # The next test compiles these.
+                cells = [_matched(item, by_record_set) for item in _selectors(row)]
+                assert {len(cell) for cell in cells} == {1}, row["name"]
+                (reference,) = _parsed([_executable(row)], document["hierarchy"])
+                (spec,) = compile_ledger_target_references(
+                    [fact for (fact,) in cells], [reference], country="be"
+                ).specs
+                weights = [operand["weight"] for operand in row["value_operands"]]
+                assert spec.value == pytest.approx(
+                    math.fsum(
+                        weight * float(fact["value"])
+                        for weight, (fact,) in zip(weights, cells, strict=True)
+                    ),
+                    rel=1e-12,
+                )
+                continue
             base = _matched(row["ledger_selector"], by_record_set)
             pins = row["ledger_selector"].get("dimension_values", {})
             rosters = [value for value in pins.values() if isinstance(value, list)]
@@ -4216,11 +4241,64 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
                     total * float(numerator["value"]) / float(denominator["value"]),
                     rel=1e-12,
                 )
+            elif row.get("value_operation") == "scaled_by_ratio":
+                (above,), (below,) = (
+                    _matched(selector, by_record_set)
+                    for selector in list(_selectors(row))[1:]
+                )
+                assert spec.value == pytest.approx(
+                    float(base[0]["value"])
+                    * float(above["value"])
+                    / float(below["value"]),
+                    rel=1e-12,
+                )
             elif row.get("value_operation") == "sum":
                 assert spec.metadata["ledger_member_fact_count"] == str(expected)
                 assert spec.value == math.fsum(float(fact["value"]) for fact in base)
             else:
                 assert spec.value == float(base[0]["value"])
+
+
+def test_the_pension_steps_labels_are_the_feeds(artifact):
+    """The package holds none of the step's rows, so no other test reads these."""
+
+    inventory = generator.Inventory(artifact.facts)
+    facts = inventory.cells(
+        generator.PENSIONER_RECORD_SET, measure=generator.PENSIONER_MEASURE
+    )
+    measures = [fact["observed_measure"] for fact in facts]
+    assert {item["source_name"] for item in measures} == {generator.PENSIONER_SOURCE}
+    assert {item["source_concept"] for item in measures} == {
+        generator.PENSIONER_CONCEPT
+    }
+    assert all(fact["period"] == generator.PENSIONER_PERIOD for fact in facts)
+    printed = {
+        name: {fact["dimensions"][name] for fact in facts}
+        for name in facts[0]["dimensions"]
+    }
+    ages = [label for _, labels, *_ in generator.PENSION_AGES for label in labels]
+    assert printed == {
+        generator.PENSIONER_SEX: {*generator.PENSIONER_SEXES.values()},
+        # People abroad and people under 60 are published too.
+        generator.PENSIONER_HOME: {*generator.PENSIONER_HOMES.values(), "BUI"},
+        generator.PENSIONER_AGE_CLASS: {*ages, "a) <60"},
+        **{name: set(values) for name, values in generator.PENSIONER_ROSTERS.items()},
+    }
+    schemes = printed[generator.PENSIONER_SCHEME]
+    assert generator.CIVIL_SERVICE in schemes
+    # The rate rows check each label's region, and Statbel's residents from 60.
+    assert len(generator.pension_rate_references(inventory)) == 72
+
+    bands = [
+        fact["dimensions"]
+        for fact in artifact.facts
+        if generator.PENSION_BAND in fact["dimensions"]
+        and fact["observed_measure"]["source_measure_id"] == "recipients"
+    ]
+    for career in generator.PENSION_CAREERS:
+        for sex in generator.PENSION_BAND_SEXES.values():
+            cohort = generator.PENSION_COHORT | {"sfpd.career": career, "sfpd.sex": sex}
+            assert any(cohort.items() <= read.items() for read in bands), (career, sex)
 
 
 def test_combined_diagnostics_compile_to_their_reviewed_values(artifact, by_record_set):

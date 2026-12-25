@@ -1,7 +1,7 @@
 """Belgium's pension step switched on, in memory only and on made-up facts.
 
-The pinned feed holds neither PensionStat's counts nor SFPD's bands by sex, so the
-package holds no active pension row and the step is off. ``turn_pensions_on`` starts
+The generator doesn't write the step's rows into the package yet, although the pinned
+feed holds their facts. So the step is off. ``turn_pensions_on`` starts
 from the job step switched on (``be_jobs_on``). It lets the generator write the 72 rate
 rows, and with ``amounts`` the 98 band rows too, from the facts below, marks them active
 in copies, and serves the copies to the builder. With ``unemployment`` it starts from
