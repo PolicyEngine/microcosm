@@ -1,0 +1,7 @@
+{
+"p0": {"tables": true},
+"p1": {"year": 2026, "cuts": 16, "runs": ["base", "fix", "fix+full", "fix+cash", "cash"]},
+"p2": {"year": 2026, "cuts": 16, "runs": ["base", "one", "one+age", "few", "fix+one+age"]},
+"p3": {"year": 2024, "cuts": 16, "runs": ["base", "fix", "fix+full", "fix+cash", "one+age"]},
+"p4": {"year": 2024, "cuts": 2, "sample": 25, "runs": ["base", "fix", "fix+full", "fix+cash", "cash", "one", "one+age", "few", "fix+one+age"]}
+}
