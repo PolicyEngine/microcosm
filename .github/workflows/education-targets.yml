@@ -1,0 +1,92 @@
+name: US targets with education (test copy)
+
+# Test-only: build the branch's own facts file from Chronicle, check its hash,
+# and compile the targets with the education option on. Never merged.
+on:
+  push:
+    branches: ["us-tests-education-targets-*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  feed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      US: packages/microcosm-build/src/microcosm/build/us
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: scope
+        run: echo "commit=$(jq -r .source_commit "$US/chronicle_feed_scope.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: PolicyEngine/chronicle
+          ref: ${{ steps.scope.outputs.commit }}
+          path: chronicle
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: |
+          mv chronicle "$RUNNER_TEMP/chronicle"
+          df -h "$RUNNER_TEMP"
+          python3 .github/education-targets/build_feed_main.py \
+            --chronicle-root "$RUNNER_TEMP/chronicle" \
+            --chronicle-command "uv run --frozen --python 3.13 chronicle" \
+            --scope "$US/chronicle_feed_scope.json" \
+            --out "$RUNNER_TEMP/feed" --skip-artifact --slim
+          sha256sum "$RUNNER_TEMP/feed/consumer_facts.jsonl"; wc -lc "$RUNNER_TEMP/feed/consumer_facts.jsonl"
+          echo "525e2027db281968c78c999e03521c3dadd7b16dc4e395ff8a12009ce98f868d  $RUNNER_TEMP/feed/consumer_facts.jsonl" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: feed
+          path: ${{ runner.temp }}/feed/consumer_facts.jsonl
+          compression-level: 9
+          retention-days: 21
+
+  targets:
+    needs: feed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - commit: a9cd2a757a2c48ee6907c9ffd86233438d24b9c5
+            want: 6790
+          - commit: 1b92c86ea720bb844631cb2379c111c1d9144ae2
+            want: 6892
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: here
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          path: branch
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: feed
+          path: feed
+      - working-directory: branch
+        run: uv sync --all-packages --locked --extra us
+      - name: Compile the national and state targets with education on
+        working-directory: branch
+        run: uv run --no-sync python ../here/.github/education-targets/surface_on.py . ../feed/consumer_facts.jsonl ${{ matrix.want }}
+      - name: Run the branch's own check of every education cell
+        if: ${{ !cancelled() }}
+        working-directory: branch/experiments/us-feed-00151520-s1501
+        run: uv run --no-sync python check_attainment.py "$GITHUB_WORKSPACE/feed/consumer_facts.jsonl" > "$RUNNER_TEMP/now.json" && diff "$RUNNER_TEMP/now.json" attainment_comparison.json && echo "SAME as the committed comparison"
