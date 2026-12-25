@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_start_receipts.py
+# rule: s-43
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_start_receipts.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_start_receipts.py
+@@ -93,7 +93,6 @@
+     "social_security_dependents",
+     "social_security_survivors",
+     "rental_income",
+-    "farm_rent_income",
+     "estate_income",
+     "partnership_income",
+     "s_corp_income",

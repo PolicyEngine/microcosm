@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-11
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -174,6 +174,9 @@
+         },
+     }
+     values = frame.table("person")[_FARM_RENT].mask(cleared, 0.0)
++    if "rental_income" in frame.table("person"):
++        rent = frame.table("person")["rental_income"].mask(cleared, 0.0)
++        frame = frame.with_columns("person", rental_income=rent)
+     return frame.with_columns("person", **{_FARM_RENT: values}), receipt
+ 
+ 

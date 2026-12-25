@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-28
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
+@@ -757,7 +757,7 @@
+         # Local lane only: the draw gives farm rent to too many ACS returns.
+         # After the dependents' step, the last one that changes farm rent.
+         adjusted, farm_rent_receipt = with_acs_local_farm_rent_holders(
+-            transferred.frame, farm_rent_donor
++            transferred.frame, farm_rent_returns(transferred.frame)
+         )
+         transferred = replace(transferred, frame=adjusted)
+         del adjusted, farm_rent_donor

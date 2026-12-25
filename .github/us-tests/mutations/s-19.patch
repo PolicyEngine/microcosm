@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-19
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -183,7 +183,7 @@
+     if not isinstance(receipt, Mapping):
+         return ["Missing farm rent holder receipt."]
+     failures = []
+-    if receipt.get("method") != ACS_LOCAL_FARM_RENT_HOLDERS_METHOD:
++    if False:
+         failures.append(
+             f"The receipt's method isn't {ACS_LOCAL_FARM_RENT_HOLDERS_METHOD}."
+         )

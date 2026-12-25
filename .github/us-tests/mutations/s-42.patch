@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine_legacy_builder.py packages/microcosm-build/tests/engine_free/us/test_us_acs_block_location.py
+# rule: s-42
+--- a/tools/_legacy/build_us_acs_multispine_base.py
++++ b/tools/_legacy/build_us_acs_multispine_base.py
+@@ -1137,7 +1137,6 @@
+     summary.update(tax_scale)
+     summary.update(snap_assets)
+     summary.update(dependent_income)
+-    summary.update(farm_rent_holders)
+     summary.update(ssi_disability)
+     summary.update(voluntary_filing)
+     summary["local_esi_premiums"] = local_esi_premiums

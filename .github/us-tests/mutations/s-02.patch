@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-02
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -147,6 +147,7 @@
+         output=_FARM_RENT,
+         diagnostics=record,
+         salt=ACS_LOCAL_FARM_RENT_HOLDERS_SALT,
++        keep_first=np.abs(returns.amounts) > np.median(np.abs(returns.amounts)),
+     )
+     for leg, sign in _LEGS.items():
+         if record["donor_rates"][leg] == 0:

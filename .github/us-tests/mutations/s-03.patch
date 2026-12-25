@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-03
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -146,7 +146,6 @@
+         donor.weights,
+         output=_FARM_RENT,
+         diagnostics=record,
+-        salt=ACS_LOCAL_FARM_RENT_HOLDERS_SALT,
+     )
+     for leg, sign in _LEGS.items():
+         if record["donor_rates"][leg] == 0:

@@ -1,0 +1,20 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-31
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
+@@ -429,7 +429,6 @@
+                 "(microcosm#1712)."
+             )
+         require_acs_snap_asset_donor(base)
+-    farm_rent_donor = farm_rent_returns(base) if farm_rent_holders else None
+     raw_acs, loader_metadata = build_acs_pums_unit_frame(
+         source,
+         chunksize=chunksize,
+@@ -752,6 +751,7 @@
+         )
+         transferred = replace(transferred, frame=adjusted)
+         del adjusted
++    farm_rent_donor = farm_rent_returns(base) if farm_rent_holders else None
+     farm_rent_receipt = None
+     if farm_rent_donor is not None:
+         # Local lane only: the draw gives farm rent to too many ACS returns.

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-07
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -153,7 +153,7 @@
+             # The rule keeps the return that crosses the target, also at zero.
+             # On the national base the pin clears it. There's no pin here.
+             removed |= sign * returns.amounts > 0
+-    cleared = removed[returns.unit] & returns.filer & (returns.person_amounts != 0)
++    cleared = removed[returns.unit] & (returns.person_amounts != 0)
+     dependents = ~returns.filer & (returns.person_amounts != 0)
+     person_weights = returns.weights[returns.unit]
+     receipt = {

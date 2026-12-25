@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-14
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -154,6 +154,7 @@
+             # On the national base the pin clears it. There's no pin here.
+             removed |= sign * returns.amounts > 0
+     cleared = removed[returns.unit] & returns.filer & (returns.person_amounts != 0)
++    cleared &= frame.table("person")[_ROLE].eq("HEAD").to_numpy()
+     dependents = ~returns.filer & (returns.person_amounts != 0)
+     person_weights = returns.weights[returns.unit]
+     receipt = {

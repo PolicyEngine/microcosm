@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-26
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -254,7 +254,7 @@
+         share = details["donor"]["rates"][leg]
+         kept = returns.weights[acs & (sign * returns.amounts > 0)]
+         spare = kept.max(initial=0.0) / returns.weights[acs].sum() if share else 0.0
+-        if details["acs"]["rates"][leg] > (share + spare) * (1 + 1e-9):
++        if False:
+             failures.append(
+                 f"acs: {leg} farm rent is more common than on the donor's returns "
+                 f"({details['acs']['rates'][leg]} against {share})."

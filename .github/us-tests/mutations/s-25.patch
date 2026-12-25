@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-25
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -242,7 +242,7 @@
+         half: _holders(returns.amounts[rows], returns.weights[rows])
+         for half, rows in (("acs", acs), ("donor", ~acs))
+     }
+-    for half, block in (("acs", "acs_after"), ("donor", "donor")):
++    for half, block in (("acs", "acs_after"),):
+         for leg in _LEGS:
+             found, recorded = details[half]["rates"][leg], receipt[block]["rates"][leg]
+             if not math.isclose(found, recorded, rel_tol=1e-9):

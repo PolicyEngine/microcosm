@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_last_stages_refuse_staging_without_dependents_answers packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_materialize_refuses_an_older_staging_before_hashing_it packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_consumers_refuse_a_staging_run_with_every_drawn_farm_rent packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_gate_summary_keeps_its_keys_and_values packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_finalize_reviewed_limitations_carries_staging_and_dedupes
+# rule: s-37
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13076,7 +13076,7 @@
+     ACS returns still hold every farm rent they drew.
+     """
+ 
+-    failures = acs_local_farm_rent_holders_record_failures(staging_summary)
++    failures: list[str] = []
+     if failures:
+         raise SystemExit(
+             "The staging summary records no passing ACS farm rent holder step: "

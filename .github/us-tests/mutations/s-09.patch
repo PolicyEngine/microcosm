@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_farm_rent_holders.py
+# rule: s-09
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_farm_rent_holders.py
+@@ -143,7 +143,7 @@
+         returns.weights,
+         frame.table("tax_unit")["tax_unit_id"].to_numpy(),
+         donor.amounts,
+-        donor.weights,
++        np.ones_like(donor.weights),
+         output=_FARM_RENT,
+         diagnostics=record,
+         salt=ACS_LOCAL_FARM_RENT_HOLDERS_SALT,
