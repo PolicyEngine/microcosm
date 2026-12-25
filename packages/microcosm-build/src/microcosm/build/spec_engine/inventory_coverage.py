@@ -411,12 +411,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23",
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": "b681f7f99d09be1ade4917f4d15666968b04d97c6d15ffe76816018061b53eac",
+    "full_checkpoint": '6aff9e992f6d368467a90ed001d4207f3ab02b2c02fee1d8e8b33987137ba19e',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": "6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": "59abbec6f95573bd647ffd718531e42a246c2d153be0037009771f5a9d0cda3f",
+    "late_resource_semantics": '5b30c2d162333723e3ad66ceaf467c546436e0583300f9727ac32914418f74fe',
     "late_schedule": "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -563,9 +563,9 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": "432fb1c6236a32ec6983e5f372174fe06bebb9c0219e5f5c207e5fa21b5bcb47",
-    "seed_protocol": "e09d978336448c6ca5131e9754fa0d79559cc3ff9965f4215648fec94b93caf1",
-    "source_manifest": "a90ac8974adbe781c7ec16a33984b4a256954010aee6889423f8279d3ed77ec9",
+    "seed_map": '9cf5e519b0980bbdae616613e136f1ad7e9fc0d082108fe1e126160ebfe381ef',
+    "seed_protocol": '96ff5ca735a4d01d602348d86c48cf925a92b06b2f6bf9e8a2db40467822a437',
+    "source_manifest": '61e94ef9472dc2b49dcb889b320a43a1fa432ed7691ccfe1ff8bb4d230e8b78f',
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
