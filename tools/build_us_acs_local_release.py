@@ -4311,15 +4311,31 @@ def _recorded_verdict_taken(verdict: object, mode: CheckGroupMode) -> bool:
     return isinstance(verdict.get("passed"), bool)
 
 
+#: Finalize's checks that stop it in every mode, ``--checks report`` and
+#: ``skip`` included, by finalize's name for each and by its entry's id. They
+#: stopped it in every mode while finalize's own code decided them, and still
+#: do as the entries ``us_local_calibration`` and ``us_local_consumer_ready``
+#: (2.1 · 5).
+_FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE = frozenset(
+    {
+        "calibration",
+        "consumer_ready",
+        "us_local_calibration",
+        "us_local_consumer_ready",
+    }
+)
+
+
 def _blocker_a_relaxed_run_packages(name: object) -> bool:
     """Whether package takes a finalized summary that names ``name`` among
     its blockers, under ``--checks report`` or ``skip``: an entry of the
     part, which the run recorded as failed, by finalize's name for its gate
-    or, for an earlier step's, by its id, or the skip itself. Calibration,
-    consumer readiness and the district ESS check under
-    ``--district-ess-gate-blocking`` are checks this code decides, which stop
-    finalize in every mode."""
+    or, for an earlier step's, by its id, or the skip itself. Calibration and
+    consumer readiness never are
+    (:data:`_FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE`)."""
 
+    if name in _FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE:
+        return False
     return (
         name in _FINALIZE_GATE_ENTRIES
         or name in _local_entry_ids()
@@ -13719,6 +13735,19 @@ def do_finalize(args) -> None:
         ),
         stage_results,
     )
+    # A skipped run evaluates no entry, but these two stop finalize in every
+    # mode (_FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE), so finalize decides
+    # them itself, as it did before they were entries.
+    decided_by_finalize: dict[str, GateResult] = {}
+    if checks_mode == "skip":
+        calibration_gate = _calibration_result_gate(
+            diagnostics, target_loss_cap=args.target_loss_cap
+        )
+        consumer_ready_gate = _consumer_readiness_gate(consumer_export, spine_qa)
+        decided_by_finalize = {
+            "calibration": calibration_gate,
+            "consumer_ready": consumer_ready_gate,
+        }
     gates = {
         "acs_local_hours_signal": {
             "passed": local_hours_gate.passed,
@@ -14050,6 +14079,7 @@ def do_finalize(args) -> None:
             "consumer_ready",
         )
         if _FINALIZE_GATE_ENTRIES[name] in blocked
+        or (name in decided_by_finalize and not decided_by_finalize[name].passed)
     ]
     if _FINALIZE_GATE_ENTRIES["us_block_location_gate"] in blocked:
         hard_failures.append("us_block_location_gate")
@@ -14101,9 +14131,9 @@ def do_finalize(args) -> None:
         f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
     )
     _decide_finalize_stages(hint=blocked_message)
-    # Under --checks report or skip, only a blocker this code decides stops
-    # finalize; the entries' failures and the skip are recorded in the
-    # summary, which is not simulation_ready.
+    # Under --checks report or skip, only calibration, consumer readiness and
+    # a blocker that is no entry stop finalize; the other entries' failures
+    # and the skip are recorded in the summary, which is not simulation_ready.
     stopping = (
         hard_failures
         if checks_mode == "enforce"
