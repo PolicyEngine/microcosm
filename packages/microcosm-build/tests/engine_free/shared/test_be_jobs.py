@@ -1670,6 +1670,7 @@ def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):
         receipt=receipt,
         controls=controls,
         annual_factor=READ("earnings_bands")["annual_factor"],
+        internal=True,
     )
     # Every run keeps the cells and the numbers, so each cell gets its number.
     for marks in found["marks"]["A"]["runs"].values():

@@ -172,7 +172,8 @@ def _given(people, controls=False, **changes):
 
 
 def _report(people, **changes):
-    given = _given(people, **changes)
+    """Every figure, unless a test asks for the file that may be published."""
+    given = {"internal": True} | _given(people, **changes)
     return report.jobs_report(given.pop("person"), given.pop("household"), **given)
 
 
@@ -205,19 +206,20 @@ def test_mark_a_allows_the_heaviest_persons_weight(last, wanted, distance, verdi
     # Nobody under 15 is in a cell.
     people += [{"starting": 5_000, "age": 14}]
     result = _report(people)
-    assert _main(result, "A") == {
+    lines = _lines(result, "A")
+    assert lines.pop("be2__male__40_44") == {
+        "name": "be2__male__40_44",
+        "model": 750,
+        "published": wanted,
+        "distance": distance,
+        "limit": 250,
         "verdict": verdict,
-        "lines": [
-            {
-                "name": "be2__male__40_44",
-                "model": 750,
-                "published": wanted,
-                "distance": distance,
-                "limit": 250,
-                "verdict": verdict,
-            }
-        ],
     }
+    # The other 71 cells hold nobody, so the mark can miss but it can't pass.
+    assert len(lines) == 71
+    assert {line["verdict"] for line in lines.values()} == {"not measured"}
+    whole = {"pass": "not measured", "miss": "miss"}[verdict]
+    assert _main(result, "A")["verdict"] == whole
     assert result["marks"]["A"]["weights"] == "starting"
 
 
@@ -249,6 +251,29 @@ def test_counts_that_equal_the_published_ones_pass():
     }
     found = {name: line["published"] for name, line in _lines(result, "C").items()}
     assert found == dict.fromkeys(AGES, 3_000) | {"65_and_over": 6_000}
+
+
+@pytest.mark.parametrize("internal", [True, False])
+def test_mark_a_names_a_cell_that_holds_nobody(internal):
+    empty = {"region": "BE3", "sex": "female", "age": 65}
+    people = [
+        person
+        for person in _country()
+        if any(person[name] != value for name, value in empty.items())
+    ]
+    assert len(people) == 2 * 71
+    result = _report(people, internal=internal)
+    assert _main(result, "A")["verdict"] == "not measured"
+    lines = _lines(result, "A")
+    assert len(lines) == 72
+    assert lines.pop("be3__female__65_69") == {
+        "name": "be3__female__65_69",
+        **dict.fromkeys(("model", "published", "distance", "limit")),
+        "verdict": "not measured",
+    }
+    assert {line["verdict"] for line in lines.values()} == {"pass"}
+    # The first class fills each cell that holds people, and only those.
+    assert result["first_class"].startswith("In 71 of 72 cells")
 
 
 @pytest.mark.parametrize(
@@ -706,10 +731,10 @@ def test_the_report_counts_the_cells_that_the_first_class_fills():
         {"starting": 500, "code": 3},
     ]
     # Class 2 fills this cell, so class 1 alone doesn't.
-    assert _report(alone)["first_class"].startswith("In 71 of 72 cells")
-    # The other 70 cells hold nobody and want nobody.
+    assert _report(alone)["first_class"].startswith("In 0 of 72 cells")
+    # The other 70 cells hold nobody, so nobody fills them.
     assert result["first_class"] == (
-        "In 71 of 72 cells the first class alone fills the cell. There the US answers "
+        "In 1 of 72 cells the first class alone fills the cell. There the US answers "
         "decide little: a random number chooses among people who all had a job at the "
         "US interview."
     )
@@ -764,6 +789,248 @@ def test_the_groups_that_no_mark_shows():
 
 
 # ---------------------------------------------------------------------------
+# Small groups
+# ---------------------------------------------------------------------------
+
+HIDDEN = "withheld"
+
+
+def _verdicts(result):
+    """Every verdict in the report, in order."""
+    found = []
+
+    def walk(item):
+        if isinstance(item, dict):
+            found.extend(value for key, value in item.items() if key == "verdict")
+        for value in item.values() if isinstance(item, dict) else item:
+            if isinstance(value, dict | list):
+                walk(value)
+
+    walk(result)
+    return found
+
+
+@pytest.mark.parametrize(("count", "shown"), [(999, False), (1_000, True)])
+def test_figures_for_fewer_than_1000_surveyed_people_are_withheld(count, shown):
+    """The weights add up to far more than 1,000 either way: only rows count."""
+    people = [{"pay": LOW, "starting": 5, "calibrated": 7, "owed": 50_000}] * count
+    full, result = _report(people), _report(people, internal=False)
+
+    def check(find, value):
+        assert find(full) == pytest.approx(value)
+        assert find(result) == (find(full) if shown else HIDDEN)
+
+    cell = "be2__male__40_44"
+    place = [row["cell"] for row in full["cells"]].index(cell)
+    for key, value in (
+        ("model", 5 * count),
+        ("published", 2.5 * count),
+        ("distance", 2.5 * count),
+    ):
+        check(lambda found, key=key: _lines(found, "A")[cell][key], value)
+    for mark, name in (
+        *(("B", name) for name in ("country", "be2", "male")),
+        ("C", "40_44"),
+    ):
+        check(
+            lambda found, at=(mark, name): _lines(found, at[0])[at[1]]["model"],
+            7 * count,
+        )
+        line = _lines(result, mark)[name]
+        assert (line["distance"] == HIDDEN) != shown
+        assert line["published"] > 0 and line["limit"] > 0
+    for name in ("overall, starting weights", "overall, calibrated weights"):
+        check(lambda found, name=name: _lines(found, "D")[name]["model"], 0)
+    for mark, name in (("H", "18_to_59"), ("I", "male"), ("J", "30_to_49")):
+        check(lambda found, at=(mark, name): _lines(found, at[0])[at[1]]["model"], 0)
+        check(
+            lambda found, at=(mark, name): _main(found, at[0])["at_starting_weights"][
+                at[1]
+            ],
+            0,
+        )
+    check(lambda found: found["cells"][place]["wanted"], 2.5 * count)
+    check(lambda found: found["cells"][place]["got"], 5 * count)
+    for key in ("available", "taken"):
+        check(
+            lambda found, key=key: found["cells"][place]["classes"][0][key], 5 * count
+        )
+    check(lambda found: found["groups"]["pay"]["total"], 7 * count * LOW)
+    check(lambda found: found["groups"]["pay"]["mean_by_region"]["BE2"], LOW)
+    above = "contributions_above_earnings"
+    check(lambda found: found["groups"][above]["people"], 7 * count)
+    check(lambda found: found["groups"][above]["contributions"], 7 * count * 50_000)
+    # The heaviest person is one person. Groups that hold nobody aren't small.
+    assert _lines(full, "A")[cell]["limit"] == 5
+    assert _lines(result, "A")[cell]["limit"] == HIDDEN
+    assert _lines(result, "B")["be1"]["model"] == 0
+    assert result["groups"]["loss_and_not_barred"]["people"] == 0
+    assert result["cells"][0] == full["cells"][0]
+    # The published rate and every verdict stay.
+    assert result["cells"][place]["rate"] == 0.5
+    assert _verdicts(result) == _verdicts(full)
+    assert "miss" in _verdicts(result)
+
+
+@pytest.fixture
+def small_is_under_10(monkeypatch):
+    """The same rule with a lower limit, so the tables stay short."""
+    monkeypatch.setattr(report, "SMALLEST_GROUP", 10)
+
+
+def _shown(result, mark):
+    return [
+        name for name, line in _lines(result, mark).items() if line["model"] != HIDDEN
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sizes", "shown"),
+    [
+        ((10, 10, 10), ["country", "be1", "be2", "be3"]),
+        # The country less BE1 and BE2 is BE3, so BE2 goes too.
+        ((20, 15, 9), ["country", "be1"]),
+        # The country less BE1 is six people of BE2 and BE3 together.
+        ((20, 3, 3), ["country"]),
+        # Ten people of BE2 and BE3 together aren't a small group.
+        ((20, 5, 5), ["country", "be1"]),
+    ],
+)
+@pytest.mark.usefixtures("small_is_under_10")
+def test_a_subtraction_cannot_give_a_withheld_region_back(sizes, shown):
+    people = [
+        {"region": region, "pay": 20_000}
+        for region, size in zip(("BE1", "BE2", "BE3"), sizes, strict=True)
+        for _ in range(size)
+    ]
+    result = _report(people, internal=False)
+    assert _shown(result, "B") == [*shown, "male", "female"]
+    regions = [name.upper() for name in shown[1:]]
+    pay = result["groups"]["pay"]
+    assert pay["total"] == 20_000 * sum(sizes)
+    means = pay["mean_by_region"].items()
+    assert [name for name, mean in means if mean != HIDDEN] == regions
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_a_subtraction_cannot_give_a_withheld_age_band_back():
+    """65 and over is the sum of two bands, and the country is the sum of all."""
+
+    def shown(young, middle, old, oldest):
+        sizes = {20: young, 40: middle, 65: old, 70: oldest}
+        people = [
+            {"age": age, "pay": 20_000}
+            for age, size in sizes.items()
+            for _ in range(size)
+        ]
+        found = _shown(_report(people, internal=False), "C")
+        held = ("20_24", "40_44", "65_69", "70_plus", "65_and_over")
+        return [name for name in held if name in found]
+
+    assert shown(20, 20, 12, 9) == ["20_24", "40_44", "65_and_over"]
+    # Six people are 65 and over: the country less both other bands.
+    assert shown(20, 20, 3, 3) == ["20_24"]
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_a_subtraction_cannot_give_a_withheld_class_back():
+    def cell(*sizes):
+        """For each class, how many people have a job and how many have none."""
+        people = [
+            {"code": code, "pay": pay}
+            for code, taken, left in sizes
+            for pay, size in ((20_000, taken), (0, left))
+            for _ in range(size)
+        ]
+        result = _report(people, internal=False)
+        row = next(row for row in result["cells"] if row["cell"] == "be2__male__40_44")
+        shown = {
+            item["class"]: (item["available"], item["taken"])
+            for item in row["classes"]
+            if item["available"]
+        }
+        return row["wanted"], row["got"], shown
+
+    # Four people of class 2 have a job. Class 1 is taken whole, so its size gives
+    # them, and the size of class 2 gives the size of class 1.
+    both = (HIDDEN, HIDDEN)
+    assert cell((1, 30, 0), (2, 4, 40)) == (37, 34, {1: both, 2: both})
+    # Four people of class 2 are left without a job.
+    assert cell((1, 30, 0), (2, 40, 4), (3, 0, 40)) == (
+        57,
+        70,
+        {1: (30, 30), 2: (HIDDEN, 40), 3: (HIDDEN, 0)},
+    )
+    # Four people of the cell have no job.
+    assert cell((1, 30, 4)) == (17, HIDDEN, {1: (34, HIDDEN)})
+    # Four people are barred.
+    assert cell((1, 30, 20), (9, 0, 4)) == (27, 30, {1: (HIDDEN, 30)})
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_a_linked_percentage_is_withheld():
+    def mothers(lone, lone_idle, paired, paired_idle):
+        people = []
+        for size, works, partner in (
+            (lone, True, False),
+            (lone_idle, False, False),
+            (paired, True, True),
+            (paired_idle, False, True),
+        ):
+            for _ in range(size):
+                id_ = len(people) + 1
+                people += _mother(id_, id_, 1, works=works, partner=partner)
+        return _shown(_report(people, internal=False), "G")
+
+    assert mothers(10, 10, 10, 10) == ["lone_less_partnered", "lone", "partnered"]
+    # The gap and one percentage would give the other.
+    assert mothers(10, 9, 10, 10) == ["partnered"]
+    assert mothers(10, 10, 9, 10) == ["lone"]
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_high_pay_at_65_and_over_does_not_follow_from_the_other_ages():
+    def shown(old):
+        people = [
+            {"age": age, "sex": sex, "pay": pay}
+            for age, sex, pay in product((25, 40, 55), ("male", "female"), (HIGH, LOW))
+            for _ in range(10)
+        ]
+        people += [{"age": 65, "pay": HIGH}] * old + [{"age": 65, "pay": LOW}] * 10
+        result = _report(people, internal=False)
+        return len(_shown(result, "I")), len(_shown(result, "J"))
+
+    assert shown(10) == (2, 3)
+    assert shown(9) == (2, 2)
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_a_comparison_of_runs_is_withheld_with_its_lines():
+    chance = ("random_in_cell",)
+    people = _three_runs(G=chance, I=chance, J=chance)
+    full = _report(people, controls=True)
+    result = _report(people, controls=True, internal=False)
+    for mark, line in result["against_random"]["marks"].items():
+        verdict = full["against_random"]["marks"][mark]["verdict"]
+        assert line == {"main": HIDDEN, "random_in_cell": HIDDEN, "verdict": verdict}
+    assert full["order"]["note"] == report.SAME_ORDER
+    order = result["order"]
+    assert order["largest_difference"] == order["note"] == HIDDEN
+    assert _verdicts(result) == _verdicts(full)
+    # Ten of each are enough to show all of it.
+    crowd = [person for person in people if "home" not in person] * 10
+    full = _report(crowd, controls=True)
+    result = _report(crowd, controls=True, internal=False)
+    for mark in "IJ":
+        line = result["against_random"]["marks"][mark]
+        assert line == full["against_random"]["marks"][mark]
+
+
+def test_the_limit_is_one_number():
+    assert report.SMALLEST_GROUP == 1_000
+
+
+# ---------------------------------------------------------------------------
 # Refusals
 # ---------------------------------------------------------------------------
 
@@ -793,6 +1060,10 @@ def _lose_a_person_in_a_control(given):
 
 def _give_one_control(given):
     del given["controls"]["random_in_cell"]
+
+
+def _pass_the_main_table_as_merged(given):
+    given["controls"]["merged_classes"] = given["person"].copy()
 
 
 def _swap_the_controls(given):
@@ -867,6 +1138,12 @@ def _everybody_twice(given):
         (_reorder_a_control, "The merged_classes table holds other people or another"),
         (_lose_a_person_in_a_control, "random_in_cell table holds other people or"),
         (_give_one_control, "must be both merged_classes and random_in_cell, or None"),
+        (_pass_the_main_table_as_merged, "merged_classes table has codes 2 to 4"),
+        *(
+            (_set(run, "belgian_job_class", code), f"The {run} table has codes 2 to 4")
+            for run in ("merged_classes", "random_in_cell")
+            for code in (2, 3, 4)
+        ),
         (_swap_the_controls, "Are the two controls swapped"),
         (_one_weight_less, "The starting weights must hold one number per person"),
         (_one_weight_more, "The calibrated weights must hold one number per person"),
@@ -886,6 +1163,7 @@ def test_the_report_refuses(change, message):
     people = _country(all=1.01)
     # The last resort shows which control is which.
     people[2]["code"] = {"main": 5, "merged_classes": 5, "random_in_cell": 1}
+    people[4]["code"] = {"main": 2, "merged_classes": 1, "random_in_cell": 1}
     given = _given(people, controls=True)
     report.jobs_report(**given)
     change(given)
@@ -939,6 +1217,17 @@ def test_the_command_writes_one_new_file(monkeypatch, tmp_path, capsys):
     assert set(tmp_path.iterdir()) - before == {out}
     expected = report.jobs_report(**given)
     assert json.loads(out.read_text()) == json.loads(json.dumps(expected))
+    assert HIDDEN in out.read_text() and report.INTERNAL_NOTICE not in out.read_text()
+
+    # Only the option writes everything, and the file then says so first.
+    everything = tmp_path / "internal.json"
+    report.main([*arguments, "--internal", "--out", str(everything)])
+    expected = report.jobs_report(**given, internal=True)
+    text = everything.read_text()
+    assert json.loads(text) == json.loads(json.dumps(expected))
+    assert next(iter(json.loads(text).values())) == "Internal: not for publication"
+    assert text.startswith('{\n  "notice": "Internal: not for publication"')
+    assert f'"{HIDDEN}"' not in text
 
     made = out.read_bytes()
     with pytest.raises(SystemExit):
