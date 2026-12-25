@@ -20,7 +20,9 @@ that fails at its end and whose QRF tail register never loaded.
 Task 2.1 · 4 changed two things the recording cannot know. It added two
 entries (``us_national_ledger_feed_pin`` and
 ``us_national_dollar_target_aging``), which the comparison leaves out: no
-case makes them fail, so each passes wherever its stage runs. And it removed
+case makes them fail, so each passes wherever its stage runs. The tribal
+status's two entries (microcosm#1657) came later still, and are held to the
+outcome of the entry whose stage runs before theirs. Task 2.1 · 4 also removed
 the options that waived seven of the eight failures of ``waived_failures``,
 so that case keeps the one failure its remaining option,
 ``--allow-unpinned-feed``, waives; the other seven entries are compared with
@@ -75,6 +77,13 @@ _ADDED_AFTER_THE_RECORDING = frozenset(
         "us_national_tribal_status",
         "us_national_tribal_status_totals",
     }
+)
+#: The tribal status's stages come straight after this entry's, so in every case
+#: the two reach the outcome recorded for it; no case makes it fail or crash.
+_BEFORE_THE_TRIBAL_STATUS = "us_national_snap_discretionary_exemption"
+_TRIBAL_STATUS_ENTRIES = (
+    "us_national_tribal_status",
+    "us_national_tribal_status_totals",
 )
 #: The waiver settings task 2.1 · 4 kept, and the entries each waives.
 _KEPT_WAIVERS = {
@@ -495,14 +504,20 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
-    for entry_id in _ADDED_AFTER_THE_RECORDING:
+    expected = _expected_entries(case)
+    for entry_id in _TRIBAL_STATUS_ENTRIES:
+        assert {key: decided[entry_id][key] for key in ("status", "blocking")} == {
+            key: expected[_BEFORE_THE_TRIBAL_STATUS][key]
+            for key in ("status", "blocking")
+        }, entry_id
+    for entry_id in _ADDED_AFTER_THE_RECORDING - set(_TRIBAL_STATUS_ENTRIES):
         assert decided[entry_id]["status"] in {"passed", "unreached"}, entry_id
         assert decided[entry_id]["blocking"] is False, entry_id
     assert {
         entry_id: row
         for entry_id, row in decided.items()
         if entry_id not in _ADDED_AFTER_THE_RECORDING
-    } == _expected_entries(case)
+    } == expected
     if stop is not None and not settings["dry_run"]:
         assert blocked.stopped_at == part["stopped_at"]
         assert sorted(blocked.blocking_gate_ids) == sorted(

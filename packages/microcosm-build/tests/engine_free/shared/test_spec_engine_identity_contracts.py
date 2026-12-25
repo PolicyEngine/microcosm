@@ -191,7 +191,7 @@ def test_all_legacy_v1_1_seed_sites_resolve_to_typed_real_owners(
     spine, source_stages = identity_documents
     bindings = _resolve(spine, source_stages)
 
-    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    assert len(bindings) == len(LEGACY_V1_1_PROTOCOL.sites) == 82
     assert [binding.site for binding in bindings] == [
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     ]

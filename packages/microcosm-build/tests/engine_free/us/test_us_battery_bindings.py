@@ -150,14 +150,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # waivable by its kept setting.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by the tribal status's two entries and their stages
+        # (microcosm#1657).
         "gates_manifest_sha256": (
-            "e072459188e1056b6d67817c02b221719e25c823f70da4b546274269cca40446"
+            "bb0fee3d770c92c7ee512c90062bcc47cfceec7514e7a09ae64b3a1a16274750"
         ),
         "policy_sha256": (
-            "2b9225e6ea3ce5fdfcd59aa41a00e9a2499324100192ebe9c40a3e66cbe780f0"
+            "0943523cdefbf6db611659d3a3242762d736913e0e053466451fdc8dcd385f93"
         ),
         "spec_fingerprint": (
-            "3ed3803f47048e12a5b10a3966a9a1938c9862a4555019e0f00f95b344aed0fe"
+            "762be612222a136287befb10a3e7a60d6c35ac8605b0271e7d03f69031c0baa4"
         ),
     },
     "local": {
