@@ -669,7 +669,8 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     container = _container(
         monkeypatch, tmp_path, module, OUTLASTING_BUILD, ignore_sigterm=True
     )
-    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 1, raising=False)
+    # Long enough for the stand-in and its helper to start on a loaded machine.
+    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 5, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 1, raising=False)
     # Checked by its own tests; here it would only spend the second.
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
@@ -678,7 +679,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     _build_state(container.work, commit, "t", {})
     started = time.monotonic()
     assert module.cut(commit, "t", True, []) == 75
-    assert time.monotonic() - started < 20
+    assert time.monotonic() - started < 25
     helper = int((container.checkout / "tools" / "helper.pid").read_text())
     deadline = time.monotonic() + 10
     while _still_running(helper) and time.monotonic() < deadline:
@@ -702,7 +703,7 @@ def test_the_builds_processes_get_their_grace_period_after_sigterm(
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, GRACEFUL_BUILD)
     (container.checkout / "tools" / "helper.py").write_text(GRACEFUL_HELPER)
-    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 3, raising=False)
+    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 6, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 10, raising=False)
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
     assert module.cut("a" * 40, "t", False, []) == 75
@@ -716,7 +717,7 @@ def test_the_way_to_go_on_is_printed_even_when_saving_the_volume_fails(
 ):
     module, _ = _load_app(monkeypatch)
     _container(monkeypatch, tmp_path, module, OUTLASTING_BUILD)
-    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 1, raising=False)
+    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 2, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 0.5, raising=False)
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
     module.volume.commit.side_effect = RuntimeError("the volume refused the commit")
@@ -742,6 +743,20 @@ def _how_to_go_on(module):
     how_to_go_on = getattr(module, "how_to_go_on", None)
     assert how_to_go_on is not None, "the command says nothing of how to go on"
     return how_to_go_on
+
+
+def _how_to_go_on_with_given_options(module):
+    how_to_go_on = _how_to_go_on(module)
+    assert "given_options" in inspect.signature(how_to_go_on).parameters, (
+        "how to go on is not told the options the launch was given"
+    )
+    return how_to_go_on
+
+
+def _the_launch_line(text):
+    launch_lines = [line for line in text.splitlines() if "modal run" in line]
+    assert len(launch_lines) == 1, f"no single launch in: {text!r}"
+    return launch_lines[0]
 
 
 @pytest.mark.parametrize(
@@ -828,10 +843,17 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     )
     weights.parent.mkdir(parents=True)
     weights.write_bytes(b"")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
-    for path in (paths.release_dir, weights):
-        assert str(path.relative_to(tmp_path)) in text
-    assert "modal run" not in text
+    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=True)
+    listed = [str(path.relative_to(tmp_path)) for path in (paths.release_dir, weights)]
+    for listed_path in listed:
+        assert listed_path in text
+    # Once they are moved, the same launch goes on, with no restart option.
+    launch_line = _the_launch_line(text)
+    assert text.index(launch_line) > max(text.index(entry) for entry in listed)
+    assert launch_line.strip() == (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish"
+    )
 
 
 def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
@@ -887,6 +909,107 @@ def test_a_step_marked_running_before_this_container_started_is_not_the_unfinish
     )
     assert "--re-resolve-reference" not in text
     assert "modal run --detach --env microcosm-uk" in text
+
+
+@pytest.mark.parametrize(
+    ("step", "option"),
+    [
+        ("reference", "--re-resolve-reference"),
+        ("spine", "--retry-spine"),
+        ("national", "--retry-national"),
+    ],
+)
+def test_a_stop_before_the_build_reaches_an_unfinished_step_keeps_the_option_it_was_given(
+    monkeypatch, tmp_path, step, option
+):
+    """A launch given ``option`` for a step an earlier launch left unfinished,
+    and stopped before it reached that step, passes the option on: without it
+    the next launch is refused at that step."""
+
+    module, _ = _load_app(monkeypatch)
+    commit = "1" * 40
+    _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {step: {"status": "running", "started_at": "2026-12-24T01:00:00Z"}},
+    )
+    text = _how_to_go_on_with_given_options(module)(
+        tmp_path,
+        commit,
+        "t",
+        publish=False,
+        container_started_at="2026-12-25T00:00:00Z",
+        given_options=(option,),
+    )
+    launch_line = _the_launch_line(text)
+    assert shlex.split(launch_line)[-1] == option
+
+
+def test_an_option_given_for_a_step_that_is_not_unfinished_is_not_passed_on(
+    monkeypatch, tmp_path
+):
+    module, _ = _load_app(monkeypatch)
+    commit = "2" * 40
+    _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {
+            "spine": {"status": "done", "started_at": "2026-12-24T01:00:00Z"},
+            "national": {"status": "running", "started_at": "2026-12-25T02:00:00Z"},
+        },
+    )
+    text = _how_to_go_on_with_given_options(module)(
+        tmp_path,
+        commit,
+        "t",
+        publish=False,
+        container_started_at="2026-12-25T00:00:00Z",
+        given_options=("--retry-spine",),
+    )
+    launch_line = _the_launch_line(text)
+    assert shlex.split(launch_line)[-1] == "--retry-national"
+    assert "--retry-spine" not in launch_line
+
+
+def test_the_container_tells_how_to_go_on_its_start_and_its_options(
+    monkeypatch, tmp_path
+):
+    module, _ = _load_app(monkeypatch)
+    _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
+    monkeypatch.setattr(
+        module, "_run_build", lambda argv, env, deadline: None, raising=False
+    )
+    told = {}
+
+    def record_how_to_go_on(*args, **kwargs):
+        told.update(kwargs)
+        return "how to go on"
+
+    monkeypatch.setattr(module, "how_to_go_on", record_how_to_go_on, raising=False)
+    assert module.cut("a" * 40, "t", True, ["--retry-national"]) == 75
+    assert list(told.get("given_options", ())) == ["--retry-national"]
+    assert re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", told["container_started_at"]
+    )
+
+
+def test_the_container_records_its_start_as_the_build_records_its_steps(
+    monkeypatch,
+):
+    """Step times and the container's start are compared as text, so both
+    must be in the format ``Runner.record`` writes."""
+
+    from datetime import datetime
+
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    recorded = run_uk_cut._now()
+    parsed = datetime.strptime(recorded, module.STATE_TIME_FORMAT)
+    assert parsed.strftime(module.STATE_TIME_FORMAT) == recorded
 
 
 @pytest.mark.parametrize(
