@@ -37,7 +37,13 @@ Invariants checked, by function:
   support clones; the Pew margins close whenever the residual pool can close
   them.
 - ``with_us_immigration_inputs``: labels every person exactly as the manifest
-  handler does, leaves weights and other tables alone, and is idempotent.
+  handler does, then gives an ``OTHER_NON_CITIZEN`` person whose status allows
+  work the permit card's value and changes nothing else; rows that feed the ACS
+  transfer keep the handler's cards; it leaves weights and other tables alone
+  and is idempotent.
+- The card after its last step: no status moves, no other card moves, and the
+  composition gate and every humanitarian draw mask read the person the same
+  before and after (differential).
 - Differential: stage output satisfies every structural check of
   ``us_immigration_composition_gate`` at the stage's own period (explicit
   example: a row whose DACA-cohort membership changes between 2024 and
@@ -1580,7 +1586,10 @@ def test_frame_entry_point_matches_the_manifest_handler_and_is_idempotent(
     frame entry point labels every person exactly as the packaged manifest
     handler does on design weight x scale, leaves the frame's weights and
     every other column and table unchanged, and a second call (any seed or
-    period) returns the frame as it is."""
+    period) returns the frame as it is. Then "the card follows the status": a
+    person the handler leaves with ``OTHER_NON_CITIZEN`` and a status that
+    allows work carries ``NON_CITIZEN_VALID_EAD``, unless the rows feed the
+    ACS transfer, which reads the handler's cards."""
 
     ids = data.draw(st.permutations(range(1, len(case.person) + 1)), label="ids")
     person = case.person.assign(person_id=np.asarray(ids, dtype=np.int64))
@@ -1605,8 +1614,20 @@ def test_frame_entry_point_matches_the_manifest_handler_and_is_idempotent(
         seed=case.seed,
         time_period=case.time_period,
     )
+    donor = immigration.with_us_immigration_inputs(
+        frame,
+        seed=case.seed,
+        time_period=case.time_period,
+        person_weight_scale=weight_scale,
+        feeds_acs_transfer=True,
+    ).table("person")
     labelled = result.table("person")
     columns = list(immigration.US_IMMIGRATION_OWNED_PERSON_COLUMNS)
+    for column in columns:
+        np.testing.assert_array_equal(
+            donor[column].to_numpy(), expected[column].to_numpy(), err_msg=column
+        )
+    expected["ssn_card_type"] = _card_by_status(expected)
     for column in columns:
         np.testing.assert_array_equal(
             labelled[column].to_numpy(), expected[column].to_numpy(), err_msg=column
@@ -1732,6 +1753,165 @@ def test_stage_output_satisfies_the_composition_gates_structural_contract(
     )
     _assert_structural_contract(gate, output)
     assert gate.details["evidence_derived_status_compatibility"]["invalid_rows"] == 0
+
+
+def _card_by_status(output: pd.DataFrame) -> list[str]:
+    """Module docstring, step 7, written out person by person."""
+
+    may_work = {
+        "LEGAL_PERMANENT_RESIDENT",
+        "REFUGEE",
+        "ASYLEE",
+        "DEPORTATION_WITHHELD",
+        "CONDITIONAL_ENTRANT",
+        "COFA_RESIDENT",
+        "TPS",
+    }
+    return [
+        "NON_CITIZEN_VALID_EAD"
+        if card == "OTHER_NON_CITIZEN" and status in may_work
+        else card
+        for card, status in zip(
+            output["ssn_card_type"], output["immigration_status_str"], strict=True
+        )
+    ]
+
+
+#: A green card holder who came young, a refugee and a permit holder in the
+#: DACA cohort: the people whom a check that read the final card would mistake.
+_CARD_READER_CASE = _StageCase(
+    person=_asec_table(
+        [
+            _person_row(),
+            _person_row(
+                PRCITSHP=5, PENATVTY=303, PEINUSYR=19, A_AGE=29, indicator=("CAID", 1)
+            ),
+            _person_row(
+                PRCITSHP=5, PENATVTY=412, PEINUSYR=28, A_AGE=30, indicator=("CAID", 1)
+            ),
+            _person_row(PRCITSHP=5, PENATVTY=303, PEINUSYR=19, A_AGE=29, A_LFSR=1),
+        ]
+    ),
+    workers=0.5,
+    students=1.0,
+    anchor=1.0,
+    targets=dict.fromkeys(_DRAW_LABELS, 0.0) | {"refugee": 1.0},
+    seed=0,
+    time_period=2024,
+)
+
+
+@_STAGE
+@given(_stage_cases())
+@example(_CARD_READER_CASE)
+def test_checks_read_a_person_the_same_before_and_after_the_card_follows_the_status(
+    case,
+) -> None:
+    """Module docstring, step 7: the card follows the status last, "so nothing
+    that they draw moves", and the gate's docstring: "a frame passes or fails
+    the same with and without that last step". Differential on stage output:
+    no status and no other column moves, only cards that the step names move,
+    the step does nothing the second time, every humanitarian draw selects the
+    same rows, and the gate returns the same verdict, failures and details,
+    apart from the summary's count of people by card."""
+
+    before = _run(case)
+    after = before.assign(
+        ssn_card_type=immigration._ssn_card_type_by_status(
+            before["ssn_card_type"].to_numpy(),
+            before["immigration_status_str"].to_numpy(),
+        )
+    )
+    assert after["ssn_card_type"].tolist() == _card_by_status(before)
+    pd.testing.assert_frame_equal(
+        after.drop(columns="ssn_card_type"), before.drop(columns="ssn_card_type")
+    )
+    np.testing.assert_array_equal(
+        immigration._ssn_card_type_by_status(
+            after["ssn_card_type"].to_numpy(),
+            after["immigration_status_str"].to_numpy(),
+        ),
+        after["ssn_card_type"].to_numpy(),
+    )
+    moved = after["ssn_card_type"].ne(before["ssn_card_type"])
+    event(f"cards moved: {bool(moved.any())}")
+
+    weights = _binary_weights(len(before))
+    frames = [_frame(output, weights) for output in (before, after)]
+    for draw in case.controls.humanitarian:
+        masks = [
+            immigration.us_immigration_humanitarian_draw_mask(
+                frame, draw, time_period=case.time_period
+            )
+            for frame in frames
+        ]
+        np.testing.assert_array_equal(*masks, err_msg=draw.label)
+    gates = [
+        immigration.us_immigration_composition_gate(
+            frame, time_period=case.time_period, controls=case.controls
+        )
+        for frame in frames
+    ]
+    # In a small table every card can end up the same, which the gate names.
+    verdicts = [
+        [text for text in gate.failures if not text.startswith("ssn_card_type: const")]
+        for gate in gates
+    ]
+    assert verdicts[0] == verdicts[1]
+    details = [
+        {
+            key: (
+                {name: part for name, part in value.items() if name != "ssn_card_type"}
+                if key == "summary"
+                else value
+            )
+            for key, value in gate.details.items()
+        }
+        for gate in gates
+    ]
+    assert details[0] == details[1]
+
+
+@_STAGE
+@given(_stage_cases())
+def test_the_checks_reading_changes_nothing_on_the_stages_own_cards(case) -> None:
+    """``_ssn_codes_before_status``: "The labels as assigned read the same
+    either way". Differential: on stage output the DACA and Cuban/Haitian
+    cohort test and every draw's emitted rows are what the plain card codes
+    give, so frames made before the card followed the status (the pool's and
+    the ACS local rows among them) are judged as they were."""
+
+    output = _run(case)
+    profile = immigration._source_aware_immigration_profile(
+        output, time_period=case.time_period
+    )
+    plain = immigration._ssn_name_codes(output)
+    read = immigration._ssn_codes_before_status(output)
+    cohorts = [
+        immigration._special_status_masks(
+            ssn_codes=codes,
+            birth_country=profile.birth_country,
+            arrival_year=profile.arrival_year,
+            age_at_entry=profile.age_at_entry,
+            age=profile.age,
+        )
+        for codes in (plain, read)
+    ]
+    np.testing.assert_array_equal(cohorts[0], cohorts[1])
+    status = output["immigration_status_str"].to_numpy()
+    for draw in case.controls.humanitarian:
+        candidates = immigration._humanitarian_draw_candidates(
+            draw, ssn_codes=plain, profile=profile
+        )
+        if draw.category in {"paroled_one_year", "tps"}:
+            candidates |= (plain == 2) & immigration._humanitarian_draw_candidates(
+                draw, ssn_codes=np.where(plain == 2, 0, plain), profile=profile
+            )
+        np.testing.assert_array_equal(
+            immigration._humanitarian_emitted_mask(output, draw=draw, profile=profile),
+            candidates & (status == draw.status),
+            err_msg=draw.label,
+        )
 
 
 @_STAGE

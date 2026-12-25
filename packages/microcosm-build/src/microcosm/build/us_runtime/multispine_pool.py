@@ -2154,6 +2154,7 @@ def _post_clone_source_operators() -> Mapping[str, SourceFrameOperator]:
                 seed=POOL_RANDOM_SEED,
                 time_period=POOL_TIME_PERIOD,
                 person_weight_scale=person_weight_scale,
+                feeds_acs_transfer=True,
             )
         ),
         "with_us_education_inputs": lambda current: with_us_education_inputs(

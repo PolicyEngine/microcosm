@@ -416,12 +416,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": 'b0dd7e6589fab90b52a7299ccfeecdc262fb583b4085ee88e8e837146cdd792b',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '9893efa16530a0aec27052ca4c8890eb4b3fa70a1875b4863d517da4b50a9eb4',
+    "full_checkpoint": '99c0db38d88fbb19734a15c98ad55d84c70a329a5d24add6f44d22d058065e5f',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": '1d0d55b9bc1d842250faa5ef4915f305f6ef9a62440a9bd1ffe4811c86f0ecc4',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": '446a48e3ef2e7f8892030a9c1c20e8f4ca9187a4d826616e0546c304002f1b9c',
+    "late_resource_semantics": '68ec583f5d7a107a2d4c2a7c4082e41c1805aeaa8482b2ecde6997576c2c9d68',
     "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -574,9 +574,11 @@ EXPECTED_HASHES = {
     # carrier order joins the protocol as the puf_ordinary_gains_carriers site.
     # Splitting an untyped US benefit in quarters again moves both again through
     # puf_support's attested bytes.
+    # Giving the US card type the value that a status allowing work needs moves
+    # both again: immigration's attested bytes change. No site joins or leaves.
     "seed_map": '3239c992c67fb899e91e415048332493e56d212b8c39842ee289a8e0e35842ba',
     "seed_protocol": '2974d876ec59bef365b81ecbabbecdb7ce5b6c4aca0bbc09cf382ecfe30c2287',
-    "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
+    "source_manifest": '269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
 }

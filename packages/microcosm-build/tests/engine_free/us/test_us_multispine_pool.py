@@ -1658,6 +1658,27 @@ def test_post_clone_immigration_reads_each_asec_rows_own_source_year() -> None:
         )
 
 
+def test_post_clone_immigration_keeps_the_cards_that_the_acs_transfer_reads() -> None:
+    """The pool's ASEC rows teach the ACS transfer, which reads a permit card
+    on a person who came young as DACA. A green card holder among them must
+    keep the stage's card; a base writes the permit card's value instead."""
+
+    pool = _cloned_pool_with_asec_entry_codes(source_years=[2025, 2022])
+    documented = pool.table("person").copy()
+    asec = documented["PERIDNUM"].notna()
+    documented.loc[asec, "CAID"] = 1
+    pool = _replace_person(pool, documented)
+
+    result = run_multispine_post_clone_source_operator(
+        pool, "with_us_immigration_inputs"
+    )
+
+    person = result.frame.table("person")
+    donors = person.loc[person["PERIDNUM"].notna()]
+    assert donors["immigration_status_str"].eq("LEGAL_PERMANENT_RESIDENT").all()
+    assert donors["ssn_card_type"].eq("OTHER_NON_CITIZEN").all()
+
+
 def test_source_output_merge_materializes_boolean_without_numeric_coercion() -> None:
     pool = _source_frame()
     operated = pool.select(np.asarray([True, False]))

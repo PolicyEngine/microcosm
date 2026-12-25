@@ -655,6 +655,8 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # legacy-v1.1.
     # Splitting an untyped US benefit in quarters again moves it again through
     # puf_support's attested bytes.
+    # Giving the US card type the value that a status allowing work needs moves
+    # it again through immigration's.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
         == '1f19a8fad31b9e6b4611dac584cb5ea489d94496914a4051a8c9a899e3b886d7'

@@ -4,7 +4,7 @@
     "version": 1
   },
   "country": "us",
-  "documentation_sha256": "575216911e75f659cffa48c4cee80ad8ed31ae038d5390d6d95bcd69f69cddef",
+  "documentation_sha256": "10d7dacab439fbf2f46b1692b063d2f4ccd289859edbfc680888c03c7477ff94",
   "field_usage": {
     "authored_normative_field_count": 33769,
     "claim_count": 49,
@@ -1361,12 +1361,12 @@
         ],
         "expected": {
           "producer_count": 38,
-          "sha256": "446a48e3ef2e7f8892030a9c1c20e8f4ca9187a4d826616e0546c304002f1b9c"
+          "sha256": "68ec583f5d7a107a2d4c2a7c4082e41c1805aeaa8482b2ecde6997576c2c9d68"
         },
         "failures": [],
         "observed": {
           "producer_count": 38,
-          "sha256": "446a48e3ef2e7f8892030a9c1c20e8f4ca9187a4d826616e0546c304002f1b9c"
+          "sha256": "68ec583f5d7a107a2d4c2a7c4082e41c1805aeaa8482b2ecde6997576c2c9d68"
         },
         "status": "covered"
       },
@@ -1807,12 +1807,12 @@
           "legacy_adapter.imputation.late_producer_resource_semantics"
         ],
         "expected": {
-          "sha256": "4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0",
+          "sha256": "269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45",
           "stages": 40
         },
         "failures": [],
         "observed": {
-          "sha256": "4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0",
+          "sha256": "269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45",
           "stages": 40
         },
         "status": "covered"
@@ -1919,7 +1919,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "9893efa16530a0aec27052ca4c8890eb4b3fa70a1875b4863d517da4b50a9eb4"
+          "sha256": "99c0db38d88fbb19734a15c98ad55d84c70a329a5d24add6f44d22d058065e5f"
         },
         "failures": [],
         "observed": {
@@ -1943,7 +1943,7 @@
             "alpha",
             "zeta"
           ],
-          "sha256": "9893efa16530a0aec27052ca4c8890eb4b3fa70a1875b4863d517da4b50a9eb4"
+          "sha256": "99c0db38d88fbb19734a15c98ad55d84c70a329a5d24add6f44d22d058065e5f"
         },
         "status": "covered"
       },
@@ -2009,7 +2009,7 @@
             "take_up_contract",
             "us_qbi_reconciliation_contract"
           ],
-          "sha256": "a11978e67730832edeb3f62c741ba92f93c3139daac0e8dd9d9784b54d2d0b94"
+          "sha256": "e21e62b3bc514072c57f1816f8f1d2abf2d56eaa2725ab7ede54fcc6bb3a5037"
         },
         "status": "covered"
       },
