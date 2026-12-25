@@ -178,7 +178,7 @@ def test_the_packaged_step_is_off():
     assert generator.JOB_RESIDENTS_CONTRACT not in text
     assert "job_rate:" not in text and "job step" not in text
     graph = READ("transport_graph")
-    assert len(graph["nodes"]) == 56
+    assert len(graph["nodes"]) == 61
     assert not any(row["id"].startswith("be.jobs.") for row in graph["nodes"])
     (pay_map,) = (row for row in graph["nodes"] if row["id"] == MAP)
     assert pay_map["kernel"] == "transport.quantile_map@2"
@@ -834,7 +834,7 @@ def test_the_step_needs_the_pay_step(monkeypatch, tmp_path):
 def test_the_graph_holds_the_job_nodes_or_none(graph):
     packaged = READ("transport_graph")
     ids = [row["id"] for row in graph["nodes"]]
-    assert len(ids) == 59
+    assert len(ids) == 64
     start = ids.index("be.jobs.flags")
     assert ids[start - 1 : start + 4] == [
         "be.central",
