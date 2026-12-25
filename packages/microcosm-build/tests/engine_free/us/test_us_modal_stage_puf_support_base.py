@@ -2762,8 +2762,8 @@ def test_no_base_plan_can_choose_its_location_rule(name: str, option: str) -> No
 def test_the_runbook_names_every_registered_tool() -> None:
     text = RUNBOOK.read_text()
     intro = text[: text.index("Two files do the work")]
-    assert len(plan_lib.TOOLS) == 8
-    assert "Eight tools are registered" in intro
+    assert len(plan_lib.TOOLS) == 12
+    assert "Twelve tools are registered" in intro
     for name, tool in plan_lib.TOOLS.items():
         assert f"`{name}`" in intro, name
         if tool.script is not None:
