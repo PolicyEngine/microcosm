@@ -1,9 +1,10 @@
 """Real-engine checks for the release's input-stage household-batch loops.
 
-Before target compilation the US release runs policyengine-us over household
-batches in five loops: the ACA source inputs, Medicaid eligibility, December
-SSI candidate amounts and SNAP eligibility (in the release tool), and the
-other-health-insurance modeled premiums (``us_runtime.other_health_insurance``).
+Before target compilation the US release runs policyengine-us over every
+household, in batches, in five loops: the ACA source inputs, Medicaid
+eligibility, December SSI candidate amounts and SNAP eligibility (in the
+release tool), and the other-health-insurance modeled premiums
+(``us_runtime.other_health_insurance``).
 The tests compare each loop with its frozen copy from main
 (:mod:`test_support.microcosm_build.us_input_batch_loops_main_baseline`) byte
 for byte, and check that each batch engine is checked for population-aggregate

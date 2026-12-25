@@ -1630,6 +1630,11 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "every unsubsidized buyer",
         "weighted take-up rate in its state and CMS FPL band",
         "static price-response inputs",
+        # microcosm#2373: credit takers that would stay at full price hold the
+        # unsubsidized flag too.
+        "microcosm#2373",
+        "is below its stay rate (us_aca_full_price_stay_rate)",
+        "full-price buyers of 2024 are the units with the flag and no credit",
         # microcosm#1905: the donor's FPL-band fill draw and CMS binding;
         # since microcosm#1994 R2's solve fits the same rows with aca on.
         "microcosm#1905",

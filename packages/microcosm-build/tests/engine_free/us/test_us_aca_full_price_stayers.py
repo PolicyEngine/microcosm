@@ -123,6 +123,9 @@ def _yes_ids(units: pd.DataFrame) -> set[int]:
         ("250_300", 40_000.0, 6_000.0, 3_600.0, 0.297, 5e-4, 30),
         # A zero-dollar premium in 2024, so the 0.18 term applies.
         ("100_150", 20_000.0, 6_000.0, 6_000.0, 0.065, 5e-4, 7),
+        # A premium of one cent counts as zero, as in the engine. Without the
+        # 0.18 the rate would be 0.078, and eight would stay.
+        ("100_150", 20_000.0, 6_000.0, 5_999.99, 0.065, 5e-4, 7),
         # The premium is above income, so its share is clipped at 1.
         ("lt_100", 10_000.0, 20_000.0, 20_000.0, 0.0056, 5e-5, 1),
         # The premium is below the poverty line, and its share is taken of that
@@ -295,9 +298,10 @@ def test_only_the_yes_differs_from_a_run_without_the_rule(monkeypatch) -> None:
             assert one.tolist() == other.tolist(), column
         else:
             assert one.tobytes() == other.tobytes(), column
-    # The rule leaves its input alone, and a table without rows gets the types.
+    # The rule leaves its input alone, and a table without rows gets the types,
+    # a yes without a type of its own included.
     pd.testing.assert_frame_equal(units, before)
-    empty = derive_us_aca_price_response_inputs(units.iloc[:0])
+    empty = derive_us_aca_price_response_inputs(units.iloc[:0].astype({YES: object}))
     assert empty.empty
     assert empty.dtypes.to_dict() == with_rule.dtypes.to_dict()
 
@@ -318,7 +322,7 @@ def test_buyers_without_a_credit_are_as_they_were_and_are_not_stayers() -> None:
     assert stayers.dtype == bool
     assert set(out.loc[stayers, ID]) == set(range(1, 53))
 
-    # A draw of -1 means that the unit has no draw, so its yes isn't the rule's.
+    # A draw of -1 means that the unit has no draw, so its yes isn't found.
     without_a_draw = out.copy()
     without_a_draw.loc[0, DRAW] = -1.0
     assert bool(without_a_draw.loc[0, YES])

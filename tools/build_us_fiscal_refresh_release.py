@@ -6387,8 +6387,9 @@ def _with_other_health_insurance_without_stayers(frame: Frame, **options) -> Fra
 def _aca_2024_changes(
     frame: Frame, *, maximum_microsim_batch_size: int | None
 ) -> pd.DataFrame:
-    """The tax units whose 2024 the ACA full-price stayers' yes moves, by
-    ``tax_unit_id``; no rows when it moves nothing (microcosm#2373).
+    """The tax units whose 2024 the ACA full-price stayers' yes moves, and the
+    stayers without a 2024 credit, by ``tax_unit_id``; no rows when there are
+    none (microcosm#2373).
 
     A stayer (:func:`us_aca_full_price_stayers`) is in the Marketplace in 2024
     through its credit, so its yes, which is for later years, should change

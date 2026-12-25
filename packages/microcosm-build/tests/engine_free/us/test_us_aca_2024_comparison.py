@@ -62,17 +62,20 @@ def builder():
     return _load_builder_module()
 
 
-def _frame(*, stayers: bool = True) -> Frame:
-    """Seven tax units of one person each, in six households."""
+def _frame(
+    *, stayers: bool = True, households: tuple[int, ...] = (1, 2, 3, 4, 4, 5, 6)
+) -> Frame:
+    """Seven tax units of one person each, in six households unless a test says
+    otherwise. A household's weight is its ID."""
 
     units = [NO_CREDIT, ENROLLMENT_MOVES, CREDIT_MOVES, MATCHES]
     units += [SAME_HOUSEHOLD, BUYER, OUTSIDE]
-    households = [1, 2, 3, 4, 4, 5, 6]
+    household_ids = np.unique(households)
     people = np.arange(1, 8)
     person = pd.DataFrame(
         {
             "person_id": people,
-            "person_household_id": households,
+            "person_household_id": list(households),
             "person_tax_unit_id": units,
             "age": np.linspace(30.0, 60.0, 7),
         }
@@ -92,15 +95,11 @@ def _frame(*, stayers: bool = True) -> Frame:
             ),
         }
     )
-    tables["household"] = pd.DataFrame({"household_id": np.arange(1, 7)})
+    tables["household"] = pd.DataFrame({"household_id": household_ids})
     return Frame(
         tables,
         US_SCHEMA,
-        {
-            "household": Weights(
-                np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]), WeightKind.DESIGN
-            )
-        },
+        {"household": Weights(household_ids.astype(np.float64), WeightKind.DESIGN)},
         mass_log=(
             MassChangeRecord(
                 entity="household",
@@ -309,6 +308,34 @@ def test_a_move_in_a_unit_that_holds_no_yes_stops_the_build(
         builder._with_aca_2024_unchanged(_frame(), maximum_microsim_batch_size=None)
 
 
+def test_units_without_a_credit_that_live_with_a_stayer_stop_nothing(
+    builder, monkeypatch
+) -> None:
+    """Only a stayer needs a 2024 credit, and only the stayers' yes is set to
+    no. Were a buyer without a credit, or a unit that is out of the
+    Marketplace, returned as well, there would be no yes of a stayer to set
+    back, and every build with such a household would stop."""
+
+    def answers(unit: int, yes: bool) -> dict[str, object]:
+        if unit in (BUYER, OUTSIDE):
+            nothing = dict.fromkeys(IN_WITH_A_CREDIT, 0.0)
+            return {**nothing, "enrolls_in_aca_marketplace": yes}
+        return dict(IN_WITH_A_CREDIT)
+
+    batches = _Batches(answers)
+    monkeypatch.setattr(builder, "_aca_2024_batch", batches)
+    frame = _frame(households=(1, 2, 3, 4, 4, 4, 4))
+
+    result, record = builder._with_aca_2024_unchanged(
+        frame, maximum_microsim_batch_size=None
+    )
+
+    assert result is frame
+    assert record["tax_units_set_back_to_no"] == 0
+    # Both were compared, with the stayers' yes and without it.
+    assert [{BUYER, OUTSIDE} <= set(units) for units in batches.units] == [True] * 2
+
+
 def test_a_batch_that_loses_a_tax_unit_stops_the_build(builder, monkeypatch) -> None:
     batches = _Batches()
     monkeypatch.setattr(
@@ -338,6 +365,62 @@ def test_a_frame_without_stayers_comes_back_and_runs_no_engine(
     assert "0 tax units hold a yes; 0 were set back" in capsys.readouterr().out
     changes = builder._aca_2024_changes(frame, maximum_microsim_batch_size=None)
     assert changes.empty and changes.index.name == "tax_unit_id"
+
+
+# ---------------------------------------------------------------------------
+# One batch
+# ---------------------------------------------------------------------------
+
+
+class _Engine:
+    """A stand-in for a batch's engine, with what it was asked for. Its answer
+    is the number of the question. ``aggregate`` says whether it worked out a
+    total over the whole population, which one batch can't do."""
+
+    def __init__(self, frame: Frame, aggregate: bool) -> None:
+        self.dataset = frame
+        self.aggregate = aggregate
+        self.asked: list[tuple[str, int, str | None]] = []
+
+    def calculate(self, name, *, period, map_to=None) -> np.ndarray:
+        self.asked.append((name, period, map_to))
+        return np.full(self.dataset.n("tax_unit"), float(len(self.asked)))
+
+    def get_holder(self, _variable) -> SimpleNamespace:
+        periods = [2024] if self.aggregate else []
+        return SimpleNamespace(get_known_periods=lambda: periods)
+
+
+@pytest.mark.parametrize("aggregate", [False, True])
+def test_a_batch_engine_is_asked_about_2024_checked_and_released(
+    builder, monkeypatch, aggregate: bool
+) -> None:
+    engines: list[_Engine] = []
+
+    def build(frame: Frame) -> _Engine:
+        engines.append(_Engine(frame, aggregate))
+        return engines[-1]
+
+    monkeypatch.setattr(builder, "_input_batch_engine", build)
+    frame = _frame()
+    options = {"batch": 1, "batches": 2, "refuse_population_aggregates": True}
+
+    if aggregate:
+        with pytest.raises(ValueError, match="2024 comparison.*not batch-invariant"):
+            builder._aca_2024_batch(frame, **options)
+    else:
+        table = builder._aca_2024_batch(frame, **options)
+        ids = frame.table("tax_unit")["tax_unit_id"].tolist()
+        assert table["tax_unit_id"].tolist() == ids
+        variables = list(builder._ACA_2024_VARIABLES)
+        assert table[variables].drop_duplicates().to_numpy().tolist() == [[1, 2, 3, 4]]
+
+    (engine,) = engines
+    assert engine.asked == [
+        (variable, 2024, "tax_unit") for variable in builder._ACA_2024_VARIABLES
+    ]
+    # Released: the engine no longer holds the batch.
+    assert engine.dataset is None
 
 
 # ---------------------------------------------------------------------------
@@ -438,8 +521,9 @@ def test_main_compares_before_the_fit(builder) -> None:
     )
     # The frame the fit gets is the compared one, and the counts reach the
     # release's ACA take-up file.
-    assert ast.unparse(statements[place].targets[0]) == (
-        "(base_frame, aca_full_price_stayers)"
+    assert ast.unparse(statements[place]) == (
+        "base_frame, aca_full_price_stayers = _with_aca_2024_unchanged(base_frame, "
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
     )
     assert ast.unparse(statements[place + 1]) == (
         "aca_take_up_diagnostics['full_price_stayers'] = aca_full_price_stayers"

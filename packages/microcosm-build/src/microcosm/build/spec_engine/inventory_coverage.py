@@ -562,8 +562,10 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": "7915ca5cf2860aec5c546d247d9cfdfa57bc6a74e2fcff406ebab95f99d00c6a",
-    "seed_protocol": "7336a7e3fd4397af6b1e8dbb4a974a01b84f7366b1fda0a43e8c6937b905f5af",
+    # microcosm#2373 adds the full-price stay rule to aca_take_up, an attested
+    # module, which moves both again. No seed or draw changes.
+    "seed_map": "9901cc1e3fa0f1b80b6266edebba991d6047a23e46eee7a4c056f8ff67c5eb7a",
+    "seed_protocol": "bba0940813a7cf54c05534c12e1b68370c294cd5496cc10ea35bad98eba55654",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

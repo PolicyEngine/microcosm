@@ -147,14 +147,15 @@ OFF_DOMAIN_BASE_RATE = 0.06
 # The base. These are the rates at which people who had a credit stay. The
 # build has too many such people over 400% of the poverty line, because it
 # gives credit takers the income mix that CMS reports for all sign-ups
-# (us_aca_fpl_fill_propensity): 7.28% of 19,743,689, or 1.44 million, where
-# CMS counts 1.50 million sign-ups of every kind. By that design, not
-# measured on a file, the rates take out about 619,000 people over 400%, and
-# CMS's falls on its own 2024 counts are about 423,000. So a file will show
-# too large a fall in 2026 until the income mix is mended. CMS's falls alone,
-# as if everybody over 400% had a credit, would give 0.61 at 400% to 500% and
-# 0.80 above 500%. Those are rates for the whole group, not for the people who
-# lose a credit, so they aren't used here.
+# (us_aca_fpl_fill_propensity): 7.28% of 19,743,689 by the national mix, or
+# 1.44 million, where CMS counts 1.50 million sign-ups with a known income,
+# with and without a credit. By that design, not measured on a file, the
+# rates take out about 619,000 people over 400%, and CMS's falls on its own
+# 2024 counts are about 423,000. So a file will show too large a fall in 2026
+# until the income mix is mended. CMS's falls alone, as if everybody over 400%
+# had a credit, would give 0.61 at 400% to 500% and 0.80 above 500%. Those are
+# rates for the whole group, not for the people who lose a credit, so they
+# aren't used here.
 #
 # A check. Covered California followed the same members ("Many Californians Go
 # Uninsured after Expiration of Federal Enhanced Tax Credits", August 2026,
@@ -174,7 +175,9 @@ OFF_DOMAIN_BASE_RATE = 0.06
 #   that these rates keep, but a large cut that leaves some credit can: such a
 #   policy can keep fewer units than no credit at all. This holds over 400%,
 #   and at 300% to 400%, where the larger of 0.52 and the price response
-#   applies and the gap can be wider still.
+#   applies and the gap can be wider still. Under 300% it can happen too,
+#   because the rate is worked out at 2024 premiums and the engine reads the
+#   later year's.
 # - A unit's place in the queue is the middle of its weight in its State and
 #   band. The only taker in a cell is therefore at 0.50: it always stays at
 #   0.52 and 0.61, and always leaves where the rate is under 0.50. This
@@ -1201,8 +1204,9 @@ def us_aca_full_price_stay_rate(
     """Return each unit's share that stays at full price once its credit is gone.
 
     ``bands`` holds 2024 FPL-band labels (:data:`US_ACA_FPL_BANDS` or
-    ``unknown``), ``full_share`` the full benchmark premium as a share of MAGI,
-    and ``s_ref`` and ``f_ref`` the 2024 net premium share and co-share.
+    ``unknown``), ``full_share`` the full benchmark premium as a share of MAGI
+    (of the poverty line where that is higher), at most 1, and ``s_ref`` and
+    ``f_ref`` the 2024 net premium share and co-share.
 
     - Above 500% and at 400% to 500% of the poverty line, the rates worked out
       from CMS and Treasury counts (:data:`FULL_PRICE_STAY_RATE_GT_500`,
@@ -1242,7 +1246,9 @@ def us_aca_full_price_stayers(tax_unit: pd.DataFrame) -> np.ndarray:
     yes to because their stay rate covers them (microcosm#2373), found again on
     a finished tax-unit table. A unit without a 2024 credit has a reference
     co-share of exactly 1, and a draw below 0 means that the unit has no draw,
-    so neither is ever a stayer.
+    so neither is ever a stayer. That leaves out one case that no build has: a
+    local-area unit with a stored take-up flag gets no draw, so its yes isn't
+    found here.
     """
     columns = (
         "takes_up_unsubsidized_aca_marketplace",
