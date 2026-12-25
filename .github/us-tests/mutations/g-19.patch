@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-19
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1134,7 +1134,7 @@
+     position = pd.Index(tax_unit.loc[ordinary, "tax_unit_id"]).get_indexer(
+         person.loc[filers, "person_tax_unit_id"]
+     )
+-    weights = np.asarray(frame.resolve_weights("tax_unit").values)[ordinary]
++    weights = np.ones(int(ordinary.sum()))
+     source_ids = tax_unit.loc[ordinary, support_source_id_column("tax_unit")].to_numpy()
+ 
+     copied = pd.to_numeric(donor["tax_unit_id"], errors="raise").isin(copied_ids)

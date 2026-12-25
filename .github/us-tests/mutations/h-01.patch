@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: h-01
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1096,7 +1096,7 @@
+                 ((scaled >= bound[rows]) & (row_weights > 0.0)).sum()
+             )
+             # Rounding leaves a share of about 1e-16 either way.
+-            receipt["missing_share"] = missing if missing > 1e-9 else 0.0
++            receipt["missing_share"] = missing if missing > 1e-9 and sign > 0 else 0.0
+         receipts[leg] = receipt
+     return leveled, receipts
+ 

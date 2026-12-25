@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-08
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1061,7 +1061,7 @@
+     with np.errstate(divide="ignore", invalid="ignore"):
+         common = (factor * still_free[0] - at_caps) / still_free
+     fits = np.flatnonzero((still_free > 0.0) & (common <= reach[order]))
+-    return np.minimum(amounts * common[fits[0]], caps) if len(fits) else caps.copy()
++    return np.minimum(amounts * factor, caps)
+ 
+ 
+ def _level_to_donor(
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)

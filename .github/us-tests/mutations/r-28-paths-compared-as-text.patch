@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: two paths that lead to one file are the same argument
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -912,7 +912,7 @@
+     launcher, words = argv[:start], argv[start:]
+     if must_match == "1":
+         launcher, words = [], [word for word in words if word != "--no-staging"]
+-    files = [os.path.realpath(word) if word.startswith("/") else word for word in words]
++    files = [word for word in words]
+     return launcher + words, launcher + files
+ 
+ 

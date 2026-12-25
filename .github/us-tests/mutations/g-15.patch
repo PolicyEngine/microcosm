@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-15
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1183,7 +1183,7 @@
+                 else None
+             ),
+         )
+-        amounts[column] = np.where(removed, 0.0, before[column])
++        amounts[column] = np.where(removed & (before[column] > 0), 0.0, before[column])
+         if column in _LONG_TERM_GAIN_PARTS:
+             holds_part |= amounts[column] > 0.0
+ 

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-14
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1081,7 +1081,7 @@
+     for leg, sign, bound in (("positive", 1.0, cap), ("negative", -1.0, -floor)):
+         rows = np.flatnonzero(sign * values > 0.0)
+         receipt = dict(legs[leg].receipt)
+-        factor = legs[leg].factor
++        factor = legs[leg].factor if sign > 0 else 1.0
+         amounts, row_weights = sign * values[rows], weights[rows]
+         scaled = (
+             _scaled_within_caps(amounts, row_weights, factor=factor, caps=bound[rows])

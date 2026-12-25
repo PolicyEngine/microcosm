@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-18
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1130,7 +1130,7 @@
+ 
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+-    filers = _recipient_filer_rows(frame, ordinary)
++    filers = _recipient_filer_rows(frame, ordinary) & person[TAX_UNIT_ROLE_COLUMN].eq("HEAD").to_numpy()
+     position = pd.Index(tax_unit.loc[ordinary, "tax_unit_id"]).get_indexer(
+         person.loc[filers, "person_tax_unit_id"]
+     )

@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-01
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)
+@@ -1138,7 +1139,7 @@
+     source_ids = tax_unit.loc[ordinary, support_source_id_column("tax_unit")].to_numpy()
+ 
+     copied = pd.to_numeric(donor["tax_unit_id"], errors="raise").isin(copied_ids)
+-    rest = donor.loc[~copied.to_numpy(), ["weight", *_JOINT_VECTOR_COLUMNS]].apply(
++    rest = donor.loc[np.ones(len(donor), bool), ["weight", *_JOINT_VECTOR_COLUMNS]].apply(
+         pd.to_numeric, errors="raise"
+     )
+     rest_weights = rest["weight"].to_numpy(dtype=np.float64)

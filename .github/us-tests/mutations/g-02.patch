@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-02
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -886,7 +886,7 @@
+         transferred, ordinary_copies = _level_ordinary_copies(
+             transferred,
+             donor,
+-            copied_ids=tail["tax_unit_id"].to_numpy(),
++            copied_ids=selected_tail["tax_unit_id"].to_numpy(),
+             ceiling=float(selection["realized_boundary"]),
+         )
+     after_distribution = _frame_combined_distribution(transferred)
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py packages/microcosm-build/tests/engine_free/us/test_route_a_asec_pool.py
+# rule: d-01
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1609,7 +1609,7 @@
+     --asec-education-source "2023=$EDU/asecpub24csv.zip" --asec-education-source "2024=$EDU/asecpub25csv.zip" \
+     --asec-education-source "2025=$EDU/asecpub26csv.zip" \
+     --target-year 2024 --seed 0 --n-estimators 32 \
+-    "${BASE_LOCATION_ARGS[@]}" ${PUF_GAINS_LEVEL:+--puf-gains-level "$PUF_GAINS_LEVEL"} \
++    "${BASE_LOCATION_ARGS[@]}" \
+     --out "$BASE_OUT"
+   run_stage base 0
+ fi

@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-06
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)
+@@ -1215,7 +1216,7 @@
+     for column in _JOINT_VECTOR_COLUMNS:
+         floor, cap = bounds[column]
+         if column == short:
+-            cap = np.minimum(cap, room)
++            pass
+         elif column == long:
+             cap = np.minimum(cap, ceiling - amounts[short])
+         amounts[column], receipts[column]["legs"] = _level_to_donor(

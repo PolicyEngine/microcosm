@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-07
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)
+@@ -1193,7 +1194,7 @@
+         floor, cap = _recipient_share_slice_bounds(
+             reference[column], rest_weights, weights
+         )
+-        if column in quantiles and receipts[column]["donor_rates"]["positive"] > 0.0:
++        if False and receipts[column]["donor_rates"]["positive"] > 0.0:
+             cap = np.minimum(
+                 cap,
+                 _weighted_positive_donor_quantile(

@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py packages/microcosm-build/tests/engine_free/us/test_route_a_asec_pool.py
+# rule: d-03
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -294,7 +294,6 @@
+ # block_v1 passes two more flags. Checking them only then keeps a legacy build
+ # of a commit from before #1047 free of a blocker.
+ [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
+-[ -n "$PUF_GAINS_LEVEL" ] && BASE_FLAGS="$BASE_FLAGS --puf-gains-level"
+ RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --export-input-mass-reference-record --out --release-id --checkpoint-root --seed"
+ [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
+ [ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"

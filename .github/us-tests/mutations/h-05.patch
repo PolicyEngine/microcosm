@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: h-05
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1240,7 +1240,7 @@
+             where=before[column] != 0.0,
+         )
+         if column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+-            held_rows[column][filers] *= factor[position]
++            held_rows[column][filers] *= np.where(person[TAX_UNIT_ROLE_COLUMN].to_numpy()[filers] == "HEAD", factor[position], 1.0)
+             changed["person"][column] = held_rows[column]
+         else:
+             held_rows[column][ordinary] *= factor

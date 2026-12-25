@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-28
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1080,7 +1080,7 @@
+     legs = _donor_level_pin_legs(values, weights, donor_values, donor_weights)
+     for leg, sign, bound in (("positive", 1.0, cap), ("negative", -1.0, -floor)):
+         rows = np.flatnonzero(sign * values > 0.0)
+-        receipt = dict(legs[leg].receipt)
++        receipt = dict(legs[leg].receipt); receipt["factor"] = legs[leg].factor
+         factor = legs[leg].factor
+         amounts, row_weights = sign * values[rows], weights[rows]
+         scaled = (

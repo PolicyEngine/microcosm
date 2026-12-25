@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-13
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1191,7 +1191,7 @@
+     bounds: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+     for column in _JOINT_VECTOR_COLUMNS:
+         floor, cap = _recipient_share_slice_bounds(
+-            reference[column], rest_weights, weights
++            pd.to_numeric(donor[column]).to_numpy(float), pd.to_numeric(donor["weight"]).to_numpy(float), weights
+         )
+         if column in quantiles and receipts[column]["donor_rates"]["positive"] > 0.0:
+             cap = np.minimum(

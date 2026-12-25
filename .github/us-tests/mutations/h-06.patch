@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: h-06
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1230,6 +1230,8 @@
+             if receipt["withheld"]:
+                 # Few returns: their share says as much as their level.
+                 receipts[column]["donor_rates"][leg] = None
++            else:
++                _s = 1.0 if leg == "positive" else -1.0; _w = pd.to_numeric(donor["weight"]).to_numpy(float); receipts[column]["donor_rates"][leg] = float(_w[_s * pd.to_numeric(donor[column]).to_numpy(float) > 0].sum() / _w.sum())
+ 
+     changed: dict[str, dict[str, np.ndarray]] = {"person": {}, "tax_unit": {}}
+     for column in _JOINT_VECTOR_COLUMNS:

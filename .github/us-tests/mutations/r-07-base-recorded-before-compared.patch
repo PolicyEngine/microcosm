@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: another run's base is compared with that run's record before this run's record is written
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..37b491a 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1551,6 +1551,7 @@ if [ -n "${BASE_FROM_RUN:-}" ]; then
+   # record still names the one this run's accepted stages read.
+   BASE_NOW=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
+   FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
++  echo "$BASE_NOW  $BASE_H5" > "$RUN/base.sha256"
+   [ "$BASE_NOW" = "$FROM_BASE_SHA" ] \
+     || fail "$BASE_H5 hashes to $BASE_NOW, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+   [ -f "$RUN/base.sha256" ] || echo "$BASE_NOW  $BASE_H5" > "$RUN/base.sha256"

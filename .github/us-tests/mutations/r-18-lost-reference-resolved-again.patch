@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 a kept release's missing reference is not resolved again
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..46a9bfb 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1338,7 +1338,7 @@ PROBE_STAGES=take_up_participation,reform_coverage_smoke,reform_validation,demog
+ resolve_export_mass_reference() {
+   local recorded build selection
+   if [ ! -f "$REFERENCE_DIR/reference.json" ]; then
+-    if [ "$CERTIFY_ONLY" = 1 ] || { [ "$RELEASE_MUST_MATCH" = 1 ] && release_kept; }; then
++    if [ "$CERTIFY_ONLY" = 1 ]; then
+       fail "export input-mass reference: $REFERENCE_DIR holds none, so the accepted build's release inputs cannot be compared; the run that built it resolved one there"
+     fi
+     if [ -n "$REFERENCE_BUILD" ]; then

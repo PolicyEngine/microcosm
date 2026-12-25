@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-09
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)
+@@ -1247,7 +1248,7 @@
+             changed["tax_unit"][column] = held_rows[column]
+     for entity, values in changed.items():
+         frame = frame.with_columns(entity, **values)
+-    return frame, {
++    return given, {
+         **puf_ordinary_gains_identity(),
+         "returns_left_out": int(copied.sum()),
+         "returns_read": int(len(rest)),

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: the dense run's diagnostics are found in a folder of any name
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -142,7 +142,7 @@
+         sys.exit(f"{name!r} is named twice")
+     names.append(name)
+ checked = ""
+-builds = os.path.join(glob.escape(dense_run), "release-out", "*")
++builds = os.path.join(dense_run, "release-out", "*")
+ found = glob.glob(os.path.join(builds, "build", "calibration_diagnostics.json"))
+ found += glob.glob(os.path.join(builds, "calibration_diagnostics.json"))
+ if found:

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-12
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1221,8 +1221,7 @@
+         amounts[column], receipts[column]["legs"] = _level_to_donor(
+             amounts[column],
+             weights,
+-            reference[column],
+-            rest_weights,
++            pd.to_numeric(donor[column]).to_numpy(float), pd.to_numeric(donor["weight"]).to_numpy(float),
+             floor=floor,
+             cap=cap,
+         )

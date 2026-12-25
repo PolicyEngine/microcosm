@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-04
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1128,6 +1128,7 @@
+     dependent's own gains or any other column.
+     """
+ 
++    given = frame
+     person, tax_unit = frame.table("person"), frame.table("tax_unit")
+     ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+     filers = _recipient_filer_rows(frame, ordinary)
+@@ -1178,7 +1179,7 @@
+             diagnostics=receipts[column],
+             salt=_ORDINARY_GAINS_CARRIER_SALT,
+             keep_first=(
+-                holds_part
++                np.zeros_like(holds_part)
+                 if column == "long_term_capital_gains_before_response"
+                 else None
+             ),

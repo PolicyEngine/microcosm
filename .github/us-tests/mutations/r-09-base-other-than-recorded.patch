@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a run on another run's base stops when the base is not the one it recorded
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..e90fd7f 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1560,7 +1560,7 @@ elif [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
+ fi
+ BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
+ [[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
+-if [ -n "${BASE_FROM_RUN:-}" ] && [ "$BASE_NOW" != "$BASE_SHA" ]; then
++if false; then
+   fail "$RUN started on a base with sha256 $BASE_SHA, and $BASE_H5 hashes to $BASE_NOW: build on this base in another run root (RUN_ROOT; SPARSE_CUT_RUN_ROOT for sparse_cut.sh), or restore the earlier one"
+ fi
+ log "base H5 $BASE_H5 sha256 $BASE_SHA ($(file_bytes "$BASE_H5") bytes)"

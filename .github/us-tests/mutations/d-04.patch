@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py packages/microcosm-build/tests/engine_free/us/test_route_a_asec_pool.py
+# rule: d-04
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -214,7 +214,6 @@
+ : "${PUF_GAINS_LEVEL:=}"
+ case "$PUF_GAINS_LEVEL" in
+   ""|rest_of_tax_file|whole_tax_file) ;;
+-  *) echo "PUF_GAINS_LEVEL must be empty, rest_of_tax_file or whole_tax_file" >&2; exit 64 ;;
+ esac
+ # The release reads these two from its environment. Export a settings-file
+ # value so the stages see what --resolve checked.

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: RUN_ROOT and BASE_FROM_RUN may not hold a line break
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -140,7 +140,7 @@
+   ROUTE_A_STAGING=0
+ fi
+ for folder in RUN_ROOT BASE_FROM_RUN; do
+-  case "${!folder:-}" in *$'\n'*) echo "$folder may not hold a line break" >&2; exit 64 ;; esac
++  case "" in *$'\n'*) echo "$folder may not hold a line break" >&2; exit 64 ;; esac
+ done
+ mkdir -p "$RUN_ROOT"
+ # From here on each folder has one name, however it was spelled (a doubled

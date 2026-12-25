@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: h-09
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1185,7 +1185,7 @@
+         )
+         amounts[column] = np.where(removed, 0.0, before[column])
+         if column in _LONG_TERM_GAIN_PARTS:
+-            holds_part |= amounts[column] > 0.0
++            holds_part = ~(amounts[column] > 0.0)
+ 
+     quantiles = puf_tax_detail_tail_bound_quantiles_identity()
+     bounds: dict[str, tuple[np.ndarray, np.ndarray]] = {}

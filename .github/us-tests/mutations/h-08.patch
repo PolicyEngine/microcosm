@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: h-08
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -166,10 +166,7 @@
+ _ORDINARY_GAINS_CARRIER_SALT = "puf_ordinary_gains_carriers"
+ # A long-term gain's parts. A copy that holds one keeps its long-term gain first,
+ # so that taking excess holders off doesn't leave parts without their whole.
+-_LONG_TERM_GAIN_PARTS = (
+-    "long_term_capital_gains_on_collectibles",
+-    "unrecaptured_section_1250_gain",
+-)
++_LONG_TERM_GAIN_PARTS = ("long_term_capital_gains_on_collectibles",)
+ # Ordinary copies stay this far under the cutoff, so that dividing a return's
+ # gains between its filers can't round one over it.
+ _ORDINARY_GAINS_CEILING_MARGIN = 0.01

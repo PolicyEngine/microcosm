@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-23
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1229,7 +1229,7 @@
+         for leg, receipt in receipts[column]["legs"].items():
+             if receipt["withheld"]:
+                 # Few returns: their share says as much as their level.
+-                receipts[column]["donor_rates"][leg] = None
++                pass
+ 
+     changed: dict[str, dict[str, np.ndarray]] = {"person": {}, "tax_unit": {}}
+     for column in _JOINT_VECTOR_COLUMNS:

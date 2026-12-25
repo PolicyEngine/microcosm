@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-16
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1244,7 +1244,7 @@
+             changed["person"][column] = held_rows[column]
+         else:
+             held_rows[column][ordinary] *= factor
+-            changed["tax_unit"][column] = held_rows[column]
++            pass
+     for entity, values in changed.items():
+         frame = frame.with_columns(entity, **values)
+     return frame, {

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-11
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1172,8 +1172,7 @@
+             before[column],
+             weights,
+             source_ids,
+-            reference[column],
+-            rest_weights,
++            pd.to_numeric(donor[column]).to_numpy(float), pd.to_numeric(donor["weight"]).to_numpy(float),
+             output=column,
+             diagnostics=receipts[column],
+             salt=_ORDINARY_GAINS_CARRIER_SALT,

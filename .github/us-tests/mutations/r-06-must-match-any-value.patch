@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: RELEASE_MUST_MATCH takes only 0 or 1
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..c35a2f1 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -103,7 +103,7 @@ case "$ROUTE_A_CERTIFY" in 0|1) ;; *) echo "ROUTE_A_CERTIFY must be 0 or 1" >&2;
+ # release ran with this run's command and inputs. sparse_cut.sh sets it. 0
+ # certifies the accepted release as it is.
+ : "${RELEASE_MUST_MATCH:=0}"
+-case "$RELEASE_MUST_MATCH" in 0|1) ;; *) echo "RELEASE_MUST_MATCH must be 0 or 1" >&2; exit 64 ;; esac
++case "$RELEASE_MUST_MATCH" in *) ;; *) echo "RELEASE_MUST_MATCH must be 0 or 1" >&2; exit 64 ;; esac
+ # The tier certification chooses (microcosm#1585 item 11): certified, into the
+ # national release, or evidence, into the evidence release, with the per-run
+ # owners file ROUTE_A_EVIDENCE_FAILURE_OWNERS (an absolute path) checked ahead

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-20
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -887,7 +887,7 @@
+             transferred,
+             donor,
+             copied_ids=tail["tax_unit_id"].to_numpy(),
+-            ceiling=float(selection["realized_boundary"]),
++            ceiling=float(selection["quantile_boundary"]),
+         )
+     after_distribution = _frame_combined_distribution(transferred)
+     post_values, post_weights = _frame_capital_gains_vectors(transferred)

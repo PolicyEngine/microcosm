@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-17
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1176,7 +1176,7 @@
+             rest_weights,
+             output=column,
+             diagnostics=receipts[column],
+-            salt=_ORDINARY_GAINS_CARRIER_SALT,
++            salt=_ORDINARY_GAINS_CARRIER_SALT + column,
+             keep_first=(
+                 holds_part
+                 if column == "long_term_capital_gains_before_response"

@@ -1,0 +1,9 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: g-00
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -2880,3 +2880,4 @@
+         ensure_ascii=True,
+     ).encode("utf-8")
+     return hashlib.sha256(payload).hexdigest()
++# control

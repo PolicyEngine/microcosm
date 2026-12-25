@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_ordinary_gains.py
+# rule: h-07
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py
+@@ -1227,7 +1227,7 @@
+             cap=cap,
+         )
+         for leg, receipt in receipts[column]["legs"].items():
+-            if receipt["withheld"]:
++            if True:
+                 # Few returns: their share says as much as their level.
+                 receipts[column]["donor_rates"][leg] = None
+ 

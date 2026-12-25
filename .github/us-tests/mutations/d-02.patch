@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py packages/microcosm-build/tests/engine_free/us/test_route_a_asec_pool.py
+# rule: d-02
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1613,7 +1613,7 @@
+     --out "$BASE_OUT"
+   run_stage base 0
+ fi
+-if [ -z "${BASE_FROM_RUN:-}" ] && [ "$MODE" != sample ]; then refuse_other_gains_level; fi
++if [ -z "${BASE_FROM_RUN:-}" ] && [ "$MODE" != sample ]; then :; fi
+ [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
+ if [ -n "${BASE_FROM_RUN:-}" ]; then
+   # Another run's base is hashed on every start. This run records its digest
