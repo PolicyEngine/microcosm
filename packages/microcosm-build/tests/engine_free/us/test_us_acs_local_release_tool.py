@@ -8979,6 +8979,42 @@ def test_finalize_decisions_are_entries(tmp_path, monkeypatch, case) -> None:
             assert outcome["failures"] == []
 
 
+@pytest.mark.parametrize("mode", ["report", "skip"])
+@pytest.mark.parametrize("case", sorted(_FINALIZE_DECISION_CASES))
+def test_finalize_decisions_stop_finalize_in_every_mode(
+    tmp_path, monkeypatch, case, mode
+) -> None:
+    """Calibration and consumer readiness stop finalize under ``--checks
+    report`` and ``skip`` too, as they did when finalize's own code decided
+    them (2.1 · 4): making them entries changes no build's stop. A skipped
+    run evaluates no entry, so finalize decides these two itself, and the
+    gate report records its verdicts. Package refuses a summary that names
+    either, in every mode."""
+
+    changes, qa_evidence, stopped_on, lines = _FINALIZE_DECISION_CASES[case]
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path, "--checks", mode)
+    _with_calibration_summary(args, **changes)
+    if qa_evidence:
+        _with_qa_evidence(module, args)
+    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
+
+    blockers = [*stopped_on, *(["checks_skipped"] if mode == "skip" else [])]
+    assert message.endswith(
+        f"finalize: hard gate failure(s): {blockers} — see {args.gate_report}."
+    )
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_readiness_blockers"] == blockers
+    for name, entry_id in (
+        ("calibration", "us_local_calibration"),
+        ("consumer_ready", "us_local_consumer_ready"),
+    ):
+        failed = entry_id in lines
+        assert report["gates"][name]["passed"] is not failed, entry_id
+        assert not module._blocker_a_relaxed_run_packages(name), name
+        assert not module._blocker_a_relaxed_run_packages(entry_id), entry_id
+
+
 def test_finalize_records_both_decisions_passed(tmp_path, monkeypatch) -> None:
     module = _load_tool_module()
     args = _finalize_args(module, tmp_path)
