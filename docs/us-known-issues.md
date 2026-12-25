@@ -262,4 +262,6 @@ who have no permit card, and `NONE` on undocumented people.
 - In the local-area release, the ACS people's cards follow the status by the
   same rule as the donor's. Staging refuses a donor whose cards are older than
   the rule, and the release tool refuses a staging run from before it, so a new
-  file holds one kind of card.
+  2024 file holds one kind of card. The 2026 and 2027 files are made from a
+  finished 2024 file and copy its cards without checking them, so make them from
+  a 2024 file built with the rule.

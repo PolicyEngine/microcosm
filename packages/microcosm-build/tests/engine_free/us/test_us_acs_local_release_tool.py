@@ -1852,7 +1852,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert (
         "a person whose status allows work by itself, a green card holder among "
         "them, holds NON_CITIZEN_VALID_EAD, and immigration_status_str tells a "
-        "green card from a work permit"
+        "green card from a work permit. The exception is people with a work permit "
+        "who fit no other status: they also hold LEGAL_PERMANENT_RESIDENT, and no "
+        "column tells them from green card holders."
     ) in immigration["reason"]
     assert (
         "doesn't show that every ssn_card_type follows the status"
