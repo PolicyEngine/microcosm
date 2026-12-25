@@ -1833,7 +1833,7 @@ def check_correction_nodes(graph, released, bindings, closure):
     notice. So a changed rule file is refused, and so is a missing or changed node,
     a second writer of its columns, and any reader that isn't named here.
     """
-    pinned = {row["rulespec_path"]: row["sha256"] for row in bindings["bindings"]}
+    pinned = {row["rulespec_path"]: row.get("sha256") for row in bindings["bindings"]}
     if released and (missing := sorted(CORRECTED_RULES.keys() - pinned.keys())):
         raise ValueError(f"Pay is on, but no binding names {missing}.")
     for path, digest in CORRECTED_RULES.items():

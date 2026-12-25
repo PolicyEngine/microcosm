@@ -17,6 +17,10 @@ DONOR = (
     "other income. We haven't compared the donor's total with a US one."
 )
 REUSES = "reuses our inputs"
+HOLDS_THE_OLD = (
+    "Our figure includes the corrections for self-employed people. "
+    "self_employment_corrections holds the old amounts."
+)
 ROWS = {
     "eurostat_d51a_c1_individual_income_tax": {
         "role": "holdout",
@@ -27,6 +31,7 @@ ROWS = {
             "Eurostat's figure is general government revenue in the national accounts, and it includes tax on holding gains. Ours is the tax assessed on residents' work income.",
             DONOR,
             "The module's work-bonus credit is wrong (rulespec-be#162), so tax on low pay is too low.",
+            HOLDS_THE_OLD,
         ],
     },
     "fpb_net_mixed_income": {
@@ -89,7 +94,9 @@ TAX_LEAVES_OUT = (
     "couples: the marital quotient and transfers between spouses",
     "children, dependants and disability",
     "movable income, savings, and regional reductions and credits",
-    "the refundable credits for low self-employment income and for own funds",
+    "the refundable credit for own funds",
+    "the credit for low activity income of helping spouses, tenured civil servants and people past pension age",
+    "the tax increase for self-employed people who pay too little in advance",
     "part-time and part-year work, beyond one average number of paid days",
     "the 108% base of manual workers with a holiday fund, and civil servants' lower rate",
     "the special social security contribution",
@@ -102,6 +109,11 @@ BEFORE = "belgium_employee_social_security_article_38_contribution_before_reduct
 BONUS = "belgium_employee_social_security_article_38_total_worker_reduction"
 SELF_EMPLOYED = "belgium_self_employed_selected_annual_social_contribution"
 TAX = "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+COSTS = "belgium_self_employed_professional_expenses"
+CREDIT = "belgium_pit_article_289ter_low_activity_income_credit"
+CONTRIBUTION_BEFORE = "self_employed_contribution_before_corrections"
+TAX_BEFORE = "income_tax_before_corrections"
+TAX_BEFORE_CREDIT = "income_tax_before_low_income_credit"
 COUPLES = [
     "US donor, 2024.",
     "Neither couple count sees legal cohabitation. The two counts are not bounds.",
@@ -120,6 +132,16 @@ TOTALS = {
         "caveats": [
             DONOR,
             "For someone under pension age with no pay, the model treats any positive donor profit as main-activity income. So it assigns them at least the main minimum, EUR 3,486.82 in 2025. That includes children: it assigns it to a 10-year-old with EUR 500 of donor profit. This comes from the model, not from the law: a child doesn't owe it, because Belgium requires self-employed people to be adults.",
+            HOLDS_THE_OLD,
+        ],
+    },
+    "self_employment_corrections": {
+        "label": "self-employed contributions and income tax, before and after two corrections",
+        "caveats": [
+            "The first correction charges contributions on income after contributions. The second adds the credit for low self-employment income (income tax code, article 289ter). Tax before the credit holds the first correction alone.",
+            "The totals are of one build: the same people and the same weights, before and after.",
+            "The donor's self-employment income sets their size.",
+            "A gap to a published total, wider or narrower, is no reason to undo the correction.",
         ],
     },
     "mean_pay_per_person_with_pay": {
@@ -291,7 +313,65 @@ def couple_counts(person, weights):
 
 
 # A loss is below zero, and so is a tax refund.
-SIGNED = {SELF_EMPLOYMENT, TAX}
+SIGNED = {SELF_EMPLOYMENT, TAX, TAX_BEFORE, TAX_BEFORE_CREDIT}
+CENT = 0.01
+
+
+def corrections(values, person_ids, weights, under_18):
+    """Old and new contributions and tax side by side, and who gets the credit.
+
+    ``values`` has one array per column. A person whose amounts don't fit together
+    is refused by id.
+    """
+    old, new, costs = (
+        values[name] for name in (CONTRIBUTION_BEFORE, SELF_EMPLOYED, COSTS)
+    )
+    old_tax, middle, tax = (
+        values[name] for name in (TAX_BEFORE, TAX_BEFORE_CREDIT, TAX)
+    )
+    credit = values[CREDIT]
+    for wrong, message in (
+        (new > old + CENT, "pays more contributions than before the correction"),
+        (
+            middle < old_tax - CENT,
+            "pays less tax before the credit than before the correction",
+        ),
+        (
+            np.abs(middle - credit - tax) > CENT,
+            "has a final tax that isn't the tax before the credit less the credit",
+        ),
+        (
+            (new > 0) & (np.abs(costs - new) > CENT),
+            "has contributions that differ from the solved costs",
+        ),
+    ):
+        if wrong.any():
+            raise ValueError(f"Person {person_ids[int(np.argmax(wrong))]} {message}.")
+
+    def total(column, mask=slice(None)):
+        return float((column[mask] * weights[mask]).sum())
+
+    # Just above a threshold the solver finds costs, but the rule charges nothing.
+    uncharged = (new == 0) & (costs > 0)
+    return {
+        "contributions": {
+            "before": total(old),
+            "after": total(new),
+            "difference": total(new) - total(old),
+        },
+        "income_tax": {
+            "before": total(old_tax),
+            "after_contributions": total(middle),
+            "after_credit": total(tax),
+            "difference": total(tax) - total(old_tax),
+        },
+        "credit": {"total": total(credit), "people": float(weights[credit > 0].sum())},
+        "just_above_a_threshold": {
+            "people": float(weights[uncharged].sum()),
+            "most_they_could_owe": total(old, uncharged),
+        },
+        "under_18": {"before": total(old, under_18), "after": total(new, under_18)},
+    }
 
 
 def work_income_totals(person, weights):
@@ -304,9 +384,11 @@ def work_income_totals(person, weights):
     weights = one_per_person("The weights", weights, count)
     under_18 = person["age"].to_numpy() < 18
 
+    def held(column):
+        return one_per_person(column, person[column], count, signed=column in SIGNED)
+
     def total(column, mask=slice(None)):
-        values = one_per_person(column, person[column], count, signed=column in SIGNED)
-        return float((values[mask] * weights[mask]).sum())
+        return float((held(column)[mask] * weights[mask]).sum())
 
     pay, before, people = total(PAY), total(BEFORE), total("people_with_pay")
     if not pay or not people:
@@ -316,6 +398,23 @@ def work_income_totals(person, weights):
     values = {
         "work_bonus": total(BONUS),
         "self_employed_contributions": total(SELF_EMPLOYED),
+        "self_employment_corrections": corrections(
+            {
+                column: held(column)
+                for column in (
+                    CONTRIBUTION_BEFORE,
+                    SELF_EMPLOYED,
+                    COSTS,
+                    TAX_BEFORE,
+                    TAX_BEFORE_CREDIT,
+                    TAX,
+                    CREDIT,
+                )
+            },
+            person["person_id"].to_numpy(),
+            weights,
+            under_18,
+        ),
         "mean_pay_per_person_with_pay": pay / people,
         "contributions_before_bonus_over_pay": before / pay,
         "under_18": {

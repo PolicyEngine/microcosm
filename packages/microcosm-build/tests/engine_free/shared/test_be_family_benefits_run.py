@@ -274,7 +274,7 @@ _PROGRAM_PERIODS = {
 
 
 class _FakeDenseProgram:
-    def __init__(self, inputs, binding):
+    def __init__(self, inputs, binding, extra=()):
         # The entity that holds the binding's variables. The tax module also has a
         # Household program, whose inputs only the closure evidence reads.
         self.entity = "Child" if binding.get("views") else binding["engine_entity"]
@@ -286,7 +286,7 @@ class _FakeDenseProgram:
             SimpleNamespace(
                 name=name, entity=self.entity, dtype="decimal", period=period
             )
-            for name in binding["variables"]
+            for name in dict.fromkeys((*binding["variables"], *extra))
         ]
 
     def execute(self, *, start, end, period_kind, inputs, outputs):
@@ -295,10 +295,22 @@ class _FakeDenseProgram:
         return {"outputs": {name: np.ones(rows, dtype=np.float64) for name in outputs}}
 
 
-def _stub_dense_programs(monkeypatch, bindings):
+def _stub_dense_programs(monkeypatch, bindings, graph):
     surface = load_axiom_input_surface(_SURFACE)
+    # A counterfactual names its binding in its parameters, and may ask for a
+    # variable that the binding doesn't list.
+    asked = {}
+    for node in graph["nodes"]:
+        reference = node.get("params", {}).get("engine_ref")
+        if isinstance(reference, dict) and "binding" in reference:
+            asked.setdefault(reference["binding"], []).extend(
+                node["params"]["variables"]
+            )
+    assert asked.keys() == {"self_employed_contributions", "individual_income_tax"}
     programs = {
-        (row["rulespec_path"], entity): _FakeDenseProgram(inputs, row)
+        (row["rulespec_path"], entity): _FakeDenseProgram(
+            inputs, row, asked.get(row["id"], ())
+        )
         for row in bindings["bindings"]
         for entity, inputs in surface.modules[row["rulespec_path"]].inputs.items()
         if inputs
@@ -428,9 +440,9 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
     packaged, sources, store_path = fixture_inputs
     spec = deepcopy(packaged)
     resources = spec["resources"]
-    _stub_dense_programs(monkeypatch, resources["axiom_rules_bindings"])
     closure = resources["axiom_input_closure"]
     graph = resources["transport_graph"]
+    _stub_dense_programs(monkeypatch, resources["axiom_rules_bindings"], graph)
     solver = next(node for node in graph["nodes"] if node["id"] == "be.calibrate")
     solver["params"] = {"epochs": 1, "learning_rate": 0.01, "mass": "free"}
     if mutant == "drop_default":
@@ -467,8 +479,8 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         if row["id"] == "release_input_coverage"
     )
     modules = partition["modules"]
-    assert len(modules) == 14
-    assert sum(len(row["roots"]) for row in modules) == 253
+    assert len(modules) == 15
+    assert sum(len(row["roots"]) for row in modules) == 295
     for row in modules:
         assert sum(partition_counts(row).values()) == len(row["roots"])
         assert row["unmapped_entity"] == row["unexpected"] == []

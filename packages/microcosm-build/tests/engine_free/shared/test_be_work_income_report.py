@@ -235,7 +235,9 @@ def test_the_tax_row_says_what_it_leaves_out():
         "couples: the marital quotient and transfers between spouses",
         "children, dependants and disability",
         "movable income, savings, and regional reductions and credits",
-        "the refundable credits for low self-employment income and for own funds",
+        "the refundable credit for own funds",
+        "the credit for low activity income of helping spouses, tenured civil servants and people past pension age",
+        "the tax increase for self-employed people who pay too little in advance",
         "part-time and part-year work, beyond one average number of paid days",
         "the 108% base of manual workers with a holiday fund, and civil servants' lower rate",
         "the special social security contribution",
@@ -260,6 +262,12 @@ def person():
             report.SELF_EMPLOYED: [0.0, 100.0, 50.0],
             report.SELF_EMPLOYMENT: [0.0, 500.0, 250.0],
             report.TAX: [6_819.66, 0.0, 10.0],
+            # Contributions fall, tax rises or stays, and nobody gets the credit.
+            report.CONTRIBUTION_BEFORE: [0.0, 125.0, 60.0],
+            report.COSTS: [0.0, 100.0, 50.0],
+            report.TAX_BEFORE: [6_819.66, 0.0, 8.0],
+            report.TAX_BEFORE_CREDIT: [6_819.66, 0.0, 10.0],
+            report.CREDIT: [0.0, 0.0, 0.0],
             "partner_person_id": pd.array([2, 1, None], "Int64"),
             "legal_marital_status": ["married", "married", "never_married"],
         }
@@ -331,7 +339,14 @@ _MULTIPLIED = [
     report.SELF_EMPLOYED,
     report.SELF_EMPLOYMENT,
     report.TAX,
+    report.CONTRIBUTION_BEFORE,
+    report.COSTS,
+    report.TAX_BEFORE,
+    report.TAX_BEFORE_CREDIT,
+    report.CREDIT,
 ]
+#: The three tax columns move together, or the report refuses the table.
+_TAXES = [report.TAX, report.TAX_BEFORE, report.TAX_BEFORE_CREDIT]
 
 
 @pytest.mark.parametrize("column", _MULTIPLIED)
@@ -352,13 +367,110 @@ def test_each_column_is_one_finite_number_per_person(person, column):
 @pytest.mark.parametrize("column", _MULTIPLIED)
 def test_only_a_loss_and_a_refund_may_be_negative(person, column):
     person[column] = person[column].astype(float)
-    person.loc[2, column] = -5.0
-    if column in (report.SELF_EMPLOYMENT, report.TAX):
+    person.loc[2, _TAXES if column in _TAXES else column] = -5.0
+    if column in (report.SELF_EMPLOYMENT, *_TAXES):
         rows = report.work_income_totals(person, [2.0, 2.0, 3.0])
-        assert rows["under_18"]["value"][column] == -15
+        counted = report.TAX if column in _TAXES else column
+        assert rows["under_18"]["value"][counted] == -15
     else:
         with pytest.raises(ValueError, match=f"{column} holds a negative value"):
             report.work_income_totals(person, [2.0, 2.0, 3.0])
+
+
+@pytest.fixture
+def corrected():
+    """Profits of 45,000 and 23,949.38, and pay of 40,000, all worked by hand."""
+    return pd.DataFrame(
+        {
+            "person_id": [11, 12, 13],
+            "age": [40, 40, 40],
+            "employment_income": [0.0, 0.0, 40_000.0],
+            "people_with_pay": [0, 0, 1],
+            report.BEFORE: [0.0, 0.0, 5_228.0],
+            report.BONUS: [0.0, 0.0, 0.0],
+            report.SELF_EMPLOYMENT: [45_000.0, 23_949.38, 0.0],
+            report.CONTRIBUTION_BEFORE: [9_225.00, 4_909.62, 0.0],
+            report.SELF_EMPLOYED: [7_655.60, 4_074.38, 0.0],
+            report.COSTS: [7_655.60, 4_074.38, 0.0],
+            report.TAX_BEFORE: [10_147.08, 2_611.23, 6_819.66],
+            report.TAX_BEFORE_CREDIT: [10_902.75, 2_968.72, 6_819.66],
+            report.CREDIT: [0.0, 880.0, 0.0],
+            report.TAX: [10_902.75, 2_088.72, 6_819.66],
+            "partner_person_id": pd.array([None] * 3, "Int64"),
+            "legal_marital_status": ["never_married"] * 3,
+        }
+    )
+
+
+def test_the_corrections_show_the_old_and_the_new_totals(corrected):
+    rows = report.work_income_totals(corrected, [2.0, 3.0, 1.0])
+    row = rows["self_employment_corrections"]
+    value = row["value"]
+    assert value["contributions"] == pytest.approx(
+        {"before": 33_178.86, "after": 27_534.34, "difference": -5_644.52}, abs=0.001
+    )
+    assert value["income_tax"] == pytest.approx(
+        {
+            "before": 34_947.51,
+            "after_contributions": 37_531.32,
+            "after_credit": 34_891.32,
+            "difference": -56.19,
+        },
+        abs=0.001,
+    )
+    assert value["credit"] == {"total": 2_640.0, "people": 3.0}
+    assert value["just_above_a_threshold"] == {"people": 0, "most_they_could_owe": 0}
+    assert value["under_18"] == {"before": 0, "after": 0}
+    assert any("no reason to undo the correction" in text for text in row["caveats"])
+    # The rows that show one figure say where the old one is.
+    tax = report.ROWS["eurostat_d51a_c1_individual_income_tax"]
+    for caveats in (rows["self_employed_contributions"]["caveats"], tax["caveats"]):
+        assert any("self_employment_corrections" in text for text in caveats)
+
+
+def test_the_corrections_count_children_and_people_just_above_a_threshold(corrected):
+    # 2,000 from a secondary activity: 410 before, nothing now, though the solver
+    # found costs. The person is 17.
+    corrected.loc[1, "age"] = 17
+    for name, amount in {
+        report.CONTRIBUTION_BEFORE: 410.0,
+        report.SELF_EMPLOYED: 0.0,
+        report.COSTS: 118.24,
+    }.items():
+        corrected.loc[1, name] = amount
+    rows = report.work_income_totals(corrected, [2.0, 3.0, 1.0])
+    value = rows["self_employment_corrections"]["value"]
+    assert value["just_above_a_threshold"] == {
+        "people": 3,
+        "most_they_could_owe": 1_230,
+    }
+    assert value["under_18"] == {"before": 1_230, "after": 0}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        (
+            {report.SELF_EMPLOYED: 4_909.64, report.COSTS: 4_909.64},
+            "Person 12 pays more contributions than before the correction",
+        ),
+        (
+            {report.TAX_BEFORE_CREDIT: 2_611.21, report.TAX: 1_731.21},
+            "Person 12 pays less tax before the credit than before",
+        ),
+        ({report.TAX: 2_088.74}, "Person 12 has a final tax that isn't"),
+        (
+            {report.COSTS: 4_074.40},
+            "Person 12 has contributions that differ from the solved costs",
+        ),
+    ],
+    ids=["contributions", "tax", "credit", "costs"],
+)
+def test_the_corrections_refuse_amounts_that_do_not_fit(corrected, changes, message):
+    for name, amount in changes.items():
+        corrected.loc[1, name] = amount
+    with pytest.raises(ValueError, match=message):
+        report.work_income_totals(corrected, [2.0, 3.0, 1.0])
 
 
 def _couple(person, *statuses):
