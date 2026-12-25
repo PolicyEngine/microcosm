@@ -1,0 +1,86 @@
+{
+ "pc1": {
+  "count": [
+   "jul1",
+   "jul28",
+   "S",
+   "nov15"
+  ],
+  "survey": [
+   2023,
+   2024
+  ]
+ },
+ "pt1": {
+  "f": "S",
+  "y": 2024,
+  "cuts": 1,
+  "one in": 25,
+  "runs": [
+   "",
+   "own",
+   "draw",
+   "own+level+flag+beds"
+  ]
+ },
+ "pa1": {
+  "f": "S",
+  "y": 2024,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw",
+   "own+level+flag+beds"
+  ]
+ },
+ "pa2": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw"
+  ]
+ },
+ "pa3": {
+  "f": "S",
+  "y": 2024,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw"
+  ]
+ },
+ "pa4": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw"
+  ]
+ },
+ "pa5": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own"
+  ]
+ },
+ "pe1": {
+  "f": "F",
+  "y": 2024,
+  "cuts": 20,
+  "runs": [
+   "",
+   "level",
+   "state"
+  ]
+ }
+}
