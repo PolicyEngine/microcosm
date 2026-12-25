@@ -278,7 +278,8 @@ def test_historical_legacy_v1_spine_with_joint_calibration_site_still_resolves(
     historical["seed_site_bindings"] = [
         binding
         for binding in historical["seed_site_bindings"]
-        if binding["site"] != "immigration_arrival_year_draw"
+        if binding["site"]
+        not in {"immigration_arrival_year_draw", "tribal_status_assignment"}
         and not binding["site"].startswith("immigration_humanitarian_")
     ]
     historical["seed_site_bindings"].append(
