@@ -76,7 +76,10 @@ from test_support.microcosm_build.be_comparisons import (
     permitted_comparisons,
     switched_on_spec,
 )
-from test_support.microcosm_build.be_unemployment_on import unemployment_on_documents
+from test_support.microcosm_build.be_unemployment_on import (
+    unemployment_facts,
+    unemployment_on_documents,
+)
 from test_support.paths import paths_for
 from tools import generate_be_target_references as generator
 
@@ -3374,7 +3377,8 @@ def _spec_id(record_set_id):
 def _synthetic_feed():
     """One fact per cell the calibration, holdout and diagnostic rows read.
 
-    FPB facts carry their reviewed levels. Every other value is a placeholder.
+    FPB facts carry their reviewed levels. Every other value is a placeholder. With
+    ONEM's 2025 total come its other 2025 facts: the generator reads all or none.
     """
 
     reviewed = {
@@ -3408,6 +3412,15 @@ def _synthetic_feed():
                     json.dumps([selector["geography_id"], fact["dimensions"]]),
                 )
                 facts[cell] = fact
+    for fact in unemployment_facts():
+        record_set = fact["layout"]["record_set_id"]
+        if record_set in generator.ONEM_RECORD_SETS.values():
+            cell = (
+                record_set,
+                fact["observed_measure"]["source_measure_id"],
+                json.dumps([fact["geography"]["id"], fact["dimensions"]]),
+            )
+            facts[cell] = fact
     # RSZ's rows need its own units, reviewed values and T17's class counts.
     for name, group in _diagnostic_facts().items():
         if name != WAGE_DIAGNOSTIC:
@@ -3491,6 +3504,46 @@ def test_an_income_tax_fact_that_is_no_observation_refuses_generation(assertion)
     facts = _feed_with(row["ledger_selector"]["record_set_id"], assertion=assertion)
     with pytest.raises(ValueError, match="is not a 2025 observation"):
         _rebuilt(facts)
+
+
+def test_the_income_tax_row_reads_julys_edition():
+    """Chronicle keeps November's beside it, under the same specification id."""
+
+    spec = "eurostat.gov_10a_taxag.income_tax_revenue_by_taxpayer.country.v1"
+    july = "eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country"
+    (row,) = (
+        row
+        for row in _rows("holdout")
+        if row["name"] == "eurostat_d51a_c1_individual_income_tax"
+    )
+    assert row["ledger_selector"]["record_set_id"] == july
+    feed = _synthetic_feed()
+    (cell,) = (cell for cell in feed if cell[0] == july)
+    assert feed[cell]["layout"]["record_set_spec_id"] == spec
+    november = copy.deepcopy(feed[cell])
+    november["layout"]["record_set_id"] = july.replace("taxag", "taxag_2026_11")
+    november |= {"value": 7, "aggregate_fact_key": "ledger.aggregate_fact.v2:november"}
+
+    def rebuilt(facts):
+        (made,) = (new for new in _rebuilt(facts) if new["name"] == row["name"])
+        return made
+
+    # The same row, whichever edition comes first.
+    for both in ([*feed.values(), november], [november, *feed.values()]):
+        assert rebuilt(both) == rebuilt(feed.values())
+        with pytest.raises(ValueError, match=rf"Expected one Eurostat cell {spec} "):
+            generator._eurostat(
+                generator.Inventory(both), spec, 2025, na_item="D51A_C1", sector="S13"
+            )
+    # Without July's, or with July's under another specification id, it refuses.
+    del feed[cell]
+    message = rf"Expected one Eurostat cell {july} "
+    with pytest.raises(ValueError, match=message):
+        _rebuilt([*feed.values(), november])
+    moved = copy.deepcopy(november)
+    moved["layout"] |= {"record_set_id": july, "record_set_spec_id": "another"}
+    with pytest.raises(ValueError, match=message):
+        _rebuilt([*feed.values(), moved])
 
 
 def test_the_destination_mass_reads_a_reviewed_fpb_operand():

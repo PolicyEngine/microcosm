@@ -176,7 +176,8 @@ def activate(rows, note):
 
     for row in rows:
         row["metadata"]["activation_status"] = "active"
-        del row["metadata"]["parking_reason"]
+        # A row that the generator writes active has no reason.
+        row["metadata"].pop("parking_reason", None)
         row["notes"] = note
     return rows
 
@@ -226,7 +227,7 @@ def _documents():
         for entry in listed["resolved_reads"]
     ] + [generator._resolved_row(inventory, row, "precal") for row in added]
 
-    selection = builder.read("reference_selection")
+    selection = documents["reference_selection"]
     held = selection["resources"]["target_references"]
     held["exempt"] = [row for row in held["exempt"] if row["name"] != target["name"]]
     return json.dumps(
@@ -234,7 +235,6 @@ def _documents():
         | {
             "precal_references": references,
             "target_references": targets,
-            "reference_selection": selection,
         }
     )
 

@@ -14,8 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from test_support.microcosm_build.be_pay_off import serve
-from tools import build_be_transport_graph as builder
+from test_support.microcosm_build.be_pay_off import packaged_without_steps, serve
 from tools import generate_be_target_references as generator
 
 REGIONS = ("BE1", "BE2", "BE3")
@@ -177,7 +176,8 @@ def activate(rows):
 
     for row in rows:
         row["metadata"]["activation_status"] = "active"
-        del row["metadata"]["parking_reason"]
+        # A row that the generator writes active has no reason.
+        row["metadata"].pop("parking_reason", None)
         row["notes"] = generator.JOB_NOTE
     return rows
 
@@ -186,7 +186,8 @@ def jobs_on_documents():
     """The documents the switch changes, as copies, keyed by stem."""
 
     inventory = generator.Inventory(job_facts())
-    references = builder.read("precal_references")
+    documents = packaged_without_steps()
+    references = documents["precal_references"]
     packaged = references["target_references"]
     rows, labels, description = generator.add_job_references(
         packaged,
@@ -200,18 +201,13 @@ def jobs_on_documents():
         "hierarchy": generator._hierarchy(rows, labels),
         "target_references": rows,
     }
-    listed = builder.read("reference_inventory")
-    listed["resolved_reads"] += [
+    documents["reference_inventory"]["resolved_reads"] += [
         generator._resolved_row(inventory, row, "precal") for row in added
     ]
-    profile = builder.read("donor_profile")
+    profile = documents["donor_profile"]
     profile["version"] = 4
     profile["choices"]["weeks_looking_not_asked"] = "read_zero"
-    return {
-        "precal_references": references,
-        "reference_inventory": listed,
-        "donor_profile": profile,
-    }
+    return documents
 
 
 def turn_jobs_on(monkeypatch, tmp_path):

@@ -49,7 +49,7 @@ from microcosm.graph import (
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.executor import _project_context
 from microcosm.graph.kernel import ArtifactValue, NumericScope
-from test_support.microcosm_build.be_pay_off import serve
+from test_support.microcosm_build.be_pay_off import packaged_without_steps, serve
 from test_support.microcosm_build.be_unemployment_on import (
     activate,
     turn_unemployment_on,
@@ -498,7 +498,7 @@ def _calls(function, name):
 
 
 def test_the_generator_adds_the_rows_at_the_end():
-    packaged = READ("precal_references")
+    packaged = packaged_without_steps()["precal_references"]
     rows, labels = packaged["target_references"], packaged["hierarchy"]["target_labels"]
     text, operations = packaged["description"], packaged["allowed_value_operations"]
     given = rows, labels, text, operations

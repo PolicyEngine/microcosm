@@ -50,7 +50,11 @@ from test_support.microcosm_build.be_jobs_on import (
     job_facts,
     turn_jobs_on,
 )
-from test_support.microcosm_build.be_pay_off import pay_off_documents, serve
+from test_support.microcosm_build.be_pay_off import (
+    packaged_without_steps,
+    pay_off_documents,
+    serve,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -186,6 +190,14 @@ def test_the_packaged_step_is_off():
     assert builder.pay_nodes(True, False) == builder.pay_nodes(True)
 
 
+def test_the_package_without_the_steps_rows_is_the_package():
+    """The package holds no row of a step yet, so nothing is taken out."""
+    documents = packaged_without_steps()
+    assert len(documents) == 4
+    for name, document in documents.items():
+        assert json.dumps(document) == json.dumps(READ(name)), name
+
+
 @pytest.mark.parametrize("found", ["nothing", "residents", "all_but_table_6"])
 def test_no_facts_means_no_rows(found):
     facts = {
@@ -303,7 +315,7 @@ def test_the_rule_makes_360_rows():
 
 
 def test_the_generator_adds_the_rows_at_the_end():
-    packaged = READ("precal_references")
+    packaged = packaged_without_steps()["precal_references"]
     rows, text = packaged["target_references"], packaged["description"]
     labels = packaged["hierarchy"]["target_labels"]
     nothing = generator.Inventory([fact for fact in job_facts() if _statbel(fact)])
@@ -807,7 +819,7 @@ def test_a_job_row_without_a_status_is_named(status, parked):
 
 def test_parked_rows_that_are_all_exempt_keep_the_step_off(switched_on):
     """As the package will hold them if the facts arrive before the decision."""
-    selection = switched_on["reference_selection"] = READ("reference_selection")
+    selection = switched_on["reference_selection"]
     exempt = selection["resources"]["precal_references"]["exempt"]
     references = switched_on["precal_references"]
     assert builder.jobs_step_released(references, selection) is True
@@ -1222,7 +1234,7 @@ def test_the_seven_pay_runs_still_build(switched_on, run):
     rows = documents["precal_references.json"]["target_references"]
     assert rows[-360:] == _job_rows(switched_on)
     assert builder.jobs_step_released(
-        documents["precal_references.json"], READ("reference_selection")
+        documents["precal_references.json"], switched_on["reference_selection"]
     )
 
 

@@ -361,14 +361,10 @@ def pensions_on_documents(amounts=False, unemployment=False):
         listed["resolved_reads"] = [
             entry for entry in listed["resolved_reads"] if entry["name"] not in old
         ]
-        selection = documents.get("reference_selection") or builder.read(
-            "reference_selection"
-        )
-        exempt = selection["resources"]["precal_references"]
+        exempt = documents["reference_selection"]["resources"]["precal_references"]
         exempt["exempt"] = [
             entry for entry in exempt["exempt"] if entry["name"] not in old
         ]
-        documents["reference_selection"] = selection
         added += activate(
             generator.pension_band_references(inventory, REMOVED, STRETCH, TAIL)
         )

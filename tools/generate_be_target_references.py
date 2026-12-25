@@ -1013,16 +1013,29 @@ def _typed_equal(actual, expected):
     )
 
 
-def _eurostat(inventory, spec, period, **dimensions):
+def _eurostat(inventory, spec, period, *, record_set=None, **dimensions):
+    """One Belgian Eurostat cell. ``record_set`` names one of several editions."""
+
+    cells = (
+        inventory.cells(spec=spec, geography="BE", period=period)
+        if record_set is None
+        else [
+            fact
+            for fact in inventory.cells(record_set, geography="BE", period=period)
+            if fact["layout"]["record_set_spec_id"] == spec
+        ]
+    )
     matches = [
         fact
-        for fact in inventory.cells(spec=spec, geography="BE", period=period)
+        for fact in cells
         if all(
             fact["dimensions"].get(key) == value for key, value in dimensions.items()
         )
     ]
     if len(matches) != 1:
-        raise ValueError(f"Expected one Eurostat cell {spec} {period} {dimensions}")
+        raise ValueError(
+            f"Expected one Eurostat cell {record_set or spec} {period} {dimensions}"
+        )
     return _belgian(matches[0])
 
 
@@ -1918,7 +1931,8 @@ def earnings_bands_document():
         "generator": "tools/generate_be_target_references.py",
         "status": PAY_DECISION,
         "description": (
-            "Annual pay bands in euros for transport.quantile_map@2: RSZ's daily "
+            "Annual pay bands in euros for transport.quantile_map@"
+            f"{3 if JOB_STATUS == 'active' else 2}: RSZ's daily "
             "wage classes in quantile_surfaces.json times one annual factor. "
             "be.earnings.map reads them after calibration. Max decided the map and "
             "its factor on 2026-12-23 (d4552)."
@@ -3170,6 +3184,11 @@ def holdout_references(inventory, pairs):
         inventory,
         "eurostat.gov_10a_taxag.income_tax_revenue_by_taxpayer.country.v1",
         2025,
+        # July's edition, which the row was reviewed on. November's sits beside it
+        # under the same specification id.
+        record_set=(
+            "eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country"
+        ),
         na_item="D51A_C1",
         sector="S13",
     )
@@ -4551,6 +4570,17 @@ def _ageing_receipts(pairs, documents):
     return receipts
 
 
+def _parked_targets_sentence():
+    """What the calibration description says about the rows that aren't demography."""
+
+    if UNEMPLOYMENT_STATUS == "active":
+        return (
+            f"ONEM's {POLICY_YEAR} total is active; every other row is parked with a "
+            "named reason."
+        )
+    return "Every other row is parked with a named reason."
+
+
 def build_reference_documents(artifact, *, package_dir=SPEC):
     """Return generated file-name/document pairs; verify the full feed identity first."""
 
@@ -4587,8 +4617,9 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "by tools/generate_be_target_references.py from the pinned Chronicle be "
             "feed. Selectors only: no observation is carried. The 18 BE-MC6 demography "
             "rows target Statbel's 1 January 2025 population directly. BE-MC6 was "
-            "adopted (Max, 2026-12-07, d3517). Every other row is parked with a named "
-            "reason. It reads a 2025 observation, rolls a 2023 fact to 2025 "
+            "adopted (Max, 2026-12-07, d3517). "
+            + _parked_targets_sentence()
+            + " It reads a 2025 observation, rolls a 2023 fact to 2025 "
             "by a declared FPB June 2026 ratio pair of two observations, or stays at "
             "its source period. The policy year is 2025: the Belgium session decided it on Max's "
             "delegation (d4540). The roll-forward method is BE-MC0's, adopted by Max under "
@@ -4828,7 +4859,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "german_and_french_rows",
-            "Four Eurostat members carry DE and FR rows (72 of 87,112); the generator refuses any non-Belgian fact before it can name one.",
+            f"Four Eurostat members carry DE and FR rows (72 of {feed_pin['fact_row_count']:,}); the generator refuses any non-Belgian fact before it can name one.",
         ),
     ]
     return {
