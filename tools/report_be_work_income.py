@@ -56,14 +56,13 @@ ROWS = {
     "onss_worker_personal_contributions": {
         "role": "holdout",
         "label": "worker contributions before the work bonus",
-        "published_as": "ONSS 2024, grown to 2025 by FPB's household social contributions, a wider series",
+        "published_as": "ONSS declared contributions, 2025",
         "overlaps": "13.07% of a pay column shaped by RSZ. ONSS and RSZ are the same office.",
         "caveats": [
             "ONSS counts the contributions that employers declare for the workers it covers. Ours are worked out for residents who have pay. The two groups differ.",
             "One rate for everyone. Civil servants pay about 3.55% on this line, which makes the total too high.",
             "Manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. Leaving that out makes the total too low.",
             "The special social security contribution is in neither figure. ONSS gives it a line of its own: EUR 1,333.3m in 2025. ONSS's figure also leaves out students' solidarity contributions, civil servants' pension contributions and deductions from double holiday pay.",
-            "ONSS has published 2025, EUR 21,567.4m, but the pinned feed doesn't hold it. It is 0.5% below the grown figure.",
         ],
     },
     "rsz_people_with_pay": {
@@ -132,7 +131,7 @@ TOTALS = {
         "label": "work bonus",
         "caveats": [
             "No part-time fraction applies, so expect it to be too high.",
-            "ONSS publishes a total, EUR 1,684.3m for 2025, but the pinned feed doesn't hold it. ONSS says that series isn't final.",
+            "ONSS publishes a total, EUR 1,684.3m for 2025. The pinned facts hold it by quarter, and no row reads it yet. ONSS says that series isn't final.",
         ],
     },
     "self_employed_contributions": {

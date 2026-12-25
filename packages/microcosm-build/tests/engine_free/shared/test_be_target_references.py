@@ -265,7 +265,7 @@ def _rows(reference_set="calibration"):
 
 
 def _rolled_holdout(documents):
-    """The first holdout row that reads operands; two of the eight read none."""
+    """The first holdout row that reads operands; three of the eight read none."""
 
     return next(
         row
@@ -1018,7 +1018,8 @@ def test_undecided_rows_say_who_decides_them():
         assert metadata["method_card_status"] == COMPARED_LABEL
     onss = _named(_documents(), "onss_worker_personal_contributions")["metadata"]
     assert onss["method_card_status"] == "pending_session_decision"
-    assert "hold no ONSS figure for 2025" in onss["parking_reason"]
+    assert "reads ONSS's own total for 2025" in onss["parking_reason"]
+    assert onss["ageing"] == "none: observation for the target year"
     # Nobody may read the parked pension rows as open with Max, or as decided for use.
     for row in _rows("precal"):
         if row["name"].startswith(f"{generator.PENSION_CONTRACT}__"):
@@ -1242,10 +1243,7 @@ def test_compared_rows_read_their_reviewed_facts():
             "onss_contributions",
             "worker_article_17_uncapped_component_contribution",
             "onss.declared_contributions.personal_social_security_contributions_worker_borne",
-            "calendar_year",
-            2024,
-            "country",
-            "rolled_forward_by_ratio",
+            *observed,
         ),
         "fpb_net_mixed_income": (
             "fpb_economic_outlook",
@@ -1696,8 +1694,11 @@ def test_another_series_under_the_same_concept_is_caught():
         ("fpb_net_mixed_income", 2026, "latest_not_after"),
         ("fpb_net_mixed_income", 2025, "latest_not_after"),
         (WAGE_DIAGNOSTIC, 2026, "exact"),
-        ("onss_worker_personal_contributions", 2024, "latest_not_after"),
-        ("onss_worker_personal_contributions", 2025, "exact"),
+        ("onss_worker_personal_contributions", 2024, "exact"),
+        ("onss_worker_personal_contributions", 2025, "latest_not_after"),
+        # A rolled row's target period is 2025, never its base's.
+        ("nbb_household_gross_disposable_income", 2024, "latest_not_after"),
+        ("nbb_household_gross_disposable_income", 2025, "exact"),
     ],
 )
 def test_a_compared_row_on_another_period_is_caught(name, period, policy):
@@ -2979,7 +2980,7 @@ def test_every_rolled_row_uses_one_declared_fpb_row_at_its_periods():
         for row in _rows(reference_set)
         if row.get("value_operation") == "rolled_forward_by_ratio"
     ]
-    assert len(rolled) == 18 + 6
+    assert len(rolled) == 18 + 5
     for row in rolled:
         assert _pair_violations(row) == [], row["name"]
         assert row["period"] == 2025
@@ -3010,7 +3011,7 @@ def test_no_operand_reads_a_projection():
     # A base operand names no fact: the row's own selector does. ONEM's eight rows of
     # jobseekers by area are split by two facts each.
     pinned = [operand for operand in operands if operand["role"] != "base"]
-    assert len(pinned) == 2 * (18 + 6 + 8)
+    assert len(pinned) == 2 * (18 + 5 + 8)
     assert {operand["assertion"] for operand in pinned} == {"observation"}
     assert not [
         operand
@@ -3353,6 +3354,11 @@ FPB_LEVELS_2025 = {
 }
 
 
+# ONSS's 2025 total, copied by hand in the same way.
+ONSS_RECORD_SET = "onss.contributions.cy2025.personal_social_security.country"
+ONSS_2025 = 21_567_379_042.371998
+
+
 def _direct_fpb(rows):
     """The rows that read an FPB level with no ratio, by name."""
 
@@ -3396,6 +3402,7 @@ def _synthetic_feed():
     } | {
         f"{generator.FPB}cy2025.{row}": level for row, level in FPB_LEVELS_2025.items()
     }
+    reviewed[ONSS_RECORD_SET] = ONSS_2025
     facts = {}
     for row in (*_rows("calibration"), *_rows("holdout"), *_rows("diagnostic")):
         if _combined(row):
@@ -3414,6 +3421,8 @@ def _synthetic_feed():
                     "record_set_spec_id": _spec_id(record_set),
                     "source_row_id": record_set.rsplit(".", 1)[-1],
                 }
+                if record_set == ONSS_RECORD_SET:
+                    fact["observed_measure"]["unit"] = "eur"
                 cell = (
                     record_set,
                     selector["source_measure_id"],
@@ -3502,7 +3511,7 @@ def test_a_direct_fpb_row_without_a_reviewed_level_refuses(row):
 
 @pytest.mark.parametrize("assertion", ["source_projection", None])
 def test_an_income_tax_fact_that_is_no_observation_refuses_generation(assertion):
-    """Eurostat's row is the one direct 2025 observation outside FPB and Statbel."""
+    """Eurostat's row reads its 2025 observation directly, as FPB's and ONSS's do."""
 
     row = next(
         row
@@ -3511,6 +3520,40 @@ def test_an_income_tax_fact_that_is_no_observation_refuses_generation(assertion)
     )
     facts = _feed_with(row["ledger_selector"]["record_set_id"], assertion=assertion)
     with pytest.raises(ValueError, match="is not a 2025 observation"):
+        _rebuilt(facts)
+
+
+def test_the_onss_row_rebuilds_from_its_2025_total():
+    name = "onss_worker_personal_contributions"
+    (committed,) = (row for row in _rows("holdout") if row["name"] == name)
+    (made,) = (
+        row for row in _rebuilt(_synthetic_feed().values()) if row["name"] == name
+    )
+    assert made == committed
+    assert made["ledger_selector"]["record_set_id"] == ONSS_RECORD_SET
+    assert "value_operands" not in made and "ageing_pair" not in made["metadata"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"value": 21_567_379_042}, "Reviewed ONSS contributions 2025 changed"),
+        ({"unit": "EUR_thousands"}, "Reviewed ONSS contributions 2025 changed"),
+        ({"assertion": "source_projection"}, "is not a 2025 observation"),
+        ({"assertion": None}, "is not a 2025 observation"),
+    ],
+    ids=["value", "unit", "projection", "unlabelled"],
+)
+def test_a_changed_onss_total_refuses_generation(changes, message):
+    if "unit" in changes:
+        (measure,) = (
+            fact["observed_measure"]
+            for fact in _synthetic_feed().values()
+            if fact["layout"]["record_set_id"] == ONSS_RECORD_SET
+        )
+        changes = {"observed_measure": measure | changes}
+    facts = _feed_with(ONSS_RECORD_SET, **changes)
+    with pytest.raises(ValueError, match=message):
         _rebuilt(facts)
 
 

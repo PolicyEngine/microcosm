@@ -1665,7 +1665,8 @@ def test_a_new_inventory_never_admits_a_compared_fact(name):
     ("name", "field"),
     [
         ("fpb_net_mixed_income", "semantic_facts"),
-        ("onss_worker_personal_contributions", "operand_facts"),
+        ("onss_worker_personal_contributions", "semantic_facts"),
+        ("nbb_household_gross_disposable_income", "operand_facts"),
         ("rsz_people_with_pay", "operand_facts"),
         ("rsz_pay", "semantic_facts"),
     ],

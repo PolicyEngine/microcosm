@@ -544,54 +544,6 @@
       ]
     },
     {
-      "id": "fpb_t11_actual_social_contributions",
-      "use": "holdout",
-      "fpb_row": "household_account.actual_social_contributions",
-      "record_set_spec_id": "fpb.economic_outlook_2026_2031.household_account.actual_social_contributions.country.v1",
-      "source_row_id": "actual_social_contributions",
-      "row_label": "Cotisations sociales effectives",
-      "numerator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t11.actual_social_contributions",
-        "entity_name": "household",
-        "period_type": "calendar_year",
-        "period_value": 2025,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.actual_social_contributions",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c"
-      },
-      "denominator_selector": {
-        "source_name": "fpb_economic_outlook",
-        "source_measure_id": "amount_meur",
-        "source_concept": "fpb.economic_outlook_2026_2031.t11.actual_social_contributions",
-        "entity_name": "household",
-        "period_type": "calendar_year",
-        "period_value": 2024,
-        "geography_level": "country",
-        "geography_id": "BE",
-        "geography_vintage": "current",
-        "record_set_id": "fpb.economic_outlook_2026_2031.cy2024.household_account.actual_social_contributions",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
-      },
-      "numerator": 98402000000.0,
-      "denominator": 94613000000.0,
-      "ratio": 1.0400473507868897,
-      "base_period": 2024,
-      "target_period": 2025,
-      "numerator_assertion": "observation",
-      "denominator_assertion": "observation",
-      "reason": "Employee personal contributions follow FPB's actual social contributions. The row is compared, never fitted.",
-      "status": "method adopted (BE-MC0, d1902); this pair's series choice is a B3 proposal, proposed_pending_d1902",
-      "used_by": [
-        "onss_worker_personal_contributions"
-      ]
-    },
-    {
       "id": "fpb_t11_current_taxes_on_income_and_wealth",
       "use": "holdout",
       "fpb_row": "household_account.current_taxes_on_income_and_wealth",
@@ -946,7 +898,7 @@
     "A national row composed from commune facts refuses for Belgium: the composed-geography path labels only UK areas (ledger_targets._geography_fallback_label), so CREATE's single national mass reference cannot be the commune sum.",
     "A schema-2 target_profile requires period_match_policy 'exact', which refuses rolled_forward_by_ratio; the documents keep B1's schema-2 hierarchy catalogs with a schema-1 target_profile (NZ's documents use the same schema-1 profile, with inline hierarchies).",
     "No shared operation ages interval cuts by a declared annual ratio pair: scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's projected_period_average_ratio cannot project an annual series past its last observation.",
-    "G8-r2's resolver needs dated period_coverage on every operand; Chronicle's Statbel NUTS1, NBB, ONSS, ONEM and most Eurostat facts carry none (FPB's outlook facts and Eurostat's euro exchange rates have it since Chronicle #402).",
+    "G8-r2's resolver needs dated period_coverage on every operand; of the facts that the rows read, Statbel's three broad age groups by region, Statbel's fiscal statistics, NBB's and Eurostat's carry none.",
     "rolled_forward_by_ratio refuses a negative base, so signed targets (B.1 low deciles) cannot be aged by it.",
     "The typed vintage alias set admits only a layer's full id, its country-shortened id and its authority value, so Chronicle's NUTS_2024 label cannot be an alias of vintage:be_nuts1_2025; geography_vintage_bindings carries the mapping instead.",
     "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods; social security is required among the holdouts, the other four among the targets. Caseload tolerance moves from B1's 15% to BE-MC6's 5%. The ONSS contribution row had B1's standard_admin_release 10%; it is held out now, so it has no tolerance.",
@@ -43508,29 +43460,16 @@
     {
       "name": "onss_worker_personal_contributions",
       "reference_set": "holdout",
-      "selector_sha256": "8e50109c189487d35d6a24a96b6c42e2926ef55ce5774634765a2036e4b46989",
+      "selector_sha256": "de1e3e1420659404fa094ec5bf5aa7c9445dd41a88f8f0fd986c862ac3a46ed3",
       "base_facts": [
         {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae"
+          "aggregate_fact_key": "ledger.aggregate_fact.v2:264ca5432f778ed0b3367380"
         }
       ],
-      "operand_facts": [
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716"
-        },
-        {
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c"
-        }
-      ],
+      "operand_facts": [],
       "semantic_facts": [
         {
-          "semantic_fact_key": "ledger.semantic_fact.v2:1908b3b6e1ec66db5e0c0d0a"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:2ed8b7eebe206fed5c4b124a"
-        },
-        {
-          "semantic_fact_key": "ledger.semantic_fact.v2:ed3a3dfb35252f0bb52a0a04"
+          "semantic_fact_key": "ledger.semantic_fact.v2:cc49773dee9b49327d73ec9f"
         }
       ]
     },

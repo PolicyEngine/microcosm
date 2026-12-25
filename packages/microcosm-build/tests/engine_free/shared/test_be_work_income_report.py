@@ -31,7 +31,7 @@ COMPARED = {
 PUBLISHED = {
     "eurostat_d51a_c1_individual_income_tax": 75_791_100_000,
     "fpb_net_mixed_income": 39_834_000_000,
-    "onss_worker_personal_contributions": 21_671_032_608.14,
+    "onss_worker_personal_contributions": 21_567_379_042.37,
     "fpb_gross_wages_and_salaries": 240_536_000_000,
 }
 
@@ -741,6 +741,9 @@ def test_each_comparator_names_its_accounts_and_its_people():
     assert "a line of its own: EUR 1,333.3m in 2025" in contributions
     assert "special social security contribution is in neither figure" in contributions
     assert "we don't expect it" not in contributions
+    row = report.ROWS["onss_worker_personal_contributions"]
+    assert row["published_as"] == "ONSS declared contributions, 2025"
+    assert "pinned" not in contributions
     mixed = text("fpb_net_mixed_income")
     assert "From an equal 2024 base" in mixed
     assert "4.98% below the mixed-income-indexed one" in mixed

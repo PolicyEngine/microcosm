@@ -701,7 +701,7 @@ def test_income_rules_compose_and_never_reach_the_weights(merged):
 def test_income_comparisons_compose_after_calibration(monkeypatch, tmp_path, onss):
     """Uses the shared kernel list as it is, so it fails without compose.py's line.
 
-    ONSS worker contributions are parked until their 2025 figure is pinned. The
+    ONSS worker contributions are parked until a review of the comparison. The
     second case shows that the graph takes them as it takes the others.
     """
     parked = "onss_worker_personal_contributions"

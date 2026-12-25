@@ -2249,7 +2249,7 @@
         {
           "name": "onss_worker_personal_contributions",
           "activation_status": "requires_rules_binding",
-          "reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row stays parked because the pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure forward. ONSS's 2025 figure follows in its own change."
+          "reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row reads ONSS's own total for 2025. It stays parked until a review of the comparison."
         },
         {
           "name": "nbb_household_gross_disposable_income",

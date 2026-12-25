@@ -219,12 +219,6 @@ AGEING_PAIRS = {
         "use": "calibration",
         "reason": "Net professional income mixes wages, replacement incomes, pensions and profits; the household account's total resources is the one FPB row spanning them (August's resource alignment).",
     },
-    "fpb_t11_actual_social_contributions": {
-        "row": "household_account.actual_social_contributions",
-        "operands": {2024: "94613000000", 2025: "98402000000"},
-        "use": "holdout",
-        "reason": "Employee personal contributions follow FPB's actual social contributions. The row is compared, never fitted.",
-    },
     "fpb_t06_net_national_disposable_income": {
         "row": "national_income_account.net_national_disposable_income",
         "operands": {2024: "500699000000", 2025: "519140000000"},
@@ -293,6 +287,9 @@ FPB_DIRECT_LEVELS = {
     "household_account.net_mixed_income": {2025: "39834000000"},
     FPB_WAGE_ROW: {2025: FPB_WAGE_OPERANDS[2025]},
 }
+# Workers' personal contributions in 2025, from ONSS's table 6 of declared
+# contributions. Like the levels above, the token asserts the feed.
+ONSS_CONTRIBUTIONS, ONSS_CONTRIBUTIONS_UNIT = "21567379042.371998", "eur"
 RSZ_SOURCE_SHA256 = "7f97f510d332a0966b1afba110ce448f4a4a83d9d58fd5c3bb4d8d36d1aeca97"
 RSZ_OPERANDS = {2023: "160796591.5", 2024: "165739460", 2025: "171074878.6"}
 # Premiums, in the same thousands of euros. Only the rsz_pay diagnostic reads them.
@@ -1151,11 +1148,22 @@ def _check_direct_fpb_level(fact):
         raise ValueError(f"Reviewed FPB level {row} {POLICY_YEAR} changed")
 
 
+def _check_onss_contributions(fact):
+    """Refuse ONSS's 2025 contributions unless they hold the reviewed value in euros."""
+
+    if (
+        _token(fact["value"]) != ONSS_CONTRIBUTIONS
+        or fact["observed_measure"]["unit"] != ONSS_CONTRIBUTIONS_UNIT
+    ):
+        raise ValueError(f"Reviewed ONSS contributions {POLICY_YEAR} changed")
+
+
 def _observed(reference, fact):
     """Mark a row whose base is already the policy year's own observation.
 
     ``observed_only`` is this module's own label, so the fact must also say it is
-    an observation. An FPB fact must hold its reviewed level too.
+    an observation. An FPB fact must hold its reviewed level too, and so must ONSS's
+    contributions.
     """
 
     if (
@@ -1168,6 +1176,8 @@ def _observed(reference, fact):
         raise ValueError(f"{reference['name']} is not a {POLICY_YEAR} observation")
     if fact["observed_measure"]["source_name"] == "fpb_economic_outlook":
         _check_direct_fpb_level(fact)
+    elif fact["observed_measure"]["source_name"] == "onss_contributions":
+        _check_onss_contributions(fact)
     reference["period_match_policy"] = "exact"
     reference["metadata"].update(
         ageing="none: observation for the target year",
@@ -3174,11 +3184,11 @@ def holdout_references(inventory, pairs):
     """Eight rows, compared and never fitted: none carries a tolerance.
 
     Income tax and net mixed income are active: the Belgium session decided to
-    compare them after calibration. ONSS worker contributions stay parked until the
-    pinned facts hold ONSS's 2025 figure. The five household-account rows after them
-    have no measure yet. They stay in this file because compose protects
-    only holdout_references.json: it refuses a target that measures a holdout's
-    column.
+    compare them after calibration. ONSS worker contributions read ONSS's own 2025
+    total and stay parked until a review of the comparison. The five
+    household-account rows after them have no measure yet. They stay in this file
+    because compose protects only holdout_references.json: it refuses a target that
+    measures a holdout's column.
     """
 
     rows, labels = [], {}
@@ -3199,8 +3209,9 @@ def holdout_references(inventory, pairs):
         geography="BE",
     )
     onss = inventory.one(
-        spec="onss.contributions.worker_personal_contributions.country.v1",
+        spec="onss.contributions.personal_social_security.country.v1",
         geography="BE",
+        period=POLICY_YEAR,
     )
     mixed = _fpb(inventory, "household_account.net_mixed_income", POLICY_YEAR)
 
@@ -3235,20 +3246,19 @@ def holdout_references(inventory, pairs):
         (
             onss,
             "onss_worker_personal_contributions",
-            "fpb_t11_actual_social_contributions",
+            None,
             "onss.social_security",
             "person",
             "belgium_employee_social_security_article_38_contribution_before_reductions",
             "social_security",
             "requires_rules_binding",
             "BE-MC6",
-            "ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025",
+            "ONSS/RSZ worker-borne personal contributions, 2025",
             "The measure is the article 38 contribution before any reduction. "
             "be.rules.worker_contributions writes it after calibration, from "
             "be/regulations/social_security/workers/employee_contributions.yaml and "
-            "the pay that be.earnings.map writes. The row stays parked because the "
-            "pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure "
-            "forward. ONSS's 2025 figure follows in its own change.",
+            "the pay that be.earnings.map writes. The row reads ONSS's own total for "
+            "2025. It stays parked until a review of the comparison.",
         ),
         (
             mixed,
@@ -4630,13 +4640,13 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "for the legal-pension step (pending_d4553). " + PENSION_WAIT + " The rest "
             "wait for the Belgium session (pending_session_decision), and no decision "
             "on them is recorded here yet. ONSS worker contributions "
-            "and FPB net mixed income are compared, never fitted, so they are in "
+            "and FPB net mixed income are held out and never fitted, so they are in "
             "holdout_references.json."
         ),
         "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells. Max decided it on 2026-12-23 (d4552), and be.earnings.map reads it after calibration. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. "
         + PENSION_WAIT
         + " Identity and sums only; no observation is carried.",
-        "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions are parked until the pinned facts hold ONSS's 2025 figure. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
+        "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions read ONSS's own 2025 total and are parked until a review of the comparison. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
         "diagnostic": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. Every row is active, and be.evidence.work_income_diagnostics compares them after calibration.",
     }
     precal, precal_labels, description["precal"] = add_job_references(
@@ -4950,7 +4960,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             "A national row composed from commune facts refuses for Belgium: the composed-geography path labels only UK areas (ledger_targets._geography_fallback_label), so CREATE's single national mass reference cannot be the commune sum.",
             "A schema-2 target_profile requires period_match_policy 'exact', which refuses rolled_forward_by_ratio; the documents keep B1's schema-2 hierarchy catalogs with a schema-1 target_profile (NZ's documents use the same schema-1 profile, with inline hierarchies).",
             "No shared operation ages interval cuts by a declared annual ratio pair: scale_money_and_intervals needs a G8-r2 factor and singleton identity money rows, and G8-r2's projected_period_average_ratio cannot project an annual series past its last observation.",
-            "G8-r2's resolver needs dated period_coverage on every operand; Chronicle's Statbel NUTS1, NBB, ONSS, ONEM and most Eurostat facts carry none (FPB's outlook facts and Eurostat's euro exchange rates have it since Chronicle #402).",
+            "G8-r2's resolver needs dated period_coverage on every operand; of the facts that the rows read, Statbel's three broad age groups by region, Statbel's fiscal statistics, NBB's and Eurostat's carry none.",
             "rolled_forward_by_ratio refuses a negative base, so signed targets (B.1 low deciles) cannot be aged by it.",
             "The typed vintage alias set admits only a layer's full id, its country-shortened id and its authority value, so Chronicle's NUTS_2024 label cannot be an alias of vintage:be_nuts1_2025; geography_vintage_bindings carries the mapping instead.",
             "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods; social security is required among the holdouts, the other four among the targets. Caseload tolerance moves from B1's 15% to BE-MC6's 5%. The ONSS contribution row had B1's standard_admin_release 10%; it is held out now, so it has no tolerance.",
