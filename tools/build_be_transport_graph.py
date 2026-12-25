@@ -2490,8 +2490,9 @@ def job_run_documents(name):
     """The graph of one control run of the job step, as a copy.
 
     Only be.jobs.pool differs, so both runs keep the main run's stream, cells and
-    numbers. They change who has a job and may move the weights, so they aren't among
-    the runs of run_documents.
+    numbers. They change who has a job, which no run of run_documents does, so they
+    aren't among those. Calibration reads none of the step's columns, so the weights
+    stay the main run's.
     """
     if not jobs_step_released(read("precal_references"), read("reference_selection")):
         raise ValueError(f"Job run {name!r} is refused while the job step is off.")

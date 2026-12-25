@@ -12,6 +12,8 @@ Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
 Employees and residents come in ``rates``, the rows that be.facts.precal compiled, so
 no count of employees is typed here. The published shares are typed, each with its
 source.
+
+Run it from the repository root: python -m tools.report_be_jobs.
 """
 
 from __future__ import annotations
@@ -588,7 +590,7 @@ def _groups(person, people, members, weights):
             "note": "The rules now treat that profit as their main activity.",
         },
         "contributions_above_earnings": {
-            "label": "People whose self-employed contributions are higher than all they "
+            "label": "People who owe more in self-employed contributions than all they "
             "earn: mapped pay plus self-employment income",
             "people": total(members["above"]),
             "contributions": total(members["above"], contributions),
