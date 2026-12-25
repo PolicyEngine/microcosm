@@ -386,6 +386,97 @@ entries:
     consumers: []
     notes: []
   - entity: person
+    column: financial_assistance
+    fill_value: "0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS person"
+    summary: >-
+      Money from people outside the household (CPS FIN_VAL). The ACS asks no separate
+      item: OIP is one combined amount that includes it. The donor's rows carry what the
+      CPS respondent told; no pass draws it for ACS rows, so everybody there whom family
+      or friends elsewhere support reads 0. The repair is to draw it from the survey
+      half in the local income pass, inside the person's OIP.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
+    notes:
+      - programs: [housing_assistance, school_meals, ssi, tanf]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Each counts it as unearned income (gov.hud.annual_income.sources.unearned,
+          gov.usda.school_meals.income.sources, gov.ssa.ssi.income.sources.unearned,
+          gov.hhs.tanf.cash.income.sources.unearned and the state TANF lists), so at 0 a
+          person whom somebody outside the home supports looks poorer and gets too much.
+      - programs: [msp, part_d_lis]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Both income tests start from SSI's list of unearned income
+          (msp_countable_income, part_d_lis_countable_income), so a Medicare enrollee
+          with outside help looks poorer.
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Not in MAGI. The pathways for older and disabled people use SSI's unearned
+          income, and SSI receipt confers eligibility in most states
+          (is_ssi_recipient_for_medicaid), so both let in some people whom the outside
+          help would keep out.
+      - programs: [general_assistance, state_benefits]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Orange County and San Bernardino County general relief count it, as do state
+          cash programs such as Colorado's old age pension and Wyoming's POWER and
+          state supplements that follow SSI's countable income.
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          Medicaid eligibility bars the PTC (is_aca_marketplace_enrollee), so a person
+          whose missing income passes a Medicaid test above loses a credit the true
+          income would leave.
+      - programs: [chip]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          CHIP requires Medicaid ineligibility (is_chip_eligible_child), so a disabled
+          child whom the larger SSI payment makes Medicaid-eligible loses CHIP; tiny.
+      - programs: [snap]
+        verdict: known_bias
+        direction: mixed
+        note: >-
+          SNAP counts it as unearned income (gov.usda.snap.income.sources.unearned), so
+          at 0 the allotment is too high. SSI, TANF, county relief and the state cash
+          programs that SNAP counts also pay such a person more at 0, which lowers the
+          allotment, and TANF receipt confers categorical eligibility.
+      - programs: [head_start, lifeline, wic]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          WIC counts it as income (gov.usda.wic.income.sources). Receipt of the
+          programs above also confers WIC adjunctive eligibility, Lifeline eligibility
+          (is_lifeline_eligible) and Head Start categorical eligibility, and a person
+          whose missing income brings them into one of those gains it.
+      - programs: [ctc]
+        verdict: harmless
+        note: >-
+          The CTC sees it only through the deductions and credits ahead of it, which
+          read other programs' results (state cash assistance, a state-paid Medicare
+          premium in the medical expenses); second-order and negligible.
+      - programs: [eitc]
+        verdict: harmless
+        note: >-
+          Not in the EITC's income. Reached only through the 2020-only charitable
+          deduction for non-itemizers (charitable_contributions_ald), which is 0 before
+          it reads anything in any other year, and the behavioral responses
+          (labor_supply_behavioral_response and capital_gains_behavioral_response, which
+          read household_net_income, and the labor-supply elasticities they gate), which
+          return 0 before reading anything in an engine pass without a reform; inert.
+  - entity: person
     column: has_american_opportunity_credit_1098_t_or_exception
     fill_value: "False"
     spines: [acs_2024_1yr]
@@ -1121,6 +1212,99 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+  - entity: person
+    column: survivor_benefits
+    fill_value: "0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS person"
+    summary: >-
+      Survivor income from workers' compensation, black lung or an unnamed source (CPS
+      SRVS_VAL, source codes 6, 7 and 10). The ACS asks no separate item: RETP is one
+      combined amount for retirement, survivor and disability income. The shared
+      transfer already draws pensions against RETP, so a survivor's pension can reach an
+      ACS row as a pension; this column holds the rest, which no pass draws, so every
+      ACS widow or widower with such income reads 0. The repair is to draw it from the
+      survey half in the local income pass, inside the person's RETP.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
+    notes:
+      - programs: [housing_assistance, school_meals, ssi, tanf]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Each counts it as unearned income (gov.hud.annual_income.sources.unearned,
+          gov.usda.school_meals.income.sources, gov.ssa.ssi.income.sources.unearned,
+          gov.hhs.tanf.cash.income.sources.unearned and the state TANF lists), so at 0 a
+          survivor with such income looks poorer and gets too much.
+      - programs: [msp, part_d_lis]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Both income tests start from SSI's list of unearned income
+          (msp_countable_income, part_d_lis_countable_income), so a Medicare enrollee
+          with survivor income looks poorer.
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Not in MAGI. The pathways for older and disabled people use SSI's unearned
+          income, and SSI receipt confers eligibility in most states
+          (is_ssi_recipient_for_medicaid), so both let in some survivors whom this
+          income would keep out.
+      - programs: [general_assistance, state_benefits]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Marin County and San Bernardino County general relief count it, as do state
+          cash programs such as Colorado's old age pension and Wyoming's POWER and
+          state supplements that follow SSI's countable income.
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          Medicaid eligibility bars the PTC (is_aca_marketplace_enrollee), so a person
+          whose missing income passes a Medicaid test above loses a credit the true
+          income would leave.
+      - programs: [chip]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          CHIP requires Medicaid ineligibility (is_chip_eligible_child), so a disabled
+          child whom the larger SSI payment makes Medicaid-eligible loses CHIP; tiny.
+      - programs: [snap]
+        verdict: known_bias
+        direction: mixed
+        note: >-
+          SNAP counts it as unearned income (gov.usda.snap.income.sources.unearned), so
+          at 0 the allotment is too high. SSI, TANF, county relief and the state cash
+          programs that SNAP counts also pay such a person more at 0, which lowers the
+          allotment, and TANF receipt confers categorical eligibility.
+      - programs: [head_start, lifeline, wic]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          WIC counts it as income (gov.usda.wic.income.sources). Receipt of the
+          programs above also confers WIC adjunctive eligibility, Lifeline eligibility
+          (is_lifeline_eligible) and Head Start categorical eligibility, and a person
+          whose missing income brings them into one of those gains it.
+      - programs: [ctc]
+        verdict: harmless
+        note: >-
+          The CTC sees it only through the deductions and credits ahead of it, which
+          read other programs' results (state cash assistance, a state-paid Medicare
+          premium in the medical expenses); second-order and negligible.
+      - programs: [eitc]
+        verdict: harmless
+        note: >-
+          Not in the EITC's income. Reached only through the 2020-only charitable
+          deduction for non-itemizers (charitable_contributions_ald), which is 0 before
+          it reads anything in any other year, and the behavioral responses
+          (labor_supply_behavioral_response and capital_gains_behavioral_response, which
+          read household_net_income, and the labor-supply elasticities they gate), which
+          return 0 before reading anything in an engine pass without a reform; inert.
   - entity: person
     column: weeks_worked
     fill_value: "0"
