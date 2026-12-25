@@ -205,6 +205,10 @@ seed_site_bindings:
   owners:
   - kind: source_stage
     id: puf_tax_detail
+- site: puf_ordinary_gains_carriers
+  owners:
+  - kind: source_stage
+    id: puf_tax_detail
 - site: survey_rental_line_26
   owners:
   - kind: source_stage

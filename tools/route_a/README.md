@@ -485,6 +485,17 @@ first and set what its blockers name:
   - `block_v1` is for a base that the driver builds itself. The Modal base
     registration keeps the legacy location flags, so a Modal base is always a
     `legacy` base (see "Modal base hand-off").
+- **Capital gains level.** `PUF_GAINS_LEVEL` sets which returns' gains the
+  base's ordinary PUF copies stand for
+  ([the donor's levels](../../docs/us-puf-donor-aging.md#capital-gains-after-the-tail-in-the-national-base)).
+  - Empty, the default, passes nothing, and the base tool's own default stands:
+    `rest_of_tax_file` at a commit that has the step.
+  - `rest_of_tax_file` or `whole_tax_file` is passed as `--puf-gains-level`, and
+    `--resolve` also checks that the base tool at the commit declares that flag.
+    The driver refuses any other value.
+  - To compare the levels, build each base in a run root of its own. The driver
+    stops when the base it would keep was built with another setting. It has no
+    effect on a run that builds no base (`--sample`, `BASE_FROM_RUN`).
 - **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
   run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
   sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
@@ -731,7 +742,9 @@ in place under the same path stops it too. The dry run's settings key
 carries the same digest.
 By default a run that certifies compares neither: it certifies the accepted
 build as it is, without checking its inputs against their pins again. A run on
-another run's base still hashes that base, and stops when it changed. With
+another run's base still hashes that base, and stops when it changed, and a run
+on its own base stops when `PUF_GAINS_LEVEL` isn't the one that base was built
+with. With
 `RELEASE_MUST_MATCH=1`, which `sparse_cut.sh` sets, a run that certifies checks
 the release's inputs against their pins and makes both comparisons first. A
 missing `release-inputs.key` or a missing export input-mass reference stops it
@@ -811,7 +824,9 @@ evidence in `base-sup`, and writes `ACCEPTED` last. Set that block's `RUN` to
 A Modal base is a `legacy` base. Its registration passes the legacy location
 flags, and no plan can pass `--location-rule`. Do not hand a Modal base to a
 run with `LOCATION_RULE=block_v1`. The driver skips a base stage that is
-already accepted, so the release would use the `legacy` base.
+already accepted, so the release would use the `legacy` base. No plan can pass
+`--puf-gains-level` either: a Modal base has the tool's own default, and the
+driver refuses it under a named `PUF_GAINS_LEVEL`.
 
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed

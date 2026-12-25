@@ -1165,6 +1165,88 @@ def test_check_commit_checks_the_location_flags_only_under_block_v1(
         assert not location & set(flags)
 
 
+@pytest.mark.parametrize("level", ["whole", "Whole_tax_file", "rest_of_tax_file "])
+def test_an_unknown_gains_level_is_refused(tmp_path: Path, level: str) -> None:
+    result = run_driver_settings(tmp_path, {"PUF_GAINS_LEVEL": level}, "\n")
+    assert result.returncode == 64
+    assert "PUF_GAINS_LEVEL must be empty" in result.stderr.decode()
+
+
+@pytest.mark.parametrize("level", [None, "", "rest_of_tax_file", "whole_tax_file"])
+def test_check_commit_checks_the_gains_flag_only_when_a_level_is_named(
+    tmp_path: Path, level: str | None
+) -> None:
+    overrides = {} if level is None else {"PUF_GAINS_LEVEL": level}
+    result = run_driver_settings(tmp_path, overrides, '\nprintf "%s" "$BASE_FLAGS"\n')
+    assert result.returncode == 0, result.stderr.decode()
+    # A commit from before the step has no such flag, and by default needs none.
+    assert ("--puf-gains-level" in result.stdout.decode().split()) is bool(level)
+
+
+#: The base stage's end, then the check of the base that the run would keep.
+_GAINS_LEVEL_GUARD = (
+    'if [ -z "${BASE_FROM_RUN:-}" ] && [ "$MODE" != sample ]; '
+    "then refuse_other_gains_level; fi\n"
+)
+_WHOLE = ["--puf-gains-level", "whole_tax_file"]
+
+
+@pytest.mark.parametrize(
+    ("recorded", "level", "refused"),
+    [
+        ([], "", False),
+        (_WHOLE, "whole_tax_file", False),
+        (_WHOLE, "", True),
+        (_WHOLE, "rest_of_tax_file", True),
+        ([], "whole_tax_file", True),
+        # A Modal base has no COMMAND.json and has the tool's own default.
+        (None, "", False),
+        (None, "whole_tax_file", True),
+    ],
+)
+@pytest.mark.parametrize("builds_a_base", [True, False])
+def test_a_base_built_at_another_gains_level_is_not_kept(
+    tmp_path: Path,
+    recorded: list[str] | None,
+    level: str,
+    refused: bool,
+    builds_a_base: bool,
+) -> None:
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    assert source.count("  run_stage base 0\nfi\n" + _GAINS_LEVEL_GUARD) == 1
+    run = tmp_path / "run with spaces"
+    (run / "base-sup").mkdir(parents=True)
+    if recorded is not None:
+        (run / "base-sup" / "COMMAND.json").write_text(
+            json.dumps({"argv": ["python", "tool.py", *recorded, "--out", "base"]}),
+            encoding="utf-8",
+        )
+    settings = {"RUN": str(run), "PY": sys.executable, "PUF_GAINS_LEVEL": level}
+    script = "set -u\nfail() { printf '%s\\n' \"$*\" >&2; exit 1; }\n"
+    script += "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += _function("refuse_other_gains_level") + "\n"
+    for mode, from_run in (
+        [("run", "")] if builds_a_base else [("sample", ""), ("run", "/another/run")]
+    ):
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f"{script}MODE={mode}\nBASE_FROM_RUN={from_run}\n" + _GAINS_LEVEL_GUARD,
+            ],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+        if refused and builds_a_base:
+            assert result.returncode == 1
+            assert "build this one in another run root" in result.stderr.decode()
+        else:
+            assert result.returncode == 0, result.stderr.decode()
+
+
 @pytest.mark.parametrize(
     "extra",
     [
@@ -3838,6 +3920,7 @@ def _driver_that_keeps_a_release() -> str:
             "C=$COMMIT PC=$COMMIT PRUNE_BASE_CHECKPOINTS=0",
             f"PY={shlex.quote(sys.executable)} W=/w SSI=/ssi.json SCF=/scf.dta",
             "TAIL=${QRF_TAIL_EXCLUSIONS-} FEED_BYTES=1",
+            "PUF_GAINS_LEVEL=${PUF_GAINS_LEVEL-}",
             f"FEED_SHA={'a' * 64} SSI_SHA={'b' * 64} EXPORT_MASS_REF_SHA={'c' * 64}",
             ': "${TOKEN_WRAPPER:=/with_hf_token.sh}" "${AGENT_SECRET:=/agent-secret}"',
             "EXPORT_MASS_REF_RECORD=$RUN_ROOT/reference/input_mass_reference.json",
@@ -3857,6 +3940,7 @@ def _driver_that_keeps_a_release() -> str:
             _function("release_command"),
             _function("stage_ran"),
             _function("release_ran"),
+            _function("refuse_other_gains_level"),
             _function("refuse_other_release"),
             part("stage_done() {", "# --- 1. Clean worktree(s)"),
             part("release_accepted() {", "RUN_STAGES=()\n"),

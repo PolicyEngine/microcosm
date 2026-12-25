@@ -26,10 +26,17 @@ from microcosm.build.us_runtime.puf_interest_components import (
     puf_e19200_interest_components_asset_identity,
 )
 from microcosm.build.us_runtime.puf_support import (
+    _RENTAL_SEED,
     PUF_DONOR_SOURCE_ADJUSTED_GROSS_INCOME_COLUMN,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS,
     US_PERSON_REFERENCE_ID_COLUMNS,
+    _donor_level_pin_legs,
+    _recipient_filer_rows,
+    _recipient_share_slice_bounds,
+    _thin_puf_rental_carriers,
+    _weighted_positive_donor_quantile,
+    puf_tax_detail_tail_bound_quantiles_identity,
 )
 from microcosm.build.us_runtime.support_provenance import (
     PUF_TAX_DETAIL_CLONE_INDEX,
@@ -72,13 +79,18 @@ __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS",
     "PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN",
     "PUF_CAPITAL_GAINS_TAIL_WORSENING_SHARE_TOLERANCE",
+    "PUF_GAINS_LEVELS",
+    "PUF_GAINS_LEVEL_REST_OF_TAX_FILE",
+    "PUF_GAINS_LEVEL_WHOLE_TAX_FILE",
     "assert_puf_capital_gains_tail_survives_selection",
+    "puf_capital_gains_by_half",
     "puf_capital_gains_tail_concentration_gate",
     "puf_capital_gains_tail_concentration_controls_identity",
     "puf_capital_gains_tail_execution_inputs_identity",
     "puf_capital_gains_tail_spec_identity",
     "puf_capital_gains_tail_support_contract_identity",
     "puf_capital_gains_tail_terminal_support_receipt",
+    "puf_ordinary_gains_identity",
     "resolve_puf_capital_gains_tail_execution_inputs",
     "select_puf_capital_gains_tail_donors",
     "transfer_puf_capital_gains_tail",
@@ -90,6 +102,13 @@ __all__ = [
 PUF_CAPITAL_GAINS_TAIL_STAGE_NAME = "capital_gains_tail_transfer"
 PUF_CAPITAL_GAINS_TAIL_SUPPORT_CHANNEL = PUF_TAX_DETAIL_SUPPORT_CHANNEL
 PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION = 2
+# The manifest of a transfer that also sets the ordinary copies' gains to the
+# rest of the tax file. It has an ``ordinary_copies`` section; version 2 has none.
+_ORDINARY_COPIES_MANIFEST_SCHEMA_VERSION = 3
+_MANIFEST_SCHEMA_VERSIONS = (
+    PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
+    _ORDINARY_COPIES_MANIFEST_SCHEMA_VERSION,
+)
 PUF_CAPITAL_GAINS_TAIL_SUPPORT_CONTRACT_VERSION = 1
 PUF_CAPITAL_GAINS_TAIL_POSITIVE_MASS_FIVE_X_TARGET = 1_270_900_000_000.0
 PUF_CAPITAL_GAINS_TAIL_CONCENTRATION_TOP_K = 100
@@ -131,6 +150,29 @@ _JOINT_VECTOR_COLUMNS = (
 _RECIPIENT_OWNED_CANDIDATE_OVERLAP = frozenset(
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS
 ) - set(PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS)
+
+# Which returns the ordinary PUF copies' gains stand for. Finalization bounds
+# them and sets their average by the whole tax file. The transfer then copies
+# the returns above the cutoff for the whole country, so with that level alone
+# the file holds those returns' gains twice. The national base sets the ordinary
+# copies to the returns that were not copied; the pool keeps the whole file.
+PUF_GAINS_LEVEL_WHOLE_TAX_FILE = "whole_tax_file"
+PUF_GAINS_LEVEL_REST_OF_TAX_FILE = "rest_of_tax_file"
+PUF_GAINS_LEVELS = (
+    PUF_GAINS_LEVEL_REST_OF_TAX_FILE,
+    PUF_GAINS_LEVEL_WHOLE_TAX_FILE,
+)
+_ORDINARY_GAINS_SCHEMA_VERSION = 1
+_ORDINARY_GAINS_CARRIER_SALT = "puf_ordinary_gains_carriers"
+# A long-term gain's parts. A copy that holds one keeps its long-term gain first,
+# so that taking excess holders off doesn't leave parts without their whole.
+_LONG_TERM_GAIN_PARTS = (
+    "long_term_capital_gains_on_collectibles",
+    "unrecaptured_section_1250_gain",
+)
+# Ordinary copies stay this far under the cutoff, so that dividing a return's
+# gains between its filers can't round one over it.
+_ORDINARY_GAINS_CEILING_MARGIN = 0.01
 
 _COMBINED_COLUMN = "short_term_plus_long_term_capital_gains"
 _TAIL_COMBINED_COLUMN = "_puf_capital_gains_tail_combined"
@@ -198,6 +240,28 @@ def puf_capital_gains_tail_support_contract_identity(
             "nearest_band_first_then_all_agi_bands_within_filing_status"
         ),
         "agi_band_count": len(resolved_agi_bands),
+    }
+
+
+def puf_ordinary_gains_identity() -> dict[str, object]:
+    """Describe how the ordinary PUF copies' gains follow the transfer."""
+
+    return {
+        "rule": PUF_GAINS_LEVEL_REST_OF_TAX_FILE,
+        "schema_version": _ORDINARY_GAINS_SCHEMA_VERSION,
+        "reference": "tax_file_returns_the_tail_did_not_copy",
+        "columns": list(_JOINT_VECTOR_COLUMNS),
+        "unit": "tax_unit",
+        "people": "head_and_spouse",
+        "weights": "household_design_weight_after_the_transfer",
+        "holders": "at_most_the_reference_share_by_sign",
+        "seed": _RENTAL_SEED,
+        "carrier_salt": _ORDINARY_GAINS_CARRIER_SALT,
+        "long_term_holders_kept_first": list(_LONG_TERM_GAIN_PARTS),
+        "level": "reference_amount_per_carrier_by_sign",
+        "bounds": ["recipient_share_slice_mass", "weighted_positive_donor_quantile"],
+        "ceiling": "short_plus_long_a_cent_under_the_tail_cutoff",
+        "amounts_over_a_bound": "moved_to_the_holders_below_theirs",
     }
 
 
@@ -683,9 +747,20 @@ def transfer_puf_capital_gains_tail(
     seed: int,
     spec: PufAggregateDisaggregationSpec | None = None,
     agi_bands: Sequence[PufE19200AgiBand] | None = None,
+    gains_level: str = PUF_GAINS_LEVEL_WHOLE_TAX_FILE,
 ) -> tuple[Frame, dict[str, object]]:
-    """Split PUF households and transfer exact joint donor-tail vectors."""
+    """Split PUF households and transfer exact joint donor-tail vectors.
 
+    Under :data:`PUF_GAINS_LEVEL_REST_OF_TAX_FILE` the ordinary PUF copies' gains
+    are then set to the returns that were not copied
+    (:func:`_level_ordinary_copies`), so the file holds the largest gains once.
+    The default leaves them as finalization set them, by the whole tax file.
+    """
+
+    if gains_level not in PUF_GAINS_LEVELS:
+        raise ValueError(
+            f"gains_level must be one of {list(PUF_GAINS_LEVELS)}; got {gains_level!r}."
+        )
     if frame.schema != US_SCHEMA:
         raise ValueError("PUF capital-gains tail transfer requires the US schema.")
     if frame.links:
@@ -804,6 +879,16 @@ def transfer_puf_capital_gains_tail(
         frame,
         assignments,
     )
+    ordinary_copies: dict[str, object] | None = None
+    if gains_level == PUF_GAINS_LEVEL_REST_OF_TAX_FILE:
+        # The recipients were chosen on the gains finalization gave them, so the
+        # tail copies are the same under both levels.
+        transferred, ordinary_copies = _level_ordinary_copies(
+            transferred,
+            donor,
+            copied_ids=tail["tax_unit_id"].to_numpy(),
+            ceiling=float(selection["realized_boundary"]),
+        )
     after_distribution = _frame_combined_distribution(transferred)
     post_values, post_weights = _frame_capital_gains_vectors(transferred)
     post_values[_COMBINED_COLUMN] = (
@@ -944,8 +1029,292 @@ def transfer_puf_capital_gains_tail(
         "record_count": int(len(records)),
         "records": records,
     }
+    if ordinary_copies is not None:
+        manifest["schema_version"] = _ORDINARY_COPIES_MANIFEST_SCHEMA_VERSION
+        manifest["ordinary_copies"] = ordinary_copies
     manifest["manifest_sha256"] = _canonical_sha256(manifest)
     return transferred, manifest
+
+
+def _scaled_within_caps(
+    amounts: np.ndarray,
+    weights: np.ndarray,
+    *,
+    factor: float,
+    caps: np.ndarray,
+) -> np.ndarray:
+    """Scale positive amounts to ``factor`` times their total, none over its cap.
+
+    What the caps take off goes to the amounts below theirs, so those share one
+    factor, at least ``factor``. Where every amount is at its cap, the total falls
+    short.
+    """
+
+    if not (weights > 0.0).any():
+        return np.minimum(amounts * factor, caps)
+    # Amounts reach their caps in this order as the common factor grows.
+    reach = caps / amounts
+    order = np.argsort(reach, kind="stable")
+    mass = (amounts * weights)[order]
+    still_free = np.cumsum(mass[::-1])[::-1]
+    at_caps = np.r_[0.0, np.cumsum((caps * weights)[order])[:-1]]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        common = (factor * still_free[0] - at_caps) / still_free
+    fits = np.flatnonzero((still_free > 0.0) & (common <= reach[order]))
+    return np.minimum(amounts * common[fits[0]], caps) if len(fits) else caps.copy()
+
+
+def _level_to_donor(
+    values: np.ndarray,
+    weights: np.ndarray,
+    donor_values: np.ndarray,
+    donor_weights: np.ndarray,
+    *,
+    floor: np.ndarray,
+    cap: np.ndarray,
+) -> tuple[np.ndarray, dict[str, object]]:
+    """Give each sign the donor's average per holder, inside the bounds."""
+
+    leveled = values.copy()
+    receipts: dict[str, object] = {}
+    legs = _donor_level_pin_legs(values, weights, donor_values, donor_weights)
+    for leg, sign, bound in (("positive", 1.0, cap), ("negative", -1.0, -floor)):
+        rows = np.flatnonzero(sign * values > 0.0)
+        receipt = dict(legs[leg].receipt)
+        factor = legs[leg].factor
+        amounts, row_weights = sign * values[rows], weights[rows]
+        scaled = (
+            _scaled_within_caps(amounts, row_weights, factor=factor, caps=bound[rows])
+            if factor > 0.0 and len(rows)
+            else np.zeros(len(rows))
+        )
+        leveled[rows] = sign * scaled
+        wanted = factor * float(np.dot(amounts, row_weights))
+        if receipt["status"] == "pinned" and not receipt["withheld"]:
+            missing = 1.0 - float(np.dot(scaled, row_weights)) / wanted
+            receipt["holders_at_cap"] = int(
+                ((scaled >= bound[rows]) & (row_weights > 0.0)).sum()
+            )
+            # Rounding leaves a share of about 1e-16 either way.
+            receipt["missing_share"] = missing if missing > 1e-9 else 0.0
+        receipts[leg] = receipt
+    return leveled, receipts
+
+
+def _level_ordinary_copies(
+    frame: Frame,
+    donor: pd.DataFrame,
+    *,
+    copied_ids: np.ndarray,
+    ceiling: float,
+) -> tuple[Frame, dict[str, object]]:
+    """Set the ordinary PUF copies' gains to the returns the tail didn't copy.
+
+    ``copied_ids`` are the returns that this transfer copied. They stand for the
+    whole country already, so the ordinary copies stand for the rest of the tax
+    file, which keeps any return that the tail skipped for lack of recipients.
+    For each gains column, by sign, on the head and spouse:
+
+    1. Holders above the rest's share of returns lose the amount, in one seeded
+       order for all the columns that doesn't look at the amounts. Long-term
+       holders that also hold a part of the gain (collectibles, section 1250) keep
+       theirs first.
+    2. The amounts are scaled to the rest's average per holder. The bounds of
+       finalization, read on the rest, still hold afterwards, and so does the
+       tail's cutoff on short plus long: what they take off goes to the holders
+       below theirs, and no total is lost.
+
+    Nothing else moves: not the weights, the survey half, the tail copies, a
+    dependent's own gains or any other column.
+    """
+
+    person, tax_unit = frame.table("person"), frame.table("tax_unit")
+    ordinary = puf_tax_detail_clone_mask(tax_unit, entity="tax_unit")
+    filers = _recipient_filer_rows(frame, ordinary)
+    position = pd.Index(tax_unit.loc[ordinary, "tax_unit_id"]).get_indexer(
+        person.loc[filers, "person_tax_unit_id"]
+    )
+    weights = np.asarray(frame.resolve_weights("tax_unit").values)[ordinary]
+    source_ids = tax_unit.loc[ordinary, support_source_id_column("tax_unit")].to_numpy()
+
+    copied = pd.to_numeric(donor["tax_unit_id"], errors="raise").isin(copied_ids)
+    rest = donor.loc[~copied.to_numpy(), ["weight", *_JOINT_VECTOR_COLUMNS]].apply(
+        pd.to_numeric, errors="raise"
+    )
+    rest_weights = rest["weight"].to_numpy(dtype=np.float64)
+    reference = {
+        column: rest[column].to_numpy(dtype=np.float64)
+        for column in _JOINT_VECTOR_COLUMNS
+    }
+
+    held_rows: dict[str, np.ndarray] = {}
+    before: dict[str, np.ndarray] = {}
+    for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+        held_rows[column] = person[column].to_numpy(dtype=np.float64, copy=True)
+        before[column] = np.bincount(
+            position,
+            weights=np.nan_to_num(held_rows[column][filers]),
+            minlength=int(ordinary.sum()),
+        )
+    for column in PUF_CAPITAL_GAINS_TAIL_TAX_UNIT_COLUMNS:
+        held_rows[column] = tax_unit[column].to_numpy(dtype=np.float64, copy=True)
+        before[column] = np.nan_to_num(held_rows[column][ordinary])
+
+    receipts: dict[str, dict[str, object]] = {
+        column: {} for column in _JOINT_VECTOR_COLUMNS
+    }
+    amounts: dict[str, np.ndarray] = {}
+    holds_part = np.zeros(int(ordinary.sum()), dtype=bool)
+    for column in sorted(
+        _JOINT_VECTOR_COLUMNS, key=lambda name: name not in _LONG_TERM_GAIN_PARTS
+    ):
+        removed = _thin_puf_rental_carriers(
+            before[column],
+            weights,
+            source_ids,
+            reference[column],
+            rest_weights,
+            output=column,
+            diagnostics=receipts[column],
+            salt=_ORDINARY_GAINS_CARRIER_SALT,
+            keep_first=(
+                holds_part
+                if column == "long_term_capital_gains_before_response"
+                else None
+            ),
+        )
+        amounts[column] = np.where(removed, 0.0, before[column])
+        if column in _LONG_TERM_GAIN_PARTS:
+            holds_part |= amounts[column] > 0.0
+
+    quantiles = puf_tax_detail_tail_bound_quantiles_identity()
+    bounds: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for column in _JOINT_VECTOR_COLUMNS:
+        floor, cap = _recipient_share_slice_bounds(
+            reference[column], rest_weights, weights
+        )
+        if column in quantiles and receipts[column]["donor_rates"]["positive"] > 0.0:
+            cap = np.minimum(
+                cap,
+                _weighted_positive_donor_quantile(
+                    reference[column], rest_weights, quantiles[column]
+                ),
+            )
+        bounds[column] = (floor, cap)
+    # A return with both gains divides the ceiling between them as it divides its
+    # gains, and the long-term gain then takes all the room that is left.
+    short, long = _JOINT_VECTOR_COLUMNS[:2]
+    ceiling = ceiling - _ORDINARY_GAINS_CEILING_MARGIN
+    short_gain, long_gain = (np.maximum(amounts[name], 0.0) for name in (short, long))
+    room = ceiling * np.divide(
+        short_gain,
+        short_gain + long_gain,
+        out=np.ones_like(short_gain),
+        where=short_gain > 0.0,
+    )
+    for column in _JOINT_VECTOR_COLUMNS:
+        floor, cap = bounds[column]
+        if column == short:
+            cap = np.minimum(cap, room)
+        elif column == long:
+            cap = np.minimum(cap, ceiling - amounts[short])
+        amounts[column], receipts[column]["legs"] = _level_to_donor(
+            amounts[column],
+            weights,
+            reference[column],
+            rest_weights,
+            floor=floor,
+            cap=cap,
+        )
+        for leg, receipt in receipts[column]["legs"].items():
+            if receipt["withheld"]:
+                # Few returns: their share says as much as their level.
+                receipts[column]["donor_rates"][leg] = None
+
+    changed: dict[str, dict[str, np.ndarray]] = {"person": {}, "tax_unit": {}}
+    for column in _JOINT_VECTOR_COLUMNS:
+        factor = np.divide(
+            amounts[column],
+            before[column],
+            out=np.ones_like(before[column]),
+            where=before[column] != 0.0,
+        )
+        if column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+            held_rows[column][filers] *= factor[position]
+            changed["person"][column] = held_rows[column]
+        else:
+            held_rows[column][ordinary] *= factor
+            changed["tax_unit"][column] = held_rows[column]
+    for entity, values in changed.items():
+        frame = frame.with_columns(entity, **values)
+    return frame, {
+        **puf_ordinary_gains_identity(),
+        "returns_left_out": int(copied.sum()),
+        "returns_read": int(len(rest)),
+        "receipts": receipts,
+    }
+
+
+def puf_capital_gains_by_half(frame: Frame, *, ceiling: float) -> dict[str, object]:
+    """Add up the gains of each half, for comparing the two gains levels.
+
+    The totals add up everybody in a tax unit. A return is above the ceiling when
+    its head and spouse hold more short plus long gains than that.
+    """
+
+    values, weights = _frame_capital_gains_vectors(frame)
+    values[_COMBINED_COLUMN] = (
+        values["short_term_capital_gains"]
+        + values["long_term_capital_gains_before_response"]
+    )
+    person, tax_unit = frame.table("person"), frame.table("tax_unit")
+    filers = person.loc[tax_unit_filer_mask(person[TAX_UNIT_ROLE_COLUMN])]
+    filers_gain = (
+        filers["short_term_capital_gains"].fillna(0.0)
+        + filers["long_term_capital_gains_before_response"].fillna(0.0)
+    ).groupby(filers["person_tax_unit_id"], sort=False)
+    returns = filers_gain.sum().reindex(tax_unit["tax_unit_id"]).fillna(0.0).to_numpy()
+    half = tax_unit[support_clone_index_column("tax_unit")].to_numpy(dtype=np.int64)
+
+    def total(rows: np.ndarray) -> dict[str, object]:
+        above = rows & (returns > ceiling) & (weights > 0.0)
+        dollars = np.sort((returns * weights)[above])[::-1]
+        return {
+            "columns": {
+                column: {
+                    "gains": float(
+                        np.dot(np.maximum(amounts, 0.0)[rows], weights[rows])
+                    ),
+                    "losses": float(
+                        np.dot(np.minimum(amounts, 0.0)[rows], weights[rows])
+                    ),
+                    "returns_with_a_gain": float(weights[rows & (amounts > 0.0)].sum()),
+                    "returns_with_a_loss": float(weights[rows & (amounts < 0.0)].sum()),
+                }
+                for column, amounts in values.items()
+            },
+            "above_ceiling": {
+                "records": int(above.sum()),
+                "returns": float(weights[above].sum()),
+                "gains": float(dollars.sum()),
+                "records_holding_half": (
+                    int(np.searchsorted(np.cumsum(dollars), 0.5 * dollars.sum())) + 1
+                    if len(dollars)
+                    else 0
+                ),
+            },
+        }
+
+    return {
+        "schema_version": 1,
+        "ceiling": float(ceiling),
+        "halves": {
+            "survey": total(half == 0),
+            "ordinary_copies": total(half == PUF_TAX_DETAIL_CLONE_INDEX),
+            "tail_copies": total(half == 2),
+            "whole_file": total(np.ones(len(half), dtype=bool)),
+        },
+    }
 
 
 def write_puf_capital_gains_tail_manifest(
@@ -1170,7 +1539,7 @@ def puf_capital_gains_tail_terminal_support_receipt(
     validate_puf_capital_gains_tail_manifest(manifest)
     payload: dict[str, object] = {
         "artifact_kind": "populace_puf_capital_gains_tail_terminal_support",
-        "tail_manifest_schema_version": PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
+        "tail_manifest_schema_version": manifest["schema_version"],
         "tail_manifest_sha256": manifest["manifest_sha256"],
         "recipient_support": json.loads(
             json.dumps(manifest["recipient_support"], allow_nan=False)
@@ -1198,8 +1567,7 @@ def validate_puf_capital_gains_tail_terminal_support_receipt(
         raise ValueError("PUF capital-gains tail terminal support schema mismatch.")
     if (
         payload["artifact_kind"] != "populace_puf_capital_gains_tail_terminal_support"
-        or payload["tail_manifest_schema_version"]
-        != PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION
+        or payload["tail_manifest_schema_version"] not in _MANIFEST_SCHEMA_VERSIONS
     ):
         raise ValueError("PUF capital-gains tail terminal support identity changed.")
     tail_sha = payload["tail_manifest_sha256"]
@@ -1225,6 +1593,29 @@ def validate_puf_capital_gains_tail_terminal_support_receipt(
     return actual
 
 
+def _validate_ordinary_copies_section(payload: Mapping[str, object]) -> None:
+    """Require the section in version 3 alone, for the returns that were copied."""
+
+    section = payload.get("ordinary_copies")
+    if payload["schema_version"] != _ORDINARY_COPIES_MANIFEST_SCHEMA_VERSION:
+        if "ordinary_copies" in payload:
+            raise ValueError(
+                "This version of the PUF capital-gains tail manifest has no section "
+                "on the ordinary copies."
+            )
+        return
+    identity = puf_ordinary_gains_identity()
+    if (
+        not isinstance(section, Mapping)
+        or any(section.get(key) != value for key, value in identity.items())
+        or section.get("returns_left_out") != payload.get("record_count")
+    ):
+        raise ValueError(
+            "PUF capital-gains tail manifest section on the ordinary copies doesn't "
+            "match the rule or the returns that were copied."
+        )
+
+
 def validate_puf_capital_gains_tail_manifest(
     manifest: Mapping[str, object],
 ) -> str:
@@ -1236,13 +1627,13 @@ def validate_puf_capital_gains_tail_manifest(
     claimed = payload.pop("manifest_sha256", None)
     if (
         payload.get("artifact_kind") != "populace_puf_capital_gains_tail_transfer"
-        or payload.get("schema_version")
-        != PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION
+        or payload.get("schema_version") not in _MANIFEST_SCHEMA_VERSIONS
         or payload.get("stage") != PUF_CAPITAL_GAINS_TAIL_STAGE_NAME
     ):
         raise ValueError(
             "PUF capital-gains tail manifest artifact/schema/stage identity changed."
         )
+    _validate_ordinary_copies_section(payload)
     records = payload.get("records")
     if not isinstance(records, list):
         raise ValueError("PUF capital-gains tail manifest records must be a list.")
