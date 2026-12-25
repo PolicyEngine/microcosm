@@ -6,7 +6,7 @@
   "country": "us",
   "documentation_sha256": "575216911e75f659cffa48c4cee80ad8ed31ae038d5390d6d95bcd69f69cddef",
   "field_usage": {
-    "authored_normative_field_count": 33763,
+    "authored_normative_field_count": 33766,
     "claim_count": 49,
     "claims": [
       {
@@ -530,8 +530,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 367,
-        "pointer_sha256": "30b9a22af9022b1a6b0df53723d51b262bf33eeab81c8cc73540e90981e5bac4",
+        "pointer_count": 370,
+        "pointer_sha256": "d883a8bb52fda917cde06a9335acf29ba4ad538524165812753039206ec2a7d9",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/authored/spec~1spine.yaml/seed_site_bindings",
@@ -736,8 +736,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 1354,
-        "pointer_sha256": "12068e23c230285e849081b4c7be7088df047a66a62a9ee8f62bfbbbb9228fb2",
+        "pointer_count": 1369,
+        "pointer_sha256": "2e1924706273280a0bba9cd1b4b370223ee4825526b61170aa5a19cea643ad89",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/resolved/seed_protocol",
@@ -750,8 +750,8 @@
         "legacy_sinks": [],
         "mode": "compiler_semantic",
         "pointer_class": "all",
-        "pointer_count": 367,
-        "pointer_sha256": "4783deed55867c0d776556b44b2097655d94d85c5e6674847d4cb43054c7b816",
+        "pointer_count": 370,
+        "pointer_sha256": "386609d039a4f77adadff7012fc31111ba5addd37091b61d07abd81ce2ffce5c",
         "rationale": null,
         "relative_sink_prefix": null,
         "source_prefix": "/resolved/seed_site_bindings",
@@ -772,21 +772,21 @@
         "verifier": "vintages"
       }
     ],
-    "configuration_field_count": 58998,
-    "consumed_field_count": 58998,
+    "configuration_field_count": 59019,
+    "consumed_field_count": 59019,
     "generation0_effect_counts": {
       "legacy_behavior": 54320,
-      "no_generation0_effect": 4678
+      "no_generation0_effect": 4699
     },
     "mode_counts": {
-      "compiler_semantic": 28690,
+      "compiler_semantic": 28711,
       "front_end_validation": 633,
       "identity_only": 104,
       "legacy_behavior": 29571
     },
     "multiple_primary_use_field_count": 0,
-    "pointer_inventory_sha256": "793c0ea53b04ba5692db773ce1270fa46c3ae85762bb591bc0a0f42b84037d90",
-    "resolved_binding_field_count": 25235,
+    "pointer_inventory_sha256": "eee145b9896ce122aaaa0a0b9aa0f8ad4f6c28dcd1d51a3972daf6d4feee050e",
+    "resolved_binding_field_count": 25253,
     "unused_field_count": 0
   },
   "inventory_coverage": {
@@ -815,9 +815,9 @@
       "producer_virtual_resources": 75,
       "release_rungs": 5,
       "resolved_references": 355,
-      "seed_owner_bindings": 142,
+      "seed_owner_bindings": 143,
       "seed_owner_rows": 55,
-      "seed_sites": 83,
+      "seed_sites": 84,
       "seed_streams": 14,
       "source_operators": 16,
       "source_stages": 40,
@@ -1533,7 +1533,7 @@
         "expected": {
           "groups": 12,
           "partition": "disjoint and exhaustive",
-          "sites": 83
+          "sites": 84
         },
         "failures": [],
         "observed": {
@@ -1580,6 +1580,7 @@
               "child_disability_donor_draw",
               "child_disability_tie_draw",
               "puf_rental_carriers",
+              "puf_farm_rent_carriers",
               "survey_rental_line_26",
               "immigration_arrival_year_draw",
               "ssi_take_up_assignment",
@@ -1646,7 +1647,7 @@
               "sipp_tip_training_cap"
             ]
           },
-          "sites": 83
+          "sites": 84
         },
         "status": "covered"
       },
@@ -1686,13 +1687,13 @@
           "compiler_ir.node_slices"
         ],
         "expected": {
-          "map_sha256": "183a0172619be06c20a77e13afe9d80ceb18e28375df2c0ed125418b926a73d8",
-          "protocol_sha256": "abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c"
+          "map_sha256": "5812b8c600f7d6f39f2c94c1fc513eb48f6296b96577fdb28cae6818dd6048dc",
+          "protocol_sha256": "2dba800535e20d728304a4e78912f6139047a575b35f5df09f89d358ce3ae82b"
         },
         "failures": [],
         "observed": {
-          "map_sha256": "183a0172619be06c20a77e13afe9d80ceb18e28375df2c0ed125418b926a73d8",
-          "protocol_sha256": "abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c"
+          "map_sha256": "5812b8c600f7d6f39f2c94c1fc513eb48f6296b96577fdb28cae6818dd6048dc",
+          "protocol_sha256": "2dba800535e20d728304a4e78912f6139047a575b35f5df09f89d358ce3ae82b"
         },
         "status": "covered"
       },
@@ -1707,7 +1708,7 @@
           "compiler_ir.seed_stream_map"
         ],
         "expected": {
-          "implementation_sha256": "abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c",
+          "implementation_sha256": "2dba800535e20d728304a4e78912f6139047a575b35f5df09f89d358ce3ae82b",
           "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
@@ -1728,7 +1729,7 @@
         },
         "failures": [],
         "observed": {
-          "implementation_sha256": "abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c",
+          "implementation_sha256": "2dba800535e20d728304a4e78912f6139047a575b35f5df09f89d358ce3ae82b",
           "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
@@ -1762,12 +1763,12 @@
         ],
         "expected": {
           "relation": "all site fields preserved exactly",
-          "sites": 83
+          "sites": 84
         },
         "failures": [],
         "observed": {
-          "sha256": "99646341ef891ec4597a2b2a8926a8f53267c6c0db7ae0a0db5f717255d2e2f3",
-          "sites": 83
+          "sha256": "cf8f3b7616929e8b0e9601bace0a1ebb8b1bd2368dcde89d35bfca7c2378b362",
+          "sites": 84
         },
         "status": "covered"
       },
@@ -1782,12 +1783,12 @@
           "compiler_ir.seed_stream_map.sites.owners"
         ],
         "expected": {
-          "bindings": 142,
-          "coverage": "all 83 sites"
+          "bindings": 143,
+          "coverage": "all 84 sites"
         },
         "failures": [],
         "observed": {
-          "bindings": 142
+          "bindings": 143
         },
         "status": "covered"
       },
@@ -2815,7 +2816,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "050e716c75ea6b864343acac75f5dc211f13b2bed0dd84ce81247027b1308482"
+      "spec_sha256": "a0fbffdcdb12ff1027077accaf5ac28c9fccf1892d7d678133927632e8ed99de"
     }
   },
   "report_schema_version": 3,
@@ -2825,7 +2826,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "050e716c75ea6b864343acac75f5dc211f13b2bed0dd84ce81247027b1308482"
+    "spec_sha256": "a0fbffdcdb12ff1027077accaf5ac28c9fccf1892d7d678133927632e8ed99de"
   },
   "status": "pass"
 }

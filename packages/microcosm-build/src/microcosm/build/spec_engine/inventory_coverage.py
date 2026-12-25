@@ -565,8 +565,8 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": '183a0172619be06c20a77e13afe9d80ceb18e28375df2c0ed125418b926a73d8',
-    "seed_protocol": 'abff8591561c92febfaae414ab5231782c4d1405c40085bc8762c3dedd054a8c',
+    "seed_map": '5812b8c600f7d6f39f2c94c1fc513eb48f6296b96577fdb28cae6818dd6048dc',
+    "seed_protocol": '2dba800535e20d728304a4e78912f6139047a575b35f5df09f89d358ce3ae82b',
     "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
