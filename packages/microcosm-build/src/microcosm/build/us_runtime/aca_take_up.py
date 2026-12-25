@@ -144,18 +144,19 @@ OFF_DOMAIN_BASE_RATE = 0.06
 # (https://home.treasury.gov/system/files/131/Marketplace-Coverage-over-400pct-of-Poverty-2022-01072025.pdf),
 # worked out from its rounded percentages.
 #
-# The base. These are the rates at which people who had a credit stay. The
-# build has too many such people over 400% of the poverty line, because it
-# gives credit takers the income mix that CMS reports for all sign-ups
-# (us_aca_fpl_fill_propensity): 7.28% of 19,743,689 by the national mix, or
-# 1.44 million, where CMS counts 1.50 million sign-ups with a known income,
-# with and without a credit. By that design, not measured on a file, the
-# rates take out about 619,000 people over 400%, and CMS's falls on its own
-# 2024 counts are about 423,000. So a file will show too large a fall in 2026
-# until the income mix is mended. CMS's falls alone, as if everybody over 400%
-# had a credit, would give 0.61 at 400% to 500% and 0.80 above 500%. Those are
-# rates for the whole group, not for the people who lose a credit, so they
-# aren't used here.
+# The base. These are the rates at which people who had a credit stay. In
+# December 2026's files 2.42 million people over 400% of the poverty line have
+# a 2024 credit (national file) and 2.67 million (State file). By hand, not
+# from a 2026 run, the rates take out about 1.04 and 1.16 million of them:
+# 22.6% and 28.5% of everybody enrolled over 400%, if everybody who paid full
+# price stays. CMS's plan selections fell 28.1% among known incomes and 16.6%
+# with unknown incomes added. The files use tax-year income and CMS uses income
+# given at application, so this doesn't show whether the fall in 2026 is too
+# large or too small.
+#
+# CMS's falls alone, as if everybody over 400% had a credit, would give 0.61 at
+# 400% to 500% and 0.80 above 500%. Those are rates for the whole group, not for
+# the people who lose a credit, so they aren't used here.
 #
 # A check. Covered California followed the same members ("Many Californians Go
 # Uninsured after Expiration of Federal Enhanced Tax Credits", August 2026,

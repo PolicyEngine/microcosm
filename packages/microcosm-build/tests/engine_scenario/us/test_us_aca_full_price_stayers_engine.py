@@ -9,9 +9,10 @@ years, so no rating area is needed. Both take-up inputs and the four
 price-response inputs are set in both years: the engine's default for the
 full-price one is True, and the defaults of the four mean "no draw".
 
-The last tests run the release tool's 2024 comparison on the engine
-(``engine_free/us/test_us_aca_2024_comparison.py`` has a stand-in there) and
-check the constants the module copies from policyengine-us.
+The last tests run the release tool's other-health-insurance stage and its
+2024 comparison on the engine (``engine_free/us/test_us_aca_2024_comparison.py``
+has stand-ins there) and check the constants the module copies from
+policyengine-us.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import pytest
 from policyengine_us import Simulation
 from policyengine_us.system import system
 
-from microcosm.build.us_runtime import aca_take_up
+from microcosm.build.us_runtime import aca_take_up, other_health_insurance
 from microcosm.build.us_runtime.aca_take_up import (
     US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     classify_aca_fpl_band,
@@ -315,9 +316,13 @@ def _release_frame(
     age: list[float],
     income: list[float],
     yes: list[bool],
+    person_household: list[int] | None = None,
+    weight_ratio: float = 2.0,
 ) -> Frame:
-    """People in Florida, each tax unit a household of its own, whose units
-    all took a credit in the ACA stage. ``yes`` has one value per tax unit."""
+    """People in Florida, each tax unit a household of its own unless
+    ``person_household`` says otherwise, whose units all took a credit in the
+    ACA stage. ``yes`` has one value per tax unit, and each household's weight
+    is ``weight_ratio`` times the one before."""
 
     person = pd.DataFrame(
         {
@@ -327,10 +332,12 @@ def _release_frame(
         }
     )
     tables = {"person": person}
-    ids = np.unique(person_tax_unit)
     for entity in ("household", "tax_unit", "spm_unit", "family", "marital_unit"):
-        person[f"person_{entity}_id"] = person_tax_unit
-        tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+        ids = person_tax_unit
+        if entity == "household" and person_household is not None:
+            ids = person_household
+        person[f"person_{entity}_id"] = ids
+        tables[entity] = pd.DataFrame({f"{entity}_id": np.unique(ids)})
     tables["household"]["state_fips"] = 12
     tables["tax_unit"] = tables["tax_unit"].assign(
         **{
@@ -344,7 +351,8 @@ def _release_frame(
             F_REF: np.float32(0.3),
         }
     )
-    weights = Weights(2.0 ** np.arange(len(ids)), WeightKind.DESIGN)
+    households = len(tables["household"])
+    weights = Weights(weight_ratio ** np.arange(households), WeightKind.DESIGN)
     return Frame(tables, US_SCHEMA, {"household": weights})
 
 
@@ -408,6 +416,93 @@ def test_the_comparison_counts_the_covered_people_of_each_tax_unit() -> None:
     assert values["enrolls_in_aca_marketplace"].astype(bool).all()
     assert (values["assigned_aca_ptc"] > 0.0).all()
     assert (values["aca_ptc_before_filing_gate"] == values["assigned_aca_ptc"]).all()
+
+
+# ---------------------------------------------------------------------------
+# Other families' premiums, on the engine
+# ---------------------------------------------------------------------------
+
+
+def _premium_stage_frame(*, stayers_yes: bool) -> Frame:
+    """24 single adults, each a tax unit: 12 survey records, then a tax-file
+    copy of each. The first two survey records are the stayers. The first has a
+    2024 credit. The second has an income far above any credit, as if a later
+    stage had put it there. The third shares the second one's household."""
+
+    records = 12
+    stayer = np.arange(2 * records) < 2
+    income = [40_000.0, 400_000.0] + [30_000.0 + 3_000.0 * i for i in range(10)]
+    frame = _release_frame(
+        person_tax_unit=list(range(1, 2 * records + 1)),
+        age=[60.0, 60.0, *np.linspace(30.0, 57.0, 10)] * 2,
+        income=income * 2,
+        yes=(stayer & stayers_yes).tolist(),
+        person_household=[1, 2, 2, *range(4, 2 * records + 1)],
+        weight_ratio=1.0,
+    )
+    zeros = np.zeros(2 * records)
+    frame = frame.with_columns(
+        "person",
+        person_support_channel=["asec"] * records + ["puf_tax_detail"] * records,
+        health_insurance_premiums_without_medicare_part_b=[6_000.0, 20_000.0]
+        + [3_000.0 + 1_500.0 * i for i in range(10)]
+        + [0.0] * records,
+        is_female=np.arange(2 * records) % 2 == 0,
+        has_esi=False,
+        tax_unit_role_input="HEAD",
+        self_employment_income_before_lsr=zeros,
+        sstb_self_employment_income_before_lsr=zeros,
+        social_security_retirement=zeros,
+        social_security_disability=zeros,
+        social_security_dependents=zeros,
+        social_security_survivors=zeros,
+    )
+    return frame.with_columns("tax_unit", filing_status_input="SINGLE")
+
+
+def test_the_yes_moves_no_other_familys_2024_premium() -> None:
+    """The other-health-insurance stage takes each unit's 2024 Marketplace
+    premium off what its people report, and fits one forest on the rest. With
+    the stayers' yes on or off, everybody else must keep the premium the stage
+    writes and the one policyengine-us computes."""
+
+    builder = _load_builder_module()
+    column = "other_health_insurance_premiums"
+
+    def run(stage, *, stayers_yes: bool) -> Frame:
+        frame = _premium_stage_frame(stayers_yes=stayers_yes)
+        return stage(frame, seed=0, time_period=BEFORE)
+
+    def premiums(result: Frame) -> pd.DataFrame:
+        """One row per person, who is also one tax unit."""
+
+        computed = other_health_insurance._materialize_modeled_premiums(
+            result, time_period=BEFORE, maximum_microsim_batch_size=None
+        )
+        return pd.DataFrame(
+            {
+                column: result.table("person")[column].to_numpy(),
+                "marketplace_net_premium": computed["marketplace_net_premium"],
+            }
+        )
+
+    release_stage = builder._with_other_health_insurance_without_stayers
+    with_yes = premiums(run(release_stage, stayers_yes=True))
+    without_yes = premiums(run(release_stage, stayers_yes=False))
+    pd.testing.assert_frame_equal(with_yes[2:], without_yes[2:], check_exact=True)
+    assert (with_yes[2:] > 0.0).any().all()
+
+    # The yes is back when the engine computes: the stayer without a credit
+    # pays the full premium with it and none without it.
+    assert with_yes["marketplace_net_premium"][1] > 1_000.0
+    assert without_yes["marketplace_net_premium"][1] == 0.0
+    # If the stage saw that yes, tax-file copies in other households would move.
+    seen = run(builder.with_us_other_health_insurance_inputs, stayers_yes=True)
+    copies = slice(12, None)
+    assert (
+        seen.table("person")[column].to_numpy()[copies]
+        != without_yes[column].to_numpy()[copies]
+    ).any()
 
 
 # ---------------------------------------------------------------------------
