@@ -560,8 +560,10 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": "7cb9c906671949e70f90529e0469bbe53f0b7b459b3b83c5e9fa735118c3bf65",
-    "seed_protocol": "c78116144a07553b02ca13f437d395ea76c3b4694e4276f7fc610a0dbabadd81",
+    # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
+    # module, which moves both again. No seed changes.
+    "seed_map": "74496c841de9772572db4857dc2819583802891d27037d547856ac4d33245b78",
+    "seed_protocol": "3584196c4aad22365fcd488e4ed37325c6bc10dbf94a11ac0f3cfd48e7888112",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

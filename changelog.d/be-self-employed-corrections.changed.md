@@ -1,0 +1,1 @@
+Belgium's self-employed contributions are now charged on income after the contributions themselves, and the income tax now includes the refundable credit for low self-employment income (income tax code, article 289ter) for main activities below pension age. Both corrections are on. They run after calibration, so no weight and no target moves.

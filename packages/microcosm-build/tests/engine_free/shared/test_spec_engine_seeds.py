@@ -640,9 +640,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
+    # it again: its bytes change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "6adc39ef13d70cc41cbc532b193bd1cf758d6dcc71bea1ca7f5462544b060021"
+        == "74d4c1726d91e005a8a9d7e88b18b62371462d79843d4ae14db3ade90bb44964"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

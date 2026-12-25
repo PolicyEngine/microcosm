@@ -50,13 +50,16 @@ from microcosm.graph.codecs import SourceCodecRegistry
 from .codecs import register_transport_codecs
 from .column_kernels import register_column_kernels
 from .evidence_kernels import register_evidence_kernels
+from .flagged_quantile_kernels import register_flagged_quantile_kernels
 from .gate_kernels import register_gate_kernel
 from .geography_kernels import register_geography_kernels
 from .income_evidence_kernels import register_income_evidence_kernels
 from .measure_kernels import register_measure_kernels
 from .money_kernels import register_money_kernels
+from .ordered_take_up import register_ordered_take_up_kernel
 from .person_location_kernels import register_person_location_kernels
 from .population_kernels import register_population_kernels
+from .positive_flags import register_positive_flags_kernel
 from .quantile_kernels import register_quantile_kernels
 from .reporting_kernels import register_reporting_kernels
 from .takeup_kernels import register_takeup_kernels
@@ -704,7 +707,10 @@ def register_transport_population_kernels(registry: KernelRegistry) -> KernelReg
     """
     register_population_kernels(registry)
     register_quantile_kernels(registry)
+    register_flagged_quantile_kernels(registry)
     register_column_kernels(registry)
+    register_positive_flags_kernel(registry)
+    register_ordered_take_up_kernel(registry)
     register_geography_kernels(registry)
     register_money_kernels(registry)
     register_measure_kernels(registry)

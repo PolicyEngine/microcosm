@@ -679,6 +679,20 @@ class TreeFile:
 
 
 @dataclass(frozen=True)
+class TreePin:
+    """An input whose sha256 the plan's own commit pins in a JSON file.
+
+    For a tool that reads an input by the rules of its commit. The runner
+    refuses a plan whose input is not the file the commit pins, before
+    anything is staged, instead of the tool failing on it hours later.
+    """
+
+    input: str
+    path: str
+    key: str
+
+
+@dataclass(frozen=True)
 class HomeSeed:
     """A staged input the runner also copies into the tool's home cache.
 
@@ -725,6 +739,7 @@ class ToolSpec:
     # against the pinned commit without running.
     parse_function: str | None = None
     tree_files: Mapping[str, TreeFile] = field(default_factory=dict)
+    tree_pins: tuple[TreePin, ...] = ()
     home_seeds: tuple[HomeSeed, ...] = ()
     input_links: tuple[InputLink, ...] = ()
     # The PYTHONHASHSEED the tool gives its stage interpreters when its own
@@ -798,9 +813,6 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "batch": OptionFlag("--batch", int),
         "hh_chunk": OptionFlag("--hh-chunk", int),
         "allow_partial_geography": OptionFlag("--allow-partial-geography", bool),
-        # Diagnostic only (microcosm#454): finalize and package record a red
-        # ESI premium verdict instead of failing on it.
-        "allow_esi_premium_gaps": OptionFlag("--allow-esi-premium-gaps", bool),
     },
     owned_flags=frozenset(
         {
@@ -820,6 +832,9 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             # The block ladder a block_v1 staging needs (#696). The runner
             # never passes it, and a Modal staging run keeps `legacy`.
             "--block-ladder",
+            # The mode of the tool's checks. The runner never passes it, so
+            # every step of a Modal run stops where its checks block.
+            "--checks",
         }
     ),
     argv_builder=_acs_local_release_argv,
@@ -1019,9 +1034,9 @@ PUF_SUPPORT_BASE_INPUTS = puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2022_202
 
 
 def puf_support_base_argv_builder(
-    pool: AsecPool,
+    pool: AsecPool, crosswalk: TreeFile = CD_VINTAGE_CROSSWALK
 ) -> Callable[[Plan, Mapping[str, str], str], list[str]]:
-    """Route A's base command for ``pool``; only the pooled years vary."""
+    """Route A's base command for ``pool`` and its district ``crosswalk``."""
 
     def build(plan: Plan, input_paths: Mapping[str, str], state_dir: str) -> list[str]:
         state = PurePosixPath(state_dir)
@@ -1062,7 +1077,7 @@ def puf_support_base_argv_builder(
             input_paths["base_ledger_facts"],
             "--assign-congressional-districts",
             "--congressional-district-vintage-crosswalk",
-            str(PurePosixPath(IMAGE_REPO_ROOT) / CD_VINTAGE_CROSSWALK.path),
+            str(PurePosixPath(IMAGE_REPO_ROOT) / crosswalk.path),
             "--congressional-district-seed",
             str(PUF_SUPPORT_BASE_CD_SEED),
             "--block-ladder-artifact",
@@ -1122,6 +1137,9 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
             "--without-block-ladder",
             "--geography-ladder-seed",
             "--allow-geography-ladder-gate-failures",
+            # The mode of the base's checks (after 4b57d15a2). The runner
+            # never passes it, so a Modal build stops where its checks block.
+            "--checks",
         }
     )
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
@@ -1171,8 +1189,7 @@ US_PUF_SUPPORT_BASE_RERUN = replace(
 )
 
 # d2603 (Max, 2026-11-07): Route A's next certified build pools main's default
-# ASEC years, income years 2023-2025, with the rerun's current crosswalk and
-# the same resources. The two registrations above keep the 2022-2024 pool, so
+# ASEC years, income years 2023-2025, with the same resources. The two registrations above keep the 2022-2024 pool, so
 # the plans of the 10/18 rerun and the November 2026 build still validate.
 # This pool has no income-2022 education archive, so the 2023 ASEC archive
 # that the tool still reads in every mode for LKWEEKS is an input of its own,
@@ -1186,6 +1203,23 @@ PUF_SUPPORT_BASE_INPUTS_2023_2025 = (
     *puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2023_2025),
     LKWEEKS_ARCHIVE_SEED.input,
 )
+# The base draws each household's district from the SOI district return counts
+# of the facts file. Since microcosm#2014 (11 December 2026) it reads tax year
+# 2023's district rows, which are on the 118th Congress's plan, so it needs the
+# crosswalk of that plan and a facts file that has those rows: the one the
+# plan's commit pins. The two registrations above stay on the 117th plan.
+CD_VINTAGE_CROSSWALK_118TH = TreeFile(
+    path=(
+        "packages/microcosm-build/src/microcosm/build/us_runtime/data/"
+        "congressional_district_vintage_crosswalk_118_to_119.csv"
+    ),
+    sha256="e3b65d94af3752b7dab0158b4fbffd0b6bf80396f1f26d5c6d11b48a5d1659fa",
+)
+PINNED_LEDGER_FACTS = TreePin(
+    input="base_ledger_facts",
+    path="packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json",
+    key="facts_sha256",
+)
 US_PUF_SUPPORT_BASE_2023_2025 = replace(
     US_PUF_SUPPORT_BASE_RERUN,
     name="us-puf-support-base-income-2023-2025",
@@ -1196,7 +1230,11 @@ US_PUF_SUPPORT_BASE_2023_2025 = replace(
             required_inputs=PUF_SUPPORT_BASE_INPUTS_2023_2025,
         )
     },
-    argv_builder=puf_support_base_argv_builder(PUF_SUPPORT_BASE_POOL_2023_2025),
+    argv_builder=puf_support_base_argv_builder(
+        PUF_SUPPORT_BASE_POOL_2023_2025, CD_VINTAGE_CROSSWALK_118TH
+    ),
+    tree_files={"cd_vintage_crosswalk": CD_VINTAGE_CROSSWALK_118TH},
+    tree_pins=(PINNED_LEDGER_FACTS,),
     home_seeds=(LKWEEKS_ARCHIVE_SEED,),
 )
 #: The pool each PUF-support base registration builds from.
@@ -2838,6 +2876,37 @@ def tree_file_rows(tool: ToolSpec, repo_root: Path | str) -> list[dict[str, obje
     return rows
 
 
+def tree_pin_rows(plan: Plan, repo_root: Path | str) -> list[dict[str, object]]:
+    """Compare each pinned input with the digest the clone at ``repo_root`` pins."""
+
+    rows: list[dict[str, object]] = []
+    for pin in plan.tool.tree_pins:
+        planned = plan.inputs[pin.input].sha256
+        row: dict[str, object] = {
+            "name": pin.input,
+            "path": pin.path,
+            "expected": planned,
+        }
+        try:
+            pinned = json.loads((Path(repo_root) / pin.path).read_text("utf-8"))[
+                pin.key
+            ]
+        except (OSError, ValueError, KeyError, TypeError):
+            pinned = None
+        if not isinstance(pinned, str):
+            row["problem"] = f"no readable {pin.key} in the pinned tree"
+        else:
+            # Not ``sha256``, which in a tree file's row is the file's own hash.
+            row["pinned_sha256"] = pinned
+            if pinned != planned:
+                row["problem"] = (
+                    f"the plan's commit pins {pinned} for this input, not the "
+                    f"plan's {planned}; use the file the commit pins"
+                )
+        rows.append(row)
+    return rows
+
+
 def home_seed_targets(plan: Plan, home: Path | str) -> list[tuple[HomeSeed, Path]]:
     """Where each of the plan's home seeds goes under ``home``."""
 
@@ -3975,6 +4044,11 @@ def summarize(plan: Plan) -> dict[str, object]:
             name: {"path": item.path, "sha256": item.sha256}
             for name, item in sorted(plan.tool.tree_files.items())
         }
+    if plan.tool.tree_pins:
+        summary["tree_pins"] = [
+            {"input": pin.input, "path": pin.path, "key": pin.key}
+            for pin in plan.tool.tree_pins
+        ]
     if plan.tool.home_seeds:
         summary["home_seeds"] = [
             {"input": seed.input, "path": f"~/{seed.path}", "sha256": seed.sha256}

@@ -255,7 +255,7 @@ def _run_cli(monkeypatch, tmp_path: Path, case: str) -> tuple[int, dict]:
     monkeypatch.setattr(
         preflight_module,
         "_load_preflight_base",
-        lambda path, *, allow_gate_failed_base_pool: (frame, None, None),
+        lambda path, *, checks_mode: (frame, None, None),
     )
     spec = TargetSpec(
         name="state_returns_total",
@@ -344,8 +344,11 @@ def test_the_preflight_writes_its_part_beside_its_report(
     (part,) = document["parts"]
     assert part["part"] == _PART
     assert part["finished"] is True
-    # The preflight reports every check and stops at none of them.
-    assert part["run"]["mode"] == "report"
+    # The preflight's default --checks enforce grades every check, then stops
+    # its one stage when a release_blocking entry fails; the report lists
+    # every check either way.
+    assert part["run"]["mode"] == "enforce"
+    assert part["stopped_at"] == (f"{_PART}.inputs" if exit_code == 1 else None)
     assert part["run"]["release_candidate"] is False
     assert part["run"]["conditions"] == {
         "selection_source_supplied": _CASES[case][2] is not None
