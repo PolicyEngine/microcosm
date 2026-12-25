@@ -191,25 +191,103 @@ the build Mac is busy, short of disk or asleep. The container:
   store, a hash-pinned pip, uv 0.13.4 and a certifi floor), as the US image
   does;
 - keeps the work directory, with its inputs and every step's outputs, on the
-  Modal volume `tools/modal_uk_cut.py` names, so a rerun resumes.
+  Modal volume `microcosm-uk-cuts`, so a rerun resumes.
 
-**Processing UK Data Service microdata on Modal needs the data owners'
-agreement before first use.** Three things move to Modal with a run:
+Anthony Volk decided on 2026-12-24 that our terms for these files cover
+Modal. Only people who may read the UK survey files may open the licensed
+inputs and what is built from them, so the command runs only in the Modal
+environment `microcosm-uk`: a part of the workspace with its own apps, logs,
+secrets and volumes, which only the people named in it can open. It refuses a
+launch without `--env microcosm-uk`, and sends that launch no token. Three
+things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
-  workspace secret keeps it.
-- The licensed inputs and every output, on that volume,
-  which anyone in the Modal workspace can read. Only a workspace or
-  environment restricted to licensed users may hold it.
-- The app and its image, built from the pushed commit.
+  secret keeps it.
+- The licensed inputs and every output, on the volume in that environment.
+- The app and its image, built from the pushed commit. The app and its logs
+  are in that environment.
 
-Planning contacts no Modal service and sends nothing. `modal run` creates
-the app before its entry point can refuse, so the token is attached only
-when `MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
+**Making the environment.** A workspace owner or manager makes it once, open
+to nobody, then names each person who may read the UK survey files, as they
+are named in the workspace:
+
+```bash
+modal environment create --restricted --default-role no-access microcosm-uk
+modal environment roles update microcosm-uk <workspace member> --role contributor  # each person
+modal environment roles list microcosm-uk                                          # the list
+```
+
+The workspace's owners and managers can open every environment, whatever its
+list says, so each of them must be a person who may read the UK files too.
+Compare the list with the people who may read
+`policyengine/policyengine-uk-data-private` on Hugging Face whenever someone
+joins or leaves either.
+
+**Time and price.** The container has 8 cores and no more, 96 GiB of memory
+and up to 24 hours, on a machine Modal does not interrupt, which Modal bills at
+three times its usual price: $3.43 an hour at its list prices, and at most $82
+for one launch. Memory above 96 GiB is billed as it is used, at about $0.024 a
+GiB an hour. The plan prints these figures. A UK national build took about 3
+hours on a 32 GB Mac (2.5 without its score and certification, 19 December
+2026), and Modal took 2.2 to 3.9 times a Mac's time on US stages, so expect 7
+to 12 hours, about $23 to $40. No UK build has run on Modal yet.
+
+Before the build starts, the container checks that a file on the volume can be
+locked, a folder there renamed, and an HDF5 file there written and read back,
+as the build does there. If one fails, it builds nothing, and exits 74.
+
+Planning contacts no Modal service and sends nothing. `modal run` creates the
+app before its entry point can refuse, so the token is attached only when
+`MICROCOSM_UK_CUT_MODAL_RUN=1` is set and the launch names `--env
+microcosm-uk`:
 
 ```bash
 python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+```
+
+`--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
+build, as on a Mac.
+
+**When the build reaches its time limit.** The build gets 23.5 of the
+container's 24 hours. Then the container stops every process of the build,
+saves the volume, prints in its own log (`modal app logs --env microcosm-uk
+<app ID>`) the launch that goes on, and exits 75. That launch has the option
+the unfinished step needs (`--retry-spine`, `--retry-national` or
+`--re-resolve-reference`), or none for a step that starts again by itself. A
+stop while the certify step assembles the release prints, instead, what it had
+assembled: the release folder, the calibration weights in `artifacts/` and
+`assemble_summary.json`, as they exist. Certification refuses to write over
+them. Move each aside on the volume, then launch again without a retry option:
+
+```bash
+modal volume cp --env microcosm-uk -r microcosm-uk-cuts <path> <path>.superseded-<time>
+modal volume rm --env microcosm-uk -r microcosm-uk-cuts <path>
+```
+
+**At the end.** The volume keeps the licensed inputs and the build until
+someone deletes them. Once the build is certified, and uploaded if you passed
+`--publish`:
+
+1. Copy back the release folder and `artifacts/`, which upload reads:
+
+   ```bash
+   modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/releases <build folder>/releases
+   modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/artifacts <build folder>/artifacts
+   ```
+
+2. Check the copies: compare the SHA-256 of each file that the release
+   folder's `release_manifest.json` lists (`shasum -a 256`) with the one it
+   records, then run the upload preflight on the copy (step 2).
+3. Only then delete the build folder from the volume:
+   `modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>`.
+   The verified inputs in `inputs/` can stay there for the next build; delete
+   them the same way when none is planned.
+
+Read a run's receipt:
+
+```bash
+modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 ```
 
 #### UK inputs
