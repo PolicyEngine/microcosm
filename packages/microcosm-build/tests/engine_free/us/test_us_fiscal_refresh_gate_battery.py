@@ -86,7 +86,6 @@ _RELEASE_CHECKS = (
 _CONDITIONAL = {
     "us_national_capital_gains_tail_retention": "frozen_support_selection",
     "us_national_weeks_unemployed_post_selection": "frozen_support_selection",
-    "us_national_exact_k_frozen_register_fit": "exact_k_arm",
     "us_national_exact_k_puf_capital_gains_tail": "exact_k_arm",
     "us_national_cps_educational_attainment": "cps_educational_attainment",
     "us_national_scf_education_debt": "scf_education_debt",
@@ -156,9 +155,34 @@ def _end(release) -> StageBlockedError | None:
 
 
 def _injected(spec, entry_id: str, fault: str, line: str):
+    """The check's function with a fault for ``entry_id``. Where entries of
+    one stage share the check (the final Medicaid measurement's two), the
+    fault is only in the call that carries ``entry_id``'s own parameters;
+    the other entries' calls pass."""
+
     failing = GateResult(name=spec.legacy_name, passed=False, failures=(line,))
+    passing = GateResult(name=spec.legacy_name, passed=True, failures=())
+    entry = _ENTRIES[entry_id]
+    shares_its_check = any(
+        other.id != entry_id and other.gate == entry.gate and other.phase == entry.phase
+        for other in _ENTRIES.values()
+    )
+    own_parameters = {
+        key: value for key, value in entry.parameters.items() if key in spec.parameters
+    }
 
     def injected(*args, **kwargs):
+        if shares_its_check and any(
+            kwargs.get(key) != value for key, value in own_parameters.items()
+        ):
+            return {
+                "result": passing,
+                "failures": [],
+                "failures_and_details": ([], {}),
+                "result_and_details": (passing, {}),
+                "failure_or_none": None,
+                "mapping": {"passed": True, "failures": []},
+            }[spec.returns]
         if fault == "crashes":
             raise KeyError(f"{entry_id}: injected crash")
         if spec.refusals:
@@ -201,10 +225,16 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 80
+    assert len(_STAGES) == 81
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
+    # The final Medicaid measurement's two guard lines are two entries of one
+    # stage, which the build decides together where it makes them (2.1 · 5).
+    assert stage_entries("national.medicaid_final") == (
+        "us_national_medicaid_final_diagnostics",
+        "us_national_medicaid_final_diagnostics_not_evaluated",
+    )
     for stage in _STAGES:
-        if stage != NATIONAL_RELEASE_CHECKS_STAGE:
+        if stage not in (NATIONAL_RELEASE_CHECKS_STAGE, "national.medicaid_final"):
             assert len(stage_entries(stage)) == 1, stage
 
 
@@ -789,7 +819,6 @@ def test_a_tail_list_that_does_not_load_is_a_crash_of_its_check(
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=None,
-            size_dependent_lines=[],
         )
         == []
     )
@@ -799,6 +828,13 @@ def test_a_tail_list_that_does_not_load_is_a_crash_of_its_check(
     )
     outcome = check_run.outcome("us_national_qrf_tail_concentration")
     assert outcome is not None and outcome.status is GateStatus.FAILED
+    # The register's own entry, which reads the register's match, is decided
+    # without it, so the end of the build adds no line of its own for it.
+    register_entry = "us_national_qrf_tail_register_current"
+    assert check_run.outcome(register_entry).status.value == "evidence_absent"
+    assert f"[{register_entry}]" not in " ".join(
+        check_run.absent_evidence_lines(NATIONAL_END_STAGE)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1214,36 +1250,32 @@ def test_a_sample_build_still_stops_on_a_check_that_declares_nothing(
 def test_lines_the_tool_writes_follow_their_entrys_declaration(
     tmp_path, release
 ) -> None:
-    """The Medicaid quarantine line follows the final SSI take-up law, and the
-    QRF register lines the tail check: a sample build lets them through with
-    their entry's reason, and a full build fails on them."""
+    """The Medicaid quarantine line and the QRF register lines are entries of
+    their own (2.1 · 5), each declaring the size dependence of the entry its
+    lines followed: the final SSI take-up law and the tail check. A sample
+    build lets their failures through with that reason, and a full build fails
+    on them. The line of a Medicaid evaluation that crashed declares nothing,
+    so it fails a sample build too."""
 
-    for entry_id in (
-        "us_national_ssi_take_up_final",
-        "us_national_qrf_tail_concentration",
-    ):
-        lines = [f"{entry_id}: first line.", f"{entry_id}: second line."]
+    assert not hasattr(release, "_enforced_lines_of")
+    followed = {
+        "us_national_medicaid_final_diagnostics_not_evaluated": (
+            "us_national_ssi_take_up_final"
+        ),
+        "us_national_qrf_tail_register_current": "us_national_qrf_tail_concentration",
+    }
+    for entry_id, follows in followed.items():
+        assert _SIZE_DEPENDENT[entry_id] == _SIZE_DEPENDENT[follows], entry_id
         _open(release, _args(tmp_path, **_sample(tmp_path)))
-        let_through: list[dict] = []
-        assert (
-            release._enforced_lines_of(entry_id, lines, let_through=let_through) == []
-        )
-        assert let_through == [
-            {"line": line, "entry": entry_id, **_SIZE_DEPENDENT[entry_id].to_payload()}
-            for line in lines
-        ]
+        assert release._national_lets_through(entry_id) is True
         _open(release, _args(tmp_path))
-        let_through = []
-        assert (
-            release._enforced_lines_of(entry_id, lines, let_through=let_through)
-            == lines
-        )
-        assert let_through == []
-    # A line that follows an entry declaring nothing fails a sample build too.
+        assert release._national_lets_through(entry_id) is False
+    assert "us_national_medicaid_final_diagnostics" not in _SIZE_DEPENDENT
     _open(release, _args(tmp_path, **_sample(tmp_path)))
-    assert release._enforced_lines_of(_PREGNANCY, ["a line"], let_through=[]) == [
-        "a line"
-    ]
+    assert (
+        release._national_lets_through("us_national_medicaid_final_diagnostics")
+        is False
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1275,7 +1307,6 @@ def _failing_release_evidence(target: float | None = 5.0) -> EvidenceContext:
     return EvidenceContext(
         artifacts={
             **{key: None for key in spec.artifact_keys},
-            "release_gates_incumbent_diagnostics": {},
             "release_gates_target_registry": None,
             "calibration_result": result,
             "target_compilation": {

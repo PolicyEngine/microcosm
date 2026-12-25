@@ -554,6 +554,8 @@ _COUNTY_OPTIONS = {
 }
 #: The settings a district release may take, as its runbook lists them
 #: (microcosm#2164): each option at a value other than the build's default.
+#: Its choice of a blocking district ESS check is left out: 2.1 · 5 removed
+#: ``--district-ess-gate-blocking``.
 _DISTRICT_OPTIONS = {
     "families": "snap,medicaid,soi,age,aca,ssa",
     "geographies": "state,cd",
@@ -566,7 +568,6 @@ _DISTRICT_OPTIONS = {
     "cd_holdout_fraction": 0.05,
     "district_ess_floor": 20,
     "district_ess_relative_floor": 0.2,
-    "district_ess_gate_blocking": True,
     "hh_chunk": 20_000,
     "seed": 0,
 }
@@ -911,7 +912,7 @@ def test_a_repeatable_option_passes_its_flag_once_for_each_item() -> None:
         ("families", ["snap", "soi"], "must be str"),
         ("county_min_support", [3], "must be int"),
         ("county_min_support", 3.0, "must be int"),
-        ("district_ess_gate_blocking", 1, "must be bool"),
+        ("allow_partial_geography", 1, "must be bool"),
     ],
 )
 def test_each_item_of_a_repeatable_option_is_checked_like_a_single_value(

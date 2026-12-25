@@ -1341,19 +1341,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_exact_k_frozen_register_fit",
-            legacy_name="exact_k_frozen_register_fit",
-            gate="tool:_exact_k_frozen_register_fit_gate",
-            positional=("calibration_result", "incumbent_diagnostics"),
-            arguments={
-                "target_registry": "target_registry",
-                "target_loss_weights": "target_loss_weights",
-                "configured_loss_basis": "configured_loss_basis",
-                "incumbent_loss_basis": "incumbent_loss_basis",
-            },
-            pinned=_tool_pins("US_FISCAL_TARGET_LOSS_CAP"),
-        ),
-        USGateSpec(
             check="us_release_gate_failures",
             legacy_name="release_gate_failures",
             gate="tool:_release_gate_failures",
@@ -1390,13 +1377,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="release_critical_target_fit",
             gate="tool:_release_critical_target_fit_failures",
             positional=("calibration_result",),
-            arguments={
-                "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
-                "target_registry": "release_gates_target_registry",
-            },
-            # The cap on a critical target that improves on the incumbent. Each
-            # target's own tolerance sits in the critical-target register.
-            pinned=_tool_pins("US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR"),
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(
@@ -1508,12 +1489,64 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "US_QRF_SPARSE_NONZERO_SHARE_MAX",
             ),
         ),
+        # The reviewed exclusions' match with the columns the tail check
+        # measured, read from the mismatch the tool computes beside it.
+        USGateSpec(
+            check="us_qrf_tail_register_current",
+            legacy_name="qrf_tail_register_current",
+            gate="tool:_qrf_tail_register_failures",
+            positional=("qrf_tail_register_mismatch",),
+            returns="failures",
+        ),
+        # The final Medicaid measurement's guard lines: ``quarantined`` picks
+        # the entry's own, the line of a measurement set aside after the final
+        # SSI take-up law failed, or the line of an evaluation that crashed.
+        USGateSpec(
+            check="us_medicaid_final_diagnostics",
+            legacy_name="medicaid_final_diagnostics",
+            gate="tool:_medicaid_final_diagnostics_lines",
+            positional=("medicaid_guard_failures", "medicaid_measurement_quarantined"),
+            parameters=frozenset({"quarantined"}),
+            returns="failures",
+        ),
         USGateSpec(
             check="us_stored_inputs_written",
             legacy_name="stored_inputs_written",
             gate="tool:_written_stored_input_verdict_mismatch",
             positional=("dataset_path", "pre_export_stored_inputs"),
             returns="failure_or_none",
+        ),
+    )
+
+
+def _us_national_release_specs() -> tuple[USGateSpec, ...]:
+    """Certification's own checks (the ``national_release`` part).
+
+    The national tool runs them when it certifies a build, each on the
+    evidence certification computed: the reform-coverage probes' verdict, the
+    source-coverage gate and the take-up participation record.
+    """
+
+    return (
+        USGateSpec(
+            check="us_reform_coverage_probes",
+            legacy_name="us_reform_coverage_smoke",
+            gate="tool:_reform_coverage_probe_verdict",
+            positional=("reform_coverage_smoke_gate",),
+        ),
+        USGateSpec(
+            check="us_release_source_coverage",
+            legacy_name="source_coverage",
+            gate="tool:_source_coverage_failures",
+            positional=("source_coverage_gate",),
+            returns="failures",
+        ),
+        USGateSpec(
+            check="us_release_take_up_not_count_calibrated",
+            legacy_name="take_up_not_count_calibrated",
+            gate="tool:_stale_count_calibrated_failures",
+            positional=("take_up_participation",),
+            returns="failures",
         ),
     )
 
@@ -1727,19 +1760,35 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             positional=("fill_manifests",),
             arguments={"document": "fill_register"},
         ),
+        # Finalize's own two decisions, entries since 2.1 · 5.
+        USGateSpec(
+            check="us_local_calibration_result",
+            legacy_name="calibration",
+            gate="tool:_calibration_result_gate",
+            positional=("calibration_summary",),
+            arguments={"target_loss_cap": "target_loss_cap"},
+            parameters=frozenset({"mass_tolerance"}),
+        ),
+        USGateSpec(
+            check="us_local_consumer_readiness",
+            legacy_name="consumer_ready",
+            gate="tool:_consumer_readiness_gate",
+            positional=("consumer_export", "spine_qa"),
+        ),
         USGateSpec(
             check="us_district_ess_collapse",
             legacy_name="district_ess_collapse",
-            gate="tool:district_ess_collapse_gate",
+            gate="tool:_district_ess_collapse_check",
             positional=("weight_origin",),
-            arguments={"blocking": "district_ess_blocking"},
             parameters=frozenset({"relative_floor", "absolute_floor"}),
             flags={
                 "relative_floor": "district_ess_relative_floor",
                 "absolute_floor": "district_ess_floor",
             },
             returns="mapping",
-            # A blocking collapse records its counts but no failure line.
+            # Report only, the entry passes an entry it could not evaluate
+            # and keeps the reason in its failures; a result that passes must
+            # name nothing, so the binding reads no line from them.
             failure_lines="tool:district_ess_collapse_failures",
         ),
         # Package's two publisher checks return the gate entry the release's
@@ -1772,6 +1821,35 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+def _us_promotion_specs() -> tuple[USGateSpec, ...]:
+    """The promotion parts' check: a build against its release's current build.
+
+    Both US releases' promotion entries name it; each entry's ``release``
+    picks the reader of the two build folders.
+    """
+
+    return (
+        USGateSpec(
+            check="us_current_build_comparison",
+            legacy_name="current_build_comparison",
+            gate="microcosm.build.current_build_comparison:current_build_comparison",
+            arguments={
+                "candidate_folder": "candidate_build_folder",
+                "current_build_folder": "current_build_folder",
+            },
+            parameters=frozenset(
+                {
+                    "release",
+                    "tolerance",
+                    "strictly_lower",
+                    "same_target_rows",
+                    "minimum_current_target_share",
+                }
+            ),
+        ),
+    )
+
+
 def _check_specs() -> Mapping[str, USGateSpec]:
     """Every US check's spec by its name, from the checks each tool runs.
 
@@ -1786,7 +1864,9 @@ def _check_specs() -> Mapping[str, USGateSpec]:
         *_us_pool_specs(),
         *_us_release_check_preflight_specs(),
         *_us_national_specs(),
+        *_us_national_release_specs(),
         *_us_local_specs(),
+        *_us_promotion_specs(),
     ):
         if spec.check in specs and specs[spec.check] != spec:
             raise ValueError(

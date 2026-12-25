@@ -942,8 +942,9 @@ def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
             for name in ast.walk(argument)
         )
     }
+    # No stage after the drop is passed the result since the exact-k
+    # frozen-register fit left the build for the promotion part (2.1 · 5).
     assert {
-        "_national_waiting_check",
         "_write_npz",
         "_write_release_calibration_diagnostics",
         "_us_build_record",

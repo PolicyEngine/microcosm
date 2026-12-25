@@ -929,7 +929,6 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "district_ess_relative_floor": OptionFlag(
             "--district-ess-relative-floor", float
         ),
-        "district_ess_gate_blocking": OptionFlag("--district-ess-gate-blocking", bool),
     },
     owned_flags=frozenset(
         {

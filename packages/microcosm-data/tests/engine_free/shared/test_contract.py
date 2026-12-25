@@ -188,13 +188,13 @@ UK_GATE_BATTERY_SPEC_FINGERPRINT = (
 #: (2.1 · 1); the three above pin the stages an exact-record-count release's
 #: one terminal_gates.json declares.
 UK_CHECK_FILE_POLICY_SHA256 = (
-    "0227f60f89ef72d10d38e3d31d14731cfde386b64f901a004537e0da9ab9198b"
+    "65259143d641b0b77f4ab687abcd2bd4c9dba8510ea6310c334ca3254820744e"
 )
 UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "903ea478ea787c083c4a7c27eb5f3a0567913ec8174031a198152359754e89d0"
+    "1d7b1dad108af5abfe1262eddebc5be931c02ed9f92e792b2c27dd5ca287c988"
 )
 UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "78ffeec7bc857bbb166c7d7acb9381e771b1d001d3188bc6ec41fd6cbe63d51f"
+    "e8ff31aa1cd56ea697427b75d36a923238f8de5093f866150a273137e52f6ce3"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -2279,6 +2279,38 @@ def test_us_release_allows_bad_ctc_fit_when_it_improves_incumbent(
     )
 
     validate_release_dir(release_dir)
+
+
+def test_us_release_without_incumbent_rows_refuses_a_miss_the_allowance_passes(
+    release_dir: Path,
+) -> None:
+    """The CTC miss the test above passes on its incumbent rows: a build that
+    records no incumbent diagnostics, as every build since 2.1 · 5 does, gets
+    no allowance, so its 19.8% miss against the register's 0.15 is refused."""
+    diagnostics = _calibration_diagnostics()
+    target = next(
+        row
+        for row in diagnostics["targets"]
+        if row["name"] == "irs_soi.ty2022.historic_table_2.us.all.ctc_amount@2024"
+    )
+    ctc_target = 82_863_353_000.0
+    ctc_final = 99_282_300_000.0
+    target["final_estimate"] = ctc_final
+    target["relative_error"] = (ctc_final - ctc_target) / ctc_target
+    assert "incumbent_diagnostics" not in diagnostics.get("build", {})
+    _write_json_and_refresh_manifest_hash(
+        release_dir,
+        filename="calibration_diagnostics.json",
+        artifact_key="calibration_diagnostics",
+        payload=diagnostics,
+    )
+
+    with pytest.raises(ReleaseContractError) as excinfo:
+        validate_release_dir(release_dir)
+
+    failures = "\n".join(excinfo.value.failures)
+    assert target["name"] in failures
+    assert "exceeding 0.15" in failures
 
 
 def test_us_release_rejects_incumbent_improvement_past_hard_stop(
@@ -7164,6 +7196,8 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         "local.end",
         "local_diagnostic.end",
         "local_release.final",
+        "national_promotion.current_build",
+        "local_promotion.current_build",
     )
     added = {
         "uk_household_base_spine_checks_passed",
@@ -7205,13 +7239,42 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
             stage for stage in contract._UK_CHECK_FILE_STAGES if stage not in left_out
         ]
         assert any(
-            "declared_phases" in line
-            for line in _certification_failures(certification)
+            "declared_phases" in line for line in _certification_failures(certification)
         ), left_out
     certification = _green_uk_certification()
     certification["spec"]["declared_entry_count"] -= len(added)
     assert any(
         "declared_entry_count" in line
+        for line in _certification_failures(certification)
+    )
+
+
+def test_a_uk_certification_counts_and_leaves_out_the_promotion_entries() -> None:
+    """The check file's two promotion entries (2.1 · 5) are counted among its
+    entries and, since no national part evaluates them, left out of the
+    certified union: a record that leaves them out of its excluded entries
+    is refused."""
+    promotion = {
+        "uk_national_current_build_comparison": (
+            "uk_current_build_comparison",
+            "national_promotion.current_build",
+        ),
+        "uk_local_current_build_comparison": (
+            "uk_current_build_comparison",
+            "local_promotion.current_build",
+        ),
+    }
+    for entry_id, (check, stage) in promotion.items():
+        assert contract._UK_CHECK_FILE_ENTRY_GATES[entry_id] == (check, stage)
+    assert set(promotion) <= contract._UK_CHECK_FILE_ENTRY_IDS
+    assert set(promotion) <= contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    certification = _green_uk_certification()
+    assert _certification_failures(certification) == []
+    certification["spec"]["certification_excluded_gate_ids"] = sorted(
+        set(certification["spec"]["certification_excluded_gate_ids"]) - set(promotion)
+    )
+    assert any(
+        "certification_excluded_gate_ids" in line
         for line in _certification_failures(certification)
     )
 

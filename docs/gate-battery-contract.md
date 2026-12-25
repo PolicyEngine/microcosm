@@ -45,7 +45,7 @@ The header:
 | `country` | Must equal the package directory name. |
 | `version` | Integer ≥ 1; the country's own manifest revision counter. |
 | `policy` | Prose stating the selection's intent — why these gates, and what is deliberately not selected. |
-| `stages` | The country's stages, first to last: a list of objects, each holding only `name`. A name is `part.step`, two lowercase snake_case words (`national.preflight`, `build.end`), and names are unique. The part names what runs the stage's entries (a build tool, or a step of a build graph); the step names the point in that part where they run. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. A stage may hold no entries. |
+| `stages` | The country's stages, first to last: a list of objects, each holding `name` and, optionally, `group`, which is `build` (when left out) or `promotion`. A name is `part.step`, two lowercase snake_case words (`national.preflight`, `build.end`), and names are unique. The part names what runs the stage's entries (a build tool, or a step of a build graph); the step names the point in that part where they run. Order is country data, never a global constant; `unreached` is only computable because the report knows this order. A stage may hold no entries. |
 
 Each entry in `checks`:
 
@@ -87,6 +87,29 @@ with `; part <part>` added to `policy`, so each part has its own
 code holds a table of a part's entry ids; the file records them. An entry
 belongs to one part, so a check two parts both run is declared once in
 each, under two ids.
+
+**Promotion parts.** A stage with `"group": "promotion"` holds entries
+that decide whether a finished build may become its release's current
+build, not whether the build itself passes. Every stage of a part is in
+the same group, so promotion entries form parts of their own
+(`national_promotion`, `local_promotion` in both check files) and a build
+tool's check run, which records each stage it never reached as missing
+evidence, never holds them. `GatesManifest.promotion_phases` lists those
+stages, and the manifest digests include that list only when a file has a
+promotion stage, so a file without one keeps its digests. No build tool
+runs a promotion part; the step that promotes a build runs it. Each
+release declares one entry there, comparing the build with the release's
+current build: `us_current_build_comparison` and
+`uk_current_build_comparison` both call
+`microcosm.build.current_build_comparison.current_build_comparison`, which
+reads both builds' stored per-target rows through the release's reader
+and passes when the build's total loss on the release's declared targets
+is at most `1 + tolerance` times the current build's (`tolerance` 0.02 in
+each check file). `strictly_lower` and `same_target_rows` make it require a
+strictly lower loss on the same target rows, as the US exact-k entry
+`us_national_exact_k_frozen_register_fit` does with `tolerance` 0. A pair
+of builds with no comparable target row has no evidence, and the entries
+declare `evidence_absent_blocks`, so that blocks.
 
 The same rule holds one level down, inside `parameters`. Every binding
 declares its parameter vocabulary (`parameter_keys` — the set of keys it
@@ -660,32 +683,42 @@ dry run's checks at base weights, the post-export probe and the US scorers
 evaluate the same gates through the bindings, outside any run
 (`_national_gate_verdict`).
 
-The national release keeps one stop of its own for a gate. The QRF tail
-check reads the receipts that the committed list
+The QRF tail check reads the receipts that the committed list
 `us/qrf_tail_reviewed_exclusions.json` holds for the build's base dataset
 (keyed by its SHA-256): an in-force receipt lets its column stay
 concentrated, and an expired or premature one excludes nothing and fails
 beside its column. The receipts may name only columns the check finds
 concentrated: a receipt for a column it checked and found at or below the
-threshold, or did not check, joins the build's failures even where the
-check's own entry passes (`us_national_qrf_tail_concentration`,
-`_qrf_tail_gate_lines`), and no evidence-tier certification may own it. A
-sample build, where that entry declares `size_dependent`, lets the list's
-lines through and lists them in its build record's
-`sample.size_dependent_lines`. The release's other
-refusals stop it as before, such as an input whose digest does not match
-or a stage's own contract, and one of them checks a measured result that
-`us/checks.json` does not declare: with `--audit-export-targets`, the export
-audit materializes the calibrated targets again from the written H5 and
-fails the build where one differs from calibration's final estimate by
+threshold, or did not check, fails the list's own entry
+(`us_national_qrf_tail_register_current`, stage
+`national.qrf_tail_register`), even where the concentration check's entry
+(`us_national_qrf_tail_concentration`) passes. That entry is not waivable,
+and no evidence-tier certification may own it. The final Medicaid
+measurement's two guard lines are the entries of stage
+`national.medicaid_final`: `us_national_medicaid_final_diagnostics` for a
+failed final measurement, and
+`us_national_medicaid_final_diagnostics_not_evaluated` for a measurement the
+SSI take-up quarantine skipped. A sample build lets these three entries'
+failures through as their `size_dependent` declarations say, and records
+them in the check results like any other entry (2.1 · 5). The release's
+other refusals stop it as before, such as an input whose digest does not
+match or a stage's own contract, and one of them checks a measured result
+that `us/checks.json` does not declare: with `--audit-export-targets`, the
+export audit materializes the calibrated targets again from the written H5
+and fails the build where one differs from calibration's final estimate by
 more than its tolerance (`_assert_export_matches_calibration`). That
 failure is the written file's own, so the build exits 1 and no tier
 certifies it. Certifying a build (`certify_main`, which
-`tools/certify_build.py` runs) checks the written H5 outside the check run
-too: `us/checks.json` declares none of its checks, source coverage and the
-count-calibrated take-up columns among them. Its reform-coverage smoke is
-a diagnostic: a probe below its floor is recorded, and certification goes
-on (microcosm#2088).
+`tools/certify_build.py` runs) decides its own checks as the entries of the
+`national_release` part, once their evidence exists, and writes them to
+`national_release.check_results.json` in the release directory: the
+reform-coverage probes (`us_national_release_reform_coverage_probes`, a
+diagnostic, so a probe below its floor is recorded and certification goes
+on, microcosm#2088), source coverage
+(`us_national_release_source_coverage`) and the count-calibrated take-up
+columns (`us_national_release_take_up_not_count_calibrated`). The certified
+tier stops on a failure of either of the last two, as before; the evidence
+tier records them (mode `report`) and lists them among its failures.
 
 A full ACS local build is a release candidate; a sample build (a
 `--sample-fraction` below 1, or staging built with `--max-households`) is
@@ -717,26 +750,24 @@ then calls `local.finalize`, which decides them together. Package finishes
 the part, which writes `<checkpoint dir>/check_results.json`, before it
 writes the release, never inside it.
 
-The ACS local release keeps one stop of its own for a gate: under
-`--district-ess-gate-blocking`, its own code stops finalize when the
-district ESS gate fails at the floors the flags set
-(`--district-ess-relative-floor`, `--district-ess-floor`), and package
-refuses a gate summary in which that gate did not pass as blocking at the
-same floors. The check run records the district ESS entry, which is
-`diagnostic`, and never stops on it. Every other entry of the part stops
-the release only through its check run, at its place. Its other refusals stop
-it as before, such as a checkpoint or input whose digest does not match, a
-sample build at package, a stage's own contract, or a finalize gate
-summary that does not vouch for the bytes package ships (each verdict
-there bound to those bytes, and passing unless the run's checks do not
-enforce). Two of them are finalize's own
-checks, recorded in its gate summary, that `us/checks.json` does not
-declare (`do_finalize`). One checks a measured result: `calibration` stops
-finalize unless the solve's final loss is below its target loss cap and
-its initial loss and the calibrated weights keep the design weights' total
-to within 0.1%. The other, `consumer_ready`, stops it unless calibrate's
-export applied the engine-pass contract to the artifact and the QA probe
-loaded those bytes plain.
+The ACS local release stops only through its check run, at each entry's
+place. The check run records the district ESS entry, which is `diagnostic`,
+and never stops on it; its floors are flags (`--district-ess-relative-floor`,
+`--district-ess-floor`), and 2.1 · 5 removed `--district-ess-gate-blocking`,
+the option that made the tool's own code stop finalize on it. Finalize's
+calibration and consumer-readiness decisions are entries since 2.1 · 5,
+decided with finalize's other stages and recorded in its gate summary under
+their old names. `us_local_calibration` (stage `local.calibration`) fails
+unless the solve's final loss is below its target loss cap and its initial
+loss, and the calibrated weights keep the design weights' total to within
+`mass_tolerance` (0.1%). `us_local_consumer_ready` (stage
+`local.consumer_ready`) fails unless calibrate's export applied the
+engine-pass contract to the artifact and the QA probe loaded those bytes
+plain. The release's other refusals stop it as before, such as a checkpoint
+or input whose digest does not match, a sample build at package, a stage's
+own contract, or a finalize gate summary that does not vouch for the bytes
+package ships (each verdict there bound to those bytes, and passing unless
+the run's checks do not enforce).
 
 The multispine pool runs its part through one check run per process, which
 is not a release candidate; a sample pool (`--sample-fraction` below 1) is a

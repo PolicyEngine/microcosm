@@ -75,8 +75,8 @@ package; each is separately resumable):
                 (unit- and person-weighted; not the FNS fiscal-year
                 participation rate).
   finalize    : release-style gate report (PUMA-ladder gate, calibration
-                gate, district ESS collapse gate -- report-only unless
-                ``--district-ess-gate-blocking`` --, both ESI employer-premium
+                gate, consumer readiness, district ESS collapse gate --
+                report only --, both ESI employer-premium
                 gates on the calibrated artifact (microcosm#454),
                 spine-composition evidence) + the reviewed-limitations
                 register for this lineage (inherited #507 SSI aged-band
@@ -4282,6 +4282,8 @@ _FINALIZE_GATE_ENTRIES: Mapping[str, str] = MappingProxyType(
         ACS_LOCAL_REVIEWED_FILL_CONSUMER_GATE_NAME: (
             "us_local_reviewed_fill_consumers_finalize"
         ),
+        "calibration": "us_local_calibration",
+        "consumer_ready": "us_local_consumer_ready",
     }
 )
 #: The blocker finalize names in its summary's
@@ -4313,15 +4315,31 @@ def _recorded_verdict_taken(verdict: object, mode: CheckGroupMode) -> bool:
     return isinstance(verdict.get("passed"), bool)
 
 
+#: Finalize's checks that stop it in every mode, ``--checks report`` and
+#: ``skip`` included, by finalize's name for each and by its entry's id. They
+#: stopped it in every mode while finalize's own code decided them, and still
+#: do as the entries ``us_local_calibration`` and ``us_local_consumer_ready``
+#: (2.1 · 5).
+_FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE = frozenset(
+    {
+        "calibration",
+        "consumer_ready",
+        "us_local_calibration",
+        "us_local_consumer_ready",
+    }
+)
+
+
 def _blocker_a_relaxed_run_packages(name: object) -> bool:
     """Whether package takes a finalized summary that names ``name`` among
     its blockers, under ``--checks report`` or ``skip``: an entry of the
     part, which the run recorded as failed, by finalize's name for its gate
-    or, for an earlier step's, by its id, or the skip itself. Calibration,
-    consumer readiness and the district ESS check under
-    ``--district-ess-gate-blocking`` are checks this code decides, which stop
-    finalize in every mode."""
+    or, for an earlier step's, by its id, or the skip itself. Calibration and
+    consumer readiness never are
+    (:data:`_FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE`)."""
 
+    if name in _FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE:
+        return False
     return (
         name in _FINALIZE_GATE_ENTRIES
         or name in _local_entry_ids()
@@ -12478,7 +12496,6 @@ def district_ess_collapse_gate(
     *,
     relative_floor: float = DISTRICT_ESS_RELATIVE_FLOOR,
     absolute_floor: float = DISTRICT_ESS_FLOOR,
-    blocking: bool = False,
 ) -> dict:
     """The district ESS gate entry, from the calibration summary's weight origin.
 
@@ -12489,9 +12506,11 @@ def district_ess_collapse_gate(
     floor of 0 turns its check off. ``criteria_met`` says whether no district
     does either (None when the evidence is missing or malformed).
 
-    The release contract publishes only gates that pass, so a report-only
-    entry passes whatever it measured. Under ``blocking`` the entry passes
-    only when the criteria are met.
+    The entry is report only: the release contract publishes only gates that
+    pass, so it passes whatever it measured, and ``criteria_met`` carries the
+    verdict. It keeps ``blocking`` (always false) and ``report_only`` (always
+    true) for readers of gate summaries written while
+    ``--district-ess-gate-blocking`` existed (removed by 2.1 · 5).
 
     When the summary records ESS over distinct source households by district
     too, the entry also reports the same floors on it
@@ -12511,8 +12530,8 @@ def district_ess_collapse_gate(
     floors = _district_ess_floors(relative_floor, absolute_floor)
     distinct = _distinct_household_ess_entry(origin, floors)
     gate = {
-        "blocking": bool(blocking),
-        "report_only": not blocking,
+        "blocking": False,
+        "report_only": True,
         "relative_floor": float(relative_floor),
         "absolute_floor": float(absolute_floor),
         "note": (
@@ -12537,7 +12556,7 @@ def district_ess_collapse_gate(
     if failures:
         return {
             **gate,
-            "passed": not blocking,
+            "passed": True,
             "criteria_met": None,
             "failures": failures,
             **distinct,
@@ -12564,7 +12583,7 @@ def district_ess_collapse_gate(
     criteria_met = verdict.passed
     return {
         **gate,
-        "passed": criteria_met or not blocking,
+        "passed": True,
         "criteria_met": criteria_met,
         "failures": [],
         **findings,
@@ -12575,31 +12594,150 @@ def district_ess_collapse_gate(
 def district_ess_collapse_failures(gate: dict) -> list[str]:
     """The district ESS gate entry's failure lines; none when it passes.
 
-    An entry that could not be evaluated names why. A blocking entry whose
-    criteria are not met records only its counts, so its line is made from
-    them, naming each check that is on, as the reviewed limitation does. The
-    entry's binding reads it (microcosm#1585 item 11).
+    The entry is report only and passes whatever it measured, so this gives
+    no line: an entry that could not be evaluated keeps its reason in
+    ``failures``, and a result that passes must name nothing. The entry's
+    binding reads it (microcosm#1585 item 11).
     """
 
     if gate.get("passed"):
         return []
-    if gate.get("failures"):
-        return [str(line) for line in gate["failures"]]
-    n = gate["n_districts"]
-    checks = []
-    if gate["relative_floor"] > 0:
-        checks.append(
-            f"{gate['n_collapsed']} of {n} below {gate['relative_floor']:g} x "
-            "their design-weight Kish ESS"
+    return [str(line) for line in gate.get("failures") or ()]
+
+
+#: The effective sample sizes the district ESS entry's details carry from the
+#: calibration summary's weight origin, at each weighting.
+_DISTRICT_ESS_DETAIL_KEYS = (
+    "effective_sample_size_rows",
+    "effective_sample_size_by_state",
+    "effective_sample_size_by_district",
+)
+
+
+def _district_ess_collapse_check(
+    weight_origin: dict | None,
+    *,
+    relative_floor: float = DISTRICT_ESS_RELATIVE_FLOOR,
+    absolute_floor: float = DISTRICT_ESS_FLOOR,
+) -> dict:
+    """The district ESS entry (``us_local_district_ess_collapse``): the gate
+    summary's entry (:func:`district_ess_collapse_gate`) and, under
+    ``effective_sample_size``, the Kish effective sample sizes over all rows,
+    by state and by district, at the design and the calibrated weights.
+
+    The comparison with the release's current build reads those sizes from
+    the check results (``microcosm.build.us_runtime.stored_builds``, 2.1 · 5).
+    ``gate_summary.json`` keeps the entry without them; its ``weight_origin``
+    gate holds the whole weight origin.
+    """
+
+    entry = district_ess_collapse_gate(
+        weight_origin, relative_floor=relative_floor, absolute_floor=absolute_floor
+    )
+    origin = weight_origin if isinstance(weight_origin, dict) else {}
+    sizes = {
+        weights: {
+            key: origin[weights][key]
+            for key in _DISTRICT_ESS_DETAIL_KEYS
+            if key in origin[weights]
+        }
+        for weights in ("design", "calibrated")
+        if isinstance(origin.get(weights), dict)
+    }
+    return {**entry, "effective_sample_size": sizes} if sizes else entry
+
+
+#: How far the calibrated household weights' total may move from the design
+#: weights' total, as a share of it, before finalize's calibration entry
+#: (``us_local_calibration``) fails.
+CALIBRATION_MASS_TOLERANCE = 1e-3
+
+
+def _calibration_result_gate(
+    diagnostics: Mapping[str, Any],
+    *,
+    target_loss_cap: float,
+    mass_tolerance: float = CALIBRATION_MASS_TOLERANCE,
+) -> GateResult:
+    """Finalize's calibration entry: the solve improved on the design weights
+    and kept their total.
+
+    The final loss must be below the target loss cap the calibration summary
+    records (``target_loss_cap`` when it records none) and below the loss at
+    the design weights, and the calibrated weights' total must differ from
+    the design weights' total by less than ``mass_tolerance`` of it. The cap
+    alone is nearly always met, since the solver clips each row's loss at it.
+    Numeric acceptance thresholds beyond these (within-10% floors, per-target
+    error bars) are reviewed surface policy (#398-class), recorded in the
+    gate report rather than decided here. A figure the summary does not
+    record is read as finalize always read it: final loss 1.0, initial loss
+    0.0 and a weight-total ratio of 0.0.
+    """
+
+    final_loss = diagnostics.get("final_loss", 1.0)
+    cap = diagnostics.get("target_loss_cap", target_loss_cap)
+    initial_loss = diagnostics.get("initial_loss", 0.0)
+    mass = diagnostics.get("mass_conserved_ratio", 0.0)
+    failures = []
+    if not final_loss < cap:
+        failures.append(
+            f"the final loss {final_loss!r} is not below the target loss cap {cap!r}."
         )
-    if gate["absolute_floor"] > 0:
-        checks.append(
-            f"{gate['n_below_floor']} of {n} below {gate['absolute_floor']:g}"
+    if not final_loss < initial_loss:
+        failures.append(
+            f"the final loss {final_loss!r} is not below the initial loss "
+            f"{initial_loss!r}: the solve did not improve on the design weights."
         )
-    return [
-        "blocking district ESS gate: congressional districts with a calibrated "
-        "Kish ESS " + "; ".join(checks)
-    ]
+    if not abs(mass - 1.0) < mass_tolerance:
+        failures.append(
+            f"the calibrated weights hold {mass!r} of the design weights' total; "
+            f"it must differ from 1 by less than {mass_tolerance:g}."
+        )
+    return GateResult(
+        name="calibration",
+        passed=not failures,
+        failures=tuple(failures),
+        details={
+            "final_loss": final_loss,
+            "initial_loss": initial_loss,
+            "target_loss_cap": cap,
+            "mass_conserved_ratio": mass,
+            "mass_tolerance": mass_tolerance,
+        },
+    )
+
+
+def _consumer_readiness_gate(
+    consumer_export: Mapping[str, Any] | None,
+    spine_qa: Mapping[str, Any] | None,
+) -> GateResult:
+    """Finalize's consumer-readiness entry: the calibrated H5 loads as it is.
+
+    The export applied the engine-pass contract to the artifact's bytes and
+    recorded it (``consumer_export.json``), and the QA probe loaded those
+    bytes plain and recorded their SHA-256 (``spine_qa.json``).
+    """
+
+    qa = spine_qa or {}
+    failures = []
+    if not consumer_export:
+        failures.append(
+            "consumer_export.json is missing or empty: the export recorded no "
+            "engine-pass contract for the calibrated H5."
+        )
+    if not qa.get("plain_consumption"):
+        failures.append(
+            "spine_qa.json does not record that the QA probe loaded the "
+            "calibrated H5 plain (plain_consumption)."
+        )
+    if qa.get("artifact_sha256") is None:
+        failures.append(
+            "spine_qa.json records no artifact_sha256 for the bytes the QA "
+            "probe loaded."
+        )
+    return GateResult(
+        name="consumer_ready", passed=not failures, failures=tuple(failures)
+    )
 
 
 def _distinct_household_ess_sentence(gate: dict) -> str:
@@ -12691,18 +12829,10 @@ def district_ess_collapse_limitation(gate: dict) -> dict:
                 else "."
             )
         )
-    if not gate["blocking"]:
-        mode = (
-            " The gate is report-only for this build; "
-            "--district-ess-gate-blocking makes it a hard failure."
-        )
-    elif gate["passed"]:
-        mode = " The gate is blocking for this build and passed."
-    else:
-        mode = (
-            " The gate is blocking for this build and fails, so the build is "
-            "not simulation-ready."
-        )
+    mode = (
+        " The gate is report-only: it records the districts' effective sample "
+        "sizes and never stops a build."
+    )
     return {
         "id": "district_effective_sample_size_gate",
         "status": "recorded_concentration",
@@ -12716,34 +12846,6 @@ def district_ess_collapse_limitation(gate: dict) -> dict:
         "blocking": gate["blocking"],
         "calibration_blocker": not gate["passed"],
     }
-
-
-def _require_blocking_district_ess_gate(gate_report: dict, args) -> None:
-    """Under ``--district-ess-gate-blocking``, refuse a report finalize did not block on.
-
-    A finalize run without the flag (or at other floors, or from before the
-    gate existed) records a gate that passes whatever it measured, so
-    packaging its report under the flag would ship what the flag refuses.
-    """
-
-    if not args.district_ess_gate_blocking:
-        return
-    gates = gate_report.get("gates")
-    gate = gates.get(DISTRICT_ESS_GATE) if isinstance(gates, dict) else None
-    if not (
-        isinstance(gate, dict)
-        and gate.get("blocking") is True
-        and gate.get("passed") is True
-        and gate.get("relative_floor") == args.district_ess_relative_floor
-        and gate.get("absolute_floor") == args.district_ess_floor
-    ):
-        raise SystemExit(
-            f"--district-ess-gate-blocking: the finalize gate report carries no "
-            f"passing blocking {DISTRICT_ESS_GATE} gate at relative floor "
-            f"{args.district_ess_relative_floor:g} and floor "
-            f"{args.district_ess_floor:g}; re-run --stage finalize with the "
-            "same flags."
-        )
 
 
 def district_ess_refresh_flags(gate) -> str:
@@ -12764,8 +12866,6 @@ def district_ess_refresh_flags(gate) -> str:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             if float(value) != default:
                 flags += f" {flag} {float(value)!r}"
-    if gate.get("blocking") is True:
-        flags += " --district-ess-gate-blocking"
     return flags
 
 
@@ -13649,6 +13749,36 @@ def do_finalize(args) -> None:
         breakdown[key] = breakdown.get(key, 0) + 1
 
     mass = diagnostics.get("mass_conserved_ratio", 0.0)
+    calibration_gate = _finalize_check(
+        "local.calibration",
+        EvidenceContext(
+            artifacts={
+                "calibration_summary": diagnostics,
+                "target_loss_cap": args.target_loss_cap,
+            }
+        ),
+        stage_results,
+    )
+    consumer_ready_gate = _finalize_check(
+        "local.consumer_ready",
+        EvidenceContext(
+            artifacts={"consumer_export": consumer_export, "spine_qa": spine_qa}
+        ),
+        stage_results,
+    )
+    # A skipped run evaluates no entry, but these two stop finalize in every
+    # mode (_FINALIZE_CHECKS_STOPPING_IN_EVERY_MODE), so finalize decides
+    # them itself, as it did before they were entries.
+    decided_by_finalize: dict[str, GateResult] = {}
+    if checks_mode == "skip":
+        calibration_gate = _calibration_result_gate(
+            diagnostics, target_loss_cap=args.target_loss_cap
+        )
+        consumer_ready_gate = _consumer_readiness_gate(consumer_export, spine_qa)
+        decided_by_finalize = {
+            "calibration": calibration_gate,
+            "consumer_ready": consumer_ready_gate,
+        }
     gates = {
         "acs_local_hours_signal": {
             "passed": local_hours_gate.passed,
@@ -13728,13 +13858,9 @@ def do_finalize(args) -> None:
             # Numeric acceptance thresholds beyond that (within-10% floors,
             # per-target error bars) are maintainer-adjudicated surface
             # policy (#398-class), recorded here rather than invented.
-            "passed": bool(
-                diagnostics.get("final_loss", 1.0)
-                < diagnostics.get("target_loss_cap", args.target_loss_cap)
-                and diagnostics.get("final_loss", 1.0)
-                < diagnostics.get("initial_loss", 0.0)
-                and abs(mass - 1.0) < 1e-3
-            ),
+            # The entry us_local_calibration decides it
+            # (_calibration_result_gate).
+            "passed": calibration_gate.passed,
             "initial_loss": diagnostics.get("initial_loss"),
             "final_loss": diagnostics.get("final_loss"),
             "fraction_within_10pct": diagnostics.get("fraction_within_10pct"),
@@ -13915,11 +14041,10 @@ def do_finalize(args) -> None:
             "detail": spine_qa.get("per_spine"),
         }
     # Consumer-loadability: the export applied the engine-pass contract to
-    # the artifact bytes, and the QA probe loaded those bytes plain.
+    # the artifact bytes, and the QA probe loaded those bytes plain. The entry
+    # us_local_consumer_ready decides it (_consumer_readiness_gate).
     gates["consumer_ready"] = {
-        "passed": bool(consumer_export)
-        and bool(spine_qa.get("plain_consumption"))
-        and spine_qa.get("artifact_sha256") is not None,
+        "passed": consumer_ready_gate.passed,
         "consumer_export": {
             key: consumer_export.get(key)
             for key in (
@@ -13940,23 +14065,15 @@ def do_finalize(args) -> None:
     }
 
     # The district ESS entry is diagnostic: the check run records it and never
-    # stops on it. Until its blocking is decided in the check file
-    # (microcosm#1585 item 11), --district-ess-gate-blocking still makes this
-    # code stop finalize on a collapse, graded at the flags' floors (below).
+    # stops on it (2.1 · 5 removed --district-ess-gate-blocking).
     gates[DISTRICT_ESS_GATE] = district_ess_collapse_gate(
         diagnostics.get("weight_origin"),
         relative_floor=args.district_ess_relative_floor,
         absolute_floor=args.district_ess_floor,
-        blocking=args.district_ess_gate_blocking,
     )
     _finalize_check(
         "local.district_ess_collapse",
-        EvidenceContext(
-            artifacts={
-                "weight_origin": diagnostics.get("weight_origin"),
-                "district_ess_blocking": args.district_ess_gate_blocking,
-            }
-        ),
+        EvidenceContext(artifacts={"weight_origin": diagnostics.get("weight_origin")}),
         stage_results,
     )
 
@@ -13970,9 +14087,7 @@ def do_finalize(args) -> None:
     limitations += state_cd_reviewed_limitations(materialize_rss)
     limitations.append(district_ess_collapse_limitation(gates[DISTRICT_ESS_GATE]))
     # The summary's blockers, in the gate report's names: each entry of
-    # us/checks.json whose outcome blocks, and each check this code still
-    # decides (calibration, consumer readiness and, under
-    # --district-ess-gate-blocking, the district ESS gate).
+    # us/checks.json whose outcome blocks.
     blocked = frozenset(
         entry_id for result in stage_results for entry_id in result.blocking
     )
@@ -13994,15 +14109,9 @@ def do_finalize(args) -> None:
             "calibration",
             "consumer_ready",
         )
-        if (
-            _FINALIZE_GATE_ENTRIES[name] in blocked
-            if name in _FINALIZE_GATE_ENTRIES
-            else not gates[name]["passed"]
-        )
+        if _FINALIZE_GATE_ENTRIES[name] in blocked
+        or (name in decided_by_finalize and not decided_by_finalize[name].passed)
     ]
-    # Report-only unless --district-ess-gate-blocking, so it passes otherwise.
-    if not gates[DISTRICT_ESS_GATE]["passed"]:
-        hard_failures.append(DISTRICT_ESS_GATE)
     if _FINALIZE_GATE_ENTRIES["us_block_location_gate"] in blocked:
         hard_failures.append("us_block_location_gate")
     # microcosm#454: either ESI premium entry that blocks.
@@ -14053,9 +14162,9 @@ def do_finalize(args) -> None:
         f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
     )
     _decide_finalize_stages(hint=blocked_message)
-    # Under --checks report or skip, only a blocker this code decides stops
-    # finalize; the entries' failures and the skip are recorded in the
-    # summary, which is not simulation_ready.
+    # Under --checks report or skip, only calibration, consumer readiness and
+    # a blocker that is no entry stop finalize; the other entries' failures
+    # and the skip are recorded in the summary, which is not simulation_ready.
     stopping = (
         hard_failures
         if checks_mode == "enforce"
@@ -14420,7 +14529,6 @@ def do_package(
     _require_full_rung(identity)
     _require_current_calibration(identity, diagnostics, stage="package")
     _require_exact_cap_step_summary(diagnostics, stage="package")
-    _require_blocking_district_ess_gate(gate_report, args)
     calibrated_h5 = Path(args.out_h5)
     if not calibrated_h5.exists():
         raise SystemExit(f"Calibrated H5 not found: {calibrated_h5}.")
@@ -15426,16 +15534,6 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Finalize's district ESS gate: the floor on every congressional "
             "district's calibrated Kish ESS (0 turns the check off)."
-        ),
-    )
-    parser.add_argument(
-        "--district-ess-gate-blocking",
-        action="store_true",
-        help=(
-            "Make the district ESS gate a hard failure at finalize, and make "
-            "package refuse a gate report finalize did not block on. Off by "
-            "default: the gate is recorded in gate_summary.json, the build "
-            "manifest and the reviewed limitations, and passes."
         ),
     )
     host_resources.add_resource_arguments(parser)

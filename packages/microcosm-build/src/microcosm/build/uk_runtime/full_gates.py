@@ -106,7 +106,8 @@ def uk_full_gate_manifest(
     """Return every UK gate the full build's graph evaluates, the same
     manifest for every build: each declared entry except those of the stages
     the build runs outside its graph, or that a later tool runs
-    (:data:`_OUTSIDE_THE_FULL_BUILD`).
+    (:data:`_OUTSIDE_THE_FULL_BUILD`), and the promotion stages, which no build
+    runs.
 
     A build whose selection has no local targets runs the three local fit
     entries under :func:`uk_full_gate_conditions`, where they record
@@ -114,14 +115,14 @@ def uk_full_gate_manifest(
     """
     source = load_country_spec("uk").gates if source is None else source
     _scope(selection_receipt)
-    phases = tuple(
-        stage for stage in source.phases if stage not in _OUTSIDE_THE_FULL_BUILD
-    )
+    outside = _OUTSIDE_THE_FULL_BUILD | frozenset(source.promotion_phases)
+    phases = tuple(stage for stage in source.phases if stage not in outside)
     return replace(
         source,
         policy=f"{source.policy}; full_build_scope",
         phases=phases,
         gates=tuple(entry for entry in source.gates if entry.phase in phases),
+        promotion_phases=(),
     )
 
 

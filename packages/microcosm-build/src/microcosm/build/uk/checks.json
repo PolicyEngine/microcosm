@@ -35,6 +35,14 @@
     },
     {
       "name": "local_release.final"
+    },
+    {
+      "name": "national_promotion.current_build",
+      "group": "promotion"
+    },
+    {
+      "name": "local_promotion.current_build",
+      "group": "promotion"
     }
   ],
   "checks": [
@@ -2193,6 +2201,32 @@
         "clone_count": 5
       },
       "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The candidate's areas are its household base's (microcosm#931): the binding the manifest records as geography.assignment is the release's, at the doctrine's clone_count geographic clones (country_adapter.uk_spine_geography_binding_failures)."
+    },
+    {
+      "id": "uk_national_current_build_comparison",
+      "check": "uk_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-uk-2024-25-national",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "UK national release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "uk_local_current_build_comparison",
+      "check": "uk_current_build_comparison",
+      "stage": "local_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-uk-2024-25-dense",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "UK local-area (dense) release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
     }
   ]
 }
