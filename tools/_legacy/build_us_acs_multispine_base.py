@@ -133,6 +133,10 @@ from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
     prepare_acs_local_esi_premium_donor,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    ACS_LOCAL_FARM_RENT_HOLDERS_KEY,
+    acs_local_farm_rent_holders_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_hours import (
     ACS_UNDER15_ZERO_POLICY,
     acs_local_hours_signal_gate,
@@ -910,6 +914,8 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # ACS FS), on --donor-channel; every other draw is unchanged.
         snap_asset_predictors=True,
         dependent_income=True,
+        # Farm rent as common on ACS returns as on the donor's, by sign.
+        farm_rent_holders=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -996,6 +1002,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     gc.collect()
     telemetry.transition_stage("audit_inputs")
     dependent_income = _require_local_dependent_income(result)
+    farm_rent_holders = _require_local_farm_rent_holders(result)
     input_null_audit = _engine_input_null_audit(result.frame)
     gc.collect()
     hours_gate = acs_local_hours_signal_gate(
@@ -1130,6 +1137,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(tax_scale)
     summary.update(snap_assets)
     summary.update(dependent_income)
+    summary.update(farm_rent_holders)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
@@ -1496,6 +1504,29 @@ def _require_local_dependent_income(result: AcsMultispineResult) -> dict[str, ob
     return {
         ACS_LOCAL_DEPENDENT_INCOME_KEY: receipt,
         f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_farm_rent_holders(result: AcsMultispineResult) -> dict[str, object]:
+    """Count farm rent holders on the finished staging frame before writing it."""
+    receipt = result.provenance.get(ACS_LOCAL_FARM_RENT_HOLDERS_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit("ACS multispine recorded no farm rent holder receipt.")
+    gate = acs_local_farm_rent_holders_signal_gate(
+        result.frame, acs_rows=_acs_person_rows(result.frame), receipt=receipt
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging farm rent holder gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_FARM_RENT_HOLDERS_KEY: receipt,
+        f"{ACS_LOCAL_FARM_RENT_HOLDERS_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),

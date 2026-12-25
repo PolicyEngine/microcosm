@@ -250,6 +250,23 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   transfers already clear those draws. A failed gate stops staging before
   export. A small sample can fail it because no filer in it holds one of the
   three kinds of income. R2 refuses a staging run made without this step.
+- R1 then takes farm rent (`farm_rent_income`) off ACS returns until gains and
+  losses are each as common as on the donor's returns, by weight. The national
+  base does the same with its tax-file copies
+  ([US PUF donor aging](us-puf-donor-aging.md#rent-royalties-and-farm-rent-in-the-national-base)),
+  but the tax draw gives farm rent to too many ACS people again, and no target
+  names farm rent alone. The step uses the national rule's function with an order of its
+  own, which doesn't look at the amounts. A return is a head and spouse together.
+  Dependents keep their farm rent, which is part of their own investment answer.
+  Nobody gains farm rent, no kept amount changes, and no other column changes in
+  R1. The return that crosses the donor's share stays, so a small sample can end
+  a little above it.
+  Check `acs_local_farm_rent_holders` and `acs_local_farm_rent_holders_gate` in
+  the summary: the first gives the holders and their share by sign for the
+  donor's returns and for the ACS returns before and after. The gate counts them
+  again on the finished file and stops staging if the shares differ. R2 refuses a
+  staging run made without this step. `acs_local_start_receipts` shows farm rent
+  too.
 
 ### Step 2: the two checks
 

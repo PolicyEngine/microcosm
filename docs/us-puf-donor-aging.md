@@ -142,7 +142,9 @@ seeded order of its own, so neither output's order depends on the other's.
 The order doesn't look at the amounts. A return that loses its farm rent
 keeps its `farm_rent_income_would_be_qualified` flag, which has no effect
 without an amount. The survey half has no farm rent, so the rest of this
-section is about `rental_income` alone.
+section is about `rental_income` alone. The local-area release repeats the step
+on its ACS returns, with the finished national base in the tax file's place
+([step 1 of its build](us-county-files-final-build.md)).
 
 Before the capital gains tail adds copies, each survey tax unit and its
 copy share the survey unit's income decile. Adjacent deciles form a group
