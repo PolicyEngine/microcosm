@@ -84,6 +84,7 @@ __all__ = [
     "CONCEPT_SCHEMA_VERSION",
     "ENROLLMENT_DOMAIN",
     "HOUSEHOLD_ID_COLUMN",
+    "LABOUR_FORCE_STATUS_DOMAIN",
     "MARITAL_STATUS_DOMAIN",
     "PERSON_HOUSEHOLD_ID_COLUMN",
     "PERSON_ID_COLUMN",
@@ -118,7 +119,7 @@ __all__ = [
 #: concept is added, removed or changes any declared field, so artifacts that
 #: pin :func:`concept_schema_sha256` can say which schema they were written
 #: against.
-CONCEPT_SCHEMA_VERSION = 3
+CONCEPT_SCHEMA_VERSION = 4
 
 #: The two entities concept content lives on. Engine group entities (tax
 #: units, benefit units, SPM units, families) are engine constructs built
@@ -833,6 +834,19 @@ MARITAL_STATUS_DOMAIN: tuple[str, ...] = (
     "widowed",
 )
 
+#: Labour force status at the interview. ``retired``, ``disabled`` and
+#: ``other_inactive`` are the reasons for being outside the labour force;
+#: ``not_classified`` is a person the survey does not classify, such as a
+#: child or a member of the armed forces.
+LABOUR_FORCE_STATUS_DOMAIN: tuple[str, ...] = (
+    "employed",
+    "unemployed",
+    "retired",
+    "disabled",
+    "other_inactive",
+    "not_classified",
+)
+
 SEX_DOMAIN: tuple[str, ...] = ("female", "male")
 
 #: The rented tenures: the households that pay rent.
@@ -1104,6 +1118,50 @@ CONCEPTS: tuple[Concept, ...] = (
         transport=TransportRule.CARRY,
         lower=0.0,
         upper=53.0,
+    ),
+    Concept(
+        id="fact:person.weeks_looking_for_work",
+        label="Weeks looking for work",
+        definition=(
+            "Weeks in the reference year in which the person was looking for "
+            "work or on layoff from a job, as the source survey records them. "
+            "Zero means none or not asked, and it does not say which: the US "
+            "survey (CPS ASEC) asks this question only of people who worked "
+            "part of the year, so everyone else has zero, including a person "
+            "who looked all year without working. "
+            "It is survey-reported search, not benefit receipt and not "
+            "registered unemployment."
+        ),
+        dtype="int",
+        unit=Unit.WEEKS,
+        period="year",
+        temporal_basis=TemporalBasis.ANNUAL_FLOW,
+        provenance=ProvenanceClass.OBSERVED,
+        transport=TransportRule.CARRY,
+        lower=0.0,
+        upper=52.0,
+    ),
+    Concept(
+        id="fact:person.labour_force_status",
+        label="Labour force status",
+        definition=(
+            "Labour force status at the interview, as the source survey "
+            "classifies it. 'employed' includes people with a job who were "
+            "absent from it; 'unemployed' includes people on layoff. "
+            "'retired', 'disabled' and 'other_inactive' are outside the "
+            "labour force; 'disabled' is the survey's reason for that, not "
+            "the functional limitation has_disability records. "
+            "'not_classified' is a person the survey does not classify, such "
+            "as a child. The interview falls after the reference year, so "
+            "the status can differ from that year's work."
+        ),
+        dtype="str",
+        unit=Unit.CATEGORY,
+        period="point",
+        temporal_basis=TemporalBasis.REFERENCE_STATE,
+        provenance=ProvenanceClass.OBSERVED,
+        transport=TransportRule.CARRY,
+        domain=LABOUR_FORCE_STATUS_DOMAIN,
     ),
     # --- Disability and education ----------------------------------------
     Concept(

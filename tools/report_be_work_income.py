@@ -252,6 +252,10 @@ RUNS = {
 }
 
 
+# The caveat of rsz_people_with_pay when be.jobs.choose decides who has pay.
+PEOPLE_WITH_JOBS = "RSZ counts people employed in Belgium on 31 March 2025, wherever they live: 4,133,126. With the job step on, ours are residents only, averaged over 2025's four quarter ends: 4,023,740.5. So expect a ratio near 0.97."
+
+
 def small(group):
     """Whether a group has surveyed people, but too few to publish.
 
@@ -273,11 +277,12 @@ def withhold_linked(held, links):
         held = held | {next(name for name in alone[0] if name not in held)}
 
 
-def comparison_rows(holdouts, diagnostics, person, *, internal=False):
+def comparison_rows(holdouts, diagnostics, person, *, internal=False, jobs=False):
     """Each compared row with its role, label, overlaps and caveats.
 
     ``person`` is the table that was compared. It says how many surveyed people
     are behind each modelled total. ``internal`` withholds nothing.
+    ``jobs`` says whether the build ran with the job step on.
     """
     rows = [{"notice": INTERNAL}] if internal else []
     for role, document in (
@@ -298,6 +303,8 @@ def comparison_rows(holdouts, diagnostics, person, *, internal=False):
                     "ratio": row["ratio"],
                 }
             )
+            if jobs and row["name"] == "rsz_people_with_pay":
+                rows[-1]["caveats"] = [PEOPLE_WITH_JOBS]
             if row["measure"] == TAX:
                 rows[-1]["leaves_out"] = list(TAX_LEAVES_OUT)
             amounts = one_per_person(
