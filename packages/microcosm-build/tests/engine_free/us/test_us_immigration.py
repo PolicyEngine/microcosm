@@ -1517,6 +1517,22 @@ class TestCardFollowsStatus:
         )
         assert base["ssn_card_type"].dtype == donor["ssn_card_type"].dtype
 
+    def test_a_base_with_stored_labels_keeps_them(self) -> None:
+        """A base labelled before this step keeps ``OTHER_NON_CITIZEN``: the
+        release tool passes stored labels through and never rewrites them."""
+
+        frame = _us_frame(
+            [
+                _noncitizen(
+                    ssn_card_type="OTHER_NON_CITIZEN",
+                    immigration_status_str="LEGAL_PERMANENT_RESIDENT",
+                )
+            ]
+        )
+        assert (
+            with_us_immigration_inputs(frame, seed=0, time_period=TIME_PERIOD) is frame
+        )
+
     def test_the_cases_cover_every_status_and_every_card(self) -> None:
         expected = [case[2] for case in _CARD_BY_STATUS_CASES.values()]
         assert {status for _, status, _ in expected} == set(IMMIGRATION_STATUS_VALUES)
