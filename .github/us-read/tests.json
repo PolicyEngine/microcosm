@@ -1,0 +1,152 @@
+{
+ "ages": [
+  15,
+  16,
+  17,
+  18,
+  19
+ ],
+ "rows": {
+  "age 15": 4363695,
+  "age 16": 4532690,
+  "age 17": 4538195,
+  "age 18": 4484083,
+  "age 19": 4457162,
+  "others": 21154000,
+  "line 12": 0
+ },
+ "weight": 20,
+ "arms": {
+  "a": {},
+  "f": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ]
+  },
+  "r": {
+   "level": [
+    "ctc_amount",
+    "actc_amount"
+   ]
+  },
+  "aa": {
+   "rows": [
+    "age"
+   ]
+  },
+  "fa": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "age"
+   ]
+  },
+  "ra": {
+   "rows": [
+    "age"
+   ],
+   "level": [
+    "ctc_amount",
+    "actc_amount"
+   ]
+  },
+  "fo": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "others"
+   ]
+  },
+  "fl": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "others",
+    "line 12"
+   ]
+  },
+  "fw": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "age",
+    "others",
+    "line 12"
+   ]
+  },
+  "rw": {
+   "rows": [
+    "age",
+    "others",
+    "line 12"
+   ],
+   "level": [
+    "ctc_amount",
+    "actc_amount"
+   ]
+  }
+ },
+ "plan": [
+  "a",
+  "f",
+  "r",
+  "fa",
+  "ra",
+  "aa",
+  "fo",
+  "fl",
+  "fw",
+  "rw",
+  "a j1",
+  "f j1",
+  "r j1",
+  "fa j1",
+  "ra j1",
+  "fl j1",
+  "fw j1",
+  "rw j1",
+  "a j2",
+  "f j2",
+  "r j2",
+  "fa j2",
+  "ra j2",
+  "fl j2",
+  "fw j2",
+  "rw j2",
+  "a s0 12000",
+  "f s0 12000",
+  "fa s0 12000"
+ ],
+ "big": [
+  "public",
+  "start",
+  "a",
+  "f"
+ ],
+ "published": {
+  "ctc_amount": [
+   83525546,
+   80775.5,
+   81715.1
+  ],
+  "actc_amount": [
+   33534993,
+   33487.3,
+   32679.8
+  ],
+  "line 12": [
+   134989127,
+   37235.5,
+   37467.6
+  ]
+ }
+}
