@@ -18,7 +18,22 @@ import copy
 import functools
 import itertools
 import json
+from hashlib import sha256
 
+import numpy as np
+import pandas as pd
+
+from microcosm.build.transport.compose import (
+    TransportGraphConfig,
+    compose_transport_graph,
+    load_transport_spec,
+)
+from microcosm.build.transport.registry import register_transport_population_kernels
+from microcosm.build.transport.target_kernels import CALIBRATION_PREPARE
+from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from microcosm.graph import KernelRegistry, Owned, Population
+from microcosm.graph.canonical import canonical_json
+from microcosm.graph.executor import _project_context
 from test_support.microcosm_build.be_jobs_on import _fact, jobs_on_documents
 from test_support.microcosm_build.be_pay_off import serve
 from tools import build_be_transport_graph as builder
@@ -390,3 +405,103 @@ def turn_pensions_on(monkeypatch, tmp_path, amounts=False):
             ),
         )
     return serve(monkeypatch, tmp_path, documents)
+
+
+def compose(changed, made):
+    """Compose the real spec with these documents, and its shared activation check."""
+    spec = load_transport_spec("be")
+    documents = {
+        **{name: value for name, value in changed.items() if name != "donor_profile"},
+        **{name.removesuffix(".json"): value for name, value in made.items()},
+    }
+    programs = builder.read("receipt_contract")["receipts"]["programs"]
+    documents["receipt_contract"] = {
+        "receipts": {
+            "seed_column": "take_up_seed",
+            "programs": [{**program, "rate": 0.0} for program in programs],
+            "exclusion_groups": [],
+        }
+    }
+    for name, document in documents.items():
+        spec["resources"][name] = document
+        spec["resource_hashes"][name] = sha256(canonical_json(document)).hexdigest()
+    nodes = documents["transport_graph"]["nodes"]
+    written = {
+        (item["entity"], item["column"])
+        for row in nodes
+        for item in row.get("outputs", ())
+        if not item.get("rewrite")
+    }
+    read = {
+        (item["entity"], column)
+        for row in nodes
+        for item in row.get("inputs", ())
+        for column in item["columns"]
+    }
+    dtypes = {
+        "age": "int64",
+        "sex": "string",
+        "education_enrollment": "string",
+        "has_disability": "bool",
+        "partner_person_id": "Int64",
+        "parent_1_person_id": "Int64",
+        "parent_2_person_id": "Int64",
+        "source_household_id": "string",
+        "family_benefit_unit_head_person_id": "int64",
+        "labour_force_status": "string",
+        "weeks_looking_for_work": "int64",
+        "enrolled_full_time": "bool",
+        "us_pension_record": "string",
+    }
+    created = sorted(read - written)
+    assert ("person", "us_pension_record") in created
+    assert ("person", "us_pension_rank") in created
+    bindings = spec["resources"]["axiom_rules_bindings"]["bindings"]
+    return compose_transport_graph(
+        spec,
+        TransportGraphConfig(
+            engine_refs={row["id"]: f"test:{row['id']}" for row in bindings},
+            create_outputs=tuple(
+                Owned(entity, column, dtypes.get(column, "float64"))
+                for entity, column in created
+            ),
+        ),
+    )
+
+
+KERNELS = register_transport_population_kernels(KernelRegistry())
+KERNELS.register(CALIBRATION_PREPARE)
+
+
+def run_node(node, person, weights, surface=None):
+    """Run one composed node, and add what it writes. Each person is a household."""
+    homes = person["person_household_id"].to_numpy()
+    order = np.argsort(homes)
+    household = pd.DataFrame(
+        {
+            "household_id": homes[order],
+            "source_household_id": pd.array(homes[order].astype(str), "string"),
+        }
+    )
+    frame = Frame(
+        {"person": person, "household": household},
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(np.asarray(weights, float)[order], WeightKind.DESIGN)},
+    )
+    result = KERNELS.get(node.kernel).run(
+        _project_context(
+            node,
+            Population.from_frame(frame, node.population),
+            key="0" * 64,
+            sources={},
+            tolerances={},
+            numerics={},
+            artifacts={"surface": surface} if node.artifact_inputs else {},
+        )
+    )
+    assert set(result.columns) == {(item.entity, item.column) for item in node.outputs}
+    written = {
+        name: values.reindex(person["person_id"]).to_numpy()
+        for (_, name), values in result.columns.items()
+    }
+    return person.assign(**written), result.receipt
