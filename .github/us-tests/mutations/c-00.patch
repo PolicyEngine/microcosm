@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-00
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -377,7 +377,7 @@
+ 
+ #: The federal five-year bar (8 USC 1613(a)); the summary reports the
+ #: weighted share of each status under it.
+-_FIVE_YEAR_BAR = 5.0
++_FIVE_YEAR_BAR = 5.0  # control
+ 
+ #: Entry-clock summary bands, in whole years since entry.
+ _ENTRY_CLOCK_SUMMARY_BANDS: tuple[tuple[str, float, float], ...] = (

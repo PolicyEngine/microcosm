@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-16
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -2972,7 +2972,7 @@
+                 "citizenship disagreeing with their source PRCITSHP/CIT evidence."
+             )
+         expected_cuban_haitian, expected_daca = _special_status_masks(
+-            ssn_codes=_ssn_codes_before_status(person),
++            ssn_codes=_ssn_name_codes(person),
+             birth_country=evidence.birth_country,
+             arrival_year=evidence.arrival_year,
+             age_at_entry=evidence.age_at_entry,

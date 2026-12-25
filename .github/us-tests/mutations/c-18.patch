@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-18
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -1964,7 +1964,7 @@
+     # draws, but no stock target. Rebuild them deterministically after the
+     # unconstrained codec and citizenship/pair repair rather than accepting a
+     # donor label on an incompatible ACS cohort.
+-    special_ssn_codes = _ssn_name_codes(result)
++    special_ssn_codes = _ssn_codes_before_status(result)
+     cuban_haitian, daca = _special_status_masks(
+         ssn_codes=special_ssn_codes,
+         birth_country=profile.birth_country,

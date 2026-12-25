@@ -1,0 +1,19 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-22
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -2686,7 +2686,13 @@
+     ]
+     labels_present = set(US_IMMIGRATION_OUTPUT_COLUMNS) <= set(present)
+     if labels_present:
+-        return frame
++        return frame.with_columns(
++            "person",
++            ssn_card_type=_ssn_card_type_by_status(
++                person["ssn_card_type"].to_numpy(),
++                person["immigration_status_str"].to_numpy(),
++            ),
++        )
+     if present:
+         missing = sorted(set(US_IMMIGRATION_OUTPUT_COLUMNS) - set(present))
+         raise ValueError(

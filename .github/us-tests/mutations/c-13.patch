@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-13
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -1810,7 +1810,7 @@
+     result[
+         (result == "OTHER_NON_CITIZEN")
+         & np.isin(status, _WORK_AUTHORIZED_STATUS_VALUES)
+-    ] = "NON_CITIZEN_VALID_EAD"
++    ] = "CITIZEN"
+     return result
+ 
+ 

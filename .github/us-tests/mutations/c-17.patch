@@ -1,0 +1,22 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-17
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -1788,12 +1788,16 @@
+         "NON_CITIZEN_VALID_EAD": 2,
+         "OTHER_NON_CITIZEN": 3,
+     }
+-    return (
++    codes = (
+         person["ssn_card_type"]
+         .astype(str)
+         .map(ssn_lookup)
+         .fillna(-1)
+         .to_numpy(dtype=np.int64)
++    )
++    status = person["immigration_status_str"].astype(str).to_numpy()
++    return np.where(
++        (codes == 2) & np.isin(status, _WORK_AUTHORIZED_STATUS_VALUES), 3, codes
+     )
+ 
+ 
