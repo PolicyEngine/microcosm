@@ -1,0 +1,135 @@
+{
+ "pc1": {
+  "count": [
+   "jul1",
+   "jul28",
+   "S",
+   "nov15"
+  ],
+  "survey": [
+   2023,
+   2024
+  ]
+ },
+ "pc2": {
+  "count": [
+   "nov27",
+   "N",
+   "F"
+  ]
+ },
+ "pt1": {
+  "f": "S",
+  "y": 2024,
+  "cuts": 1,
+  "one in": 25,
+  "runs": [
+   "",
+   "own",
+   "draw",
+   "own+level+flag+beds"
+  ]
+ },
+ "pt2": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 1,
+  "one in": 25,
+  "runs": [
+   "",
+   "own"
+  ]
+ },
+ "pt4": {
+  "f": "N",
+  "y": 2024,
+  "cuts": 1,
+  "one in": 25,
+  "runs": [
+   "",
+   "level+flag+beds",
+   "level+beds+hud"
+  ]
+ },
+ "pa1": {
+  "f": "S",
+  "y": 2024,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw",
+   "own+level+flag+beds"
+  ]
+ },
+ "pa2": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw"
+  ]
+ },
+ "pa3": {
+  "f": "S",
+  "y": 2024,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw"
+  ]
+ },
+ "pa4": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own",
+   "draw"
+  ]
+ },
+ "pa5": {
+  "f": "S",
+  "y": 2026,
+  "cuts": 5,
+  "runs": [
+   "",
+   "own"
+  ]
+ },
+ "pb1": {
+  "f": "F",
+  "y": 2024,
+  "cuts": 20,
+  "runs": [
+   "",
+   "flag",
+   "level+flag+beds",
+   "level+beds+hud"
+  ]
+ },
+ "pb2": {
+  "f": "F",
+  "y": 2026,
+  "cuts": 20,
+  "runs": [
+   "",
+   "level+flag+beds",
+   "level+beds+hud"
+  ]
+ },
+ "pb3": {
+  "f": "N",
+  "y": 2024,
+  "cuts": 8,
+  "runs": [
+   "",
+   "level+flag+beds",
+   "level+beds+hud"
+  ]
+ }
+}
