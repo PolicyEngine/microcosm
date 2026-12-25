@@ -242,6 +242,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # and their walker from us_engine_variables, where they moved when
         # Microcosm stopped making US compatibility recertifications.
         "microcosm.data.us_engine_variables",
+        # microcosm#2366: annual_projections, source_enrichment,
+        # stored_inputs and microcosm.frame.adapters.policyengine_us read
+        # Microcosm's list of the four Social Security name pairs.
+        "microcosm.data.us_stored_names",
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",

@@ -1263,10 +1263,10 @@ def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() 
 
 def test_the_keys_pools_reported_under_before_are_not_read() -> None:
     """The release build's ``input_run_workers`` and
-    ``target_compilation_workers`` give no pool reading. The packaged model's
-    national pooled entries have no readings, and on 16 December 2026 the
-    collector held no US release run newer than the five December local-area
-    runs, so no reading is lost."""
+    ``target_compilation_workers`` give no pool reading. The collector holds
+    one full-size release run whose pools reported under them, which finished
+    on 16 December 2026 at 01:02 UTC. Tracker task 4.1 · 1 read its pools
+    into the packaged model from a saved copy with the two keys renamed."""
     ssi = _stage_start_plan("december_ssi_amounts")
     compilation = _stage_start_plan("pooled_target_compilation")
     national = (

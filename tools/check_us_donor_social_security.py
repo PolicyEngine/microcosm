@@ -74,6 +74,7 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
+from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES, build_tables
 
 _CONSUMER = "check_us_donor_social_security"
 # Every column that can decide a record's support role, read when the file has
@@ -219,16 +220,26 @@ def _load_release_h5(fd: int, source: Path) -> tuple[pd.DataFrame, pd.Series, st
     _refuse_replaced_source(source, fd)
     os.lseek(fd, 0, os.SEEK_SET)
     with pd.HDFStore(path, mode="r") as store:
-        available = _hdf_columns(
-            store, "person", US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS
-        )
+        available = _hdf_columns(store, "person", ())
+        # A release file stores the four Social Security amounts under their
+        # ``_reported`` names; one written before stores the build names. The
+        # check reads them under the build names.
+        required = [
+            REPORTED_SOCIAL_SECURITY_NAMES[column]
+            if REPORTED_SOCIAL_SECURITY_NAMES.get(column) in available
+            else column
+            for column in US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS
+        ]
+        _hdf_columns(store, "person", required)
         household_columns = ["household_id", "household_weight"]
         _hdf_columns(store, "household", household_columns)
         wanted = [
-            *US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS,
+            *required,
             *(c for c in _OPTIONAL_PERSON_COLUMNS if c in available),
         ]
-        person = store.select("person", columns=wanted)
+        person = build_tables({"person": store.select("person", columns=wanted)})[
+            "person"
+        ]
         household = store.select("household", columns=household_columns)
     os.lseek(fd, 0, os.SEEK_SET)
     assert_h5_unchanged(path, sha256, consumer=_CONSUMER)

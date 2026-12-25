@@ -1743,12 +1743,22 @@ class TestUKGatesManifest:
             # graph, and the certifier's own checks.
             "calibration.household_base",
             "calibration.end",
+            # 2.1 · 4: the national build's feed pin, which
+            # --allow-unpinned-feed waives.
+            "national_feed.pin",
             "national.preflight",
             "national.end",
             "national_release.final",
             "local.end",
             "local_diagnostic.end",
             "local_release.final",
+            # 2.1 · 5: the promotion parts, run when a build is promoted.
+            "national_promotion.current_build",
+            "local_promotion.current_build",
+        )
+        assert manifest.promotion_phases == (
+            "national_promotion.current_build",
+            "local_promotion.current_build",
         )
 
     def test_declares_the_full_june_battery(self, manifest) -> None:
@@ -1858,6 +1868,8 @@ class TestUKGatesManifest:
             "uk_national_area_basis_exclusion_signed",
             # 2.1 · 2: a local-area release candidate's household base.
             "uk_local_household_base_release_candidate",
+            # 2.1 · 4: the national build's feed pin.
+            "uk_national_ledger_feed_pin",
             # 2.1 · 1: the certifier's own checks.
             "uk_national_household_base_geography",
             "uk_national_household_base_package",
@@ -1883,6 +1895,9 @@ class TestUKGatesManifest:
             "uk_local_measure_exclusions_in_force",
             # 2.1 · 2: the candidate's household-base geography.
             "uk_local_household_base_geography",
+            # 2.1 · 5: each release's comparison with its current build.
+            "uk_national_current_build_comparison",
+            "uk_local_current_build_comparison",
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
         # like the rest of the battery; the only diagnostic entries are the
@@ -2009,6 +2024,10 @@ class TestUKGatesManifest:
             # 2.1 · 1: a household base whose own check results are missing
             # is refused, whatever the build.
             "uk_household_base_spine_checks_passed",
+            # 2.1 · 5: a build with no target row to compare with the
+            # release's current build is not promoted.
+            "uk_national_current_build_comparison",
+            "uk_local_current_build_comparison",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)
 
@@ -2356,6 +2375,55 @@ class TestRefusals:
         files["checks.json"]["stages"] = [{"name": "build.end"}, {"name": "build.end"}]
         package_dir = _write_package(tmp_path, files)
         with pytest.raises(ValueError, match="duplicate stage"):
+            load_country_spec(package_dir)
+
+    def test_a_stage_declares_its_group(self, tmp_path) -> None:
+        """A stage is in the build group unless it declares ``promotion``;
+        the manifest lists its promotion stages in declared order."""
+        files = _minimal_package()
+        files["checks.json"]["stages"] = [
+            {"name": "build.end"},
+            {"name": "build_promotion.current_build", "group": "promotion"},
+            {"name": "later.end", "group": "build"},
+        ]
+        package_dir = _write_package(tmp_path, files)
+        gates = load_country_spec(package_dir).gates
+        assert gates.phases == (
+            "build.end",
+            "build_promotion.current_build",
+            "later.end",
+        )
+        assert gates.promotion_phases == ("build_promotion.current_build",)
+        assert gates.group_of("build.end") == "build"
+        assert gates.group_of("build_promotion.current_build") == "promotion"
+        assert gates.group_of("later.end") == "build"
+
+    def test_a_stage_group_outside_build_and_promotion_is_refused(
+        self, tmp_path
+    ) -> None:
+        files = _minimal_package()
+        files["checks.json"]["stages"] = [{"name": "build.end", "group": "release"}]
+        package_dir = _write_package(tmp_path, files)
+        with pytest.raises(ValueError, match="group must be 'build' or 'promotion'"):
+            load_country_spec(package_dir)
+
+    def test_a_stage_key_other_than_name_and_group_is_refused(self, tmp_path) -> None:
+        files = _minimal_package()
+        files["checks.json"]["stages"] = [{"name": "build.end", "mode": "report"}]
+        package_dir = _write_package(tmp_path, files)
+        with pytest.raises(ValueError, match="a name and, optionally, a group"):
+            load_country_spec(package_dir)
+
+    def test_a_part_whose_stages_are_in_two_groups_is_refused(self, tmp_path) -> None:
+        """A promotion stage is in a part of its own: a part's stages share
+        one group, because the part's run closes every stage it holds."""
+        files = _minimal_package()
+        files["checks.json"]["stages"] = [
+            {"name": "build.end"},
+            {"name": "build.current_build", "group": "promotion"},
+        ]
+        package_dir = _write_package(tmp_path, files)
+        with pytest.raises(ValueError, match="part 'build' has stages in both"):
             load_country_spec(package_dir)
 
     def test_unknown_gate_entry_key_is_refused(self, tmp_path) -> None:

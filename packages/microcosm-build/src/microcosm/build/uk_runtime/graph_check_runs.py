@@ -21,7 +21,7 @@ settings, which each caller passes through unchanged.
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from microcosm.build.check_run import StageResult, open_check_run
@@ -67,6 +67,7 @@ def run_stage_in_node(
     evidence: EvidenceContext,
     artifacts: Mapping[str, object] | None = None,
     registry: Mapping[str, GateBinding] | None = None,
+    waivers: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[StageResult, bytes]:
     """Run ``stage`` of ``part`` in a run that records without stopping.
 
@@ -86,6 +87,8 @@ def run_stage_in_node(
         artifacts: Artifacts added to ``evidence``.
         registry: The bindings of the part's checks, for a test that brings
             its own; by default the country's.
+        waivers: The entries the run waives, each with the options that
+            waive it, as the build states them.
 
     Returns:
         The stage's :class:`~microcosm.build.check_run.StageResult` and the
@@ -105,7 +108,8 @@ def run_stage_in_node(
             reduced_build=reduced_build,
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
-            enforcing=False,
+            waivers=waivers,
+            mode="report",
         )
         # The run is not entered: a node's run is its own, never the open
         # run of its part that ``check_run.run_stage`` finds by name.
@@ -160,7 +164,7 @@ def saved_stage_from_outcomes(
             reduced_build=reduced_build,
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
-            enforcing=False,
+            mode="report",
         )
         run.record_stage(stage, outcomes)
         run.save()
@@ -193,7 +197,7 @@ def saved_without_stages(
             reduced_build=reduced_build,
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
-            enforcing=False,
+            mode="report",
         )
         run.save()
         return save_path.read_bytes()
@@ -211,6 +215,7 @@ def finish_part(
     synthetic_smoke: bool,
     conditions: Mapping[str, bool] | None,
     registry: Mapping[str, GateBinding] | None = None,
+    waivers: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, object]:
     """Finish ``part`` with the stages earlier runs saved, and write its file.
 
@@ -227,6 +232,9 @@ def finish_part(
             settings of every run of the part.
         registry: The bindings of the part's checks, for a test that brings
             its own; by default the country's.
+        waivers: The entries the run waives, each with the options that
+            waive it. A carried stage is decided again under these, not the
+            saving run's, so the build passes the waivers it gave the node.
 
     Returns:
         The finished part file's document.
@@ -256,6 +264,7 @@ def finish_part(
             reduced_build=reduced_build,
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
+            waivers=waivers,
         ) as run:
             document = run.finish()
     assert document is not None

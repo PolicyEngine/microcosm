@@ -98,7 +98,7 @@ All machine locations come from the settings file:
 | `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
-| `QRF_TAIL_EXCLUSIONS` | Optional tail exclusion register |
+| `ROUTE_A_CHECKS` | How the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The `release-dry-run` stage runs only at `enforce`. At `report` the `preflight-base` and `preflight-release` stages run with `--checks report` and also accept exit 1; at `skip` neither runs, and `--certify` is refused. At `report`, `--certify` is refused at the certified tier (`ROUTE_A_CERTIFY_TIER=certified`, the default): the build's checks, or its base's, may have failed without stopping it, so only the evidence tier certifies it. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
 | `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
@@ -116,7 +116,16 @@ and a record changed after resolution stops the run. `REFERENCE_BUILD` names
 a listed build instead, recorded as pinned; to change it, use a fresh
 `RUN_ROOT`. `--resolve` says which reference the run keeps or will resolve.
 `EXPORT_MASS_REF_H5`, which named a file by hand with no pin, is retired: a
-settings file that sets it is refused. By default
+settings file that sets it is refused. Two more settings are retired the same
+way. `RELEASE_DESPITE_PREFLIGHT_FAIL=1` let the run go on after a base
+preflight that failed; `ROUTE_A_CHECKS=report` replaces it, and a settings
+file that sets it to anything but `0` or empty is refused (settings files
+copied from the example set it to `0`, which still starts).
+`QRF_TAIL_EXCLUSIONS` named a QRF tail exclusion register the release read;
+the release tool now reads its QRF tail exclusions from the committed list
+`packages/microcosm-build/src/microcosm/build/us/qrf_tail_reviewed_exclusions.json`,
+a settings file that sets `QRF_TAIL_EXCLUSIONS` to anything but empty is
+refused, and `QRF_TAIL_EXCLUSIONS_SHA` is not read. By default
 the build commit must be reachable from `origin/main`, carry the SPM role stage,
 pin the expected feed and ASEC inputs, carry the expected district crosswalk,
 and declare the driver's base and release flags. `PREFLIGHT_COMMIT` defaults to
@@ -141,8 +150,8 @@ Its settings:
 The run:
 
 - hashes only the base H5 it samples and the release's own inputs (the
-  Ledger feed, the SSI prior basis, the SCF extract, and the QRF tail register
-  when set), not the base stage's raw inputs, and resolves its export
+  Ledger feed, the SSI prior basis and the SCF extract), not the base stage's
+  raw inputs, and resolves its export
   input-mass reference as a full build does;
 - needs, at the build commit, `tools/sample_us_base_households.py` declaring
   `--base`, `--fraction`, `--seed` and `--out`, and a release parser that
@@ -150,7 +159,8 @@ The run:
 - runs the prefetch, then the `sample` stage, which draws whole source
   households of `SAMPLE_BASE_H5` into `<run>/sample/` beside the sampler's
   `sample_receipt.json`, then the release-gate dry run on the sample (with
-  `ROUTE_A_DRY_RUN=1`, the default), then the release with `--base-h5` naming
+  `ROUTE_A_DRY_RUN=1` and `ROUTE_A_CHECKS=enforce`, the defaults), then the
+  release with `--base-h5` naming
   the sample and `--sample-receipt` naming its receipt;
 - with `SAMPLE_DRAWN_RECEIPT`, runs no `sample` stage: it reads the receipt,
   stops unless the receipt is `tools/sample_us_base_households.py`'s, drawn
@@ -175,7 +185,8 @@ The run:
   receipt with their sha256, the build directory and record, whether the
   build failed its release gates, the result of the dry run that checked the
   build, as recorded in `<run>/release-dry-run.result` when its release
-  started (or that none did, with `ROUTE_A_DRY_RUN=0`), and
+  started (or that none did, with `ROUTE_A_DRY_RUN=0` or a
+  `ROUTE_A_CHECKS` other than `enforce`), and
   `sample_drawn_by_this_run`, false when the run built on a sample another
   run drew. The build record holds the memory budget the release read. It exits 0, or 3 when the build failed its release
   gates.
@@ -236,7 +247,12 @@ A commit whose `route_a.sh` has no `--sample` mode, or, for the after side, no
 of that commit that carries them. A commit that is not on `origin/main` needs
 `REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
 is resumed by running the command again, and refused for another commit or
-thread count. A release that was stopped and resumed reads the target frame
+thread count. Both sides read one `CROSSWALK_SHA`, and with
+`LOCATION_RULE=legacy` the driver names another crosswalk since microcosm#2113.
+To compare commits on either side of that change, set `LOCATION_RULE=block_v1`
+and `CROSSWALK_SHA` to the 117th file's digest, or change `CROSSWALK_SHA` after
+the before side has finished and pass `--reuse-before`. A release that was
+stopped and resumed reads the target frame
 it saved before stopping, and its `calibration_diagnostics.json` records
 under `build.target_compilation.target_materialization_batching` that it
 simulated nothing, where an uninterrupted run records its simulations; the
@@ -439,7 +455,11 @@ first and set what its blockers name:
   `FEED_SHA` to the digest and `FEED_BYTES` to the file's size.
 - **Crosswalk.** When the packaged congressional-district vintage crosswalk
   changed, the blocker gives the commit's digest. Set `CROSSWALK_SHA` to it
-  once the change is reviewed.
+  once the change is reviewed. `LOCATION_RULE` decides which file that is:
+  `legacy` passes the 118th-to-119th crosswalk, the plan of the pinned feed's
+  district rows since microcosm#2014, and `block_v1` passes the 117th-to-119th
+  one. The default digest is the published run's 117th-plan file, so either
+  rule needs the setting at a newer commit.
 - **Interpreter.** A fresh worktree syncs with
   `uv sync --python "$UV_SYNC_PYTHON"` (default `3.14`). Without it uv takes
   the newest installed CPython, and the lock's torch wheels stop at 3.14. The
@@ -469,8 +489,9 @@ first and set what its blockers name:
   Publisher preflight starts no emitter.
 - **Location rule.** `LOCATION_RULE` sets how the base locates households
   (microcosm#1047, #696).
-  - `legacy`, the default, keeps the published run's command: a congressional
-    district drawn from SOI return counts, then a block within it.
+  - `legacy`, the default, draws a congressional district from SOI return
+    counts, then a block within it. This is the published run's command, except
+    that it passes the 118th-to-119th crosswalk (see "A build from main").
   - `block_v1` draws one 2020 census block per household within its CPS ASEC
     source geography, and takes every other geography from that block. The
     base then drops `--assign-congressional-districts` and
@@ -481,9 +502,9 @@ first and set what its blockers name:
     target year from the feed (microcosm#1248).
   - The driver refuses any other value. `block_v1` needs a block ladder that
     carries each block's PUMA (see **Block ladder**).
-  - `block_v1` is for a base that the driver builds itself. The Modal base
-    registration keeps the legacy location flags, so a Modal base is always a
-    `legacy` base (see "Modal base hand-off").
+  - A Modal base has the location rule of the tool its plan names: `block_v1`
+    from `us-puf-support-base-block-v1`, and `legacy` from the others (see
+    "Modal base hand-off").
 - **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
   run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
   sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
@@ -497,10 +518,8 @@ The example retains the historical d122 dense whole-base national/state
 settings and batch size 2000 from the published run. Those are operator
 settings, not a new waiver. The published run's hand-set export-mass
 reference is gone: the run resolves its own. It no longer sets the d490 tail
-register: since 17 November 2026 the release decides the QRF tail gate at base
-(pre-calibration) weights, so a register measured at final weights would read
-as stale. Pass `QRF_TAIL_EXCLUSIONS` only for a register measured at base
-weights on the base that ships. The driver permits
+register, and no run passes one: the release reads its QRF tail exclusions
+from the committed list (see `QRF_TAIL_EXCLUSIONS` above). The driver permits
 `--dense-default-dataset` only with `DENSE_RELEASE_D122=1`, and refuses the
 release-defeating, selection, evidence, exact-k, staging and driver-owned
 overrides listed in `refuse_bad_release_args`, including `--flag=value` forms.
@@ -569,13 +588,13 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | --- | --- |
 | `prefetch` | Fetches the ASEC unemployment archive, SCF summary/full extracts, SIPP financial-assets/tips donors and ORG donor through the release's fetch helpers. Exit 0 is required before release. An initial failure lets the base proceed; release retries it. |
 | `sample` | With `--sample` only, in place of `base` and `preflight-base`: runs `tools/sample_us_base_households.py --base <SAMPLE_BASE_H5> --fraction <SAMPLE_FRACTION> --seed <SAMPLE_SEED> --out <run>/sample` without the HF credential variables. Requires exit 0 and `<run>/sample/sample_receipt.json`; the sample, named as the base H5 is, is then hashed as the base is. Kept on a rerun only for the same command and `SAMPLE_BASE_SHA` (`<run>/sample-base.sha256`). |
-| `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder. Requires exit 0 and the expected H5, then hashes it. |
-| `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and the run's export input-mass reference record. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
-| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. The dry run reports to telemetry under the release ID with `-dry-run` added. |
-| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
+| `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder, and `--checks <mode>` when `ROUTE_A_CHECKS` is not `enforce`. Requires exit 0 and the expected H5, then hashes it. |
+| `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and the run's export input-mass reference record. Accepts 0 (clean) or 2 (AT-RISK). With `ROUTE_A_CHECKS=report` it runs with `--checks report` and also accepts 1 (a failure, which its report still lists); with `ROUTE_A_CHECKS=skip` it does not run. |
+| `release-dry-run` | With `ROUTE_A_DRY_RUN=1` and `ROUTE_A_CHECKS=enforce`, the defaults, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. The dry run reports to telemetry under the release ID with `-dry-run` added. |
+| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments, and `--checks <mode>` when `ROUTE_A_CHECKS` is not `enforce`; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
 | `certify` | With `--certify` only: runs `tools/certify_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
 | `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
-| `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2. |
+| `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2, and 1 too with `ROUTE_A_CHECKS=report`, when it runs with `--checks report`. Certification is refused with `ROUTE_A_CHECKS=skip`, so it never runs then. |
 | `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), simulates a sample of the build in a throwaway `uv` environment with the build's model and policyengine-core versions (the stage passes the driver's `UV`, and the environment installs those packages from PyPI), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
 
 Both gate preflights and the publisher preflight remove the HF credential
@@ -600,8 +619,10 @@ footprint when compilation starts, the base and JCT reform household
 waiting and the workers' caps within the memory budget, and for an input run
 the release process's footprint when the run starts, 1 GiB for the run's
 results and the workers' caps. A count set in the variable is not held to the
-budget, with each worker capped at W (one worker's planned peak: 6 GiB, or
-the cost model's measured figure plus 25%) or more, so it can plan past it.
+budget, with each worker capped at W (one worker's planned peak: the cost
+model's measured figure plus 25%, at 2,000-household batches 6.4 GiB for
+compilation and 1.6 to 2.9 GiB for an input run) or more, so it can plan past
+it.
 Target compilation starts no more workers than units may run at once (10 at
 2,000-household batches), whatever the count; an input run starts as many
 workers as the count, up to its number of household batches, so a count above
@@ -645,7 +666,8 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
   running, which the driver waits for. At their own stages the release,
   certify and the probe do not write the config, which plans the stage, for
   a result an earlier supervisor finished; the other stages, which run no
-  pooled stage, still do. The dry run is planned whenever the release is. Certification of a build
+  pooled stage, still do. The dry run is planned whenever the release is
+  and `ROUTE_A_CHECKS` is `enforce`. Certification of a build
   already accepted is planned at the batch size its build recorded, as at
   its own stage. `--rebuild` sets the accepted build aside after this check,
   so the check plans the release it builds again.
@@ -670,29 +692,52 @@ their reform passes in a pool of worker processes, which the pooled-stage
 planner (`microcosm.build.pool_planner`) sizes from the machine and the
 per-stage cost model; `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a
 number of workers, or `serial`) overrides it, and the driver exports it. The
-planner plans a measured peak 25% above it; until a certification measures pooled scoring,
-it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
-2,000-household batches this config sets (`--maximum-microsim-batch-size
-2000`) and 8 GiB for larger ones. With those figures, on a machine under
-16 GiB certification of such a build refuses to start without the variable,
-and the driver refuses a run that would certify before its first stage. The
-stage waits for 12 GiB of free memory, the certifying process and one
-worker. The plan's peak is 6 GiB for the certifying process plus 6 GiB per
-worker (96 GiB for 15 workers on the 128 GiB build Mac). Each worker's cap is
-(memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the certifying
-process's 6 GiB and the workers' caps together come to the memory budget, the
+planner plans a measured peak 25% above it. For the 2,000-household batches
+this config sets (`--maximum-microsim-batch-size 2000`) it plans 5.4 GiB for
+the certifying process and 4.0 GiB per worker, from the 4.30 GiB and 3.21 GiB
+that the certification of 16 December 2026 measured. No full-size
+certification has run larger batches, so for those it plans interim figures,
+6 GiB and 8 GiB.
+
+At 2,000-household batches and the default memory budget:
+
+- The planner chooses 4 workers on a 32 GiB machine and 17 on the 18-core,
+  128 GiB build Mac. The plan's peak is 5.4 GiB plus 4.0 GiB per worker: about
+  21 GiB and 74 GiB.
+- The stage waits for 9.4 GiB of free memory, the certifying process and one
+  worker.
+- Certify on a machine with at least 16 GiB. The planner refuses one under
+  about 12.5 GiB, and the driver then refuses a run that would certify before
+  its first stage. But certification's comparison with the national release
+  runs a second large process beside the same workers, which the planner does
+  not count. On 16 December the two held 9.2 GiB at the last reading before the
+  comparison's workers started, and a 12.5 GiB machine's budget is 9.4 GiB, so
+  there the supervisor would stop the stage hours in.
+- For the same reason some machines need fewer workers than the planner
+  chooses. Work out ⌊(budget − 8.4 GiB) ÷ 3.7 GiB⌋, at least one. On Linux
+  divide by 4.4 GiB: the measured figures come from a Mac, and a worker may
+  need about 0.7 GiB more there (an estimate). If the plan that certification
+  prints has more workers, set `MICROCOSM_POST_EXPORT_WORKERS` to this count:
+  2 in place of 3 on 24 GiB, and on Linux 3 in place of 4 on 32 GiB. "Workers
+  for the comparison" in `docs/us-release-build-rule.md` lists more sizes, and
+  "Worker counts on Linux" there says from how many cores the release's own
+  pools need fewer workers on Linux (7 on 32 GiB, 18 on 64 GiB), and which
+  count of `MICROCOSM_BUILD_ENGINE_WORKERS` suits them all.
+- On Linux a 16 GiB machine can be 0.8 GiB over its budget with one worker at
+  its largest. If it runs nothing else, set `MICROCOSM_MEMORY_BUDGET` higher,
+  such as 13GiB.
+
+Each worker's cap is (memory budget − the certifying process's planned peak) ÷
+workers, at least one worker's planned peak, so the certifying process's
+planned peak and the workers' caps together come to the memory budget, the
 supervisor's limit for the stage, whatever the worker count the planner
 chooses. A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
-fits plans past it, and a certifying process that grows past its planned
-6 GiB while the workers near their caps can pass the budget; the supervisor
-then stops the stage. The 6 GiB for the certifying process is a plan, not a
-full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
-GiB): the certifying process runs every
-baseline pass before the workers start, and nothing has yet measured what
-those passes leave resident at full size (after a failed shared baseline pass
-it also holds every stage's own baseline values). Each run's manifests record
-it: the `post_export_scoring` `execution` record holds the process's
-footprint when the workers started.
+fits plans past it, and a certifying process that grows past its planned peak
+while the workers near their caps can pass the budget; the supervisor
+then stops the stage. The certifying process's measured peak covers its
+baseline passes, which it runs before the workers start. Each run's manifests
+record what those passes leave resident: the `post_export_scoring`
+`execution` record holds the process's footprint when the workers started.
 
 The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for the free
 memory and disk a stage's config names, and retries a supervisor admission
@@ -752,8 +797,9 @@ The following preserves the argv order and values in the historical
 `run-4b57d15a287c/release-config.json`, replacing only machine paths with
 variables. `W` is that run's build worktree, `RUN` its run directory,
 `QRF_TAIL_EXCLUSIONS` its `qrf_tail_exclusions_routea_d490_20260930.json`, and
-`EXPORT_MASS_REF_H5` its `populace_us_2024.h5` reference, a setting since
-retired: a run now resolves its reference (microcosm#2088). Its config
+`EXPORT_MASS_REF_H5` its `populace_us_2024.h5` reference, both settings since
+retired: a run now resolves its reference (microcosm#2088), and the release
+reads its QRF tail exclusions from a committed list. Its config
 environment was `PYTHONUNBUFFERED=1`.
 
 ```bash
@@ -792,17 +838,31 @@ moves old local checkpoints aside, stores the receipt/comparison/run-context
 evidence in `base-sup`, and writes `ACCEPTED` last. Set that block's `RUN` to
 `$RUN_ROOT/run-<12-character-build-commit>` before rerunning this driver.
 
-A Modal base is a `legacy` base. Its registration passes the legacy location
-flags, and no plan can pass `--location-rule`. Do not hand a Modal base to a
-run with `LOCATION_RULE=block_v1`. The driver skips a base stage that is
-already accepted, so the release would use the `legacy` base.
+Hand a run only a Modal base of its own `LOCATION_RULE`: one built by
+`us-puf-support-base-block-v1` for `block_v1`, and one built by
+`us-puf-support-base-income-2023-2025` for `legacy`. The driver does not
+compare them. It skips a base stage that is already accepted, so the release
+would use the base it was given.
 
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed
 base: its plan and comparison evidence must match the chosen commit and CT
 ladder. The existing comparison covers only the first two of 24 outer stages;
 it does not prove Mac/Linux equality for the remaining stages. The receipt
-identifies produced bytes; release gates and certification still run locally.
+identifies produced bytes; certification still runs locally.
+
+## The steps after the base on Modal
+
+The Modal runner also has this driver's `reference`, `preflight-base`,
+`release-dry-run` and `release` steps, each as a tool of its own
+(`us-national-reference`, `us-national-preflight`, `us-national-dry-run`,
+`us-national-release`). See
+[A US national build on Modal](../../docs/us-modal-stage-runbook.md#a-us-national-build-on-modal).
+
+`test_us_modal_stage_national.py` compares the planned release with the
+command `release_command` writes, flag by flag, and the runner's withheld flags
+with `refuse_bad_release_args`. A change to either function here changes the
+registration in `tools/modal_us_stage_plan.py` too.
 
 ## Building on another run's base
 
@@ -818,6 +878,12 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
   commit would build from scratch, and nothing refuses such a run;
 - checks that the base H5 still hashes to the digest the earlier run recorded
   in `base.sha256`, and stops otherwise;
+- reads the mode the base's checks ran in from the base command the earlier
+  run's supervisor recorded (`base-sup/COMMAND.json`, its last `--checks`
+  wherever it is in the command, or `enforce` when it has none), and refuses
+  to start when that mode is `report` or `skip` and `ROUTE_A_CHECKS` is not
+  the same, or when that file cannot be read. A base built at `enforce` serves
+  a run at any mode;
 - links the earlier run's compiled target frame
   (`release-checkpoints/target_frame_checkpoint.h5`) into its own checkpoint
   root before the release starts, or copies it across filesystems. The release
@@ -836,8 +902,8 @@ apart from the earlier run's.
 
 `sparse_cut.sh` cuts a dense national build to a household count in one
 command: Route A on that run's accepted base, the L0+refit arm with
-`--l0-target-records <households> --fence-ssi-adult-bands`, then
-certification at the certified tier and both preflights, with no stop in
+`--l0-target-records <households>`, then certification at the certified tier
+and both preflights, with no stop in
 between. Nothing is published. Run it on the machine that holds the dense
 run, from a checkout of the dense run's commit, so the base and the release
 code come from one commit (from a later commit, the release runs on a base
@@ -865,11 +931,15 @@ that run's recorded release arguments (`release-config.json`), and sets:
 - `BASE_FROM_RUN` to `SPARSE_CUT_FROM_RUN`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
   `--dense-default-dataset` and without the retired
-  `--export-input-mass-reference-h5`, with the household count, the fence and
-  any weight cap and per-target loss weights set. `EXPORT_MASS_REF_H5` is
-  cleared, since the driver resolves the export input-mass reference itself
-  (microcosm#2088);
-- `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
+  `--export-input-mass-reference-h5` and `--fence-ssi-adult-bands`, with the
+  household count and any weight cap and per-target loss weights set.
+  `EXPORT_MASS_REF_H5` is cleared, since the driver resolves the export
+  input-mass reference itself (microcosm#2088), and so are
+  `RELEASE_DESPITE_PREFLIGHT_FAIL`, `QRF_TAIL_EXCLUSIONS` and
+  `QRF_TAIL_EXCLUSIONS_SHA`, which the driver refuses too;
+- `ROUTE_A_CERTIFY=1` at the `certified` tier, with `ROUTE_A_CHECKS=enforce`
+  and the release dry run on. A dense run whose base was built with
+  `--checks report` or `skip` is refused as the sparse build's base.
 
 The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
 `SPARSE_CUT_RUN_ROOT` overrides the new root.
@@ -909,17 +979,11 @@ households must carry at least 1/c of the base's weight (a fifth at the
 default 5x), so the search can settle above the count when fewer households
 cannot carry it.
 
-`--fence-ssi-adult-bands` fences the adult SSI recipient bands (18-64 and 65+)
-on the L0+refit arm, as `--dense-default-dataset` does on the dense arm: their
-misses ship in the SSI scorecard as known boundaries and do not fail the
-build. A build without the child disability stage (microcosm#453) cannot
-deliver most under-18 SSI recipients, and a solve that hits the 51 state SSI
-recipient totals, which count children, fills that gap with adult recipients.
-The current default, `populace-us-2024-spm-20260915`, carries the same child
-gap. The fence was decided for such builds; the stage reached main on 18
-December 2026 (microcosm#2166), and the fence re-adjudicates before a build
-with the stage uses it. Without the flag the L0+refit arm keeps hard enforcement, and the
-`--exact-k` arm always does.
+`sparse_cut.sh` passes no adult SSI band fence. The release tool's
+`--fence-ssi-adult-bands`, which let the L0+refit arm ship misses of the adult
+SSI recipient bands (18-64 and 65+), is removed, so the L0+refit arm enforces
+both bands, as the `--exact-k` arm does. The script drops the option when a
+dense release recorded it.
 
 ## Staging and the Build progress tab
 
@@ -976,8 +1040,11 @@ Use [the prepared rerun sequence](../../docs/us-route-a-rerun-20261018.md)
 and [its settings template](../../docs/us-route-a-rerun-20261018.env.example).
 For a newer committed feed/crosswalk, set `FEED_SHA`, `FEED_BYTES` and
 `CROSSWALK_SHA` together with the corresponding paths after checking the chosen
-commit. Historical defaults remain unchanged. `BASE_LEDGER_FACTS` and its SHA
-can intentionally retain the old base-only feed while the release uses main's
-new pin. Since microcosm#1248 the base ages the PUF donor from that feed, so a
-base feed other than the release's gives the donor other anchors than the
-targets. An actual machine-local `route_a.env` must stay outside Git.
+commit. Historical defaults remain unchanged. That rerun kept the old feed for
+its base with `BASE_LEDGER_FACTS` and its SHA. At commits with microcosm#2014 a
+`legacy` base cannot: it reads only district rows of tax year 2023, which the
+old feed does not have, so a run that builds one refuses a digest other than
+`FEED_SHA`. A `block_v1` base still can. Since microcosm#1248 the base ages the
+PUF donor from that feed, so a feed other than the release's gives the donor
+other anchors than the targets. An actual machine-local `route_a.env` must stay
+outside Git.

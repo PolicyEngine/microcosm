@@ -643,7 +643,6 @@ _DISTRICT_ESS = st.dictionaries(
 _GATE_FLOORS = st.tuples(
     st.sampled_from([0.0, 0.25, 0.5, 1.0]) | st.floats(0.0, 1.0),
     st.sampled_from([0.0, 15.0]) | st.floats(0.0, 100.0),
-    st.booleans(),
 )
 
 
@@ -665,24 +664,22 @@ def test_the_district_gate_entry_is_the_entry_of_before(districts, floors) -> No
             }
         },
     }
-    relative_floor, absolute_floor, blocking = floors
-    arguments = dict(
-        relative_floor=relative_floor, absolute_floor=absolute_floor, blocking=blocking
-    )
+    relative_floor, absolute_floor = floors
+    arguments = dict(relative_floor=relative_floor, absolute_floor=absolute_floor)
 
     entry = module.district_ess_collapse_gate(origin, **arguments)
 
-    assert entry == old.district_ess_collapse_gate(origin, **arguments)
-    assert entry["report_only"] is (not blocking)
-    if not blocking:
-        # Report-only: the entry passes whatever it measured.
-        assert entry["passed"] is True
+    # The entry of before, without --district-ess-gate-blocking (removed by
+    # 2.1 · 5): report-only, so it passes whatever it measured.
+    assert entry == old.district_ess_collapse_gate(origin, **arguments, blocking=False)
+    assert entry["report_only"] is True
+    assert entry["passed"] is True
 
 
 def test_the_district_gate_is_report_only_by_default(tmp_path) -> None:
     module = _FIXTURE._load_tool_module()
     args = _cli(module)
-    assert args.district_ess_gate_blocking is False
+    assert not hasattr(args, "district_ess_gate_blocking")
     collapsed = {
         "design": {"effective_sample_size_by_district": {"0601": 400.0}},
         "calibrated": {"effective_sample_size_by_district": {"0601": 2.0}},

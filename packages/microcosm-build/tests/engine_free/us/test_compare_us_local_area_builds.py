@@ -25,6 +25,10 @@ from microcosm.calibrate.target_loss_rules import (
     single_cap_equivalent,
     target_loss_caps,
 )
+from test_support.microcosm_build.stored_build_fixtures import (
+    US_CHECK_RESULTS_FILENAME,
+    us_local_check_results,
+)
 from test_support.paths import paths_for
 
 RELEASE = "microcosm-us-2024-local"
@@ -153,8 +157,7 @@ def _release_digest(rows, rule=None):
     """The digest the release's own code gives these rows, and its mapping."""
 
     specs = [_real_spec(row) for row in rows]
-    county = _tool()._county_surface_module()
-    mapping = county.loss_row_mapping(specs)
+    mapping = weighting.us_acs_local_county_loss_row_mapping(specs)
     options = (
         {} if rule is None else {"rule": weighting.acs_local_target_weight_rule(rule)}
     )
@@ -273,8 +276,10 @@ def _write_build(
             )
         )
     if ess:
-        (folder / "gate_summary.json").write_text(
-            json.dumps({"gates": {"weight_origin": {"detail": {"calibrated": ess}}}})
+        # The local part's district ESS outcome records the sizes at the design
+        # and the calibrated weights; the comparison reads the calibrated ones.
+        (folder / US_CHECK_RESULTS_FILENAME).write_text(
+            json.dumps(us_local_check_results({"design": _ess(1.0), "calibrated": ess}))
         )
     return folder, diagnostics_sha256
 
@@ -721,6 +726,10 @@ def test_area_reports_use_zero_padded_codes_and_the_paired_summary(builds):
     assert code == 0
     payload = json.loads(out.with_name("scorecard.json").read_text())
 
+    for side in ("candidate", "reference"):
+        source = payload["effective_sample_size"][side]["source"]
+        assert US_CHECK_RESULTS_FILENAME in source
+        assert "us_local_district_ess_collapse" in source
     ess = payload["effective_sample_size"]["comparison"]
     assert ess["comparable"] is True
     assert ess["by_level"]["congressional_district"]["areas_in_both"] == 3

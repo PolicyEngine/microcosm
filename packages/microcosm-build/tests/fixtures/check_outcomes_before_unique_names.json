@@ -481,30 +481,6 @@
         "status": "passed",
         "waived": false
       },
-      "us_local_esi_premiums_anchor": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "acs_local_esi_premium_anchor_gate: stand-in failure."
-        ],
-        "phase": "local.esi_premiums_anchor",
-        "reason": null,
-        "status": "failed",
-        "waived": true
-      },
-      "us_local_esi_premiums_signal": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "local.esi_premiums_signal",
-        "reason": null,
-        "status": "passed",
-        "waived": true
-      },
       "us_local_hours_calibrate": {
         "blocking": false,
         "criticality": "release_blocking",
@@ -937,17 +913,6 @@
         "status": "passed",
         "waived": false
       },
-      "us_national_ecps_parity": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "national.ecps_parity",
-        "reason": null,
-        "status": "passed",
-        "waived": true
-      },
       "us_national_education_inputs": {
         "blocking": false,
         "criticality": "release_blocking",
@@ -1011,52 +976,6 @@
         "status": "failed",
         "waived": true
       },
-      "us_national_esi_premiums": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "national.esi_premiums",
-        "reason": null,
-        "status": "passed",
-        "waived": true
-      },
-      "us_national_esi_premiums_anchor": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "national.esi_premiums_anchor",
-        "reason": null,
-        "status": "passed",
-        "waived": true
-      },
-      "us_national_esi_premiums_export": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "national.esi_premiums_export",
-        "reason": null,
-        "status": "passed",
-        "waived": true
-      },
-      "us_national_exact_k_frozen_register_fit": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_exact_k_frozen_register_fit_gate: stand-in failure."
-        ],
-        "phase": "national.exact_k_frozen_register_fit",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
       "us_national_exact_k_puf_capital_gains_tail": {
         "blocking": false,
         "criticality": "release_blocking",
@@ -1067,19 +986,6 @@
         "reason": null,
         "status": "passed",
         "waived": false
-      },
-      "us_national_export_input_mass": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_export_input_mass_gate: stand-in failure."
-        ],
-        "phase": "national.export_input_mass",
-        "reason": null,
-        "status": "failed",
-        "waived": true
       },
       "us_national_farm_business_income": {
         "blocking": false,
@@ -1307,17 +1213,6 @@
         "status": "passed",
         "waived": false
       },
-      "us_national_qrf_tail_concentration": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "national.qrf_tail_concentration",
-        "reason": null,
-        "status": "passed",
-        "waived": true
-      },
       "us_national_register_consistency": {
         "blocking": true,
         "criticality": "release_blocking",
@@ -1365,17 +1260,6 @@
         "reason": null,
         "status": "passed",
         "waived": false
-      },
-      "us_national_release_input_coverage": {
-        "blocking": false,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [],
-        "phase": "national.release_input_coverage",
-        "reason": null,
-        "status": "passed",
-        "waived": true
       },
       "us_national_release_soi_table_1_4_national_dollar_fit": {
         "blocking": true,

@@ -230,19 +230,18 @@ def _green_uk_registry(gates: GatesManifest) -> dict[str, _GreenBinding]:
 def _exact_record_count_gates() -> GatesManifest:
     """The check file as an exact-record-count release's one
     ``terminal_gates.json`` declares it: every stage but
-    ``calibration.household_base``, ``national_release.final`` and
-    ``local_release.final``, which run outside the full build, and their
-    entries."""
+    ``calibration.household_base``, ``national_feed.pin``,
+    ``national_release.final`` and ``local_release.final``, which run
+    outside the full build, and the promotion stages, which run when a build
+    is promoted (2.1 · 5), and their entries."""
 
     gates = load_country_spec("uk").gates
+    outside = _OUTSIDE_THE_FULL_BUILD | frozenset(gates.promotion_phases)
     return replace(
         gates,
-        phases=tuple(
-            stage for stage in gates.phases if stage not in _OUTSIDE_THE_FULL_BUILD
-        ),
-        gates=tuple(
-            entry for entry in gates.gates if entry.phase not in _OUTSIDE_THE_FULL_BUILD
-        ),
+        phases=tuple(stage for stage in gates.phases if stage not in outside),
+        gates=tuple(entry for entry in gates.gates if entry.phase not in outside),
+        promotion_phases=(),
     )
 
 
@@ -673,7 +672,8 @@ class TestCertificationMirrors:
         # outside certification beside the local battery: the local and
         # local_diagnostic parts; so do the local-area candidate's release
         # checks (local_release). The certifier's own checks are decided in
-        # their own part file (2.1 · 1): the national_release part.
+        # their own part file (2.1 · 1): the national_release part. So is the
+        # national build's feed pin (2.1 · 4): the national_feed part.
         assert data_contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS == frozenset(
             entry.id
             for part in (
@@ -681,6 +681,9 @@ class TestCertificationMirrors:
                 "local_diagnostic",
                 "local_release",
                 "national_release",
+                "national_feed",
+                "national_promotion",
+                "local_promotion",
             )
             for entry in _uk_part(part).gates
         )
@@ -696,9 +699,21 @@ class TestCertificationMirrors:
         assert data_contract._UK_GATE_BATTERY_PHASES == tuple(
             uk_full_gate_manifest().phases
         )
-        assert not {"calibration.household_base", "national_release.final"} & set(
-            data_contract._UK_GATE_BATTERY_PHASES
+        assert not {
+            "calibration.household_base",
+            "national_feed.pin",
+            "national_release.final",
+        } & set(data_contract._UK_GATE_BATTERY_PHASES)
+        # The promotion stages (2.1 · 5) are the check file's last two, and a
+        # full report leaves them out: no build runs them.
+        assert data_contract._UK_CHECK_FILE_STAGES[-2:] == (
+            "national_promotion.current_build",
+            "local_promotion.current_build",
         )
+        assert not {
+            "national_promotion.current_build",
+            "local_promotion.current_build",
+        } & set(data_contract._UK_GATE_BATTERY_PHASES)
 
     def test_part_digests_mirror_the_live_part_manifests(self) -> None:
         from microcosm.build.uk_runtime.release_certification import (

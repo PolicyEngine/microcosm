@@ -125,14 +125,22 @@ UK_CERTIFICATION_COMPARISON_REPORT_FILE = "score_vs_reference.json"
 UK_RELEASE_CUT_POSTURE = "release_cut"
 #: The parts of ``uk/checks.json`` a national certification leaves out: the
 #: local-area candidate's entries, certified on the local-area build; its
-#: release checks, which the candidate preflight decides on the finished
-#: build; and the certifier's own checks (``national_release``), decided in
-#: their own part file before the record is composed.
+#: release checks (``local_release``), which the candidate preflight decides
+#: on the finished build; the certifier's own checks (``national_release``),
+#: decided in their own part file before the record is composed; the national
+#: build's feed pin (``national_feed``), decided in its own part file, which
+#: ``--allow-unpinned-feed`` waives, so a build made with the option
+#: certifies as one made without it; and the promotion parts
+#: (``national_promotion``, ``local_promotion``), evaluated when a build is
+#: promoted, against the release's current build then.
 _CERTIFICATION_EXCLUDED_PARTS = (
     "local",
     "local_diagnostic",
     "local_release",
     "national_release",
+    "national_feed",
+    "national_promotion",
+    "local_promotion",
 )
 
 #: Each certification part's part of ``uk/checks.json`` and posture. The
@@ -171,8 +179,7 @@ def _uk_part(part: str) -> GatesManifest:
 
 
 #: The declared ids the national certification leaves out: the entries of
-#: the ``local``, ``local_diagnostic``, ``local_release`` and
-#: ``national_release`` parts.
+#: the parts in :data:`_CERTIFICATION_EXCLUDED_PARTS`.
 UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
     entry.id for part in _CERTIFICATION_EXCLUDED_PARTS for entry in _uk_part(part).gates
 )

@@ -130,7 +130,7 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
     # the report binds the file by its bytes, is a release candidate exactly
     # when every part is, lists every reduced part's reduction, gives the build
     # group the least strict mode of its parts, and counts every entry and names
-    # each one that blocks.
+    # each one that blocks and each one a waiver excused.
     report = _fixture(release)
     check_results_text = _fixture_text("check_results", release)
     parts = load_strict_json(check_results_text)["parts"]
@@ -162,6 +162,29 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
     assert groups["build"]["blocking"] + groups["promotion"]["blocking"] == [
         outcome["entry"] for outcome in outcomes if outcome["blocking"]
     ]
+    assert groups["build"]["waived"] + groups["promotion"]["waived"] == [
+        outcome["entry"] for outcome in outcomes if outcome["waived"]
+    ]
+
+
+def test_a_fixture_lists_a_waived_outcome() -> None:
+    # 3.1 · 3's automatic promotion refuses a build with a waived outcome, so
+    # the report names each one beside the entries that block.
+    assert _fixture(REDUCED)["groups"]["build"]["waived"] == [
+        "us_base_geography_ladder"
+    ]
+
+
+def test_a_waived_entry_is_never_also_blocking() -> None:
+    # A waiver excuses a measured failure, so the outcome it excuses never
+    # blocks: an id listed as both is refused, as are repeats and more ids
+    # than the group's entries.
+    document = _fixture(FAILED)
+    document["groups"]["build"]["waived"] = ["uk_local_weight_ess"]
+
+    with pytest.raises(ValidationError, match="both waived and blocking"):
+        diagnostics.VerificationReportV1.model_validate(document)
+    assert "waived" in _generated_schema()["$defs"]["ReportGroupV1"]["required"]
 
 
 def test_a_fixture_covers_parts_that_ran_in_different_modes() -> None:
@@ -479,6 +502,30 @@ GAP_CASES = [
         set_value(("groups", "build", "entries"), 0),
         "1 blocking entries are more than the group's 0 entries",
         id="more-blocking-entries-than-entries",
+    ),
+    pytest.param(
+        "group-waived",
+        FAILED,
+        set_value(("groups", "build", "waived"), ["uk_local_weight_ess"]),
+        r"entries \['uk_local_weight_ess'\] are both waived and blocking",
+        id="waived-entry-that-blocks",
+    ),
+    pytest.param(
+        "group-waived",
+        REDUCED,
+        set_value(
+            ("groups", "build", "waived"),
+            ["us_base_geography_ladder", "us_base_geography_ladder"],
+        ),
+        r"waived entries \['us_base_geography_ladder'\] are repeated",
+        id="repeated-waived-entry",
+    ),
+    pytest.param(
+        "group-waived",
+        REDUCED,
+        set_value(("groups", "build", "entries"), 0),
+        "1 blocking or waived entries are more than the group's 0 entries",
+        id="more-waived-entries-than-entries",
     ),
     pytest.param(
         "report-verdict",

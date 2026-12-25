@@ -55,7 +55,17 @@ from test_support.microcosm_build.us_tool_checks import (
 )
 
 #: The parts of us/checks.json, each run by its tool's check run.
-WIRED_PARTS = ("base", "pool", "release_check_preflight", "national", "local")
+WIRED_PARTS = (
+    "base",
+    "pool",
+    "release_check_preflight",
+    "national",
+    "national_release",
+    "local",
+)
+#: The parts decided when a build is promoted: their check compares stored
+#: builds and calls no tool (2.1 · 5).
+PROMOTION_PARTS = ("national_promotion", "local_promotion")
 
 #: Each part's pinned digests. They move only when the part's entries,
 #: parameters, stages or the manifest's policy line do. The policy line's
@@ -143,16 +153,66 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): seven
+        # entries are no longer waivable, the notes that named a removed option
+        # say what happens now (the QRF tail entry's name the committed list),
+        # and the feed-pin and dollar-target-aging entries are added, each
+        # waivable by its kept setting.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by 2.1 · 5: the exact-k frozen-register fit left for the
+        # national promotion part, the critical-target fit entry takes no
+        # parameter, and the final Medicaid measurement's two guard lines and
+        # the QRF tail register's match became entries.
         "gates_manifest_sha256": (
-            "9c8378e6a31614bd3ff9fccac04d3bfeae97e2e9998c2273abcb5acb89b08c20"
+            "182ab390eda04b0bf03dbef6939edcc91d91df66c288a16b422fd5d21060a46e"
         ),
         "policy_sha256": (
-            "e919387ad32cf5e6474f4c002fed09f58e5d12672b4d80857b8d580d4e7dcd56"
+            "6448eecc48e7068be6ee01037b9380bc81ea1a0de1c11eb493057f618535070c"
         ),
         "spec_fingerprint": (
-            "ed6b67fdbec46a83c2fb43c71ae519c8bdfb038b1205c233ea7c0bcb4159c6f2"
+            "358783be3de12f8d1f96c761301d67196cdb63e4dd4c8f984d8cb0990e8ab4b6"
+        ),
+    },
+    "national_release": {
+        # Certification's three checks, entries since 2.1 · 5.
+        "gates_manifest_sha256": (
+            "fb5cabf2ef5f509a0a6874d4f1f57f3746a024faec5af2d580ca086a36e58d20"
+        ),
+        "policy_sha256": (
+            "2e69466c3d83c40390fc1b8c4012703007884b7c48919b14aa3319647f8cc02d"
+        ),
+        "spec_fingerprint": (
+            "caa616eb673776e0f0de126ad2f0edb36955730fb826e63af0cfe874a27bc1dd"
+        ),
+    },
+    "national_promotion": {
+        # The comparison with the national release's current build and the
+        # exact-k frozen-register fit (2.1 · 5); the exact-k entry's notes
+        # name the reader's weighting and the rows it checks (review rounds 1
+        # and 2); the comparison's minimum share of the current build's
+        # targets (Vahid's review, Anthony's answer of 2026-12-24).
+        "gates_manifest_sha256": (
+            "a951a7fdc5ce310600c41636b53e48ab52ed57461f100e1cfdb219050fc881c1"
+        ),
+        "policy_sha256": (
+            "f722d0f11883c392652a17b1f8a5e650fd4b46bf115d348f941ca5f360b58735"
+        ),
+        "spec_fingerprint": (
+            "ba669ddbcc000a8f671472de637d71fe81f7290cc55baaa108eabf48e9f4460d"
+        ),
+    },
+    "local_promotion": {
+        # The comparison with the local-area release's current build (2.1 · 5),
+        # with its minimum share of the current build's targets.
+        "gates_manifest_sha256": (
+            "d8544841c25965d902d441b8c5fd17e0b78aec521dc0da9a11d2ff43f743b873"
+        ),
+        "policy_sha256": (
+            "7883e92f498479948b10d47b2aa56e702fa33e6af0a1e0e8eaf283c288aa6361"
+        ),
+        "spec_fingerprint": (
+            "670a45c45f9398979ffdadc358d2dfeaa676faee2838d7cd4cb13ea2a64bfeb4"
         ),
     },
     "local": {
@@ -169,16 +229,21 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): the two
+        # ESI premium entries are no longer waivable, and their notes no longer
+        # name a removed option.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by 2.1 · 5: finalize's calibration and consumer-readiness
+        # entries, and the district ESS entry's notes.
         "gates_manifest_sha256": (
-            "252b7295fdbf1f2470f11b2a3632dc166cd7b82becddd6628d36b9acc7a31b20"
+            "da39da1d28e338ed07498e826750168c5be7404fce7e06ff77934cbac7db36d7"
         ),
         "policy_sha256": (
-            "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
+            "87db385a1bd316ecf8965a79d02c8c41856d82fbe5ef13ed8f1c4577422d0c22"
         ),
         "spec_fingerprint": (
-            "f545c76bc94426294bdf60bbbd6c3b5c5dfa981a04caba1455b22f414128c4e7"
+            "24108842fb6a3a56061af9b71609863b51c52b807593328525c9e2b930cc5816"
         ),
     },
 }
@@ -244,7 +309,7 @@ def _registry(part: str):
     return check_bindings(
         "us",
         checks={entry.gate for entry in _entries(part)},
-        tool=vars(load_us_gate_tool(part)),
+        tool=None if part in PROMOTION_PARTS else vars(load_us_gate_tool(part)),
     )
 
 
@@ -267,7 +332,7 @@ def _same(left: object, right: object) -> bool:
 
 def test_the_parts_partition_the_spec() -> None:
     gates = load_gates_manifest("us")
-    assert gates.parts == WIRED_PARTS
+    assert gates.parts == (*WIRED_PARTS, *PROMOTION_PARTS)
     owned = [entry.id for part in gates.parts for entry in us_part_manifest(part).gates]
     assert sorted(owned) == sorted(entry.id for entry in gates.gates)
     assert len(owned) == len(set(owned))
@@ -278,13 +343,13 @@ def test_an_undeclared_part_is_refused() -> None:
         us_part_manifest("elsewhere")
 
 
-@pytest.mark.parametrize("part", WIRED_PARTS)
+@pytest.mark.parametrize("part", (*WIRED_PARTS, *PROMOTION_PARTS))
 def test_each_part_has_its_own_pinned_digests(part) -> None:
     digests = us_part_digests(part, _registry(part))
     assert digests == PART_PINS[part]
     others = {
         other: us_part_digests(other, _registry(other))
-        for other in WIRED_PARTS
+        for other in (*WIRED_PARTS, *PROMOTION_PARTS)
         if other != part
     }
     assert all(
@@ -559,7 +624,7 @@ def test_a_routed_threshold_reaches_its_gate_from_the_entry(
     assert check_run.outcome("us_base_pregnancy").status is GateStatus.PASSED
 
 
-def _run_district_collapse_stage(tmp_path, origin, *, blocking: bool) -> StageResult:
+def _run_district_collapse_stage(tmp_path, origin) -> StageResult:
     """The result of the district ESS stage on a full local build's check run."""
 
     with open_check_run(
@@ -571,21 +636,16 @@ def _run_district_collapse_stage(tmp_path, origin, *, blocking: bool) -> StageRe
         release_candidate=True,
         conditions={"staging_location_rule_block_v1": False},
     ):
-        return run_stage(
-            "local.district_ess_collapse",
-            weight_origin=origin,
-            district_ess_blocking=blocking,
-        )
+        return run_stage("local.district_ess_collapse", weight_origin=origin)
 
 
-def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
+def test_a_district_collapse_is_recorded_with_the_effective_sample_sizes(
     tmp_path,
 ) -> None:
-    # The district ESS gate fails a blocking collapse on its counts, with no
-    # failure line, and a result that fails must name why: the binding reads
-    # the line district_ess_collapse_failures makes from the counts. The
-    # entry is diagnostic, so the check run records the failure and does not
-    # stop; under --district-ess-gate-blocking the tool's own code does.
+    # The district ESS entry is report only (2.1 · 5 removed the option that
+    # made it fail): it passes whatever it measured, and its details carry the
+    # counts and the effective sample sizes at both weights, which the
+    # comparison with the current build reads.
     tool = vars(load_us_gate_tool("local"))
     origin = {
         "design": {"effective_sample_size_by_district": {"0601": 100.0, "0602": 80.0}},
@@ -593,25 +653,20 @@ def test_a_blocking_district_collapse_fails_on_one_line_and_does_not_block(
             "effective_sample_size_by_district": {"0601": 20.0, "0602": 60.0}
         },
     }
-    # The tool's own entry is written as before: failing, with its counts only.
     entry = tool["district_ess_collapse_gate"](
-        origin, relative_floor=0.25, absolute_floor=15.0, blocking=True
+        origin, relative_floor=0.25, absolute_floor=15.0
     )
-    assert (entry["passed"], entry["failures"], entry["n_collapsed"]) == (
+    assert (entry["passed"], entry["criteria_met"], entry["n_collapsed"]) == (
+        True,
         False,
-        [],
         1,
     )
-    result = _run_district_collapse_stage(tmp_path, origin, blocking=True)
+    result = _run_district_collapse_stage(tmp_path, origin)
     (outcome,) = result.outcomes.values()
-    line = (
-        "blocking district ESS gate: congressional districts with a calibrated "
-        "Kish ESS 1 of 2 below 0.25 x their design-weight Kish ESS; 0 of 2 "
-        "below 15"
-    )
-    assert outcome.status is GateStatus.FAILED
-    assert outcome.result.failures == (line,)
-    assert tool["district_ess_collapse_failures"](entry) == [line]
+    assert outcome.status is GateStatus.PASSED
+    assert outcome.result.failures == ()
+    assert outcome.result.details["n_collapsed"] == 1
+    assert outcome.result.details["effective_sample_size"] == origin
     assert result.blocking == ()
 
 
@@ -639,11 +694,11 @@ def test_a_report_only_district_entry_it_cannot_evaluate_passes(
     tool = vars(load_us_gate_tool("local"))
     # The tool's own entry is written as before: passing, with its reason.
     entry = tool["district_ess_collapse_gate"](
-        origin, relative_floor=0.25, absolute_floor=15.0, blocking=False
+        origin, relative_floor=0.25, absolute_floor=15.0
     )
     assert entry["passed"] is True and entry["criteria_met"] is None
     assert len(entry["failures"]) == 1
-    result = _run_district_collapse_stage(tmp_path, origin, blocking=False)
+    result = _run_district_collapse_stage(tmp_path, origin)
     (outcome,) = result.outcomes.values()
     assert outcome.status is GateStatus.PASSED
     assert outcome.result.failures == ()

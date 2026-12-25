@@ -1,0 +1,66 @@
+{
+ "written": "2026-12-23",
+ "declared": "after the donor's support was measured, before any fit",
+ "runs": {
+  "nz": {
+   "why": "New Zealand's settings, unchanged.",
+   "change": {},
+   "settings": {
+    "epochs": 3000,
+    "learning_rate": 0.05,
+    "mass": "free",
+    "max_weight_ratio": 3,
+    "weight_anchor": "design",
+    "l2_lambda": 0.001,
+    "l2_basis": "chi_square"
+   }
+  },
+  "no_cap": {
+   "why": "Shows whether support or the cap binds.",
+   "change": {
+    "max_weight_ratio": null
+   },
+   "settings": {
+    "epochs": 3000,
+    "learning_rate": 0.05,
+    "mass": "free",
+    "max_weight_ratio": null,
+    "weight_anchor": "design",
+    "l2_lambda": 0.001,
+    "l2_basis": "chi_square"
+   }
+  },
+  "cap_10": {
+   "why": "The smallest round cap that lets families with six or more children reach their total. They need 8.5 times their start weight.",
+   "change": {
+    "max_weight_ratio": 10
+   },
+   "settings": {
+    "epochs": 3000,
+    "learning_rate": 0.05,
+    "mass": "free",
+    "max_weight_ratio": 10,
+    "weight_anchor": "design",
+    "l2_lambda": 0.001,
+    "l2_basis": "chi_square"
+   }
+  },
+  "thinned": {
+   "why": "New Zealand's settings on a donor that keeps every large family and a random share of smaller ones, so large families need less extra weight. The class sizes come from fitted totals only.",
+   "change": {},
+   "thin": {
+    "start_ratio_of_6_plus": 2.5,
+    "seed": 20261223
+   },
+   "settings": {
+    "epochs": 3000,
+    "learning_rate": 0.05,
+    "mass": "free",
+    "max_weight_ratio": 3,
+    "weight_anchor": "design",
+    "l2_lambda": 0.001,
+    "l2_basis": "chi_square"
+   }
+  }
+ }
+}

@@ -103,14 +103,6 @@
           "status": "evidence_absent",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -338,14 +330,6 @@
           "failures": [],
           "reduced_build_record": null,
           "status": "evidence_absent",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
           "waived": false
         },
         "us_national_exact_k_puf_capital_gains_tail": {
@@ -627,14 +611,6 @@
           "failures": [],
           "reduced_build_record": null,
           "status": "evidence_absent",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
           "waived": false
         },
         "us_national_exact_k_puf_capital_gains_tail": {
@@ -999,14 +975,6 @@
           "status": "failed",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -1189,16 +1157,6 @@
       "absent_evidence": [],
       "blocked_at_phase": "national.end",
       "entries": {
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": true,
-          "details": {},
-          "failures": [
-            "us_exact_k_frozen_register_fit: stand-in."
-          ],
-          "reduced_build_record": null,
-          "status": "failed",
-          "waived": false
-        },
         "us_national_release_critical_target_fit": {
           "blocking": true,
           "details": {},
@@ -1261,17 +1219,6 @@
         }
       },
       "places": {
-        "us_national_exact_k_frozen_register_fit": {
-          "blocks": true,
-          "error": null,
-          "verdict": {
-            "failures": [
-              "us_exact_k_frozen_register_fit: stand-in."
-            ],
-            "name": "exact_k_frozen_register_fit",
-            "passed": false
-          }
-        },
         "us_national_release_input_coverage": {
           "blocks": true,
           "error": null,
@@ -1320,7 +1267,6 @@
         "crashing_entries": [],
         "dry_run": false,
         "failing_entries": [
-          "us_national_exact_k_frozen_register_fit",
           "us_national_release_critical_target_fit",
           "us_national_release_gates",
           "us_national_release_input_coverage",
@@ -1336,7 +1282,6 @@
         "at": "the end",
         "blocking": [
           "us_national_ssi_take_up_final",
-          "us_national_exact_k_frozen_register_fit",
           "us_national_release_gates",
           "us_national_release_zero_support_targets",
           "us_national_release_critical_target_fit",
@@ -1362,14 +1307,6 @@
           "waived": false
         },
         "us_national_cps_educational_attainment": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
           "blocking": false,
           "details": {},
           "failures": [],
@@ -1483,14 +1420,6 @@
           "status": "not_applicable",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -1596,14 +1525,6 @@
           "status": "not_applicable",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -1659,14 +1580,6 @@
           "waived": false
         },
         "us_national_cps_educational_attainment": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
           "blocking": false,
           "details": {},
           "failures": [],
@@ -1874,14 +1787,6 @@
             "reason": "The base stage scales the column to the BEA total at the full file's weights; on a sample the total is off by the sample's error in it, and calibration moves the column."
           },
           "status": "failed",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
           "waived": false
         },
         "us_national_exact_k_puf_capital_gains_tail": {
@@ -2741,14 +2646,6 @@
           "status": "unreached",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -3525,14 +3422,6 @@
           "failures": [],
           "reduced_build_record": null,
           "status": "evidence_absent",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
           "waived": false
         },
         "us_national_exact_k_puf_capital_gains_tail": {
@@ -4326,14 +4215,6 @@
           "status": "unreached",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -4876,14 +4757,6 @@
           "status": "unreached",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "unreached",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -5281,14 +5154,6 @@
           "status": "unreached",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -5684,14 +5549,6 @@
           "status": "unreached",
           "waived": false
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -5948,14 +5805,6 @@
           "status": "failed",
           "waived": true
         },
-        "us_national_exact_k_frozen_register_fit": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
         "us_national_exact_k_puf_capital_gains_tail": {
           "blocking": false,
           "details": {},
@@ -6146,14 +5995,6 @@
           "waived": false
         },
         "us_national_cps_educational_attainment": {
-          "blocking": false,
-          "details": {},
-          "failures": [],
-          "reduced_build_record": null,
-          "status": "not_applicable",
-          "waived": false
-        },
-        "us_national_exact_k_frozen_register_fit": {
           "blocking": false,
           "details": {},
           "failures": [],
@@ -6399,14 +6240,6 @@
         "waived": false
       },
       "us_national_esi_premiums_export": {
-        "blocking": false,
-        "details": {},
-        "failures": [],
-        "reduced_build_record": null,
-        "status": "passed",
-        "waived": false
-      },
-      "us_national_exact_k_frozen_register_fit": {
         "blocking": false,
         "details": {},
         "failures": [],
@@ -7074,15 +6907,6 @@
         "verdict": {
           "failures": [],
           "name": "esi_premiums_signal",
-          "passed": true
-        }
-      },
-      "us_national_exact_k_frozen_register_fit": {
-        "blocks": false,
-        "error": null,
-        "verdict": {
-          "failures": [],
-          "name": "exact_k_frozen_register_fit",
           "passed": true
         }
       },
