@@ -47,6 +47,11 @@ from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
     with_acs_local_esi_premium_anchor,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    ACS_LOCAL_FARM_RENT_HOLDERS_KEY,
+    farm_rent_returns,
+    with_acs_local_farm_rent_holders,
+)
 from microcosm.build.us_runtime.acs_local_group_quarters_housing import (
     with_acs_local_group_quarters_housing,
 )
@@ -197,6 +202,7 @@ def build_optional_acs_multispine(
     tax_scale_predictors: bool = False,
     snap_asset_predictors: bool = False,
     dependent_income: bool = False,
+    farm_rent_holders: bool = False,
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
@@ -321,6 +327,11 @@ def build_optional_acs_multispine(
     ``dependent_income`` sets ACS dependents' income to their own answers
     after all tax items have been drawn, before pooling. Its receipt is
     ``provenance["acs_local_dependent_income"]``.
+    ``farm_rent_holders`` (the ACS local lane) takes farm rent off ACS returns
+    after the dependents' step, until gains and losses are each as common as on
+    ``base``'s returns, by the national base's own rule. ``base`` is read before
+    any fit. No later step reads farm rent, so no other column changes. Its
+    receipt is ``provenance["acs_local_farm_rent_holders"]``.
     ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
     local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
     wage and FLSA premium, and SCF car-loan functions on the ACS rows, in
@@ -418,6 +429,7 @@ def build_optional_acs_multispine(
                 "(microcosm#1712)."
             )
         require_acs_snap_asset_donor(base)
+    farm_rent_donor = farm_rent_returns(base) if farm_rent_holders else None
     raw_acs, loader_metadata = build_acs_pums_unit_frame(
         source,
         chunksize=chunksize,
@@ -480,8 +492,7 @@ def build_optional_acs_multispine(
             if donor_partner.isna().any() or (
                 not pd.api.types.is_bool_dtype(donor_partner.dtype)
                 and any(
-                    not isinstance(value, (bool, np.bool_))
-                    for value in donor_partner
+                    not isinstance(value, (bool, np.bool_)) for value in donor_partner
                 )
             ):
                 raise ValueError(
@@ -741,6 +752,15 @@ def build_optional_acs_multispine(
         )
         transferred = replace(transferred, frame=adjusted)
         del adjusted
+    farm_rent_receipt = None
+    if farm_rent_donor is not None:
+        # Local lane only: the draw gives farm rent to too many ACS returns.
+        # After the dependents' step, the last one that changes farm rent.
+        adjusted, farm_rent_receipt = with_acs_local_farm_rent_holders(
+            transferred.frame, farm_rent_donor
+        )
+        transferred = replace(transferred, frame=adjusted)
+        del adjusted, farm_rent_donor
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     weeks_deferrals_frame = None
     weeks_deferrals_fit_records = ()
@@ -964,6 +984,7 @@ def build_optional_acs_multispine(
         provenance["wic_take_up"] = _json_ready(wic_take_up_receipt)
     for key, receipt in (
         (ACS_LOCAL_DEPENDENT_INCOME_KEY, dependent_income_receipt),
+        (ACS_LOCAL_FARM_RENT_HOLDERS_KEY, farm_rent_receipt),
         ("acs_local_tips", tips_receipt),
         ("acs_local_overtime", overtime_receipt),
         ("acs_local_auto_loans", auto_loans_receipt),
@@ -973,9 +994,7 @@ def build_optional_acs_multispine(
     if status_inputs_receipt is not None:
         provenance["acs_local_status_inputs"] = status_inputs_receipt
     if coverage_receipt is not None:
-        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(
-            coverage_receipt
-        )
+        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(coverage_receipt)
     if se_health_receipt is not None:
         provenance["acs_local_se_health_premiums"] = _json_ready_mapping(
             se_health_receipt

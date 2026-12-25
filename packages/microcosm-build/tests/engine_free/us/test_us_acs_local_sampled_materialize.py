@@ -468,6 +468,7 @@ def _run_materialize(
         "_require_local_work_disability",
         "_require_local_income_transfer",
         "_require_local_dependent_income",
+        "_require_local_farm_rent_holders",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",

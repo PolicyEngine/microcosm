@@ -258,6 +258,10 @@ from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_gate_payload,
     acs_local_esi_premium_signal_gate,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    ACS_LOCAL_FARM_RENT_HOLDERS_KEY,
+    acs_local_farm_rent_holders_record_failures,
+)
 from microcosm.build.us_runtime.acs_local_hours import acs_local_hours_signal_gate
 from microcosm.build.us_runtime.acs_local_immigration import (
     ACS_LOCAL_IMMIGRATION_COLUMNS,
@@ -7307,6 +7311,7 @@ def do_materialize(
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_dependent_income(staging_summary)
+    _require_local_farm_rent_holders(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -8525,6 +8530,7 @@ def do_calibrate(args) -> None:
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_dependent_income(staging_summary)
+    _require_local_farm_rent_holders(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -9575,6 +9581,7 @@ def _write_calibrated_artifact(
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
     _require_local_dependent_income(staging_summary)
+    _require_local_farm_rent_holders(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
@@ -11587,6 +11594,31 @@ def finalize_reviewed_limitations(
             "calibration_blocker": False,
         },
         {
+            "id": "acs_farm_rent_holders",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": ["farm_rent_income"],
+            "reason": (
+                "The ACS asks about interest, dividends and rent together, so "
+                "nothing there says who has farm rent. The shared transfer draws "
+                "it for each ACS person and gives it to more returns than the "
+                "donor has. Staging takes it off ACS heads and spouses, one "
+                "return at a time in a seeded order that doesn't look at the "
+                "amounts, until gains and losses are each as common as on the "
+                "donor's returns, by weight. Dependents keep theirs, which is "
+                "part of their own investment answer "
+                "(acs_dependent_income_set_to_answers)."
+            ),
+            "treatment": (
+                "The acs_local_farm_rent_holders_signal gate counts the holders "
+                "on both spines before staging export. No target names farm rent, "
+                "so its total after calibration isn't fitted. A return that loses "
+                "farm rent keeps farm_rent_income_would_be_qualified, which has no "
+                "effect without an amount."
+            ),
+            "calibration_blocker": False,
+        },
+        {
             "id": "acs_spm_unit_adult_nonrelatives",
             "status": "reviewed_modeling_decision",
             "affected_spines": ["acs_2024_1yr"],
@@ -13035,6 +13067,26 @@ def _require_local_dependent_income(staging_summary: dict) -> dict:
     return staging_summary[ACS_LOCAL_DEPENDENT_INCOME_KEY]
 
 
+def _require_local_farm_rent_holders(staging_summary: dict) -> dict:
+    """The staging farm rent holder receipt, or refuse the staging run.
+
+    Staging takes farm rent off ACS returns until it's as common as on the
+    donor's and gates the shares before writing the H5. A summary without the
+    current rule's receipt and a passing gate comes from an earlier run, whose
+    ACS returns still hold every farm rent they drew.
+    """
+
+    failures = acs_local_farm_rent_holders_record_failures(staging_summary)
+    if failures:
+        raise SystemExit(
+            "The staging summary records no passing ACS farm rent holder step: "
+            "more ACS returns than the donor's share could keep farm rent. "
+            f"{' '.join(failures)} Re-run staging "
+            "(tools/build_us_acs_multispine_base.py) with the current builder."
+        )
+    return staging_summary[ACS_LOCAL_FARM_RENT_HOLDERS_KEY]
+
+
 def _require_local_pensions(
     staging_summary: dict, person_columns: Sequence[str] | None = None
 ) -> None:
@@ -13525,6 +13577,7 @@ def do_finalize(args) -> None:
     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
     _require_local_immigration(staging_summary)
     _require_local_dependent_income(staging_summary)
+    _require_local_farm_rent_holders(staging_summary)
     _require_staging_engine(staging_summary)
     _require_current_calibration(identity, diagnostics, stage="finalize")
     if "target_roles_sha256" in identity:
@@ -14468,6 +14521,7 @@ def do_package(
     staging_orchestration = _require_uncapped_staging(staging_summary)
     _require_local_immigration(staging_summary)
     _require_local_dependent_income(staging_summary)
+    _require_local_farm_rent_holders(staging_summary)
     _require_staging_engine(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
     _require_full_rung(identity)

@@ -442,6 +442,19 @@
           "calibration_blocker": false
         },
         {
+          "id": "acs_farm_rent_holders",
+          "status": "reviewed_modeling_decision",
+          "affected_spines": [
+            "acs_2024_1yr"
+          ],
+          "columns": [
+            "farm_rent_income"
+          ],
+          "reason": "The ACS asks about interest, dividends and rent together, so nothing there says who has farm rent. The shared transfer draws it for each ACS person and gives it to more returns than the donor has. Staging takes it off ACS heads and spouses, one return at a time in a seeded order that doesn't look at the amounts, until gains and losses are each as common as on the donor's returns, by weight. Dependents keep theirs, which is part of their own investment answer (acs_dependent_income_set_to_answers).",
+          "treatment": "The acs_local_farm_rent_holders_signal gate counts the holders on both spines before staging export. No target names farm rent, so its total after calibration isn't fitted. A return that loses farm rent keeps farm_rent_income_would_be_qualified, which has no effect without an amount.",
+          "calibration_blocker": false
+        },
+        {
           "id": "acs_spm_unit_adult_nonrelatives",
           "status": "reviewed_modeling_decision",
           "affected_spines": [

@@ -32,6 +32,9 @@ from microcosm.build.us_runtime import spm_measurement_gate
 from microcosm.build.us_runtime.acs_local_dependent_income import (
     ACS_LOCAL_DEPENDENT_INCOME_METHOD,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    ACS_LOCAL_FARM_RENT_HOLDERS_METHOD,
+)
 from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     load_reviewed_fill_consumer_register,
     reviewed_fill_register_failures,
@@ -1484,6 +1487,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "acs_work_disability_inputs",
         "acs_local_ssi_medicaid_take_up",
         "acs_dependent_income_set_to_answers",
+        "acs_farm_rent_holders",
         "acs_spm_unit_adult_nonrelatives",
         "acs_snap_receipt_anchor",
         "acs_household_vehicle_value_default",
@@ -1498,6 +1502,11 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert "employment_income_before_lsr" not in dependent["columns"]
     assert "dependents' capital gains are zero" in dependent["reason"]
     assert "acs_local_dependent_income_signal" in dependent["treatment"]
+    farm = by_id["acs_farm_rent_holders"]
+    assert farm["columns"] == ["farm_rent_income"]
+    assert "each as common as on the donor's returns, by weight" in farm["reason"]
+    assert "acs_local_farm_rent_holders_signal" in farm["treatment"]
+    assert "No target names farm rent" in farm["treatment"]
     # microcosm#1023: adult nonrelatives' own SPM units are a reviewed method.
     spm_units = by_id["acs_spm_unit_adult_nonrelatives"]
     assert spm_units["status"] == "reviewed_modeling_decision"
@@ -3244,18 +3253,23 @@ def _older_cards(summary: dict) -> str:
     return "card_follows_status is missing.*Re-run staging"
 
 
-@pytest.mark.parametrize("older_cards", [False, True])
+@pytest.mark.parametrize("older", ["before-1020", "cards", "farm-rent"])
 def test_materialize_refuses_an_older_staging_before_hashing_it(
-    tmp_path, monkeypatch, older_cards
+    tmp_path, monkeypatch, older
 ) -> None:
     """The refusal comes before the staging H5 is hashed or loaded, for a run
-    from before #1020 and for one whose ACS cards don't follow the status."""
+    from before #1020, for one whose ACS cards don't follow the status and for
+    one whose ACS returns keep every farm rent they drew."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
     (tmp_path / "staging.h5").write_bytes(b"staging")
-    summary = _staging_immigration_summary() if older_cards else {}
-    reason = _older_cards(summary) if older_cards else "Re-run staging"
+    if older == "before-1020":
+        summary, reason = {}, "Re-run staging"
+    else:
+        summary = _staging_spm_unit_summary()
+        spoil = {"cards": _older_cards, "farm-rent": _every_drawn_farm_rent}[older]
+        reason = spoil(summary)
     (tmp_path / "staging.summary.json").write_text(
         json.dumps({"reviewed_engine_input_nulls": [{"entity": "person"}], **summary})
     )
@@ -3508,10 +3522,38 @@ def _dependent_income_summary(**overrides) -> dict:
     }
 
 
-def _staging_dependent_income_summary(**overrides) -> dict:
-    """A current staging run through the ACS dependents' own answers."""
+def _farm_rent_holders_summary(**overrides) -> dict:
+    holders = {
+        "tax_units": {"positive": 2, "negative": 1},
+        "weighted_tax_units": {"positive": 20.0, "negative": 10.0},
+        "rates": {"positive": 0.02, "negative": 0.01},
+    }
+    return {
+        "acs_local_farm_rent_holders": {
+            "method": ACS_LOCAL_FARM_RENT_HOLDERS_METHOD,
+            "donor": copy.deepcopy(holders),
+            "acs_before": copy.deepcopy(holders),
+            "acs_after": copy.deepcopy(holders),
+        },
+        "acs_local_farm_rent_holders_gate": {
+            "name": "acs_local_farm_rent_holders_signal",
+            "passed": True,
+            "failures": [],
+        },
+        **overrides,
+    }
 
-    return {**_staging_income_summary(), **_dependent_income_summary(), **overrides}
+
+def _staging_dependent_income_summary(**overrides) -> dict:
+    """A current staging run through the ACS dependents' own answers and the
+    farm rent step after them."""
+
+    return {
+        **_staging_income_summary(),
+        **_dependent_income_summary(),
+        **_farm_rent_holders_summary(),
+        **overrides,
+    }
 
 
 @pytest.mark.parametrize(
@@ -3541,6 +3583,36 @@ def test_consumers_refuse_a_staging_run_without_dependents_answers(summary) -> N
         module._require_local_dependent_income(summary)
 
 
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {},
+        _farm_rent_holders_summary(acs_local_farm_rent_holders=None),
+        _farm_rent_holders_summary(acs_local_farm_rent_holders={}),
+        _farm_rent_holders_summary(acs_local_farm_rent_holders_gate=None),
+        _farm_rent_holders_summary(
+            acs_local_farm_rent_holders_gate={"passed": False, "failures": ["x"]}
+        ),
+    ],
+    ids=[
+        "staging-before-the-step",
+        "no-receipt",
+        "empty-receipt",
+        "no-gate",
+        "failed-gate",
+    ],
+)
+def test_consumers_refuse_a_staging_run_with_every_drawn_farm_rent(summary) -> None:
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match="farm rent holder step.*Re-run"):
+        module._require_local_farm_rent_holders(summary)
+    current = _farm_rent_holders_summary()
+    assert (
+        module._require_local_farm_rent_holders(current)
+        is current["acs_local_farm_rent_holders"]
+    )
+
+
 @pytest.mark.parametrize("output", [None, {}, {"sha256": "b" * 64}])
 def test_a_summary_covers_only_the_staging_file_it_records(output) -> None:
     module = _load_tool_module()
@@ -3552,6 +3624,13 @@ def test_a_summary_covers_only_the_staging_file_it_records(output) -> None:
 def _older_dependents_step(summary: dict) -> str:
     summary["acs_local_dependent_income"]["method"] = "own_answers_v1"
     return "no passing ACS dependent income step"
+
+
+def _every_drawn_farm_rent(summary: dict) -> str:
+    """A staging run from before farm rent was held to the donor's share."""
+
+    del summary["acs_local_farm_rent_holders"]
+    return "no passing ACS farm rent holder step.*Re-run staging"
 
 
 def _another_staging_file(summary: dict) -> str:
@@ -3570,6 +3649,7 @@ def _another_staging_engine(summary: dict) -> str:
     [
         _older_cards,
         _older_dependents_step,
+        _every_drawn_farm_rent,
         _another_staging_file,
         _another_staging_engine,
     ],
@@ -3577,9 +3657,10 @@ def _another_staging_engine(summary: dict) -> str:
 def test_the_last_stages_refuse_staging_without_dependents_answers(
     tmp_path, monkeypatch, stage, spoil
 ) -> None:
-    """Both stages state that dependents hold their own answers and that every
-    card follows the status, so a resumed run can't reach them on staging that
-    doesn't show it, or that another policyengine-us made."""
+    """Both stages state that dependents hold their own answers, that every card
+    follows the status and that farm rent is held to the donor's share, so a
+    resumed run can't reach them on staging that doesn't show it, or that
+    another policyengine-us made."""
 
     module = _load_tool_module()
     if stage == "finalize":
@@ -3619,6 +3700,7 @@ def _no_dependents_step(summary: dict) -> str:
         _older_cards,
         _no_dependents_step,
         _older_dependents_step,
+        _every_drawn_farm_rent,
         _another_staging_file,
         _another_staging_engine,
     ],
@@ -6855,6 +6937,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
                 **_staging_immigration_summary(),
                 **_dependent_income_summary(),
+                **_farm_rent_holders_summary(),
                 "output": {"sha256": module._sha256(staging)},
                 "engine_versions": _this_engine(module),
             }
@@ -7503,6 +7586,7 @@ def _package_args_before_evidence(
         "acs_local_ssi_disability": _staged_ssi_criteria(),
         **_staging_immigration_summary(),
         **_dependent_income_summary(),
+        **_farm_rent_holders_summary(),
         "output": {"sha256": module._sha256(staging)},
         "engine_versions": _this_engine(module),
     }
@@ -7607,6 +7691,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
                 **_staging_immigration_summary(),
                 **_dependent_income_summary(),
+                **_farm_rent_holders_summary(),
                 "output": {"sha256": module._sha256(staging)},
                 "engine_versions": _this_engine(module),
             }
@@ -8124,6 +8209,7 @@ def _finalize_args(module, tmp_path: Path):
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
                 **_staging_immigration_summary(),
                 **_dependent_income_summary(),
+                **_farm_rent_holders_summary(),
                 "output": {"sha256": module._sha256(staging)},
                 "engine_versions": _this_engine(module),
             }
@@ -12459,6 +12545,7 @@ def _write_calibrated(
         "_require_local_work_disability",
         "_require_local_income_transfer",
         "_require_local_dependent_income",
+        "_require_local_farm_rent_holders",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
@@ -14339,6 +14426,7 @@ def _run_materialize_for_outputs(
         "_require_local_work_disability",
         "_require_local_income_transfer",
         "_require_local_dependent_income",
+        "_require_local_farm_rent_holders",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",

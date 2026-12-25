@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,10 @@ from microcosm.build.stage_resource_use import (
 )
 from microcosm.build.us_runtime.acs_local_dependent_income import (
     with_acs_local_dependent_income,
+)
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    farm_rent_returns,
+    with_acs_local_farm_rent_holders,
 )
 from microcosm.build.us_runtime.acs_sources import (
     AcsSourceArtifact,
@@ -356,6 +361,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     # household SNAP receipt (microcosm#1712).
     snap_asset_receipt = {"issue": "microcosm#1712", "fits": 1}
     dependent_receipt = {"dependents_15_plus": 0}
+    farm_rent_receipt = {"people_cleared": 1}
     # What build_optional_acs_multispine records for the native FS receipt
     # anchor (microcosm#1022).
     anchor_receipt = {"issue": "microcosm#1022", "snap": {"units_anchored": 1}}
@@ -509,6 +515,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
                 "acs_local_tax_scale_predictors": tax_scale_receipt,
                 "acs_local_snap_asset_predictors": snap_asset_receipt,
                 "acs_local_dependent_income": dependent_receipt,
+                "acs_local_farm_rent_holders": farm_rent_receipt,
                 "acs_local_receipt_anchors": anchor_receipt,
                 "acs_local_status_inputs": status_receipt,
                 "acs_local_se_health_premiums": se_health_receipt,
@@ -596,6 +603,17 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
             name="acs_local_dependent_income_signal",
             passed=True,
             details={"dependents_15_plus": 0},
+        )
+
+    def fake_farm_rent_gate(frame, *, acs_rows, receipt):
+        assert frame is ssi_filled
+        assert receipt is farm_rent_receipt
+        assert acs_rows.tolist() == [False, True]
+        order.append("farm_rent_gate")
+        return GateResult(
+            name="acs_local_farm_rent_holders_signal",
+            passed=True,
+            details={"acs": {}},
         )
 
     def fake_sipp_load(path, *, time_period):
@@ -788,6 +806,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     )
     monkeypatch.setattr(
         builder, "acs_local_dependent_income_signal_gate", fake_dependent_gate
+    )
+    monkeypatch.setattr(
+        builder, "acs_local_farm_rent_holders_signal_gate", fake_farm_rent_gate
     )
     monkeypatch.setattr(
         builder,
@@ -1006,6 +1027,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "tax_scale_predictors": True,
         "snap_asset_predictors": True,
         "dependent_income": True,
+        "farm_rent_holders": True,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,
@@ -1045,6 +1067,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "ssi_disability_gate",
         "voluntary_filing",
         "dependent_gate",
+        "farm_rent_gate",
         "null_audit",
         "esi_premium_gates",
         "write",
@@ -1128,6 +1151,13 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "passed": True,
         "failures": [],
         "details": dependent_receipt,
+    }
+    assert summary["acs_local_farm_rent_holders"] == farm_rent_receipt
+    assert summary["acs_local_farm_rent_holders_gate"] == {
+        "name": "acs_local_farm_rent_holders_signal",
+        "passed": True,
+        "failures": [],
+        "details": {"acs": {}},
     }
     assert captured["ssi_donor_base"] is base
     assert captured["sipp_load"] == (sipp_path, 2024)
@@ -1588,6 +1618,29 @@ def test_dependent_income_mismatch_aborts_staging() -> None:
     result.frame = frame.with_columns("person", taxable_interest_income=[1.0, 299.99])
     with pytest.raises(SystemExit, match="dependent income gate failed.*investment"):
         builder._require_local_dependent_income(result)
+
+
+def test_excess_farm_rent_aborts_staging() -> None:
+    builder = _load_builder_module()
+    spines = ("asec_puf", "acs_2024_1yr")
+    drawn = _frame(spines=spines).with_columns(
+        "person", tax_unit_role_input=["HEAD", "HEAD"], farm_rent_income=[0.0, 5.0]
+    )
+    returns = farm_rent_returns(drawn)
+    donor = replace(returns, amounts=returns.amounts[:1], weights=returns.weights[:1])
+    # The step sees the ACS rows alone. Here both rows go in, and only the ACS
+    # row holds farm rent.
+    frame, receipt = with_acs_local_farm_rent_holders(drawn, donor)
+    result = SimpleNamespace(frame=frame, provenance={})
+    with pytest.raises(SystemExit, match="no farm rent holder receipt"):
+        builder._require_local_farm_rent_holders(result)
+    result.provenance["acs_local_farm_rent_holders"] = receipt
+    entries = builder._require_local_farm_rent_holders(result)
+    assert entries["acs_local_farm_rent_holders"] is receipt
+    assert entries["acs_local_farm_rent_holders_gate"]["passed"]
+    result.frame = drawn
+    with pytest.raises(SystemExit, match="holder gate failed.*positive"):
+        builder._require_local_farm_rent_holders(result)
 
 
 def test_tax_scale_predictor_gate_failures_abort_staging(monkeypatch) -> None:

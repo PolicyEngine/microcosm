@@ -342,6 +342,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # The local dependent rule runs before pooling. Its gate takes a
         # caller-supplied mask and reads no source tags.
         "acs_local_dependent_income.py",
+        # The local farm rent step runs right after it, on the ACS-only frame.
+        # Its gate takes a caller-supplied mask too, and it reads no source tags.
+        "acs_local_farm_rent_holders.py",
         # Local-lane weeks unemployed and retirement deferrals of ACS rows
         # (#1720): a one-pass transfer plan on the donor's ASEC role after the
         # shared transfer, on the ACS-only frame before pooling; tag-free (it
