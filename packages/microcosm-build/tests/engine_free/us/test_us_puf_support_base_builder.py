@@ -236,6 +236,15 @@ def _raw_asec_frame() -> Frame:
     person["A_LINENO"] = np.asarray([1, 2, 1], dtype=np.int64)
     person["A_AGE"] = np.asarray([31, 29, 50], dtype=np.int64)
     person["PERRP"] = np.asarray([40, 43, 41], dtype=np.int64)
+    for column, values in {
+        "FIN_VAL": [0, 900, 0],
+        "SRVS_VAL": [0, 0, 6_000],
+        "SUR_SC1": [0, 0, 6],
+        "SUR_SC2": [0, 0, 0],
+        "SUR_VAL1": [0, 0, 6_000],
+        "SUR_VAL2": [0, 0, 0],
+    }.items():
+        person[column] = np.asarray(values, dtype=np.int64)
     tables["person"] = person
     return Frame(
         tables,

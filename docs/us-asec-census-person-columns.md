@@ -299,3 +299,83 @@ A frame built before this change lacks `PERRP`, with three distinct outcomes:
 - **Raw stage and `--base-h5` inputs fail closed.** The schema-v4 raw loader rejects the old `asec_raw_stage` pin (which the US spec has pinned since 2026-08-17) and any pre-#38 raw checkpoint lacking `PERRP`. Any `--base-h5` base exported before #38 is likewise refused: the PUF support-base builder reruns `relationship_inputs` on it and fails, and the national release refuses it either in the stage (generic base) or in `us_relationship_inputs_signal_gate` (stacked-pool base, including the release's default published national build).
 - **Resumed multispine pool checkpoints recompute stale stages.** When `build_us_multispine_pool` resumes from an `assembled`, `transferred` or `simulated` checkpoint that already carries `is_household_head` without `is_unmarried_partner_of_household_head`, it ignores the stale checkpoint and recomputes those stages rather than reusing it (pre-operator `assembled` checkpoints remain valid).
 - **ACS local simulations withhold the missing input at `False`.** The ACS local lane loads its donor base without rerunning `relationship_inputs`. When that base lacks `is_unmarried_partner_of_household_head`, staging leaves the flag off both spines (`withheld_native_inputs` in `us_source_coverage.json` and `reviewed_limitations`) so ACS local simulations use `False` for the missing `is_unmarried_partner_of_household_head` input when calculating `spm_unit_head_spouse_earned_cap`. A fresh base built from the pinned inputs and Census members, as Route A builds for each commit, carries the flag.
+
+## Columns added for survivor income and outside help
+
+Added 2026-12-25. The CPS asks every person 15 and over about income after a
+death and about money from people outside the household. No pinned input
+carries either answer, the 2025 file included, so the restoration appends six
+columns for every pooled vintage. `us_runtime/survivor_income.py` reads them.
+
+| column | restored | what the build does with it |
+|---|---|---|
+| `FIN_VAL` | yes | `financial_assistance`, on every survey-based record |
+| `SRVS_VAL` | yes | the total that a person's two sources are held to |
+| `SUR_SC1`, `SUR_SC2` | yes | what each source is (below) |
+| `SUR_VAL1`, `SUR_VAL2` | yes | the amount of each source |
+
+The Census API codebooks for survey years 2024, 2025 and 2026
+(`api.census.gov/data/<year>/cps/asec/mar/variables/<column>.json`) list the
+same eleven codes for both source columns.
+`tests/fixtures/us_cps_survivor_codebooks.json` keeps the eighteen answers with
+their hashes, and a test holds the build's list to them.
+
+| code | Census label | where the money goes |
+|---|---|---|
+| 0 | none or niu | nowhere |
+| 1 | company or union survivor pension | private pension |
+| 2 | Federal Government | public pension, and its federal part |
+| 3 | US Military Retirement survivor pension | public pension |
+| 4 | state or local gov't survivor pension | public pension |
+| 5 | US Railroad Retirement survivor pension | public pension |
+| 6 | worker compensation survivor | `survivor_benefits` |
+| 7 | black lung | `survivor_benefits` |
+| 8 | Regular payments from estates or trusts | `estate_income` |
+| 9 | regular payments from annuities or paid-up life insurance | private pension |
+| 10 | Other or don't know | `survivor_benefits` |
+
+**Two halves.** The `eligibility_inputs` stage writes `financial_assistance` and
+`survivor_benefits` before the support clone, so a record's tax-file copy
+inherits both. The pensions and estate income go to the survey half alone,
+after the copies are final (`with_us_survivor_income_by_source`). A copy's
+pension and estate lines are amounts from tax returns, which hold a survivor's
+pension already. Pensions are split into their taxable and tax-exempt leaves by
+the same fixed share as every other CPS pension. Nothing is drawn.
+
+**Answers that don't fit.** The parts always add up to `SRVS_VAL`:
+
+- an amount without a code counts as code 10;
+- a code without an amount adds nothing;
+- if the two amounts add up to less than `SRVS_VAL`, the rest counts as code 10;
+- if they add up to more, both are scaled down to it.
+
+The base summary's `survivor_income_by_source` counts the people each rule
+meets.
+
+**Dollar year.** Each amount stays in the dollars of the record's own income
+year, like every other CPS income in the pooled tables
+([`us-asec-source-pins.md`](us-asec-source-pins.md), "Money"). A restatement of
+survey incomes to the target year has to name `FIN_VAL`, `SRVS_VAL`, `SUR_VAL1`
+and `SUR_VAL2`, or the inputs and lines they fill.
+
+**Files built before.** A file from before this change carries neither input
+and none of the six columns. Nothing refuses it for that:
+
+- the eligibility stage and the survey-half step leave it as it is, and their
+  gate asks for neither input;
+- the release's input-coverage and eCPS-parity checks grade it without the two
+  inputs and record the reason. A file with either input, or any of the six
+  columns, must carry both inputs with signal;
+- the L0 export's list of required columns doesn't name them.
+
+The raw-stage checkpoint is not such a file. It is a base build's own
+intermediate, and a base resumed from an old one would lack both inputs, so its
+schema version moves to 7 and an older one is refused.
+
+**ACS rows.** The ACS asks neither item on its own. `OIP` includes money from
+people outside the household, and `RETP` includes survivor income, each inside
+a combined amount. The state file's ACS rows therefore take 0 for both inputs
+once its base carries them, and need an entry in
+`acs_local_reviewed_fill_consumers.yaml`. To carry them there, the local income
+pass has to draw both from the survey half with its other transfers, and the
+amounts already drawn from `OIP` and `RETP` have to leave room for them.

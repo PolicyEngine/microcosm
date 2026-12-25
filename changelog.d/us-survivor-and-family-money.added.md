@@ -1,0 +1,5 @@
+Carry survivor income and help from outside the household into the US file.
+
+The base step reads six more columns from Census's person file for every CPS year: financial assistance from people outside the household, and survivor income with its sources. Outside help becomes `financial_assistance`. Survivor income from workers' compensation, black lung or an unnamed source becomes `survivor_benefits`. On the survey half, survivors' pensions and annuities go to private or public pensions and estate or trust payments to estate income; the tax-file copies keep the pension and estate lines they have. The two reviewed exclusions go.
+
+This reaches widowed people and people whom family or friends outside the home support, and the programs that count these incomes, such as SSI, SNAP and the SPM's resources. No value is drawn. Files built before the change keep working, and the release checks record that they lack both inputs. `reform_validation.json` compares outside help with Census's published total and stops nothing. The raw-stage checkpoint moves to schema version 7.
