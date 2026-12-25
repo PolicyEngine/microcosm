@@ -14293,16 +14293,21 @@ def _run_materialize_for_outputs(
 #: e97a918a7 with this test's stand-ins, before the take-up steps'
 #: callables took a mask and columns. A pooled configuration writes what
 #: the serial one of its fraction and --hh-chunk writes.
+#: microcosm#2373 moves the ACA assignment and receipt, by the full-price
+#: stayers' yes and the texts that describe it. The SNAP receipt, the target
+#: matrix and the household AGI move only because the stand-ins draw their
+#: values from a digest of every column they are handed, the yes included:
+#: with a stay rate of zero and the earlier texts, every digest is the old one.
 _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     "f001": {
         "acs_local_aca_take_up": (
-            "404c3b682fdc5f76fb3959dcad70127510ba480f313eb141ba81315fc823d794"
+            "049c826a6d49ade30ea400eee2b44a4779614c437c5a890ae3b3b4569f2007cf"
         ),
         "acs_local_aca_take_up.npz": (
-            "d4a0343f91f91cd369c817f02aa3c335e1c5c99e9e398ea7b8c955d22f81c761"
+            "c7c0944ce91b9dea975c9f63b63b6d7840f086162f8637bb42d3f19f730d6b63"
         ),
         "acs_local_snap_take_up": (
-            "e92803a87157d694ef76b2a353c418fc93d2fab4e019f795ade6287b84b5a6cf"
+            "4f93f1f4f412c2f833985b43171bdbc06d93b35335b2be7217877418344f2ff9"
         ),
         "acs_local_snap_take_up.npz": (
             "b7f9d743b927a2119ad0fc33c5b36f858b6c4197816c97b47c1c0d76791e8db4"
@@ -14323,7 +14328,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "bef33c2678dda2814631cc27bdae5bd7aad319aa33c258bf73d9be965c687972"
         ),
         "target_matrix.npz": (
-            "37a61b2847bec46bf545b3f6176e2c24bc3dd1ce809a501b5b6c4f3c52eb47a9"
+            "bce063a0a36cb96bd1feabd9fc1de04ea207c1c58a38be320e5cc71a1aa7706b"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -14334,7 +14339,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f004": {
         "acs_local_aca_take_up": (
-            "9f129a866b5aa65463f49b1c180e4523300b0fca094770fdaa59c87c7bf2536d"
+            "bee309aee0a6c538bb7b77a5935d5cf07a671f3088776f7751869c5d0a5b4f32"
         ),
         "acs_local_aca_take_up.npz": (
             "eb9aaaa659cdf0a84b6036ef18c232557c269b1524b770aad36c31348c58bcaf"
@@ -14372,13 +14377,13 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f010": {
         "acs_local_aca_take_up": (
-            "1839cad6fd12ad66c77e1b435f22b35ebc19f226a0ff24a8b94351d864e0e26e"
+            "fe354c7e0f606627582794558d362b972dbf73979555f1264987bbab6e20c2c3"
         ),
         "acs_local_aca_take_up.npz": (
-            "92471f51147d193aebfdc39a792552461460961289106b398b8aecad0af062fc"
+            "44eeb0a75d0dc00a787196b7861e459f71f45a3bb7a0aff8c3e47c6ebcdeceb6"
         ),
         "acs_local_snap_take_up": (
-            "6cd3cd629306d7ee76c0e05870064588a442a47dfb63f38988beb6e5791aa82a"
+            "2c62f3fb7c7b4424275a08a2bda1bf904f296b634fe71b064bd5c5825dea3ed8"
         ),
         "acs_local_snap_take_up.npz": (
             "596cd3a208db3940eba2ff608c7e1676c9117db3b0fe2454d6df40d66f51a6f2"
@@ -14399,7 +14404,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "1c6cef22aa8055e23d4b582c1ad39f21d20ab395638177c10754ce895a8c1513"
         ),
         "target_matrix.npz": (
-            "383b1f468f66e9b694e9db2800fba574fbb2f5a661608c7900c32bdfee1b8063"
+            "536f441dcd2cdc1f463dcc577071d9a22a136d9ffaef263a356e9e8bc1d481c4"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -14410,13 +14415,13 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f025": {
         "acs_local_aca_take_up": (
-            "2b73a267633efd644289bcbe6b3f9d21ca069314b872476c62a526d66e0c42c6"
+            "817afead6d69983f441a181f2a0032bd907072d0536d092caf54dd491b7d7374"
         ),
         "acs_local_aca_take_up.npz": (
-            "eef0ad69a13871879fc4c5146c4a24778682284ef991989ff77a848a90e67de5"
+            "9ffdfc0633b503575a29e6f89e830a538d8eb250635ac05d6025c4d76c7c4f4e"
         ),
         "acs_local_snap_take_up": (
-            "ca5fb19bca7dfcf75c7b8e202f2194d244510e41fd6094b73368816fff217188"
+            "d03953ac7aa1a3ad1a5c67c90e5163f93d68cf1f8360abf89680f7edc7b130d4"
         ),
         "acs_local_snap_take_up.npz": (
             "af68d5b2a618d5dc8c9a65bf15b1eea6d464fa15b47ef60957938c710a0e25b1"
@@ -14437,7 +14442,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "262e9d0c0b04cd34c8631cbf3cd4b6c152083ebaed3a439b6810006ad07db5b7"
         ),
         "target_matrix.npz": (
-            "3758eb0675d59263a4f4352e663f8a9421158e21c5060c949fac5eb81dda04a2"
+            "b8fceb34d6a10d9f924574f882167297036900544ff58408631e28b3c54aa165"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -14448,13 +14453,13 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "f100": {
         "acs_local_aca_take_up": (
-            "a14b0adcefb1d17c7a0c7aa840a7a92f1f73606e558aee9b5dfc1314d9622109"
+            "4608fd422f291916fba556de8a74dd2fb9b6b119919095fc8681146a24e9a72a"
         ),
         "acs_local_aca_take_up.npz": (
-            "3412a852942d07c678374632659eefb1b95f19b0872f1a99071b78496b22e830"
+            "fa05684e81f324bb1032b2a2eb18ddf7404126f3dbb95e650b059cd336661a26"
         ),
         "acs_local_snap_take_up": (
-            "6f8635668c45910f126c776bd900583a9d0b48828f39049a2352951a18187748"
+            "d1b68d6344ef7be876a8e1a38daa38c4773d064c2fa3fbb77b491aece7414d78"
         ),
         "acs_local_snap_take_up.npz": (
             "7ad83b2e937865be2fe0565f3a42f251bebef5b821703622d51e867099ba3008"
@@ -14475,7 +14480,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "1a30904922bee74060d8beb8338d26367274678f6bed4b2628727ca75da544e4"
         ),
         "target_matrix.npz": (
-            "db3d84bde3d9a41fb4b367b390be3705022146f4b8506a567cb5d392fc0899f0"
+            "5e71365fbfbf84d32206dc8b44a3c4c26fe6c2b4939871f565259d3261b26c18"
         ),
         "target_registry.json": (
             "b014a6b19f950d9e12f7dfea7bb878c3a46f1006dfcd60cf4ff28bd2babcb8e9"
@@ -14486,13 +14491,13 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     },
     "county-f025": {
         "acs_local_aca_take_up": (
-            "2b73a267633efd644289bcbe6b3f9d21ca069314b872476c62a526d66e0c42c6"
+            "817afead6d69983f441a181f2a0032bd907072d0536d092caf54dd491b7d7374"
         ),
         "acs_local_aca_take_up.npz": (
-            "eef0ad69a13871879fc4c5146c4a24778682284ef991989ff77a848a90e67de5"
+            "9ffdfc0633b503575a29e6f89e830a538d8eb250635ac05d6025c4d76c7c4f4e"
         ),
         "acs_local_snap_take_up": (
-            "ca5fb19bca7dfcf75c7b8e202f2194d244510e41fd6094b73368816fff217188"
+            "d03953ac7aa1a3ad1a5c67c90e5163f93d68cf1f8360abf89680f7edc7b130d4"
         ),
         "acs_local_snap_take_up.npz": (
             "af68d5b2a618d5dc8c9a65bf15b1eea6d464fa15b47ef60957938c710a0e25b1"
@@ -14519,7 +14524,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "9ca5bf57cf61e854ef493b3414d1e7c716988e4fc714837da2203b85ab48e480"
         ),
         "household_agi": (
-            "6beccf855cdd78c176825c30747d97af229bf2df7d628bf7f23816dc9b938bd7"
+            "0c469ceff1d636e249182ed769b35e491189d232315ff1d505e29813fef735d6"
         ),
         "reviewed_null_fills.json": (
             "4aa1205411b8f1e04576884bcb812619923f797c62d9483b45b03c8fd6f31251"
@@ -14528,7 +14533,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "895d55c18c6df87a3c7d63069df504daba48e6ff845b93c4d01c7e31a3a069bb"
         ),
         "target_matrix.npz": (
-            "a707af90c5abc21ce9b17d658b58110b8c8ba1e9d9dbcacd03a1d79bc0761ad9"
+            "e16e1f64d908ca7e0e0896bb34139a56794d214402c4abc883b2322111d1bb0c"
         ),
         "target_registry.json": (
             "5d34dbd120e2b06d6eb35058e9f6775548537980e2bfc69d9115e4ee4a6bf4cc"
