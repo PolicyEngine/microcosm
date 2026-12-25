@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from itertools import combinations, product
 from pathlib import Path
 
 import numpy as np
@@ -478,6 +479,30 @@ def _printed(person, seeker, other, final, alone, weights, figures):
         figures.add("after", row, ("percent",), _split(counted, among))
         return row
 
+    ages = [(0, 25), (25, 50), (50, 60), (60, 200)]
+    german = (person["community_code"] == "german").to_numpy(dtype=bool)
+    everybody = np.ones(len(person), dtype=bool)
+    # Every answer that a figure below or a mark splits people by.
+    answers = [
+        [code == number for number in CODES],
+        [status == name for name in STATUSES],
+        [region == name for name in REGIONS],
+        [sex == name for name in SEXES],
+        [(age >= first) & (age < last) for first, last in ages],
+        _split(alone, everybody),
+        _split(weeks < 13, everybody),
+        _split(hours > 0, everybody),
+        _split(german, everybody),
+    ]
+    profit = None
+    if all(name in person for name in PROFIT_FLAGS):
+        nonfarm, farm = (_flag(person, name) for name in PROFIT_FLAGS)
+        profit = nonfarm | farm
+        answers.append(_split(profit, everybody))
+    for answer in answers:
+        for group in (seeker, other):
+            figures.parts("after", [group & part for part in answer])
+
     printed = {
         "everybody_paid_before_calibration": count(
             final,
@@ -496,17 +521,14 @@ def _printed(person, seeker, other, final, alone, weights, figures):
             name: count(group & (status == name), words)
             for name, words in STATUSES.items()
         }
-        figures.parts("after", [group & (code == number) for number in CODES])
-        figures.parts("after", [group & (status == name) for name in STATUSES])
-        figures.parts("after", [group & (region == name) for name in REGIONS])
-        figures.parts("after", [group & (sex == name) for name in SEXES])
         figures.parts("before", [group & (region == name) for name in REGIONS])
         figures.parts("before", [group & (sex == name) for name in SEXES])
-        figures.parts("after", _split(alone, group))
-    ages = [(0, 25), (25, 50), (50, 60), (60, 200)]
-    figures.parts(
-        "after", [seeker & (age >= first) & (age < last) for first, last in ages]
-    )
+        # Two answers can decide a third: under 25, a jobseeker has code 1 or 3. So a
+        # subtraction can give a group that two answers make together. List them all.
+        for one, two in combinations(answers, 2):
+            figures.parts(
+                "after", [group & first & second for first, second in product(one, two)]
+            )
     looked = seeker & (code == 1)
     printed["looked_for_fewer_than_13_weeks"] = count(
         looked & (weeks < 13),
@@ -548,21 +570,17 @@ def _printed(person, seeker, other, final, alone, weights, figures):
         figures.parts("after", _split(age < 25, here))
     figures.parts("after", [seeker & (age < 25) & (region == r) for r in REGIONS])
     printed["under_25_by_region"] = young
-    german = seeker & (person["community_code"] == "german").to_numpy(dtype=bool)
     printed["german_speaking_community"] = count(
-        german,
+        seeker & german,
         "Jobseekers in the German-speaking Community",
         "jobseekers_german_speaking_community",
         note="Expect too many: the Walloon rate is applied there.",
     )
     figures.parts("after", _split(german, seeker & (region == "BE3")))
     label = "Recipients with US self-employment profit"
-    if all(name in person for name in PROFIT_FLAGS):
-        nonfarm, farm = (_flag(person, name) for name in PROFIT_FLAGS)
-        printed["with_us_self_employment_profit"] = count(
-            final & (nonfarm | farm), label
-        )
-        figures.parts("after", _split(nonfarm | farm, final))
+    if profit is not None:
+        printed["with_us_self_employment_profit"] = count(final & profit, label)
+        figures.parts("after", _split(profit, final))
     else:
         printed["with_us_self_employment_profit"] = {
             "label": label,

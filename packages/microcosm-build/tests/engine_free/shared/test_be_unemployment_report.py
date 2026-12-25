@@ -642,6 +642,22 @@ def test_two_small_groups_together_stay_hidden(large):
     assert {by_region[name]["people"] for name in RESIDENTS_REGIONS} == {"withheld"}
 
 
+def test_two_answers_together_cannot_give_a_small_group(large):
+    """Under 25, a jobseeker has code 1 or 3. So the share under 25 times all
+    jobseekers, less code 3, would give the 60 who are young and have code 1."""
+    person = large.copy()
+    seekers = person.index[person[SEEKER]]
+    ages = person.loc[seekers, "age"]
+    # Many older people have code 1, so that code is no small group by itself.
+    person.loc[seekers[ages == 30][:5_000], "unemployment_pool_group"] = 1
+    person.loc[seekers[ages < 25][:60], "unemployment_pool_group"] = 1
+    printed = _report(person, internal=False)
+    regions = [printed["marks"][name]["model"] for name in MARKS[:3]]
+    share = printed["marks"]["under_25"]["model"]
+    code = printed["without_a_mark"]["jobseekers_by_code"]["3"]["people"]
+    assert "withheld" in [*regions, share, code]
+
+
 def test_the_command_writes_one_new_file(tmp_path, capsys):
     person = _people()
     path, out = tmp_path / "people.parquet", tmp_path / "report.json"
