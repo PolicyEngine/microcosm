@@ -100,8 +100,12 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again through the seed protocol; no draw changes.
+    # microcosm#1657's tribal-status stage moves it again: its handler edits
+    # source_runtime, which legacy-v1 attests, and its operation joins the
+    # sources schema. Its draw joins only legacy-v1.1, which this fixture
+    # doesn't select.
     assert first.spec_sha256 == (
-        "210fccda9d4a80fcca59d7b820aa651a9a2c75a7b13f9d73e621303cacf73672"
+        "e1dc735a3fbeae17d317b32fb4dc9edda13607eef02e523729d717a57acf0205"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

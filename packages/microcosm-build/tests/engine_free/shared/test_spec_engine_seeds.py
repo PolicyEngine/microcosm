@@ -85,7 +85,6 @@ EXPECTED_LEGACY_V1_SITES = {
     "survey_sample_asec",
     "tanf_take_up_assignment",
     "torch_calibration_reseed",
-    "tribal_status_assignment",
     "weeks_unemployed_training_cap",
     "wic_claim_assignment",
     "workers_compensation_training_cap",
@@ -108,6 +107,7 @@ EXPECTED_HUMANITARIAN_LABELS = (
 )
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
     "immigration_arrival_year_draw",
+    "tribal_status_assignment",
     *(
         f"immigration_humanitarian_{label.replace(':', '_')}_{phase}"
         for label in EXPECTED_HUMANITARIAN_LABELS
@@ -173,7 +173,7 @@ AUDITED_SOURCE_BY_SITE = {
         (
             "immigration_ead_workers_assignment",
             "immigration_ead_students_assignment",
-            *sorted(EXPECTED_LEGACY_V1_1_ADDITIONS),
+            *sorted(EXPECTED_LEGACY_V1_1_ADDITIONS - {"tribal_status_assignment"}),
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
@@ -644,9 +644,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again: its bytes change, and no draw does.
+    # microcosm#1657's tribal-status handler in source_runtime moves it again.
+    # The draw itself, and the module that makes it, join only legacy-v1.1.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "1a8ad5c2d0c26760eb51c0520d0d78aa11b32931e314c00cbcc369885f767373"
+        == "b878bd87d60e13a56d9162f2b3185095dbbeb3ca76a96556dbd716fabc6a33f8"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
