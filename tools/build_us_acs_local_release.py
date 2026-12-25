@@ -11326,6 +11326,10 @@ def finalize_reviewed_limitations(
                 "controls less the donor rows' pooled delivered counts, "
                 "floored at zero, so the pooled file meets each control "
                 "whenever the ACS rows have the capacity. "
+                "ssn_card_type says what the tax rules need, on both spines: "
+                "a person whose status allows work by itself, a green card "
+                "holder among them, holds NON_CITIZEN_VALID_EAD, and "
+                "immigration_status_str tells a green card from a work permit. "
                 "years_since_us_entry is an arrival-based status-duration "
                 "proxy: the period minus the measured arrival year (age for "
                 "the US-born). Known limitation: neither the ACS nor the "
@@ -11359,7 +11363,8 @@ def finalize_reviewed_limitations(
                 "share for lags of one to ten, 15 and 20 years, and the "
                 "largest observed clock), and an assignment digest. "
                 "Packaging refuses a "
-                "receipt whose targets are not the donor residual."
+                "receipt whose targets are not the donor residual or that "
+                "doesn't show that every ssn_card_type follows the status."
             ),
             "calibration_blocker": False,
         },
@@ -12875,7 +12880,11 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     entry clocks would all be the engine default of 5 years. A receipt whose
     targets are not the donor residuals
     (:func:`acs_local_immigration_receipt_failures`) predates the #1052
-    review or the microcosm#767 humanitarian residuals and is refused too.
+    review or the microcosm#767 humanitarian residuals and is refused too, as
+    is one that doesn't show that every ``ssn_card_type`` follows the status:
+    the pinned engine refuses the older cards of green card holders for the
+    EITC and the child tax credit. Every stage that takes the staging run or
+    ships what came from it asks, so a resumed run can't pass on old cards.
     """
 
     receipt = staging_summary.get("acs_local_immigration")
@@ -12898,7 +12907,8 @@ def _require_local_immigration(staging_summary: dict) -> dict:
     if failures:
         raise SystemExit(
             "The staging summary's ACS local immigration receipt does not "
-            "target the donor residuals (microcosm#1052 review, microcosm#767): "
+            "target the donor residuals (microcosm#1052 review, microcosm#767) "
+            "with cards that follow the status: "
             + "; ".join(failures)
             + ". Re-run staging (tools/build_us_acs_multispine_base.py) with "
             "the current builder."
@@ -13510,6 +13520,7 @@ def do_finalize(args) -> None:
         )
     identity = _verify_run_identity(args)
     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+    _require_local_immigration(staging_summary)
     _require_local_dependent_income(staging_summary)
     _require_staging_engine(staging_summary)
     _require_current_calibration(identity, diagnostics, stage="finalize")
@@ -13971,6 +13982,7 @@ def do_finalize(args) -> None:
                 "Immigration "
                 "labels are not transferred either: staging derives ACS "
                 "ssn_card_type/immigration_status_str from native ACS fields "
+                "(the card follows the status, as on the donor's rows) "
                 "and years_since_us_entry on both spines, gated by "
                 "acs_local_immigration_signal (microcosm#1020; reviewed "
                 "limitation acs_immigration_status_method). ACS "
@@ -14451,6 +14463,7 @@ def do_package(
         )
     # Before any release directory exists: a refused smoke leaves nothing.
     staging_orchestration = _require_uncapped_staging(staging_summary)
+    _require_local_immigration(staging_summary)
     _require_local_dependent_income(staging_summary)
     _require_staging_engine(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
