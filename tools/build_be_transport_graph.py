@@ -54,7 +54,12 @@ from tools.generate_be_target_references import (
     JOB_RESIDENTS_CONTRACT,
     JOB_RESIDENTS_USE,
     JOB_SEXES,
+    ONEM_AREAS,
     POLICY_YEAR,
+    SEXES,
+    UNEMPLOYMENT_LABELS,
+    UNEMPLOYMENT_TARGET,
+    UNEMPLOYMENT_USE,
     job_employees_name,
     job_residents_name,
     selector_digest,
@@ -161,6 +166,7 @@ INVENTORIED_OPERATIONS = {
     "sum",
     "rolled_forward_by_ratio",
     "linear_combination",
+    "scaled_by_ratio",
 }
 
 
@@ -296,7 +302,8 @@ def geography_nodes(assignment, assigned, derived):
     ]
 
 
-def calibration_nodes():
+def calibration_nodes(unemployment=False):
+    """Prepare, compile and fit the targets. ``unemployment``: is that step on?"""
     bindings = read("calibration_bindings")
     outputs = [
         owned(row["entity"], row["name"], "int64" if "constant" in row else "bool")
@@ -305,6 +312,8 @@ def calibration_nodes():
     problem_inputs = {entity: [] for entity in ENTITIES}
     for output in outputs:
         problem_inputs[output["entity"]].append(output["column"])
+    if unemployment:
+        problem_inputs["person"].append(UNEMPLOYMENT_FLAG)
     problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
     problem_inputs["family_benefit_unit"].append(UNIT_HEAD)
     return [
@@ -865,6 +874,48 @@ JOBS_PENDING = (
     "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes for people with a Belgian job and is zero for everyone else. Before calibration, one node reads whether pay and self-employment income are above zero, and no amount.",
     "Employees living in Belgium only: people who work across the border, staff of international bodies and students with a student contract have no Belgian job here.",
 )
+
+# The unemployment step decides who receives unemployment benefit, after the jobs step
+# and before calibration. Everybody in the pool has the same chance.
+UNEMPLOYMENT_AGES = (18, 64)
+IN_POOL, BARRED_FROM_POOL = (1, 2, 3), 4
+UNEMPLOYMENT_POOL, UNEMPLOYMENT_REST = (
+    "unemployment_pool_group",
+    "unemployment_rest_group",
+)
+UNEMPLOYMENT_FLAG = "receives_unemployment_benefit"
+JOBSEEKER_FLAG = "receives_unemployment_benefit_as_jobseeker"
+OTHER_FLAG = "receives_unemployment_benefit_other"
+# Belgium doesn't pay both benefits to one person. The pension step writes this one.
+PENSION_FLAG = "receives_legal_pension"
+# Each node of the step: the person columns it reads, and those it writes.
+UNEMPLOYMENT_NODES = {
+    "be.unemployment.pool": (
+        {
+            "age",
+            "enrolled_full_time",
+            JOB_FLAG,
+            "labour_force_status",
+            "usual_weekly_hours",
+            "weeks_looking_for_work",
+        },
+        {UNEMPLOYMENT_POOL},
+    ),
+    "be.unemployment.jobseekers": (
+        {"age", "region_nuts1", "sex", "take_up_seed", UNEMPLOYMENT_POOL},
+        {JOBSEEKER_FLAG, "unemployment_jobseeker_class"},
+    ),
+    "be.unemployment.rest": (
+        {JOBSEEKER_FLAG, UNEMPLOYMENT_POOL},
+        {UNEMPLOYMENT_REST},
+    ),
+    "be.unemployment.others": (
+        {"age", "take_up_seed", UNEMPLOYMENT_REST},
+        {OTHER_FLAG, "unemployment_other_class"},
+    ),
+    "be.unemployment.receives": ({JOBSEEKER_FLAG, OTHER_FLAG}, {UNEMPLOYMENT_FLAG}),
+}
+UNEMPLOYMENT_PENDING = "Unemployment benefit is a true-or-false column for an average month of 2025. It has no amount, and the export leaves it out."
 
 
 def money_node(money, resource=MONEY):
@@ -1805,6 +1856,300 @@ def check_jobs_nodes(graph, jobs, receipts):
         raise ValueError(f"Every draw needs a stream of its own. Several use {shared}.")
 
 
+def unemployment_pool_expression(pensions=False):
+    """Who can be chosen, from answers about work. Code 4 is barred.
+
+    1 worked and looked for work, 2 has no work and is 25 or over, 3 has no work, is
+    under 25 and was looking at the interview. Weeks looking are 0 for "none" and for
+    "not asked".
+    """
+    age, status = ["column", "age"], ["column", "labour_force_status"]
+    hours, weeks = (
+        ["column", "usual_weekly_hours"],
+        ["column", "weeks_looking_for_work"],
+    )
+    first, last = UNEMPLOYMENT_AGES
+    may_be_chosen = [
+        "and",
+        ["ge", age, first],
+        ["le", age, last],
+        ["eq", ["column", "enrolled_full_time"], False],
+        ["eq", ["column", JOB_FLAG], False],
+    ]
+    if pensions:
+        may_be_chosen.append(["eq", ["column", PENSION_FLAG], False])
+    no_work, adult = ["eq", hours, 0], ["ge", age, 25]
+    # The kernel has no "not".
+    not_retired = ["where", ["eq", status, "retired"], False, True]
+    not_adult = ["where", adult, False, True]
+    groups = (
+        ["and", may_be_chosen, ["gt", hours, 0], ["gt", weeks, 0]],
+        ["and", may_be_chosen, no_work, adult, not_retired],
+        ["and", may_be_chosen, no_work, not_adult, ["eq", status, "unemployed"]],
+    )
+    expression = BARRED_FROM_POOL
+    for code, test in reversed(list(zip(IN_POOL, groups, strict=True))):
+        expression = ["where", test, code, expression]
+    return expression
+
+
+def unemployment_assignment(program):
+    """One of the step's two draws: who is paid as a jobseeker, or for the rest.
+
+    A cell holds everybody of 18 to 64, barred or not, because its rate does.
+    """
+    if program not in ("jobseekers", "other_payments"):
+        raise ValueError(f"Unknown unemployment program {program!r}.")
+    ages = [
+        predicate("age", "ge", UNEMPLOYMENT_AGES[0]),
+        predicate("age", "lt", UNEMPLOYMENT_AGES[1] + 1),
+    ]
+    domains = {"age": {"kind": "nonnegative_integer"}}
+    people = {
+        (region, sex): f"statbel_people_18_64_for_{program}__{region.lower()}__{sex}"
+        for region, sex in product(REGIONS, SEXES)
+    }
+    if program == "jobseekers":
+        domains |= {
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": list(SEXES)},
+        }
+        cells = [
+            {
+                "name": f"{region.lower()}_{sex}",
+                "predicates": [
+                    predicate("region_nuts1", "eq", region),
+                    predicate("sex", "eq", sex),
+                    *ages,
+                ],
+                "numerator": [
+                    f"onem_jobseekers_by_area_sex__{area}__{sex}"
+                    for area, (model_region, *_) in ONEM_AREAS.items()
+                    if model_region == region.lower()
+                ],
+                "denominator": [residents],
+            }
+            for (region, sex), residents in people.items()
+        ]
+        group, flag, chosen_class = (
+            UNEMPLOYMENT_POOL,
+            JOBSEEKER_FLAG,
+            "unemployment_jobseeker_class",
+        )
+    else:
+        cells = [
+            {
+                "name": "be",
+                "predicates": ages,
+                "numerator": ["onem_other_payments"],
+                "denominator": list(people.values()),
+            }
+        ]
+        group, flag, chosen_class = (
+            UNEMPLOYMENT_REST,
+            OTHER_FLAG,
+            "unemployment_other_class",
+        )
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        # A stream of its own. On one stream, both draws would use the same numbers.
+        "stream": f"be:unemployment:{program}:v0",
+        "class_column": group,
+        "classes": list(IN_POOL),
+        "barred_class": BARRED_FROM_POOL,
+        "input_domains": domains,
+        "eligible": ages,
+        "cells": cells,
+        # Everybody in the pool has the same chance. "ordered" is another rule.
+        "mode": "control",
+        "outputs": {"flag": flag, "class": chosen_class},
+    }
+
+
+def unemployment_draw_node(id_, program):
+    declared = unemployment_assignment(program)
+    reads = [declared["seed_column"], *declared["input_domains"]]
+    assignment = canonical_json(declared)
+    return node(
+        id_,
+        "takeup.assign_ordered@1",
+        population="be.central",
+        inputs=[slice_("person", sorted([*reads, declared["class_column"]]))],
+        outputs=[
+            owned("person", declared["outputs"]["flag"], "bool"),
+            owned("person", declared["outputs"]["class"], "int64"),
+        ],
+        params={
+            "assignment": assignment.decode(),
+            "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
+        },
+        artifact_inputs=[edge("surface", "facts.precal")],
+    )
+
+
+def unemployment_nodes(released, pensions=False):
+    """The five nodes of the unemployment step, or nothing while it is off."""
+    if not released:
+        return []
+
+    def columns(id_, output, dtype, expression, extra=()):
+        reads, _ = UNEMPLOYMENT_NODES[f"be.{id_}"]
+        return person_columns_node(
+            id_,
+            {*reads, *extra},
+            [(output, dtype, expression)],
+            population="be.central",
+        )
+
+    chosen, other = ["column", JOBSEEKER_FLAG], ["column", OTHER_FLAG]
+    return [
+        columns(
+            "unemployment.pool",
+            UNEMPLOYMENT_POOL,
+            "int64",
+            unemployment_pool_expression(pensions),
+            [PENSION_FLAG] if pensions else [],
+        ),
+        unemployment_draw_node("unemployment.jobseekers", "jobseekers"),
+        columns(
+            "unemployment.rest",
+            UNEMPLOYMENT_REST,
+            "int64",
+            ["where", chosen, BARRED_FROM_POOL, ["column", UNEMPLOYMENT_POOL]],
+        ),
+        unemployment_draw_node("unemployment.others", "other_payments"),
+        columns(
+            "unemployment.receives", UNEMPLOYMENT_FLAG, "bool", ["or", chosen, other]
+        ),
+    ]
+
+
+def unemployment_step_released(precal, targets, selection):
+    """True only when the 21 rate rows and ONEM's 2025 target are active.
+
+    The rows are the switch, so there is no flag to forget. The package holds no rate
+    row yet, because the pinned feed lacks ONEM's 2025 facts. Any mix is refused.
+    """
+    rows = [
+        row
+        for row in precal["target_references"]
+        if row["metadata"].get("precal_use") == UNEMPLOYMENT_USE
+        or row["metadata"].get("contract_target_id") in UNEMPLOYMENT_LABELS
+    ]
+    target = [
+        row
+        for row in targets["target_references"]
+        if row["name"] == UNEMPLOYMENT_TARGET
+    ]
+    if unstated := [
+        row["name"]
+        for row in (*rows, *target)
+        if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"Unemployment rows must state activation_status: {unstated}.")
+    resources = selection_resources(selection)
+
+    def states(found, resource):
+        """Whether each row is active, and whether it is exempt."""
+        listed = resources.get(resource, {"exempt": []})["exempt"]
+        exempt = {row["name"] for row in listed}
+        return {
+            (row["metadata"]["activation_status"] == "active", row["name"] in exempt)
+            for row in found
+        }
+
+    on, off = {(True, False)}, {(False, True)}
+    fitted = states(target, "target_references")
+    if not rows:
+        if any(active for active, _ in fitted):
+            raise ValueError(
+                f"{UNEMPLOYMENT_TARGET} is active without the unemployment step's "
+                "rate rows."
+            )
+        return False
+    names = [row["name"] for row in rows]
+    expected = {
+        name
+        for program in ("jobseekers", "other_payments")
+        for cell in unemployment_assignment(program)["cells"]
+        for name in (*cell["numerator"], *cell["denominator"])
+    }
+    rates = states(rows, "precal_references")
+    if (
+        sorted(names) == sorted(expected)
+        and len(target) == 1
+        and rates == fitted
+        and rates in (on, off)
+        and (rates == off or target[0]["period"] == POLICY_YEAR)
+    ):
+        return rates == on
+    raise ValueError(
+        f"The {len(expected)} unemployment rate rows and {UNEMPLOYMENT_TARGET} for "
+        f"{POLICY_YEAR} switch together: all active and selected, or all parked and "
+        f"exempt. Found {len(rows)} rate rows and {len(target)} target rows, with "
+        f"(active, exempt) {sorted(rates)} and {sorted(fitted)}. Names on one side "
+        f"only: {sorted(set(names).symmetric_difference(expected))[:3]}."
+    )
+
+
+def check_unemployment_nodes(graph, released):
+    """The graph holds the step's five nodes, each on its own columns, or none.
+
+    check_jobs_nodes already compares the streams of all draws.
+    """
+    found = [row for row in graph["nodes"] if row["id"].startswith("be.unemployment.")]
+    names = [row["id"] for row in found]
+    expected = list(UNEMPLOYMENT_NODES) if released else []
+    if names != expected:
+        raise ValueError(
+            f"The nodes named be.unemployment. are {names}. They must be exactly "
+            f"{expected}, in that order."
+        )
+    before = calibration_ancestors(graph)
+    order = [row["id"] for row in graph["nodes"]]
+    pension = [
+        row["id"]
+        for row in graph["nodes"]
+        if row.get("population") == "be.central"
+        and any(item["column"] == PENSION_FLAG for item in row.get("outputs", ()))
+    ]
+    for row in found:
+        name = row["id"]
+        if row.get("population") != "be.central" or name not in before:
+            raise ValueError(f"{name} must run on be.central, before calibration.")
+        reads = {column for entity, column in cells_read(row) if entity == "person"}
+        wanted, _ = UNEMPLOYMENT_NODES[name]
+        if name == "be.unemployment.pool" and pension:
+            if any(order.index(writer) > order.index(name) for writer in pension):
+                raise ValueError(f"{name} must run after {pension}.")
+            wanted = {*wanted, PENSION_FLAG}
+        if reads != wanted:
+            raise ValueError(
+                f"{name} must read exactly {sorted(wanted)}. It differs in "
+                f"{sorted(reads ^ wanted)}."
+            )
+    columns = {
+        ("person", column)
+        for _, writes in UNEMPLOYMENT_NODES.values()
+        for column in writes
+    }
+    for row in graph["nodes"]:
+        own = UNEMPLOYMENT_NODES.get(row["id"], (set(), set()))[1]
+        writes = {(item["entity"], item["column"]) for item in row.get("outputs", ())}
+        if wrong := (writes & columns) - {("person", column) for column in own}:
+            raise ValueError(
+                f"{row['id']} writes {sorted(wrong)}, which only the unemployment "
+                "step's own node may write."
+            )
+        reads = set(cells_read(row)) & columns
+        if reads and row["id"] not in {*UNEMPLOYMENT_NODES, "be.targets.problem"}:
+            raise ValueError(
+                f"{row['id']} reads {sorted(reads)}. Outside the unemployment step, "
+                "only be.targets.problem may."
+            )
+
+
 def pay_row_facts(references):
     """The five pay rows without their labels: what each one counts."""
     return [
@@ -2126,7 +2471,7 @@ def run_documents(name):
     reads. But the only rows they change are the five pay rows. Two nodes read that
     file's facts before calibration: geography support, which resolves only the
     commune rows, and be.jobs.choose while the job step is on, which resolves only
-    the job rows.
+    the job rows. The unemployment step's two draws read its own rows in the same way.
     """
     references, selection = read("precal_references"), read("reference_selection")
     if not pay_step_released(references, selection):
@@ -2831,6 +3176,16 @@ def documents():
             )
         check_job_profile(read("donor_profile"))
         check_job_rows(precal)
+    unemployment = unemployment_step_released(
+        precal, read("target_references"), selection
+    )
+    if unemployment:
+        if not jobs:
+            raise ValueError(
+                "The unemployment step needs the job step: nobody with a Belgian job "
+                "is chosen."
+            )
+        check_job_profile(read("donor_profile"))
     compared = {resource: read(resource) for resource in COMPARISON_NODES}
     work = []
     if not released:
@@ -2914,7 +3269,9 @@ def documents():
             *geography_nodes(assignment, assigned, derived),
             boundary("central", "open"),
             *jobs_nodes(jobs),
-            *calibration_nodes(),
+            # Once the pension step is here, pass its receipt switch as pensions.
+            *unemployment_nodes(unemployment, pensions=False),
+            *calibration_nodes(unemployment=unemployment),
             boundary("family_benefits", "calibrate"),
             *family_benefit_geography_nodes(year),
             *family_benefit_rule_nodes(bindings, closure, mapping),
@@ -2945,6 +3302,7 @@ def documents():
                 ]
             ),
             "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
+            *([UNEMPLOYMENT_PENDING] if unemployment else []),
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
@@ -2954,6 +3312,7 @@ def documents():
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
     check_jobs_nodes(graph, jobs, receipts)
+    check_unemployment_nodes(graph, unemployment)
     check_comparison_ancestry(graph, compared)
     check_calibration_reads(
         [read(resource) for resource in CALIBRATION_REFERENCES],
