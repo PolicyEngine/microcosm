@@ -31,6 +31,7 @@ from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import hours_worked as hours_worked_module
 from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 from microcosm.build.us_runtime.multispine_pool import (
+    MultispinePoolResult,
     prepare_multispine_source_inputs_for_clone,
 )
 from microcosm.build.us_runtime.pool_checks import pool_end_verdicts
@@ -75,6 +76,103 @@ def test_a_failed_hours_worked_check_stops_the_pre_clone_preparation(
     (hours,) = stage["outcomes"]
     assert hours["entry"] == "us_pool_hours_worked"
     assert (hours["status"], hours["blocking"]) == ("failed", True)
+
+
+@pytest.mark.parametrize("enforcing", [True, False])
+def test_the_hours_worked_step_stops_on_a_failed_verdict_only_when_enforcing(
+    enforcing: bool,
+) -> None:
+    # Under --checks report the pool's check returns the failed verdict
+    # instead of stopping the build, and the step records it and goes on.
+    failed = GateResult(
+        name="hours_worked_signal", passed=False, failures=("fixture hours failure",)
+    )
+
+    def prepare():
+        return prepare_multispine_source_inputs_for_clone(
+            pool_runtime_fixtures.assembled_with_implausible_hours(),
+            acs_rent_donor=pool_runtime_fixtures._rent_donor(),
+            hours_worked_check=lambda _frame: failed,
+            enforcing=enforcing,
+        )
+
+    if enforcing:
+        with pytest.raises(ValueError, match="hours-worked signal gate failed"):
+            prepare()
+        return
+    (hours,) = (
+        receipt["kernel_receipt"]["hours_worked_signal_gate"]
+        for receipt in prepare().receipt["suboperators"]
+        if receipt["family"] == "hours_worked"
+    )
+    assert hours == {
+        "name": "hours_worked_signal",
+        "passed": False,
+        "failures": ["fixture hours failure"],
+        "details": {},
+    }
+
+
+def test_a_report_runs_failed_verdicts_mark_either_pool_not_ready(
+    monkeypatch, tmp_path
+) -> None:
+    # A --checks report run goes on past a failed stage; at the pool's end its
+    # failed verdicts join the pool's own end verdicts, which mark the pool
+    # ready, in the manifest's agreement_gate.
+    pool_tool = load_us_gate_tool("pool")
+    monkeypatch.setattr(
+        hours_worked_module,
+        "us_hours_worked_signal_gate",
+        lambda _frame: GateResult(
+            name="hours_worked_signal",
+            passed=False,
+            failures=("fixture hours failure",),
+        ),
+    )
+    with open_pool_check_run(tmp_path, mode="report") as run:
+        run_stage("pool.hours_worked", object())
+        run.finish()
+        failed = pool_tool._report_run_failed_verdicts(run, held=())
+        # A verdict the pool's end already holds isn't added twice.
+        assert pool_tool._report_run_failed_verdicts(run, held=failed) == ()
+
+    assert [(verdict.name, verdict.passed, verdict.failures) for verdict in failed] == [
+        ("hours_worked_signal", False, ("fixture hours failure",))
+    ]
+    end = GateResult(name="immigration_composition", passed=True)
+    stacked = pool_tool._with_report_failures(
+        pool_tool.StackedPoolBuildResult(
+            frame=None,
+            stack_receipt={},
+            assembly_receipt={},
+            provenance_counts={},
+            stage_receipts={},
+            terminal_gates=(end,),
+            release_id="fixture",
+        ),
+        failed,
+    )
+    assert stacked.simulation_ready is False
+    assert pool_tool._stacked_gate_payload(stacked)["passed"] is False
+    assert set(pool_tool._stacked_gate_payload(stacked)["gates"]) == {
+        "immigration_composition",
+        "hours_worked_signal",
+    }
+    legacy = MultispinePoolResult(
+        frame=None,
+        assembly_receipt={},
+        provenance_counts={},
+        stage_receipts={},
+        agreement_gate=GateResult(name="us_spine_agreement", passed=True),
+    )
+    assert legacy.simulation_ready is True
+    legacy = pool_tool._with_report_failures(legacy, failed)
+    assert legacy.simulation_ready is False
+    payload = pool_tool._agreement_payload(legacy)
+    assert payload["passed"] is False
+    assert set(payload["gates"]) == {"us_spine_agreement", "hours_worked_signal"}
+    # An enforcing run has none to add, and the result stays as it is.
+    assert pool_tool._with_report_failures(stacked, ()) is stacked
 
 
 def test_the_end_checks_sealed_results_reach_the_pool_unchanged(tmp_path) -> None:

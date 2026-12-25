@@ -1,13 +1,13 @@
 {
   "version": 1,
   "country": "be",
-  "description": "This file binds fourteen modules. The three income modules compute worker contributions, self-employed contributions, and income tax on work income with each person assessed alone. They run on Person for the calendar year 2025 and declare no view. The rest of this text covers only the eleven family-benefit modules: Axiom rules bindings for Belgium's family-benefit content. Each binding names one rulespec-be module by repository-relative rulespec_path and SHA-256 at the pinned commit, the frame entity it sits on, the period label it runs for, and the variables a graph may request. The eleven modules are ones whose programs the committed input surface compiles on the engine entity Child. No frame entity maps to Child, so each binding sits on the person entity and declares one binding-local view (views_note). The family-benefit graph supplies selectors, stages closure inputs and runs every binding in September 2025. axiom_input_closure.json closes every Child root of these modules.",
+  "description": "This file binds fifteen modules. The four income modules compute worker contributions, self-employed contributions, income tax on work income with each person assessed alone, and the credit for low self-employment income. They run on Person for the calendar year 2025 and declare no view. The rest of this text covers only the eleven family-benefit modules: Axiom rules bindings for Belgium's family-benefit content. Each binding names one rulespec-be module by repository-relative rulespec_path and SHA-256 at the pinned commit, the frame entity it sits on, the period label it runs for, and the variables a graph may request. The eleven modules are ones whose programs the committed input surface compiles on the engine entity Child. No frame entity maps to Child, so each binding sits on the person entity and declares one binding-local view (views_note). The family-benefit graph supplies selectors, stages closure inputs and runs every binding in September 2025. axiom_input_closure.json closes every Child root of these modules.",
   "rulespec": {
     "repository": "TheAxiomFoundation/rulespec-be",
     "commit": "632e1da1110ba881c68165e0cd3c2287b5b8ab08",
     "branch": "main",
     "verified_on": "2026-11-16",
-    "verification": "This check covers fourteen modules. The committed input surface also holds the three income modules, and each one's SHA-256 at the pin equals the surface's. In the rest of this text, the eleven bound modules are the family-benefit modules: The commit is on origin/main of rulespec-be (git branch -r --contains), and is main's head. The committed input surface was generated at the pin, and each of the eleven bound modules' SHA-256 at the pin equals the surface's.",
+    "verification": "This check covers fifteen modules. The committed input surface also holds the four income modules, and each one's SHA-256 at the pin equals the surface's. In the rest of this text, the eleven bound modules are the family-benefit modules: The commit is on origin/main of rulespec-be (git branch -r --contains), and is main's head. The committed input surface was generated at the pin, and each of the eleven bound modules' SHA-256 at the pin equals the surface's.",
     "method_card_row": "BE-MC0"
   },
   "engine": {
@@ -34,10 +34,10 @@
       "end": "2025-12-31"
     }
   },
-  "period_note": "There are two period labels. The three income bindings run for 2025, a calendar year, because their rules are annual. The rest of this text covers only the eleven family-benefit bindings and their month: Every variable these bindings request runs by Month, so the one period label names a month: September 2025, with explicit bounds, because the registry takes no period without them. The kind is calendar_month, the name rulespec-be's own tests give the custom monthly period they run these modules over (for example be-bru/statutes/family_benefits/eligibility.test.yaml). At the surface's engine commit 753ce7d9ac4cfb161f6aa4f281f5a3980e67a57d, the Python extension reads any kind other than month, benefit_week and tax_year as a custom period of that name (python-ext/src/lib.rs:985-992). The last rule version in the eleven modules starts on 2025-09-01, when the Brussels entitlement rules begin, so September 2025 is the first month every binding can answer, and October to December 2025 read the same versions. The policy year, 2025, was decided by the Belgium session on Max's delegation (d4540). Ages are read on 1 January 2025, not in September, and receipt_contract.json's disclosures say whom that affects. A graph that needs an annual amount multiplies the monthly output by twelve in a declared transform. No binding requests the modules' Year rules (such as the annual age supplements, the German-speaking annual supplement and the Flemish participation supplement) or any birth or adoption premium.",
+  "period_note": "There are two period labels. The four income bindings run for 2025, a calendar year, because their rules are annual. The rest of this text covers only the eleven family-benefit bindings and their month: Every variable these bindings request runs by Month, so the one period label names a month: September 2025, with explicit bounds, because the registry takes no period without them. The kind is calendar_month, the name rulespec-be's own tests give the custom monthly period they run these modules over (for example be-bru/statutes/family_benefits/eligibility.test.yaml). At the surface's engine commit 753ce7d9ac4cfb161f6aa4f281f5a3980e67a57d, the Python extension reads any kind other than month, benefit_week and tax_year as a custom period of that name (python-ext/src/lib.rs:985-992). The last rule version in the eleven modules starts on 2025-09-01, when the Brussels entitlement rules begin, so September 2025 is the first month every binding can answer, and October to December 2025 read the same versions. The policy year, 2025, was decided by the Belgium session on Max's delegation (d4540). Ages are read on 1 January 2025, not in September, and receipt_contract.json's disclosures say whom that affects. A graph that needs an annual amount multiplies the monthly output by twelve in a declared transform. No binding requests the modules' Year rules (such as the annual age supplements, the German-speaking annual supplement and the Flemish participation supplement) or any birth or adoption premium.",
   "input_surface": {
     "fixture": "packages/microcosm-frame/tests/fixtures/axiom_input_surfaces/be.json",
-    "notes": "The root_input_count of the three income modules counts Person inputs and, for the tax module, Household inputs too. The rest of this text covers only the eleven family-benefit modules: The committed input surface was generated at rulespec-be 632e1da1110ba881c68165e0cd3c2287b5b8ab08, the pin. root_input_count is the size of each module's canonical input surface, all of it on Child."
+    "notes": "The root_input_count of the four income modules counts Person inputs and, for the tax module, Household inputs too. The rest of this text covers only the eleven family-benefit modules: The committed input surface was generated at rulespec-be 632e1da1110ba881c68165e0cd3c2287b5b8ab08, the pin. root_input_count is the size of each module's canonical input surface, all of it on Child."
   },
   "views_note": "Each view's selector is a bool person column produced by the family-benefit graph. The selectors block records the cohort rules. None of the regional modules bound here reads a birth date, and every amount they return is their reform scheme's. Flanders and Wallonia keep an older cohort on the old LGAF-based amounts (Flemish decree article 210, Walloon decree article 120), so those two selectors leave that cohort out, as their meanings say. Brussels and the German-speaking Community adjust amounts instead, which no selector cut-off can express: Brussels ordinance article 35 takes 10 euros off each article 7 base amount for a child born before 1 December 2019, Brussels article 39 keeps the LGAF payment rules where the December 2019 LGAF rate gives more than articles 7 to 13, and German-speaking decree article 111 computes a transition amount from the LGAF benefits one person received for December 2018. rulespec-be encodes the Brussels article 35 deduction and a one-child slice of the Flemish and Walloon old-cohort amounts (first-rank 2025 amounts, chosen by age rather than birth date) in be/statutes/family_benefits/child_benefit_base_2025.yaml, which these bindings don't cover, and encodes neither article 39 nor article 111. A view's root inputs read the person columns of the same names (docs/transport-declared-units.md, Binding-local views), so the closure gives a name one default in every module that reads it. Each outside value is the output's value for a person outside the view: 0.0 for a Money output and 0 for a Count output. At the surface's engine commit 753ce7d9ac4cfb161f6aa4f281f5a3980e67a57d, formula lowering reads a rule's dtype through a match that has no Count arm and falls through to Decimal (src/formula.rs:1419-1430). An integer 0 casts without loss to a decimal output and to an integer one, so it holds whichever dtype a later engine pin gives a Count.",
   "selectors": {
@@ -450,7 +450,7 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months. The module assigns at least the main minimum, EUR 3,486.82 in 2025, to anyone below pension age with a positive profit and no pay, because it treats that profit as main-activity income. That includes profit the US donor puts on children (microcosm#2105). It doesn't mean a child owes it in law, so the total is too high there."
+      "notes": "One annual rule for 2025. People past pension age without a pension pay the main minimum by default only since October 2025, so their amount is too high for the first nine months. The module assigns at least the main minimum, EUR 3,486.82 in 2025, to anyone below pension age with a positive profit and no pay, because it treats that profit as main-activity income. That includes profit the US donor puts on children (microcosm#2105). It doesn't mean a child owes it in law, so the total is too high there. The module charges contributions on income before contributions, and the law on income after them. So be.work.contribution_costs feeds the contributions back in through the costs input, and each person's costs equal the contributions they lead to. People with a secondary activity and pensioners pay nothing below a threshold and the full rate from it. Just above it no amount is consistent, and the model charges nothing."
     },
     {
       "id": "individual_income_tax",
@@ -474,7 +474,73 @@
         "last_day": "2025-12-31",
         "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
       },
-      "notes": "Income tax on work income, each person assessed alone. It leaves out pensions, benefits, couples, children, dependants, disability, movable income and most reductions. The work-bonus credit uses the pinned module's order (rulespec-be#162)."
+      "notes": "Income tax on work income, each person assessed alone. It leaves out pensions, benefits, couples, children, dependants, disability, movable income and most reductions. The work-bonus credit uses the pinned module's order (rulespec-be#162). It includes the refundable credit for low self-employment income (CIR 1992, article 289ter), from be.rules.low_income_credit, for main activities below pension age only."
+    },
+    {
+      "id": "low_income_credit",
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "sha256": "3e4e9f3819cc146a96cb1ba8e62856ff044c8e67e5fdbdccf2c97acf85d77e7d",
+      "entity": "person",
+      "engine_entity": "Person",
+      "period": "2025",
+      "role": "amount_component",
+      "variables": [
+        "belgium_pit_article_289ter_low_activity_income_credit"
+      ],
+      "relations_declared": false,
+      "imports_declared": false,
+      "root_input_count": 42,
+      "rule_dates": {
+        "first_day": "2025-01-01",
+        "last_day": "2025-12-31",
+        "basis": "2025 law. Asked for 2026, the module returns 2025's amounts without an error, so the end date is declared here."
+      },
+      "unreached_roots": {
+        "sha256": "3e4e9f3819cc146a96cb1ba8e62856ff044c8e67e5fdbdccf2c97acf85d77e7d",
+        "outputs": [
+          "belgium_pit_article_289ter_low_activity_income_credit"
+        ],
+        "names": [
+          "belgium_pit_article_14531_home_security_conditions_met",
+          "belgium_pit_article_14531_home_security_expenses",
+          "belgium_pit_article_14532_development_fund_ceded_before_60_months",
+          "belgium_pit_article_14532_development_fund_reduction_previously_obtained",
+          "belgium_pit_article_14532_development_fund_remaining_full_months",
+          "belgium_pit_article_14532_development_fund_subscription",
+          "belgium_pit_article_14533_eligible_gifts",
+          "belgium_pit_article_14533_total_net_income_for_gift_cap",
+          "belgium_pit_article_14534_domestic_employee_conditions_met",
+          "belgium_pit_article_14534_domestic_employee_remuneration",
+          "belgium_pit_article_14535_childcare_complementary_base",
+          "belgium_pit_article_14535_childcare_complementary_fraction",
+          "belgium_pit_article_14535_childcare_conditions_met",
+          "belgium_pit_article_14535_childcare_days",
+          "belgium_pit_article_14535_childcare_expenses",
+          "belgium_pit_article_14548_adoption_conditions_met",
+          "belgium_pit_article_14548_adoption_expenses",
+          "belgium_pit_article_14549_legal_protection_conditions_met",
+          "belgium_pit_article_14549_legal_protection_premiums",
+          "belgium_pit_article_1457_employer_share_cash_subscription",
+          "belgium_pit_article_1457_employer_share_eligibility_met",
+          "belgium_pit_article_1458_pension_savings_payments",
+          "belgium_pit_article_1458_pension_savings_reduction_claimed",
+          "belgium_pit_article_1458_uses_higher_pension_savings_ceiling",
+          "belgium_pit_article_147_net_income_for_replacement_reduction",
+          "belgium_pit_article_147_pension_and_other_replacement_income",
+          "belgium_pit_article_147_sickness_invalidity_income",
+          "belgium_pit_article_147_unemployment_income",
+          "belgium_pit_article_151_older_unemployed_with_seniority_supplement",
+          "belgium_pit_article_289bis_current_qualifying_net_business_assets",
+          "belgium_pit_article_289bis_prior_three_year_max_qualifying_net_business_assets",
+          "belgium_pit_article_289bis_self_employed_credit_conditions_met",
+          "belgium_pit_article_289ter1_work_bonus_a_amount",
+          "belgium_pit_article_289ter1_work_bonus_b_amount",
+          "belgium_pit_article_289ter1_work_bonus_credit_conditions_met",
+          "belgium_pit_taxable_income"
+        ],
+        "reason": "The article 289ter credit reads six inputs. The other 36 serve the module's other reductions and credits, which no binding requests."
+      },
+      "notes": "The refundable credit for low self-employment income (CIR 1992, article 289ter). Here it goes to people aged 18 or over, below pension age, whose self-employment is their main activity, which in this build means a profit and no pay. Two groups should get it and don't. Helping spouses can get up to EUR 400, and the build has none. Tenured civil servants with low pay can get up to EUR 970, and the build marks nobody as one, so tax is too high for them."
     }
   ],
   "keying_note": "Each Axiom-bound node is to carry its own binding entry, the rulespec and engine pin blocks, the entity names and its period, plus a digest of exactly those values, never this file's SHA-256. Otherwise an edit to one scheme's binding would re-key every other scheme's nodes. Which graph nodes consume which binding is the composer's business, not this resource's."

@@ -80,6 +80,14 @@ base (the population a no-selection release calibrates) instead of a frozen
 subset. The mode is opt-in and mutually exclusive with a selection-source
 manifest; without it a manifest is required, as before.
 
+**Checks mode** (``run_preflight(checks=...)``, CLI ``--checks``). ``enforce``,
+the default, and ``report`` grade every check. They differ in the base pool
+they read: ``enforce`` refuses a pool whose own checks failed (status
+``gate_failed``), and ``report`` reads it and carries its red verdict in the
+report without changing the exit code. ``skip`` loads nothing and grades
+every check ``SKIPPED`` with reason :data:`CHECKS_SKIPPED_REASON`, so the
+report exits 0.
+
 The pure check functions take frames and already-loaded registry material so they
 unit-test on tiny synthetic fixtures with no policyengine-us and no large H5.
 :func:`run_preflight` is the runbook entry point that loads the real artifacts
@@ -103,8 +111,8 @@ from __future__ import annotations
 import hashlib
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -114,6 +122,8 @@ import pandas as pd
 
 from microcosm.build.check_run import (
     CHECK_RESULTS_FILENAME,
+    CheckRun,
+    StageBlockedError,
     StageResult,
     open_check_run,
 )
@@ -162,6 +172,7 @@ from microcosm.build.us_runtime.warm_start_selection import (
 )
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import Frame
 
 __all__ = [
@@ -213,6 +224,9 @@ _STATUS_RANK = {"PASS": 0, "SKIPPED": 0, "AT_RISK": 1, "FAIL": 2}
 #: The machine-readable reason a new-lineage preflight records on its SKIPPED
 #: ``selection_carryover`` result.
 NEW_LINEAGE_SKIP_REASON = "new_lineage"
+
+#: The machine-readable reason every check of a ``--checks skip`` run records.
+CHECKS_SKIPPED_REASON = "checks_skipped"
 
 #: Why that check is skipped, recorded verbatim beside the reason.
 _NEW_LINEAGE_SKIP_EXPLANATION = (
@@ -298,7 +312,8 @@ class PreflightReport:
                     [
                         "!" * 72,
                         f"BASE POOL BATTERY: RED — {failure_count} FAILURES",
-                        "Authenticated opt-in: --allow-gate-failed-base-pool",
+                        "Read by a run that doesn't enforce its checks "
+                        f"(--checks {self.inputs.get('checks')})",
                         f"Gates JSON SHA-256: {agreement.get('gates_json_sha256')}",
                         "Human publication decision required; this evidence "
                         "does not determine the preflight exit code.",
@@ -475,27 +490,23 @@ def _graded_check(stage: StageResult, entry_id: str) -> CheckResult:
     )
 
 
-def _run_preflight_entries(
-    evidence: Mapping[str, object],
+@contextmanager
+def _preflight_check_run(
     *,
     release_id: str,
     selection_source_supplied: bool,
     check_results_path: Path | None,
-) -> StageResult:
-    """Grade the part's one stage on ``evidence`` and write its results.
-
-    The run reports and stops at nothing; its results go to
-    ``check_results_path``, or to a temporary file when none is given.
-
-    Raises:
-        RuntimeError: A check raised; the results file records it.
-    """
+    mode: CheckGroupMode,
+) -> Iterator[CheckRun]:
+    """The part's check run in ``mode``, open while the block runs. Its
+    results go to ``check_results_path``, or to a temporary file when none
+    is given."""
 
     with ExitStack() as stack:
         if check_results_path is None:
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             check_results_path = folder / CHECK_RESULTS_FILENAME
-        run = stack.enter_context(
+        yield stack.enter_context(
             open_check_run(
                 us_part_manifest(US_RELEASE_CHECK_PREFLIGHT_PART),
                 US_RELEASE_CHECK_PREFLIGHT_PART,
@@ -503,11 +514,52 @@ def _run_preflight_entries(
                 results_path=check_results_path,
                 release_candidate=False,
                 conditions={"selection_source_supplied": selection_source_supplied},
-                enforcing=False,
+                mode=mode,
             )
         )
-        stage = run.run_stage(_PREFLIGHT_STAGE, artifacts=evidence)
-        run.finish()
+
+
+def _run_preflight_entries(
+    evidence: Mapping[str, object],
+    *,
+    release_id: str,
+    selection_source_supplied: bool,
+    check_results_path: Path | None,
+    mode: CheckGroupMode,
+) -> StageResult:
+    """Grade the part's one stage on ``evidence`` in ``mode`` (``enforce``
+    or ``report``) and write its results.
+
+    The stage grades every entry before its run decides it. An ``enforce``
+    run stops there at a failed ``release_blocking`` entry; a ``report`` run
+    stops at nothing. Either way the stage's outcomes give the report, so its
+    checks and exit code are the same in both modes. The results go to
+    ``check_results_path``, or to a temporary file when none is given.
+
+    Raises:
+        RuntimeError: A check raised; the results file records it.
+    """
+
+    with _preflight_check_run(
+        release_id=release_id,
+        selection_source_supplied=selection_source_supplied,
+        check_results_path=check_results_path,
+        mode=mode,
+    ) as run:
+        try:
+            stage = run.run_stage(_PREFLIGHT_STAGE, artifacts=evidence)
+        except StageBlockedError as blocked:
+            (stage,) = (
+                result for result in blocked.results if result.stage == _PREFLIGHT_STAGE
+            )
+        else:
+            try:
+                run.finish()
+            except StageBlockedError:
+                # The run stops at its close only at a stage left waiting or
+                # carried, which this one-stage part never has; the stage's
+                # outcomes would still give the report.
+                pass
     if stage.errors:
         raise RuntimeError(
             "The release-check preflight's checks raised: "
@@ -1216,7 +1268,7 @@ def run_preflight(
     probes: Iterable[ReformCoverageProbe] | None = None,
     engine_input_variables: Sequence[str] | None = None,
     export_mass_reviewed_exclusions: Mapping[str, USReviewedExclusion] | None = None,
-    allow_gate_failed_base_pool: bool = False,
+    checks: CheckGroupMode = "enforce",
     max_reported_spm_units: int = _MAX_REPORTED_SPM_UNITS,
     check_results_path: str | Path | None = None,
 ) -> PreflightReport:
@@ -1240,8 +1292,21 @@ def run_preflight(
     one stage, whose results go to ``check_results_path`` (a temporary file
     when it is ``None``), and the entries give the report's exit code. A
     check with nothing to grade is listed as ``SKIPPED``, as before.
+
+    ``checks`` is the run's ``--checks`` mode, and the mode of the part's
+    check run. ``enforce`` and ``report`` grade every check and give the same
+    report and exit code; ``enforce`` refuses a base pool whose own checks
+    failed (status ``gate_failed``), and stops its run at a failed
+    ``release_blocking`` entry, and ``report`` reads such a pool, carries its
+    red verdict, and finishes its run. ``skip`` loads nothing, grades every
+    check ``SKIPPED`` (:func:`_skipped_preflight`), so the report exits 0,
+    and writes the part finished with no stages.
     """
 
+    if checks not in CHECK_GROUP_MODES:
+        raise ValueError(
+            f"checks must be one of {list(CHECK_GROUP_MODES)}, got {checks!r}."
+        )
     if new_lineage and selection_source_manifest is not None:
         raise ValueError(
             "new_lineage and selection_source_manifest are mutually exclusive: a "
@@ -1257,9 +1322,29 @@ def run_preflight(
         )
 
     base_h5 = Path(base_h5)
+    release_id = f"us-release-check-preflight:{base_h5.name}"
+    if checks == "skip":
+        # The part is written finished with no stages, as every US tool's
+        # skipped part is.
+        with _preflight_check_run(
+            release_id=release_id,
+            selection_source_supplied=not new_lineage,
+            check_results_path=(
+                None if check_results_path is None else Path(check_results_path)
+            ),
+            mode="skip",
+        ) as run:
+            run.finish()
+        return _skipped_preflight(
+            base_h5=base_h5,
+            selection_source_manifest=selection_source_manifest,
+            new_lineage=new_lineage,
+            export_input_mass_reference_record=export_input_mass_reference_record,
+            ledger_facts=ledger_facts,
+            target_period=target_period,
+        )
     base_frame, base_pool, base_pool_manifest = _load_preflight_base(
-        base_h5,
-        allow_gate_failed_base_pool=allow_gate_failed_base_pool,
+        base_h5, checks_mode=checks
     )
 
     # The report lists each check in this order: one the run grades is named
@@ -1411,13 +1496,14 @@ def run_preflight(
 
     stage = _run_preflight_entries(
         evidence,
-        release_id=f"us-release-check-preflight:{base_h5.name}",
+        release_id=release_id,
         selection_source_supplied=not new_lineage,
         check_results_path=(
             None if check_results_path is None else Path(check_results_path)
         ),
+        mode=checks,
     )
-    checks = [
+    graded_checks = [
         check if isinstance(check, CheckResult) else _graded_check(stage, check)
         for check in listed
     ]
@@ -1427,7 +1513,7 @@ def run_preflight(
         "base_pool_manifest": (
             str(base_pool_manifest) if base_pool_manifest is not None else None
         ),
-        "allow_gate_failed_base_pool": bool(allow_gate_failed_base_pool),
+        "checks": checks,
         "selection_source_manifest": (
             str(selection_source_manifest)
             if selection_source_manifest is not None
@@ -1467,37 +1553,87 @@ def run_preflight(
         "max_reported_spm_units": int(max_reported_spm_units),
     }
     return PreflightReport(
-        checks=tuple(checks),
+        checks=tuple(graded_checks),
         inputs=inputs,
         base_pool=base_pool,
         check_stage=stage,
     )
 
 
+def _skipped_preflight(
+    *,
+    base_h5: Path,
+    selection_source_manifest: str | Path | None,
+    new_lineage: bool,
+    export_input_mass_reference_record: str | Path | None,
+    ledger_facts: str | Path | None,
+    target_period: int | str,
+) -> PreflightReport:
+    """A ``--checks skip`` run's report: every check the run would grade,
+    graded ``SKIPPED``, and nothing loaded."""
+
+    names = (
+        "selection_carryover",
+        *(("capital_gains_tail_presence",) if new_lineage else ()),
+        "zero_support_preview",
+        "export_mass_parity_risk",
+        "smoke_probe_support",
+        "spm_composition",
+    )
+    summary = "the run skips its checks (--checks skip)"
+    return PreflightReport(
+        checks=tuple(
+            CheckResult(
+                name=name,
+                status="SKIPPED",
+                summary=summary,
+                details={"reason": CHECKS_SKIPPED_REASON},
+            )
+            for name in names
+        ),
+        inputs={
+            "base_h5": str(base_h5),
+            "checks": "skip",
+            "selection_source_manifest": (
+                str(selection_source_manifest)
+                if selection_source_manifest is not None
+                else None
+            ),
+            **({"new_lineage": True} if new_lineage else {}),
+            "export_input_mass_reference_record": (
+                str(export_input_mass_reference_record)
+                if export_input_mass_reference_record is not None
+                else None
+            ),
+            "ledger_facts": str(ledger_facts) if ledger_facts is not None else None,
+            "target_period": target_period,
+        },
+        base_pool=None,
+    )
+
+
 def _load_preflight_base(
     base_h5: Path,
     *,
-    allow_gate_failed_base_pool: bool,
+    checks_mode: CheckGroupMode,
 ) -> tuple[Frame, dict[str, object] | None, Path | None]:
-    """Load a generic base or authenticate a positively identified pool."""
+    """Load a generic base or authenticate a positively identified pool.
+
+    A pool whose own checks failed (status ``gate_failed``) is read only by a
+    run that doesn't enforce its checks (``checks_mode`` ``report``).
+    """
 
     from microcosm.build.us_runtime.l0_refit_export import load_us_frame
 
     manifest_path = identify_us_multispine_pool_manifest(base_h5)
     if manifest_path is None:
-        if allow_gate_failed_base_pool:
-            raise ValueError(
-                "--allow-gate-failed-base-pool was set, but --base-h5 does not "
-                "identify as a US multispine pool."
-            )
         # A denied pool whose sidecar and metadata row were stripped lands
         # here; load_us_frame refuses its bytes before reading them.
         return load_us_frame(base_h5), None, None
 
     frame, manifest, authenticated_pool_h5 = (
         load_authenticated_us_multispine_pool_for_release(
-            manifest_path,
-            allow_terminal_gate_failure=allow_gate_failed_base_pool,
+            manifest_path, checks_mode=checks_mode
         )
     )
     require_authenticated_us_multispine_pool_h5(
@@ -1506,9 +1642,7 @@ def _load_preflight_base(
         consumer="US release-gate preflight --base-h5",
     )
     receipt = us_multispine_pool_release_receipt(
-        manifest,
-        authenticated_pool_h5,
-        allow_gate_failed_base_pool=allow_gate_failed_base_pool,
+        manifest, authenticated_pool_h5, checks_mode=checks_mode
     )
     return frame, receipt, manifest_path
 

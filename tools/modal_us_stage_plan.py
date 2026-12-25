@@ -390,14 +390,39 @@ class Resources:
         return round(per_second * wall_seconds * multiplier, 2)
 
 
-# Sized from measured local peaks (see MEASURED below): the heavy class holds
-# the ACS materialize stage on the state SOI surface (~94 GB reported on
-# 2026-09-22, 74.8 GB measured on the totals surface) with headroom; the
-# engine pass is single-threaded (4,990 CPU-s over 5,067 wall-s), so four
-# cores are for hashing and BLAS, not the microsimulation.
+# Sized from measured peaks (see MEASURED below, and the newer ones named
+# here). No size may run longer than 23 hours: a launch asks for a collector
+# token for the size's timeout plus an hour, and the collector grants 24
+# (COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS).
+#
+# HEAVY runs the local-area release's calibrate and the county check. Each
+# works in one process, so four cores are for BLAS and hashing. Calibrate
+# peaked at 48 GiB on Modal (17 October 2026) and at 67.6 GB on a Mac, and
+# the county check at 42.7 GiB on a Mac (5 December). Calibrate took 111
+# minutes on a Mac, and Modal took 2.2 to 3.9 times as long on two stages
+# (#1645) and up to 7.6 times on parts of one, so 8 hours would be too close.
+# LIGHT runs qa, finalize and package, which peaked at 31.4 GiB on a Mac
+# (5 December).
 CHECK = Resources("check", cpu=2.0, memory_mib=8 * 1024, timeout_s=30 * 60)
-HEAVY = Resources("heavy", cpu=4.0, memory_mib=128 * 1024, timeout_s=8 * 3600)
-LIGHT = Resources("light", cpu=2.0, memory_mib=48 * 1024, timeout_s=4 * 3600)
+HEAVY = Resources("heavy", cpu=4.0, memory_mib=128 * 1024, timeout_s=23 * 3600)
+LIGHT = Resources("light", cpu=2.0, memory_mib=48 * 1024, timeout_s=12 * 3600)
+# LONG runs materialize, which spreads household chunks and take-up runs over
+# worker processes and so uses the cores. A county build's materialize took
+# 361 minutes, 10.4 CPU-hours and 58.8 GiB on a Mac (18 December 2026). At
+# 2.2 to 3.9 times as long, that is 13 to 24 hours on Modal before the
+# worker processes save any, so it gets the most time a size can have. An
+# earlier build peaked at ~94 GB (22 September). A CPU limit equal to the
+# request bounds what Modal bills, as for BASE. parse_plan accepts a LONG
+# stage only in a container that Modal does not stop: it stops an ordinary
+# one about 0.67 times an hour (runbook), so few would reach the end of a
+# stage this long.
+LONG = Resources(
+    "long",
+    cpu=16.0,
+    memory_mib=128 * 1024,
+    timeout_s=23 * 3600,
+    cpu_limit=16.0,
+)
 # The PUF-support base (tools/build_us_puf_support_base.py, Route A). Its
 # local peak was 72.47 GB (67.5 GiB; MEASURED below, on a build seven
 # builder commits older than 4b57d15a2) and the runbook saw Modal hold 15 to
@@ -472,7 +497,7 @@ ACS_STAGING = Resources(
     cpu_limit=16.0,
 )
 RESOURCE_CLASSES = {
-    item.name: item for item in (CHECK, HEAVY, LIGHT, BASE, ACS_STAGING)
+    item.name: item for item in (CHECK, HEAVY, LIGHT, LONG, BASE, ACS_STAGING)
 }
 #: Max's cap for the base run (2026-09-29: non-preemptible, 4 hours, "about
 #: $15"). The base class's ceiling at its request (its timeout,
@@ -586,6 +611,21 @@ MEASURED = {
 class OptionFlag:
     flag: str
     kind: type
+    # True for a flag the tool reads once per value (argparse's ``append``).
+    # The plan then gives a list, each item is checked like a single value,
+    # and the flag is passed once for each item.
+    repeats: bool = False
+
+    def accepts(self, value: object) -> bool:
+        """Whether ``value`` is one value of this option's kind."""
+
+        if self.kind is bool:
+            return isinstance(value, bool)
+        if self.kind is int:
+            return isinstance(value, int) and not isinstance(value, bool)
+        if self.kind is float:
+            return isinstance(value, int | float) and not isinstance(value, bool)
+        return isinstance(value, str) and value != "" and not value.startswith("-")
 
 
 _LONG_FLAG = re.compile(r"--[A-Za-z0-9][A-Za-z0-9-]*")
@@ -679,6 +719,20 @@ class TreeFile:
 
 
 @dataclass(frozen=True)
+class TreePin:
+    """An input whose sha256 the plan's own commit pins in a JSON file.
+
+    For a tool that reads an input by the rules of its commit. The runner
+    refuses a plan whose input is not the file the commit pins, before
+    anything is staged, instead of the tool failing on it hours later.
+    """
+
+    input: str
+    path: str
+    key: str
+
+
+@dataclass(frozen=True)
 class HomeSeed:
     """A staged input the runner also copies into the tool's home cache.
 
@@ -686,7 +740,7 @@ class HomeSeed:
     already there. Seeding the cache from a content-addressed input keeps the
     stage off the network; the tool still verifies the file itself.
     ``sha256`` is the digest the tool pins, and a plan whose input carries a
-    different digest is refused.
+    different digest, or is not on the inputs volume, is refused.
     """
 
     input: str
@@ -725,6 +779,7 @@ class ToolSpec:
     # against the pinned commit without running.
     parse_function: str | None = None
     tree_files: Mapping[str, TreeFile] = field(default_factory=dict)
+    tree_pins: tuple[TreePin, ...] = ()
     home_seeds: tuple[HomeSeed, ...] = ()
     input_links: tuple[InputLink, ...] = ()
     # The PYTHONHASHSEED the tool gives its stage interpreters when its own
@@ -757,6 +812,15 @@ def _acs_local_release_argv(
             "--feed-sha256",
             plan.inputs["feed"].sha256,
         ]
+    if "donor_snap_take_up" in plan.inputs:
+        argv += ["--donor-snap-take-up", input_paths["donor_snap_take_up"]]
+    if "county_facts" in plan.inputs:
+        argv += [
+            "--county-facts",
+            input_paths["county_facts"],
+            "--county-facts-sha256",
+            plan.inputs["county_facts"].sha256,
+        ]
     argv += [
         "--checkpoint-dir",
         str(state / "checkpoints"),
@@ -769,17 +833,30 @@ def _acs_local_release_argv(
 
 
 _ACS_BASE_INPUTS = ("staging_h5", "staging_summary", "ladder")
+# materialize reads the facts file and the national donor's count of SNAP
+# take-up in each state (microcosm#1712), and refuses to run without either.
+# The county facts file is optional here because only a county build has one:
+# the build program refuses a county materialize without it, and the check
+# runs that program's parser.
+_ACS_MATERIALIZE_INPUTS = (*_ACS_BASE_INPUTS, "feed", "donor_snap_take_up")
 US_ACS_LOCAL_RELEASE = ToolSpec(
     name="us-acs-local-release",
     script="tools/build_us_acs_local_release.py",
-    inputs=("staging_h5", "staging_summary", "feed", "ladder"),
+    inputs=(
+        "staging_h5",
+        "staging_summary",
+        "feed",
+        "ladder",
+        "donor_snap_take_up",
+        "county_facts",
+    ),
     stages={
-        "materialize": StageSpec("materialize", HEAVY, (*_ACS_BASE_INPUTS, "feed")),
+        "materialize": StageSpec("materialize", LONG, _ACS_MATERIALIZE_INPUTS),
         "calibrate": StageSpec("calibrate", HEAVY, _ACS_BASE_INPUTS),
         "qa": StageSpec("qa", LIGHT, _ACS_BASE_INPUTS),
         "finalize": StageSpec("finalize", LIGHT, _ACS_BASE_INPUTS),
         "package": StageSpec("package", LIGHT, _ACS_BASE_INPUTS),
-        "all": StageSpec("all", HEAVY, (*_ACS_BASE_INPUTS, "feed")),
+        "all": StageSpec("all", LONG, _ACS_MATERIALIZE_INPUTS),
     },
     options={
         "families": OptionFlag("--families", str),
@@ -798,9 +875,27 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "batch": OptionFlag("--batch", int),
         "hh_chunk": OptionFlag("--hh-chunk", int),
         "allow_partial_geography": OptionFlag("--allow-partial-geography", bool),
-        # Diagnostic only (microcosm#454): finalize and package record a red
-        # ESI premium verdict instead of failing on it.
-        "allow_esi_premium_gaps": OptionFlag("--allow-esi-premium-gaps", bool),
+        # A county build's settings (docs/us-county-files-final-build.md).
+        "county_column": OptionFlag("--county-column", str),
+        "county_holdout_fraction": OptionFlag("--county-holdout-fraction", float),
+        "county_holdout_salt": OptionFlag("--county-holdout-salt", str),
+        "county_min_support": OptionFlag("--county-min-support", int),
+        "county_target_loss_cap": OptionFlag("--county-target-loss-cap", float),
+        "county_target_loss_cap_scope": OptionFlag(
+            "--county-target-loss-cap-scope", str
+        ),
+        "county_max_weight_ratio": OptionFlag("--county-max-weight-ratio", float),
+        # Settings of a county or a district build. Each item of the first is
+        # FAMILY=MULTIPLIER.
+        "target_family_loss_multiplier": OptionFlag(
+            "--target-family-loss-multiplier", str, repeats=True
+        ),
+        "weight_bound_reference": OptionFlag("--weight-bound-reference", str),
+        "district_ess_floor": OptionFlag("--district-ess-floor", float),
+        "district_ess_relative_floor": OptionFlag(
+            "--district-ess-relative-floor", float
+        ),
+        "district_ess_gate_blocking": OptionFlag("--district-ess-gate-blocking", bool),
     },
     owned_flags=frozenset(
         {
@@ -809,6 +904,9 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             "--staging-summary",
             "--feed",
             "--feed-sha256",
+            "--donor-snap-take-up",
+            "--county-facts",
+            "--county-facts-sha256",
             "--ladder",
             "--checkpoint-dir",
             "--out-h5",
@@ -820,9 +918,68 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             # The block ladder a block_v1 staging needs (#696). The runner
             # never passes it, and a Modal staging run keeps `legacy`.
             "--block-ladder",
+            # The mode of the tool's checks. The runner never passes it, so
+            # every step of a Modal run stops where its checks block.
+            "--checks",
         }
     ),
     argv_builder=_acs_local_release_argv,
+    parse_function="_parse_args",
+)
+
+# The county check, run on the staging H5 before materialize. It lists each
+# county that has households but none with income, for which the county IRS
+# income targets could not be met (docs/us-acs-local-county-rung.md). It exits
+# 2 when it lists one and 3 when the local-area build would refuse the file,
+# so the receipt then says FAILED; its report is in the state either way.
+ACS_COUNTY_AGI_REPORT = "county_agi_support.json"
+_ACS_COUNTY_AGI_INPUTS = (*_ACS_BASE_INPUTS, "feed")
+
+
+def _acs_county_agi_argv(
+    plan: Plan, input_paths: Mapping[str, str], state_dir: str
+) -> list[str]:
+    return [
+        "--h5",
+        input_paths["staging_h5"],
+        "--staging-summary",
+        input_paths["staging_summary"],
+        "--puma-ladder",
+        input_paths["ladder"],
+        "--feed",
+        input_paths["feed"],
+        "--expect-feed-sha256",
+        plan.inputs["feed"].sha256,
+        "--out",
+        str(PurePosixPath(state_dir) / ACS_COUNTY_AGI_REPORT),
+    ]
+
+
+US_ACS_COUNTY_AGI_CHECK = ToolSpec(
+    name="us-acs-county-agi-check",
+    script="tools/check_us_acs_county_agi_support.py",
+    inputs=_ACS_COUNTY_AGI_INPUTS,
+    stages={
+        "check-county-agi": StageSpec("check-county-agi", HEAVY, _ACS_COUNTY_AGI_INPUTS)
+    },
+    options={
+        "county_column": OptionFlag("--county-column", str),
+        "county_min_support": OptionFlag("--county-min-support", int),
+        "seed": OptionFlag("--seed", int),
+        "hh_chunk": OptionFlag("--hh-chunk", int),
+        "batch": OptionFlag("--batch", int),
+    },
+    owned_flags=frozenset(
+        {
+            "--h5",
+            "--staging-summary",
+            "--puma-ladder",
+            "--feed",
+            "--expect-feed-sha256",
+            "--out",
+        }
+    ),
+    argv_builder=_acs_county_agi_argv,
     parse_function="_parse_args",
 )
 
@@ -979,6 +1136,7 @@ PUF_SUPPORT_BASE_EDUCATION_YEARS = PUF_SUPPORT_BASE_POOL_2022_2024.education_yea
 PUF_SUPPORT_BASE_SEED = 0
 PUF_SUPPORT_BASE_N_ESTIMATORS = 32
 PUF_SUPPORT_BASE_CD_SEED = 0
+PUF_SUPPORT_BASE_LOCATION_SEED = 0
 # In-tree at 4b57d15a2; main has since changed it (a347303f... on 2026-09-29).
 CD_VINTAGE_CROSSWALK = TreeFile(
     path=(
@@ -1020,8 +1178,40 @@ PUF_SUPPORT_BASE_INPUTS = puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2022_202
 
 def puf_support_base_argv_builder(
     pool: AsecPool,
+    crosswalk: TreeFile = CD_VINTAGE_CROSSWALK,
+    *,
+    location_rule: str = "legacy",
 ) -> Callable[[Plan, Mapping[str, str], str], list[str]]:
-    """Route A's base command for ``pool``; only the pooled years vary."""
+    """Route A's base command for ``pool`` and its district ``crosswalk``.
+
+    ``location_rule`` is how the base places each household. ``legacy`` draws
+    its congressional district from the facts file's district return counts.
+    ``block_v1`` draws a census block, whose district follows from it, so the
+    command leaves the district draw and its seed out (route_a.sh's
+    ``base_location_args`` makes the same choice).
+    """
+
+    crosswalk_flag = [
+        "--congressional-district-vintage-crosswalk",
+        str(PurePosixPath(IMAGE_REPO_ROOT) / crosswalk.path),
+    ]
+    if location_rule == "legacy":
+        location = [
+            "--assign-congressional-districts",
+            *crosswalk_flag,
+            "--congressional-district-seed",
+            str(PUF_SUPPORT_BASE_CD_SEED),
+        ]
+    elif location_rule == "block_v1":
+        location = [
+            *crosswalk_flag,
+            "--location-rule",
+            location_rule,
+            "--location-seed",
+            str(PUF_SUPPORT_BASE_LOCATION_SEED),
+        ]
+    else:
+        raise ValueError(f"unknown location rule {location_rule!r}")
 
     def build(plan: Plan, input_paths: Mapping[str, str], state_dir: str) -> list[str]:
         state = PurePosixPath(state_dir)
@@ -1060,11 +1250,7 @@ def puf_support_base_argv_builder(
             str(PUF_SUPPORT_BASE_N_ESTIMATORS),
             "--ledger-facts",
             input_paths["base_ledger_facts"],
-            "--assign-congressional-districts",
-            "--congressional-district-vintage-crosswalk",
-            str(PurePosixPath(IMAGE_REPO_ROOT) / CD_VINTAGE_CROSSWALK.path),
-            "--congressional-district-seed",
-            str(PUF_SUPPORT_BASE_CD_SEED),
+            *location,
             "--block-ladder-artifact",
             input_paths["block_ladder_npz"],
             "--out",
@@ -1104,9 +1290,10 @@ PUF_SUPPORT_BASE_BUILDER_FLAGS = frozenset(
 #: an alternative source (--base-h5, --support-spine-spec, the weeks-
 #: unemployed path, which the home seed covers), a smoke limit, the
 #: equivalence-test harness, and the geography-ladder escape hatches.
-#: The household-location flags (#696, after 4b57d15a2). A plan builds
-#: Route A's certified base, which keeps the default ``legacy`` rule, so no
-#: plan may switch it to ``block_v1``, reseed its draw or clone it.
+#: The household-location flags (#696, after 4b57d15a2). The tool a plan
+#: names fixes them: us-puf-support-base-block-v1 passes ``block_v1`` and its
+#: seed, and the others keep the default ``legacy`` rule. No plan may switch
+#: the rule, reseed its draw or clone it.
 PUF_SUPPORT_BASE_LOCATION_FLAGS = frozenset(
     {"--location-rule", "--location-seed", "--location-clones"}
 )
@@ -1122,6 +1309,9 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
             "--without-block-ladder",
             "--geography-ladder-seed",
             "--allow-geography-ladder-gate-failures",
+            # The mode of the base's checks (after 4b57d15a2). The runner
+            # never passes it, so a Modal build stops where its checks block.
+            "--checks",
         }
     )
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
@@ -1171,8 +1361,7 @@ US_PUF_SUPPORT_BASE_RERUN = replace(
 )
 
 # d2603 (Max, 2026-11-07): Route A's next certified build pools main's default
-# ASEC years, income years 2023-2025, with the rerun's current crosswalk and
-# the same resources. The two registrations above keep the 2022-2024 pool, so
+# ASEC years, income years 2023-2025, with the same resources. The two registrations above keep the 2022-2024 pool, so
 # the plans of the 10/18 rerun and the November 2026 build still validate.
 # This pool has no income-2022 education archive, so the 2023 ASEC archive
 # that the tool still reads in every mode for LKWEEKS is an input of its own,
@@ -1186,6 +1375,23 @@ PUF_SUPPORT_BASE_INPUTS_2023_2025 = (
     *puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2023_2025),
     LKWEEKS_ARCHIVE_SEED.input,
 )
+# The base draws each household's district from the SOI district return counts
+# of the facts file. Since microcosm#2014 (11 December 2026) it reads tax year
+# 2023's district rows, which are on the 118th Congress's plan, so it needs the
+# crosswalk of that plan and a facts file that has those rows: the one the
+# plan's commit pins. The two registrations above stay on the 117th plan.
+CD_VINTAGE_CROSSWALK_118TH = TreeFile(
+    path=(
+        "packages/microcosm-build/src/microcosm/build/us_runtime/data/"
+        "congressional_district_vintage_crosswalk_118_to_119.csv"
+    ),
+    sha256="e3b65d94af3752b7dab0158b4fbffd0b6bf80396f1f26d5c6d11b48a5d1659fa",
+)
+PINNED_LEDGER_FACTS = TreePin(
+    input="base_ledger_facts",
+    path="packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json",
+    key="facts_sha256",
+)
 US_PUF_SUPPORT_BASE_2023_2025 = replace(
     US_PUF_SUPPORT_BASE_RERUN,
     name="us-puf-support-base-income-2023-2025",
@@ -1196,14 +1402,31 @@ US_PUF_SUPPORT_BASE_2023_2025 = replace(
             required_inputs=PUF_SUPPORT_BASE_INPUTS_2023_2025,
         )
     },
-    argv_builder=puf_support_base_argv_builder(PUF_SUPPORT_BASE_POOL_2023_2025),
+    argv_builder=puf_support_base_argv_builder(
+        PUF_SUPPORT_BASE_POOL_2023_2025, CD_VINTAGE_CROSSWALK_118TH
+    ),
+    tree_files={"cd_vintage_crosswalk": CD_VINTAGE_CROSSWALK_118TH},
+    tree_pins=(PINNED_LEDGER_FACTS,),
     home_seeds=(LKWEEKS_ARCHIVE_SEED,),
+)
+# The base of a county or district build: the same command, inputs and size,
+# with each household's census block drawn under ``block_v1``. It reads no
+# district row of the facts file, so its crosswalk stays the 117th Congress's,
+# as in route_a.sh.
+US_PUF_SUPPORT_BASE_BLOCK_V1 = replace(
+    US_PUF_SUPPORT_BASE_2023_2025,
+    name="us-puf-support-base-block-v1",
+    argv_builder=puf_support_base_argv_builder(
+        PUF_SUPPORT_BASE_POOL_2023_2025, location_rule="block_v1"
+    ),
+    tree_files={"cd_vintage_crosswalk": CD_VINTAGE_CROSSWALK_RERUN},
 )
 #: The pool each PUF-support base registration builds from.
 PUF_SUPPORT_BASE_POOLS: dict[str, AsecPool] = {
     US_PUF_SUPPORT_BASE.name: PUF_SUPPORT_BASE_POOL_2022_2024,
     US_PUF_SUPPORT_BASE_RERUN.name: PUF_SUPPORT_BASE_POOL_2022_2024,
     US_PUF_SUPPORT_BASE_2023_2025.name: PUF_SUPPORT_BASE_POOL_2023_2025,
+    US_PUF_SUPPORT_BASE_BLOCK_V1.name: PUF_SUPPORT_BASE_POOL_2023_2025,
 }
 
 # --- The retained ACS local-release staging builder -----------------------
@@ -1235,12 +1458,61 @@ ACS_MULTISPINE_ARCHIVE_LINKS = (
         602_847_146,
     ),
 )
+# The public files that the build reads from its home cache and downloads when
+# they are missing: the SIPP 2023 person file (SSI disability, voluntary tax
+# filing) and its extract for tips, the SCF 2022 summary and full files (auto
+# loan interest), and the CPS wage file for 2024 (overtime). Each path and
+# digest is the build's own (sipp_vehicles.py, sipp_tips.py, scf_wealth.py,
+# scf_auto_loans.py and org_wages.py); a test compares them. The wage file is
+# the exception: the build pins its uncompressed bytes, so this digest is of
+# the one compressed copy that plans upload.
+SIPP_2023_FULL_SEED = HomeSeed(
+    input="sipp_2023_csv",
+    path=".cache/microcosm/sipp/pu2023.csv",
+    sha256="5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2",
+)
+SIPP_2023_TIPS_SEED = HomeSeed(
+    input="sipp_2023_tips_csv",
+    path=".cache/microcosm/sipp/pu2023_slim.csv",
+    sha256="1f0bcb8e045ef1118e8eba4b4a2997bdaaf947bd0dd09d41fa7c7d5657a3d7d5",
+)
+SCF_2022_SUMMARY_SEED = HomeSeed(
+    input="scf_2022_summary_dta",
+    path=(
+        ".cache/microcosm/scf/"
+        "ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a/"
+        "rscfp2022.dta"
+    ),
+    sha256="ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a",
+)
+SCF_2022_FULL_SEED = HomeSeed(
+    input="scf_2022_full_dta",
+    path=(
+        ".cache/microcosm/scf/"
+        "61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a/"
+        "p22i6.dta"
+    ),
+    sha256="61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a",
+)
+ORG_2024_WAGES_SEED = HomeSeed(
+    input="org_2024_wages_gz",
+    path=".cache/microcosm/org/census_cps_org_2024_wages.csv.gz",
+    sha256="a7a895c5cc5f3941a42ac4fd6277fc07b9abcd7aa4095cdcb2543b77f3b2c938",
+)
+ACS_MULTISPINE_STAGING_SEEDS = (
+    SIPP_2023_FULL_SEED,
+    SIPP_2023_TIPS_SEED,
+    SCF_2022_SUMMARY_SEED,
+    SCF_2022_FULL_SEED,
+    ORG_2024_WAGES_SEED,
+)
 ACS_MULTISPINE_STAGING_INPUTS = (
     "base_h5",
     "donor_release_manifest",
     "acs_household_zip",
     "acs_person_zip",
     "puma_ladder",
+    *(seed.input for seed in ACS_MULTISPINE_STAGING_SEEDS),
 )
 
 
@@ -1278,7 +1550,9 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             runner_overhead_seconds=ACS_STAGING_RUNNER_OVERHEAD_SECONDS,
             # full-staging-a3's recorded admission floor was 40 GiB. This
             # covers staged donor + 0.8 GiB of archives (links add no copy),
-            # the ~10 GiB export and headroom; ZIP CSVs stream, not extract.
+            # the ~10 GiB export, 7.6 GiB of donor files (staged, then
+            # copied into the home cache) and headroom; ZIP CSVs stream, not
+            # extract.
             min_free_disk_gib=40,
             mirrored_state_gib=ACS_STAGING_MIRRORED_STATE_GIB,
             mirror_first=(
@@ -1310,14 +1584,14 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             "--out-h5",
             "--summary",
             # microcosm#1022 SSI disability criteria: the builder reads the
-            # pinned SIPP 2023 donor from its canonical cache, fetching it
-            # there when missing. The runner never passes the flag, so no
-            # option can point it at a path the container lacks. Staging the
-            # file as a pinned volume input (a HomeSeed) is a follow-up.
+            # pinned SIPP 2023 donor from its canonical cache, where the
+            # runner places the plan's input (ACS_MULTISPINE_STAGING_SEEDS).
+            # The runner never passes the flag, so no option can point it at
+            # a path the container lacks.
             "--sipp-donor",
             # microcosm#1720 OBBBA inputs: the same for the donor release's
             # pinned SIPP tip extract, CPS ORG wage donor and SCF 2022
-            # extracts, each read from its canonical cache.
+            # extracts.
             "--sipp-tip-donor",
             "--org-wages-donor",
             "--scf-summary-extract",
@@ -1343,6 +1617,7 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
     argv_builder=_acs_multispine_staging_argv,
     parse_function="_legacy._parse_args",
     tree_files={"acs_source_manifest": ACS_MULTISPINE_SOURCE_MANIFEST},
+    home_seeds=ACS_MULTISPINE_STAGING_SEEDS,
     input_links=ACS_MULTISPINE_ARCHIVE_LINKS,
 )
 
@@ -1496,10 +1771,12 @@ TOOLS: dict[str, ToolSpec] = {
     tool.name: tool
     for tool in (
         US_ACS_LOCAL_RELEASE,
+        US_ACS_COUNTY_AGI_CHECK,
         RUNNER_SMOKE,
         US_PUF_SUPPORT_BASE,
         US_PUF_SUPPORT_BASE_RERUN,
         US_PUF_SUPPORT_BASE_2023_2025,
+        US_PUF_SUPPORT_BASE_BLOCK_V1,
         US_ACS_MULTISPINE_STAGING,
         US_NATIONAL_CERTIFICATION,
     )
@@ -1749,6 +2026,11 @@ def parse_plan(data: object) -> Plan:
         raise PlanError("two inputs would stage to the same path")
     for seed in tool.home_seeds:
         ref = inputs.get(seed.input)
+        if ref is not None and ref.kind != "volume":
+            raise PlanError(
+                f"input {seed.input!r} must be a volume:// file: the runner places it "
+                f"at ~/{seed.path} so that no run downloads it"
+            )
         if ref is not None and ref.sha256 != seed.sha256:
             raise PlanError(
                 f"input {seed.input!r} is sha256 {ref.sha256}, but the runner seeds "
@@ -1785,18 +2067,16 @@ def parse_plan(data: object) -> Plan:
         if flag_problem:
             raise PlanError(flag_problem)
         value = raw_options[key]
-        if option.kind is bool:
-            ok = isinstance(value, bool)
-        elif option.kind is int:
-            ok = isinstance(value, int) and not isinstance(value, bool)
-        elif option.kind is float:
-            ok = isinstance(value, int | float) and not isinstance(value, bool)
-        else:
-            ok = isinstance(value, str) and value != "" and not value.startswith("-")
-        if not ok:
+        if option.repeats and (not isinstance(value, list) or not value):
             raise PlanError(
-                f"option {key!r} must be {option.kind.__name__}, got {value!r}"
+                f"option {key!r} must be a list of {option.kind.__name__} with at "
+                f"least one item, got {value!r}"
             )
+        for item in value if option.repeats else [value]:
+            if not option.accepts(item):
+                raise PlanError(
+                    f"option {key!r} must be {option.kind.__name__}, got {item!r}"
+                )
         options[key] = value
 
     raw_env = data.get("env", {})
@@ -1865,6 +2145,12 @@ def parse_plan(data: object) -> Plan:
         raise PlanError("nonpreemptible must be true or false")
     if nonpreemptible and tool.stages[stage].resources.name == "check":
         raise PlanError("the check class always runs preemptible")
+    if tool.stages[stage].resources.name == "long" and not nonpreemptible:
+        raise PlanError(
+            f"stage {stage!r} may run for {LONG.timeout_s // 3600} hours, and Modal "
+            "stops an ordinary container about 0.67 times an hour: set "
+            '"nonpreemptible": true'
+        )
 
     return Plan(
         tool=tool,
@@ -2075,7 +2361,8 @@ def option_argv(plan: Plan) -> list[str]:
             if value:
                 argv.append(option.flag)
         else:
-            argv += [option.flag, str(value)]
+            for item in value if option.repeats else [value]:
+                argv += [option.flag, str(item)]
     return argv
 
 
@@ -2269,7 +2556,8 @@ TELEMETRY_TOKEN_EXTRA_SECONDS = 3600
 #: The longest lifetime the collector grants a token for another machine
 #: (``MAXIMUM_DELEGATED_LIFETIME_SECONDS`` in microcosm-collector). Every
 #: class's timeout plus TELEMETRY_TOKEN_EXTRA_SECONDS stays within it (a
-#: test holds this); the longest class, ACS staging at 17 hours, asks for 18.
+#: test holds this); the longest classes, heavy and long at 23 hours, ask for
+#: all 24.
 COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS = 86_400
 #: How long after its build exits the emitter notices, with room to spare:
 #: its host checks its parent every 0.25 s (microcosm-emitter's host, 0.11.0
@@ -2980,6 +3268,37 @@ def tree_file_rows(tool: ToolSpec, repo_root: Path | str) -> list[dict[str, obje
                 row["problem"] = (
                     "sha256 differs from the registration; the plan's commit "
                     "carries another version of this file"
+                )
+        rows.append(row)
+    return rows
+
+
+def tree_pin_rows(plan: Plan, repo_root: Path | str) -> list[dict[str, object]]:
+    """Compare each pinned input with the digest the clone at ``repo_root`` pins."""
+
+    rows: list[dict[str, object]] = []
+    for pin in plan.tool.tree_pins:
+        planned = plan.inputs[pin.input].sha256
+        row: dict[str, object] = {
+            "name": pin.input,
+            "path": pin.path,
+            "expected": planned,
+        }
+        try:
+            pinned = json.loads((Path(repo_root) / pin.path).read_text("utf-8"))[
+                pin.key
+            ]
+        except (OSError, ValueError, KeyError, TypeError):
+            pinned = None
+        if not isinstance(pinned, str):
+            row["problem"] = f"no readable {pin.key} in the pinned tree"
+        else:
+            # Not ``sha256``, which in a tree file's row is the file's own hash.
+            row["pinned_sha256"] = pinned
+            if pinned != planned:
+                row["problem"] = (
+                    f"the plan's commit pins {pinned} for this input, not the "
+                    f"plan's {planned}; use the file the commit pins"
                 )
         rows.append(row)
     return rows
@@ -4122,6 +4441,11 @@ def summarize(plan: Plan) -> dict[str, object]:
             name: {"path": item.path, "sha256": item.sha256}
             for name, item in sorted(plan.tool.tree_files.items())
         }
+    if plan.tool.tree_pins:
+        summary["tree_pins"] = [
+            {"input": pin.input, "path": pin.path, "key": pin.key}
+            for pin in plan.tool.tree_pins
+        ]
     if plan.tool.home_seeds:
         summary["home_seeds"] = [
             {"input": seed.input, "path": f"~/{seed.path}", "sha256": seed.sha256}

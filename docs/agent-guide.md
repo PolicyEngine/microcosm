@@ -523,9 +523,10 @@ changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
 the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
-`sources.yaml` pins. Its `dense-spine` command builds only the dense line's
-15-clone spine, with its memory profile, and prints the upload that hands the
-spine to a dense build elsewhere.
+`sources.yaml` pins. Its `dense-spine` command builds only the local-area
+build's spine, three FRS years at 5 copies of each household, records each
+step's memory and CPU figures, and prints the upload that hands the spine to
+a local-area build elsewhere.
 It needs no signing key, and its `--publish` publishes the build through the
 emitter (`microcosm-publish-release-build`) without making it current. It does
 not complete a cut today: the national step refuses until the degenerate-surface
@@ -766,24 +767,27 @@ its ACS spine itself (microcosm#454): the staging build
 release's ASEC observations and holds it to the donor rows' premium per unit
 of household mass, and both ESI premium gates run on the staging frame and
 again in finalize on the calibrated artifact. A donor built before the
-`meps_esi_premiums` stage is refused. `--allow-esi-premium-gaps`, on the
-staging tool and the release tool, is for diagnostic builds only: it records a
-red verdict in the staging summary and the gate report instead of failing.
-Modal staging plans cannot pass it. The lane's calls to the ESI gates pass
+`meps_esi_premiums` stage is refused. Two settings are for diagnostic builds
+only: `--allow-esi-premium-gaps` on the staging tool, which records a red
+verdict in the staging summary instead of failing, and `--checks report` on the
+local-area release tool, which records every failed check in its check results
+and goes on (`--checks skip` runs none). Modal staging plans pass neither. The
+lane's calls to the ESI gates pass
 `allow_transferred_rows=True`; the base build and the fiscal-refresh release
 tool keep the default, which refuses any row without the raw ASEC coverage
 fields, so do not pass it on those paths. See
 [the ESI premium note](us-esi-employer-premiums.md#acs-local-releases).
 
 A US release or release-gate preflight that receives a multispine pool through
-`--base-h5` must authenticate its sibling terminal manifest. A current stacked
-pool whose terminal battery is red remains fail-closed unless the operator
-passes `--allow-gate-failed-base-pool`; that opt-in carries the full red verdict
-into `release_manifest.json` for a separate human publication decision. It does
-not weaken the exact-k manifest arm or authorize publication by itself.
-A sealed deny-list in `microcosm.build.us_runtime.h5_io` overrides this opt-in
-for known-excluded publications while preserving their scoring-only diagnostic
-path.
+`--base-h5` must authenticate its sibling manifest. A current stacked pool
+whose own checks failed (manifest status `gate_failed`) is refused by a run
+that enforces its checks (`--checks enforce`, the default). A run with
+`--checks report` (or `skip`) reads it and carries its full failed verdict into
+`release_manifest.json`; such a release is not certified, and nothing it
+writes authorizes publication. The exact-k `--pool-manifest` path always
+requires a simulation-ready pool. A sealed deny-list in
+`microcosm.build.us_runtime.h5_io` refuses known-excluded publications in
+every mode while preserving their scoring-only diagnostic path.
 
 `tools/build_us_acs_donor_receipt_qualification.py` is a third local,
 non-publishing lane. It takes one of two exact pinned Build P lineage parents
@@ -805,14 +809,15 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its materialize also reads the donor's `us_snap_state_take_up.json`
-(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
-stage, so materialize runs locally.
+(`--donor-snap-take-up`, microcosm#1712), which a Modal plan must give as
+`donor_snap_take_up`. Modal plans take the settings of a county or district
+build; see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;
 `us/chronicle_county_facts.json`, microcosm#922) beside the main feed, and
-matching county boundaries. County materialize runs are local: the Modal stage
-runner cannot pass `--county-facts`. Full runs require all 3,144
+matching county boundaries. On Modal the county facts are the plan's
+`county_facts` input. Full runs require all 3,144
 county-equivalents and write `county_reliability.json`; the base year is 2024.
 County solves use a run-level loss cap of 10 and a per-record weight cap of 5,
 configurable with `--county-target-loss-cap` and `--county-max-weight-ratio`

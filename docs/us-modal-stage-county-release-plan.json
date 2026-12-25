@@ -1,0 +1,53 @@
+{
+  "schema": "microcosm-modal-us-stage-plan/1",
+  "tool": "us-acs-local-release",
+  "stage": "materialize",
+  "run_id": "county-files-example",
+  "source": {
+    "commit": "0000000000000000000000000000000000000000",
+    "branch": "main"
+  },
+  "inputs": {
+    "staging_h5": {
+      "uri": "volume://cas/sha256/0000000000000000000000000000000000000000000000000000000000000000/acs_multispine_staging.h5",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "staging_summary": {
+      "uri": "volume://cas/sha256/1111111111111111111111111111111111111111111111111111111111111111/acs_multispine_staging.summary.json",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "feed": {
+      "uri": "volume://cas/sha256/2222222222222222222222222222222222222222222222222222222222222222/consumer_facts.jsonl",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "ladder": {
+      "uri": "volume://cas/sha256/39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8/us_puma_ladder_2020.npz",
+      "sha256": "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
+    },
+    "donor_snap_take_up": {
+      "uri": "volume://cas/sha256/3333333333333333333333333333333333333333333333333333333333333333/us_snap_state_take_up.json",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    "county_facts": {
+      "uri": "volume://cas/sha256/4444444444444444444444444444444444444444444444444444444444444444/consumer_facts.jsonl",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    }
+  },
+  "options": {
+    "families": "snap,medicaid,soi,age,aca,ssa",
+    "geographies": "state,cd,county",
+    "soi_mode": "state_county",
+    "county_column": "county_fips_2023",
+    "county_holdout_fraction": 0.1,
+    "county_holdout_salt": "acs-local-county-v1",
+    "county_min_support": 3,
+    "county_target_loss_cap": 10,
+    "county_max_weight_ratio": 5,
+    "hh_chunk": 20000,
+    "seed": 0
+  },
+  "env": {
+    "PYTHONUNBUFFERED": "1"
+  },
+  "nonpreemptible": true
+}

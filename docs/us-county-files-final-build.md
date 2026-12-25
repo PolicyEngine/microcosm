@@ -67,7 +67,7 @@ export PYTHONUNBUFFERED=1
   assets, and its ACS units are placed by their own income. A national
   built before `b225af4479` has no such record, `12693b9db` among them, and
   materialize refuses its file in its first minutes.
-- The ladder is the one the proof of concept used. A copy is in the private
+- The ladder is the one the proof of concept used. A copy is in the public
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The feed is the pin in `us/chronicle_feed.json`: Chronicle
@@ -168,6 +168,13 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
 
 ## 4. Steps
 
+The commands below run on the build machine. Step 1, step 2's AGI check and
+step 3 can also run on Modal, each from a plan that takes the same settings:
+see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
+A Modal build may skip the AGI check, because materialize makes it too. It may
+not skip step 2's check of the reviewed fills, which runs on your machine
+before materialize.
+
 ### Step 1: R1, the staging (about 2 hours)
 
 ```bash
@@ -207,9 +214,10 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   premium with the raw ASEC coverage fields and CPS record id on every donor
   row (microcosm#454). A refusal there means the donor lacks one. Stop and
   send the log.
-- Never pass `--allow-esi-premium-gaps`, to R1 or R2: it records red ESI
-  gates instead of failing, for diagnostic runs only, and a release built
-  with it cannot be published as the County Files.
+- Never pass `--allow-esi-premium-gaps` to R1, or `--checks report` or
+  `--checks skip` to R2: each records red ESI checks, or none, instead of
+  failing, for diagnostic runs only, and a release built with one cannot be
+  published as the County Files.
 - R1 writes nothing until it ends and can't resume. Its log shows progress
   only through 9 near-discrete notes on this donor: 3 with 14 distinct values,
   3 with 13, then 3 with 16 near the end of the fits.
