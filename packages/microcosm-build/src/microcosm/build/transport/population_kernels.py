@@ -30,6 +30,7 @@ from math import fsum
 import numpy as np
 import pandas as pd
 
+import microcosm.data.us_stored_names as stored_names_module
 import microcosm.frame.adapters.policyengine_us_concepts as donor_mapping_module
 import microcosm.frame.bundle as bundle_module
 import microcosm.frame.concept_mapping as mapping_module
@@ -185,6 +186,10 @@ class TransportCreateKernel(KernelBase):
             target_kernels,
             unit_declarations,
             transport_module,
+            # transport.read_populace_us_donor renames the Social Security
+            # columns of a donor file back to their build names with this
+            # module's build_tables (microcosm#2366).
+            stored_names_module,
             units_module,
             concepts_module,
             mapping_module,

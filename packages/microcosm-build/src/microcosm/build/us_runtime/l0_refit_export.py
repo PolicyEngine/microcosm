@@ -160,6 +160,7 @@ from microcosm.build.us_runtime.wic_claim import (
 from microcosm.build.us_runtime.workers_compensation import (
     US_WORKERS_COMPENSATION_NONCONSTANT_PERSON_COLUMNS,
 )
+from microcosm.data.us_stored_names import build_tables
 from microcosm.frame import US_SCHEMA, Frame, MassChange, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
@@ -524,14 +525,18 @@ def load_us_frame(path: str | Path) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
-    tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
-    }
+    # A release file stores the four Social Security amounts under their
+    # ``_reported`` names; the build code uses the build names.
+    tables = build_tables(
+        {
+            "person": dataset.person.copy(),
+            "household": dataset.household.copy(),
+            "tax_unit": dataset.tax_unit.copy(),
+            "spm_unit": dataset.spm_unit.copy(),
+            "family": dataset.family.copy(),
+            "marital_unit": dataset.marital_unit.copy(),
+        }
+    )
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame(

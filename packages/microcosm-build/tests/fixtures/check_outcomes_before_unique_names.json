@@ -976,19 +976,6 @@
         "status": "failed",
         "waived": true
       },
-      "us_national_exact_k_frozen_register_fit": {
-        "blocking": true,
-        "criticality": "release_blocking",
-        "details": {},
-        "evidence_sha256": null,
-        "failures": [
-          "_exact_k_frozen_register_fit_gate: stand-in failure."
-        ],
-        "phase": "national.exact_k_frozen_register_fit",
-        "reason": null,
-        "status": "failed",
-        "waived": false
-      },
       "us_national_exact_k_puf_capital_gains_tail": {
         "blocking": false,
         "criticality": "release_blocking",

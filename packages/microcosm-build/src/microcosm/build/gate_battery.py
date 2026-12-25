@@ -25,8 +25,9 @@ Three disciplines, held by construction rather than convention:
   what was never reached.
 - **Every declared gate has exactly one outcome.** ``passed`` / ``failed`` /
   ``not_applicable`` (a reviewed reason declared in the spec) /
-  ``evidence_absent`` (no implementation or missing evidence — a named gap,
-  never a silent omission) / ``unreached`` (an earlier phase blocked first,
+  ``evidence_absent`` (no implementation or missing evidence, including a
+  check that raised :class:`EvidenceAbsent` — a named gap, never a silent
+  omission) / ``unreached`` (an earlier phase blocked first,
   or, in a phase assembled from stage-level outcomes, an earlier stage of the
   same phase blocked first; such an entry's reason names the entry that
   blocked). Conflating ``unreached`` with ``not_applicable`` is the failure
@@ -90,6 +91,7 @@ from microcosm.frame import Frame
 __all__ = [
     "BlockingMode",
     "EvaluatorBinding",
+    "EvidenceAbsent",
     "EvidenceContext",
     "FunctionBinding",
     "GATE_BATTERY_ATTESTATION_SCHEMA_VERSION",
@@ -204,13 +206,23 @@ def _run_policy_payload(entry: GateSelectionSpec) -> dict[str, object]:
 
 
 def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
-    """Project the exact evaluated manifest into canonical JSON data."""
+    """Project the exact evaluated manifest into canonical JSON data.
+
+    ``promotion_phases`` is present only when the manifest has a promotion
+    stage, so a manifest of build stages keeps the form and the digests it
+    had before stages had groups.
+    """
 
     return {
         "country": gates.country,
         "version": gates.version,
         "policy": gates.policy,
         "phases": list(gates.phases),
+        **(
+            {"promotion_phases": list(gates.promotion_phases)}
+            if gates.promotion_phases
+            else {}
+        ),
         "gates": [
             {
                 "id": entry.id,
@@ -463,6 +475,27 @@ class EvaluatorBinding:
 # ---------------------------------------------------------------------------
 # Outcomes
 # ---------------------------------------------------------------------------
+
+
+class EvidenceAbsent(Exception):  # noqa: N818 - named for the outcome it records
+    """Raised by a check that finds its evidence missing.
+
+    The runner records the entry ``evidence_absent`` with :attr:`reason` and
+    no result (:func:`_resolve_entry`), as it does for an entry whose binding
+    or artifacts are missing. Every other exception a check raises,
+    ``ValueError`` included, still fails the entry with ``evaluation_error``
+    (:func:`_evaluate_gate`), so only a check written to raise this one
+    records missing evidence.
+
+    Raises:
+        ValueError: ``reason`` is empty.
+    """
+
+    def __init__(self, reason: str) -> None:
+        if not reason:
+            raise ValueError("EvidenceAbsent needs a reason.")
+        super().__init__(reason)
+        self.reason = str(reason)
 
 
 class GateStatus(enum.Enum):
@@ -914,6 +947,10 @@ def _evaluate_gate(name: str, evaluator: Callable[[], GateResult]) -> GateResult
 
     try:
         result = evaluator()
+    except EvidenceAbsent:
+        # Missing evidence is no failure of the check: _resolve_entry records
+        # it as evidence_absent.
+        raise
     except Exception as exc:  # noqa: BLE001 - the batch must keep evaluating
         return GateResult(
             name=name,
@@ -1128,9 +1165,16 @@ def _resolve_entry(
             status=GateStatus.EVIDENCE_ABSENT,
             reason=f"missing evidence: {', '.join(missing)}",
         )
-    result = _evaluate_gate(
-        entry.gate, lambda: binding.evaluate(context, entry.parameters)
-    )
+    try:
+        result = _evaluate_gate(
+            entry.gate, lambda: binding.evaluate(context, entry.parameters)
+        )
+    except EvidenceAbsent as absent:
+        return GateOutcome(
+            entry=entry,
+            status=GateStatus.EVIDENCE_ABSENT,
+            reason=absent.reason,
+        )
     evidence_sha256: str | None = None
     try:
         payload = binding.evidence_payload(context, entry.parameters)
@@ -1565,6 +1609,9 @@ def part_manifest(gates: GatesManifest, part: str) -> GatesManifest:
         policy=f"{gates.policy}; part {part}",
         phases=phases,
         gates=tuple(entry for entry in gates.gates if entry.phase in phases),
+        promotion_phases=tuple(
+            stage for stage in gates.promotion_phases if stage in phases
+        ),
     )
 
 

@@ -574,12 +574,12 @@ districts whose calibrated ESS is below a quarter of their design-weight ESS
 (`--district-ess-floor`); a floor of 0 turns its check off. At the release's
 ACS share of 0.5, the unpenalized release solve leaves 15-24 districts below a
 quarter across its full-surface and two holdout solves, and every
-chi-square-penalized solve leaves none (microcosm#1078). By default the gate
-is report-only: it passes, and records what it measured in `gate_summary.json`,
-the build manifest's `gates` and the reviewed limitation
-`district_effective_sample_size_gate`. With `--district-ess-gate-blocking`, a
-failing gate stops finalize, and package refuses a gate report that finalize
-did not block on at the same floors. When the calibration summary records the
+chi-square-penalized solve leaves none (microcosm#1078). The gate is
+report-only: it passes, and records what it measured in `gate_summary.json`,
+the build manifest's `gates`, the reviewed limitation
+`district_effective_sample_size_gate` and the check results, whose entry also
+carries the effective sample sizes by state and district that the comparison
+with the release's current build reads. When the calibration summary records the
 districts' Kish ESS over distinct source households, the gate also reports
 both floors on it (`distinct_households`) and the limitation says what it
 found; that report never changes whether the gate passes.
@@ -945,12 +945,15 @@ declaring a range.
 
 US exact-k ladder builds are builds of the national release. Run
 `tools/build_us_exact_k_ladder_release.py`. Its config records SHA-256
-hashes of the earlier release's target names and of its target values as
+hashes of the current build's target names and of its target values as
 `targets.target_names_sha256` and `targets.target_values_sha256`, copied from
-`target_surface.names_sha256` and `values_sha256` in that release's
-`calibration_diagnostics.json`; the launcher refuses that file, and the build
-refuses its own target set, when either hash differs. The full target-set
-hash is not compared. The launcher runs the national builder,
+`target_surface.names_sha256` and `values_sha256` in that build's
+`calibration_diagnostics.json`; the build refuses its own target set when
+either hash differs. The full target-set hash is not compared. The launcher
+reads no diagnostics file: the build is compared with the current build at
+promotion, and a config that still names `targets.incumbent_diagnostics` or
+`targets.incumbent_diagnostics_sha256` is refused. The launcher runs the
+national builder,
 which writes the build's own files to `<out>/build/`, and records in
 `package_result.json` the release, the build, its directory, the release
 directory certification places it in, `<out>/releases/microcosm-us-2024-national/`,

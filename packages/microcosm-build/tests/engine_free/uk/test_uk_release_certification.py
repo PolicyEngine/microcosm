@@ -234,12 +234,16 @@ def test_compose_green_certification(green_certification_inputs):
     for part in uk_part["parts"].values():
         union.update(part["entry_ids"])
     assert union | set(uk_part["spec"]["certification_excluded_gate_ids"]) == (declared)
+    # 2.1 · 5: the promotion parts' entries, decided when a build is
+    # promoted, are left out too.
     assert uk_part["spec"]["certification_excluded_gate_ids"] == sorted(
         set(uk_part_ids("local"))
         | set(uk_part_ids("local_diagnostic"))
         | set(uk_part_ids("local_release"))
         | set(uk_part_ids("national_release"))
         | set(uk_part_ids("national_feed"))
+        | set(uk_part_ids("national_promotion"))
+        | set(uk_part_ids("local_promotion"))
     )
     assert "shared_gate_ids" not in uk_part["spec"]
     assert uk_part["doctrine"]["overrides"] == {
@@ -1483,21 +1487,66 @@ def test_the_record_certifies_both_calibration_stages(green_certification_inputs
 def test_the_national_release_part_is_left_out_like_the_local_parts():
     """The certifier's own checks are decided in their own part file, not
     in the three reports the record composes, so the record leaves their
-    entries out as it does the local-area parts' and the national build's
-    feed pin (``national_feed``)."""
+    entries out as it does the local-area parts', the national build's feed
+    pin (``national_feed``) and the promotion parts' (2.1 · 5), decided when a
+    build is promoted."""
     assert set(release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS) == (
         set(uk_part_ids("local"))
         | set(uk_part_ids("local_diagnostic"))
         | set(uk_part_ids("local_release"))
         | set(uk_part_ids("national_release"))
         | set(uk_part_ids("national_feed"))
+        | set(uk_part_ids("national_promotion"))
+        | set(uk_part_ids("local_promotion"))
     )
+    assert set(uk_part_ids("national_promotion")) == {
+        "uk_national_current_build_comparison"
+    }
+    assert set(uk_part_ids("local_promotion")) == {"uk_local_current_build_comparison"}
     assert len(uk_part_ids("national_release")) == 5
     certified_parts = {
         str(spec["part"])
         for spec in release_certification._CERTIFICATION_PARTS.values()
     }
     assert "national_release" not in certified_parts
+
+
+def test_the_promotion_parts_are_left_out_like_the_local_parts(
+    green_certification_inputs, monkeypatch
+):
+    """No national part evaluates a promotion entry: they are evaluated at
+    promotion, against the then-current build (2.1 · 5). The record composed
+    from the three national part files certifies and lists both promotion
+    entries among its excluded entries; without that exclusion, the
+    composer refuses each as a certification gap."""
+    promotion_ids = set(uk_part_ids("national_promotion")) | set(
+        uk_part_ids("local_promotion")
+    )
+    assert promotion_ids == {
+        "uk_national_current_build_comparison",
+        "uk_local_current_build_comparison",
+    }
+    assert promotion_ids <= set(
+        release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    )
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert promotion_ids <= set(
+        certification["uk"]["spec"]["certification_excluded_gate_ids"]
+    )
+    for part in ("national_promotion", "local_promotion"):
+        (entry_id,) = uk_part_ids(part)
+        monkeypatch.setattr(
+            release_certification,
+            "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+            frozenset(
+                release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS - {entry_id}
+            ),
+        )
+        with pytest.raises(
+            UKReleaseCertificationError, match=rf"certification gap.*{entry_id}"
+        ):
+            compose_uk_release_certification(**green_certification_inputs)
+        monkeypatch.undo()
 
 
 def test_a_waived_feed_pin_leaves_certification_unchanged(

@@ -3,7 +3,7 @@
 Epic #956 acceleration item E: heavy US stages should not have to queue on
 the one 128 GiB build machine. This runbook covers the smallest working path:
 a registered tool run on Modal from a pinned commit, with inputs fetched by
-digest and outputs listed with sha256 receipts. Six tools are registered
+digest and outputs listed with sha256 receipts. Twelve tools are registered
 (`TOOLS` in the plan module): `tools/build_us_acs_local_release.py` (tool
 `us-acs-local-release`, stages `materialize`, `calibrate`, `qa`,
 `finalize`, `package`, or `all`), Route A's PUF-support base,
@@ -14,10 +14,22 @@ district crosswalk; see [the 18 October rerun](us-route-a-rerun-20261018.md)),
 its default-pool registration `us-puf-support-base-income-2023-2025` (the
 rerun's command on income years 2023-2025, with the pinned facts file's
 district crosswalk; see "The default-pool template"),
+its registration for the base of a county or district build,
+`us-puf-support-base-block-v1` (that command, drawing each household's census
+block; see "The base that draws census blocks"),
 the ACS multispine staging builder,
 `tools/build_us_acs_multispine_base.py` (tool `us-acs-multispine-staging`,
-stage `all`; see "ACS multispine staging"), and `runner-smoke` (stage
-`smoke`), an inline script that proves the run path on any pushed commit (see
+stage `all`; see "ACS multispine staging"), the county check,
+`tools/check_us_acs_county_agi_support.py` (tool `us-acs-county-agi-check`,
+stage `check-county-agi`; see "County and district builds"), the four steps
+of a national build after its base (see "A US national build on Modal"),
+`tools/resolve_us_reference.py` (tool `us-national-reference`, stage
+`reference`), `tools/preflight_us_release_gates.py` (tool
+`us-national-preflight`, stage `preflight-base`),
+`tools/dry_run_us_release_gates.py` (tool `us-national-dry-run`, stage
+`release-dry-run`) and `tools/build_us_fiscal_refresh_release.py` (tool
+`us-national-release`, stage `release`), and `runner-smoke` (stage `smoke`),
+an inline script that proves the run path on any pushed commit (see
 "Commands").
 
 Two files do the work:
@@ -31,7 +43,9 @@ Two files do the work:
   and, for the base,
   `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_puf_support_base.py`.
   Staging tests are in
-  `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_acs_multispine_staging.py`.
+  `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_acs_multispine_staging.py`,
+  and the national build's in
+  `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_national.py`.
 
 Nothing here uploads to the Hugging Face Hub, changes `releases.json` or
 notifies anyone. The furthest a stage goes is `package`, which writes the
@@ -121,7 +135,9 @@ that release's current build.
    tool's environment withholds credentials and sets
    `HF_HUB_OFFLINE=1`, so an emitter started there keeps its Hub
    hand-overs local; it sends telemetry with the collector token the launch
-   passes (item 6).
+   passes (item 6). One tool, `us-national-reference`, reads public files
+   from the Hub, so it runs without `HF_HUB_OFFLINE`, and still without
+   credentials (`ToolSpec.reads_public_hub`).
    A build that sees `HF_HUB_OFFLINE` hands no staged dataset bundle to its
    emitter at all: it records the bundle as local, and the bundle is staged
    from the workstation once the outputs are copied back.
@@ -172,10 +188,15 @@ that release's current build.
    may declare that the rest of its state only serves a resume; after a
    clean exit such a stage copies only those paths and hashes the rest
    into the receipt (see "What the push copies" under Route A's base).
-   Later stages of the same run pick up from that state. Before
-   paying for inputs, a stage after materialize checks that the run's
-   `checkpoints/run_identity.json` exists and pins the same staging and
-   ladder digests. The tool re-verifies the staging digest itself
+   Later stages of the same run pick up from that state. A stage may name
+   files that an earlier stage must have written (`StageSpec.needs_state`).
+   The check and the run refuse without them, naming each missing file and
+   the stage or tool that writes it, before any input is staged. A stage may
+   also name files it writes once in a run (`StageSpec.writes_once`), and is
+   refused when one is already there. A stage of
+   `us-acs-local-release` after materialize needs the run's
+   `checkpoints/run_identity.json`, which must also pin the same staging and
+   ladder digests. That tool re-verifies the staging digest itself
    (`_verify_run_identity`).
 5. **Every output has a receipt.** `runs/<run_id>/receipts/<stage>-<utc>.json`
    (`microcosm-modal-us-stage-receipt/1`) records:
@@ -258,8 +279,8 @@ that release's current build.
      unreadable login, a refused login, an unreachable collector, a
      collector that does not accept a lifetime, or a release without the
      command), prints an unusable answer, or grants a shorter lifetime than
-     asked for. The longest class, acs-staging, asks for 18 hours; the
-     collector caps a token at 24.
+     asked for. The longest classes, heavy and long, ask for 24 hours,
+     which is the most the collector grants.
    - **To the container.** The token, its expiry and its origin go into a
      Modal secret made for this launch (`modal.Secret.from_dict`), under
      the runner's own names `MICROCOSM_MODAL_TELEMETRY_TOKEN`,
@@ -297,7 +318,8 @@ that release's current build.
      and the program then exits 143, as the UK builds do. In the base, only the `--stage all` parent
      starts the emitter: it records each child interpreter's stage and,
      from the child's exit code, its outcome, and the children start none.
-     `runner-smoke`, an inline script, starts no emitter. A plan pinned to a
+     `runner-smoke`, an inline script, and the county check start no
+     emitter, so neither sends telemetry of its own. A plan pinned to a
      commit from before these programs started the emitter (#1502) runs
      tool code that starts none, so its stage sends nothing, though the
      runner still passes the token.
@@ -318,8 +340,9 @@ that release's current build.
      shows as a restart of it. The collector accepts that only from the same
      Hugging Face account: a stage relaunched by another operator's login
      is refused by the collector, and its build continues without sending.
-     Give each plan `run_id` to one tool only: the ID does not name the
-     tool, so another tool's plan with the same `run_id` and stage name
+     Tools may share a `run_id` only if their stage names differ, as the
+     national build's four tools do. The telemetry run's ID does not name
+     the tool, so another tool's plan with the same `run_id` and stage name
      registers the same telemetry run with another pipeline, the collector
      refuses it (409), and that stage's telemetry stays in its container.
      Started by hand, without the variable, a program makes its own attempt
@@ -606,8 +629,8 @@ where lower. Inside a Modal stage container both come from
 `MICROCOSM_MODAL_RESOURCES` instead (Anthony, 1 December 2026): total memory is
 the class's `memory_mib`, because no class sets a memory limit and gVisor
 reports the host's memory; usable cores are the class's `cpu_limit`, or its
-`cpu` request when it sets none, rounded up (4 for `heavy`, so its default
-budget is 96 GiB of 128 GiB). A value of that variable that is not the
+`cpu` request when it sets none, rounded up (4 for `heavy`, 16 for `long`;
+the default budget of each is 96 GiB of 128 GiB). A value of that variable that is not the
 runner's request stops the command rather than letting it size itself from the
 host.
 
@@ -648,7 +671,7 @@ telemetry event carries it (`details.identity.resource_plan`), and:
 
 ## Resources and cost
 
-The heavy and light classes are sized from the #974 measured peaks
+The table's local measurements of the ACS stages are #974's
 (`experiments/us-acs-local-hours-rebuild-20260922/run-resources-and-staging-excerpt.json`,
 totals SOI surface). On the state SOI surface, the overnight build of 23
 September measured materialize locally at a 77.9 GB peak, 5,569 s of tool
@@ -657,35 +680,55 @@ Modal the same stage ran 3.3 to 7.6 times slower per chunk (3.93 times over
 chunks 1 to 29) and held 15 to 24 GB more RSS at the same chunk, so the
 local wall times in this table understate Modal's wall and cost.
 
+Today's county build is larger and slower than #974's:
+
+- materialize took 361 minutes and 10.4 CPU-hours and peaked at 58.8 GiB on
+  a Mac (18 December), without its hours asleep. Modal was 2.2 to 3.9 times
+  slower on two stages (microcosm#1645), which gives 13 to 24 hours before
+  the worker processes save any. So the long class has 23 hours, the most a
+  class can have: with the launch's extra hour it meets the collector's
+  24-hour limit on a token.
+- calibrate peaked at 48 GiB on Modal (17 October). It took 111 minutes on
+  a Mac, so the same estimate gives 4 to 7.2 hours.
+- the county check peaked at 42.7 GiB, and qa, finalize and package at
+  31.4 GiB, on a Mac (5 December).
+- on Modal, the base peaked at 17.1 GiB (14 December; 70.7 GiB with the
+  code of 30 September) and staging at 40.4 GiB (16 October).
+
 | Stage | Measured locally | Class | Request | List price at measured wall |
 | --- | --- | --- | --- | --- |
-| materialize | 74.8 GB, 5,067 s wall, 4,990 CPU-s | heavy | 4 cores, 128 GiB, 8 h timeout | about $1.71 |
-| calibrate | 67.6 GB, 415 s | heavy | 4 cores, 128 GiB | about $0.14 |
-| qa | 21.9 GB, 172 s | light | 2 cores, 48 GiB, 4 h timeout | about $0.02 |
+| materialize | 74.8 GB, 5,067 s wall, 4,990 CPU-s | long | 16 cores (limit 16), 128 GiB, 23 h timeout | about $7.51 (always non-preemptible) |
+| calibrate | 67.6 GB, 415 s | heavy | 4 cores, 128 GiB, 23 h timeout | about $0.14 |
+| county check | 42.7 GiB, before it ran take-up passes | heavy | 4 cores, 128 GiB | not measured; at least $26 to $47 non-preemptible, estimated |
+| qa | 21.9 GB, 172 s | light | 2 cores, 48 GiB, 12 h timeout | about $0.02 |
 | finalize | 23.3 GB, 79 s | light | 2 cores, 48 GiB | about $0.01 |
 | package | 21.8 GB, 79 s | light | 2 cores, 48 GiB | about $0.01 |
 | check | n/a | check | 2 cores, 8 GiB, 30 min timeout | cents |
 | PUF-support base (`all`) | 72.5 GB, 2,788 s wall, 6,238 CPU-s | base | 4 cores (limit 4), 112 GiB, 4 h 35 min timeout | about $0.84 ($2.52 non-preemptible) |
 | ACS multispine staging (`all`) | 42.4 GB, 7,218 s wall, 103,105 CPU-s | acs-staging | 16 cores (limit 16), 80 GiB, 17 h timeout | about $2.79 ($8.38 non-preemptible) |
+| National build (`release`) | 33.5 GB; wall not measured on Modal | acs-staging | 16 cores (limit 16), 80 GiB, 17 h timeout | about $1.39 an hour ($4.18 non-preemptible) |
 
 The prices are Modal's list prices for standard compute, read from
 [modal.com/pricing](https://modal.com/pricing) on 22 September 2026 and
 unchanged on 29 September and 13 October:
 $0.0000131 per core-second and $0.00000222 per GiB-second. Modal bills the
 higher of the request and actual use (modal.com/docs/guide/resources). The
-heavy class costs about $1.21 an hour at its request, so an 8-hour timeout
-costs about $9.70 at the request; CPU or memory used above the request
+heavy class costs about $1.21 an hour at its request, so its 23-hour timeout
+costs about $27.87 at the request; CPU or memory used above the request
 bills above that. With `"nonpreemptible": true` every figure is three times
-higher: about $3.63 an hour for the heavy class. The base and acs-staging
-classes set CPU limits equal to their requests; the others are request-only
-for CPU,
+higher: about $3.63 an hour for the heavy class. The long class runs only
+that way, at about $5.33 an hour, or $122.65 for its whole 23 hours: set
+`max_wall_seconds` to cap a materialize lower. The base, acs-staging and
+long classes set CPU limits equal to their requests; the others are
+request-only for CPU,
 and every class is request-only for memory, so a stage that used more cores
 or more memory than its request would be billed for them. In the measured
 runs the engine pass in materialize ran its household chunks one at a time in
 one process (CPU seconds roughly equal wall seconds). It now runs them in a
 pool of worker processes (`MICROCOSM_LOCAL_MATERIALIZE_WORKERS`; "Chunks in
-the worker pool" in `docs/us-acs-local-soi-target-surface.md`), at most 3
-workers on the heavy class's 4 CPUs by default, so the materialize row's figures predate it. The
+the worker pool" in `docs/us-acs-local-soi-target-surface.md`), at most 15
+workers on the long class's 16 CPUs by default, and fewer where they would not
+fit its memory budget, so the materialize row's figures predate it. The
 table leaves out volume storage and
 image builds. The base class is sized in "Route A's base stage" below;
 the acs-staging class is sized in "ACS multispine staging".
@@ -786,8 +829,9 @@ environment, reads every staged input (two volume files and one Hub file)
 and writes one state file, which goes through the same staging, mirroring
 and receipt code as a real stage.
 
-Next stage: copy the plan, change `stage`, keep the `run_id`, and drop `feed`
-if you like, since only materialize reads it. Run steps 3 and 4 again. Run
+Next stage: copy the plan, change `stage` and keep the `run_id`. You may drop
+`feed`, which only materialize reads, unless the plan has `county_facts`: the
+release tool refuses the county facts without the feed's digest. Run steps 3 and 4 again. Run
 one stage of a run at a time, because two concurrent stages would race on the
 same state directory. The attempt ledger enforces this, best effort (see
 "Preemption and restarts").
@@ -805,8 +849,10 @@ old one.
 For a gated or private Hub input, set `MICROCOSM_MODAL_HF_SECRET` to the name
 of a Modal secret that holds `HF_TOKEN`, for example `huggingface-token` in
 the `policyengine` workspace. Otherwise no secret is attached. Only the
-runner uses the token, to download inputs. The tool always runs with
-`HF_HUB_OFFLINE=1` (huggingface_hub then refuses every request) and without
+runner uses the token, to download inputs. The tool runs with
+`HF_HUB_OFFLINE=1` (huggingface_hub then refuses every request), except
+`us-national-reference`, which reads public files from the Hub. Every tool
+runs without
 any variable whose name looks like a credential (`KEY`, `TOKEN`, `SECRET`,
 `PASSW`, `SIGNING`, `CREDENTIAL`); the receipt lists the names removed,
 never their values. A plan cannot set such a variable either. The one
@@ -824,8 +870,18 @@ other than `0` (see "Route A's base stage", Environment).
 full-scale local build of 22 September (#974). The plan pins the build
 commit `cadaf418` (branch `local-acs-hours-rebuild-20260921`), that run's
 staging H5 and staging summary, the `chronicle_us_b571381` feed and the PUMA
-ladder, all by the digests the #974 receipt records. A Modal replay should
-reproduce these values from that receipt's `run_identity`:
+ladder, all by the digests the #974 receipt records.
+
+This checkout can no longer run that replay. Materialize now requires the
+donor's SNAP take-up file, and the build commit's program has no flag for it,
+so the check's parse refuses the plan. The file's digest in the plan (all
+twos) is a placeholder. Read the plan as an example of the format. To run the
+replay, use the runner and the plan as they stood at `5e17bc741`.
+`docs/us-modal-stage-acceptance-20260923-plan.json` is likewise the record of
+a past run (below), which this checkout refuses for the same reason.
+
+A Modal replay should reproduce these values from that receipt's
+`run_identity`:
 
 - `targets_sha256` `0f447ce92b4279881382fdd4006be47cfbdd6972be438f967a7cca97c29a4f81`
 - `n_targets` 1,247, from 760 admin specs, all compiled
@@ -865,24 +921,9 @@ overnight build and the Hub were not touched.
   outputs and 0 problems. Modal served Python 3.14.2. The local builds
   recorded 3.14.4.
 
-The heavy materialize replay has not been run. It needs the staging H5 on
-the inputs volume, which is about 10.7 GB to upload, plus one heavy run.
-That is about $1.71 at the local wall time, but at the Modal pace measured
-on 23 September (3.93 times local, below) it is closer to 5.5 hours: about
-$6.70 if nothing preempts it, or about $20 non-preemptible, which a run that
-long needs (see "Preemption and restarts"). Add `"nonpreemptible": true` and
-a `max_wall_seconds` to a copy of the plan first. That run is the next
-step:
-
-```bash
-# On the build machine, the #974 staging H5 is under
-# _recovered/scratch-backup/893/local-hours-rebuild-20260921/full-staging-a3/.
-python3 tools/modal_us_stage_plan.py digest <that dir>/acs_multispine_staging.h5
-# expect f335f573…; then run the printed `modal volume put …` line
-MICROCOSM_MODAL_PLAN=docs/us-modal-stage-example-plan.json modal run tools/modal_us_stage.py
-MICROCOSM_MODAL_PLAN=docs/us-modal-stage-example-plan.json \
-  modal run --detach tools/modal_us_stage.py --run --spawn
-```
+The materialize replay was not run then: it needed the 10.7 GB staging H5 on
+the inputs volume. This checkout can't run it (see "First acceptance: replay
+#974 materialize").
 
 ## Verified on Modal, 3 November 2026: the telemetry token
 
@@ -1056,11 +1097,9 @@ newest first as `route_a.sh` passes them. It passes another crosswalk (see
 operator fills it. Replace `pending` in its run id with the commit's first 12
 characters, as the rerun's launch sequence did.
 
-The template builds a `legacy` base. Its registration passes the legacy
-location flags, and the location flags are runner-owned, so no plan can switch
-the base to `block_v1` (microcosm#1047). A build with Route A's
-`LOCATION_RULE=block_v1` builds its base with `route_a.sh` itself and does not
-hand a Modal base to Route A.
+The template builds a `legacy` base. The location flags are runner-owned, so
+the tool that a plan names fixes the location rule, and no plan option can
+switch it (microcosm#1047).
 
 **The facts file and the crosswalk.** The base draws each household's
 congressional district from the SOI district return counts of
@@ -1110,6 +1149,35 @@ the seeded archive in the home cache the local tool read it from.
 pool and the registries' pins. It also checks that the driver's base command
 is this registration's, flag for flag.
 
+### The base that draws census blocks
+
+`us-puf-support-base-block-v1` builds the base of a county or district build,
+or of any run with Route A's `LOCATION_RULE=block_v1`. It takes the
+default-pool registration's inputs, years and size, and differs in how it
+places households: each gets a 2020 census block, and its district and county
+follow from the block. So the command passes
+`--location-rule block_v1 --location-seed 0`, and leaves out
+`--assign-congressional-districts` and its seed. Its crosswalk is the 117th
+Congress's, the one `route_a.sh` passes for that rule. A test compares the
+whole command with the driver's.
+
+Its `base_ledger_facts` must also be the facts file that the plan's commit
+pins. The base reads no district row from it, but ages the PUF donor from it
+(microcosm#1248). `route_a.sh` makes that comparison for a `legacy` base only.
+
+To make a plan, copy the template, set `"tool"` to
+`us-puf-support-base-block-v1`, choose the commit and a new `run_id`, and
+replace the block ladder. The other eleven inputs are the template's. The
+template's ladder (`6840b990…`) doesn't carry each block's PUMA. `route_a.sh`
+requires that for this rule, but neither `validate` nor the check does. The full
+build's `block_v1` ladder carries it:
+`528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217`, at
+`inputs/us-block-ladder/528085de/us_block_ladder_2020.npz` in the public
+dataset `policyengine/populace-us-staging`. `unzip -l` on a ladder lists
+`puma.npy` when it carries them. For the hand-off to Route A, make the local reference with that plan
+and a local run under the same rule: `make_local_reference.py` refuses a run
+under the other one.
+
 ### The historical base plan
 
 On 29 September 2026 Max ruled to run only Route A's base stage on Modal,
@@ -1123,8 +1191,10 @@ certified US builds. Route A's `prefetch`,
 in the `policyengine` workspace, and the files they make from the PUF may sit
 on its volumes (see "Data placement"). Each paid launch, its cost cap and its
 placement class still need his go. The yes doesn't cover publishing, the
-`publisher-preflight` stage included. No registered tool runs those five
-stages yet; "What this does not cover yet" lists the work that comes first.
+`publisher-preflight` stage included. "A US national build on Modal" covers
+`prefetch`, `preflight-base` and `release`. No registered tool runs `certify`
+or `preflight-release` yet; "What this does not cover yet" lists the work that
+comes first.
 
 **The September cap's four hours: this registration's reading, which Max
 has not confirmed.** The 29 September ruling caps the base run at four hours
@@ -1195,8 +1265,9 @@ estimators, district seed 0, `--assign-congressional-districts`) are fixed
 in the registration, not plan options: a different setting is a different
 base, and changing it is a reviewed registry change. The tool's other flags
 (`--base-h5`, the smoke limit, the equivalence harness, the ladder escape
-hatches, and the household-location flags that would switch the base off the
-certified `legacy` rule) are runner-owned, so no plan can pass them. A test
+hatches, and the household-location flags, which only
+`us-puf-support-base-block-v1` passes) are runner-owned, so no plan can pass
+them. A test
 refuses a registry option for each of the 29 owned flags, and another for every
 abbreviation of each withheld flag (argparse would read
 `--allow-geography` as `--allow-geography-ladder-gate-failures`) and for a
@@ -1263,7 +1334,8 @@ The plan is `docs/us-modal-stage-route-a-base-plan.json` (run
   (`runner.thread_env`, `os_cpu_count`, `cpu_affinity`), as does the tool's
   own `stage_run_context.json` (`thread_environment`, which step 6 reports
   next to the local run's, refusing only a different `PYTHONHASHSEED`). As
-  in every stage, the tool runs with `HF_HUB_OFFLINE=1`, which the local
+  in every stage but `us-national-reference`'s, the tool runs with
+  `HF_HUB_OFFLINE=1`, which the local
   run's recorded environment did not set. The base needs no Hub file: every
   source is passed as a path, and the only fetch the tool itself calls is
   the Census download above (the library fetches an ASEC person archive
@@ -1729,10 +1801,11 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-The release and certification still run locally: no registered tool runs
-them on Modal yet (see "What this does not cover yet"). Route A's driver takes
-the base H5 from its run directory and runs the preflight, the release and
-the publisher's `--preflight-only` check on the build machine. The receipt
+Certification still runs locally: no registered tool runs it on Modal yet (see
+"What this does not cover yet"). The steps between the base and certification
+run either way. "A US national build on Modal" runs them here. Route A's driver
+takes the base H5 from its run directory and runs the preflight, the release
+and the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
 release is accepted, delete the checkpoints from the runs volume
 (`modal volume rm -r microcosm-us-stage-runs runs/$R/state/base-checkpoints`).
@@ -1741,6 +1814,194 @@ and the two compared checkpoints (about 1.5 GB); after resumed attempts it
 can also hold older checkpoints. The run's state already differs from its
 receipt by the checkpoints that were never copied, so a later stage of the
 same `run_id` would refuse either way; none is planned.
+
+## A US national build on Modal
+
+Route A builds the national file in five steps before certification. Each has
+its own tool here:
+
+| Step | Tool | Stage | Class | Writes to the run's state |
+| --- | --- | --- | --- | --- |
+| 1 | a base tool (see "Route A's base stage") | `all` | base | `base-out/`, in a run of its own |
+| 2 | `us-national-reference` | `reference` | light | `reference/` |
+| 3 | `us-national-preflight` | `preflight-base` | light | `preflight-base.json`, `preflight-base.check_results.json` |
+| 4 | `us-national-dry-run` | `release-dry-run` | acs-staging | `release-dry-run.json`, `release-dry-run.check_results.json` |
+| 5 | `us-national-release` | `release` | acs-staging | `build-folder/`, `release-checkpoints/` |
+
+Steps 2 to 5 share one `run_id`, `commit` and `branch`. Their stage names
+differ, so their telemetry runs and receipts do too. The base needs a
+`run_id` of its own: its receipt lists checkpoints that are never copied to
+the volume, so the runner refuses any later stage under that ID.
+
+- **Step 2** finds the published build that the new export's input totals are
+  compared with, downloads its dataset from the public Hugging Face Hub, and
+  adds up each input. The state keeps the totals and a record of the build,
+  not the dataset. This is the one tool that runs without `HF_HUB_OFFLINE`. It
+  gets no credential.
+- **Step 3** checks the base file (`tools/preflight_us_release_gates.py`).
+- **Step 4** runs the build program's own checks on the base, before the hours
+  of target compilation and calibration (`tools/dry_run_us_release_gates.py`).
+- **Step 5** is the build (`tools/build_us_fiscal_refresh_release.py`), with
+  the arguments that `release_command` in `tools/route_a/route_a.sh` passes. A
+  test compares the two.
+
+Steps 3 to 5 need step 2's files. The check and the run refuse a plan whose
+run has no `reference/input_mass_reference.json` or
+`reference/reference.json`, before any input is staged.
+
+**Copy the base file first.** The base is on the runs volume, and a plan reads
+inputs from the inputs volume. Fetch and verify it as in "Route A's base
+stage", step 5. `digest` prints the plan input for it. Once the plan is
+written, `upload-commands` compares the file with the plan and prints the
+upload command:
+
+```bash
+BASE=./modal-runs/$R/state/base-out/base_populace_us_2024_puf_support.h5
+python3 tools/modal_us_stage_plan.py digest $BASE
+python3 tools/modal_us_stage_plan.py upload-commands plan.json base_h5=$BASE
+```
+
+**The plans.** Write one plan per step. This is the build's:
+
+```json
+{
+  "schema": "microcosm-modal-us-stage-plan/1",
+  "tool": "us-national-release",
+  "stage": "release",
+  "run_id": "us-national-20261224",
+  "source": {
+    "commit": "<the full commit>",
+    "branch": "<a pushed branch that holds the commit>"
+  },
+  "inputs": {
+    "base_h5": {
+      "uri": "volume://cas/sha256/<digest>/base_populace_us_2024_puf_support.h5",
+      "sha256": "<digest>"
+    }
+  },
+  "options": {
+    "release_id": "<build ID>",
+    "target_surface": "national_state",
+    "maximum_microsim_batch_size": 2000,
+    "dense_default_dataset": true
+  },
+  "nonpreemptible": true
+}
+```
+
+It shows one of the nine inputs the build needs; `validate` names the others.
+Give steps 4 and 5 the same inputs and options, so that the dry run checks the
+build that follows it.
+
+Keep `"nonpreemptible": true` for the build. Modal can stop an ordinary
+container at any time, and the build then starts again from nothing, because
+its checkpoints are copied only when it ends. Compiling the targets and
+calibrating took 3.2 hours on the build machine. At the rate in "Preemption and
+restarts", an ordinary container runs that long without a stop about 12% of the
+time. A restart more than about an hour and a half after the launch is also
+refused, because the collector token would expire before the attempt's time
+limit. The runner doesn't refuse such a plan.
+
+| Input | Steps | File |
+| --- | --- | --- |
+| `base_h5` | 3, 4, 5 | The base file |
+| `ledger_facts` | 3, 4, 5 | The facts file, `consumer_facts.jsonl` |
+| `ssi_take_up_prior_weights` | 4, 5 | Route A's SSI prior-weight basis (`SSI`) |
+| `scf_2022_summary_dta` | 4, 5 | `rscfp2022.dta` |
+| `scf_2022_full_dta` | 4, 5 | `p22i6.dta` |
+| `asec_2023_archive` | 4, 5 | The Census March 2023 supplement archive |
+| `sipp_2023_csv` | 4, 5 | The full 2023 SIPP file, `pu2023.csv` |
+| `sipp_2023_tips_csv` | 4, 5 | The 2023 SIPP tip file |
+| `org_2024_wages_gz` | 4, 5 | The 2024 outgoing rotation group wage file |
+| `scf_2025_summary_dta`, `scf_2025_full_dta` | 4, 5, only with `scf_education_debt` | `rscfp2025.dta`, `p25i6.dta` |
+| `sample_receipt` | 4, 5, only for a sampled base | The receipt that `tools/sample_us_base_households.py` wrote |
+
+The SCF, ASEC, SIPP and wage files are those that Route A's `prefetch` step
+downloads. The runner puts each one where the program looks for it, so the
+build downloads nothing. A plan that pins another digest for one of them is
+refused.
+
+**A sampled base.** With a `sample_receipt`, `base_h5` must be the sampled file
+that the receipt describes, `release_id` must contain `-sample-`,
+`target_surface` must be `national_state`, and `maximum_microsim_batch_size`
+may be at most a third of the sampled households. The build program reads both
+files while it parses its arguments, so the check of steps 4 and 5 stages both
+before it parses them. That reads the whole sampled file, which makes the check
+slower. No tier certifies a build of a sampled base.
+
+Never leave the receipt out. On the machine that drew the sample, the build
+program finds the receipt beside the base and refuses to run without it. On
+Modal each input has a folder of its own, so nothing there can tell a sampled
+base from a full one, and the build would be recorded as a full build. So
+upload the base with `upload-commands` from the folder the sampler wrote. It
+refuses such a file for every plan that doesn't give the receipt, and `digest`
+prints a note for one. Step 3 takes no sample: Route A runs no base check on
+one either, so run it on the full base or leave it out.
+
+| Option | Tool | Meaning |
+| --- | --- | --- |
+| `reference_build` | `us-national-reference` | Compare with this published build instead of the current one (Route A's `REFERENCE_BUILD`) |
+| `release_id` | dry run, build; required | The build ID. It starts with `populace-us-`, never contains `-evidence-`, and holds at most 119 letters, digits, `.`, `_` and `-`. Certification refuses any other ID, and a finished build's ID can't be changed. Route A's is `populace-us-2024-<7 digits of the base's sha256>-<12 of the commit>-<UTC time>`, with the time as `20261224T100000Z`. The program's own default holds the time, so a second attempt would be another build |
+| `target_surface` | dry run, build; required | `--target-surface`; `national_state` in Route A's settings (`RELEASE_EXTRA_ARGS`) |
+| `maximum_microsim_batch_size` | dry run, build; required | `--maximum-microsim-batch-size`; 2000 in Route A's settings |
+| `dense_default_dataset` | dry run, build | `true` keeps every household. Needs Max's ruling d122, as `DENSE_RELEASE_D122=1` does in Route A |
+| `l0_target_records` | dry run, build | A sparse build's household count |
+| `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
+| `scf_education_debt` | dry run, build | Adds the education-debt fit, and needs the two 2025 SCF files |
+
+A plan sets exactly one of `dense_default_dataset` and `l0_target_records`.
+The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, and
+the flags that name another donor file. One of Route A's is `--checks`, so a
+Modal build's checks always run in full, as with `ROUTE_A_CHECKS=enforce`.
+
+**Exit codes.** The receipt says `FAILED` for every code but 0, so read its
+`returncode`, then the report:
+
+| Step | Code | Meaning |
+| --- | --- | --- |
+| 3, 4 | 1 | The step finished, and a check failed; or it stopped with an error before its report |
+| 3, 4 | 2 | The step finished. No check failed, but at least one result is at risk |
+| 4 | 64 | No report: the build program refused its arguments, its memory limit or its core limit |
+| 5 | 3 | The build finished and wrote its file and record, but some of its checks failed |
+| 5 | 1 | With a `build-folder/build_record.json`: the build finished, but its file failed the checks of the file itself, so it can't be certified. Without one: the build stopped with an error |
+
+Any other code means the step didn't finish. Route A goes on after code 2 of
+steps 3 and 4 and stops at code 1. The runner doesn't stop you: the next step
+can start after any of these receipts, because the runner asks only that the
+state match its latest receipt and that the needed files are there. Read each
+report before you launch the next step.
+
+**Second attempts.** A run holds one reference and one build. Steps 2 and 5
+are refused when the run already has `reference/reference.json` or
+`build-folder/build_record.json`. That also protects a build that ended with
+code 3, which can still be certified as an evidence release, and which the
+build program would write over. For another build, use a new `run_id` and start
+at step 2. A build that stopped before it wrote its record, but left a receipt,
+can be launched again in the same run and finds its checkpoints there.
+
+Steps 3 and 4 can run again, and replace their reports. Step 4 deletes its old
+report first. Step 3 doesn't, so if a second attempt stops with an error, the
+first one's report is still there. The report belongs to the latest attempt
+only if that attempt's log under `state/logs/` says "Wrote machine-readable
+report to".
+
+**Telemetry.** Each step gets the telemetry run `<run_id>.<stage>`, and the
+build reports under it. The build runs with `--no-staging`, so it never
+uploads its progress to the staging dashboard, as Route A does by default.
+
+**Resources.** Steps 4 and 5 use the acs-staging class: 16 cores, 80 GiB and a
+17-hour timeout. The build peaked at 31.2 GiB on the build machine on 16
+December 2026, with four workers compiling targets. The planner may use 60 of
+the 80 GiB, and would start seven workers, which need about 54 GiB in all. The
+build's Modal wall time isn't measured yet, nor is the size of its
+checkpoints. So the check can't tell whether the state will copy within the 30
+minutes kept for it. The build copies `build-folder/` first. If the timeout
+stops the copy after that, the build is on the volume but no receipt lists it,
+so later steps refuse the run, and the build has to be fetched and checked by
+hand. Both steps need 45 GiB of free disk, Route A's own floor for the build.
+
+Each paid launch, its cost cap and its placement class still need Max's go
+(see "The historical base plan"). Certification and publishing don't run here.
 
 ## ACS multispine staging
 
@@ -1754,7 +2015,7 @@ receipt. A later `us-acs-local-release` plan uses the verified files as its
 `staging_h5` and `staging_summary` inputs, after they are copied to the
 inputs volume's CAS. Use a new `run_id` for that release plan.
 
-**Inputs.** All five roles are required:
+**Inputs.** All ten roles are required. The builder takes five as arguments:
 
 | Plan role | Builder argument | File |
 | --- | --- | --- |
@@ -1763,6 +2024,28 @@ inputs volume's CAS. Use a new `run_id` for that release plan.
 | `acs_household_zip` | through `--inputs-dir` | Census ACS 2024 1-year `csv_hus.zip` |
 | `acs_person_zip` | through `--inputs-dir` | Census ACS 2024 1-year `csv_pus.zip` |
 | `puma_ladder` | `--puma-ladder` | Validated `us_puma_ladder_2020.npz` |
+
+The other five are public files that the builder reads from its cache under
+`~/.cache/microcosm` and downloads when they are missing. The runner copies
+each one there first, so a staging run downloads none:
+
+| Plan role | File in the cache | What staging takes from it | Where a copy comes from |
+| --- | --- | --- | --- |
+| `sipp_2023_csv` | `sipp/pu2023.csv` (3.73 GB) | SSI disability, voluntary tax filing | SIPP 2023 public-use person file |
+| `sipp_2023_tips_csv` | `sipp/pu2023_slim.csv` | Tip income | An extract of that file |
+| `scf_2022_summary_dta` | `scf/<sha256>/rscfp2022.dta` | Auto loan interest | SCF 2022 summary extract |
+| `scf_2022_full_dta` | `scf/<sha256>/p22i6.dta` | Auto loan interest | SCF 2022 full public data set |
+| `org_2024_wages_gz` | `org/census_cps_org_2024_wages.csv.gz` | Overtime | Built from the twelve 2024 basic monthly CPS files |
+
+Any machine that has run staging has all five in that cache. The example plan
+holds each file's digest. The runner refuses another one, and a Hub address,
+which would be a download on every run. The first four
+digests are the ones the builder pins. For the wage file the builder pins the
+uncompressed bytes, and compressing them again can give another digest, so
+every plan must use the one copy whose digest starts `a7a895c5`. It is in the
+build machine's cache. Upload it from there once. After that, a machine whose
+own copy differs leaves `org_2024_wages_gz` out of the `upload-commands` call
+below: the check still verifies the file on the volume.
 
 Choose the certified donor and its matching manifest before making the
 plan. The builder requires exactly one microdata artifact in the donor
@@ -1810,26 +2093,28 @@ and the QRF implementation has no other active network acquisition:
 - The engine-default and null audits construct `PolicyEngineUSEngine`,
   using the installed engine's local definitions and parameters. They do
   not create a `Microsimulation` or acquire a default dataset.
-- Imported ASEC, education, ORG, SCF and unemployment-weeks fetchers are
-  not called by this builder's path or package initialization.
-- The SIPP 2023 fetcher is. The ACS SSI disability-criteria stage
-  (microcosm#1022) reads the pinned full public-use file (`pu2023.csv`,
-  3.73 GB) from the canonical SIPP cache, and downloads it there when it
-  is missing, because the runner does not pass `--sipp-donor`.
+- Imported ASEC, education and unemployment-weeks fetchers are not called by
+  this builder's path or package initialization.
+- The SIPP, SCF and ORG fetchers are (microcosm#1022, microcosm#1720). The
+  runner passes none of their path flags, so each looks in its cache, where
+  the runner has placed the plan's file, checks its digest and returns it. A
+  test runs each fetcher on a placed file with downloads forbidden. The
+  receipt lists the placed files under `runner.home_seeds`.
 
-No `HomeSeed` is registered for this tool yet, so a fresh container makes
-that one SIPP download. Staging the file as a pinned input that seeds the
-cache (a `HomeSeed`) is a follow-up. The runner's image clone and
+The runner's image clone and
 dependency installation, branch proof and input preparation retain their
 existing network use; the tool runs with `HF_HUB_OFFLINE=1`, without
 credential-name environment values, and consumes the staged files.
 
 The runner owns `--base-h5`, `--donor-release-manifest`, `--source-manifest`,
-`--inputs-dir`, `--puma-ladder`, `--out-h5`, `--summary`, `--sipp-donor`,
+`--inputs-dir`, `--puma-ladder`, `--out-h5`, `--summary`, the donor files'
+flags (`--sipp-donor`, `--sipp-tip-donor`, `--org-wages-donor`,
+`--scf-summary-extract`, `--scf-full-extract`),
 the household-location flags (`--location-rule`, `--location-seed`,
 `--location-clones`, `--block-ladder`) and `--allow-default-donor-column`.
-It never passes the last six, so a staging run keeps the `legacy` location
-rule and the whole dense-donor coverage gate (an allowance is a reviewed local
+It never passes the donor files' flags or anything after them, so a staging
+run keeps the `legacy` location rule, which leaves each donor row the block
+that its base drew, and the whole dense-donor coverage gate (an allowance is a reviewed local
 decision for one patched donor, microcosm#922). Plans may set
 only the builder's tuning flags: `--acs-share`, `--n-estimators`,
 `--max-targets-per-fit`, `--seed`, `--geography-seed`, `--chunksize`,
@@ -1839,7 +2124,11 @@ check mode runs the pinned parser on these arguments. The example uses
 `us_hours_under15_zero_completion_v1`, the builder's sole accepted modeled
 completion policy for unresolved ACS hours below age 15. Omit
 `max_households` for a full build; it is the builder's deterministic cap
-for a smoke. Changing `period` does not change the pinned 2024 ACS source
+for a smoke. Its `env` raises the builder's two memory limits to 100 GB, as
+[the county runbook](us-county-files-final-build.md) does
+(`POPULACE_ACS_POOL_PEAK_LIMIT_BYTES` and
+`POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`): the export's default of 30 GB is
+below staging's measured peak. Changing `period` does not change the pinned 2024 ACS source
 archives.
 
 **Resources.** Class `acs-staging` requests 16 cores with a 16-core limit,
@@ -1862,14 +2151,15 @@ archives.
   that. This is an estimate transferred from another stage. Memory is a
   request, so use above 80 GiB bills above the estimate.
 - *Time.* Applying the measured materialize slowdown range of 3.3 to 7.6
-  to 7,218.1 s gives 6.62 to 15.24 hours. No Modal staging build has
-  measured that range for this builder. The example budgets 57,600 s
+  to 7,218.1 s gives 6.62 to 15.24 hours. The example budgets 57,600 s
   (16 hours) for tool work. The class adds 1,800 s for input staging and
   1,800 s of runner reserve: 61,200 s total. The runner stops the tool at
   the plan budget or the class timeout less the reserve, whichever comes
   first; staging time comes out of that latter deadline.
 - *Disk and mirroring.* The 40 GiB free-space admission floor is the
   recorded local run's configured `disk_admission_bytes` (42,949,672,960 bytes).
+  It still covers the run with the donor files, which take 7.6 GiB: the
+  runner stages each one and then copies it into the cache.
   The 12 GiB mirrored-state allowance covers the approximately 10.7 GB
   H5 (10 GiB), summary and logs, with about 2 GiB of headroom. These are
   planning allowances, not output limits. The check measures the runs
@@ -1894,28 +2184,31 @@ figures are request-price estimates, not billed totals. A check at its
 **One build, from local files to a verified hand-off.**
 `docs/us-modal-stage-acs-multispine-staging-plan.json` is a template. Its
 all-zero donor H5 digest and all-one donor manifest digest are placeholders,
-not known artifact identities. The ACS archive pins and ladder digest are
-real pins. The template pins commit
-`74f5e61237423f745c0fee994a54cd164a6777f2` on `main`, which contains the
-existing builder; the runner code comes from this checkout. Select a
-reviewed donor and replace its placeholders by hashing actual files before
+not known artifact identities. The digests of the ACS archives, the donor
+files and the ladder are real. The template pins commit
+`74f5e61237423f745c0fee994a54cd164a6777f2` on `main`, from before the builder
+read the donor files; the runner code comes from this checkout. Set the commit
+to the one you are building. Select a reviewed donor and replace its placeholders by hashing actual files before
 running. The following commands generate a concrete plan and preserve the
 packaged archive requirements. Run the block in Bash; its fail-fast settings
 stop before uploads or hand-off if any verification fails. Skip the two
 one-time volume creation commands when the volumes already exist.
 
 ```bash
-# Run from this checkout; choose actual local paths to the five inputs.
+# Run from this checkout; choose actual local paths to the first five inputs
+# and the commit to build, which must be pushed to main.
 set -euo pipefail
 B=/path/to/certified/national_donor.h5
 D=/path/to/certified/release_manifest.json
 H=/path/to/acs/csv_hus.zip
 P=/path/to/acs/csv_pus.zip
 L=/path/to/us_puma_ladder_2020.npz
+COMMIT=<40-character commit>
+CACHE=$HOME/.cache/microcosm
 PLAN=acs-multispine-staging-plan.json
 
 # Hash streamed bytes into CAS refs; this does not copy the large files.
-python3 - "$B" "$D" "$H" "$P" "$L" "$PLAN" <<'PY'
+python3 - "$B" "$D" "$H" "$P" "$L" "$PLAN" "$COMMIT" <<'PY'
 import hashlib
 import json
 import sys
@@ -1924,6 +2217,7 @@ from pathlib import Path
 
 plan = json.loads(Path("docs/us-modal-stage-acs-multispine-staging-plan.json").read_text())
 plan["run_id"] = "acs-multispine-staging-" + datetime.now(timezone.utc).strftime("%Y%m%dt%H%M%Sz")
+plan["source"]["commit"] = sys.argv[7]
 roles = ("base_h5", "donor_release_manifest", "acs_household_zip", "acs_person_zip", "puma_ladder")
 for role, filename in zip(roles, sys.argv[1:6], strict=True):
     path = Path(filename)
@@ -1943,9 +2237,16 @@ python3 tools/modal_us_stage_plan.py validate "$PLAN"
 modal volume create microcosm-us-stage-inputs
 modal volume create microcosm-us-stage-runs
 # Verify every supplied file against the concrete plan and emit the uploads.
+# The donor files are hashed here, against the digests in the example plan.
 python3 tools/modal_us_stage_plan.py upload-commands "$PLAN" \
   "base_h5=$B" "donor_release_manifest=$D" "acs_household_zip=$H" \
-  "acs_person_zip=$P" "puma_ladder=$L" --shell > staging-inputs.sh
+  "acs_person_zip=$P" "puma_ladder=$L" \
+  "sipp_2023_csv=$CACHE/sipp/pu2023.csv" \
+  "sipp_2023_tips_csv=$CACHE/sipp/pu2023_slim.csv" \
+  "scf_2022_summary_dta=$CACHE/scf/ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a/rscfp2022.dta" \
+  "scf_2022_full_dta=$CACHE/scf/61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a/p22i6.dta" \
+  "org_2024_wages_gz=$CACHE/org/census_cps_org_2024_wages.csv.gz" \
+  --shell > staging-inputs.sh
 bash staging-inputs.sh
 
 # Check: clone/branch proof, manifest pin, pinned _parse_args, every input,
@@ -1998,6 +2299,74 @@ state files. It does not accept a budget stop as a successful staging build.
 A receipt verifies artifact bytes; the later release's existing gates and
 certification still determine whether the release is accepted.
 
+## County and district builds
+
+Every step of a county or district build that the runner covers takes the
+settings of [the county runbook](us-county-files-final-build.md). Each step is
+a plan of its own:
+
+| Step | Tool | Stage | Class |
+| --- | --- | --- | --- |
+| The national build's base | `us-puf-support-base-block-v1` | `all` | base |
+| R1, the staging | `us-acs-multispine-staging` | `all` | acs-staging |
+| The county check | `us-acs-county-agi-check` | `check-county-agi` | heavy |
+| R2 | `us-acs-local-release` | `materialize` | long |
+| | | `calibrate` | heavy |
+| | | `qa`, `finalize`, `package` | light |
+
+The national build itself, between the first two steps, still runs on the
+build machine (see "What this does not cover yet").
+
+**The check of the reviewed fills runs on the operator's machine.** Before
+materialize, fetch the staging summary and run
+`tools/check_us_acs_local_reviewed_fills.py` on it (step 2 of the county
+runbook). It reads that one small file and takes seconds, so no tool is
+registered for it.
+
+**The county check can be skipped on Modal.** It lists the counties for which
+materialize would refuse the staging. To find them it runs two of
+materialize's take-up passes: SSI and Medicaid, and ACA. The first took
+3 h 17 min on a Mac, so expect at least 7 to 13 hours on Modal and $26 to $47,
+and set `"nonpreemptible": true`. The ACA pass has no measured time and is not
+in that estimate. Materialize makes the same check itself, after those passes
+and the SNAP passes and before its main engine pass, so a build can go straight
+to it. The risk is to pay for all of materialize's take-up passes and then be
+refused.
+
+The check's plan takes the staging H5 and summary, the PUMA ladder (`ladder`)
+and the feed, and these options: `county_column` (`county_fips_2023`),
+`county_min_support` (3), `seed` (0), `hh_chunk` (20000) and `batch`. Give it the values materialize will get. Its report is
+`state/county_agi_support.json`. The program exits 2 when it lists a county
+and 3 when materialize would refuse the file, and the receipt then says
+FAILED: read the report from the run's state. A district build has no county
+check.
+
+**R2's plan.** `docs/us-modal-stage-county-release-plan.json` is an example
+for a county build. Its options are the county runbook's, and a test compares
+the two, as another does for staging's example plan. Its commit and every digest but the ladder's are placeholders. The
+same plan serves all five stages: change `stage` and keep `run_id`, inputs
+and options. Its inputs:
+
+- `staging_h5` and `staging_summary`: the staging run's verified outputs.
+- `feed` and `county_facts`: the files whose digests the plan's commit pins in
+  `us/chronicle_feed.json` and `us/chronicle_county_facts.json`
+  (`facts_sha256`). Materialize refuses county facts with another digest, and
+  so does the check. Only a county build has county facts.
+- `ladder`: the PUMA ladder that staging used.
+- `donor_snap_take_up`: `us_snap_state_take_up.json` from the release folder of
+  the national build that staging took as its donor. Materialize and `all`
+  require it (microcosm#1712).
+
+The options cover the settings of a county build, and those of a district
+build: `soi_mode` `state_cd` with geographies `state,cd`, the loss and weight
+limits, `weight_bound_reference`, and the three `district_ess_*` settings.
+`target_family_loss_multiplier` is a list, because its flag may be given more
+than once: `["ssa=4", "census_population=2"]`.
+
+Materialize must have `"nonpreemptible": true`. A plan without it is refused,
+because Modal stops an ordinary container about 0.67 times an hour and the
+stage has no resume point inside its chunk loop.
+
 ## Preemption and restarts
 
 Functions run on Modal's preemptible placement unless the plan sets
@@ -2043,9 +2412,11 @@ running attempt, and the new one refuses; a record that did not move
 belongs to a dead one, and the new attempt starts. A restart after
 preemption can therefore spend up to 4.5 more minutes. There is no
 override: a dead attempt stops blocking after one wait, and a running one
-must not be raced. Modal volumes have no atomic lock, so two attempts that
-start within one volume commit of each other can both pass; run one stage
-of a run at a time. The check reports recent records without waiting.
+must not be raced. Modal volumes have no atomic lock, and an attempt writes
+its first record only after it has fetched the plan's branch, which may take up
+to 5 minutes, and checked it. A second attempt launched in that time can start
+too, and both are billed. Run one stage of a run at a time, and launch it
+once. The check reports recent records without waiting.
 
 **The state after a cut.** The mirror writes each file under a temporary
 name and renames it, so it never leaves a half-written file. A preemption
@@ -2056,7 +2427,8 @@ refuses that mix; start a new `run_id`.
 **When to set `"nonpreemptible": true`.** Non-preemptible placement costs
 three times the list price for CPU and memory (modal.com/docs/guide/preemption
 and modal.com/pricing, read 23 September 2026): about $3.63 an hour for the
-heavy class instead of $1.21. Set it for heavy stages expected to run
+heavy class instead of $1.21. The long class requires it: a plan for
+materialize without it is refused. Set it for heavy stages expected to run
 longer than about an hour. The acceptance run was preempted twice in about
 2.97 hours of running (after 54 minutes and after 2 hours 4 minutes), a
 rate λ of about 0.67 an hour. Each preemption restarts the stage from zero,
@@ -2076,8 +2448,11 @@ about 2.8 hours. Before that it costs up to three times as much for a
 result that arrives on time. A `max_wall_seconds` budget also usually stops
 a long preemptible run before it finishes. Two preemptions in one run is a
 small sample: a 95% interval for the rate runs from about 0.08 to 2.4 an
-hour, so read the table as an order of magnitude. Light stages and short
-heavy stages (calibrate took 7 minutes locally) are cheaper preemptible.
+hour, so read the table as an order of magnitude. Stages of up to about an hour
+are cheaper preemptible, such as finalize and package. A county build's county
+check (at least 7 to 13 hours, estimated), calibrate (4 to 7.2 hours) and qa (2 h 14 min
+on a Mac) are not: set `"nonpreemptible": true` for all three. The county example
+plan sets it.
 
 ## Data placement
 
@@ -2100,37 +2475,20 @@ contents.
 
 ## What this does not cover yet
 
-- **The donor's SNAP take-up file.** `us-acs-local-release`'s materialize
-  requires `--donor-snap-take-up`, the donor release's
-  `us_snap_state_take_up.json`, whose fill factors (by liquid assets, or for
-  a joint donor by income relative to poverty and liquid assets) the ACS
-  rows' SNAP take-up reads (microcosm#1712). The plan neither stages that file
-  nor passes the flag, so materialize, and `all`, stop on Modal at that
-  check. They run locally.
 - **The graph-native line (#893).** The DAG executor lives on #893's branch,
   not on main. Registering it means one more `ToolSpec` with its CLI, inputs
   and state layout. The executor runs nodes one after another, and the 1/15
   run peaked at 46.7 GB (#956). A full-source run needs the byte-transport
   and parallel-executor work first, plus a resource class sized from a
   measured full-scale peak.
-- **The base stage on Modal is unmeasured.** It is registered (see
-  "Route A's base stage") and sized from an older local run (A1d, seven
-  builder commits before `4b57d15a2`); its Modal wall, peak, CPU visibility
-  (`os.cpu_count()` in its container) and the runner's hashing and
-  mirroring time are estimates until the first receipt, whose
-  `peak_rss_bytes` is the first peak measured for this build. The
-  check's write probe is the only measurement of the runs volume's write
-  rate before then. Step 6 shows whether the platform reproduces the local
-  bytes of the first two outer stages only. The local run left no output
-  for the other 22, so whether Modal reproduces the Mac there is not known
-  and cannot be checked against this reference.
 - **Work lost to preemption, and memory kills.** A preempted attempt's
   tool work is lost: the state is mirrored only when the tool exits, and
   materialize has no resume point inside its chunk loop. (The base resumes
   from its last completed outer stage, but only from state an earlier
   attempt mirrored, that is, after the tool exited.) Non-preemptible
-  placement avoids preemption (see "Preemption and restarts"). The heavy
-  class sets a memory request but no hard limit. What Modal does with a
+  placement avoids preemption (see "Preemption and restarts"), and
+  materialize requires it. Every class sets a memory request but no hard
+  limit. What Modal does with a
   container killed for memory has not been observed here.
 - **Staging a US build's datasets.** Only UK builds write a staged-dataset
   bundle (their manifest's `outputs`, staged under `staged/<run_id>/` on a
@@ -2141,19 +2499,14 @@ contents.
   repository, a manifest that registers its outputs, and a command that reads
   it; none exists yet.
 - **Certification.** A receipt proves which bytes a stage produced. It does
-  not certify a release. Preflight (`tools/preflight_us_release_gates.py`)
-  and certification still run on the output as before, on the build machine.
-- **`prefetch`, the release, its two release-gate preflights
-  (`preflight-base`, `preflight-release`) and certification on Modal.** They
-  may run there under d3307 (see "The historical base plan"); publishing,
-  the publisher's preflight included, stays outside it. No registered tool
-  runs `build_us_fiscal_refresh_release.py` or `certify_build.py`
-  yet. Four pieces of work come first:
+  not certify a release. Certification and the preflight of its release
+  manifest still run on the output as before, on the build machine.
+- **Certification and `preflight-release` on Modal.** They may run there
+  under d3307 (see "The historical base plan"); publishing, the publisher's
+  preflight included, stays outside it. No registered tool runs
+  `certify_build.py` yet. Three pieces of work come first:
   - register the stages;
-  - measure the build's wall time since the build/certify split;
-  - pin, as inputs, the run-time donors that `prefetch` fetches today: the
-    ASEC unemployment archive, the SCF extracts, the SIPP donors and the ORG
-    donor;
+  - measure the build's wall time on Modal since the build/certify split;
   - split certification so that each piece's class timeout, plus the hour
     the launch adds (`TELEMETRY_TOKEN_EXTRA_SECONDS`), fits the collector's
     24-hour token cap (`COLLECTOR_TOKEN_LIFETIME_CAP_SECONDS` in

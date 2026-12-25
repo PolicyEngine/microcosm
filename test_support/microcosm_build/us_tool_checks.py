@@ -21,12 +21,15 @@ from types import ModuleType
 
 from test_support.paths import paths_for
 
-#: Each part of us/checks.json and the build tool that evaluates it.
+#: Each part of us/checks.json and the build tool that evaluates it. The
+#: national tool also decides certification's ``national_release`` part; the
+#: promotion parts have no tool, since their check reads stored builds.
 US_GATE_PART_TOOLS = {
     "base": "build_us_puf_support_base",
     "pool": "build_us_multispine_pool",
     "release_check_preflight": "preflight_us_release_gates",
     "national": "build_us_fiscal_refresh_release",
+    "national_release": "build_us_fiscal_refresh_release",
     "local": "build_us_acs_local_release",
 }
 
@@ -39,12 +42,17 @@ def us_gate_tool_path(part: str) -> Path:
     )
 
 
-@cache
 def load_us_gate_tool(part: str) -> ModuleType:
-    """The part's build tool, loaded once per process."""
+    """The part's build tool, loaded once per process: two parts one tool
+    evaluates get the same module."""
 
-    path = us_gate_tool_path(part)
-    name = f"us_tool_checks_{US_GATE_PART_TOOLS[part]}"
+    return _load_tool(US_GATE_PART_TOOLS[part])
+
+
+@cache
+def _load_tool(tool_name: str) -> ModuleType:
+    path = paths_for("microcosm-build").repository / "tools" / f"{tool_name}.py"
+    name = f"us_tool_checks_{tool_name}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -200,7 +208,9 @@ def entry_sites(part: str) -> list[tuple[str, str]]:
     which stands for each entry of that stage. A stage that holds no entry,
     such as ``local.finalize``, whose call decides the stages before it,
     stands for none; a name that is neither a stage nor an entry stands for
-    itself, so a test sees it.
+    itself, so a test sees it. Where two parts share a tool (``national``
+    and ``national_release``), a place that runs the other part's stage is
+    that part's, not this one's.
     """
 
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
@@ -209,12 +219,19 @@ def entry_sites(part: str) -> list[tuple[str, str]]:
     stages: dict[str, list[str]] = {phase: [] for phase in manifest.phases}
     for entry in manifest.gates:
         stages.setdefault(entry.phase, []).append(entry.id)
+    other_parts_stages = {
+        phase
+        for other, tool in US_GATE_PART_TOOLS.items()
+        if other != part and tool == US_GATE_PART_TOOLS[part]
+        for phase in us_part_manifest(other).phases
+    } - set(stages)
     places = _places(us_gate_tool_path(part))
     for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
         places.extend(_places(_module_path(module)))
     return [
         (entry_id, where)
         for stage, where in places
+        if stage not in other_parts_stages
         for entry_id in stages.get(stage, [stage])
     ]
 

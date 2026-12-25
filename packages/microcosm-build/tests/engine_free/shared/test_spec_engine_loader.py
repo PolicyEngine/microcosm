@@ -105,7 +105,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # sources schema. Its draw joins only legacy-v1.1, which this fixture
     # doesn't select.
     assert first.spec_sha256 == (
-        "e1dc735a3fbeae17d317b32fb4dc9edda13607eef02e523729d717a57acf0205"
+        "16dfab5fd12642edcf898060971565cc0e5d04deea15bfacbbb6493a9b44e609"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

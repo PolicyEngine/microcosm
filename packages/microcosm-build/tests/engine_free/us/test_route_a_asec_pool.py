@@ -95,6 +95,7 @@ PRE_D2603_TEMPLATE_SHA256 = (
     "9d4e911606f304cf97d75a2156d0b5541a8b043b18ba839f3cf67eb7c2c52242"
 )
 DEFAULT_POOL_TOOL = plan_lib.US_PUF_SUPPORT_BASE_2023_2025
+BLOCK_V1_TOOL_NAME = "us-puf-support-base-block-v1"
 SEED = plan_lib.LKWEEKS_ARCHIVE_SEED
 ASEC_PIN_REL = "packages/microcosm-build/src/microcosm/build/us_runtime/asec_sources.py"
 EDU_PIN_REL = (
@@ -115,6 +116,15 @@ def _template_plan() -> plan_lib.Plan:
     data = json.loads(TEMPLATE.read_text())
     # The template refuses validation until an operator picks the commit.
     data["source"]["commit"] = "0" * 40
+    return plan_lib.parse_plan(data)
+
+
+def _block_v1_plan() -> plan_lib.Plan:
+    """The template's inputs, given to the tool that draws blocks."""
+
+    data = json.loads(TEMPLATE.read_text())
+    data["source"]["commit"] = "0" * 40
+    data["tool"] = BLOCK_V1_TOOL_NAME
     return plan_lib.parse_plan(data)
 
 
@@ -384,11 +394,11 @@ def test_the_runner_refuses_a_facts_file_the_commit_does_not_pin(
         assert "no readable facts_sha256" in str(problem(unreadable)), unreadable
 
 
-def test_only_the_default_pool_registration_reads_the_commit_s_facts_pin() -> None:
+def test_only_the_default_pool_registrations_read_the_commit_s_facts_pin() -> None:
     # The historical registrations' commits and facts files are fixed, and a
     # plan of theirs keeps validating.
     readers = {name for name, tool in plan_lib.TOOLS.items() if tool.tree_pins}
-    assert readers == {DEFAULT_POOL_TOOL.name}
+    assert readers == {DEFAULT_POOL_TOOL.name, BLOCK_V1_TOOL_NAME}
 
 
 def test_the_driver_s_base_command_is_the_default_pool_registration_s(
@@ -502,6 +512,57 @@ def test_the_base_tool_accepts_the_driver_s_block_v1_command(tmp_path: Path) -> 
     assert args.location_seed == 0
     assert args.ledger_facts == Path(argv[argv.index("--ledger-facts") + 1])
     assert not args.assign_congressional_districts
+
+
+def test_the_driver_s_block_v1_base_command_is_the_block_v1_registration_s(
+    tmp_path: Path,
+) -> None:
+    assert BLOCK_V1_TOOL_NAME in plan_lib.TOOLS
+    plan = _block_v1_plan()
+    modal = plan_lib.tokenize_stage_argv(plan_lib.planned_argv(plan))
+    rows = _driver_rows(tmp_path)
+    driver = _driver_base_argv(tmp_path, {"LOCATION_RULE": "block_v1"})
+    assert plan_lib.tokenize_stage_argv(_as_staged(driver, plan, rows)) == modal
+
+
+def test_the_block_v1_registration_changes_only_the_location_draw() -> None:
+    assert BLOCK_V1_TOOL_NAME in plan_lib.TOOLS
+    tool = plan_lib.TOOLS[BLOCK_V1_TOOL_NAME]
+    assert (
+        dataclasses.replace(
+            tool,
+            name=DEFAULT_POOL_TOOL.name,
+            argv_builder=DEFAULT_POOL_TOOL.argv_builder,
+            tree_files=DEFAULT_POOL_TOOL.tree_files,
+        )
+        == DEFAULT_POOL_TOOL
+    )
+    # The draw reads no district row, so it keeps the 117th Congress's
+    # crosswalk, which the release checks its districts against.
+    assert dict(tool.tree_files) == {
+        "cd_vintage_crosswalk": plan_lib.CD_VINTAGE_CROSSWALK_RERUN
+    }
+    flag = "--congressional-district-vintage-crosswalk"
+    argv = plan_lib.planned_argv(_block_v1_plan())
+    assert argv[argv.index(flag) + 1] == str(
+        PurePosixPath(plan_lib.IMAGE_REPO_ROOT)
+        / plan_lib.CD_VINTAGE_CROSSWALK_RERUN.path
+    )
+
+
+def test_the_block_v1_registration_reads_the_commit_s_facts_pin() -> None:
+    # The runner refuses a facts file other than the one the plan's commit
+    # pins. The base that draws blocks ages its PUF donor from that file, so
+    # its plans need the same refusal.
+    pins = plan_lib.TOOLS[BLOCK_V1_TOOL_NAME].tree_pins
+    assert [pin.input for pin in pins] == ["base_ledger_facts"]
+
+
+def test_the_argv_builder_refuses_an_unknown_location_rule() -> None:
+    with pytest.raises(ValueError, match="location rule"):
+        plan_lib.puf_support_base_argv_builder(
+            plan_lib.PUF_SUPPORT_BASE_POOL_2023_2025, location_rule="block_v2"
+        )
 
 
 def _git(repo: Path, *args: str) -> str:

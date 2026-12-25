@@ -502,9 +502,9 @@ first and set what its blockers name:
     target year from the feed (microcosm#1248).
   - The driver refuses any other value. `block_v1` needs a block ladder that
     carries each block's PUMA (see **Block ladder**).
-  - `block_v1` is for a base that the driver builds itself. The Modal base
-    registration keeps the legacy location flags, so a Modal base is always a
-    `legacy` base (see "Modal base hand-off").
+  - A Modal base has the location rule of the tool its plan names: `block_v1`
+    from `us-puf-support-base-block-v1`, and `legacy` from the others (see
+    "Modal base hand-off").
 - **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
   run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
   sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
@@ -838,17 +838,31 @@ moves old local checkpoints aside, stores the receipt/comparison/run-context
 evidence in `base-sup`, and writes `ACCEPTED` last. Set that block's `RUN` to
 `$RUN_ROOT/run-<12-character-build-commit>` before rerunning this driver.
 
-A Modal base is a `legacy` base. Its registration passes the legacy location
-flags, and no plan can pass `--location-rule`. Do not hand a Modal base to a
-run with `LOCATION_RULE=block_v1`. The driver skips a base stage that is
-already accepted, so the release would use the `legacy` base.
+Hand a run only a Modal base of its own `LOCATION_RULE`: one built by
+`us-puf-support-base-block-v1` for `block_v1`, and one built by
+`us-puf-support-base-income-2023-2025` for `legacy`. The driver does not
+compare them. It skips a base stage that is already accepted, so the release
+would use the base it was given.
 
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed
 base: its plan and comparison evidence must match the chosen commit and CT
 ladder. The existing comparison covers only the first two of 24 outer stages;
 it does not prove Mac/Linux equality for the remaining stages. The receipt
-identifies produced bytes; release gates and certification still run locally.
+identifies produced bytes; certification still runs locally.
+
+## The steps after the base on Modal
+
+The Modal runner also has this driver's `reference`, `preflight-base`,
+`release-dry-run` and `release` steps, each as a tool of its own
+(`us-national-reference`, `us-national-preflight`, `us-national-dry-run`,
+`us-national-release`). See
+[A US national build on Modal](../../docs/us-modal-stage-runbook.md#a-us-national-build-on-modal).
+
+`test_us_modal_stage_national.py` compares the planned release with the
+command `release_command` writes, flag by flag, and the runner's withheld flags
+with `refuse_bad_release_args`. A change to either function here changes the
+registration in `tools/modal_us_stage_plan.py` too.
 
 ## Building on another run's base
 

@@ -275,8 +275,7 @@ The family adds no gate and changes none. The district ESS gate
 (`us_local_district_ess_collapse`, [local-area machinery](calibration-local-area-machinery.md))
 reads each district's Kish ESS at the design and the calibrated weights,
 whatever families the calibration bound: a relative floor of 0.25 and an
-absolute floor of 15. It reports only, unless a build passes
-`--district-ess-gate-blocking`. What 765 more state rows do to a district's
+absolute floor of 15. It reports only. What 765 more state rows do to a district's
 ESS is a build's measurement.
 
 ## Refusals

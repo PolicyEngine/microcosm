@@ -331,6 +331,9 @@
       "name": "national.ssi_take_up_delivery"
     },
     {
+      "name": "national.medicaid_final"
+    },
+    {
       "name": "national.health_input_export"
     },
     {
@@ -347,9 +350,6 @@
     },
     {
       "name": "national.infant_support"
-    },
-    {
-      "name": "national.exact_k_frozen_register_fit"
     },
     {
       "name": "national.release_checks"
@@ -373,7 +373,13 @@
       "name": "national.qrf_tail_concentration"
     },
     {
+      "name": "national.qrf_tail_register"
+    },
+    {
       "name": "national.end"
+    },
+    {
+      "name": "national_release.final"
     },
     {
       "name": "local.hours_materialize"
@@ -442,6 +448,12 @@
       "name": "local.reviewed_fill_consumers_finalize"
     },
     {
+      "name": "local.calibration"
+    },
+    {
+      "name": "local.consumer_ready"
+    },
+    {
       "name": "local.district_ess_collapse"
     },
     {
@@ -461,6 +473,14 @@
     },
     {
       "name": "local.reviewed_fill_consumers_package"
+    },
+    {
+      "name": "national_promotion.current_build",
+      "group": "promotion"
+    },
+    {
+      "name": "local_promotion.current_build",
+      "group": "promotion"
     }
   ],
   "checks": [
@@ -2688,6 +2708,30 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the enforced SSI bands are delivered on release weights (with the dense default's fences under --dense-default-dataset). Joins the terminal batch, which raises before the H5 write."
     },
     {
+      "id": "us_national_medicaid_final_diagnostics",
+      "check": "us_medicaid_final_diagnostics",
+      "stage": "national.medicaid_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "quarantined": false
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the final Medicaid take-up measurement on the export frame was evaluated, or, in degraded mode, its evaluation crashed and recorded a line instead of masking the earlier failures (microcosm#547). Fails on that line on every build. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_medicaid_final_diagnostics_not_evaluated",
+      "check": "us_medicaid_final_diagnostics",
+      "stage": "national.medicaid_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "quarantined": true
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "As the SSI take-up check before the solve: each age band needs a candidate, more so on an L0-selected export."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the final Medicaid take-up measurement was set aside because the final SSI take-up law failed (Medicaid eligibility reads the frozen SSI decisions). Declares the size dependence of us_national_ssi_take_up_final, whose failure it follows, so a sample build lets both through. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
       "id": "us_national_health_input_export",
       "check": "us_health_input_signal",
       "stage": "national.health_input_export",
@@ -2775,20 +2819,6 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch: a failure still writes the H5 and build record, then exits with status 3. A sample build records it as information."
     },
     {
-      "id": "us_national_exact_k_frozen_register_fit",
-      "check": "us_exact_k_frozen_register_fit",
-      "stage": "national.exact_k_frozen_register_fit",
-      "criticality": "release_blocking",
-      "parameters": {
-        "us_fiscal_target_loss_cap": 1.0
-      },
-      "applies_when": {
-        "condition": "exact_k_arm",
-        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
-      },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): an exact-k candidate beats the incumbent on the frozen register. Exact-k arm only. Joins the terminal batch."
-    },
-    {
       "id": "us_national_release_gates",
       "check": "us_release_gate_failures",
       "stage": "national.release_checks",
@@ -2813,9 +2843,7 @@
       "check": "us_release_critical_target_fit",
       "stage": "national.release_checks",
       "criticality": "release_blocking",
-      "parameters": {
-        "us_critical_target_improvement_max_abs_relative_error": 0.25
-      },
+      "parameters": {},
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "Fit tolerances on targets whose sample estimates carry sampling error, fitted with about twenty times fewer households."
@@ -2952,12 +2980,48 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the receipts of the committed list us/qrf_tail_reviewed_exclusions.json signed for the build's base dataset (keyed by its SHA-256); expired and premature receipts fail, and a receipt for a column that is not concentrated, or not checked, fails the build as a mismatch of the list. The calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write."
     },
     {
+      "id": "us_national_qrf_tail_register_current",
+      "check": "us_qrf_tail_register_current",
+      "stage": "national.qrf_tail_register",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A minimum record count and a top-100 share among records: columns with 500 to 10,000 carriers in the full file fall below 500 and go unchecked, and in columns still checked 100 records are a much larger fraction of the carriers."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed QRF tail exclusions match the concentrated columns the tail check measured: none is stale (checked, at or below the threshold) or unused (not checked). No option waives it. Declares the size dependence of us_national_qrf_tail_concentration: on a sample, columns the full-build exclusions name drop below the check's minimum record count. Joins the terminal batch, which raises before the H5 write; an evidence certification refuses its lines whatever an owner says."
+    },
+    {
       "id": "us_national_stored_inputs_written",
       "check": "us_stored_inputs_written",
       "stage": "national.end",
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the written H5's stored inputs are the ones the pre-export gate graded. Raises at once today, after the H5 write."
+    },
+    {
+      "id": "us_national_release_reform_coverage_probes",
+      "check": "us_reform_coverage_probes",
+      "stage": "national_release.final",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): the reform-coverage probes scored on the written H5. A diagnostic at either tier (microcosm#2088): a probe below its floor is listed in reform_coverage_smoke.json and certification goes on."
+    },
+    {
+      "id": "us_national_release_source_coverage",
+      "check": "us_release_source_coverage",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): the source-coverage gate of us_source_coverage.json. The certified tier refuses a failure before either manifest is written; the evidence tier records it among the build's failures, each with an owner."
+    },
+    {
+      "id": "us_national_release_take_up_not_count_calibrated",
+      "check": "us_release_take_up_not_count_calibrated",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): no count-calibrated take-up column ships at the engine default on the export frame. The certified tier refuses a failure; the evidence tier records it among the build's failures, each with an owner."
     },
     {
       "id": "us_local_hours_materialize",
@@ -3258,6 +3322,24 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): every reviewed default fill both engine passes applied has its register entry and consumer notes. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
+      "id": "us_local_calibration",
+      "check": "us_local_calibration_result",
+      "stage": "local.calibration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "mass_tolerance": 0.001
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the solve improved on the design weights and kept their total. The final loss is below the target loss cap and below the loss at the design weights, and the calibrated household weights' total differs from the design weights' total by less than mass_tolerance of it. Finalize collects it into gate_summary.json as gate calibration, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_consumer_ready",
+      "check": "us_local_consumer_readiness",
+      "stage": "local.consumer_ready",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the calibrated H5 loads as it is. The export applied the engine-pass contract to its bytes (consumer_export.json), and the QA probe loaded those bytes plain and recorded their SHA-256 (spine_qa.json). Finalize collects it into gate_summary.json as gate consumer_ready, writes the file, then raises on a hard failure."
+    },
+    {
       "id": "us_local_district_ess_collapse",
       "check": "us_district_ess_collapse",
       "stage": "local.district_ess_collapse",
@@ -3266,7 +3348,7 @@
         "relative_floor": 0.25,
         "absolute_floor": 15.0
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the battery records it and never stops on it. Under --district-ess-gate-blocking the gate fails a collapse, which the battery reads as the run's own, and the tool's own code stops finalize on it; its floors are flags, and the entry declares their defaults."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the check run records it and never stops on it. Its details carry the Kish effective sample sizes over all rows, by state and by district, at the design and the calibrated weights, which the comparison with the release's current build reads. Its floors are flags, and the entry declares their defaults."
     },
     {
       "id": "us_local_stored_inputs",
@@ -3317,6 +3399,50 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_national_current_build_comparison",
+      "check": "us_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-national",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "us_national_exact_k_frozen_register_fit",
+      "check": "us_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-national",
+        "tolerance": 0.0,
+        "strictly_lower": true,
+        "same_target_rows": true
+      },
+      "applies_when": {
+        "condition": "exact_k_arm",
+        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion, exact-k arm only: the exact-k candidate's total capped loss on the release's declared target set is strictly lower than the current build's, and the two builds store the same target rows: a row that only one build stores, or that the comparison leaves out, fails the entry, inside the declared set or not. Both builds are read from their stored files by the release's reader, which weighs them by the national rule with no family multipliers and caps each row's loss at the national tool's cap, so this is not the measure the build's own frozen-register comparison used (the build's own weights, with multipliers, over the whole register). Until this check moved to promotion, the national build ran that comparison against the file that --incumbent-diagnostics named; that option is gone."
+    },
+    {
+      "id": "us_local_current_build_comparison",
+      "check": "us_current_build_comparison",
+      "stage": "local_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-local",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US ACS local-area release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
     }
   ]
 }

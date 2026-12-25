@@ -736,6 +736,7 @@ def require_h5_stored_inputs(
     *,
     engine: CertifiedEngine,
     register: Mapping[str, str] = US_STORED_NON_VARIABLE_COLUMNS,
+    refuse_social_security_build_names: bool = False,
 ) -> dict[str, object]:
     """Refuse an H5 that stores a model input ``engine`` lacks; else summarize.
 
@@ -743,13 +744,24 @@ def require_h5_stored_inputs(
     and the registered non-variable columns the H5 stores. It names no engine
     version, because the receipt already records the tested packages.
 
+    With ``refuse_social_security_build_names``, an H5 that stores the build
+    name of one of the four Social Security amounts on any table is refused
+    too, with one line naming its ``_reported`` column
+    (:func:`microcosm.data.us_stored_names.old_name_failures`). A release
+    build's own file must store the ``_reported`` names; a source enrichment,
+    which copies its parent's names, leaves the option off.
+
     Raises:
         StoredInputRefusalError: The H5 stores at least one refused column.
         StoredTableLayoutError: The H5's stored tables cannot be listed.
     """
 
+    from microcosm.data.us_stored_names import old_name_failures
+
     tables = h5_stored_tables(path)
     failures = stored_input_failures(tables, engine=engine, register=register)
+    if refuse_social_security_build_names:
+        failures = [*failures, *old_name_failures(tables)]
     if failures:
         raise StoredInputRefusalError(failures)
     columns = {column for names in tables.values() for column in names}

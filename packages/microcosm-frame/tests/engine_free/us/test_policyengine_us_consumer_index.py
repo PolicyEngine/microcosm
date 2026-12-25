@@ -2713,9 +2713,6 @@ def test_follow_helpers_closes_the_dependency_graph_over_helper_reads(
     monkeypatch.setattr(
         module, "_installed_policyengine_us_variable_sources", lambda: source_index
     )
-    monkeypatch.setattr(
-        module, "_installed_policyengine_us_migrated_inputs", lambda: frozenset()
-    )
     monkeypatch.setattr(module, "distribution", lambda _name: _Distribution())
     module._installed_policyengine_us_consumers_following_helpers.cache_clear()
     try:
