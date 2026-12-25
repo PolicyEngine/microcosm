@@ -10743,10 +10743,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "_with_aca_marketplace_source_outputs",
         fake_with_aca_outputs,
     )
+    # This frame has no tax units, so there is no stayer to hide.
     monkeypatch.setattr(
         builder,
-        "us_aca_full_price_stayers",
-        lambda tax_unit: np.zeros(len(tax_unit), dtype=bool),
+        "_with_other_health_insurance_without_stayers",
+        lambda frame, **options: builder.with_us_other_health_insurance_inputs(
+            frame, **options
+        ),
     )
     monkeypatch.setattr(
         builder, "_with_aca_2024_unchanged", lambda frame, **_options: (frame, {})
