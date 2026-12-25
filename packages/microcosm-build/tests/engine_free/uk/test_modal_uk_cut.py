@@ -455,12 +455,17 @@ def test_one_launch_runs_up_to_24_hours_on_8_cores_without_interruption(
 class _Container:
     """``cut`` as the container runs it, around a stand-in for the build."""
 
-    def __init__(self, monkeypatch, tmp_path, module, build_source):
+    def __init__(
+        self, monkeypatch, tmp_path, module, build_source, *, ignore_sigterm=False
+    ):
         self.checkout = tmp_path / "checkout"
         python = self.checkout / ".venv" / "bin" / "python"
         python.parent.mkdir(parents=True)
-        # A wrapper, not a link, so this Python finds its own packages.
-        python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        # A wrapper, not a link, so this Python finds its own packages. With
+        # ``ignore_sigterm`` it starts Python with SIGTERM already ignored, so
+        # a stop can't come before the stand-in has set up.
+        trap = "trap '' TERM\n" if ignore_sigterm else ""
+        python.write_text(f'#!/bin/sh\n{trap}exec {shlex.quote(sys.executable)} "$@"\n')
         python.chmod(0o755)
         (self.checkout / "tools").mkdir()
         (self.checkout / "tools" / "run_uk_cut.py").write_text(build_source)
@@ -485,8 +490,8 @@ class _Container:
         return json.loads(record.read_text()) if record.exists() else None
 
 
-def _container(monkeypatch, tmp_path, module, build_source):
-    return _Container(monkeypatch, tmp_path, module, build_source)
+def _container(monkeypatch, tmp_path, module, build_source, **options):
+    return _Container(monkeypatch, tmp_path, module, build_source, **options)
 
 
 #: A build that records its arguments and environment, and ends at once.
@@ -501,8 +506,12 @@ Path(sys.argv[0]).with_name("build.json").write_text(
 
 #: A build that outlasts any limit a test sets: it and the process it starts
 #: ignore SIGTERM, and the process it starts writes its ID beside the build.
+#: Like the build, it marks its step running in the state file of the one
+#: build folder under ``--work-dir``, beside a reference step an earlier
+#: launch's stop left marked running.
 OUTLASTING_BUILD = """
-import signal, subprocess, sys, time
+import json, signal, subprocess, sys, time
+from datetime import UTC, datetime
 from pathlib import Path
 
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -512,6 +521,42 @@ helper = subprocess.Popen(
      "time.sleep(30)"]
 )
 Path(sys.argv[0]).with_name("helper.pid").write_text(str(helper.pid))
+work = Path(sys.argv[sys.argv.index("--work-dir") + 1])
+for folder in (work / "cuts").glob("*"):
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (folder / "state.json").write_text(json.dumps({"steps": {
+        "reference": {"status": "running", "started_at": "2026-01-01T00:00:00Z"},
+        "spine": {"status": "running", "started_at": now},
+    }}))
+time.sleep(30)
+"""
+
+#: A build that ends at once on SIGTERM, and starts a process that takes half
+#: a second after SIGTERM to write ``helper-ended`` beside the build and end,
+#: as the spine and national builds record their end before they exit.
+GRACEFUL_BUILD = """
+import subprocess, sys, time
+from pathlib import Path
+
+here = Path(sys.argv[0]).parent
+subprocess.Popen([sys.executable, str(here / "helper.py"), str(here)])
+time.sleep(30)
+"""
+GRACEFUL_HELPER = """
+import signal, sys, time
+from pathlib import Path
+
+here = Path(sys.argv[1])
+
+
+def end(signal_number, frame):
+    time.sleep(0.5)
+    (here / "helper-ended").write_text("ended after SIGTERM")
+    raise SystemExit(0)
+
+
+signal.signal(signal.SIGTERM, end)
+(here / "helper-ready").write_text("")
 time.sleep(30)
 """
 
@@ -621,18 +666,16 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     monkeypatch, tmp_path, capfd
 ):
     module, _ = _load_app(monkeypatch)
-    container = _container(monkeypatch, tmp_path, module, OUTLASTING_BUILD)
+    container = _container(
+        monkeypatch, tmp_path, module, OUTLASTING_BUILD, ignore_sigterm=True
+    )
     monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 1, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 1, raising=False)
     # Checked by its own tests; here it would only spend the second.
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
     commit = "a" * 40
-    _build_state(
-        container.work,
-        commit,
-        "t",
-        {"spine": {"status": "running", "started_at": "2026-12-25T00:00:00Z"}},
-    )
+    # The build folder; the stand-in writes its state.
+    _build_state(container.work, commit, "t", {})
     started = time.monotonic()
     assert module.cut(commit, "t", True, []) == 75
     assert time.monotonic() - started < 20
@@ -648,6 +691,51 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
         f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish "
         "--retry-spine"
     ) in printed
+
+
+def test_the_builds_processes_get_their_grace_period_after_sigterm(
+    monkeypatch, tmp_path
+):
+    """The build's own process ends at once on SIGTERM; the processes it
+    started still get STOP_GRACE_SECONDS to record their end."""
+
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, GRACEFUL_BUILD)
+    (container.checkout / "tools" / "helper.py").write_text(GRACEFUL_HELPER)
+    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 3, raising=False)
+    monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 10, raising=False)
+    monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
+    assert module.cut("a" * 40, "t", False, []) == 75
+    tools = container.checkout / "tools"
+    assert (tools / "helper-ready").exists(), "the helper never set up"
+    assert (tools / "helper-ended").exists(), "SIGKILL came before the grace ended"
+
+
+def test_the_way_to_go_on_is_printed_even_when_saving_the_volume_fails(
+    monkeypatch, tmp_path, capfd
+):
+    module, _ = _load_app(monkeypatch)
+    _container(monkeypatch, tmp_path, module, OUTLASTING_BUILD)
+    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 1, raising=False)
+    monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 0.5, raising=False)
+    monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
+    module.volume.commit.side_effect = RuntimeError("the volume refused the commit")
+    with pytest.raises(RuntimeError, match="refused the commit"):
+        module.cut("a" * 40, "t", False, [])
+    assert "modal run --detach --env microcosm-uk" in capfd.readouterr().out
+
+
+def test_a_volume_check_that_does_not_finish_starts_no_build(monkeypatch, tmp_path):
+    """A mount that hangs would otherwise keep the paid container for 24 hours."""
+
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    monkeypatch.setattr(
+        module, "VOLUME_CHECK_SCRIPT", "import time; time.sleep(20)", raising=False
+    )
+    monkeypatch.setattr(module, "VOLUME_CHECK_TIMEOUT_SECONDS", 1, raising=False)
+    assert module.cut("a" * 40, "t", False, []) == 74
+    assert container.recorded_build() is None
 
 
 def _how_to_go_on(module):
@@ -744,6 +832,87 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     for path in (paths.release_dir, weights):
         assert str(path.relative_to(tmp_path)) in text
     assert "modal run" not in text
+
+
+def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
+    monkeypatch, tmp_path
+):
+    """The assembly's staging folder, a release folder set aside and the
+    summary block nothing: certification refuses only the release folder and
+    the weights."""
+
+    module, _ = _load_app(monkeypatch)
+    commit = "e" * 40
+    paths = _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {"certify": {"status": "running", "started_at": "2026-12-25T01:00:00Z"}},
+    )
+    releases = paths.release_dir.parent
+    (releases / ".assemble-0123456789abcdef").mkdir(parents=True)
+    (releases / f"{paths.release_dir.name}.superseded-20261225T000000Z").mkdir()
+    (paths.cut / "assemble_summary.json").write_text("{}")
+    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
+    assert launch_line.strip() == (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        f"tools/modal_uk_cut.py --commit {commit} --label t --run"
+    )
+
+
+def test_a_step_marked_running_before_this_container_started_is_not_the_unfinished_one(
+    monkeypatch, tmp_path
+):
+    """A reference left marked running by an earlier launch, whose next launch
+    finished it without marking it done, must not bring --re-resolve-reference,
+    which would set the finished reference aside."""
+
+    module, _ = _load_app(monkeypatch)
+    commit = "f" * 40
+    _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {"reference": {"status": "running", "started_at": "2026-12-24T01:00:00Z"}},
+    )
+    how_to_go_on = _how_to_go_on(module)
+    assert "container_started_at" in inspect.signature(how_to_go_on).parameters
+    text = how_to_go_on(
+        tmp_path,
+        commit,
+        "t",
+        publish=False,
+        container_started_at="2026-12-25T00:00:00Z",
+    )
+    assert "--re-resolve-reference" not in text
+    assert "modal run --detach --env microcosm-uk" in text
+
+
+@pytest.mark.parametrize(
+    ("step", "refusing_function"),
+    [
+        ("reference", "run_reference"),
+        ("spine", "run_spine"),
+        ("national-dry-run", "run_national"),
+        ("national", "run_national"),
+    ],
+)
+def test_each_restart_option_is_the_one_the_builds_refusal_names(
+    monkeypatch, step, refusing_function
+):
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    assert set(module.RESTART_OPTIONS) == {
+        "reference",
+        "spine",
+        "national-dry-run",
+        "national",
+    }
+    # The refusal that names the option is in the step's own function.
+    source = inspect.getsource(getattr(run_uk_cut, refusing_function))
+    assert module.RESTART_OPTIONS[step] in source
 
 
 # --------------------------------------------------------------------------- #
