@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
+import os
 import re
+import runpy
+import shlex
+import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -35,12 +41,28 @@ def _load_app(monkeypatch, tool="modal_uk_cut.py"):
 
 #: The retired UK report-signing variable, which no run sends any more.
 RETIRED_SIGNING_KEY_VARIABLE = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
+#: The Modal environment UK builds run in, which only named people can open.
+UK_ENVIRONMENT = "microcosm-uk"
+#: What ``modal run --env <name>`` sets on the operator's machine before it
+#: loads the file (``ensure_env`` in Modal's ``_environments``).
+MODAL_ENVIRONMENT_VARIABLE = "MODAL_ENVIRONMENT"
+
+
+def _launch_in(monkeypatch, environment):
+    """The operator's machine during ``modal run --env <environment>``; with
+    ``None``, a ``modal run`` without ``--env``."""
+
+    if environment is None:
+        monkeypatch.delenv(MODAL_ENVIRONMENT_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(MODAL_ENVIRONMENT_VARIABLE, environment)
 
 
 def test_a_deliberate_run_sends_only_the_hub_token(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv(RETIRED_SIGNING_KEY_VARIABLE, "key-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, stub = _load_app(monkeypatch)
     stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
     assert module.cut.modal_options["secrets"] == [stub.Secret.from_dict.return_value]
@@ -331,6 +353,7 @@ def test_the_plan_accepts_a_commit_the_image_emitter_satisfies(
 def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, _ = _load_app(monkeypatch)
     with pytest.raises(SystemExit, match="already sent to Modal"):
         module.main("a" * 40, "t")
@@ -339,6 +362,7 @@ def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch)
 def test_missing_credentials_are_asked_for_one_command(monkeypatch):
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
     monkeypatch.delenv("HF_TOKEN", raising=False)
+    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
@@ -348,24 +372,470 @@ def test_missing_credentials_are_asked_for_one_command(monkeypatch):
     assert "export " not in str(refusal.value).replace("exported", "")
 
 
-def test_the_container_syncs_without_credentials(monkeypatch):
+def test_the_container_syncs_without_credentials(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     module, _ = _load_app(monkeypatch)
-    synced, ran = [], []
-    monkeypatch.setattr(
-        module, "_sh", lambda argv, **kw: synced.append((argv, kw.get("env")))
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    assert module.cut("a" * 40, "t", False, []) == 0
+    sync_env = next(
+        env for argv, env in container.shell_commands if argv[:2] == ["uv", "sync"]
     )
-    monkeypatch.setattr(
-        module.subprocess,
-        "run",
-        lambda argv, **kw: (
-            ran.append(kw["env"]) or module.subprocess.CompletedProcess(argv, 0)
+    assert "HF_TOKEN" not in sync_env
+    assert container.recorded_build()["env"]["HF_TOKEN"] == "hf-test"
+
+
+# --------------------------------------------------------------------------- #
+# The Modal environment microcosm-uk                                            #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("environment", [None, "main", "microcosm-uk-staging"])
+def test_a_launch_outside_the_uk_environment_attaches_no_token(
+    monkeypatch, environment
+):
+    """The whole workspace can open any other environment, so no token goes
+    there, and the entry point refuses the launch."""
+
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    _launch_in(monkeypatch, environment)
+    module, stub = _load_app(monkeypatch)
+    stub.Secret.from_dict.assert_not_called()
+    assert module.cut.modal_options["secrets"] == []
+    with pytest.raises(SystemExit, match="--env microcosm-uk") as refusal:
+        module.main("a" * 40, "t", run=True)
+    assert "already sent" not in str(refusal.value)
+
+
+def test_the_container_attaches_the_launchers_secrets_whatever_its_environment(
+    monkeypatch,
+):
+    """Only the operator's machine checks the environment, so the container's
+    list of secrets is the one the launch sent."""
+
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    _launch_in(monkeypatch, None)
+    module, stub = _load_app(monkeypatch)
+    stub.is_local.return_value = False
+    stub.Secret.from_dict.reset_mock()
+    assert module._secrets() == [stub.Secret.from_dict.return_value]
+    stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
+
+
+def test_the_uk_volume_is_looked_up_in_the_uk_environment(monkeypatch):
+    _, stub = _load_app(monkeypatch)
+    stub.Volume.from_name.assert_called_once_with(
+        "microcosm-uk-cuts", environment_name=UK_ENVIRONMENT, create_if_missing=True
+    )
+
+
+# --------------------------------------------------------------------------- #
+# The container: its size, its time, and the build's settings                  #
+# --------------------------------------------------------------------------- #
+
+#: Eight cores, no more, and 96 GiB (2026-12-24 design of task 4.2 · 5).
+CONTAINER_CORES = 8.0
+CONTAINER_MEMORY_MIB = 96 * 1024
+
+
+def test_one_launch_runs_up_to_24_hours_on_8_cores_without_interruption(
+    monkeypatch,
+):
+    module, _ = _load_app(monkeypatch)
+    options = module.cut.modal_options
+    assert options["cpu"] == (CONTAINER_CORES, CONTAINER_CORES)
+    assert options["memory"] == CONTAINER_MEMORY_MIB
+    assert options["timeout"] == 24 * 3600
+    assert options.get("nonpreemptible") is True
+    # The build gets 23.5 of the 24 hours: the rest stops it, saves the
+    # volume and says how to go on.
+    assert getattr(module, "BUILD_TIME_LIMIT_SECONDS", None) == 23.5 * 3600
+
+
+class _Container:
+    """``cut`` as the container runs it, around a stand-in for the build."""
+
+    def __init__(self, monkeypatch, tmp_path, module, build_source):
+        self.checkout = tmp_path / "checkout"
+        python = self.checkout / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        # A wrapper, not a link, so this Python finds its own packages.
+        python.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+        python.chmod(0o755)
+        (self.checkout / "tools").mkdir()
+        (self.checkout / "tools" / "run_uk_cut.py").write_text(build_source)
+        self.work = tmp_path / "work"
+        self.work.mkdir()
+        self.shell_commands = []
+        monkeypatch.setattr(module, "CHECKOUT", str(self.checkout))
+        monkeypatch.setattr(module, "WORK", str(self.work))
+        # The clone, the checkout and the sync.
+        monkeypatch.setattr(
+            module,
+            "_sh",
+            lambda argv, **kwargs: self.shell_commands.append(
+                (argv, kwargs.get("env"))
+            ),
+        )
+
+    def recorded_build(self):
+        """What ``RECORDING_BUILD`` saw, or ``None`` if the build never ran."""
+
+        record = self.checkout / "tools" / "build.json"
+        return json.loads(record.read_text()) if record.exists() else None
+
+
+def _container(monkeypatch, tmp_path, module, build_source):
+    return _Container(monkeypatch, tmp_path, module, build_source)
+
+
+#: A build that records its arguments and environment, and ends at once.
+RECORDING_BUILD = """
+import json, os, sys
+from pathlib import Path
+
+Path(sys.argv[0]).with_name("build.json").write_text(
+    json.dumps({"argv": sys.argv[1:], "env": dict(os.environ)})
+)
+"""
+
+#: A build that outlasts any limit a test sets: it and the process it starts
+#: ignore SIGTERM, and the process it starts writes its ID beside the build.
+OUTLASTING_BUILD = """
+import signal, subprocess, sys, time
+from pathlib import Path
+
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+helper = subprocess.Popen(
+    [sys.executable, "-c",
+     "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+     "time.sleep(30)"]
+)
+Path(sys.argv[0]).with_name("helper.pid").write_text(str(helper.pid))
+time.sleep(30)
+"""
+
+
+def test_the_build_plans_with_the_containers_own_size(monkeypatch, tmp_path):
+    """Not with the memory and cores of Modal's whole machine."""
+
+    from microcosm.build import host_resources
+
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    assert module.cut("a" * 40, "t", False, []) == 0
+    environment = container.recorded_build()["env"]
+    setting = environment.get("MICROCOSM_MODAL_RESOURCES")
+    assert setting is not None
+    assert host_resources.usable_cores(environ=environment) == CONTAINER_CORES
+    assert host_resources.total_memory_bytes(environ=environment) == (
+        CONTAINER_MEMORY_MIB * 2**20
+    )
+    # In the form the US runner gives its stages.
+    us_plan = _load_us_plan(monkeypatch)
+    request = json.loads(setting)
+    us_form, _ = us_plan.tool_environment(
+        {},
+        {"MICROCOSM_TELEMETRY_REQUIRED": "0"},
+        resources=us_plan.Resources(
+            request["class"],
+            cpu=CONTAINER_CORES,
+            memory_mib=CONTAINER_MEMORY_MIB,
+            timeout_s=24 * 3600,
+            cpu_limit=CONTAINER_CORES,
         ),
     )
-    assert module.cut("a" * 40, "t", False, []) == 0
-    sync_env = next(env for argv, env in synced if argv[:2] == ["uv", "sync"])
-    assert "HF_TOKEN" not in sync_env
-    assert ran[0]["HF_TOKEN"] == "hf-test"
+    assert setting == us_form["MICROCOSM_MODAL_RESOURCES"]
+
+
+# --------------------------------------------------------------------------- #
+# The volume check before the build                                             #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_volume_check_passes_on_a_usable_folder_and_leaves_nothing(
+    monkeypatch, tmp_path
+):
+    module, _ = _load_app(monkeypatch)
+    script = getattr(module, "VOLUME_CHECK_SCRIPT", None)
+    assert script is not None, "the command checks no volume"
+    work = tmp_path / "work"
+    work.mkdir()
+    checked = subprocess.run(
+        [sys.executable, "-c", script, str(work)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert checked.returncode == 0, checked.stderr
+    assert list(work.iterdir()) == []
+
+
+def test_a_volume_that_fails_the_check_starts_no_build(monkeypatch, tmp_path, capfd):
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    # No folder can be made inside a file.
+    unusable = tmp_path / "a-file"
+    unusable.write_text("")
+    monkeypatch.setattr(module, "WORK", str(unusable / "work"))
+    assert module.cut("a" * 40, "t", False, []) == 74
+    assert container.recorded_build() is None
+    assert "volume" in capfd.readouterr().out
+
+
+# --------------------------------------------------------------------------- #
+# The time limit, and how to go on                                              #
+# --------------------------------------------------------------------------- #
+
+
+def _still_running(pid):
+    """Whether process ``pid`` runs: neither gone nor ended and unreaped."""
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    proc_stat = Path(f"/proc/{pid}/stat")
+    if proc_stat.exists():
+        return proc_stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    listed = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    )
+    return bool(listed.stdout.strip()) and not listed.stdout.strip().startswith("Z")
+
+
+def _build_state(work, commit, label, steps):
+    """The state file ``tools/run_uk_cut.py`` keeps, with these ``steps``."""
+
+    from tools import run_uk_cut
+
+    paths = run_uk_cut.CutPaths(Path(work), label, commit)
+    paths.cut.mkdir(parents=True, exist_ok=True)
+    paths.state.write_text(
+        json.dumps({"label": label, "commit": commit, "steps": steps})
+    )
+    return paths
+
+
+def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
+    monkeypatch, tmp_path, capfd
+):
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, OUTLASTING_BUILD)
+    monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 1, raising=False)
+    monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 1, raising=False)
+    # Checked by its own tests; here it would only spend the second.
+    monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
+    commit = "a" * 40
+    _build_state(
+        container.work,
+        commit,
+        "t",
+        {"spine": {"status": "running", "started_at": "2026-12-25T00:00:00Z"}},
+    )
+    started = time.monotonic()
+    assert module.cut(commit, "t", True, []) == 75
+    assert time.monotonic() - started < 20
+    helper = int((container.checkout / "tools" / "helper.pid").read_text())
+    deadline = time.monotonic() + 10
+    while _still_running(helper) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _still_running(helper), "the build's process group still runs"
+    assert module.volume.commit.called
+    printed = capfd.readouterr().out
+    assert (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish "
+        "--retry-spine"
+    ) in printed
+
+
+def _how_to_go_on(module):
+    how_to_go_on = getattr(module, "how_to_go_on", None)
+    assert how_to_go_on is not None, "the command says nothing of how to go on"
+    return how_to_go_on
+
+
+@pytest.mark.parametrize(
+    ("step", "option"),
+    [
+        ("reference", "--re-resolve-reference"),
+        ("spine", "--retry-spine"),
+        ("national-dry-run", "--retry-national"),
+        ("national", "--retry-national"),
+        ("score", None),
+        ("reform-validation", None),
+        ("certify", None),
+        ("stage1", None),
+        ("publish-preflight", None),
+        ("publish", None),
+        (None, None),
+    ],
+)
+def test_the_launch_that_goes_on_has_the_option_the_unfinished_step_needs(
+    monkeypatch, tmp_path, step, option
+):
+    """``tools/run_uk_cut.py`` refuses to restart these steps without it; any
+    other step, and a stop between steps, restarts by itself."""
+
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    commit = "b" * 40
+    steps = {"fetch-like": {"status": "done"}}
+    if step is not None:
+        steps[step] = {"status": "running", "started_at": "2026-12-25T01:00:00Z"}
+    _build_state(tmp_path, commit, "t", steps)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    launch = (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        f"tools/modal_uk_cut.py --commit {commit} --label t --run"
+    )
+    expected = launch if option is None else f"{launch} {option}"
+    (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
+    assert launch_line.strip() == expected
+    if option is not None:
+        parsed = run_uk_cut._parse(["all", "--label", "t", option])
+        assert getattr(parsed, option.removeprefix("--").replace("-", "_")) is True
+
+
+def test_the_step_that_ran_last_is_the_unfinished_one(monkeypatch, tmp_path):
+    """An earlier launch's stop can leave a step marked running that a later
+    launch skipped, since its files were done."""
+
+    module, _ = _load_app(monkeypatch)
+    commit = "c" * 40
+    _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {
+            "spine": {"status": "running", "started_at": "2026-12-24T01:00:00Z"},
+            "national": {"status": "running", "started_at": "2026-12-25T01:00:00Z"},
+        },
+    )
+    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    assert "--retry-national" in text
+    assert "--retry-spine" not in text
+
+
+def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
+    monkeypatch, tmp_path
+):
+    """Certification refuses to assemble over a release folder or weights."""
+
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    commit = "d" * 40
+    paths = _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {"certify": {"status": "running", "started_at": "2026-12-25T01:00:00Z"}},
+    )
+    paths.release_dir.mkdir(parents=True)
+    weights = paths.candidate_h5.with_name(
+        f"{run_uk_cut.CANDIDATE_NAME}_calibration.npz"
+    )
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"")
+    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    for path in (paths.release_dir, weights):
+        assert str(path.relative_to(tmp_path)) in text
+    assert "modal run" not in text
+
+
+# --------------------------------------------------------------------------- #
+# Launching                                                                     #
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("parameter", "option"),
+    [
+        ("retry_spine", "--retry-spine"),
+        ("retry_national", "--retry-national"),
+        ("re_resolve_reference", "--re-resolve-reference"),
+    ],
+)
+def test_the_launch_passes_each_option_on_to_the_build(monkeypatch, parameter, option):
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    _launch_in(monkeypatch, UK_ENVIRONMENT)
+    module, _ = _load_app(monkeypatch)
+    assert parameter in inspect.signature(module.main).parameters
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    launched = []
+    monkeypatch.setattr(
+        module.cut,
+        "remote",
+        lambda *arguments: launched.append(arguments) or 0,
+        raising=False,
+    )
+    with pytest.raises(SystemExit) as ended:
+        module.main("a" * 40, "t", run=True, **{parameter: True})
+    assert ended.value.code == 0
+    assert launched == [("a" * 40, "t", False, [option])]
+
+
+def _container_price(us_plan, hours=1.0):
+    """List price of the container for ``hours``, from the US runner's rates."""
+
+    per_second = (
+        CONTAINER_CORES * us_plan.CPU_USD_PER_CORE_SECOND
+        + CONTAINER_MEMORY_MIB / 1024 * us_plan.MEMORY_USD_PER_GIB_SECOND
+    )
+    return per_second * 3600 * hours * us_plan.NONPREEMPTIBLE_PRICE_MULTIPLIER
+
+
+def test_the_plan_names_the_environment_the_size_and_the_price(monkeypatch, capsys):
+    us_plan = _load_us_plan(monkeypatch)
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    module.plan("a" * 40, "t")
+    printed = capsys.readouterr().out
+    extra_gib_hour = (
+        us_plan.MEMORY_USD_PER_GIB_SECOND
+        * 3600
+        * us_plan.NONPREEMPTIBLE_PRICE_MULTIPLIER
+    )
+    for words in (
+        "environment microcosm-uk",
+        "8 cores",
+        "96 GiB",
+        "24 hours",
+        f"${_container_price(us_plan):.2f} an hour",
+        f"at most ${_container_price(us_plan, hours=24):.2f}",
+        f"${extra_gib_hour:.3f}",
+    ):
+        assert words in printed
+
+
+def test_the_printed_launch_names_the_uk_environment(monkeypatch, capsys):
+    _load_app(monkeypatch)  # leaves the stub modal in place
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **kwargs: (
+            subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+            if argv[:1] == ["git"]
+            else real_run(argv, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["modal_uk_cut.py", "--commit", "a" * 40, "--label", "t"]
+    )
+    runpy.run_path(str(ROOT / "tools" / "modal_uk_cut.py"), run_name="__main__")
+    assert (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        "tools/modal_uk_cut.py"
+    ) in capsys.readouterr().out
 
 
 CHRONICLE = "modal_rebuild_uk_chronicle_artifact.py"
