@@ -680,7 +680,16 @@ audit materializes the calibrated targets again from the written H5 and
 fails the build where one differs from calibration's final estimate by
 more than its tolerance (`_assert_export_matches_calibration`). That
 failure is the written file's own, so the build exits 1 and no tier
-certifies it. Certifying a build (`certify_main`, which
+certifies it. The 2024 comparison of the ACA full-price stayers
+(microcosm#2373) is not declared there either, and it runs whatever
+`--checks` says. It runs policyengine-us with and without the full-price yes
+that some takers of a 2024 credit hold for later years. Before the fit it
+sets the yes back to no where 2024 enrollment or credits would move or the
+2024 credit is zero, and stops the build if a unit still fails
+(`_with_aca_2024_unchanged`, exit 1). On the export frame it changes
+nothing: a unit that fails there joins the failures the build reports
+together, so the build exits 3, under `--checks skip` too
+(`_aca_2024_changes`). Certifying a build (`certify_main`, which
 `tools/certify_build.py` runs) checks the written H5 outside the check run
 too: `us/checks.json` declares none of its checks, source coverage and the
 count-calibrated take-up columns among them. Its reform-coverage smoke is

@@ -23,6 +23,7 @@ from microcosm.build.us_runtime import acs_local_aca_take_up as aca_stage
 from microcosm.build.us_runtime.aca_take_up import (
     classify_aca_fpl_band,
     load_cms_aca_oep_2024_unsubsidized_state_targets,
+    us_aca_full_price_stayers,
 )
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
     ACS_LOCAL_ACA_PRICE_RESPONSE_COLUMNS,
@@ -405,6 +406,27 @@ def _acs_units(frame: Frame) -> np.ndarray:
     )
 
 
+def _full_price_buyers(result: Frame) -> np.ndarray:
+    """Which ACS units buy without a credit, in the order of the ACS rows.
+
+    Every other full-price yes on the ACS rows must be a credit taker's: a
+    unit that would stay without the credit (microcosm#2373).
+    """
+
+    acs = _acs_units(result)
+    units = result.table("tax_unit").loc[acs]
+    values = _unit_values(result).loc[acs]
+    yes = units[UNSUBSIDIZED].astype(bool).to_numpy()
+    without_a_credit = values["is_aca_unsubsidized_eligible"].to_numpy()
+    takes_a_credit = (
+        units[TAKE_UP].astype(bool).to_numpy()
+        & values["is_aca_ptc_eligible"].to_numpy()
+    )
+    stayers = yes & ~without_a_credit
+    assert stayers.any() and takes_a_credit[stayers].all()
+    return yes & without_a_credit
+
+
 def test_each_residual_is_its_count_minus_the_donor_rows_floored_at_zero(
     frame, assigned
 ) -> None:
@@ -496,9 +518,8 @@ def test_only_missing_acs_cells_are_filled_and_donor_cells_are_kept(
     # an unsubsidized buyer, which the derivation sets taking up.
     values = _unit_values(result).loc[acs]
     eligible = values["is_aca_ptc_eligible"].to_numpy()
-    pool = values["is_aca_unsubsidized_eligible"].to_numpy()
-    buyers = after.loc[acs, UNSUBSIDIZED].astype(bool).to_numpy()
-    assert buyers.any() and not (buyers & ~pool).any()
+    buyers = _full_price_buyers(result)
+    assert buyers.any()
     assert np.array_equal(flags.to_numpy() & ~eligible, buyers)
 
 
@@ -761,6 +782,22 @@ def test_the_gate_fails_a_tampered_receipt_and_incomplete_cells(
     assert any("No acs_local_aca_take_up receipt" in line for line in gate.failures)
 
 
+def test_an_assignment_saved_before_the_full_price_stay_rule_is_refused(
+    assigned,
+) -> None:
+    """microcosm#2373: a receipt under the method's earlier name describes
+    rows on which no credit taker holds the full-price yes."""
+
+    result, receipt = assigned
+    assert acs_local_aca_take_up_signal_gate(result, receipt=receipt).passed
+    earlier = "donor_aca_marketplace_stage_on_acs_tax_units_at_donor_residual_targets"
+    saved = {**receipt, "method": earlier}
+    gate = acs_local_aca_take_up_signal_gate(result, receipt=saved)
+    assert not gate.passed
+    assert any("No acs_local_aca_take_up receipt" in line for line in gate.failures)
+    assert "microcosm#2373" in receipt["price_response"]["rule"]
+
+
 def test_the_fill_draw_favours_the_fpl_bands_cms_weights_most(frame) -> None:
     """The stage divides each unit's draw by the propensity of its state and
     CMS FPL band (microcosm#1905): a band CMS weights far above its share of
@@ -949,14 +986,12 @@ def test_unsubsidized_buyers_meet_their_residual_and_take_up(frame) -> None:
     for row in receipt["tables"][UNSUBSIDIZED_TABLE]["states"]:
         assert 0 < row["residual"] < row["acs_capacity"]
         assert abs(row["acs_delivered"] - row["residual"]) < row["acs_max_unit_weight"]
-    acs = _acs_units(frame)
-    units = result.table("tax_unit").loc[acs]
-    values = _unit_values(result).loc[acs]
-    buyers = units[UNSUBSIDIZED].astype(bool).to_numpy()
-    pool = values["is_aca_unsubsidized_eligible"].to_numpy()
-    assert buyers.any() and not (buyers & ~pool).any()
+    units = result.table("tax_unit").loc[_acs_units(frame)]
+    buyers = _full_price_buyers(result)
+    assert buyers.any()
     assert units[TAKE_UP].astype(bool).to_numpy()[buyers].all()
     assert (units[RATIO].to_numpy(dtype=float)[buyers] == 1.0).all()
+    # The receipt counts these buyers, not the credit takers' yes.
     entry = receipt["unsubsidized_take_up"]
     assert entry["buyer_tax_units"] == int(buyers.sum())
     assert entry["buyers_without_take_up"] == 0
@@ -1196,13 +1231,16 @@ def _eligible_acs_units(frame: Frame) -> np.ndarray:
 def _takers(result: Frame, column: str = TAKE_UP) -> set:
     """The ACS units taking up the credit (or, for unsubsidized take-up,
     buying without it). An unsubsidized buyer also takes up, which the
-    credit's takers leave out."""
+    credit's takers leave out, and a credit taker can hold the full-price yes
+    (microcosm#2373), which the buyers leave out."""
 
     units = result.table("tax_unit")
     acs = _acs_units(result)
-    flags = units.loc[acs, column].astype(bool).to_numpy()
     if column == TAKE_UP:
+        flags = units.loc[acs, column].astype(bool).to_numpy()
         flags = flags & _unit_values(result)["is_aca_ptc_eligible"].to_numpy()[acs]
+    else:
+        flags = _full_price_buyers(result)
     return set(units.loc[acs, "tax_unit_id"].to_numpy()[flags])
 
 
@@ -1474,10 +1512,15 @@ def test_thinning_leaves_donor_rows_and_stored_acs_true_alone(frame) -> None:
 #: floats are rounded so the digests are the same on every platform.
 #: microcosm#2019 changes the stage's outputs, which moves both digests;
 #: main's code, which copies every table, gives the same values.
+#: microcosm#2373 moves both again, by the full-price stayers' yes alone.
 _ACA_TAKE_UP_ASSIGNED_SHA256 = (
-    "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
+    "e69a18fa314569cdf4a9ea5a78c70e92e49939f2f68e2025148609955cd238e2"
 )
 _ACA_TAKE_UP_RECORDED_SHA256 = (
+    "e69a18fa314569cdf4a9ea5a78c70e92e49939f2f68e2025148609955cd238e2"
+)
+#: Both digests before microcosm#2373.
+_ACA_TAKE_UP_WITHOUT_STAYERS_SHA256 = (
     "a55d9d2b0843c7ac10566b3f6094defea095ec7eb60e1cc7926b7662d615e1ad"
 )
 
@@ -1515,3 +1558,20 @@ def test_aca_take_up_result_contents_are_unchanged() -> None:
 
     assert frame_contents_sha256(assigned) == _ACA_TAKE_UP_ASSIGNED_SHA256
     assert frame_contents_sha256(recorded) == _ACA_TAKE_UP_RECORDED_SHA256
+
+
+def test_only_the_full_price_stayers_yes_differs_from_before_the_stay_rule() -> None:
+    """With the yes set to no on the ACS stayers, both results are what the
+    stage gave before microcosm#2373, to the last bit: no draw, reference
+    column, take-up flag, plan ratio or buyer without a credit moved."""
+
+    _, assigned, recorded = _aca_take_up_input_and_results()
+
+    for result in (assigned, recorded):
+        units = result.table("tax_unit")
+        stayers = us_aca_full_price_stayers(units) & _acs_units(result)
+        assert stayers.any()
+        yes = units[UNSUBSIDIZED].to_numpy(copy=True)
+        yes[stayers] = False
+        without = result.with_columns("tax_unit", **{UNSUBSIDIZED: yes})
+        assert frame_contents_sha256(without) == _ACA_TAKE_UP_WITHOUT_STAYERS_SHA256

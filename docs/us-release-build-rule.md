@@ -1294,9 +1294,9 @@ stops certification.
 - Each batch engine keeps policyengine-us's projection of the release year to
   its last CPI-U year (2035), because the plans request keys in later years
   (reform validation reaches past 2025). The build's own simulations hold
-  `PERIOD` alone instead: the six in-build sites (target frame, JCT reforms,
-  ACA source inputs, Medicaid, SNAP and December SSI) ask
-  `_dataset_from_frame(..., period_only=True)`. By default it keeps the
+  `PERIOD` alone instead: the seven in-build sites (target frame, JCT reforms,
+  ACA source inputs, Medicaid, SNAP, December SSI and the ACA 2024 comparison)
+  ask `_dataset_from_frame(..., period_only=True)`. By default it keeps the
   projection, so a new caller that reads a later year gets the engine's own
   projected inputs.
 - Each reform builds one tax-benefit system and scores its measures batch by

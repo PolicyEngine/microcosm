@@ -347,6 +347,7 @@ from microcosm.build.us_runtime import (
 from microcosm.build.us_runtime import (
     other_health_insurance as us_other_health_insurance,
 )
+from microcosm.build.us_runtime.aca_take_up import us_aca_full_price_stayers
 from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
@@ -5789,6 +5790,7 @@ _ACA_SOURCE_INPUT_PASS = "The ACA source-input pass"
 _MEDICAID_ELIGIBILITY_PASS = "The Medicaid eligibility pass"
 _DECEMBER_SSI_PASS = "The December SSI pass"
 _SNAP_ELIGIBILITY_PASS = "The SNAP eligibility pass"
+_ACA_2024_PASS = "The ACA 2024 comparison pass"
 
 # Each run's per-batch body is a function of the batch frame that returns the
 # batch's values with the IDs of its people or units; the run places them by
@@ -6304,6 +6306,196 @@ def _medicaid_person_eligibility(
         input_run_workers=input_run_workers,
     )
     return eligibility
+
+
+#: What the 2024 comparison of the ACA full-price stayers reads, summed by tax
+#: unit: the credit before the filing gate, whether the unit is in the
+#: Marketplace, how many of its people are covered there, and the credit it gets.
+_ACA_2024_VARIABLES = (
+    "aca_ptc_before_filing_gate",
+    "enrolls_in_aca_marketplace",
+    "person_receives_aca",
+    "assigned_aca_ptc",
+)
+#: The three of them that no full-price yes may move in 2024.
+_ACA_2024_UNMOVED_VARIABLES = _ACA_2024_VARIABLES[1:]
+
+
+def _aca_2024_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> pd.DataFrame:
+    """One household batch of the ACA 2024 comparison: ``tax_unit_id`` and
+    :data:`_ACA_2024_VARIABLES` for the batch's tax units, from a fresh batch
+    engine that ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_ACA_2024_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        values = {
+            variable: _calculate_array(batch_simulation, variable, map_to="tax_unit")
+            for variable in _ACA_2024_VARIABLES
+        }
+    tax_unit_ids = batch_frame.table("tax_unit")["tax_unit_id"].to_numpy()
+    return pd.DataFrame({"tax_unit_id": tax_unit_ids, **values})
+
+
+def _with_full_price_yes_set_to_no(frame: Frame, tax_units: np.ndarray) -> Frame:
+    """``frame`` with ``takes_up_unsubsidized_aca_marketplace`` False on the
+    masked ``tax_units``; every other value is shared with ``frame``."""
+    values = frame.table("tax_unit")["takes_up_unsubsidized_aca_marketplace"].to_numpy(
+        copy=True
+    )
+    values[tax_units] = False
+    return frame.with_columns("tax_unit", takes_up_unsubsidized_aca_marketplace=values)
+
+
+def _with_other_health_insurance_without_stayers(frame: Frame, **options) -> Frame:
+    """``with_us_other_health_insurance_inputs`` on ``frame``, with the
+    full-price stayers' yes hidden from the stage (microcosm#2373).
+
+    The stage subtracts each unit's 2024 Marketplace premium from what its
+    people report, and fits one forest on the result for the PUF support. A
+    stayer that has lost its credit since the ACA stage would be billed the
+    full premium because of its yes, and that would move the premiums of
+    people in other units too, where the 2024 comparison can't see it. So the
+    stage gets the stayers' yes as no, and its result gets every yes back.
+    """
+    tax_unit = frame.table("tax_unit")
+    stayers = us_aca_full_price_stayers(tax_unit)
+    if not stayers.any():
+        return with_us_other_health_insurance_inputs(frame, **options)
+    result = with_us_other_health_insurance_inputs(
+        _with_full_price_yes_set_to_no(frame, stayers), **options
+    )
+    return result.with_columns(
+        "tax_unit",
+        takes_up_unsubsidized_aca_marketplace=tax_unit[
+            "takes_up_unsubsidized_aca_marketplace"
+        ].to_numpy(copy=True),
+    )
+
+
+def _aca_2024_changes(
+    frame: Frame, *, maximum_microsim_batch_size: int | None
+) -> pd.DataFrame:
+    """The tax units whose 2024 the ACA full-price stayers' yes moves, and the
+    stayers without a 2024 credit, by ``tax_unit_id``; no rows when there are
+    none (microcosm#2373).
+
+    A stayer (:func:`us_aca_full_price_stayers`) is in the Marketplace in 2024
+    through its credit, so its yes, which is for later years, should change
+    nothing in 2024. But a stage after the ACA stage can leave a stayer
+    without a credit; it would then be out of the Marketplace without the yes
+    and in with it. So this runs policyengine-us on the households that hold a
+    stayer, with the yes and with it set to no, and returns each tax unit
+    whose enrollment, covered people or credit differ, and each stayer whose
+    credit before the filing gate is not above zero. ``<variable>_without``
+    holds a variable's value with the yes set to no. A frame without stayers
+    builds no engine.
+
+    The batches run one after another in this process, never in the worker
+    pool: they cover a small part of the households.
+    """
+    stayers = us_aca_full_price_stayers(frame.table("tax_unit"))
+    if not stayers.any():
+        without = [f"{variable}_without" for variable in _ACA_2024_VARIABLES]
+        return pd.DataFrame(
+            columns=["full_price_stayer", *_ACA_2024_VARIABLES, *without],
+            index=pd.Index([], dtype=np.int64, name="tax_unit_id"),
+        )
+    person = frame.table("person")
+    stayer_ids = frame.table("tax_unit")["tax_unit_id"].to_numpy()[stayers]
+    in_stayer_unit = person["person_tax_unit_id"].isin(stayer_ids)
+    households = person.loc[in_stayer_unit, "person_household_id"]
+    part = frame.select(person["person_household_id"].isin(households))
+    part_stayers = us_aca_full_price_stayers(part.table("tax_unit"))
+    part_ids = part.table("tax_unit")["tax_unit_id"].to_numpy()
+
+    def by_tax_unit(one: Frame) -> pd.DataFrame:
+        plan = household_batch_plan(
+            one,
+            maximum_microsim_batch_size,
+            refuse_population_aggregates=True,
+            work=_ACA_2024_PASS,
+        )
+        results: list[pd.DataFrame] = []
+        run_input_batches_here(one, plan, _aca_2024_batch, results.append)
+        table = pd.concat(results, ignore_index=True).set_index("tax_unit_id")
+        if sorted(table.index) != sorted(part_ids):
+            raise RuntimeError(
+                "The ACA 2024 comparison's batches did not return each tax unit "
+                "of the stayers' households once."
+            )
+        return table.reindex(part_ids)
+
+    with_yes = by_tax_unit(part)
+    without_yes = by_tax_unit(_with_full_price_yes_set_to_no(part, part_stayers))
+    moved = np.zeros(len(part_ids), dtype=bool)
+    for variable in _ACA_2024_UNMOVED_VARIABLES:
+        moved |= with_yes[variable].to_numpy() != without_yes[variable].to_numpy()
+    no_credit = part_stayers & ~(with_yes["aca_ptc_before_filing_gate"].to_numpy() > 0)
+    compared = with_yes.join(without_yes, rsuffix="_without")
+    compared.insert(0, "full_price_stayer", part_stayers)
+    return compared.loc[moved | no_credit]
+
+
+def _with_aca_2024_unchanged(
+    frame: Frame, *, maximum_microsim_batch_size: int | None
+) -> tuple[Frame, dict[str, object]]:
+    """``frame`` with the full-price yes set back to no on every stayer whose
+    2024 it would move, and the counts (microcosm#2373).
+
+    The stayers :func:`_aca_2024_changes` returns lose the yes, and the ones
+    that are left are compared again. If a tax unit still differs, the build
+    stops. Only ``takes_up_unsubsidized_aca_marketplace`` changes, and a frame
+    with nothing to set back is returned as it is.
+
+    There is no tolerance on how many are set back. More than a handful is a
+    finding to report to the build's owner: a stage after the ACA stage is
+    then taking credits away from units that the ACA stage gave them to.
+    """
+    tax_unit = frame.table("tax_unit")
+    stayers = us_aca_full_price_stayers(tax_unit)
+    changes = _aca_2024_changes(
+        frame, maximum_microsim_batch_size=maximum_microsim_batch_size
+    )
+    set_back = stayers & tax_unit["tax_unit_id"].isin(changes.index).to_numpy()
+    if set_back.any():
+        frame = _with_full_price_yes_set_to_no(frame, set_back)
+        changes = _aca_2024_changes(
+            frame, maximum_microsim_batch_size=maximum_microsim_batch_size
+        )
+    if len(changes):
+        raise RuntimeError(
+            f"ACA full-price stayers: with {int(set_back.sum()):,} tax units set "
+            f"back to no, {len(changes):,} still have a 2024 enrollment or credit "
+            "that the yes moves, or a yes and no 2024 credit (tax_unit_id "
+            f"examples: {changes.index[:5].tolist()}). Nothing may move in 2024 "
+            "(microcosm#2373)."
+        )
+    print(
+        f"ACA full-price stayers: {int(stayers.sum()):,} tax units hold a yes; "
+        f"{int(set_back.sum()):,} were set back to no before the weights are "
+        "fitted, because their 2024 enrollment or credit would move or their "
+        "2024 credit is zero.",
+        flush=True,
+    )
+    weights = np.asarray(frame.resolve_weights("tax_unit").values, dtype=np.float64)
+    return frame, {
+        "tax_units_given_a_yes": int(stayers.sum()),
+        "weighted_tax_units_given_a_yes": float(weights[stayers].sum()),
+        "tax_units_set_back_to_no": int(set_back.sum()),
+        "weighted_tax_units_set_back_to_no": float(weights[set_back].sum()),
+    }
 
 
 def _december_uncapped_ssi(simulation) -> np.ndarray:
@@ -23737,7 +23929,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "CHIP, and Medicaid premiums, then imputing the PUF support."
             ),
         )
-    base_frame = with_us_other_health_insurance_inputs(
+    # Without the ACA full-price stayers' yes, which may move no premium
+    # (microcosm#2373).
+    base_frame = _with_other_health_insurance_without_stayers(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,
@@ -23759,6 +23953,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry_stage="other_health_insurance_input_gate",
         telemetry_message="Other-health-insurance premium signal gate failed.",
     )
+    # microcosm#2373: the ACA full-price stayers' yes may move nothing in 2024.
+    # Compared here, after the last stage that can change a unit's credit: the
+    # other-health-insurance stage changes the self-employed deduction, and so
+    # income and the credit.
+    base_frame, aca_full_price_stayers = _with_aca_2024_unchanged(
+        base_frame,
+        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+    )
+    aca_take_up_diagnostics["full_price_stayers"] = aca_full_price_stayers
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
     esi_premiums_base_gate = _national_check(
@@ -24576,6 +24779,35 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     else:
         early_terminal_gate_failures.extend(medicaid_guard_failures)
+    # microcosm#2373: the same 2024 comparison on the export frame. It changes
+    # nothing here, after the fit: a tax unit that the full-price yes moves
+    # holds the release. A crash follows the degraded contract
+    # (microcosm#547), as the Medicaid measurement above does.
+    try:
+        aca_2024_export_changes = _aca_2024_changes(
+            export_frame,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        )
+    except Exception as error:
+        if not _failures_on_record(early_terminal_gate_failures):
+            raise
+        aca_full_price_stayers["export_frame_tax_units_moved"] = None
+        early_terminal_gate_failures.append(
+            "The ACA full-price stayers' 2024 comparison crashed on the export "
+            "frame in degraded mode; recorded instead of masking earlier "
+            f"failures: {error}"
+        )
+    else:
+        aca_full_price_stayers["export_frame_tax_units_moved"] = len(
+            aca_2024_export_changes
+        )
+        if len(aca_2024_export_changes):
+            early_terminal_gate_failures.append(
+                "ACA full-price stayers: on the export frame, "
+                f"{len(aca_2024_export_changes):,} tax units have a 2024 "
+                "enrollment or credit that the yes moves, or a yes and no 2024 "
+                "credit (microcosm#2373)."
+            )
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
     # selected support.

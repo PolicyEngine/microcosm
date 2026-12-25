@@ -97,7 +97,7 @@ def test_snap_take_up_leaves_medicaid_eligibility_unchanged_in_2024(
     builder, system
 ) -> None:
     frame = take_up_pass_frame()
-    medicaid_take_up, snap_state_take_up, _ = stages_between_medicaid_passes()
+    medicaid_take_up, snap_state_take_up, *_ = stages_between_medicaid_passes()
     before = _medicaid_eligibility(builder, frame)
     assert before.any() and not before.all()
 
@@ -232,7 +232,7 @@ def test_reused_medicaid_eligibility_reruns_the_households_whose_inputs_changed(
     record = builder._household_pass_record(
         frame, _medicaid_eligibility(builder, frame), variable="is_medicaid_eligible"
     )
-    medicaid_take_up, snap_state_take_up, _ = stages_between_medicaid_passes()
+    medicaid_take_up, snap_state_take_up, *_ = stages_between_medicaid_passes()
     # Variant 0 sets every other person's Medicaid flag and every other SPM
     # unit's SNAP flag to False (both engine defaults are True): households 2
     # to 7. Attribution changes household 4.

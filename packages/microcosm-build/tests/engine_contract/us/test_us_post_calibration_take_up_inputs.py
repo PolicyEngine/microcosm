@@ -261,6 +261,7 @@ def test_stage_columns_reach_december_uncapped_ssi_only_through_the_cola_means_t
             "health_insurance_premiums_without_medicare_part_b",
             "is_self_employed",
         ),
+        "aca_2024_unchanged": (),
     }
     stages = stages_between_ssi_passes(builder)
     assert _graph_nodes_written(closure, stages) == expected
@@ -304,6 +305,7 @@ def test_take_up_and_other_health_outputs_are_medicaid_eligibility_inputs(
             "health_insurance_premiums_without_medicare_part_b",
             "is_self_employed",
         ),
+        "aca_2024_unchanged": (),
     }
     stages = stages_between_medicaid_passes()
     assert _graph_nodes_written(closure, stages) == expected

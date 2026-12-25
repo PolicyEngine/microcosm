@@ -7,7 +7,10 @@ Each must write exactly what main wrote, refuse a batch engine that computed a
 population-aggregate variable (as target compilation does), refuse a frame
 that household batches would split, and release every batch engine before the
 next one is built, also when a batch fails. Run in the shared worker pool
-(tracker task 2.3 · 2), each must still write exactly what main wrote.
+(tracker task 2.3 · 2), each must still write exactly what main wrote. A sixth
+pass, the ACA 2024 comparison (microcosm#2373), covers only the households of
+full-price stayers and never runs in the pool, so
+``engine_free/us/test_us_aca_2024_comparison.py`` tests it instead.
 """
 
 from __future__ import annotations

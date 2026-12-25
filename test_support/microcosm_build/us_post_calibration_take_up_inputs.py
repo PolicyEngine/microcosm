@@ -148,9 +148,15 @@ def stages_between_medicaid_passes() -> tuple[StageOutputs, ...]:
         ),
         StageOutputs(
             "other_health_insurance",
-            "with_us_other_health_insurance_inputs",
+            "_with_other_health_insurance_without_stayers",
             "person",
             tuple(US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS),
+        ),
+        StageOutputs(
+            "aca_2024_unchanged",
+            "_with_aca_2024_unchanged",
+            "tax_unit",
+            ("takes_up_unsubsidized_aca_marketplace",),
         ),
     )
 

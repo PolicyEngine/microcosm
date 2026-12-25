@@ -63,9 +63,14 @@ __all__ = [
     "CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE",
     "CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE",
     "CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
+    "FULL_PRICE_STAY_RATE_400_500",
+    "FULL_PRICE_STAY_RATE_GT_500",
     "MIN_CELL_ROWS_FOR_STATE_BAND_RATE",
     "OFF_DOMAIN_BASE_RATE",
     "OFF_DOMAIN_LT_100_BASE_RATE",
+    "PRICE_RESPONSE_COSHARE",
+    "PRICE_RESPONSE_NET_PREMIUM_SHARE",
+    "PRICE_RESPONSE_ZERO_PREMIUM",
     "US_ACA_ABOVE_400_FPL_BANDS",
     "US_ACA_FPL_BANDS",
     "US_ACA_FPL_UNKNOWN_BAND",
@@ -78,6 +83,8 @@ __all__ = [
     "load_cms_aca_oep_2024_unsubsidized_state_targets",
     "prepare_us_aca_fpl_fill_draws_from_manifest",
     "us_aca_fpl_fill_propensity",
+    "us_aca_full_price_stay_rate",
+    "us_aca_full_price_stayers",
     "us_aca_source_operation_handlers",
     "us_aca_take_up_diagnostics",
     "write_us_aca_take_up_diagnostics",
@@ -112,6 +119,95 @@ OFF_DOMAIN_LT_100_BASE_RATE = 0.02
 #: Option E1 off-domain baseline reference take-up probability for >=100% FPL
 #: (e.g. >400% FPL $0-PTC) tax units.
 OFF_DOMAIN_BASE_RATE = 0.06
+
+# Full-price stayers (microcosm#2373). Some tax units buy a Marketplace plan
+# with a premium tax credit in 2024 and have no credit in a later year. The
+# two rates below are the shares of them that stay in the Marketplace at full
+# price, by 2024 income. No source publishes them. They are worked out from a
+# fall between 2025 and 2026 and a share for 2022. Each is
+#
+#     1 - (fall in plan selections, 2025 to 2026) / (share who had a credit).
+#
+# The falls come from CMS's open enrollment state-level public use files, plan
+# selections by income, 2025 and 2026
+# (https://www.cms.gov/files/zip/2025-oep-state-level-public-use-file.zip, and
+# the same address with 2026). They cover 45 States and D.C. Connecticut,
+# Minnesota and New York are left out because they report these incomes as
+# "other" in 2026 (CMS's 2026 open enrollment report, note 11), and Colorado
+# and Kentucky because their counts, down 97%, look the same. CMS suppresses
+# the 2026 count at 400% to 500% for D.C. and Rhode Island (660 and 2,041 in
+# 2025), and the sums take it as zero. Without those two the fall is 38.6%,
+# and the rate still rounds to 0.52. The shares who had a credit come from the Treasury's
+# Office of Tax Analysis, "Characteristics of Individuals with Marketplace
+# Coverage in Households with Incomes Over 400% of the Federal Poverty Level
+# (FPL) in 2022", 7 January 2025, tables 1 to 3
+# (https://home.treasury.gov/system/files/131/Marketplace-Coverage-over-400pct-of-Poverty-2022-01072025.pdf),
+# worked out from its rounded percentages.
+#
+# The base. These are the rates at which people who had a credit stay. The
+# build has too many such people over 400% of the poverty line, because it
+# gives credit takers the income mix that CMS reports for all sign-ups
+# (us_aca_fpl_fill_propensity): 7.28% of 19,743,689 by the national mix, or
+# 1.44 million, where CMS counts 1.50 million sign-ups with a known income,
+# with and without a credit. By that design, not measured on a file, the
+# rates take out about 619,000 people over 400%, and CMS's falls on its own
+# 2024 counts are about 423,000. So a file will show too large a fall in 2026
+# until the income mix is mended. CMS's falls alone, as if everybody over 400%
+# had a credit, would give 0.61 at 400% to 500% and 0.80 above 500%. Those are
+# rates for the whole group, not for the people who lose a credit, so they
+# aren't used here.
+#
+# A check. Covered California followed the same members ("Many Californians Go
+# Uninsured after Expiration of Federal Enhanced Tax Credits", August 2026,
+# figure 2,
+# https://hbex.coveredca.com/data-research/library/Renewal%20Terminations%20Brief.pdf).
+# Of its renewing members, 12% dropped out in 2025 and 27% in 2026 at 400% to
+# 600% of the poverty line, and 11% and 19% at 600% and over. So 0.73 and 0.81
+# stayed, the usual turnover included. That is one State, not a national rate.
+#
+# Limits.
+# - As a measure of sign-ups the rates probably lean low: they assume that
+#   nobody without a credit left, though premiums rose. As a measure of paid
+#   coverage the direction isn't known.
+# - One rate serves every age and State.
+# - They are not on one curve with the engine's price response, which decides
+#   while some credit is left. A small cut in the credit doesn't remove a unit
+#   that these rates keep, but a large cut that leaves some credit can: such a
+#   policy can keep fewer units than no credit at all. This holds over 400%,
+#   and at 300% to 400%, where the larger of 0.52 and the price response
+#   applies and the gap can be wider still. Under 300% it can happen too,
+#   because the rate is worked out at 2024 premiums and the engine reads the
+#   later year's.
+# - A unit's place in the queue is the middle of its weight in its State and
+#   band. The only taker in a cell is therefore at 0.50: it always stays at
+#   0.52 and 0.61, and always leaves where the rate is under 0.50. This
+#   matters for small samples and small areas.
+# The long-run home for this rule is policyengine-us, which knows each year's
+# income: when it moves there, retire the yes that this module gives to units
+# with a 2024 credit.
+
+#: Share that stays at 400% to 500% of the poverty line: 1 - 0.388 / 0.808.
+#: CMS plan selections fell from 655,697 to 401,088 (38.8%). Treasury:
+#: 0.43 x 2,144,000 / (0.32 x 3,563,600) = 0.808 had a credit.
+FULL_PRICE_STAY_RATE_400_500 = 0.52
+#: Share that stays above 500% of the poverty line: 1 - 0.196 / 0.504.
+#: CMS plan selections fell from 826,000 to 664,457 (19.6%). Treasury:
+#: 0.57 x 2,144,000 / (0.68 x 3,563,600) = 0.504 had a credit.
+FULL_PRICE_STAY_RATE_GT_500 = 0.61
+#: The engine's price response of subsidized take-up (effective_takes_up_aca),
+#: which gives the stay rate where CMS and Treasury counts give none. The three
+#: values are policyengine-us's calibration, in
+#: gov.simulation.aca_take_up_price_response. The papers named here are the
+#: ones it cites, not the source of the exact values.
+#: net_premium_share_semi_elasticity: policyengine-us cites Finkelstein,
+#: Hendren and Shepard, American Economic Review 109(4), 2019.
+PRICE_RESPONSE_NET_PREMIUM_SHARE = 3.5
+#: coshare_semi_elasticity, in the same folder: policyengine-us cites Tebaldi,
+#: Review of Economic Studies 92(1), 2025.
+PRICE_RESPONSE_COSHARE = 1.5
+#: zero_premium_retention_bonus, in the same folder: policyengine-us cites
+#: Drake and Anderson, Health Affairs 39(1), 2020.
+PRICE_RESPONSE_ZERO_PREMIUM = 0.18
 #: Minimum on-domain tax-unit row count per (state_fips, aca_fpl_band) cell
 #: before falling back to the achieved national FPL-band rate.
 MIN_CELL_ROWS_FOR_STATE_BAND_RATE = 10
@@ -126,6 +222,9 @@ US_ACA_UNSUBSIDIZED_TARGET_TABLE = "cms_aca_unsubsidized_consumers_by_state"
 
 _MIN_POSITIVE_PROPENSITY = 1e-6
 _MAX_POSITIVE_PROPENSITY = 1e12
+#: The net premium share at or below which the engine reads a zero-dollar
+#: premium (POSITIVE_NET_PREMIUM_SHARE_THRESHOLD in effective_takes_up_aca).
+_ZERO_PREMIUM_SHARE = 1e-6
 #: The draws' guard on each side of p_ref, as a share of the interval it
 #: borders: of p_ref below it (takers) and of 1 - p_ref above it (non-takers).
 #: effective_takes_up_aca's exit and entry thresholds move by shares of p_ref
@@ -1096,6 +1195,79 @@ def _finite_float_array(
     return values
 
 
+def us_aca_full_price_stay_rate(
+    bands: np.ndarray,
+    full_share: np.ndarray,
+    s_ref: np.ndarray,
+    f_ref: np.ndarray,
+) -> np.ndarray:
+    """Return each unit's share that stays at full price once its credit is gone.
+
+    ``bands`` holds 2024 FPL-band labels (:data:`US_ACA_FPL_BANDS` or
+    ``unknown``), ``full_share`` the full benchmark premium as a share of MAGI
+    (of the poverty line where that is higher), at most 1, and ``s_ref`` and
+    ``f_ref`` the 2024 net premium share and co-share.
+
+    - Above 500% and at 400% to 500% of the poverty line, the rates worked out
+      from CMS and Treasury counts (:data:`FULL_PRICE_STAY_RATE_GT_500`,
+      :data:`FULL_PRICE_STAY_RATE_400_500`).
+    - Under 300%, or where the band is unknown, the engine's price response to
+      losing the whole credit: the net premium share rises to ``full_share``,
+      the co-share to 1, and a zero-dollar premium becomes a positive one.
+    - At 300% to 400%, the larger of the 400% to 500% rate and that price
+      response. This is inferred, not worked out from counts: a family there
+      that loses a little mostly stays, and one that loses a lot has usually
+      crossed 400%, where the 0.52 comes from.
+    """
+    bands = np.asarray(bands, dtype=object)
+    full_share = np.asarray(full_share, dtype=np.float64)
+    s_ref = np.asarray(s_ref, dtype=np.float64)
+    f_ref = np.asarray(f_ref, dtype=np.float64)
+    dq = (
+        PRICE_RESPONSE_NET_PREMIUM_SHARE * (full_share - s_ref)
+        + PRICE_RESPONSE_COSHARE * (1.0 - f_ref)
+        + PRICE_RESPONSE_ZERO_PREMIUM * (s_ref <= _ZERO_PREMIUM_SHARE)
+    )
+    price_response = np.exp(-dq)
+    rate = np.where(
+        bands == "300_400",
+        # INFERRED, not worked out from counts (see above).
+        np.maximum(FULL_PRICE_STAY_RATE_400_500, price_response),
+        price_response,
+    )
+    rate = np.where(bands == "400_500", FULL_PRICE_STAY_RATE_400_500, rate)
+    return np.where(bands == "gt_500", FULL_PRICE_STAY_RATE_GT_500, rate)
+
+
+def us_aca_full_price_stayers(tax_unit: pd.DataFrame) -> np.ndarray:
+    """Return which tax units hold the full-price yes on top of a 2024 credit.
+
+    These are the units :func:`derive_us_aca_price_response_inputs` gave the
+    yes to because their stay rate covers them (microcosm#2373), found again on
+    a finished tax-unit table. A unit without a 2024 credit has a reference
+    co-share of exactly 1, and a draw below 0 means that the unit has no draw,
+    so neither is ever a stayer. That leaves out one case that no build has: a
+    local-area unit with a stored take-up flag gets no draw, so its yes isn't
+    found here.
+    """
+    columns = (
+        "takes_up_unsubsidized_aca_marketplace",
+        "aca_take_up_draw",
+        "aca_take_up_reference_coshare",
+    )
+    missing = [column for column in columns if column not in tax_unit.columns]
+    if missing:
+        raise ValueError(
+            f"ACA full-price stayers require tax_unit column(s): {missing}."
+        )
+    yes, draw, coshare = (tax_unit[column] for column in columns)
+    return (
+        yes.fillna(False).to_numpy(dtype=bool)
+        & (pd.to_numeric(draw, errors="coerce").to_numpy(dtype=np.float64) >= 0.0)
+        & (pd.to_numeric(coshare, errors="coerce").to_numpy(dtype=np.float64) < 1.0)
+    )
+
+
 def derive_us_aca_price_response_inputs(
     tax_unit: pd.DataFrame,
     *,
@@ -1122,18 +1294,30 @@ def derive_us_aca_price_response_inputs(
     off_domain_lt_100_base_rate: float = OFF_DOMAIN_LT_100_BASE_RATE,
     min_cell_rows: int = MIN_CELL_ROWS_FOR_STATE_BAND_RATE,
 ) -> pd.DataFrame:
-    """Enforce subsidized/unsubsidized monotonicity and emit Option E1 columns.
+    """Enforce take-up monotonicity, emit Option E1 columns, add full-price stayers.
 
     Enforces ``takes_up_aca_if_eligible |= takes_up_unsubsidized_aca_marketplace``
-    (preserving on-domain 2024 APTC rows bit-for-bit because the unsubsidized
-    domain is strictly disjoint from ``on_domain``) and writes the four
-    ``float32`` Option E1 tax-unit inputs consumed by
+    (preserving on-domain 2024 APTC rows bit-for-bit, because in the input no
+    unsubsidized buyer is ``on_domain``: such a row is refused) and writes the
+    four ``float32`` Option E1 tax-unit inputs consumed by
     ``policyengine_us.variables.gov.aca.effective_takes_up_aca``:
 
     - ``aca_take_up_draw`` in ``[0, 1)``
     - ``aca_take_up_reference_probability`` in ``[0, 1]``
     - ``aca_take_up_reference_net_premium_share`` in ``[0, 1]``
     - ``aca_take_up_reference_coshare`` in ``[0, 1]``
+
+    Last, it sets ``takes_up_unsubsidized_aca_marketplace`` for the full-price
+    stayers (microcosm#2373). In a year without a credit or a state subsidy the
+    engine keeps a unit in the Marketplace only where this input is True, so
+    without it every unit that loses its credit after 2024 leaves. A credit
+    taker stays if its place in the queue of takers, ``aca_take_up_draw`` as a
+    share of its reference probability, is below its stay rate
+    (:func:`us_aca_full_price_stay_rate`). So in the output the yes and
+    ``on_domain`` do overlap: the yes covers the input's buyers without a
+    credit, unchanged, and these takers with one
+    (:func:`us_aca_full_price_stayers`). Nothing else this function writes
+    reads the stayers' yes, and no random number is drawn for it.
     """
     if not (0.0 < off_domain_base_rate < 1.0):
         raise ValueError(
@@ -1172,6 +1356,7 @@ def derive_us_aca_price_response_inputs(
     result = tax_unit.copy(deep=True)
     if n == 0:
         result[takes_up_subsidized_column] = np.empty(0, dtype=bool)
+        result[takes_up_unsubsidized_column] = np.empty(0, dtype=bool)
         for col in US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS:
             result[col] = np.empty(0, dtype=np.float32)
         return result
@@ -1183,10 +1368,13 @@ def derive_us_aca_price_response_inputs(
     takes_up_unsub = (
         result[takes_up_unsubsidized_column].fillna(False).to_numpy(dtype=bool)
     )
+    # This guards the input. The full-price stay rule at the end of this
+    # function is what gives a unit with a credit a yes.
     if (on_domain & takes_up_unsub).any():
         raise ValueError(
             "takes_up_unsubsidized_aca_marketplace must be False on positive-PTC "
-            "on-domain tax units so 2024 APTC take-up remains invariant."
+            "on-domain tax units in the input, before the full-price stay rule "
+            "runs, so 2024 APTC take-up remains invariant."
         )
     if (~on_domain & takes_up_sub).any():
         raise ValueError(
@@ -1255,7 +1443,8 @@ def derive_us_aca_price_response_inputs(
     f_ref = np.clip(raw_f, 0.0, 1.0).astype(np.float32)
 
     # Monotonicity: unsubsidized Marketplace buyers also carry subsidized
-    # take-up = True so enrolls_in_aca_marketplace activates cleanly.
+    # take-up = True so enrolls_in_aca_marketplace activates cleanly. This reads
+    # the input's yes, never the stayers': they take the credit up already.
     final_takes_up = takes_up_sub | takes_up_unsub
 
     # Reference take-up probability p_ref.
@@ -1458,7 +1647,25 @@ def derive_us_aca_price_response_inputs(
             "ACA price-response draw encountered a float32 boundary tie at p_ref."
         )
 
+    # Full-price stayers (microcosm#2373). Only units that take a 2024 credit
+    # can stay, so takes_up_sub keeps out every unit that refused one. The draw
+    # is the one the engine compares with p_ref * exp(-dq) when a credit
+    # shrinks, so both rules keep the front of one queue, and a small cut doesn't
+    # remove a unit that this rule keeps. A large cut that leaves some credit
+    # can (see the limits above the rates).
+    full_share = np.clip(
+        slcsp_f32 / magi_floor_f32, np.float32(0.0), np.float32(1.0)
+    ).astype(np.float32)
+    stay_rate = us_aca_full_price_stay_rate(bands, full_share, s_ref, f_ref)
+    stays = (
+        on_domain
+        & takes_up_sub
+        & (f_ref < np.float32(1.0))
+        & (draw < p_ref_f32 * stay_rate.astype(np.float32))
+    )
+
     result[takes_up_subsidized_column] = final_takes_up
+    result[takes_up_unsubsidized_column] = takes_up_unsub | stays
     result["aca_take_up_draw"] = draw
     result["aca_take_up_reference_probability"] = p_ref_f32
     result["aca_take_up_reference_net_premium_share"] = s_ref
