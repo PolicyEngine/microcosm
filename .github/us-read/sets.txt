@@ -1,0 +1,6 @@
+pa n1 own 10
+pb dec own 200 epochs=3000
+pc dec own 200 epochs=4000
+pd dec own 200 share=0.3
+pe dec own 200 share=0.2
+pf n1 own 200 share=0.2
