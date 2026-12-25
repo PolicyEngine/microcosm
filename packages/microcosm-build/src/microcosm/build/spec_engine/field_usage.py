@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33766
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 25253
-EXPECTED_CONFIGURATION_FIELD_COUNT = 59019
+EXPECTED_AUTHORED_FIELD_COUNT = 33769
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 25271
+EXPECTED_CONFIGURATION_FIELD_COUNT = 59040
 
 
 class FieldUsageError(AssertionError):
@@ -424,8 +424,8 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (1369, '2e1924706273280a0bba9cd1b4b370223ee4825526b61170aa5a19cea643ad89'),
-    "resolved_seed_site_bindings": (370, '386609d039a4f77adadff7012fc31111ba5addd37091b61d07abd81ce2ffce5c'),
+    "resolved_seed_protocol": (1384, 'eadb9020d255cd4fe9c5f8efbdfbab6723a559367dedb16fc053d2c4fcc4fda3'),
+    "resolved_seed_site_bindings": (373, '9efe833855a6e1fc3c37b09fb9d333ca3e6063aa3cdee36f72d29c8e35b79bf1'),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
@@ -472,7 +472,7 @@ _PINS: dict[str, tuple[int, str]] = {
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
-    "spine_seed_site_bindings": (370, 'd883a8bb52fda917cde06a9335acf29ba4ad538524165812753039206ec2a7d9'),
+    "spine_seed_site_bindings": (373, '4b3ca692c90212dc6585f15d110bcdfe20d0f69424f1182292610b7470e6792e'),
     "spine_support_roles": (
         29,
         "287f107f82a17a06c57cf50fbd81532ab616f7a1f8c0fdd2038a35065291addf",

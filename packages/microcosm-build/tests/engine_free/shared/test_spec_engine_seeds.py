@@ -648,9 +648,14 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # Giving US farm rent the tax file's share of holders by sign moves it again
+    # through puf_support's attested bytes.
+    # Counting the largest US capital gains once moves it again through
+    # puf_capital_gains_tail's and puf_support's. Each fix's new site joins only
+    # legacy-v1.1.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '129f4d157889e4ee2deccaca3bfceaa86ca26873424d685ad88d8985feac0d7f'
+        == '2ae90c961eb61fb6588e7fb75b8df7179911281782aecef1d0f6e890637c3531'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

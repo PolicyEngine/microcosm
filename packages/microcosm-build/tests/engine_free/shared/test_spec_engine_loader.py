@@ -98,8 +98,13 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # Giving US farm rent the tax file's share of holders by sign moves it again
+    # through the seed protocol: puf_support's attested bytes change.
+    # Counting the largest US capital gains once moves it again the same way,
+    # through puf_capital_gains_tail's and puf_support's. Each fix's new site
+    # joins only legacy-v1.1, which this fixture doesn't select.
     assert first.spec_sha256 == (
-        '4924cf52c400d7cb238fce2ce20dcb5e931b0ee709cedaeba99671cb27a21f26'
+        'c8d361283e94955876896e814aa6788c6f426b308dbe51bb1c7e05147537bd55'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

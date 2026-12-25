@@ -566,8 +566,14 @@ EXPECTED_HASHES = {
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
-    "seed_map": '5812b8c600f7d6f39f2c94c1fc513eb48f6296b96577fdb28cae6818dd6048dc',
-    "seed_protocol": '2dba800535e20d728304a4e78912f6139047a575b35f5df09f89d358ce3ae82b',
+    # Giving US farm rent the tax file's share of holders by sign moves both
+    # again: puf_support's attested bytes change, and its carrier order joins
+    # the protocol as the puf_farm_rent_carriers site.
+    # Counting the largest US capital gains once moves both again:
+    # puf_capital_gains_tail's and puf_support's attested bytes change, and its
+    # carrier order joins the protocol as the puf_ordinary_gains_carriers site.
+    "seed_map": '3acae5281d60d1c4f0c56c5412babf9d19cc372e909f6b3ea669c5d6677eb84f',
+    "seed_protocol": 'c5bc82070f98767315a5846c04db5ac0bbd574c012147c8f00e71a48298a8ba8',
     "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
