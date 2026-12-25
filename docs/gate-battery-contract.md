@@ -506,14 +506,14 @@ no local targets records them `not_applicable`, and every build evaluates
 the same manifest.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 162 entries in five parts, one for each US
+`us/checks.json` now declares 166 entries in five parts, one for each US
 build tool: `base` (Route A's base, 37), `pool` (the multispine pool, 8),
 `release_check_preflight` (Route A's release-check preflight, 7),
-`national` (the national release, 81) and `local` (ACS local, 29). Each
+`national` (the national release, 85) and `local` (ACS local, 29). Each
 entry id starts with `us_<part>`, except the preflight's, which start with
 `us_preflight_`. Each part has one stage per place where its tool hands its
 checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 78
+(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 82
 `national` ones, and 29 `local` ones, which are 28 places and
 `local.finalize`.
 A one-entry stage is usually named for its entry without the

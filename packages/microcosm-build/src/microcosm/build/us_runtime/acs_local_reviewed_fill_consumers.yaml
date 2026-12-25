@@ -518,18 +518,26 @@ entries:
       - programs: [school_meals, snap]
         verdict: harmless
         note: >-
-          Reached only through state supplements to SSI that require Medicaid enrollment
-          (medicaid_enrolled_for_ssi_state_supplement, in Indiana, Kansas, Ohio and
-          Utah) and count as income. Their recipients are aged, blind or disabled, so
-          the work requirement doesn't apply to them.
+          Reached only through state grants that count as income. The supplements to SSI
+          that require Medicaid enrollment (medicaid_enrolled_for_ssi_state_supplement,
+          in Indiana, Kansas, Ohio and Utah) go to people who are aged, blind or
+          disabled, so the work requirement doesn't apply to them. Colorado's grants in
+          the note below can move, but a couple that gets SNAP mostly keeps the spouse's
+          Medicaid through the community-engagement pass-through, and the grant with it.
       - programs: [state_benefits]
-        verdict: harmless
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
         note: >-
-          Its routes are the state supplements to SSI in the note above, California's
-          CVRP, whose increased rebate needs a purchased-vehicle amount
-          (ca_cvrp_vehicle_rebate_amount), and California CARE, whose discounts need an
-          electricity or gas expense. No stage writes either, so both pay nothing on
-          these files.
+          From 2027, for a few Colorado couples. The Old Age Pension leaves out the
+          income of a spouse who has Medicaid (co_adult_financial_medicaid_enrolled), so
+          a spouse who loses Medicaid at False lowers the grant. The state supplement has
+          the same rule but barely moves: a spouse with enough income to lower it mostly
+          meets the work requirement on income alone. The other routes don't move: the
+          supplements to SSI in the note above, California's CVRP, whose increased rebate
+          needs a purchased-vehicle amount (ca_cvrp_vehicle_rebate_amount), and
+          California CARE, whose discounts need an electricity or gas expense. No stage
+          writes either, so both pay nothing on these files.
       - programs: [ctc, eitc, general_assistance, head_start, housing_assistance, ssi,
           tanf]
         verdict: harmless
@@ -701,13 +709,17 @@ entries:
     notes:
       - programs: [snap]
         verdict: known_bias
-        direction: understates
+        direction: mixed
         note: >-
           No effect for 2024. The exemption starts with P.L. 119-21, on 4 July 2025
           (gov.usda.snap.work_requirements.abawd.in_effect), which the engine's monthly
           rule reads from August 2025, and later in California. From then, an ACS adult
           the law exempts who works too few hours and has no other exemption is left out
-          of the SNAP unit (is_snap_excluded_member).
+          of the SNAP unit (is_snap_excluded_member). Mostly that understates the unit's
+          SNAP. It overstates it where the adult left out brings in much of the income,
+          such as a pension: that income then counts only pro rata
+          (is_snap_prorated_income_member), so the smaller unit can get more SNAP, or get
+          some where the whole unit would get none.
       - programs: [medicaid]
         verdict: known_bias
         direction: mixed
@@ -731,34 +743,36 @@ entries:
           (is_medicaid_ineligible_due_to_work_requirement in
           gov.aca.ineligible_coverage). Kept known_bias because REVIEWED_FILL_COUPLINGS
           requires it wherever Medicaid is.
-      - programs: [lifeline, school_meals, wic]
+      - programs: [head_start, lifeline, school_meals, wic]
         verdict: known_bias
-        direction: understates
+        direction: mixed
         via: [snap]
         note: >-
           Only through SNAP receipt, which confers categorical or adjunctive eligibility,
-          and only where the understated SNAP falls to zero. The time limit doesn't
-          apply in a unit with a child under 14, so school meals move only for units
-          whose students are 14 or older, and WIC only for a pregnant person's unit
-          without a child.
-      - programs: [head_start]
-        verdict: harmless
-        note: >-
-          SNAP receipt confers categorical eligibility, but the time limit doesn't apply
-          in a unit with a child under 14 (has_snap_abawd_household_child), and every
-          child in Head Start is younger.
+          so only where leaving the adult out ends the unit's SNAP or, the other way,
+          lets the unit get it. The time limit doesn't apply in a unit with a child under
+          14 (has_snap_abawd_household_child), and every child in Head Start or on WIC is
+          younger. So school meals move only for units whose students are 14 or older, and
+          Head Start and WIC only for pregnant people, whom Early Head Start takes too.
+          WIC rarely moves, because its own income limit counts the unborn child and is
+          mostly above SNAP's.
       - programs: [chip]
         verdict: harmless
         note: >-
           CHIP reads Medicaid eligibility only for children and for pregnant and
           postpartum people, whom Medicaid's work requirement exempts.
       - programs: [state_benefits]
-        verdict: harmless
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
         note: >-
-          SNAP receipt confers eligibility for California CARE, and Los Angeles's
-          EZ-SAVE counts SNAP as income. Both discount an electricity or gas expense,
-          which no stage writes, so they pay nothing on these files. The state
-          supplements to SSI that require Medicaid enrollment go to aged, blind or
+          From 2027, for very few Colorado couples: a spouse whose unit loses all its
+          SNAP loses the pass-through, and Medicaid with it, which lowers the other
+          spouse's Old Age Pension (co_adult_financial_medicaid_enrolled). The other
+          routes don't move. SNAP receipt confers eligibility for California CARE, and
+          Los Angeles's EZ-SAVE counts SNAP as income, but both discount an electricity
+          or gas expense, which no stage writes, so they pay nothing on these files. The
+          state supplements to SSI that require Medicaid enrollment go to aged, blind or
           disabled people, and are calculated without the SNAP pass-through
           (medicaid_enrolled_for_ssi_state_supplement).
       - programs: [ctc, eitc, general_assistance, housing_assistance, ssi, tanf]
