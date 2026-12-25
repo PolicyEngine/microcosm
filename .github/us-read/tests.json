@@ -1,0 +1,199 @@
+{
+ "ages": [
+  15,
+  16,
+  17,
+  18,
+  19
+ ],
+ "rows": {
+  "age 15": 4363695,
+  "age 16": 4532690,
+  "age 17": 4538195,
+  "age 18": 4484083,
+  "age 19": 4457162,
+  "others": 21154000,
+  "line 12": 0,
+  "young, not citizens": 0
+ },
+ "weight": 20,
+ "arms": {
+  "a": {},
+  "f": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ]
+  },
+  "r": {
+   "level": [
+    "ctc_amount",
+    "actc_amount"
+   ]
+  },
+  "fc": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ]
+  },
+  "fa": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "age"
+   ]
+  },
+  "fac": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age"
+   ]
+  },
+  "fn": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "young, not citizens"
+   ]
+  },
+  "fk": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "rows": [
+    "line 12"
+   ]
+  },
+  "fz": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "others",
+    "line 12",
+    "young, not citizens"
+   ]
+  },
+  "rc": {
+   "level": [
+    "ctc_amount",
+    "actc_amount",
+    "ctc_claims",
+    "actc_claims"
+   ]
+  },
+  "rac": {
+   "level": [
+    "ctc_amount",
+    "actc_amount",
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age"
+   ]
+  },
+  "rz": {
+   "level": [
+    "ctc_amount",
+    "actc_amount",
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "others",
+    "line 12",
+    "young, not citizens"
+   ]
+  }
+ },
+ "plan": [
+  "a",
+  "f",
+  "r",
+  "fc",
+  "fa",
+  "fac",
+  "fn",
+  "fk",
+  "fz",
+  "rc",
+  "rac",
+  "rz",
+  "a j1",
+  "f j1",
+  "fac j1",
+  "fz j1",
+  "rac j1",
+  "rz j1",
+  "a j2",
+  "f j2",
+  "fac j2",
+  "fz j2",
+  "rac j2",
+  "rz j2",
+  "fz s0 12000",
+  "rac s0 12000"
+ ],
+ "big": [
+  "public",
+  "start",
+  "a",
+  "f",
+  "fz",
+  "rac",
+  "rz"
+ ],
+ "published": {
+  "ctc_amount": [
+   83525546,
+   80775.5,
+   81715.1
+  ],
+  "actc_amount": [
+   33534993,
+   33487.3,
+   32679.8
+  ],
+  "line 12": [
+   134989127,
+   37235.5,
+   37467.6
+  ],
+  "ctc_claims": [
+   38390.07,
+   37235.5,
+   37467.6
+  ],
+  "actc_claims": [
+   17128.73,
+   16637.9,
+   16815.2
+  ],
+  "young": 68594525
+ }
+}
