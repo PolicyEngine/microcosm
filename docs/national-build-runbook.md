@@ -882,18 +882,34 @@ uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It refuses a host that may use less than 72 GiB of memory before it fetches
-anything (`--min-memory-gib` lowers that floor). The figure is the machine's
-physical memory, or a container's or control group's limit where that is
-lower, and the check says which. The spine build holds the same floor
-itself. It fetches every input but
+It refuses a host that may use less than 58 GiB of memory before it fetches
+anything (`--min-memory-gib` lowers that floor). The host's figure is the
+machine's physical memory, or a container's or control group's limit where that
+is lower, and the check says which. The spine build holds the same floor
+itself. The floor is the largest memory that a measured build of the same
+recipe recorded, plus 10%, rounded up (`spine_memory_floor.py`). It fetches every input but
 the Chronicle artifact, the two older FRS years' UKDS zips among them, and
 passes each year's tab directory to the spine (`--frs-years`, one
 `--frs-raw-dir VINTAGE=PATH` per older year), then checks the checkout, the environment, the
 registers' expiry dates, the memory floor again and 400 GB of free disk
-(`--min-free-gb` changes it). It needs no emitter, comparison build or upload
-access, and its telemetry stays local. It builds the spine as a release
-candidate at the local recipe, three FRS years at 5 copies, and writes:
+(`--min-free-gb` changes it). It needs no comparison build or upload access.
+Its staged run files stay on this machine (`--staging-local-only`), but the
+spine build sends its telemetry to the collector when `microcosm-emitter` is
+installed. Without a working emitter it builds all the same and sends nothing.
+To make it refuse instead, set the variable in the same shell before the
+command:
+
+```bash
+export MICROCOSM_TELEMETRY_REQUIRED=1
+```
+
+The spine build then stops, once the inputs are fetched and before it reads
+any, when the emitter is missing, too old or doesn't start
+([the setting](orrery-publication.md)). The setting can't tell whether the
+collector accepts the emitter's sign-in, for which the emitter uses the Hugging
+Face login: look for the build's run in the collector soon after it starts. The
+command builds the spine as a release candidate at the local recipe, three FRS
+years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
@@ -927,13 +943,19 @@ declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
 
-These figures are for the one-year spine at 15 copies; the first pooled
-spine at 5 copies measures its own, and the memory floor stays 72 GiB until
-it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
-GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
-build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The step figures record each
-build's own.
+The memory floor comes from the full-sample spine of 9 December 2026, of three
+FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2
+GiB of resident memory, in `hmrc_spi_income_spine`; its steps took 134 minutes
+in all, and its H5 is 6.6 GB. Its record is `stage_profile.json` in
+`spines/k5-pooled-f86cbdca4/` of `policyengine/microcosm-uk-build-inputs`.
+
+A machine at the 58 GiB floor has about 6 GiB left for everything else at that
+peak, so 96 GiB or more is safer. The peak leaves out memory swapped to disk,
+and the code and the SPI file that step reads have changed since. Another
+recipe can need more: a spine of one survey year at 15 copies peaked at 68.4
+GiB on 24 November 2026, on older code. A spine of more survey years or more
+copies than the measured one isn't refused for it, but the build says which
+recipe its floor was measured on. The step figures record each build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

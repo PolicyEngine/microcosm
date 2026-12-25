@@ -247,7 +247,12 @@ A commit whose `route_a.sh` has no `--sample` mode, or, for the after side, no
 of that commit that carries them. A commit that is not on `origin/main` needs
 `REQUIRE_ON_MAIN=0` in the settings, as for any route_a.sh run. A side folder
 is resumed by running the command again, and refused for another commit or
-thread count. A release that was stopped and resumed reads the target frame
+thread count. Both sides read one `CROSSWALK_SHA`, and with
+`LOCATION_RULE=legacy` the driver names another crosswalk since microcosm#2113.
+To compare commits on either side of that change, set `LOCATION_RULE=block_v1`
+and `CROSSWALK_SHA` to the 117th file's digest, or change `CROSSWALK_SHA` after
+the before side has finished and pass `--reuse-before`. A release that was
+stopped and resumed reads the target frame
 it saved before stopping, and its `calibration_diagnostics.json` records
 under `build.target_compilation.target_materialization_batching` that it
 simulated nothing, where an uninterrupted run records its simulations; the
@@ -450,7 +455,11 @@ first and set what its blockers name:
   `FEED_SHA` to the digest and `FEED_BYTES` to the file's size.
 - **Crosswalk.** When the packaged congressional-district vintage crosswalk
   changed, the blocker gives the commit's digest. Set `CROSSWALK_SHA` to it
-  once the change is reviewed.
+  once the change is reviewed. `LOCATION_RULE` decides which file that is:
+  `legacy` passes the 118th-to-119th crosswalk, the plan of the pinned feed's
+  district rows since microcosm#2014, and `block_v1` passes the 117th-to-119th
+  one. The default digest is the published run's 117th-plan file, so either
+  rule needs the setting at a newer commit.
 - **Interpreter.** A fresh worktree syncs with
   `uv sync --python "$UV_SYNC_PYTHON"` (default `3.14`). Without it uv takes
   the newest installed CPython, and the lock's torch wheels stop at 3.14. The
@@ -480,8 +489,9 @@ first and set what its blockers name:
   Publisher preflight starts no emitter.
 - **Location rule.** `LOCATION_RULE` sets how the base locates households
   (microcosm#1047, #696).
-  - `legacy`, the default, keeps the published run's command: a congressional
-    district drawn from SOI return counts, then a block within it.
+  - `legacy`, the default, draws a congressional district from SOI return
+    counts, then a block within it. This is the published run's command, except
+    that it passes the 118th-to-119th crosswalk (see "A build from main").
   - `block_v1` draws one 2020 census block per household within its CPS ASEC
     source geography, and takes every other geography from that block. The
     base then drops `--assign-congressional-districts` and
@@ -492,9 +502,9 @@ first and set what its blockers name:
     target year from the feed (microcosm#1248).
   - The driver refuses any other value. `block_v1` needs a block ladder that
     carries each block's PUMA (see **Block ladder**).
-  - `block_v1` is for a base that the driver builds itself. The Modal base
-    registration keeps the legacy location flags, so a Modal base is always a
-    `legacy` base (see "Modal base hand-off").
+  - A Modal base has the location rule of the tool its plan names: `block_v1`
+    from `us-puf-support-base-block-v1`, and `legacy` from the others (see
+    "Modal base hand-off").
 - **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
   run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
   sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
@@ -828,10 +838,11 @@ moves old local checkpoints aside, stores the receipt/comparison/run-context
 evidence in `base-sup`, and writes `ACCEPTED` last. Set that block's `RUN` to
 `$RUN_ROOT/run-<12-character-build-commit>` before rerunning this driver.
 
-A Modal base is a `legacy` base. Its registration passes the legacy location
-flags, and no plan can pass `--location-rule`. Do not hand a Modal base to a
-run with `LOCATION_RULE=block_v1`. The driver skips a base stage that is
-already accepted, so the release would use the `legacy` base.
+Hand a run only a Modal base of its own `LOCATION_RULE`: one built by
+`us-puf-support-base-block-v1` for `block_v1`, and one built by
+`us-puf-support-base-income-2023-2025` for `legacy`. The driver does not
+compare them. It skips a base stage that is already accepted, so the release
+would use the base it was given.
 
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed
@@ -1016,8 +1027,11 @@ Use [the prepared rerun sequence](../../docs/us-route-a-rerun-20261018.md)
 and [its settings template](../../docs/us-route-a-rerun-20261018.env.example).
 For a newer committed feed/crosswalk, set `FEED_SHA`, `FEED_BYTES` and
 `CROSSWALK_SHA` together with the corresponding paths after checking the chosen
-commit. Historical defaults remain unchanged. `BASE_LEDGER_FACTS` and its SHA
-can intentionally retain the old base-only feed while the release uses main's
-new pin. Since microcosm#1248 the base ages the PUF donor from that feed, so a
-base feed other than the release's gives the donor other anchors than the
-targets. An actual machine-local `route_a.env` must stay outside Git.
+commit. Historical defaults remain unchanged. That rerun kept the old feed for
+its base with `BASE_LEDGER_FACTS` and its SHA. At commits with microcosm#2014 a
+`legacy` base cannot: it reads only district rows of tax year 2023, which the
+old feed does not have, so a run that builds one refuses a digest other than
+`FEED_SHA`. A `block_v1` base still can. Since microcosm#1248 the base ages the
+PUF donor from that feed, so a feed other than the release's gives the donor
+other anchors than the targets. An actual machine-local `route_a.env` must stay
+outside Git.

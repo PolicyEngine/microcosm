@@ -507,11 +507,13 @@ engine/frame dominate the total. Historical full materialization peaked at
 not a county-build benchmark. The implementation does not allocate a dense
 households-by-county-target matrix.
 
-County materialize runs are local. The Modal stage plan
-(`tools/modal_us_stage_plan.py`) has no way to pass `--county-facts`, so its
-check (`check_stage`) refuses a `state_county` materialize before any compute.
-A `--run` that skips that check stages its inputs first and is then refused by
-the release tool's own argument check.
+County materialize runs work on a build machine or on Modal. A Modal plan
+gives the county facts as its `county_facts` input, and the runner passes
+`--county-facts` and `--county-facts-sha256`. The runner's check hands the
+command to the release tool's own parser, which refuses a `state_county`
+materialize without that input, or with a file other than the one
+`us/chronicle_county_facts.json` pins, before any compute. See
+[County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 
 Once a staging frame and ladder on the county facts' boundaries (see
 Connecticut above) are available, set these paths and the two pinned
