@@ -416,12 +416,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": 'b0dd7e6589fab90b52a7299ccfeecdc262fb583b4085ee88e8e837146cdd792b',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '9893efa16530a0aec27052ca4c8890eb4b3fa70a1875b4863d517da4b50a9eb4',
+    "full_checkpoint": '615eaa6e26a787ff42ab952d8b4eeef809379d097e404d08f264dd35fc8573b6',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": '1d0d55b9bc1d842250faa5ef4915f305f6ef9a62440a9bd1ffe4811c86f0ecc4',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": '446a48e3ef2e7f8892030a9c1c20e8f4ca9187a4d826616e0546c304002f1b9c',
+    "late_resource_semantics": '630a7691064d03d077f219e3cbc8731c417ff8776af93b19a0ead46692d52d71',
     "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -572,9 +572,11 @@ EXPECTED_HASHES = {
     # Counting the largest US capital gains once moves both again:
     # puf_capital_gains_tail's and puf_support's attested bytes change, and its
     # carrier order joins the protocol as the puf_ordinary_gains_carriers site.
-    "seed_map": '3acae5281d60d1c4f0c56c5412babf9d19cc372e909f6b3ea669c5d6677eb84f',
-    "seed_protocol": 'c5bc82070f98767315a5846c04db5ac0bbd574c012147c8f00e71a48298a8ba8',
-    "source_manifest": '4456f79fec935839e434e8390f1fb551ad5dd917663061ddc57c6594252802f0',
+    # Giving the US card type the value that a status allowing work needs moves
+    # both again: immigration's attested bytes change. No site joins or leaves.
+    "seed_map": '87d13d020f520dd91882fec0bd5674ec748d16f852f7b4b83d7b8ae2fc6c5052',
+    "seed_protocol": '762ea5e856812da0cbf5b0763271f08b276f727dd11504da8c07dcff9fcf26de',
+    "source_manifest": '2078f7421673b0a7dd6a4919ad6fa653d713a54dd473feb6a01fd88768a2a869',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
 }

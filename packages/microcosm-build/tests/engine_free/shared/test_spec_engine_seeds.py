@@ -653,9 +653,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Counting the largest US capital gains once moves it again through
     # puf_capital_gains_tail's and puf_support's. Each fix's new site joins only
     # legacy-v1.1.
+    # Giving the US card type the value that a status allowing work needs moves
+    # it again through immigration's.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == '2ae90c961eb61fb6588e7fb75b8df7179911281782aecef1d0f6e890637c3531'
+        == 'c9e8ef13167578e31e292f13f7e927b8c6306d5fc04008b531ab6b6a3ef5db44'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

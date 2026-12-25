@@ -103,8 +103,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Counting the largest US capital gains once moves it again the same way,
     # through puf_capital_gains_tail's and puf_support's. Each fix's new site
     # joins only legacy-v1.1, which this fixture doesn't select.
+    # Giving the US card type the value that a status allowing work needs moves
+    # it again the same way, through immigration's.
     assert first.spec_sha256 == (
-        'c8d361283e94955876896e814aa6788c6f426b308dbe51bb1c7e05147537bd55'
+        '86e97fe2d5173a79141377434f694de8e305e7370ace471785da8d800461daf9'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
