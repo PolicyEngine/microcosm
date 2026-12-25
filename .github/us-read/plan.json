@@ -1,0 +1,131 @@
+{
+"p0": {
+"runs": [
+{
+"n": "y02",
+"t": "bcm",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "y04",
+"t": "bcm",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "y06",
+"t": "bcdehkmov",
+"y": 2024,
+"blocks": 3
+}
+]
+},
+"p1": {
+"runs": [
+{
+"n": "y07",
+"t": "bcdefkmov",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "y08",
+"t": "bcdehkmovw",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "y09",
+"t": "bcdehkmouv",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p2": {
+"runs": [
+{
+"n": "y10",
+"t": "bcdefkmouv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "y11",
+"t": "bcdehkmouvxy",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "y12",
+"t": "bcdefkmouvxy",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p3": {
+"runs": [
+{
+"n": "y13",
+"t": "m",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "y15",
+"t": "bcdehkmov",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "y16",
+"t": "bcdefkmov",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p4": {
+"runs": [
+{
+"n": "y19",
+"t": "bcm",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+},
+{
+"n": "y22",
+"t": "bcdhmouv",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+},
+{
+"n": "y23",
+"t": "bcdhmouvxy",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+}
+]
+},
+"p5": {
+"runs": [
+{
+"n": "y17",
+"t": "bcdehkmovxy",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "y18",
+"t": "bcdefkmovxy",
+"y": 2026,
+"blocks": 3
+}
+]
+}
+}
