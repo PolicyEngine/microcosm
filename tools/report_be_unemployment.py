@@ -311,21 +311,29 @@ def _seven_cells(person, seeker, other, pool):
     return cells
 
 
+def _check_cells(cells, pool, final, before):
+    """Refuse an empty cell, and a recipient whom the step can't have chosen."""
+    if empty := [name for name, (held, *_) in cells.items() if not before[held].any()]:
+        raise ValueError(f"Nobody has a weight before calibration in cells {empty}.")
+    grown, *_ = cells["others"]
+    if (final & ~(grown & pool)).any():
+        first, last = UNEMPLOYMENT_AGES
+        raise ValueError(
+            f"{UNEMPLOYMENT_FLAG} is true for somebody who may not be chosen, with "
+            f"{UNEMPLOYMENT_POOL} {BARRED_FROM_POOL} or an age outside {first} to "
+            f"{last}."
+        )
+
+
 def _cell_marks(cells, before, figures):
     marks = {}
     for name, (rate, names) in cell_rates().items():
         members, _, taken = cells[name]
-        label = f"The number taken in the cell {name}, before calibration"
-        if members.any():
-            model = float(before[taken].sum())
-            wanted, heaviest = rate * before[members].sum(), before[members].max()
-        else:
-            model, wanted, heaviest = None, 0.0, 0.0
         mark = marks[f"cell_{name}"] = _mark(
-            label,
-            model,
-            float(wanted),
-            float(heaviest / 2),
+            f"The number taken in the cell {name}, before calibration",
+            float(before[taken].sum()),
+            float(rate * before[members].sum()),
+            float(before[members].max() / 2),
             "people",
             STOP,
             _source(*names),
@@ -333,12 +341,11 @@ def _cell_marks(cells, before, figures):
             "18 to 64 in the cell",
             limit_is="Half of the heaviest person's weight in the cell",
         )
-        if members.any():
-            one = np.zeros(len(members), dtype=bool)
-            one[np.where(members, before, -1).argmax()] = True
-            figures.add("before", mark, ("published",), [members])
-            figures.add("before", mark, ("model", "distance"), [taken, members])
-            figures.add("before", mark, ("limit",), [one])
+        one = np.zeros(len(members), dtype=bool)
+        one[np.where(members, before, -1).argmax()] = True
+        figures.add("before", mark, ("published",), [members])
+        figures.add("before", mark, ("model", "distance"), [taken, members])
+        figures.add("before", mark, ("limit",), [one])
     return marks
 
 
@@ -614,6 +621,7 @@ def unemployment_report(person, before, after, *, internal=False):
     alone = (homes.map(homes.value_counts()) == 1).to_numpy(dtype=bool)
     pool = person[UNEMPLOYMENT_POOL].isin(IN_POOL).to_numpy(dtype=bool)
     cells = _seven_cells(person, seeker, other, pool)
+    _check_cells(cells, pool, final, weights["before"])
     figures = _Figures()
     marks = {
         **_tests(person, seeker, final, alone, weights["after"], figures),

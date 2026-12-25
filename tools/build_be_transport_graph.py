@@ -2044,7 +2044,8 @@ def unemployment_step_released(precal, targets, selection):
     """True only when the 21 rate rows and ONEM's 2025 target are active.
 
     The rows are the switch, so there is no flag to forget. The package holds no rate
-    row yet, because the pinned feed lacks ONEM's 2025 facts. Any mix is refused.
+    row yet, because the pinned feed lacks ONEM's 2025 facts. Any mix is refused. So
+    is a target that counts anything but the step's flag, over everybody.
     """
     rows = [
         row
@@ -2098,7 +2099,16 @@ def unemployment_step_released(precal, targets, selection):
         and rates in (on, off)
         and (rates == off or target[0]["period"] == POLICY_YEAR)
     ):
-        return rates == on
+        if rates == off:
+            return False
+        # Otherwise calibration would fit another column, or only some recipients.
+        measure, where = target[0]["measure"], target[0].get("filter")
+        if measure != UNEMPLOYMENT_FLAG or where is not None:
+            raise ValueError(
+                f"{UNEMPLOYMENT_TARGET} must count {UNEMPLOYMENT_FLAG} without a "
+                f"filter. It counts {measure} with the filter {where}."
+            )
+        return True
     raise ValueError(
         f"The {len(expected)} unemployment rate rows and {UNEMPLOYMENT_TARGET} for "
         f"{POLICY_YEAR} switch together: all active and selected, or all parked and "

@@ -1371,6 +1371,14 @@ MIXES = {
         lambda s: s.target["metadata"].pop("activation_status"),
         f"must state activation_status: .'{TARGET}'",
     ),
+    "target of another column": (
+        lambda s: s.target.update(measure="people"),
+        f"must count {FINAL} without a filter. It counts people",
+    ),
+    "target with a filter": (
+        lambda s: s.target.update(filter="individual_declaration_indicator"),
+        f"must count {FINAL} without a filter. .* individual_declaration_indicator",
+    ),
     "a row without its use": (
         lambda s: s.rates[2]["metadata"].update(
             precal_use="other", contract_target_id="other"
@@ -1405,7 +1413,13 @@ def test_a_mix_is_neither_on_nor_off(name):
         _released(state.documents)
 
 
-@pytest.mark.parametrize("name", ["20 on", "target off", "target on alone"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        *("20 on", "target off", "target on alone"),
+        *("target of another column", "target with a filter"),
+    ],
+)
 def test_the_builder_refuses_a_mix(monkeypatch, tmp_path, name):
     change, message = MIXES[name]
     state = _a_state()

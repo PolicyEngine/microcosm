@@ -232,7 +232,7 @@ def test_a_miss_says_what_follows():
     ("distance", "passes"), [(4.5, True), (4.5001, False), (0, True)]
 )
 def test_a_cell_may_miss_by_half_a_person(distance, passes):
-    """Ten adults of weight 9 in one cell, and nobody else but a child."""
+    """Ten adults of weight 9 in one cell, one in each other cell, and a child."""
     rate = report.cell_rates()["be1_male"][0]
     row = _people().iloc[0].to_dict()
     adult = {**row, "sex": "male", "region_nuts1": "BE1", "age": 40}
@@ -245,6 +245,8 @@ def test_a_cell_may_miss_by_half_a_person(distance, passes):
     rows[0]["weight_before"] = weight
     heaviest = max(weight, 9.0)
     rows.append({**adult, "age": 5, "weight_before": 100.0})
+    for region, sex in list(RESIDENTS)[1:]:
+        rows.append({**adult, "region_nuts1": region, "sex": sex, "weight_before": 9.0})
     person = pd.DataFrame(rows)
     ids = np.arange(len(person))
     person = person.assign(person_id=ids, person_household_id=ids)
@@ -254,8 +256,6 @@ def test_a_cell_may_miss_by_half_a_person(distance, passes):
     assert mark["passed"] is (distance <= heaviest / 2 + 1e-9)
     if weight <= 9:
         assert mark["passed"] is passes
-    # Nobody lives in the other cells, so nobody measured them.
-    assert _report(person)["marks"]["cell_be2_male"]["passed"] is None
 
 
 def test_a_value_on_a_cells_limit_passes():
@@ -361,6 +361,7 @@ def test_a_couple_with_one_recipient_does_not_live_alone():
     assert before - after == pytest.approx(lost, rel=1e-4) and lost > 0.1
     # Two jobseekers in one home don't live alone either.
     person.loc[person.index[-1], [SEEKER, FINAL]] = True
+    person.loc[person.index[-1], "unemployment_pool_group"] = 2
     assert _report(person)["marks"]["living_alone"]["model"] < before
 
 
@@ -464,6 +465,58 @@ def _set(column, value, place=0):
         person.loc[person.index[place], column] = value
 
     return change
+
+
+def _grown_in(person, region, sex):
+    place = (person["region_nuts1"] == region) & (person["sex"] == sex)
+    return place & person["age"].between(18, 64)
+
+
+def _no_weight(region, sex):
+    """The homes of a cell's people keep their weight after calibration only."""
+
+    def change(person):
+        homes = person.loc[_grown_in(person, region, sex), "person_household_id"]
+        person.loc[person["person_household_id"].isin(homes), "weight_before"] = 0.0
+
+    return change
+
+
+@pytest.mark.parametrize("cell", list(RESIDENTS))
+def test_an_empty_cell_is_refused(cell):
+    """With nobody in it, or with people who all weigh nothing before calibration."""
+    region, sex = cell
+    message = f"before calibration in cells .'{region.lower()}_{sex}'.\\."
+    person = _people()
+    _no_weight(region, sex)(person)
+    with pytest.raises(ValueError, match=message):
+        _report(person)
+    person = _people()
+    with pytest.raises(ValueError, match=message):
+        _report(person[~_grown_in(person, region, sex)].reset_index(drop=True))
+
+
+def test_a_country_without_weights_names_all_seven_cells():
+    with pytest.raises(
+        ValueError, match="cells .*'be1_male', .*'be3_female', 'others'"
+    ):
+        _report(_people().assign(weight_before=0.0))
+
+
+@pytest.mark.parametrize("flag", [SEEKER, OTHER])
+@pytest.mark.parametrize(
+    "barred",
+    [{"unemployment_pool_group": 4}, {"age": 17}, {"age": 65}, {"age": 70}],
+)
+def test_a_recipient_who_may_not_be_chosen_is_refused(flag, barred):
+    person = _people(workers=100)
+    one = _first(person, flag)
+    for column, allowed in (("age", 18), ("age", 64), ("unemployment_pool_group", 1)):
+        person.loc[one, column] = allowed
+        _report(person)
+    person.loc[one, list(barred)] = list(barred.values())
+    with pytest.raises(ValueError, match="somebody who may not be chosen"):
+        _report(person)
 
 
 @pytest.mark.parametrize(
