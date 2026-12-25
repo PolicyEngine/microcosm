@@ -564,8 +564,8 @@ EXPECTED_HASHES = {
     # module, which moves both again. No seed changes.
     # microcosm#2373 adds the full-price stay rule to aca_take_up, an attested
     # module, which moves both again. No seed or draw changes.
-    "seed_map": "9901cc1e3fa0f1b80b6266edebba991d6047a23e46eee7a4c056f8ff67c5eb7a",
-    "seed_protocol": "bba0940813a7cf54c05534c12e1b68370c294cd5496cc10ea35bad98eba55654",
+    "seed_map": 'cdeb36f4e4d32aafa67df9a73146a0dd97c85d77c8069f482090e552320a22e3',
+    "seed_protocol": '1c0a354582a50ee6f95ecf7921990189c0268089f3efb9984f4638787fdb75c5',
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

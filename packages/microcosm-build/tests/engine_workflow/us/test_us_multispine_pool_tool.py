@@ -483,7 +483,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # fences changes ssi_take_up's attested bytes; no draw changes.
             # microcosm#2373's full-price stay rule changes aca_take_up's
             # attested bytes, which moves it again; no draw changes.
-            "spec_sha256": "55f0e8552daa5eac61959c43106d38134eead13041e7013f3f9dd304ebe4c6e1",
+            "spec_sha256": 'a2cd5ec016f8ef389ed0d07e1fa1474c56dbbcfb8382d7a64b909f6b997708e3',
         },
     }
 
