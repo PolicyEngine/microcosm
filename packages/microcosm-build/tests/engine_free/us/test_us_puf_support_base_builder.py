@@ -32,6 +32,9 @@ from microcosm.build.us_runtime.spm_independence_role import (
     _role_binding_sha256,
 )
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+from microcosm.build.us_runtime.survivor_income import (
+    US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
+)
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -1217,6 +1220,12 @@ def test_raw_stage_copy_checkpoint_holds_the_data_main_wrote(
         _raw_stage_args(builder, tmp_path),
         _raw_asec_frame_with_receipts(),
         weeks_path=tmp_path / "asec_weeks.zip",
+    )
+    # The survivor and outside-help columns came to the fixture after the pin.
+    raw = raw.replace_tables(
+        person=raw.table("person").drop(
+            columns=[*US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS]
+        )
     )
 
     assert (

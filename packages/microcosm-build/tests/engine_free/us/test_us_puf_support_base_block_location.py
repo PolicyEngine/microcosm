@@ -54,9 +54,10 @@ from test_support.microcosm_build.us_block_location import (
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-#: The default pipeline includes the survey rental map in QRF finalization.
+#: The default pipeline includes the survey rental map and the survivor
+#: pensions in QRF finalization.
 LEGACY_PIPELINE_SHA256 = (
-    "9d5aa75ce85b74e62d1df7ff23e5b3a2ec6b309f95f42fed5b10d7f522ac8d4f"
+    "b8f363eccde6024854689c1aad984725150e6683634a0593f0fd98e92631d491"
 )
 LEGACY_LOCATION_STAGES = (
     "congressional_district_assignment",
