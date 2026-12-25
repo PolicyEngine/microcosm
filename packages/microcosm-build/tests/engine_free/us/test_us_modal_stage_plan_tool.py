@@ -161,6 +161,13 @@ _STARTS_WORKER_PROCESSES = {
     ("us-puf-support-base-rerun", "all"): True,
     ("us-puf-support-base-income-2023-2025", "all"): True,
     ("us-puf-support-base-block-v1", "all"): True,
+    # One process each: they read frames and count or compare.
+    ("us-national-reference", "reference"): False,
+    ("us-national-preflight", "preflight-base"): False,
+    # The build's pools for its input runs, which the dry run also does, and
+    # for compiling its targets.
+    ("us-national-dry-run", "release-dry-run"): True,
+    ("us-national-release", "release"): True,
     ("runner-smoke", "smoke"): False,
 }
 
@@ -581,6 +588,18 @@ _STAGING_DONOR_FILES = {
     "scf_2022_full_dta",
     "org_2024_wages_gz",
 }
+#: The settings without which a plan for the national build, or its dry run, is
+#: refused.
+_NATIONAL_BUILD_OPTIONS = {
+    "release_id": "populace-us-2024-national-test",
+    "target_surface": "national_state",
+    "maximum_microsim_batch_size": 2000,
+    "dense_default_dataset": True,
+}
+_NEEDED_OPTIONS = {
+    "us-national-dry-run": _NATIONAL_BUILD_OPTIONS,
+    "us-national-release": _NATIONAL_BUILD_OPTIONS,
+}
 _RELEASE_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
@@ -627,6 +646,16 @@ _TODAYS_STEPS = [
             ("district", _DISTRICT_OPTIONS, ("feed", "donor_snap_take_up")),
         )
         for stage in _RELEASE_STAGES
+    ),
+    # The national build's steps after its base. The base check and the dry run
+    # have no parser function to call here: test_us_modal_stage_national.py
+    # parses the planned command of all four.
+    _planned_step("national-reference", "us-national-reference", "reference", {}),
+    _planned_step(
+        "national-release",
+        "us-national-release",
+        "release",
+        _NATIONAL_BUILD_OPTIONS,
     ),
 ]
 
@@ -805,9 +834,9 @@ def test_a_release_plan_passes_the_county_facts(app, monkeypatch) -> None:
     ), refused
 
 
-def test_the_county_check_reads_the_staging_and_writes_its_report_to_the_state() -> (
-    None
-):
+def test_the_county_check_reads_the_staging_and_writes_its_report_to_the_state(
+    tmp_path: Path,
+) -> None:
     assert "us-acs-county-agi-check" in plan_lib.TOOLS
     tool = plan_lib.TOOLS["us-acs-county-agi-check"]
     assert tool.script == "tools/check_us_acs_county_agi_support.py"
@@ -852,7 +881,7 @@ def test_the_county_check_reads_the_staging_and_writes_its_report_to_the_state()
     flags = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', source))
     assert flags == tool.owned_flags | {item.flag for item in tool.options.values()}
     # It runs before materialize, on a run with no state yet.
-    assert plan_lib.prior_state_problems(plan, None) == []
+    assert plan_lib.prior_state_problems(plan, tmp_path, None) == []
 
 
 # A repeatable option --------------------------------------------------------- #
@@ -1321,15 +1350,21 @@ def test_verify_receipt_reports_tampering(tmp_path: Path) -> None:
     ]
 
 
-def test_prior_state_check_refuses_missing_or_foreign_runs() -> None:
+def test_prior_state_check_refuses_missing_or_foreign_runs(tmp_path: Path) -> None:
     materialize = plan_lib.parse_plan(_plan_data("materialize"))
     calibrate = plan_lib.parse_plan(_plan_data("calibrate"))
-    assert plan_lib.prior_state_problems(materialize, None) == []
-    assert "run materialize" in plan_lib.prior_state_problems(calibrate, None)[0]
+    assert plan_lib.prior_state_problems(materialize, tmp_path, None) == []
+    (missing,) = plan_lib.prior_state_problems(calibrate, tmp_path, None)
+    assert "checkpoints/run_identity.json" in missing
+    assert "run materialize" in missing
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "checkpoints" / "run_identity.json").write_text("cut sho")
+    (unreadable,) = plan_lib.prior_state_problems(calibrate, tmp_path, None)
+    assert "holds no run identity" in unreadable
     good = {"staging_sha256": STAGING_SHA, "ladder_sha256": LADDER_SHA}
-    assert plan_lib.prior_state_problems(calibrate, good) == []
+    assert plan_lib.prior_state_problems(calibrate, tmp_path, good) == []
     foreign = {"staging_sha256": "f" * 64, "ladder_sha256": "e" * 64}
-    problems = plan_lib.prior_state_problems(calibrate, foreign)
+    problems = plan_lib.prior_state_problems(calibrate, tmp_path, foreign)
     assert [p.split(" sha256")[0] for p in problems] == ["staging_h5", "ladder"]
 
 
@@ -2378,7 +2413,12 @@ def test_every_valid_plan_has_a_runner_with_its_class_and_placement(app) -> None
         (plan.resources.name, plan.nonpreemptible)
         for plan in [
             plan_lib.parse_plan(
-                registered_plan_data(tool.name, stage, nonpreemptible=flag)
+                registered_plan_data(
+                    tool.name,
+                    stage,
+                    options=_NEEDED_OPTIONS.get(tool.name, {}),
+                    nonpreemptible=flag,
+                )
             )
             for tool in plan_lib.TOOLS.values()
             for stage, spec in tool.stages.items()

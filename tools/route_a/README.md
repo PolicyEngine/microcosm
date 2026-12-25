@@ -849,7 +849,23 @@ The committed Modal example plan and local reference target the historical
 base: its plan and comparison evidence must match the chosen commit and CT
 ladder. The existing comparison covers only the first two of 24 outer stages;
 it does not prove Mac/Linux equality for the remaining stages. The receipt
-identifies produced bytes; release gates and certification still run locally.
+identifies produced bytes; it does not certify the base.
+
+## The steps after the base on Modal
+
+The Modal runner also has this driver's `reference`, `preflight-base`,
+`release-dry-run`, `release`, `certify` and `preflight-release` steps. Their
+tools are `us-national-reference`, `us-national-preflight` (both preflights),
+`us-national-dry-run`, `us-national-release` and `us-national-certification`.
+See
+[A US national build on Modal](../../docs/us-modal-stage-runbook.md#a-us-national-build-on-modal)
+and [Certifying a US national build on
+Modal](../../docs/us-modal-stage-runbook.md#certifying-a-us-national-build-on-modal).
+
+`test_us_modal_stage_national.py` compares the planned release with the
+command `release_command` writes, flag by flag, and the runner's withheld flags
+with `refuse_bad_release_args`. A change to either function here changes the
+registration in `tools/modal_us_stage_plan.py` too.
 
 ## Building on another run's base
 

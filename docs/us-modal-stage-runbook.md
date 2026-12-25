@@ -21,8 +21,15 @@ the ACS multispine staging builder,
 `tools/build_us_acs_multispine_base.py` (tool `us-acs-multispine-staging`,
 stage `all`; see "ACS multispine staging"), the county check,
 `tools/check_us_acs_county_agi_support.py` (tool `us-acs-county-agi-check`,
-stage `check-county-agi`; see "County and district builds"), the national
-build's certification, `tools/certify_build.py` (tool
+stage `check-county-agi`; see "County and district builds"), the four steps
+of a national build after its base (see "A US national build on Modal"),
+`tools/resolve_us_reference.py` (tool `us-national-reference`, stage
+`reference`), `tools/preflight_us_release_gates.py` (tool
+`us-national-preflight`, stages `preflight-base`, `preflight-release` and
+`preflight-evidence-release`), `tools/dry_run_us_release_gates.py` (tool
+`us-national-dry-run`, stage `release-dry-run`) and
+`tools/build_us_fiscal_refresh_release.py` (tool `us-national-release`, stage
+`release`), the national build's certification, `tools/certify_build.py` (tool
 `us-national-certification`, stage `certify`; see "Certifying a US national
 build on Modal"), and `runner-smoke` (stage `smoke`), an inline script that
 proves the run path on any pushed commit (see "Commands").
@@ -38,7 +45,9 @@ Two files do the work:
   and, for the base,
   `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_puf_support_base.py`.
   Staging tests are in
-  `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_acs_multispine_staging.py`.
+  `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_acs_multispine_staging.py`,
+  and the national build's in
+  `packages/microcosm-build/tests/engine_free/us/test_us_modal_stage_national.py`.
 
 Nothing here uploads to the Hugging Face Hub, changes `releases.json` or
 notifies anyone. The furthest a stage goes is a release directory on the runs
@@ -130,7 +139,10 @@ certified national build, see "Certifying a US national build on Modal".
    tool's environment withholds credentials and sets
    `HF_HUB_OFFLINE=1`, so an emitter started there keeps its Hub
    hand-overs local; it sends telemetry with the collector token the launch
-   passes (item 6).
+   passes (item 6). Two tools, `us-national-reference` and
+   `us-national-certification`, read public files from the Hub, so they run
+   without `HF_HUB_OFFLINE`, and still without credentials
+   (`ToolSpec.reads_public_hub`).
    A build that sees `HF_HUB_OFFLINE` hands no staged dataset bundle to its
    emitter at all: it records the bundle as local, and the bundle is staged
    from the workstation once the outputs are copied back.
@@ -181,10 +193,15 @@ certified national build, see "Certifying a US national build on Modal".
    may declare that the rest of its state only serves a resume; after a
    clean exit such a stage copies only those paths and hashes the rest
    into the receipt (see "What the push copies" under Route A's base).
-   Later stages of the same run pick up from that state. Before
-   paying for inputs, a stage after materialize checks that the run's
-   `checkpoints/run_identity.json` exists and pins the same staging and
-   ladder digests. The tool re-verifies the staging digest itself
+   Later stages of the same run pick up from that state. A stage may name
+   files that an earlier stage must have written (`StageSpec.needs_state`).
+   The check and the run refuse without them, naming each missing file and
+   the stage or tool that writes it, before any input is staged. A stage may
+   also name files it writes once in a run (`StageSpec.writes_once`), and is
+   refused when one is already there. A stage of
+   `us-acs-local-release` after materialize needs the run's
+   `checkpoints/run_identity.json`, which must also pin the same staging and
+   ladder digests. That tool re-verifies the staging digest itself
    (`_verify_run_identity`).
 5. **Every output has a receipt.** `runs/<run_id>/receipts/<stage>-<utc>.json`
    (`microcosm-modal-us-stage-receipt/1`) records:
@@ -328,8 +345,9 @@ certified national build, see "Certifying a US national build on Modal".
      shows as a restart of it. The collector accepts that only from the same
      Hugging Face account: a stage relaunched by another operator's login
      is refused by the collector, and its build continues without sending.
-     Give each plan `run_id` to one tool only: the ID does not name the
-     tool, so another tool's plan with the same `run_id` and stage name
+     Tools may share a `run_id` only if their stage names differ, as the
+     national build's four tools do. The telemetry run's ID does not name
+     the tool, so another tool's plan with the same `run_id` and stage name
      registers the same telemetry run with another pipeline, the collector
      refuses it (409), and that stage's telemetry stays in its container.
      Started by hand, without the variable, a program makes its own attempt
@@ -693,6 +711,7 @@ Today's county build is larger and slower than #974's:
 | check | n/a | check | 2 cores, 8 GiB, 30 min timeout | cents |
 | PUF-support base (`all`) | 72.5 GB, 2,788 s wall, 6,238 CPU-s | base | 4 cores (limit 4), 112 GiB, 4 h 35 min timeout | about $0.84 ($2.52 non-preemptible) |
 | ACS multispine staging (`all`) | 42.4 GB, 7,218 s wall, 103,105 CPU-s | acs-staging | 16 cores (limit 16), 80 GiB, 17 h timeout | about $2.79 ($8.38 non-preemptible) |
+| National build (`release`) | 33.5 GB; wall not measured on Modal | acs-staging | 16 cores (limit 16), 80 GiB, 17 h timeout | about $1.39 an hour ($4.18 non-preemptible) |
 
 The prices are Modal's list prices for standard compute, read from
 [modal.com/pricing](https://modal.com/pricing) on 22 September 2026 and
@@ -835,8 +854,10 @@ old one.
 For a gated or private Hub input, set `MICROCOSM_MODAL_HF_SECRET` to the name
 of a Modal secret that holds `HF_TOKEN`, for example `huggingface-token` in
 the `policyengine` workspace. Otherwise no secret is attached. Only the
-runner uses the token, to download inputs. The tool always runs with
-`HF_HUB_OFFLINE=1` (huggingface_hub then refuses every request) and without
+runner uses the token, to download inputs. The tool runs with
+`HF_HUB_OFFLINE=1` (huggingface_hub then refuses every request), except
+`us-national-reference` and `us-national-certification`, which read public
+files from the Hub. Every tool runs without
 any variable whose name looks like a credential (`KEY`, `TOKEN`, `SECRET`,
 `PASSW`, `SIGNING`, `CREDENTIAL`); the receipt lists the names removed,
 never their values. A plan cannot set such a variable either. The one
@@ -1175,10 +1196,9 @@ certified US builds. Route A's `prefetch`,
 in the `policyengine` workspace, and the files they make from the PUF may sit
 on its volumes (see "Data placement"). Each paid launch, its cost cap and its
 placement class still need his go. The yes doesn't cover publishing, the
-`publisher-preflight` stage included. The `release`, `preflight-base`,
-`certify` and `preflight-release` stages have registered tools, and every file
-that `prefetch` downloads is a plan input (see "Certifying a US national build
-on Modal" for the last two).
+`publisher-preflight` stage included. "A US national build on Modal" covers
+`prefetch`, `preflight-base` and `release`, and "Certifying a US national build
+on Modal" covers `certify` and `preflight-release`.
 
 **The September cap's four hours: this registration's reading, which Max
 has not confirmed.** The 29 September ruling caps the base run at four hours
@@ -1318,7 +1338,8 @@ The plan is `docs/us-modal-stage-route-a-base-plan.json` (run
   (`runner.thread_env`, `os_cpu_count`, `cpu_affinity`), as does the tool's
   own `stage_run_context.json` (`thread_environment`, which step 6 reports
   next to the local run's, refusing only a different `PYTHONHASHSEED`). As
-  in every stage, the tool runs with `HF_HUB_OFFLINE=1`, which the local
+  in every stage but `us-national-reference`'s, the tool runs with
+  `HF_HUB_OFFLINE=1`, which the local
   run's recorded environment did not set. The base needs no Hub file: every
   source is passed as a path, and the only fetch the tool itself calls is
   the Census download above (the library fetches an ASEC person archive
@@ -1784,11 +1805,10 @@ base, keeps `base.sha256` (the H5, copied with its mtime, is not newer than
 it), and logs that digest for the H5 it passes to the preflight and the
 release.
 
-Route A's driver runs the release and certification locally. To run them on
-Modal instead, see "A US national build on Modal" for the release, then
-"Certifying a US national build on Modal". The driver takes
-the base H5 from its run directory and runs the preflight, the release and
-the publisher's `--preflight-only` check on the build machine. The receipt
+The steps after the base run either way. "A US national build on Modal" and
+"Certifying a US national build on Modal" run them here. Route A's driver
+takes the base H5 from its run directory and runs the preflight, the release
+and the publisher's `--preflight-only` check on the build machine. The receipt
 proves which bytes Modal produced; it does not certify the base. After the
 release is accepted, delete the checkpoints from the runs volume
 (`modal volume rm -r microcosm-us-stage-runs runs/$R/state/base-checkpoints`).
@@ -1797,6 +1817,317 @@ and the two compared checkpoints (about 1.5 GB); after resumed attempts it
 can also hold older checkpoints. The run's state already differs from its
 receipt by the checkpoints that were never copied, so a later stage of the
 same `run_id` would refuse either way; none is planned.
+
+## A US national build on Modal
+
+Route A builds the national file in five steps before certification. Each has
+its own tool here:
+
+| Step | Tool | Stage | Class | Writes to the run's state |
+| --- | --- | --- | --- | --- |
+| 1 | a base tool (see "Route A's base stage") | `all` | base | `base-out/`, in a run of its own |
+| 2 | `us-national-reference` | `reference` | light | `reference/` |
+| 3 | `us-national-preflight` | `preflight-base` | light | `preflight-base.json`, `preflight-base.check_results.json` |
+| 4 | `us-national-dry-run` | `release-dry-run` | acs-staging | `release-dry-run.json`, `release-dry-run.check_results.json` |
+| 5 | `us-national-release` | `release` | acs-staging | `build-folder/`, `release-checkpoints/` |
+
+Steps 2 to 5 share one `run_id`, `commit` and `branch`. Their stage names
+differ, so their telemetry runs and receipts do too. The base needs a
+`run_id` of its own: its receipt lists checkpoints that are never copied to
+the volume, so the runner refuses any later stage under that ID.
+
+- **Step 2** finds the published build that the new export's input totals are
+  compared with, downloads its dataset from the public Hugging Face Hub, and
+  adds up each input. The state keeps the totals and a record of the build,
+  not the dataset. It runs without `HF_HUB_OFFLINE`, as certification does, and
+  gets no credential.
+- **Step 3** checks the base file (`tools/preflight_us_release_gates.py`).
+- **Step 4** runs the build program's own checks on the base, before the hours
+  of target compilation and calibration (`tools/dry_run_us_release_gates.py`).
+- **Step 5** is the build (`tools/build_us_fiscal_refresh_release.py`), with
+  the arguments that `release_command` in `tools/route_a/route_a.sh` passes. A
+  test compares the two.
+
+Steps 3 to 5 need step 2's files. The check and the run refuse a plan whose
+run has no `reference/input_mass_reference.json` or
+`reference/reference.json`, before any input is staged.
+
+**Copy the base file first.** The base is on the runs volume, and a plan reads
+inputs from the inputs volume. Fetch and verify it as in "Route A's base
+stage", step 5. `digest` prints the plan input for it. Once the plan is
+written, `upload-commands` compares the file with the plan and prints the
+upload command:
+
+```bash
+BASE=./modal-runs/$R/state/base-out/base_populace_us_2024_puf_support.h5
+python3 tools/modal_us_stage_plan.py digest $BASE
+python3 tools/modal_us_stage_plan.py upload-commands plan.json base_h5=$BASE
+```
+
+**The plans.** Write one plan per step. This is the build's:
+
+```json
+{
+  "schema": "microcosm-modal-us-stage-plan/1",
+  "tool": "us-national-release",
+  "stage": "release",
+  "run_id": "us-national-20261224",
+  "source": {
+    "commit": "<the full commit>",
+    "branch": "<a pushed branch that holds the commit>"
+  },
+  "inputs": {
+    "base_h5": {
+      "uri": "volume://cas/sha256/<digest>/base_populace_us_2024_puf_support.h5",
+      "sha256": "<digest>"
+    }
+  },
+  "options": {
+    "release_id": "<build ID>",
+    "target_surface": "national_state",
+    "maximum_microsim_batch_size": 2000,
+    "dense_default_dataset": true
+  },
+  "nonpreemptible": true
+}
+```
+
+It shows one of the nine inputs the build needs; `validate` names the others.
+Give steps 4 and 5 the same inputs and options, so that the dry run checks the
+build that follows it.
+
+Keep `"nonpreemptible": true` for the build. Modal can stop an ordinary
+container at any time, and the build then starts again from nothing, because
+its checkpoints are copied only when it ends. Compiling the targets and
+calibrating took 3.2 hours on the build machine. At the rate in "Preemption and
+restarts", an ordinary container runs that long without a stop about 12% of the
+time. A restart more than about an hour and a half after the launch is also
+refused, because the collector token would expire before the attempt's time
+limit. The runner doesn't refuse such a plan.
+
+| Input | Steps | File |
+| --- | --- | --- |
+| `base_h5` | 3, 4, 5 | The base file |
+| `ledger_facts` | 3, 4, 5 | The facts file, `consumer_facts.jsonl` |
+| `ssi_take_up_prior_weights` | 4, 5 | Route A's SSI prior-weight basis (`SSI`) |
+| `scf_2022_summary_dta` | 4, 5 | `rscfp2022.dta` |
+| `scf_2022_full_dta` | 4, 5 | `p22i6.dta` |
+| `asec_2023_archive` | 4, 5 | The Census March 2023 supplement archive |
+| `sipp_2023_csv` | 4, 5 | The full 2023 SIPP file, `pu2023.csv` |
+| `sipp_2023_tips_csv` | 4, 5 | The 2023 SIPP tip file |
+| `org_2024_wages_gz` | 4, 5 | The 2024 outgoing rotation group wage file |
+| `scf_2025_summary_dta`, `scf_2025_full_dta` | 4, 5, only with `scf_education_debt` | `rscfp2025.dta`, `p25i6.dta` |
+| `sample_receipt` | 4, 5, only for a sampled base | The receipt that `tools/sample_us_base_households.py` wrote |
+
+The SCF, ASEC, SIPP and wage files are those that Route A's `prefetch` step
+downloads. The runner puts each one where the program looks for it, so the
+build downloads nothing. A plan that pins another digest for one of them is
+refused.
+
+**A sampled base.** With a `sample_receipt`, `base_h5` must be the sampled file
+that the receipt describes, `release_id` must contain `-sample-`,
+`target_surface` must be `national_state`, and `maximum_microsim_batch_size`
+may be at most a third of the sampled households. The build program reads both
+files while it parses its arguments, so the check of steps 4 and 5 stages both
+before it parses them. That reads the whole sampled file, which makes the check
+slower. No tier certifies a build of a sampled base.
+
+Never leave the receipt out. On the machine that drew the sample, the build
+program finds the receipt beside the base and refuses to run without it. On
+Modal each input has a folder of its own, so nothing there can tell a sampled
+base from a full one, and the build would be recorded as a full build. So
+upload the base with `upload-commands` from the folder the sampler wrote. It
+refuses such a file for every plan that doesn't give the receipt, and `digest`
+prints a note for one. Step 3 takes no sample: Route A runs no base check on
+one either, so run it on the full base or leave it out.
+
+| Option | Tool | Meaning |
+| --- | --- | --- |
+| `reference_build` | `us-national-reference` | Compare with this published build instead of the current one (Route A's `REFERENCE_BUILD`) |
+| `release_id` | dry run, build; required | The build ID. It starts with `populace-us-`, never contains `-evidence-`, and holds at most 119 letters, digits, `.`, `_` and `-`. Certification refuses any other ID, and a finished build's ID can't be changed. Route A's is `populace-us-2024-<7 digits of the base's sha256>-<12 of the commit>-<UTC time>`, with the time as `20261224T100000Z`. The program's own default holds the time, so a second attempt would be another build |
+| `target_surface` | dry run, build; required | `--target-surface`; `national_state` in Route A's settings (`RELEASE_EXTRA_ARGS`) |
+| `maximum_microsim_batch_size` | dry run, build; required | `--maximum-microsim-batch-size`; 2000 in Route A's settings |
+| `dense_default_dataset` | dry run, build | `true` keeps every household. Needs Max's ruling d122, as `DENSE_RELEASE_D122=1` does in Route A |
+| `l0_target_records` | dry run, build | A sparse build's household count |
+| `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
+| `scf_education_debt` | dry run, build | Adds the education-debt fit, and needs the two 2025 SCF files |
+
+A plan sets exactly one of `dense_default_dataset` and `l0_target_records`.
+The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, and
+the flags that name another donor file. One of Route A's is `--checks`, so a
+Modal build's checks always run in full, as with `ROUTE_A_CHECKS=enforce`.
+
+**Exit codes.** The receipt says `FAILED` for every code but 0, so read its
+`returncode`, then the report:
+
+| Step | Code | Meaning |
+| --- | --- | --- |
+| 3, 4 | 1 | The step finished, and a check failed; or it stopped with an error before its report |
+| 3, 4 | 2 | The step finished. No check failed, but at least one result is at risk |
+| 4 | 64 | No report: the build program refused its arguments, its memory limit or its core limit |
+| 5 | 3 | The build finished and wrote its file and record, but some of its checks failed |
+| 5 | 1 | With a `build-folder/build_record.json`: the build finished, but its file failed the checks of the file itself, so it can't be certified. Without one: the build stopped with an error |
+
+Any other code means the step didn't finish. Route A goes on after code 2 of
+steps 3 and 4 and stops at code 1. The runner doesn't stop you: the next step
+can start after any of these receipts, because the runner asks only that the
+state match its latest receipt and that the needed files are there. Read each
+report before you launch the next step.
+
+**Second attempts.** A run holds one reference and one build. Steps 2 and 5
+are refused when the run already has `reference/reference.json` or
+`build-folder/build_record.json`. That also protects a build that ended with
+code 3, which can still be certified as an evidence release, and which the
+build program would write over. For another build, use a new `run_id` and start
+at step 2. A build that stopped before it wrote its record, but left a receipt,
+can be launched again in the same run and finds its checkpoints there.
+
+Steps 3 and 4 can run again, and replace their reports. Step 4 deletes its old
+report first. Step 3 doesn't, so if a second attempt stops with an error, the
+first one's report is still there. The report belongs to the latest attempt
+only if that attempt's log under `state/logs/` says "Wrote machine-readable
+report to".
+
+**Telemetry.** Each step gets the telemetry run `<run_id>.<stage>`, and the
+build reports under it. The build runs with `--no-staging`, so it never
+uploads its progress to the staging dashboard, as Route A does by default.
+
+**Resources.** Steps 4 and 5 use the acs-staging class: 16 cores, 80 GiB and a
+17-hour timeout. The build peaked at 31.2 GiB on the build machine on 16
+December 2026, with four workers compiling targets. The planner may use 60 of
+the 80 GiB, and would start seven workers, which need about 54 GiB in all. The
+build's Modal wall time isn't measured yet, nor is the size of its
+checkpoints. So the check can't tell whether the state will copy within the 30
+minutes kept for it. The build copies `build-folder/` first. If the timeout
+stops the copy after that, the build is on the volume but no receipt lists it,
+so later steps refuse the run, and the build has to be fetched and checked by
+hand. Both steps need 45 GiB of free disk, Route A's own floor for the build.
+
+Each paid launch, its cost cap and its placement class still need Max's go
+(see "The historical base plan"). The next section covers certification.
+Publishing isn't part of any stage.
+
+## Certifying a US national build on Modal
+
+`us-national-certification` (stage `certify`) runs `tools/certify_build.py`
+on the build folder that the run's `release` stage left in its state,
+`build-folder/`. Certification's code and limits are the same as on the build
+machine. Two stages of `us-national-preflight` then check the release that
+certification wrote: `preflight-release` the national release, and
+`preflight-evidence-release` the evidence release.
+
+**No full national build and no certification has been made on Modal yet.**
+The figures below are estimates, except the base's time, which was measured on
+14 December 2026. The costs are list prices for non-preemptible containers.
+
+| Step | Time on Modal | Cost |
+| --- | --- | --- |
+| Base | 54 min | $3 |
+| Reference, base check and release check | minutes | $1 |
+| Dry run | 1.0 to 2.0 h | $4 to $8 |
+| Build | 2.2 to 3.8 h | $9 to $16 |
+| Certification | 10 to 18 h | $55 to $96 |
+| Together | 14 to 25 h | $72 to $125 |
+
+The certification estimate comes from the one of 16 December 2026, which took
+8.0 hours with 8 workers on the Mac. On Modal the worker planner starts 15 for
+a build made with batches of up to 2,000 households, as Route A's are, and two
+stages have taken 2.2 to 3.9 times as long there as on the Mac
+(microcosm#1645). For a build made with batches of 5,000, the build program's
+default, the planner starts 11, so certification takes longer than the
+estimate. One that runs until the container's limit costs about $123. Set
+`max_wall_seconds` in the plan to stop it earlier.
+
+**Before you start certification, compare the build's time with the Mac's.**
+A full national build took 58.75 minutes on the Mac in December 2026, and the
+`release` receipt gives the time on Modal. If that is above 4.4 hours, don't start certification
+without a new estimate: it would come close to its limit. The container has 23
+hours, of which the program gets at most 22.5. A certification that reaches the
+limit is stopped, and the next one starts again from nothing.
+
+**The plan.** It keeps the build's `run_id` and names the build's commit:
+
+```json
+{
+  "schema": "microcosm-modal-us-stage-plan/1",
+  "tool": "us-national-certification",
+  "stage": "certify",
+  "run_id": "<the build's run_id>",
+  "source": {"commit": "<the build's commit>", "branch": "main"},
+  "inputs": {
+    "ledger_facts": {
+      "uri": "volume://cas/sha256/<sha256>/consumer_facts.jsonl",
+      "sha256": "<sha256>"
+    }
+  },
+  "nonpreemptible": true
+}
+```
+
+- **The commit must be the build's.** The container's clone holds only the
+  plan's commit, so certification can't compare it with another one, and
+  refuses any other. That includes a later commit that changes only docs or the
+  register of failure owners, which certification accepts in a full clone.
+- **`ledger_facts`** is the facts file that the build was calibrated with.
+- **`"nonpreemptible": true` is required.** Modal would almost certainly
+  interrupt a stage this long in an ordinary container.
+- **`reference_build`** (option) names the published build to compare with.
+  Without it, certification compares with the national release's current build.
+  It downloads that build from the public release repository, so this tool runs
+  without `HF_HUB_OFFLINE`. It still gets no credential.
+- **A build with failed checks** can be certified only into the evidence
+  release. Set the option `"evidence_release": true` and, for failures whose
+  owners aren't in the commit's register, give the owners file as the input
+  `evidence_failure_owners`. A plan with that file and without the option is
+  refused. Leave the option out for a build with no failed checks:
+  certification would refuse it only after hours, once its own checks had
+  passed too.
+- **`MICROCOSM_POST_EXPORT_WORKERS`** in the plan's `env` sets the number of
+  workers. Without it, the planner chooses.
+
+Certification runs with `--no-staging`, so it uploads no progress to the
+staging repository. It sends telemetry as `<run_id>.certify`, or as
+`<run_id>.certify-evidence` for the evidence release, because the collector
+refuses a second release under one ID.
+
+A build made on another machine is certified on that machine. This tool reads
+only the build folder in its own run's state.
+
+**The release check.** Copy the plan of `preflight-base`, and set the stage to
+`preflight-release`, or to `preflight-evidence-release` after an evidence
+certification. It needs that release's manifest in the run's state, and is
+refused before anything is staged when certification hasn't written it. Its
+report is `<stage>.json` at the top of the state. The program exits 0 when it
+finds nothing, 2 when it finds only risks and 1 when a check fails. The runner
+writes a `FAILED` receipt for every exit code but 0, so read the report and the
+receipt's `returncode` before you treat the check as failed.
+
+**Bring the build folder back.** Publishing isn't part of any stage. It runs on
+your machine, and reads both the release folder and the dataset in
+`artifacts/`, so copy the whole `build-folder/`. Verify it against the receipt
+of `certify`, not the release check's:
+
+```bash
+R=<run_id>
+mkdir -p modal-runs/$R/state
+modal volume get microcosm-us-stage-runs runs/$R/receipts ./modal-runs/$R/
+modal volume get microcosm-us-stage-runs runs/$R/state/build-folder ./modal-runs/$R/state/
+python3 tools/modal_us_stage_plan.py verify-receipt \
+  ./modal-runs/$R/receipts/certify-<utc>.json \
+  --state-root ./modal-runs/$R/state --prefix build-folder --strict
+```
+
+`verify-receipt` exits 0 only when certification finished, every file under
+`build-folder/` has the receipt's size and sha256, and no other file is there.
+A certification that refused at its final checks keeps its manifests and
+`certification_failures.json`, and has a `FAILED` receipt. Don't launch
+`certify` again in that run: it is refused while the manifests are there. Copy
+the folder back, verify it with `--allow-failed` added, correct what the
+failure names, and publish it: publishing runs those checks again.
+
+Then publish `./modal-runs/$R/state/build-folder` as
+[step 2 of the national build runbook](national-build-runbook.md#step-2-upload-and-promotion)
+says, with that folder's `artifacts/` as `--artifact-root`.
 
 ## ACS multispine staging
 
@@ -2109,8 +2440,9 @@ a plan of its own:
 | | | `calibrate` | heavy |
 | | | `qa`, `finalize`, `package` | light |
 
-The national build itself, between the first two steps, still runs on the
-build machine (see "What this does not cover yet").
+The national build itself, between the first two steps, has tools of its own
+(see "A US national build on Modal" and "Certifying a US national build on
+Modal").
 
 **The check of the reviewed fills runs on the operator's machine.** Before
 materialize, fetch the staging summary and run
@@ -2161,128 +2493,6 @@ than once: `["ssa=4", "census_population=2"]`.
 Materialize must have `"nonpreemptible": true`. A plan without it is refused,
 because Modal stops an ordinary container about 0.67 times an hour and the
 stage has no resume point inside its chunk loop.
-
-## Certifying a US national build on Modal
-
-`us-national-certification` (stage `certify`) runs `tools/certify_build.py`
-on the build folder that the run's `release` stage left in its state,
-`build-folder/`. Certification's code and limits are the same as on the build
-machine. Two stages of `us-national-preflight` then check the release that
-certification wrote: `preflight-release` the national release, and
-`preflight-evidence-release` the evidence release.
-
-**No full national build and no certification has been made on Modal yet.**
-The figures below are estimates, except the base's time, which was measured on
-14 December 2026. The costs are list prices for non-preemptible containers.
-
-| Step | Time on Modal | Cost |
-| --- | --- | --- |
-| Base | 54 min | $3 |
-| Reference, base check and release check | minutes | $1 |
-| Dry run | 1.0 to 2.0 h | $4 to $8 |
-| Build | 2.2 to 3.8 h | $9 to $16 |
-| Certification | 10 to 18 h | $55 to $96 |
-| Together | 14 to 25 h | $72 to $125 |
-
-The certification estimate comes from the one of 16 December 2026, which took
-8.0 hours with 8 workers on the Mac. On Modal the worker planner starts 15 for
-a build made with batches of up to 2,000 households, as Route A's are, and two
-stages have taken 2.2 to 3.9 times as long there as on the Mac
-(microcosm#1645). For a build made with batches of 5,000, the build program's
-default, the planner starts 11, so certification takes longer than the
-estimate. One that runs until the container's limit costs about $123. Set
-`max_wall_seconds` in the plan to stop it earlier.
-
-**Before you start certification, compare the build's time with the Mac's.**
-A full national build took 58.75 minutes on the Mac in December 2026, and the
-`release` receipt gives the time on Modal. If that is above 4.4 hours, don't start certification
-without a new estimate: it would come close to its limit. The container has 23
-hours, of which the program gets at most 22.5. A certification that reaches the
-limit is stopped, and the next one starts again from nothing.
-
-**The plan.** It keeps the build's `run_id` and names the build's commit:
-
-```json
-{
-  "schema": "microcosm-modal-us-stage-plan/1",
-  "tool": "us-national-certification",
-  "stage": "certify",
-  "run_id": "<the build's run_id>",
-  "source": {"commit": "<the build's commit>", "branch": "main"},
-  "inputs": {
-    "ledger_facts": {
-      "uri": "volume://cas/sha256/<sha256>/consumer_facts.jsonl",
-      "sha256": "<sha256>"
-    }
-  },
-  "nonpreemptible": true
-}
-```
-
-- **The commit must be the build's.** The container's clone holds only the
-  plan's commit, so certification can't compare it with another one, and
-  refuses any other. That includes a later commit that changes only docs or the
-  register of failure owners, which certification accepts in a full clone.
-- **`ledger_facts`** is the facts file that the build was calibrated with.
-- **`"nonpreemptible": true` is required.** Modal would almost certainly
-  interrupt a stage this long in an ordinary container.
-- **`reference_build`** (option) names the published build to compare with.
-  Without it, certification compares with the national release's current build.
-  It downloads that build from the public release repository, so this tool runs
-  without `HF_HUB_OFFLINE`. It still gets no credential.
-- **A build with failed checks** can be certified only into the evidence
-  release. Set the option `"evidence_release": true` and, for failures whose
-  owners aren't in the commit's register, give the owners file as the input
-  `evidence_failure_owners`. A plan with that file and without the option is
-  refused. Leave the option out for a build with no failed checks:
-  certification would refuse it only after hours, once its own checks had
-  passed too.
-- **`MICROCOSM_POST_EXPORT_WORKERS`** in the plan's `env` sets the number of
-  workers. Without it, the planner chooses.
-
-Certification runs with `--no-staging`, so it uploads no progress to the
-staging repository. It sends telemetry as `<run_id>.certify`, or as
-`<run_id>.certify-evidence` for the evidence release, because the collector
-refuses a second release under one ID.
-
-A build made on another machine is certified on that machine. This tool reads
-only the build folder in its own run's state.
-
-**The release check.** Copy the plan of `preflight-base`, and set the stage to
-`preflight-release`, or to `preflight-evidence-release` after an evidence
-certification. It needs that release's manifest in the run's state, and is
-refused before anything is staged when certification hasn't written it. Its
-report is `<stage>.json` at the top of the state. The program exits 0 when it
-finds nothing, 2 when it finds only risks and 1 when a check fails. The runner
-writes a `FAILED` receipt for every exit code but 0, so read the report and the
-receipt's `returncode` before you treat the check as failed.
-
-**Bring the build folder back.** Publishing isn't part of any stage. It runs on
-your machine, and reads both the release folder and the dataset in
-`artifacts/`, so copy the whole `build-folder/`. Verify it against the receipt
-of `certify`, not the release check's:
-
-```bash
-R=<run_id>
-mkdir -p modal-runs/$R/state
-modal volume get microcosm-us-stage-runs runs/$R/receipts ./modal-runs/$R/
-modal volume get microcosm-us-stage-runs runs/$R/state/build-folder ./modal-runs/$R/state/
-python3 tools/modal_us_stage_plan.py verify-receipt \
-  ./modal-runs/$R/receipts/certify-<utc>.json \
-  --state-root ./modal-runs/$R/state --prefix build-folder --strict
-```
-
-`verify-receipt` exits 0 only when certification finished, every file under
-`build-folder/` has the receipt's size and sha256, and no other file is there.
-A certification that refused at its final checks keeps its manifests and
-`certification_failures.json`, and has a `FAILED` receipt. Don't launch
-`certify` again in that run: it is refused while the manifests are there. Copy
-the folder back, verify it with `--allow-failed` added, correct what the
-failure names, and publish it: publishing runs those checks again.
-
-Then publish `./modal-runs/$R/state/build-folder` as
-[step 2 of the national build runbook](national-build-runbook.md#step-2-upload-and-promotion)
-says, with that folder's `artifacts/` as `--artifact-root`.
 
 ## Preemption and restarts
 
