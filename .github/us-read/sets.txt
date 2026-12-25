@@ -1,0 +1,6 @@
+sa n1 own 200 county=3
+sb don own 200 county=3
+sc dec own 200 rule=level_family_equal_sqrt_count soi=10
+sd dec own 200 anchor=0.5 only=34015
+se dec own 200 anchor=1 atleast=200
+sf dec own 200 county=2
