@@ -152,7 +152,7 @@ for such a build (step 2).
 
 | File | Written by | What it holds |
 | --- | --- | --- |
-| `build_manifest.json` | US certification; the UK assembly | the code, runtime, dataset and calibration records, the check results, the staging record and `build_checks` (C1, C3) |
+| `build_manifest.json` | US certification; the UK assembly | the code (with each part's policy digest, `code.check_parts`, once the part files exist), runtime, dataset and calibration records, the check results, the staging record and `build_checks` (C1, C3) |
 | `release_manifest.json` | the same | the release, the build, the compatible packages, and every artifact by role and SHA-256 (C1, C2) |
 | `release_certification.json` | US certification; the UK certification | the certification record (C1), listed in the release manifest under the key `release_certification` |
 | the check reports, the reform validation and the comparison report | the build and certification | each named in the record by file name and SHA-256 |
@@ -534,6 +534,48 @@ carry:
   `revision` (`_check_build_folder_artifacts`). `release_artifact_role`
   fixes the role: `dataset` for the microdata, `calibration_weights` for
   the weights, otherwise the artifact's key.
+
+**The check results and the verification report.** A build of the US
+national, US local-area, UK national or UK dense release may ship
+`check_results.json` and `verification_report.json`, listed together in the
+release manifest under the keys `check_results` and `verification_report`
+with kind `diagnostics` (`_ships_check_results_and_report`; one without the
+other is refused). The build manifest's `code` then records `git_commit` and
+`check_parts`: for each part the contract lists for the release
+(`_BUILD_MANIFEST_CHECK_PARTS`), the `run.policy_sha256` that the part's own
+file recorded, which the build's writer copied (US national `national` and
+`national_release`; US local-area `local`; UK national `calibration`,
+`national_feed`, `national` and `national_release`; UK dense `calibration`,
+`national`, `local`, `local_diagnostic` and `local_release`).
+`_check_check_results_and_report` requires that:
+
+- both files parse with `CheckResultsV1` and `VerificationReportV1`
+- the report names the release, the build both manifests name and the
+  release's country, and the check results name that country
+- the report's `build_commit` is the build manifest's `code.git_commit`
+- every part ran under the country's `checks.json`
+- `code.check_parts` names exactly the release's parts, each with the
+  digest its part records in `check_results.json`; a part from another run
+  (the US `base`, `pool` and `release_check_preflight`, the UK `spine`) is
+  compared with nothing
+- the report's `check_results` names `check_results.json` with its SHA-256,
+  and each of its `data_files` is a file the release manifest lists, with
+  the same SHA-256, covering every microdata file and
+  `calibration_diagnostics.json` when the release ships it
+- the build group passed, in the least strict mode of every part but the
+  promotion parts (`least_strict_check_group_mode`)
+
+A build that ships them needs none of the older check reports they replace:
+`gate_summary.json` in either local-area release, the UK national build's
+three check reports, and the check reports a certification record names.
+The verdict readers of those files are skipped, as is the US source
+coverage's stored verdict; the checks that recompute from the data files run
+either way. `release_certification.json` stays required where it is today,
+with its tier, its UK part digests and spec pins, its reform validation, its
+comparison and its overrides still checked, and so does the UK dense
+`uk_local_gates.json`; release candidacy is required through those files,
+and the report's `release_candidate` is compared with nothing. A build that
+lists neither file is checked as before.
 
 A new US build declares exactly one microdata file, its release's
 (`US_RELEASE_DATASET_FILES`; `microcosm_us_2024.h5` for a national build);

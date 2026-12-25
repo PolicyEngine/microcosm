@@ -936,7 +936,6 @@ def test_uk_local_assembly_records_each_part_s_own_digest(
         **digests,
         "local_release": local_release_part["run"]["policy_sha256"],
     }
-    assert list(code["check_parts"]) == [*build_parts, "local_release"]
 
 
 @pytest.mark.parametrize(

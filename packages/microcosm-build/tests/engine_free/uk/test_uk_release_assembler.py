@@ -559,6 +559,10 @@ def test_uk_national_assembly_records_each_part_s_own_digest(
     driver = _load_driver_module()
 
     assert driver.main(argv) == 0
+    # The weights file each assembly writes beside the candidate.
+    assembler_inputs["candidate"].with_name(
+        "microcosm_uk_2024_25_calibration.npz"
+    ).unlink()
     assert driver.main(without) == 0
     capsys.readouterr()
 

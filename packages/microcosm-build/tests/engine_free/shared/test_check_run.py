@@ -1221,7 +1221,7 @@ def test_recorded_part_policy_reads_a_part_file_s_one_finished_part(tmp_path):
     [
         pytest.param({"finished": False}, None, "is not finished", id="unfinished"),
         pytest.param({}, "national_release", "not 'national_release'", id="another"),
-        pytest.param({"part": 7}, None, "is not a check results file", id="invalid"),
+        pytest.param({"run": {}}, None, "is not a check results file", id="invalid"),
     ],
 )
 def test_recorded_part_policy_refuses_anything_but_the_finished_part(

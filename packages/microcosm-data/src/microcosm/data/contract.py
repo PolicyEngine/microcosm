@@ -73,6 +73,9 @@ from microcosm.diagnostics import (
     UK_TARGET_GEOGRAPHY_LEVELS,
     UK_WITHHELD_PUBLISHED_ITERATE_FIELDS,
     UK_WITHHELD_PUBLISHED_OPTIONS,
+    CheckResultsV1,
+    VerificationReportV1,
+    least_strict_check_group_mode,
     parse_calibration_diagnostics,
 )
 from microcosm.diagnostics.check_constants import (
@@ -4653,7 +4656,11 @@ _US_COMPARISON_SCORECARD_FILE = "us_certification_comparison.json"
 
 
 def _check_us_part_of_release_certification(
-    record: Mapping, release_manifest: Mapping, failures: list[str]
+    record: Mapping,
+    release_manifest: Mapping,
+    failures: list[str],
+    *,
+    check_reports: bool = True,
 ) -> None:
     """A US record keys each check report by its release-manifest artifact
     key, and names each check report of the US check set
@@ -4662,13 +4669,14 @@ def _check_us_part_of_release_certification(
     manifest lists. The listing check in :func:`_check_release_certification`
     holds each named file to the manifest's SHA-256. The shape check holds
     the evidence failure owners to the tier, and the comparison's summary to
-    the comparison."""
+    the comparison. Without ``check_reports`` (a release that ships
+    ``check_results.json``) the check reports are not named or keyed."""
 
     file = RELEASE_CERTIFICATION_FILENAME
     artifacts = release_manifest.get("artifacts")
     artifacts = artifacts if isinstance(artifacts, Mapping) else {}
-    checks = record["checks"]
-    for key in RELEASE_CERTIFICATION_US_CHECK_FILES:
+    checks = record["checks"] if check_reports else {}
+    for key in RELEASE_CERTIFICATION_US_CHECK_FILES if check_reports else ():
         listed = artifacts.get(key)
         if not isinstance(listed, Mapping):
             continue
@@ -4720,6 +4728,7 @@ def _check_uk_part_of_release_certification(
     *,
     calibration_diagnostics_sha256: str | None,
     failures: list[str],
+    check_reports: bool = True,
 ) -> None:
     """The content checks a UK certification gets, on the shared record.
 
@@ -4730,6 +4739,13 @@ def _check_uk_part_of_release_certification(
     changes before it is certified (tracker task 7b · 4). The shared check in
     :func:`_check_release_certification` binds that file to its digest and
     to the release manifest's listing.
+
+    Without ``check_reports`` (a release that ships ``check_results.json``
+    and ``verification_report.json``) the record's check reports, the
+    mirrored scopes, the diagnostics digest and the ``certified`` verdict
+    are left to those files; the part digests and spec pins are compared
+    with the contract's fixed values as before, because they refuse a folder
+    uploaded by code whose UK check file changed after certification.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
@@ -4777,6 +4793,12 @@ def _check_uk_part_of_release_certification(
     all_passed = _uk_certification_parts_passed(
         uk_part["parts"], field="uk.parts", file=file, failures=failures
     )
+    if not check_reports:
+        if all_passed is not None:
+            _check_uk_certification_spec(
+                uk_part["spec"], field="uk.spec", file=file, failures=failures
+            )
+        return
     checks = record["checks"]
     if set(checks) != set(_UK_CERTIFICATION_PART_EVIDENCE_FILES):
         failures.append(
@@ -4884,6 +4906,383 @@ def _check_build_checks_list_the_record_s_overrides(
         )
 
 
+# ---------------------------------------------------------------------------
+# check_results.json and verification_report.json (tracker task 2.1 · 6).
+# The names below copy the build package's check files and check runner,
+# which the data package does not import; the build package's tests
+# (test_gate_battery_contract_pins.py) hold each copy equal to its source.
+# ---------------------------------------------------------------------------
+_CHECK_RESULTS_FILE = "check_results.json"
+_VERIFICATION_REPORT_FILE = "verification_report.json"
+#: The artifact key, and so the role, each new file is listed under.
+_NEW_CHECK_FILE_KEYS = MappingProxyType(
+    {
+        _CHECK_RESULTS_FILE: "check_results",
+        _VERIFICATION_REPORT_FILE: "verification_report",
+    }
+)
+#: The parts whose policy digest each release's build manifest records in
+#: ``code.check_parts``: the parts the release's own build, certification and
+#: assembler run, in their check file's order. A part of ``check_results.json``
+#: in neither this list nor :data:`_PROMOTION_CHECK_PARTS` ran in another run
+#: (the US ``base``, ``pool`` and ``release_check_preflight``, the UK
+#: ``spine``), and its digest is compared with nothing.
+_BUILD_MANIFEST_CHECK_PARTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        US_NATIONAL_RELEASE_ID: ("national", "national_release"),
+        US_LOCAL_RELEASE_ID: ("local",),
+        _UK_NATIONAL_RELEASE_ID: (
+            "calibration",
+            "national_feed",
+            "national",
+            "national_release",
+        ),
+        _UK_DENSE_RELEASE_ID: (
+            "calibration",
+            "national",
+            "local",
+            "local_diagnostic",
+            "local_release",
+        ),
+    }
+)
+#: The parts that decide whether a build may be promoted: they run when it is
+#: promoted, so the report's build group leaves them out.
+_PROMOTION_CHECK_PARTS = frozenset({"national_promotion", "local_promotion"})
+#: Each country's check file, as ``check_run.checks_file_record`` names it.
+_CHECKS_FILE_PATH = "packages/microcosm-build/src/microcosm/build/{country}/checks.json"
+
+
+def _ships_check_results_and_report(
+    release_manifest: Mapping | None, failures: list[str]
+) -> bool:
+    """Whether the release manifest lists both ``check_results.json`` and
+    ``verification_report.json``, which then replace the older check reports
+    (:func:`_check_check_results_and_report`).
+
+    The two ship together: one listed without the other is a failure, and the
+    folder is then checked as one that lists neither.
+    """
+
+    if not isinstance(release_manifest, Mapping):
+        return False
+    listed = [
+        name
+        for name in (_CHECK_RESULTS_FILE, _VERIFICATION_REPORT_FILE)
+        if _artifact_by_path(release_manifest, name) is not None
+    ]
+    if len(listed) == 1:
+        (present,) = listed
+        missing = (
+            _VERIFICATION_REPORT_FILE
+            if present == _CHECK_RESULTS_FILE
+            else _CHECK_RESULTS_FILE
+        )
+        failures.append(
+            f"release_manifest.json lists {present!r} without {missing!r}: a "
+            "build's check results and its verification report ship together."
+        )
+    return len(listed) == 2
+
+
+def _load_new_check_file(
+    release_dir: Path,
+    release_manifest: Mapping,
+    name: str,
+    model: type,
+    description: str,
+    failures: list[str],
+) -> tuple[object, bytes] | None:
+    """One of the two new files, listed under its key with kind
+    ``diagnostics``, parsed with its model, and its bytes; None, with the
+    failure recorded, when it cannot be."""
+
+    key = _NEW_CHECK_FILE_KEYS[name]
+    listed_under = _artifact_key_by_path(release_manifest, name)
+    if listed_under != key:
+        failures.append(
+            f"release_manifest.json must list {name!r} under {key!r}, its role; "
+            f"it lists it under {listed_under!r}."
+        )
+    entry = _artifact_by_path(release_manifest, name)
+    if isinstance(entry, Mapping) and entry.get("kind") != "diagnostics":
+        failures.append(
+            f"release_manifest.json artifact {listed_under!r} ({name!r}) kind must "
+            f"be 'diagnostics', got {entry.get('kind')!r}."
+        )
+    path = release_dir / name
+    if not path.is_file():
+        failures.append(
+            f"{name} is listed in release_manifest.json but is not in the release "
+            "directory."
+        )
+        return None
+    content = path.read_bytes()
+    loaded = _load_json(path, failures)
+    if loaded is None:
+        return None
+    try:
+        document = model.model_validate(loaded)
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in problem['loc']) or '(top)'}: "
+            f"{problem['msg']}"
+            for problem in error.errors()[:5]
+        )
+        failures.append(f"{name} is not {description}: {problems}.")
+        return None
+    return document, content
+
+
+def _builds_the_manifests_name(
+    release_id: str, build_manifest: Mapping | None, release_manifest: Mapping | None
+) -> list[str]:
+    """The build each manifest names, in the build-folder layout; in the
+    tagged layout a release is named after its build."""
+
+    if not publishes_to_build_folder(release_id):
+        return [release_id]
+    return sorted(
+        {
+            manifest["build"]
+            for manifest in (build_manifest, release_manifest)
+            if isinstance(manifest, Mapping) and isinstance(manifest.get("build"), str)
+        }
+    )
+
+
+def _check_check_results_and_report(
+    release_dir: Path,
+    *,
+    release_id: str,
+    build_manifest: Mapping | None,
+    release_manifest: Mapping,
+    failures: list[str],
+) -> None:
+    """Check ``check_results.json`` and ``verification_report.json`` against
+    the build they ship with.
+
+    Both parse with their models (``CheckResultsV1``, ``VerificationReportV1``)
+    and are listed under their roles with kind ``diagnostics``. The report
+    names this release, the build both manifests name and the release's
+    country, as the check results do; its ``build_commit`` is the build
+    manifest's ``code.git_commit``. Every part ran under the country's check
+    file. ``code.check_parts`` names exactly the release's parts in
+    :data:`_BUILD_MANIFEST_CHECK_PARTS`, each with the ``run.policy_sha256``
+    its part records in ``check_results.json``: the digest its writer copied
+    from the part's own file, so a part that ran at an earlier commit, or in
+    another run, is accepted as it was recorded. The report covers
+    ``check_results.json`` by its path and SHA-256, and each data file it
+    lists is a file the release manifest lists, with the same SHA-256; it
+    lists every microdata file and, when the release ships it,
+    ``calibration_diagnostics.json``. The build group passed, in the least
+    strict mode of the parts other than the promotion parts.
+
+    The report's ``release_candidate`` and ``reduced_parts`` are compared
+    with nothing: release candidacy is required by the files that require it
+    today (the certification record's tier and shape, and the UK local-area
+    gate report).
+    """
+
+    if release_id not in _BUILD_MANIFEST_CHECK_PARTS:
+        failures.append(
+            f"{_CHECK_RESULTS_FILE} and {_VERIFICATION_REPORT_FILE} ship only in a "
+            "release whose build manifest records its check parts; the contract "
+            f"names no check parts for {release_id!r}."
+        )
+        return
+    loaded_results = _load_new_check_file(
+        release_dir,
+        release_manifest,
+        _CHECK_RESULTS_FILE,
+        CheckResultsV1,
+        "a check results file",
+        failures,
+    )
+    loaded_report = _load_new_check_file(
+        release_dir,
+        release_manifest,
+        _VERIFICATION_REPORT_FILE,
+        VerificationReportV1,
+        "a verification report",
+        failures,
+    )
+    release_country = "us" if is_us_release(release_id) else "uk"
+    report_file = _VERIFICATION_REPORT_FILE
+    if loaded_report is not None:
+        report, _ = loaded_report
+        if report.release != release_id:
+            failures.append(
+                f"{report_file} release {report.release!r} is not the release "
+                f"under validation ({release_id!r})."
+            )
+        for named_build in _builds_the_manifests_name(
+            release_id, build_manifest, release_manifest
+        ):
+            if report.build != named_build:
+                failures.append(
+                    f"{report_file} build {report.build!r} is not the build the "
+                    f"manifests name ({named_build!r})."
+                )
+        if report.country != release_country:
+            failures.append(
+                f"{report_file} country {report.country!r} is not the release's "
+                f"country ({release_country!r})."
+            )
+        code = (
+            build_manifest.get("code") if isinstance(build_manifest, Mapping) else None
+        )
+        git_commit = code.get("git_commit") if isinstance(code, Mapping) else None
+        if not isinstance(git_commit, str) or not _GIT_COMMIT_RE.fullmatch(git_commit):
+            failures.append(
+                "build_manifest.json code.git_commit must be the build's "
+                f"40-character commit, which {report_file} build_commit names; got "
+                f"{git_commit!r}."
+            )
+        elif report.build_commit != git_commit:
+            failures.append(
+                f"{report_file} build_commit {report.build_commit!r} is not "
+                f"build_manifest.json code.git_commit ({git_commit!r})."
+            )
+        if report.groups.build.verdict != "passed":
+            failures.append(
+                f"{report_file} groups.build.verdict is "
+                f"{report.groups.build.verdict!r}: a build ships only when its "
+                "own checks passed."
+            )
+        _check_report_data_files(report, release_manifest, failures)
+    if loaded_results is None:
+        return
+    check_results, results_bytes = loaded_results
+    results_file = _CHECK_RESULTS_FILE
+    if check_results.country != release_country:
+        failures.append(
+            f"{results_file} country {check_results.country!r} is not the "
+            f"release's country ({release_country!r})."
+        )
+    checks_file_path = _CHECKS_FILE_PATH.format(country=release_country)
+    for part in check_results.parts:
+        if part.checks_file.path != checks_file_path:
+            failures.append(
+                f"{results_file} part {part.part!r} checks_file.path "
+                f"{part.checks_file.path!r} is not the {release_country} check "
+                f"file ({checks_file_path!r})."
+            )
+    _check_build_manifest_check_parts(
+        release_id, build_manifest, check_results.parts, failures
+    )
+    if loaded_report is None:
+        return
+    report, _ = loaded_report
+    if report.check_results.path != results_file:
+        failures.append(
+            f"{report_file} check_results.path must be {results_file!r}, the file "
+            f"beside it; got {report.check_results.path!r}."
+        )
+    if report.check_results.sha256 != hashlib.sha256(results_bytes).hexdigest():
+        failures.append(
+            f"{report_file} check_results.sha256 is not the SHA-256 of "
+            f"{results_file}: the report covers another file's results."
+        )
+    build_modes = [
+        part.run.mode
+        for part in check_results.parts
+        if part.part not in _PROMOTION_CHECK_PARTS
+    ]
+    if not build_modes:
+        failures.append(
+            f"{report_file} groups.build.mode cannot be checked: {results_file} "
+            "holds only promotion parts."
+        )
+        return
+    expected_mode = least_strict_check_group_mode(build_modes)
+    if report.groups.build.mode != expected_mode:
+        failures.append(
+            f"{report_file} groups.build.mode is {report.groups.build.mode!r}, "
+            f"but the least strict mode of the parts {results_file} holds, "
+            f"promotion parts aside, is {expected_mode!r}."
+        )
+
+
+def _check_build_manifest_check_parts(
+    release_id: str,
+    build_manifest: Mapping | None,
+    parts: list,
+    failures: list[str],
+) -> None:
+    """``code.check_parts`` names exactly the release's parts, each with the
+    policy digest its part records in ``check_results.json``."""
+
+    expected = _BUILD_MANIFEST_CHECK_PARTS[release_id]
+    code = build_manifest.get("code") if isinstance(build_manifest, Mapping) else None
+    recorded = code.get("check_parts") if isinstance(code, Mapping) else None
+    if not isinstance(recorded, Mapping) or set(recorded) != set(expected):
+        named = sorted(recorded) if isinstance(recorded, Mapping) else recorded
+        failures.append(
+            "build_manifest.json code.check_parts must name exactly the parts "
+            f"{list(expected)} of {release_id!r}, each with its part's policy "
+            f"digest; got {named!r}."
+        )
+        if not isinstance(recorded, Mapping):
+            return
+    by_name = {part.part: part for part in parts}
+    for name in expected:
+        if name not in recorded:
+            continue
+        part = by_name.get(name)
+        if part is None:
+            failures.append(
+                f"{_CHECK_RESULTS_FILE} has no {name!r} part, which "
+                "build_manifest.json code.check_parts names."
+            )
+        elif recorded[name] != part.run.policy_sha256:
+            failures.append(
+                f"build_manifest.json code.check_parts.{name} is not the "
+                f"run.policy_sha256 {_CHECK_RESULTS_FILE} records for part "
+                f"{name!r}: the part's results come from another check policy "
+                "than the build recorded."
+            )
+
+
+def _check_report_data_files(
+    report, release_manifest: Mapping, failures: list[str]
+) -> None:
+    """Each data file the report covers is one the release manifest lists,
+    with the same SHA-256, and the report covers every microdata file and,
+    when listed, ``calibration_diagnostics.json``."""
+
+    file = _VERIFICATION_REPORT_FILE
+    covered = set()
+    for entry in report.data_files:
+        covered.add(entry.path)
+        listed = _artifact_by_path(release_manifest, entry.path)
+        if listed is None:
+            failures.append(
+                f"{file} data_files entry {entry.path!r} is not a file "
+                "release_manifest.json lists."
+            )
+        elif listed.get("sha256") != entry.sha256:
+            failures.append(
+                f"{file} data_files entry {entry.path!r} sha256 is not the one "
+                "release_manifest.json lists: the verdict covers other bytes."
+            )
+    artifacts = release_manifest.get("artifacts")
+    artifacts = artifacts if isinstance(artifacts, Mapping) else {}
+    required = [
+        entry.get("path")
+        for entry in artifacts.values()
+        if isinstance(entry, Mapping) and entry.get("kind") == "microdata"
+    ]
+    if _artifact_by_path(release_manifest, "calibration_diagnostics.json") is not None:
+        required.append("calibration_diagnostics.json")
+    for path in required:
+        if isinstance(path, str) and path not in covered:
+            failures.append(
+                f"{file} data_files must name {path!r}, which release_manifest.json "
+                "lists: the verdict covers every data file the release ships."
+            )
+
+
 def _check_release_certification(
     record: Mapping,
     *,
@@ -4894,6 +5293,7 @@ def _check_release_certification(
     calibration_diagnostics_sha256: str | None,
     evidence_release: bool,
     failures: list[str],
+    new_check_files: bool = False,
 ) -> None:
     """Check the shared record against the release it ships in.
 
@@ -4909,6 +5309,14 @@ def _check_release_certification(
     (:func:`_check_build_checks_list_the_record_s_overrides`). Then the
     country's part gets its own checks: a US record names every check report
     of the US check set and the reform validation that the manifest lists.
+
+    With ``new_check_files`` (the release ships ``check_results.json`` and
+    ``verification_report.json``, :func:`_check_check_results_and_report`)
+    the checks those files replace are left out: the check reports the record
+    names, its dataset's digest and file name, and the UK check reports'
+    content and verdict. The tier, the UK part digests and spec pins, the
+    reform validation, the comparison and the overrides are checked as
+    without them.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
@@ -4952,10 +5360,14 @@ def _check_release_certification(
             f"({release_tier!r})."
         )
 
-    named_files: list[tuple[str, str, object]] = [
-        (f"checks.{name}", entry["filename"], entry["sha256"])
-        for name, entry in record["checks"].items()
-    ]
+    named_files: list[tuple[str, str, object]] = (
+        []
+        if new_check_files
+        else [
+            (f"checks.{name}", entry["filename"], entry["sha256"])
+            for name, entry in record["checks"].items()
+        ]
+    )
     reform_validation = record["reform_validation"]
     if reform_validation is not None:
         named_files.append(
@@ -4983,26 +5395,34 @@ def _check_release_certification(
             ],
             failures,
         )
-        _check_certification_dataset(
-            record["dataset"]["sha256"],
-            release_manifest,
-            field="dataset.sha256",
-            failures=failures,
-        )
-        _check_certified_dataset_filename(
-            record["dataset"]["filename"], release_manifest, failures
-        )
+        if not new_check_files:
+            # The report's data_files cover the dataset in their place.
+            _check_certification_dataset(
+                record["dataset"]["sha256"],
+                release_manifest,
+                field="dataset.sha256",
+                failures=failures,
+            )
+            _check_certified_dataset_filename(
+                record["dataset"]["filename"], release_manifest, failures
+            )
     _check_build_checks_list_the_record_s_overrides(record, build_manifest, failures)
     if record["country"] != release_country:
         return
     if release_country == "us":
         if release_manifest is not None:
-            _check_us_part_of_release_certification(record, release_manifest, failures)
+            _check_us_part_of_release_certification(
+                record,
+                release_manifest,
+                failures,
+                check_reports=not new_check_files,
+            )
     else:
         _check_uk_part_of_release_certification(
             record,
             calibration_diagnostics_sha256=calibration_diagnostics_sha256,
             failures=failures,
+            check_reports=not new_check_files,
         )
 
 
@@ -6104,13 +6524,20 @@ def _validate_local_area_release_dir(
         release_manifest = _load_json(manifest_path, failures)
     if release_manifest is not None:
         _check_local_area_release_manifest(release_manifest, release_id, failures)
+    # check_results.json and verification_report.json, listed together,
+    # replace gate_summary.json (tracker task 2.1 · 6).
+    new_check_files = _ships_check_results_and_report(release_manifest, failures)
+    required_files = tuple(
+        filename
+        for filename in LOCAL_AREA_REQUIRED_RELEASE_FILES
+        if not (new_check_files and filename == "gate_summary.json")
+        and (
+            filename != "calibration_diagnostics.json"
+            or _calibration_diagnostics_required(release_manifest)
+        )
+    )
 
-    for filename in LOCAL_AREA_REQUIRED_RELEASE_FILES:
-        if (
-            filename == "calibration_diagnostics.json"
-            and not _calibration_diagnostics_required(release_manifest)
-        ):
-            continue
+    for filename in required_files:
         if not (release_dir / filename).is_file():
             failures.append(f"required file {filename!r} is missing.")
 
@@ -6142,7 +6569,8 @@ def _validate_local_area_release_dir(
     gate_path = release_dir / "gate_summary.json"
     if gate_path.is_file():
         gate_summary = _load_json(gate_path, failures)
-        if gate_summary is not None and data_checks:
+        # With the new files the report's build verdict covers these checks.
+        if gate_summary is not None and data_checks and not new_check_files:
             _check_local_area_gates(gate_summary, failures)
             # The shared gate check above reads only the gates a summary
             # lists; the US lane must list these two (microcosm#1034, #1263).
@@ -6205,17 +6633,19 @@ def _validate_local_area_release_dir(
             if isinstance(donor, Mapping):
                 _check_local_area_donor_reference(donor, failures)
 
-    required_checksum_files = tuple(
-        filename
-        for filename in LOCAL_AREA_REQUIRED_RELEASE_FILES
-        if _calibration_diagnostics_required(release_manifest)
-        or filename != "calibration_diagnostics.json"
-    )
+    if new_check_files and release_manifest is not None:
+        _check_check_results_and_report(
+            release_dir,
+            release_id=release_id,
+            build_manifest=build_manifest,
+            release_manifest=release_manifest,
+            failures=failures,
+        )
     _check_local_area_checksum_ledger(
         release_dir,
         release_manifest,
         failures,
-        required_files=required_checksum_files,
+        required_files=required_files,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
 
@@ -6246,13 +6676,22 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
     """
 
     failures: list[str] = []
-    for filename in _UK_DENSE_REQUIRED_RELEASE_FILES:
-        if not (release_dir / filename).is_file():
-            failures.append(f"required file {filename!r} is missing.")
     release_manifest: Mapping | None = None
     manifest_path = release_dir / "release_manifest.json"
     if manifest_path.is_file():
         release_manifest = _load_json(manifest_path, failures)
+    # check_results.json and verification_report.json, listed together,
+    # replace gate_summary.json; uk_local_gates.json stays required until
+    # 3.1 · 21 (tracker task 2.1 · 6).
+    new_check_files = _ships_check_results_and_report(release_manifest, failures)
+    required_files = tuple(
+        filename
+        for filename in _UK_DENSE_REQUIRED_RELEASE_FILES
+        if not (new_check_files and filename == "gate_summary.json")
+    )
+    for filename in required_files:
+        if not (release_dir / filename).is_file():
+            failures.append(f"required file {filename!r} is missing.")
     incumbent_attached = _uk_dense_incumbent_attached(
         release_dir, release_manifest or {}, failures
     )
@@ -6267,6 +6706,7 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
     build_manifest_path = release_dir / "build_manifest.json"
     # The build is the calibration attempt the report is bound to.
     attempt_id: str | None = None
+    build_manifest: Mapping | None = None
     if build_manifest_path.is_file():
         build_manifest = _load_json(build_manifest_path, failures)
         if build_manifest is not None:
@@ -6288,8 +6728,17 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
     gate_path = release_dir / "gate_summary.json"
     if gate_path.is_file():
         gate_summary = _load_json(gate_path, failures)
-        if gate_summary is not None:
+        # With the new files the report's build verdict covers these checks.
+        if gate_summary is not None and not new_check_files:
             _check_local_area_gates(gate_summary, failures)
+    if new_check_files and release_manifest is not None:
+        _check_check_results_and_report(
+            release_dir,
+            release_id=release_id,
+            build_manifest=build_manifest,
+            release_manifest=release_manifest,
+            failures=failures,
+        )
     diagnostics_path = release_dir / "calibration_diagnostics.json"
     if diagnostics_path.is_file():
         diagnostics = _load_json(diagnostics_path, failures)
@@ -6348,7 +6797,7 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
         release_dir,
         release_manifest,
         failures,
-        required_files=_UK_DENSE_REQUIRED_RELEASE_FILES
+        required_files=required_files
         + (_UK_DENSE_INCUMBENT_FILES if incumbent_attached else ()),
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
@@ -8526,6 +8975,10 @@ def validate_release_dir(
                 annual_revision=annual_extension.revision if annual_extension else None,
             )
 
+    # check_results.json and verification_report.json, listed together,
+    # replace the older check reports (tracker task 2.1 · 6).
+    new_check_files = _ships_check_results_and_report(release_manifest, failures)
+
     calibration_diagnostics_path = release_dir / "calibration_diagnostics.json"
     if calibration_diagnostics_path.is_file():
         if not _calibration_diagnostics_required(release_manifest):
@@ -8644,10 +9097,20 @@ def validate_release_dir(
                 calibration_diagnostics_sha256=calibration_diagnostics_sha256,
                 evidence_release=False,
                 failures=failures,
+                new_check_files=new_check_files,
             )
     elif release_id == US_NATIONAL_RELEASE_ID:
         _check_old_format_us_certification(
             build_manifest, release_manifest, release_id=release_id, failures=failures
+        )
+
+    if new_check_files:
+        _check_check_results_and_report(
+            release_dir,
+            release_id=release_id,
+            build_manifest=build_manifest,
+            release_manifest=release_manifest,
+            failures=failures,
         )
 
     if publishes_to_build_folder(release_id):
@@ -8673,7 +9136,10 @@ def validate_release_dir(
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics
-            _check_source_coverage_diagnostics(diagnostics, failures)
+            # The report's build verdict covers the stored verdict.
+            _check_source_coverage_diagnostics(
+                diagnostics, failures, require_gate_passed=not new_check_files
+            )
 
     _check_us_fiscal_source_consistency(
         calibration_diagnostics, source_coverage_diagnostics, failures
