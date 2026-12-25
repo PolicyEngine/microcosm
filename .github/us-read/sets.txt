@@ -1,0 +1,8 @@
+la dec own ratio=10 ratio=20 ratio=40 ratio=7
+lb n1 own ratio=10 ratio=20 bound=district_mean,ratio=40 bound=district_mean,ratio=30
+lc don own ratio=10 ratio=20 bound=district_mean,ratio=40 bound=district_mean,ratio=30
+ld dec own bound=district_mean,ratio=30 bound=district_mean,ratio=7 bound=district_mean,ratio=4 bound=district_mean,chi=0.0001
+le n2 own ratio=10 ratio=20 bound=district_mean,ratio=40 bound=state_mean
+oa dec own 200 ratio=10
+ob dec own 200 bound=district_mean ratio=40
+oc n1 own 200 bound=district_mean ratio=5
