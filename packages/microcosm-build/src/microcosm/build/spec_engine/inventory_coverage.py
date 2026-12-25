@@ -576,8 +576,8 @@ EXPECTED_HASHES = {
     # puf_support's attested bytes.
     # Giving the US card type the value that a status allowing work needs moves
     # both again: immigration's attested bytes change. No site joins or leaves.
-    "seed_map": '3239c992c67fb899e91e415048332493e56d212b8c39842ee289a8e0e35842ba',
-    "seed_protocol": '2974d876ec59bef365b81ecbabbecdb7ce5b6c4aca0bbc09cf382ecfe30c2287',
+    "seed_map": 'dd0444ac13af234444833ca5696d4f49ba7dcc6f244ec0dbc6096d1a410215f1',
+    "seed_protocol": 'bcf42cd077b217b5db473f491b7036200ebbb979b1938b530872e9dfc7f6834b',
     "source_manifest": '269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',

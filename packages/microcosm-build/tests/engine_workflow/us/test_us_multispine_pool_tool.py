@@ -478,7 +478,13 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # weights move in their last bits and loss histories by at most
             # 1e-5 of their largest value, which Anthony accepted on
             # 2026-12-22.
-            "spec_sha256": '21cdf07e4a66690e7109724fdcec75df57e4133b96cd978858535e2b9d5b116c',
+            # Giving US farm rent the tax file's share of holders by sign, counting
+            # the largest US capital gains once, and splitting an untyped US
+            # benefit in quarters again each moved it through the seed protocol.
+            # Giving the US card type the value that a status allowing work needs
+            # moves it again the same way, and through the immigration stage's
+            # notes.
+            "spec_sha256": 'cd29712499fc7fb648bcdc3499900de311a4074c62575f0594aabfb6cb2c212f',
         },
     }
 
