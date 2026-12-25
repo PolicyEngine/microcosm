@@ -575,8 +575,13 @@ stay required, as the task's design keeps them: `us_source_coverage.json`,
 from which `_check_us_fiscal_source_consistency` recomputes, and, with data
 checks, `stored_inputs.json`, which `_check_us_stored_input_evidence` still
 reads, verdict included. A build of either annual release carries its base
-build's two files, which name the base build, and they are not checked
-again, as its copy of the base's certification record is not. `release_certification.json` stays required where it is today,
+build's two files unchanged, and the contract checks them against the base
+build (`_check_annual_build_s_base_report`): the report must name the base
+release and the build `metadata.annual_projection_base` names, cover the
+copied `check_results.json`, and record that the base's build group passed,
+since an annual build may be assembled from a base folder that was never
+uploaded. The rest of the report, which describes the base build, is not
+checked against the annual build. `release_certification.json` stays required where it is today,
 with its tier, its UK part digests and spec pins, its reform validation, its
 comparison and its overrides still checked, and so does the UK dense
 `uk_local_gates.json`; release candidacy is required through those files,

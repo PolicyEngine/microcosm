@@ -5096,13 +5096,17 @@ def _check_check_results_and_report(
     today (the certification record's tier and shape, and the UK local-area
     gate report). A build of an annual release
     (:data:`US_ANNUAL_BASE_RELEASES`) carries its base build's two files,
-    which name the base build, and they are not checked again.
+    which are checked against the base build instead
+    (:func:`_check_annual_build_s_base_report`).
     """
 
     if release_id in US_ANNUAL_BASE_RELEASES:
-        # An annual build carries its base build's files unchanged, these two
-        # among them, naming the base build; the base's own contract checked
-        # them, as it did the certification record an annual build carries.
+        _check_annual_build_s_base_report(
+            release_dir,
+            release_id=release_id,
+            release_manifest=release_manifest,
+            failures=failures,
+        )
         return
     if release_id not in _BUILD_MANIFEST_CHECK_PARTS:
         failures.append(
@@ -5165,12 +5169,7 @@ def _check_check_results_and_report(
                 f"{report_file} build_commit {report.build_commit!r} is not "
                 f"build_manifest.json code.git_commit ({git_commit!r})."
             )
-        if report.groups.build.verdict != "passed":
-            failures.append(
-                f"{report_file} groups.build.verdict is "
-                f"{report.groups.build.verdict!r}: a build ships only when its "
-                "own checks passed."
-            )
+        _check_build_group_passed(report, failures)
         _check_report_data_files(report, release_manifest, failures)
     if loaded_results is None:
         return
@@ -5195,16 +5194,7 @@ def _check_check_results_and_report(
     if loaded_report is None:
         return
     report, _ = loaded_report
-    if report.check_results.path != results_file:
-        failures.append(
-            f"{report_file} check_results.path must be {results_file!r}, the file "
-            f"beside it; got {report.check_results.path!r}."
-        )
-    if report.check_results.sha256 != hashlib.sha256(results_bytes).hexdigest():
-        failures.append(
-            f"{report_file} check_results.sha256 is not the SHA-256 of "
-            f"{results_file}: the report covers another file's results."
-        )
+    _check_report_covers_its_check_results(report, results_bytes, failures)
     build_modes = [
         part.run.mode
         for part in check_results.parts
@@ -5223,6 +5213,101 @@ def _check_check_results_and_report(
             f"but the least strict mode of the parts {results_file} holds, "
             f"promotion parts aside, is {expected_mode!r}."
         )
+
+
+def _check_build_group_passed(
+    report: VerificationReportV1, failures: list[str]
+) -> None:
+    """The report records that the build's own checks passed."""
+
+    if report.groups.build.verdict != "passed":
+        failures.append(
+            f"{_VERIFICATION_REPORT_FILE} groups.build.verdict is "
+            f"{report.groups.build.verdict!r}: a build ships only when its own "
+            "checks passed."
+        )
+
+
+def _check_report_covers_its_check_results(
+    report: VerificationReportV1, results_bytes: bytes, failures: list[str]
+) -> None:
+    """The report names ``check_results.json``, the file beside it, by its
+    path and the SHA-256 of its bytes."""
+
+    if report.check_results.path != _CHECK_RESULTS_FILE:
+        failures.append(
+            f"{_VERIFICATION_REPORT_FILE} check_results.path must be "
+            f"{_CHECK_RESULTS_FILE!r}, the file beside it; got "
+            f"{report.check_results.path!r}."
+        )
+    if report.check_results.sha256 != hashlib.sha256(results_bytes).hexdigest():
+        failures.append(
+            f"{_VERIFICATION_REPORT_FILE} check_results.sha256 is not the SHA-256 "
+            f"of {_CHECK_RESULTS_FILE}: the report covers another file's results."
+        )
+
+
+def _check_annual_build_s_base_report(
+    release_dir: Path,
+    *,
+    release_id: str,
+    release_manifest: Mapping,
+    failures: list[str],
+) -> None:
+    """An annual build's copy of its base build's two files.
+
+    The annual assembler copies the base build's files unchanged, so the
+    report names the base release (:data:`US_ANNUAL_BASE_RELEASES`) and the
+    base build that ``metadata.annual_projection_base`` names, and covers
+    the copied ``check_results.json``. The annual build may be assembled
+    from a base folder that was never uploaded, so the report must also
+    record that the base's build group passed. The rest of the report, which
+    describes the base build, is not checked against the annual build.
+    """
+
+    loaded_results = _load_new_check_file(
+        release_dir,
+        release_manifest,
+        _CHECK_RESULTS_FILE,
+        CheckResultsV1,
+        "a check results file",
+        failures,
+    )
+    loaded_report = _load_new_check_file(
+        release_dir,
+        release_manifest,
+        _VERIFICATION_REPORT_FILE,
+        VerificationReportV1,
+        "a verification report",
+        failures,
+    )
+    if loaded_report is None:
+        return
+    report, _ = loaded_report
+    base_release = US_ANNUAL_BASE_RELEASES[release_id]
+    if report.release != base_release:
+        failures.append(
+            f"{_VERIFICATION_REPORT_FILE} release {report.release!r} is not "
+            f"{base_release!r}, the release whose build a build of "
+            f"{release_id!r} carries."
+        )
+    metadata = release_manifest.get("metadata")
+    base = (
+        metadata.get("annual_projection_base")
+        if isinstance(metadata, Mapping)
+        else None
+    )
+    base_build = base.get("build") if isinstance(base, Mapping) else None
+    if report.build != base_build:
+        failures.append(
+            f"{_VERIFICATION_REPORT_FILE} build {report.build!r} is not the base "
+            "build release_manifest.json metadata.annual_projection_base names "
+            f"({base_build!r})."
+        )
+    _check_build_group_passed(report, failures)
+    if loaded_results is not None:
+        _, results_bytes = loaded_results
+        _check_report_covers_its_check_results(report, results_bytes, failures)
 
 
 def _check_build_manifest_check_parts(
