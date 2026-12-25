@@ -433,7 +433,9 @@ def _count_jobs_not_people(facts):
 
 
 def _count_another_country(facts):
-    _first(facts, _place)["geography"]["id"] = "FR"
+    """No row reads this place, so only the check of table 6 itself can see it."""
+    fact = _first(facts, lambda fact: _place(fact) == "not_locatable")
+    fact["geography"]["id"] = "FR"
 
 
 @pytest.mark.parametrize(

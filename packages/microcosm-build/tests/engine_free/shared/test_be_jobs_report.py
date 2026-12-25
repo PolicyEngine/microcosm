@@ -364,9 +364,9 @@ def _mother(home, id_, weight, *, works, partner=False, year=2024, **more):
 
 def _mothers(lone_who_work):
     """1,000 lone mothers and 1,000 with a partner, of whom 815 work."""
-    people = _mother(1, 1, lone_who_work, works=True)
+    people = _mother(1, 1, lone_who_work, works=True, age=25)
     people += _mother(2, 3, 1_000 - lone_who_work, works=False)
-    people += _mother(3, 5, 815, works=True, partner=True)
+    people += _mother(3, 5, 815, works=True, partner=True, age=49)
     people += _mother(4, 8, 185, works=False, partner=True)
     # None of these is a mother of 25 to 49 in a household of 2024 or 2025.
     people += _mother(5, 11, 9_000, works=False, year=2023)
@@ -465,11 +465,14 @@ def test_mark_i_compares_high_pay_by_sex(men, women, missed):
 
 
 def _by_age(young, middle, old):
-    """1,000 people with a job in each age group, half at each end of the group."""
+    """1,000 people with a job in each age group, paid by which end they are at."""
     people = []
     for high, ages in ((young, (15, 29)), (middle, (30, 49)), (old, (50, 64))):
-        for age in ages:
-            people += _paid(high / 2, 500 - high / 2, age=age)
+        first, last = ages
+        people += [
+            {"pay": HIGH, "calibrated": high, "age": first},
+            {"pay": LOW, "calibrated": 1_000 - high, "age": last},
+        ]
     return people + _paid(9_000, 0, age=65)
 
 
@@ -928,7 +931,7 @@ def _files(folder, given):
     return arguments
 
 
-def test_the_command_writes_one_new_file(tmp_path, capsys):
+def test_the_command_writes_one_new_file(monkeypatch, tmp_path, capsys):
     given = _given(_three_runs(G=("random_in_cell",)), controls=True)
     arguments, out = _files(tmp_path, given), tmp_path / "report.json"
     before = set(tmp_path.iterdir())
@@ -942,6 +945,19 @@ def test_the_command_writes_one_new_file(tmp_path, capsys):
         report.main([*arguments, "--out", str(out)])
     assert "exists already" in capsys.readouterr().err
     assert out.read_bytes() == made
+
+    # A file that appears while the report is made is kept too.
+    late = tmp_path / "late.json"
+
+    def slow(*tables, **values):
+        late.write_text("somebody else's")
+        return {}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(report, "jobs_report", slow)
+        with pytest.raises(FileExistsError):
+            report.main([*arguments, "--out", str(late)])
+    assert late.read_text() == "somebody else's"
 
     # Without both controls, or with one, the command compares or stops.
     other = tmp_path / "other.json"
