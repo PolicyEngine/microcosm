@@ -57,6 +57,7 @@ from .income_evidence_kernels import register_income_evidence_kernels
 from .measure_kernels import register_measure_kernels
 from .money_kernels import register_money_kernels
 from .ordered_take_up import register_ordered_take_up_kernel
+from .pension_kernels import register_pension_kernels
 from .person_location_kernels import register_person_location_kernels
 from .population_kernels import register_population_kernels
 from .positive_flags import register_positive_flags_kernel
@@ -711,6 +712,7 @@ def register_transport_population_kernels(registry: KernelRegistry) -> KernelReg
     register_column_kernels(registry)
     register_positive_flags_kernel(registry)
     register_ordered_take_up_kernel(registry)
+    register_pension_kernels(registry)
     register_geography_kernels(registry)
     register_money_kernels(registry)
     register_measure_kernels(registry)
