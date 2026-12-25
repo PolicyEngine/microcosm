@@ -1,0 +1,18 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_social_security.py packages/microcosm-build/tests/engine_free/us/test_us_puf_support.py packages/microcosm-build/tests/engine_free/us/test_us_return_total_holders.py packages/microcosm-build/tests/engine_free/us/test_us_pension_source.py
+# rule: t-07
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -6131,9 +6131,11 @@
+             f"{missing}."
+         )
+ 
+-    reported = _reported_component_amounts(person, filers, components)
++    reported = _reported_component_amounts(
++        person, np.ones(len(person), dtype=bool), components
++    )
+     shares, has_basis = _tax_unit_component_shares(
+-        reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
++        reported, person["person_tax_unit_id"], tax_unit_ids
+     )
+     shares[~has_basis] = 1.0 / len(components)
+ 

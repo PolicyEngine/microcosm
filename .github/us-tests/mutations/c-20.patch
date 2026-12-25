@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-20
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -839,6 +839,7 @@
+         controls=controls,
+         time_period=int(context.config.target_year),
+     )
++    ssn_codes = np.where(ssn_codes == 3, 2, ssn_codes)
+     status = _derive_immigration_status(
+         result,
+         ssn_codes,
