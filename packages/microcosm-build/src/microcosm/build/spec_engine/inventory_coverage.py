@@ -565,8 +565,8 @@ EXPECTED_HASHES = {
     # module, which moves both again. No seed changes.
     # microcosm#1657 adds the tribal-status draw to legacy-v1.1 and its stage to the
     # source manifest, which moves all three below. No other draw changes.
-    "seed_map": "bc1b060d06266c0099843c640270adc194a9e566cf28c4d7e26a003f395bbb23",
-    "seed_protocol": "54f978426249604d10761c63c0f7c159d4f423e75affc080f4db1df2279405a1",
+    "seed_map": "883dfa7b7fc1b6c427103fd60b5702b5d312bc119d8edb0f38559286fe2f4284",
+    "seed_protocol": "4b5c48b2c47e8c0bdf5de3b80a518e444b654d24106b6d3785279767a16487a5",
     "source_manifest": "c14cd9a841c78ddb8e5346bc13648e4e48631d0024f783ea026fe0dc89586d16",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

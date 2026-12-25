@@ -75,6 +75,12 @@ _SIZE_DEPENDENT = {
     for entry_id, entry in _ENTRIES.items()
     if entry.size_dependent is not None
 }
+#: The entries that never block, whatever their check finds.
+_DIAGNOSTIC = tuple(
+    entry_id
+    for entry_id, entry in _ENTRIES.items()
+    if entry.criticality == "diagnostic"
+)
 #: The four entries of the release checks' stage, in the order they run.
 _RELEASE_CHECKS = (
     "us_national_release_gates",
@@ -225,7 +231,7 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 83
+    assert len(_STAGES) == 84
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
     # The final Medicaid measurement's two guard lines are two entries of one
     # stage, which the build decides together where it makes them (2.1 · 5).
@@ -357,7 +363,9 @@ def test_main_opens_the_check_run_once_after_refusing_a_certified_out(release) -
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("entry_id", list(_ENTRIES))
+@pytest.mark.parametrize(
+    "entry_id", [entry_id for entry_id in _ENTRIES if entry_id not in _DIAGNOSTIC]
+)
 @pytest.mark.parametrize("fault", ["fails", "crashes"])
 def test_an_injected_fault_stops_the_build_at_its_stage(
     tmp_path, monkeypatch, release, entry_id, fault
@@ -441,6 +449,94 @@ def test_an_injected_fault_stops_the_build_at_its_stage(
     assert statuses == {
         other: "passed" if other in decided else "unreached" for other in statuses
     }
+
+
+@pytest.mark.parametrize("checks", ["enforce", "report"])
+@pytest.mark.parametrize("fault", ["fails", "crashes", "has no evidence"])
+def test_a_fault_of_the_one_diagnostic_entry_is_recorded_and_stops_nothing(
+    tmp_path, monkeypatch, release, fault, checks
+) -> None:
+    # The tribal status's totals on the finished file (microcosm#1657).
+    (entry_id,) = _DIAGNOSTIC
+    assert entry_id == "us_national_tribal_status_totals_export"
+    entry = _ENTRIES[entry_id]
+    stage = entry.phase
+    spec = _SPECS[entry.gate]
+    stand_in_gates(monkeypatch, NATIONAL_PART, release)
+    args = _args(tmp_path, checks=checks, **_EVERY_CONDITION)
+    check_run = _open(release, args)
+    pass_national_stages_before(release, NATIONAL_END_STAGE, args, skip=(stage,))
+    line = f"{entry_id}: injected failure."
+    evidence = stage_evidence(stage)
+    with pytest.MonkeyPatch.context() as at_the_place:
+        if fault == "has no evidence":
+            evidence = EvidenceContext()
+        else:
+            at_the_place.setitem(
+                *gate_namespace(release, spec.gate),
+                _injected(spec, entry_id, fault, line),
+            )
+        # As the build's place runs it, with no earlier failure on record.
+        checked = release._national_waiting_check(stage, evidence, degraded=True)
+    assert checked.blocks is False
+    assert checked.enforced is None
+    assert checked.verdict.passed is False
+    assert (checked.error is not None) is (fault == "crashes")
+    assert check_run.absent_evidence_lines(NATIONAL_END_STAGE) == []
+    lines, blocked = release._decide_national_checks(stage_evidence(NATIONAL_END_STAGE))
+    assert lines == [] and blocked is None
+    assert release._reported_national_failures() == []
+    part = _results(release, args)
+    assert part["finished"] is True
+    assert part["stopped_at"] is None
+    assert set(_stage_statuses(part).values()) == {"passed"}
+    row = _outcomes(part)[entry_id]
+    assert row["blocking"] is False
+    assert row["status"] == (
+        "evidence_absent" if fault == "has no evidence" else "failed"
+    )
+    if fault == "fails":
+        assert row["failures"] == [line]
+    elif fault == "crashes":
+        assert "injected crash" in row["failures"][0]
+        assert "evaluation_error" in row["details"]
+
+
+def test_the_place_of_the_diagnostic_entry_adds_no_failure_line(release) -> None:
+    # A crash there never stops the build, on the green path too, and the only
+    # thing that reads its verdict is the calibration diagnostics.
+    body = _main_body(release)
+    (place,) = [
+        statement
+        for statement in body
+        if isinstance(statement, ast.Assign)
+        and ast.unparse(statement.targets[0]) == "tribal_status_totals_export"
+    ]
+    assert ast.unparse(place.value.func) == "_national_waiting_check"
+    (degraded,) = [
+        keyword.value for keyword in place.value.keywords if keyword.arg == "degraded"
+    ]
+    assert ast.literal_eval(degraded) is True
+    readers = [
+        ast.unparse(node)
+        for statement in body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.keyword)
+        and "tribal_status_totals_export" in ast.unparse(node.value)
+        and not isinstance(node.value, ast.Call)
+    ]
+    assert readers == [
+        "tribal_status_totals_export_gate=tribal_status_totals_export.verdict"
+    ]
+    loads = [
+        node
+        for statement in body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Name)
+        and node.id == "tribal_status_totals_export"
+        and isinstance(node.ctx, ast.Load)
+    ]
+    assert len(loads) == 1
 
 
 def test_a_blocked_stage_writes_what_its_place_writes_then_stops(
@@ -1181,7 +1277,8 @@ def test_a_sample_build_lets_through_what_its_entries_declare_and_nothing_else(
     tmp_path, monkeypatch, release
 ) -> None:
     """Every check fails. Each entry that declares ``size_dependent`` is
-    recorded with its class and reason, and every other entry blocks."""
+    recorded with its class and reason, the diagnostic one is recorded, and
+    every other entry blocks."""
 
     stand_in_gates(
         monkeypatch,
@@ -1200,7 +1297,9 @@ def test_a_sample_build_lets_through_what_its_entries_declare_and_nothing_else(
         )
         applying |= set(checked.verdicts)
         assert not any(verdict.passed for verdict in checked.verdicts.values()), stage
-        assert set(checked.blocking) == set(checked.verdicts) - set(_SIZE_DEPENDENT)
+        assert set(checked.blocking) == (
+            set(checked.verdicts) - set(_SIZE_DEPENDENT) - set(_DIAGNOSTIC)
+        )
     assert set(_SIZE_DEPENDENT) <= applying
     assert _PREGNANCY not in _SIZE_DEPENDENT
     blocked = _end(release)

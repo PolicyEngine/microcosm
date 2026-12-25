@@ -778,8 +778,8 @@ entries:
           SNAP loses the pass-through, and Medicaid with it, which lowers the other
           spouse's Old Age Pension (co_adult_financial_medicaid_enrolled), unless the
           household reported SNAP. It goes the other way where False gives the spouse
-          Medicaid (the Medicaid note above): at 60 to 64, or where SNAP appears only at
-          False. The other routes don't move. SNAP receipt confers eligibility for
+          Medicaid (the Medicaid note above): at 60 to 64 with savings over the pension's
+          limit, or where SNAP appears only at False. The other routes don't move. SNAP receipt confers eligibility for
           California CARE, and Los Angeles's EZ-SAVE counts SNAP as income, but both
           discount an electricity or gas expense, which no stage writes, so they pay
           nothing on these files. The state supplements to SSI that require Medicaid

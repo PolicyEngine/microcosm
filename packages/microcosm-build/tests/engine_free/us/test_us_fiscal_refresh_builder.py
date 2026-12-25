@@ -6942,6 +6942,7 @@ def test_release_calibration_diagnostics_include_gate_failures(
         "failures": [],
         "details": {"population": 334_200_000.0},
     }
+    assert build["tribal_status_totals_export"] is None
     assert build["support_value_repairs"] == {
         "social_security_components": {"applied": True}
     }
@@ -6958,6 +6959,24 @@ def test_release_calibration_diagnostics_include_gate_failures(
         "a@2024": 4.0,
         "b@2024": 2.0,
     }
+
+    # The finished file's tribal-status totals, whose entry is a diagnostic
+    # (microcosm#1657): recorded here, and in no list of failures.
+    builder._write_release_calibration_diagnostics(
+        **writer_kwargs,
+        tribal_status_totals_export_gate=builder.GateResult(
+            name="tribal_status_totals",
+            passed=False,
+            failures=("group A: far from its target.",),
+            details={"groups": {"A": {"total_with_status": 5.0}}},
+        ),
+    )
+    assert captured["build"]["tribal_status_totals_export"] == {
+        "passed": False,
+        "failures": ["group A: far from its target."],
+        "details": {"groups": {"A": {"total_with_status": 5.0}}},
+    }
+    assert captured["build"]["release_gates"]["failures"] == ["ctc failed"]
 
 
 def _write_release_diagnostics_with_nan_final_loss(small_frame, tmp_path) -> Path:
@@ -7101,6 +7120,48 @@ STORED_INPUT_PREMISE_FIXTURE = (
     "but the pre-export gate graded the export frame's modeled stored tables "
     "as refusing []."
 )
+
+
+#: What the tribal status's stand-in totals check reports, or raises, on the
+#: finished file in the two harness modes that make it do so (microcosm#1657).
+TRIBAL_STATUS_TOTALS_RECORDS = {
+    "tribal_status_totals_miss": "group A: far from its target.",
+    "tribal_status_totals_crash": "PRDTRACE",
+}
+
+
+def _assert_tribal_status_totals_are_a_record(captured, out: Path, mode: str) -> None:
+    """The totals check ran after its stage and on the export frame. What it
+    found there is in the check results and the calibration diagnostics, and in
+    no list of the build's failures (microcosm#1657)."""
+
+    # The harness's base has no tribal status, so the stage drew in every run.
+    assert captured["tribal_status_totals_gate_calls"] == [
+        (False, False),
+        (False, True),
+    ]
+    assert captured["tribal_status_totals_export_frame"] is captured["final_ssi_frame"]
+    found = TRIBAL_STATUS_TOTALS_RECORDS.get(mode)
+    published = captured["diagnostics"]["tribal_status_totals_export_gate"]
+    assert published.name == "tribal_status_totals"
+    (part,) = json.loads((out / "check_results.json").read_text())["parts"]
+    (row,) = [
+        outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+        if outcome["entry"] == "us_national_tribal_status_totals_export"
+    ]
+    assert row["blocking"] is False
+    if found is None:
+        assert published.passed is True
+        assert row["status"] == "passed"
+        return
+    assert published.passed is False
+    assert found in published.failures[0]
+    assert row["status"] == "failed"
+    assert row["failures"] == list(published.failures)
+    assert part["stopped_at"] is None
+    assert list(captured["diagnostics"]["gate_failures"]) == []
 
 
 def _assert_stored_input_abort(builder, *, captured, release_dir, mode) -> None:
@@ -8533,6 +8594,8 @@ def _run_green_register_release(
         "evidence_certification",
         "infant_support",
         "infant_support_sample",
+        "tribal_status_totals_miss",
+        "tribal_status_totals_crash",
         "certification_checks_refused",
         "stored_input_refused",
         "stored_input_premise",
@@ -8616,6 +8679,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     exits 3 after writing the build record. Certification requires the
     evidence tier and an owner. In ``infant_support_sample`` a sample build
     records the same failure and goes on.
+    ``tribal_status_totals_miss`` and ``tribal_status_totals_crash``: the green
+    run, except that the tribal status's totals check misses, or crashes, on the
+    finished file (microcosm#1657). Its entry there is a diagnostic, so the run
+    stays green to the end, certification included, with the verdict on record.
     ``stored_input_refused``: the green run, except that the stored-input gate
     (microcosm#1026) refuses ``would_claim_wic``. Its line must be the batched
     pre-export raise's only failure, and no H5 may be written.
@@ -8650,6 +8717,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "evidence_certification",
         "infant_support",
         "infant_support_sample",
+        *TRIBAL_STATUS_TOTALS_RECORDS,
         "certification_checks_refused",
         *stored_input_modes,
     }
@@ -10015,14 +10083,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             details={"checked": True},
         ),
     )
-    monkeypatch.setattr(
-        builder,
-        "us_tribal_status_totals_gate",
-        lambda frame, **_thresholds: builder.GateResult(
+
+    def fake_tribal_status_totals_gate(
+        frame, *, came_with_base, finished_file, **_thresholds
+    ):
+        # Called after its stage and once more on the export frame.
+        captured.setdefault("tribal_status_totals_gate_calls", []).append(
+            (came_with_base, finished_file)
+        )
+        if finished_file:
+            captured["tribal_status_totals_export_frame"] = frame
+            if terminal_mode == "tribal_status_totals_crash":
+                raise KeyError(TRIBAL_STATUS_TOTALS_RECORDS[terminal_mode])
+        line = TRIBAL_STATUS_TOTALS_RECORDS.get(terminal_mode)
+        failed = finished_file and line is not None
+        return builder.GateResult(
             name="tribal_status_totals",
-            passed=True,
+            passed=not failed,
+            failures=(line,) if failed else (),
             details={"checked": True},
-        ),
+        )
+
+    monkeypatch.setattr(
+        builder, "us_tribal_status_totals_gate", fake_tribal_status_totals_gate
     )
 
     def fake_join_acs_release_predictors(frame, **kwargs):
@@ -11262,6 +11345,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert call["export_frame"] is captured["final_ssi_frame"]
         assert call["period"] == 2024
         assert call["age_0_target_relative_tolerance"] == 0.02
+        _assert_tribal_status_totals_are_a_record(captured, out, terminal_mode)
         return
 
     try:
@@ -25648,7 +25732,7 @@ _SAMPLED_HOUSEHOLDS = 9_000
 #: The entries whose failure a sample build lets through, by the class each
 #: declares: 26 whose verdict depends on the number of households, and 10
 #: whose dependence the code does not settle. The two exact-k entries declare
-#: nothing, since a sample build cannot run --exact-k. Two of the 25 are the
+#: nothing, since a sample build cannot run --exact-k. Two of the 26 are the
 #: lines the tool wrote beside an entry's own until they became entries
 #: (2.1 · 5): the Medicaid quarantine line, which follows the final SSI
 #: take-up law, and the QRF register's, which follow the tail check.

@@ -349,6 +349,9 @@
       "name": "national.esi_premiums_export"
     },
     {
+      "name": "national.tribal_status_totals_export"
+    },
+    {
       "name": "national.infant_support"
     },
     {
@@ -2345,7 +2348,7 @@
         "classification": "size_dependent",
         "reason": "Each group's weighted total is held to its target. Under 1% of people have the status, so on a few households the drawn total can miss its target by more than 15% by chance alone, and only the Hispanic group's allowed distance grows with the draw's standard error."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the drawn tribal status against its three targets, after its stage, in every arm. Each group's weighted total is within 15% of the larger of its target and the group's weight with Indian Health Service coverage; the Hispanic group may also miss by three standard errors of its drawn total, whose rate is low. The 15% and the three are our choices, not sourced. The details carry people with the status who report Medicaid, by State, beside published counts, which fail nothing. Raises at once."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the drawn tribal status against its three targets, after its stage, in every arm. Each group's weighted total is within 15% of the larger of its target and the group's weight with Indian Health Service coverage; the Hispanic group may also miss by three standard errors of its drawn total, whose rate is low. The 15% and the three are our choices, not sourced. The details carry people with the status who report Medicaid, by State, beside published counts, which fail nothing. A base that came with the status keeps it, under weights fitted after its draw, so there the check passes and judges nothing: its details say so and list the misses. The build asks whether the base carries it before the stage runs. Raises at once."
     },
     {
       "id": "us_national_scf_wealth",
@@ -2803,6 +2806,17 @@
         ]
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_tribal_status_totals_export",
+      "check": "us_tribal_status_totals",
+      "stage": "national.tribal_status_totals_export",
+      "criticality": "diagnostic",
+      "parameters": {
+        "total_relative_tolerance": 0.15,
+        "hispanic_standard_errors": 3
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the drawn tribal status against its three targets again, at the delivered weights on the export frame, because the final fit can move the totals. It judges a status that came with the base too. A diagnostic: a miss, a missing column or a crash of the check is recorded, stops no build and joins none of its failures. calibration_diagnostics.json carries the verdict and each group's total, under build.tribal_status_totals_export."
     },
     {
       "id": "us_national_infant_support",

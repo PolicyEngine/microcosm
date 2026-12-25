@@ -1075,13 +1075,6 @@ _NATIONAL_FRAME_SIGNALS: tuple[tuple[str, str, str, str, tuple[str, ...]], ...] 
         (),
     ),
     (
-        "tribal_status_totals",
-        "tribal_status_totals",
-        "us_tribal_status_totals_gate",
-        "tribal_status",
-        ("total_relative_tolerance", "hispanic_standard_errors"),
-    ),
-    (
         "ssi_disability_criteria_signal",
         "ssi_disability_criteria_signal",
         "us_ssi_disability_criteria_signal_gate",
@@ -1273,6 +1266,21 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             gate="tool:us_reported_coverage_vintage_signal_gate",
             positional=(FRAME,),
             parameters=frozenset({"us_reported_coverage_vintage_gate_min_rows"}),
+        ),
+        USGateSpec(
+            # Whether the status came with the base, asked before the stage runs,
+            # and whether the frame is the finished file (microcosm#1657).
+            check="us_tribal_status_totals",
+            legacy_name="tribal_status_totals",
+            gate="tool:us_tribal_status_totals_gate",
+            positional=(FRAME,),
+            arguments={
+                "came_with_base": "tribal_status_came_with_base",
+                "finished_file": "tribal_status_finished_file",
+            },
+            parameters=frozenset(
+                {"total_relative_tolerance", "hispanic_standard_errors"}
+            ),
         ),
         USGateSpec(
             check="us_scf_wealth_signal",

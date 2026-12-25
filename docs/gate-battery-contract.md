@@ -529,17 +529,17 @@ no local targets records them `not_applicable`, and every build evaluates
 the same manifest.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/checks.json` now declares 176 entries in eight parts. Five are one for
+`us/checks.json` now declares 177 entries in eight parts. Five are one for
 each US build tool: `base` (Route A's base, 37), `pool` (the multispine pool,
 8), `release_check_preflight` (Route A's release-check preflight, 7),
-`national` (the national release, 87) and `local` (ACS local, 31). The other
+`national` (the national release, 88) and `local` (ACS local, 31). The other
 three hold what certification and promotion check (2.1 · 5):
 `national_release` (3), `national_promotion` (2) and `local_promotion` (1).
 Each entry id starts with `us_<part>`, except the preflight's, which start
 with `us_preflight_`, and the two promotion parts', which start with
 `us_national_` and `us_local_`. Each part has one stage per place where its
 tool hands its checks evidence, listed in the order the build reaches them
-(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 83
+(microcosm#2172): 36 `base` stages, 5 `pool` ones, 1 preflight one, 84
 `national` ones, 31 `local` ones, which are 30 places and `local.finalize`,
 and one for each of the other three parts.
 A one-entry stage is usually named for its entry without the
@@ -659,7 +659,11 @@ message, or 1 where the written file failed its own check.
 `national.retirement_distributions`, before the solve, waits as well, and so
 do `national.degenerate_input` and `national.ecps_parity` when an earlier
 failure is on record. With earlier failures on record, a waiting check that
-raised is one more failure line, as before (microcosm#547). The
+raised is one more failure line, as before (microcosm#547). One entry of the
+part is `diagnostic`, `us_national_tribal_status_totals_export`: a miss, a
+missing column or a crash of its check is recorded and adds no failure line,
+and `calibration_diagnostics.json` carries its verdict under
+`build.tribal_status_totals_export` (microcosm#1657). The
 frozen-support, exact-k, CPS educational-attainment and SCF education-debt
 entries apply when the run's arguments run their stages, and `_NATIONAL_GATE_WAIVERS` maps the
 two settings that waive a check to the `waivable` entries they waive:

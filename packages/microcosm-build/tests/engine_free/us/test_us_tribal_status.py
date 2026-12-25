@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import json
 from collections.abc import Callable, Sequence
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.check_run import StageBlockedError
 from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime import tribal_status
@@ -22,6 +26,7 @@ from microcosm.build.us_runtime.tribal_status import (
     US_TRIBAL_STATUS_OUTPUT_COLUMNS,
     US_TRIBAL_STATUS_REQUIRED_SOURCE_COLUMNS,
     assign_us_tribal_status,
+    carries_us_tribal_status,
     derive_us_tribal_status_from_manifest,
     us_tribal_status_draw_rates,
     us_tribal_status_groups,
@@ -33,7 +38,23 @@ from microcosm.build.us_runtime.tribal_status import (
     with_us_tribal_status_inputs,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
-from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
+from test_support.microcosm_build.us_declared_thresholds import (
+    at_declared_thresholds,
+    us_declared_thresholds,
+)
+from test_support.microcosm_build.us_national_gate_battery import (
+    NATIONAL_END_STAGE,
+    NATIONAL_PART,
+    national_run_arguments,
+    open_national_check_run,
+    pass_national_stages_before,
+    stage_evidence,
+    us_national_part_stages,
+)
+from test_support.microcosm_build.us_tool_checks import (
+    load_us_gate_tool,
+    stand_in_gates,
+)
 from test_support.paths import paths_for
 
 # The battery calls it at the thresholds us/checks.json declares.
@@ -391,7 +412,10 @@ class TestSecondRun:
         return [_person("A", ihs=index == 0) for index in range(100)]
 
     def test_a_frame_with_the_status_comes_back_unchanged(self, people) -> None:
-        drawn = _draw(_frame(people))
+        frame = _frame(people)
+        assert carries_us_tribal_status(frame.table("person")) is False
+        drawn = _draw(frame)
+        assert carries_us_tribal_status(drawn.table("person")) is True
         assert _draw(drawn, seed=1) is drawn
         # The other seed would have drawn other people.
         assert _status(_draw(_frame(people), seed=1)).tolist() != (
@@ -410,6 +434,7 @@ class TestSecondRun:
         expected = _status(_draw(_frame(people)))
         assert 1 < expected.sum() < 100
         frame = _frame([{**person, **constant} for person in people])
+        assert carries_us_tribal_status(frame.table("person")) is False
         assert _status(_draw(frame)).tolist() == expected.tolist()
 
     @pytest.mark.parametrize("fault", ["differs", "constant", "missing", "blank"])
@@ -431,6 +456,9 @@ class TestSecondRun:
         frame = _draw(_frame(people)).replace_tables(person=changed)
         with pytest.raises(SourceRuntimeError, match="must read one status"):
             _draw(frame)
+        # The build asks first, and stops there with the same words.
+        with pytest.raises(SourceRuntimeError, match="must read one status"):
+            carries_us_tribal_status(frame.table("person"))
 
 
 class TestNothingElseMoves:
@@ -521,14 +549,18 @@ class TestNothingElseMoves:
                 name = ast.literal_eval(call.args[0])
             if name in {
                 "national.snap_discretionary_exemption",
+                "carries_us_tribal_status",
                 "with_us_tribal_status_inputs",
                 "national.tribal_status",
                 "national.tribal_status_totals",
                 "join_acs_release_predictors",
             }:
                 places.append(name)
+        # The build asks whether the base carries the status before the stage runs,
+        # so a fresh draw can't pass as one that came with the base.
         assert places == [
             "national.snap_discretionary_exemption",
+            "carries_us_tribal_status",
             "with_us_tribal_status_inputs",
             "national.tribal_status",
             "national.tribal_status_totals",
@@ -803,6 +835,276 @@ class TestTheTotalsCheck:
         gate = us_tribal_status_totals_gate(frame)
         assert [line[:7] for line in gate.failures] == ["group A"]
         assert "standard_error" not in gate.details["groups"]["A"]
+
+
+class TestAStatusThatCameWithTheBase:
+    """The totals check judges a fresh draw, and the finished file. Right after
+    the stage it judges nothing where the base carried the status."""
+
+    @pytest.fixture(autouse=True)
+    def targets(self, set_targets) -> None:
+        set_targets(A=100, M=60, H=20)
+
+    #: Group A is far above its target, and nobody in group H has the status.
+    _OFF_TARGET = (
+        _person("A", weight=500, status=True),
+        _person("M", weight=60, ihs=True, status=True),
+        _person("none", weight=50, status=False),
+    )
+    _MISSES = (
+        "group A: 500 weighted people have the status, more than 15 away from 100.",
+        "group H: 0 weighted people have the status, more than 3 away from 20.",
+    )
+
+    def test_it_passes_says_so_and_lists_the_misses(self) -> None:
+        frame = _frame(self._OFF_TARGET)
+        drawn = us_tribal_status_totals_gate(frame)
+        assert drawn.failures == self._MISSES
+        assert drawn.details["status_came_with_base"] is False
+        assert "misses_not_judged" not in drawn.details
+
+        carried = us_tribal_status_totals_gate(frame, came_with_base=True)
+        assert carried.passed and carried.failures == ()
+        assert carried.name == "tribal_status_totals"
+        assert carried.details["status_came_with_base"] is True
+        assert carried.details["judged"] is False
+        assert "came with the base" in carried.details["why_not_judged"]
+        assert "judged nothing" in carried.details["why_not_judged"]
+        assert carried.details["misses_not_judged"] == list(self._MISSES)
+        # What it measured is all there.
+        for key in ("groups", "medicaid_by_state"):
+            assert carried.details[key] == drawn.details[key]
+
+    @pytest.mark.parametrize("came_with_base", [False, True])
+    def test_the_finished_file_is_judged_wherever_the_status_came_from(
+        self, came_with_base: bool
+    ) -> None:
+        gate = us_tribal_status_totals_gate(
+            _frame(self._OFF_TARGET), came_with_base=came_with_base, finished_file=True
+        )
+        assert gate.failures == self._MISSES
+        assert gate.details["status_came_with_base"] is came_with_base
+        assert "judged" not in gate.details
+
+    @pytest.mark.parametrize(
+        ("finished_file", "weights"),
+        [
+            (False, "with weights from before the final fit."),
+            (True, "with the finished file's weights."),
+        ],
+    )
+    def test_the_report_by_state_names_the_weights_it_used(
+        self, finished_file: bool, weights: str
+    ) -> None:
+        gate = us_tribal_status_totals_gate(
+            _frame(self._OFF_TARGET), finished_file=finished_file
+        )
+        report = gate.details["medicaid_by_state"]
+        assert report["what_is_compared"].endswith(weights)
+
+    def test_the_two_entries_hold_the_same_check_to_the_same_thresholds(self) -> None:
+        assert us_declared_thresholds(
+            "us_national_tribal_status_totals"
+        ) == us_declared_thresholds("us_national_tribal_status_totals_export")
+
+
+class TestTheBuild:
+    """The build's own statements around the stage and at the finished file, run
+    on made-up people through its check run, with the real stage and checks."""
+
+    _EXPORT_STAGE = "national.tribal_status_totals_export"
+    _EXPORT_ENTRY = "us_national_tribal_status_totals_export"
+
+    @pytest.fixture(autouse=True)
+    def targets(self, set_targets) -> None:
+        set_targets(A=100, M=60, H=20)
+
+    @pytest.fixture
+    def tool(self):
+        module = load_us_gate_tool(NATIONAL_PART)
+        module._close_national_check_run()
+        yield module
+        module._close_national_check_run()
+
+    #: Drawn or not, the one person of weight 1,000 puts group A's total at 10
+    #: or 1,010, so every draw misses its target of 100.
+    _PEOPLE = (
+        _person("A", weight=10, ihs=True),
+        _person("A", weight=1_000),
+        _person("M", weight=60, ihs=True),
+        _person("H", weight=20, ihs=True),
+        _person("none", weight=500),
+    )
+
+    @staticmethod
+    def _run_statements(tool, first: str, last: str, **values: object) -> dict:
+        """Run ``_main``'s statements from the one that starts with ``first`` to
+        the one that contains ``last``, with ``values`` for its variables."""
+
+        tree = ast.parse(Path(tool.__file__).read_text(encoding="utf-8"))
+        (main,) = (
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_main"
+        )
+        texts = [ast.unparse(statement) for statement in main.body]
+        (start,) = (i for i, text in enumerate(texts) if text.startswith(first))
+        (stop,) = (i for i, text in enumerate(texts) if last in text and i >= start)
+        module = ast.Module(body=main.body[start : stop + 1], type_ignores=[])
+        namespace = {**vars(tool), "telemetry": None, **values}
+        exec(compile(module, tool.__file__, "exec"), namespace)
+        return namespace
+
+    def _stage(self, tool, tmp_path: Path, frame: Frame, **run: object) -> dict:
+        """The build from the question to the totals check, in a run open there."""
+
+        with open_national_check_run(
+            tool, tmp_path / "out", at_stage="national.tribal_status", **run
+        ) as check_run:
+            namespace = self._run_statements(
+                tool,
+                "base_carries_tribal_status = ",
+                "'national.tribal_status_totals'",
+                base_frame=frame,
+                args=SimpleNamespace(seed=0),
+            )
+            namespace["outcomes"] = {
+                entry_id: check_run.outcome(entry_id)
+                for entry_id in (
+                    "us_national_tribal_status",
+                    "us_national_tribal_status_totals",
+                )
+            }
+        return namespace
+
+    def test_a_fresh_draw_that_misses_stops_the_build(self, tool, tmp_path) -> None:
+        with pytest.raises(StageBlockedError) as stopped:
+            self._stage(tool, tmp_path, _frame(self._PEOPLE))
+        assert stopped.value.stopped_at == "national.tribal_status_totals"
+        assert stopped.value.blocking_gate_ids == ("us_national_tribal_status_totals",)
+
+    def test_the_same_totals_from_the_base_go_through_on_record(
+        self, tool, tmp_path
+    ) -> None:
+        carried = _draw(_frame(self._PEOPLE))
+        namespace = self._stage(tool, tmp_path, carried)
+        assert namespace["base_carries_tribal_status"] is True
+        assert namespace["base_frame"] is carried
+        result = namespace["outcomes"]["us_national_tribal_status_totals"].result
+        assert result.passed
+        assert result.details["status_came_with_base"] is True
+        (miss,) = result.details["misses_not_judged"]
+        assert miss.startswith("group A: ")
+
+    def test_a_base_with_the_status_that_breaks_the_rule_still_stops(
+        self, tool, tmp_path
+    ) -> None:
+        carried = _draw(_frame(self._PEOPLE))
+        person = carried.table("person").copy()
+        # Someone who doesn't report the race.
+        person.loc[4, list(US_TRIBAL_STATUS_OUTPUT_COLUMNS)] = True
+        with pytest.raises(StageBlockedError) as stopped:
+            self._stage(tool, tmp_path, carried.replace_tables(person=person))
+        assert stopped.value.stopped_at == "national.tribal_status"
+        assert stopped.value.blocking_gate_ids == ("us_national_tribal_status",)
+
+    def test_a_dry_run_stops_on_a_fresh_miss_and_goes_past_a_carried_one(
+        self, tool, tmp_path
+    ) -> None:
+        dry = {"dry_run_gates_report": tmp_path / "gates.json"}
+        frame = _frame(self._PEOPLE)
+        with pytest.raises(StageBlockedError):
+            self._stage(tool, tmp_path, frame, **dry)
+        namespace = self._stage(tool, tmp_path, _draw(frame), **dry)
+        assert namespace["outcomes"]["us_national_tribal_status_totals"].result.passed
+
+    @pytest.mark.parametrize("came_with_base", [False, True])
+    @pytest.mark.parametrize("fault", [None, "miss", "missing column", "crash"])
+    def test_the_finished_file_is_checked_as_a_record(
+        self, tool, tmp_path, monkeypatch, fault: str | None, came_with_base: bool
+    ) -> None:
+        people = [
+            _person("A", weight=700 if fault == "miss" else 100, ihs=False),
+            _person("M", weight=60, ihs=True),
+            _person("H", weight=20, ihs=True),
+            _person("none", weight=500),
+        ]
+        for person, status in zip(people, [True, True, True, False], strict=True):
+            person.update(dict.fromkeys(US_TRIBAL_STATUS_OUTPUT_COLUMNS, status))
+            if fault == "missing column":
+                del person[_RACE]
+        real_gate = tool.us_tribal_status_totals_gate
+        stand_in_gates(monkeypatch, NATIONAL_PART, tool)
+        monkeypatch.setitem(vars(tool), "us_tribal_status_totals_gate", real_gate)
+        if fault == "crash":
+
+            def crashes(frame, *, finished_file):
+                raise KeyError("no such State")
+
+            monkeypatch.setattr(
+                tribal_status, "us_tribal_status_medicaid_by_state", crashes
+            )
+
+        out = tmp_path / "out"
+        early_failures: list[str] = []
+        with open_national_check_run(tool, out, at_stage=self._EXPORT_STAGE):
+            namespace = self._run_statements(
+                tool,
+                "tribal_status_totals_export = ",
+                "'national.tribal_status_totals_export'",
+                export_frame=_frame(people),
+                # The base before the fit, which this check doesn't read.
+                base_frame=_draw(_frame(self._PEOPLE)),
+                base_carries_tribal_status=came_with_base,
+                early_terminal_gate_failures=early_failures,
+                pending_terminal_blocks=False,
+            )
+            order = us_national_part_stages()
+            pass_national_stages_before(
+                tool,
+                NATIONAL_END_STAGE,
+                national_run_arguments(out),
+                skip=order[: order.index(self._EXPORT_STAGE) + 1],
+            )
+            lines, blocked = tool._decide_national_checks(
+                stage_evidence(NATIONAL_END_STAGE)
+            )
+        assert lines == [] and blocked is None
+        assert early_failures == []
+        assert namespace["pending_terminal_blocks"] is False
+        checked = namespace["tribal_status_totals_export"]
+        assert checked.blocks is False
+        assert checked.verdict.passed is (fault is None)
+        assert (checked.error is not None) is (fault == "crash")
+
+        # The check results, and what the calibration diagnostics are given.
+        (part,) = json.loads((out / "check_results.json").read_text())["parts"]
+        assert part["stopped_at"] is None
+        (row,) = (
+            outcome
+            for stage in part["stages"]
+            for outcome in stage["outcomes"]
+            if outcome["entry"] == self._EXPORT_ENTRY
+        )
+        assert row["status"] == ("passed" if fault is None else "failed")
+        assert row["blocking"] is False
+        assert row["failures"] == list(checked.verdict.failures)
+        found = {
+            None: "",
+            "miss": "group A: 700 weighted people have the status",
+            "missing column": f"{_RACE} is missing",
+            "crash": "no such State",
+        }[fault]
+        assert found in "".join(row["failures"])
+        if fault in (None, "miss"):
+            details = checked.verdict.details
+            assert details["status_came_with_base"] is came_with_base
+            assert details["groups"]["A"]["total_with_status"] == (
+                700 if fault == "miss" else 100
+            )
+            report = details["medicaid_by_state"]
+            assert "finished file's weights" in report["what_is_compared"]
+            json.dumps(details, allow_nan=False)
 
 
 class TestTheReportByState:

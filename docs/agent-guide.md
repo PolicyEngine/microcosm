@@ -786,8 +786,8 @@ that enforces its checks (`--checks enforce`, the default). A run with
 `release_manifest.json`; such a release is not certified, and nothing it
 writes authorizes publication. The exact-k `--pool-manifest` path always
 requires a simulation-ready pool. Since the first part of microcosm#1657,
-every build from a pool stops at the `tribal_status` stage, in every
-`--checks` mode, until its ACS rows have a race and a Hispanic code the stage
+a build from a pool with ACS rows stops at the `tribal_status` stage, in every
+`--checks` mode, until those rows have a race and a Hispanic code the stage
 can read. A sealed deny-list in
 `microcosm.build.us_runtime.h5_io` refuses known-excluded publications in
 every mode while preserving their scoring-only diagnostic path.

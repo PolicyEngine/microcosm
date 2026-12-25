@@ -213,6 +213,7 @@ from microcosm.build.us_runtime import (
     build_sipp_2023_ssi_disability_donor,
     build_sipp_2023_vehicle_donor,
     build_sipp_2023_voluntary_filing_donor,
+    carries_us_tribal_status,
     compile_us_fiscal_target_registry,
     default_congressional_district_vintage_crosswalk_path,
     fetch_asec_2023_weeks_unemployed_source,
@@ -15196,6 +15197,7 @@ def _write_release_calibration_diagnostics(
     pregnancy_gate: GateResult | None = None,
     reported_coverage_vintage_gate: GateResult | None = None,
     snap_discretionary_exemption_gate: GateResult | None = None,
+    tribal_status_totals_export_gate: GateResult | None = None,
     gate_failures: Iterable[str],
     timing: Mapping[str, object] | None = None,
     warm_start_calibration: Mapping[str, object] | None = None,
@@ -15344,6 +15346,17 @@ def _write_release_calibration_diagnostics(
                     "details": dict(snap_discretionary_exemption_gate.details),
                 }
                 if snap_discretionary_exemption_gate is not None
+                else None
+            ),
+            # A record of the finished file (microcosm#1657): the entry is a
+            # diagnostic, so its failures are in no other list.
+            "tribal_status_totals_export": (
+                {
+                    "passed": tribal_status_totals_export_gate.passed,
+                    "failures": list(tribal_status_totals_export_gate.failures),
+                    "details": dict(tribal_status_totals_export_gate.details),
+                }
+                if tribal_status_totals_export_gate is not None
                 else None
             ),
             "documented_absent_inputs": dict(US_DOCUMENTED_ABSENT_INPUTS),
@@ -22876,6 +22889,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "exemption rules."
             ),
         )
+    # A base that came with the status keeps it, under weights an earlier build
+    # fitted, and the totals check then judges nothing. It takes the stage's own
+    # answer, asked before the stage runs, so a fresh draw never passes as one
+    # that came with the base.
+    base_carries_tribal_status = carries_us_tribal_status(base_frame.table("person"))
     base_frame = with_us_tribal_status_inputs(
         base_frame,
         seed=args.seed,
@@ -22890,7 +22908,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     _national_check(
         "national.tribal_status_totals",
-        base_frame,
+        EvidenceContext(
+            frame=base_frame,
+            artifacts={
+                "tribal_status_came_with_base": base_carries_tribal_status,
+                "tribal_status_finished_file": False,
+            },
+        ),
         telemetry=telemetry,
         telemetry_stage="tribal_status_totals_gate",
         telemetry_message="Tribal-status totals gate failed.",
@@ -24356,6 +24380,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"ESI premium signal failed on the export frame: {failure}"
             for failure in esi_premiums_export.verdict.failures
         )
+    # microcosm#1657: the drawn tribal status's totals once more, at the delivered
+    # weights, since the fit can move them. The entry is a diagnostic: a miss, a
+    # missing column or a crash of the check is recorded in the check results and
+    # the calibration diagnostics, and adds no line to the build's failures. So
+    # the place is always in degraded mode, where a crash doesn't stop the build.
+    tribal_status_totals_export = _national_waiting_check(
+        "national.tribal_status_totals_export",
+        EvidenceContext(
+            frame=export_frame,
+            artifacts={
+                "tribal_status_came_with_base": base_carries_tribal_status,
+                "tribal_status_finished_file": True,
+            },
+        ),
+        degraded=True,
+    )
     # microcosm#1888: the age-0 persons at the release weights. When the
     # calibrated surface carries the national PEP age-0 target, their count
     # against it; their Kish ESS is recorded, not graded, and the base frame's
@@ -24543,6 +24583,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         pregnancy_gate=pregnancy_gate,
         reported_coverage_vintage_gate=reported_coverage_vintage_gate,
         snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
+        tribal_status_totals_export_gate=tribal_status_totals_export.verdict,
         support_value_repairs={
             "social_security_components": social_security_component_repair,
             "non_sch_d_capital_gains": non_sch_d_cgd_repair,

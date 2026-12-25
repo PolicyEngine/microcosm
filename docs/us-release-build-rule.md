@@ -1573,9 +1573,9 @@ It differs from a full build in these ways:
   `national` part do, each with its reason: 26 whose verdict can change with
   about twenty times fewer households, and 10 of class `unclear`, whose
   dependence on the household count the code does not settle (the full-file
-  value that decides them is not recorded). Every other entry fails a sample
-  build as it fails a full one, and so does a declared entry whose gate
-  crashes instead of measuring. The build evaluates every entry, and its
+  value that decides them is not recorded). Every other `release_blocking`
+  entry fails a sample build as it fails a full one, and so does a declared
+  entry whose gate crashes instead of measuring. The build evaluates every entry, and its
   check results carry the sampled fraction (`run.reduced_build`) and, on each
   failure the build went on past, the entry's class and reason (`reduced_build_record`);
   none joins `terminal_gate_failures`. Two messages the tool writes itself

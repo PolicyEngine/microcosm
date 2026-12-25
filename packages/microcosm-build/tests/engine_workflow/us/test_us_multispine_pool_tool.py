@@ -485,7 +485,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # lists the incumbent diagnostics file among its required inputs.
             # microcosm#1657's tribal-status stage and its draw move it again; no
             # other draw changes.
-            "spec_sha256": "6889c9e64a422c26a32e50789dd5e0d65d7fb1811050768e09acd3e7533ede51",
+            "spec_sha256": "045816f3dbd069ef9a5f1cefaea30e0a3a949b56c675f0922e958c4768dd843f",
         },
     }
 

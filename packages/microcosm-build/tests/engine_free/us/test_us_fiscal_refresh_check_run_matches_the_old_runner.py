@@ -21,8 +21,9 @@ Task 2.1 · 4 changed two things the recording cannot know. It added two
 entries (``us_national_ledger_feed_pin`` and
 ``us_national_dollar_target_aging``), which the comparison leaves out: no
 case makes them fail, so each passes wherever its stage runs. The tribal
-status's two entries (microcosm#1657) came later still, and are held to the
-outcome of the entry whose stage runs before theirs. Task 2.1 · 4 also removed
+status's three entries (microcosm#1657) came later still, and are held to the
+outcome of the entry whose stage runs before theirs; the third, on the finished
+file, is a diagnostic, so it never blocks. Task 2.1 · 4 also removed
 the options that waived seven of the eight failures of ``waived_failures``,
 so that case keeps the one failure its remaining option,
 ``--allow-unpinned-feed``, waives; the other seven entries are compared with
@@ -69,7 +70,7 @@ _RECORDED = json.loads(
     ).read_text()
 )
 #: The entries added after the recording: task 2.1 · 4's two and the tribal
-#: status's two (microcosm#1657).
+#: status's two before the solve (microcosm#1657).
 _ADDED_AFTER_THE_RECORDING = frozenset(
     {
         "us_national_ledger_feed_pin",
@@ -194,19 +195,22 @@ _NEVER_DEGRADED = {
 #: The stages whose failure reaches the build's failure lines through the
 #: release checks, not at their place.
 _NO_LINE_AT_THE_PLACE = {"national.degenerate_input", "national.ecps_parity"}
-#: Entries added after the recording (2.1 · 5), for lines the tool wrote
-#: beside an entry's own, by the recorded entry the build reaches just before
+#: Entries added after the recording: 2.1 · 5's, for lines the tool wrote
+#: beside an entry's own, and the tribal status's totals on the finished file
+#: (microcosm#1657), by the recorded entry the build reaches just before
 #: each: the old runner had no entry for them. Their stages run as the build
 #: runs them, waiting for the end, unless the build never reaches that entry
 #: (the register's stage, where the tail check's register never loads). Their
 #: stand-in checks pass, so they change no recorded outcome: each is passed
-#: where its stage ran, and decided as that entry where it did not.
+#: where its stage ran, and decided as that entry where it did not, except that
+#: a diagnostic never blocks.
 _ADDED_SINCE_THE_RECORDING = {
     "us_national_medicaid_final_diagnostics": "us_national_ssi_take_up_delivery",
     "us_national_medicaid_final_diagnostics_not_evaluated": (
         "us_national_ssi_take_up_delivery"
     ),
     "us_national_qrf_tail_register_current": "us_national_qrf_tail_concentration",
+    "us_national_tribal_status_totals_export": "us_national_esi_premiums_export",
 }
 
 
@@ -552,12 +556,14 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
     assert {
         entry_id: row for entry_id, row in decided.items() if entry_id not in added
     } == expected
+    entries = us_national_entries()
     for entry_id, before in _ADDED_SINCE_THE_RECORDING.items():
         row = decided[entry_id]
+        can_block = entries[entry_id].criticality == "release_blocking"
         assert row["status"] != "failed", entry_id
         assert row["status"] == "passed" or (row["status"], row["blocking"]) == (
             expected[before]["status"],
-            expected[before]["blocking"],
+            expected[before]["blocking"] and can_block,
         ), entry_id
     if stop is not None and not settings["dry_run"]:
         assert blocked.stopped_at == part["stopped_at"]

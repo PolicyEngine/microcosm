@@ -47,12 +47,23 @@ What the stage can't see:
 
 A second run returns a frame that already carries both columns, equal and not
 constant, unchanged. It draws where neither column carries a signal, and stops
-on anything else. The totals check reads the frame's weights as they are now, so
-it can fail a base that kept the status of a build with other weights.
+on anything else.
+
+The totals check runs twice. Right after the stage it stops a build whose fresh
+draw misses a target. A base that came with the status has weights an earlier
+build fitted, and the fit can move the old draw's totals, so there the check
+passes, says that it judged nothing and lists the misses. The build asks
+:func:`carries_us_tribal_status` before the stage runs, so a fresh draw never
+passes as one that came with the base. The check on every person has no such
+exception. On the finished file, at its delivered weights, the totals check
+judges every status, as a record that stops nothing. The race codes are still the
+survey's there: the ACS join returns a frame without ACS rows as it is, and in a
+pool it writes only to the ACS rows.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Mapping
 from importlib.resources import files
@@ -89,6 +100,7 @@ __all__ = [
     "US_TRIBAL_STATUS_REQUIRED_SOURCE_COLUMNS",
     "US_TRIBAL_STATUS_STAGE_NAME",
     "assign_us_tribal_status",
+    "carries_us_tribal_status",
     "derive_us_tribal_status_from_manifest",
     "us_tribal_status_draw_rates",
     "us_tribal_status_groups",
@@ -403,11 +415,13 @@ def derive_us_tribal_status_from_manifest(
     return result
 
 
-def _carries_status(persons: pd.DataFrame) -> bool:
+def carries_us_tribal_status(persons: pd.DataFrame) -> bool:
     """Whether the person table already carries the status, so nothing is drawn.
 
     A missing column, or a constant one, which looks like the engine's default,
-    carries no signal.
+    carries no signal. The stage draws by this rule, and the build asks it before
+    the stage runs, to tell the totals check whether the status came with the
+    base.
 
     Raises:
         SourceRuntimeError: If a column carries a signal and the two don't give
@@ -470,7 +484,7 @@ def with_us_tribal_status_inputs(frame: Frame, *, seed: int, time_period: int) -
     if frame.schema != US_SCHEMA:
         raise ValueError("US tribal-status inputs require the US schema.")
     person = frame.table("person")
-    if _carries_status(person):
+    if carries_us_tribal_status(person):
         return frame
 
     stage_person = copy_for_pandas_writes(person)
@@ -582,12 +596,14 @@ def us_tribal_status_signal_gate(frame: Frame) -> GateResult:
     )
 
 
-# The gate takes both of its thresholds from its entry in us/checks.json.
+# The gate takes both of its thresholds from its entries in us/checks.json.
 def us_tribal_status_totals_gate(
     frame: Frame,
     *,
     total_relative_tolerance: float,
     hispanic_standard_errors: float,
+    came_with_base: bool = False,
+    finished_file: bool = False,
 ) -> GateResult:
     """Hold each group's weighted total with the status near its target.
 
@@ -600,7 +616,52 @@ def us_tribal_status_totals_gate(
     the group would pass with nobody drawn; where it would, this check can't see
     a draw that misses the whole group. The details carry the report by State
     too, which never fails the check.
+
+    Args:
+        frame: The frame whose totals are held to the targets.
+        total_relative_tolerance: The distance every group may miss by.
+        hispanic_standard_errors: The standard errors group H may miss by.
+        came_with_base: Whether the base carried the status before the stage ran
+            (:func:`carries_us_tribal_status`), so nothing was drawn. Right after
+            the stage the check then judges nothing: it passes, and its details
+            say why and list the misses it would have reported.
+        finished_file: Whether the frame is the finished file at its delivered
+            weights. The check judges it wherever the status came from.
     """
+
+    measured = _measured_totals(
+        frame,
+        total_relative_tolerance=total_relative_tolerance,
+        hispanic_standard_errors=hispanic_standard_errors,
+        finished_file=finished_file,
+    )
+    details = {"status_came_with_base": bool(came_with_base), **measured.details}
+    if finished_file or not came_with_base:
+        return dataclasses.replace(measured, details=details)
+    return GateResult(
+        name=measured.name,
+        passed=True,
+        details={
+            **details,
+            "judged": False,
+            "why_not_judged": (
+                "The status came with the base, so the stage drew nothing. The "
+                "base's weights were fitted after its draw and can move the "
+                "totals, so this check judged nothing."
+            ),
+            "misses_not_judged": list(measured.failures),
+        },
+    )
+
+
+def _measured_totals(
+    frame: Frame,
+    *,
+    total_relative_tolerance: float,
+    hispanic_standard_errors: float,
+    finished_file: bool,
+) -> GateResult:
+    """The totals check's verdict, wherever the status came from."""
 
     name = "tribal_status_totals"
     person = frame.table("person")
@@ -666,7 +727,9 @@ def us_tribal_status_totals_gate(
         failures=tuple(failures),
         details={
             "groups": summary,
-            "medicaid_by_state": us_tribal_status_medicaid_by_state(frame),
+            "medicaid_by_state": us_tribal_status_medicaid_by_state(
+                frame, finished_file=finished_file
+            ),
         },
     )
 
@@ -702,20 +765,27 @@ def _state_codes(frame: Frame) -> np.ndarray:
     )
 
 
-def us_tribal_status_medicaid_by_state(frame: Frame) -> dict[str, object]:
+def us_tribal_status_medicaid_by_state(
+    frame: Frame, *, finished_file: bool = False
+) -> dict[str, object]:
     """People with the status who report Medicaid, by State: a report, not a check.
 
     It gives each State's weighted number and its share of the national number,
     and sets five States and the United States beside published counts. Where a
-    column it needs is missing, it says which.
+    column it needs is missing, it says which. ``finished_file`` says whether the
+    weights are the delivered ones, which the report names.
     """
 
     report: dict[str, object] = {
         "what_is_compared": (
             "The two numbers aren't the same thing. The published one counts IHS "
             "registrants in a year's Medicaid records. Ours counts people with the "
-            "drawn status who report Medicaid when interviewed, with weights from "
-            "before the final fit."
+            "drawn status who report Medicaid when interviewed, with "
+            + (
+                "the finished file's weights."
+                if finished_file
+                else "weights from before the final fit."
+            )
         ),
         "published_source": _IHS_REGISTRANTS_ON_MEDICAID_SOURCE,
     }
