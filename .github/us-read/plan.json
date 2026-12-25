@@ -1,0 +1,6 @@
+{
+"p0": {"counts": true},
+"p1": {"year": 2026, "cuts": 16, "runs": ["base", "lines"]},
+"p2": {"year": 2026, "cuts": 16, "runs": ["base", "lines+swap"]},
+"p3": {"year": 2024, "cuts": 16, "runs": ["base", "lines+swap"]}
+}
