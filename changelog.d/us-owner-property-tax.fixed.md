@@ -1,0 +1,1 @@
+US national builds now draw annual property tax for CPS homeowner households from the 2022 American Community Survey. This restores property tax on the survey half while preserving existing rent draws.

@@ -8,19 +8,17 @@ The archived pipeline used two primary sources for this family:
   and ``spm_unit_tenure_type``.  Measured assistance receipt also anchors
   ``takes_up_housing_assistance_if_eligible`` without adding unobserved
   recipients; and
-* the processed 2022 ACS public-use artifact supplied a 10-predictor rent
-  donor.  The archived QRF selected household heads, built a shared 10,000-row
-  sample for rent and real-estate taxes with target-specific allocation masks,
-  and placed annual ``pre_subsidy_rent`` on the CPS household head.
+* the processed 2022 ACS public-use artifact supplied annual rent and property
+  tax. The archived QRF selected household heads and used a shared 10,000-row
+  sample with target-specific allocation masks.
 
 Microcosm preserves those source semantics and uses its shared design-weighted
 QRF.  Weighting the ACS fit deliberately strengthens the retired
 implementation: the archived fit loaded ``household_weight`` but did not pass
-it through to microimpute.  Microcosm also conditions the ACS rent fit and
-prediction strictly on renter households (``tenure_type == "RENTED"``) and sets
-rent to zero for owner and no-cash-rent heads without calling the model, so
-homeowners cannot dilute the renter training sample or leak positive rent
-draws.  Likewise, the PUF-support housing-assistance QRF conditions both
+it through to microimpute. Separate nine-predictor forests draw rent for
+renter heads and property tax for owner heads. Each uses up to 10,000
+unallocated observations from its own tenure group. Everyone else gets zero
+for that target. The PUF-support housing-assistance QRF conditions both
 training and prediction strictly on renter SPM units
 (``spm_unit_tenure_type == "RENTER"``) and sets non-renter PUF SPM units to
 ``False`` without calling the model, so homeowners cannot receive leaked
@@ -112,7 +110,10 @@ HOUSING_TAKE_UP_ARCHIVED_HUD_ETL_URL = (
 )
 
 US_HOUSING_INPUTS_STAGE_NAME = "acs_rent"
-US_HOUSING_PERSON_OUTPUT_COLUMNS: tuple[str, ...] = ("pre_subsidy_rent",)
+US_HOUSING_PERSON_OUTPUT_COLUMNS: tuple[str, ...] = (
+    "pre_subsidy_rent",
+    "real_estate_taxes",
+)
 US_HOUSING_HOUSEHOLD_OUTPUT_COLUMNS: tuple[str, ...] = ("tenure_type",)
 US_HOUSING_SPM_UNIT_OUTPUT_COLUMNS: tuple[str, ...] = (
     "receives_housing_assistance",
@@ -172,6 +173,7 @@ ACS_RENT_PREDICTORS: tuple[str, ...] = (
     "household_size",
 )
 _ACS_RENT_TENURE_FILTER = "RENTED"
+_ACS_OWNER_TENURE_FILTER = "OWNED_WITH_MORTGAGE"
 _SPM_HOUSING_ASSISTANCE_TENURE_FILTER = "RENTER"
 _DONOR_WEIGHT_COLUMN = "household_weight"
 _DONOR_ALLOCATION_COLUMN = "rent_is_allocated"
@@ -182,6 +184,9 @@ _DEFAULT_N_ESTIMATORS = 100
 US_HOUSING_ASSISTANCE_PUF_N_ESTIMATORS = 100
 US_HOUSING_ASSISTANCE_PUF_MAX_TRAIN_SAMPLES = 5_000
 _RENT_SHARE_BAND = (0.05, 0.25)
+# Allow up to one owner in five to pay nothing, and allow all-positive small
+# samples. Verify this range on the pinned donor before drawing from it.
+_OWNER_TAX_SHARE_BAND = (0.80, 1.0)
 _HOUSING_ASSISTANCE_SHARE_BAND = (0.005, 0.08)
 
 _HOUSEHOLD_TENURE_MAP = {
@@ -310,13 +315,12 @@ def load_acs_2022_rent_donor(
     *,
     expected_sha256: str | None = ACS_2022_RENT_ARTIFACT_SHA256,
 ) -> pd.DataFrame:
-    """Load the archived processed ACS 2022 household-head rent donor.
+    """Load the archived ACS 2022 household-head rent and property tax donor.
 
     The loader reads entity arrays directly, aligns household variables through
     ``person_household_id``, collapses ACS owned-outright tenure to the CPS
     tenure enum, and retains only household heads.  The archived allocation
-    flags remain attached so the renter-only rent QRF trains exclusively on
-    unallocated renter households.
+    flags let each forest train on unallocated observations of its target.
     """
 
     import h5py
@@ -478,6 +482,23 @@ def load_acs_2022_rent_donor(
         raise ValueError(
             "ACS 2022 rent donor has no unallocated real-estate-tax observations."
         )
+    if expected_sha256 == ACS_2022_RENT_ARTIFACT_SHA256:
+        # A cached frame must pass the same gate without reopening the donor.
+        # Check its fixed band against all eligible owners before subsampling.
+        owners = (
+            donor["tenure_type"].eq(_ACS_OWNER_TENURE_FILTER)
+            & ~donor[_DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN]
+        )
+        weights = donor.loc[owners, _DONOR_WEIGHT_COLUMN]
+        positive = donor.loc[owners, _DONOR_REAL_ESTATE_TAX_COLUMN].gt(0)
+        total = weights.sum()
+        share = weights[positive].sum() / total if total else 0.0
+        low, high = _OWNER_TAX_SHARE_BAND
+        if not low <= share <= high:
+            raise ValueError(
+                f"ACS 2022 real_estate_taxes positive owner share {share:.3f} "
+                f"outside plausibility band [{low}, {high}]."
+            )
     return donor
 
 
@@ -748,9 +769,6 @@ def _recipient_head_features(
     all_features["household_size"] = pd.Series(head_ids).map(size_by_id).to_numpy()
     all_features.index = head_ids
     aligned = all_features.reindex(household_ids)
-    renter_mask = (
-        aligned["tenure_type"].astype(str).eq(_ACS_RENT_TENURE_FILTER).to_numpy()
-    )
     for column in set(ACS_RENT_PREDICTORS) - set(_ACS_CATEGORICAL_PREDICTORS):
         numeric = pd.to_numeric(aligned[column], errors="coerce").to_numpy(
             dtype=np.float64
@@ -760,7 +778,11 @@ def _recipient_head_features(
                 f"US housing recipient predictor {column!r} contains nonfinite values."
             )
         aligned[column] = numeric
-    return aligned.loc[:, list(ACS_RENT_PREDICTORS)], renter_mask, head_mask
+    return (
+        aligned.loc[:, list(ACS_RENT_PREDICTORS)],
+        aligned["tenure_type"].to_numpy(),
+        head_mask,
+    )
 
 
 def _encode_acs_predictors(
@@ -784,12 +806,12 @@ def _encode_acs_predictors(
         unknown = sorted(set(prediction_values.unique()) - set(levels))
         if unknown:
             raise ValueError(
-                f"ACS rent recipient {column!r} has donor-unsupported value(s): "
+                f"ACS housing recipient {column!r} has donor-unsupported value(s): "
                 f"{unknown}."
             )
         if not levels:
             raise ValueError(
-                f"ACS rent donor categorical predictor {column!r} is empty."
+                f"ACS housing donor categorical predictor {column!r} is empty."
             )
         for level in levels[1:]:
             dummy = f"{column}__{level}"
@@ -822,20 +844,24 @@ def _archived_training_rng(*, salt: str | None = None) -> np.random.Generator:
     return np.random.default_rng(int(_stable_string_hash(key)) % (2**63))
 
 
-def _sample_renter_training_rows(donor: pd.DataFrame) -> pd.DataFrame:
-    """Select up to ``_MAX_TRAIN_SAMPLES`` unallocated ACS renter rows."""
+def _sample_acs_training_rows(
+    donor: pd.DataFrame, *, target: str, tenure: str, allocation: str
+) -> pd.DataFrame:
+    """Sample unallocated heads in the target tenure, including genuine zeros."""
 
-    renter_mask = (
-        donor["tenure_type"].astype(str).eq(_ACS_RENT_TENURE_FILTER).to_numpy()
-        & np.isfinite(donor["rent"].to_numpy(dtype=np.float64))
-        & ~donor[_DONOR_ALLOCATION_COLUMN].astype(bool).to_numpy()
+    eligible = (
+        donor["tenure_type"].astype(str).eq(tenure).to_numpy()
+        & np.isfinite(donor[target].to_numpy(dtype=np.float64))
+        & ~donor[allocation].astype(bool).to_numpy()
     )
-    positions = np.flatnonzero(renter_mask)
+    positions = np.flatnonzero(eligible)
     if not len(positions):
-        raise ValueError("ACS rent donor has no unallocated renter training rows.")
+        raise ValueError(
+            f"ACS {target} donor has no unallocated {tenure} training rows."
+        )
     if len(positions) > _MAX_TRAIN_SAMPLES:
         positions = np.asarray(
-            _archived_training_rng(salt="rent").choice(
+            _archived_training_rng(salt=target).choice(
                 positions,
                 size=_MAX_TRAIN_SAMPLES,
                 replace=False,
@@ -859,78 +885,89 @@ def impute_us_pre_subsidy_rent(
     zero rent without entering the QRF.
     """
 
+    return _draw_acs_head_amount(
+        frame,
+        donor,
+        _recipient_head_features(frame),
+        seed=seed,
+        n_estimators=n_estimators,
+    )
+
+
+def _draw_acs_head_amount(
+    frame: Frame,
+    donor: pd.DataFrame,
+    heads: tuple[pd.DataFrame, np.ndarray, np.ndarray],
+    *,
+    seed: int,
+    n_estimators: int,
+    target: str = "rent",
+    tenure: str = _ACS_RENT_TENURE_FILTER,
+    allocation: str = _DONOR_ALLOCATION_COLUMN,
+) -> np.ndarray:
+    """Fit one tenure-specific forest and match draws to heads by household ID."""
+
+    features, tenures, head_mask = heads
+    eligible = tenures == tenure
+    if not eligible.any():
+        return np.zeros(frame.n("person"), dtype=np.float64)
     required = (
         *ACS_RENT_PREDICTORS,
         "tenure_type",
-        "rent",
-        _DONOR_ALLOCATION_COLUMN,
+        target,
+        allocation,
         _DONOR_WEIGHT_COLUMN,
     )
     missing = [column for column in required if column not in donor.columns]
     if missing:
-        raise ValueError(f"ACS rent donor table missing column(s): {missing}.")
-    features, renter, head_mask = _recipient_head_features(frame)
-    predicted = np.zeros(len(features), dtype=np.float64)
-    if renter.any():
-        fit_frame = _sample_renter_training_rows(donor.loc[:, required].copy())
-        for column in (
-            *(
-                predictor
-                for predictor in ACS_RENT_PREDICTORS
-                if predictor not in _ACS_CATEGORICAL_PREDICTORS
-            ),
-            "rent",
-            _DONOR_WEIGHT_COLUMN,
-        ):
-            fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
-            if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
-                raise ValueError(
-                    f"ACS rent donor column {column!r} contains nonfinite values."
-                )
-        if (fit_frame["rent"] < 0.0).any():
-            raise ValueError("ACS rent donor contains negative rent values.")
-        if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
-            raise ValueError("ACS rent donor weights must be nonnegative.")
-        if float(fit_frame[_DONOR_WEIGHT_COLUMN].sum()) <= 0.0:
-            raise ValueError("ACS rent donor sampled weights sum to zero.")
+        raise ValueError(f"ACS {target} donor table missing column(s): {missing}.")
+    fit_frame = _sample_acs_training_rows(
+        donor.loc[:, required], target=target, tenure=tenure, allocation=allocation
+    )
+    for column in (*ACS_RENT_PREDICTORS, target, _DONOR_WEIGHT_COLUMN):
+        if column in _ACS_CATEGORICAL_PREDICTORS:
+            continue
+        fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
+        if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
+            raise ValueError(
+                f"ACS {target} donor column {column!r} contains nonfinite values."
+            )
+    if (fit_frame[target] < 0.0).any():
+        raise ValueError(f"ACS {target} donor contains negative {target} values.")
+    if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
+        raise ValueError(f"ACS {target} donor weights must be nonnegative.")
+    if float(fit_frame[_DONOR_WEIGHT_COLUMN].sum()) <= 0.0:
+        raise ValueError(f"ACS {target} donor sampled weights sum to zero.")
 
-        global QRF
-        if QRF is None:
-            from importlib import import_module
+    global QRF
+    if QRF is None:
+        from importlib import import_module
 
-            QRF = import_module("microcosm.fit").QRF
-        renter_features = features.loc[renter]
-        encoded_training, encoded_features, encoded_predictors = _encode_acs_predictors(
-            fit_frame,
-            renter_features,
-        )
-        encoded_training["rent"] = fit_frame["rent"].to_numpy(dtype=np.float64)
-        encoded_training[_DONOR_WEIGHT_COLUMN] = fit_frame[
-            _DONOR_WEIGHT_COLUMN
-        ].to_numpy(dtype=np.float64)
-        fitted = QRF(n_estimators=int(n_estimators), seed=int(seed)).fit(
-            encoded_training,
-            predictors=list(encoded_predictors),
-            targets=["rent"],
-            weights=_DONOR_WEIGHT_COLUMN,
-        )
-        renter_predicted = pd.to_numeric(
-            fitted.predict(encoded_features)["rent"], errors="coerce"
-        ).to_numpy(dtype=np.float64)
-        if not np.isfinite(renter_predicted).all():
-            raise ValueError("ACS rent QRF produced nonfinite predictions.")
-        predicted[renter] = np.maximum(renter_predicted, 0.0)
-    # ``features`` follows the household table, and the person table need not
-    # list heads in that order, so match each draw to its head by household id.
-    rent_by_household = pd.Series(predicted, index=features.index)
+        QRF = import_module("microcosm.fit").QRF
+    training, recipients, predictors = _encode_acs_predictors(
+        fit_frame, features.loc[eligible]
+    )
+    for column in (target, _DONOR_WEIGHT_COLUMN):
+        training[column] = fit_frame[column].to_numpy(dtype=np.float64)
+    fitted = QRF(n_estimators=int(n_estimators), seed=int(seed)).fit(
+        training,
+        predictors=list(predictors),
+        targets=[target],
+        weights=_DONOR_WEIGHT_COLUMN,
+    )
+    draws = pd.to_numeric(fitted.predict(recipients)[target], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    if not np.isfinite(draws).all():
+        raise ValueError(f"ACS {target} QRF produced nonfinite predictions.")
+    # Heads need not appear in household order. Nonrecipients get exact zero.
+    by_household = pd.Series(np.maximum(draws, 0.0), index=recipients.index)
     head_household_ids = frame.table("person")["person_household_id"].to_numpy()[
         head_mask
     ]
-    person_rent = np.zeros(frame.n("person"), dtype=np.float64)
-    person_rent[head_mask] = rent_by_household.loc[head_household_ids].to_numpy(
-        dtype=np.float64
-    )
-    return person_rent
+    amounts = np.zeros(frame.n("person"), dtype=np.float64)
+    amounts[head_mask] = by_household.reindex(head_household_ids, fill_value=0.0)
+    return amounts
 
 
 def _person_puf_predictors(
@@ -1294,9 +1331,9 @@ def with_us_housing_inputs(
     """Materialize source-backed housing and tenure inputs on a US frame.
 
     A frame that already passes the signal gate returns unchanged. Any other
-    frame gets all five inputs again: ``H_TENURE``, ``SPM_CAPHOUSESUB`` and
-    ``SPM_TENMORTSTATUS`` supply tenure and assistance, and the ACS rent model
-    draws ``pre_subsidy_rent`` for renter heads. Callers gate the result.
+    frame gets all six inputs again. ASEC supplies tenure and assistance.
+    Separate ACS models draw rent for renter heads and property tax for owner
+    heads in 2022 dollars. Callers gate the result.
     """
 
     if frame.schema != US_SCHEMA:
@@ -1306,13 +1343,25 @@ def with_us_housing_inputs(
     if us_housing_inputs_signal_gate(frame).passed:
         return frame
     carried = derive_us_housing_inputs(frame)
-    rent = impute_us_pre_subsidy_rent(
+    heads = _recipient_head_features(carried)
+    rent = _draw_acs_head_amount(
+        carried, acs_rent_donor, heads, seed=seed, n_estimators=n_estimators
+    )
+    # Leave rent on the original build seed. Use a dedicated stream for #2242.
+    tax_seed = np.random.SeedSequence([int(seed), 2242]).generate_state(1)[0]
+    taxes = _draw_acs_head_amount(
         carried,
         acs_rent_donor,
-        seed=int(seed),
-        n_estimators=int(n_estimators),
+        heads,
+        seed=int(tax_seed),
+        n_estimators=n_estimators,
+        target=_DONOR_REAL_ESTATE_TAX_COLUMN,
+        tenure=_ACS_OWNER_TENURE_FILTER,
+        allocation=_DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN,
     )
-    return carried.with_columns("person", pre_subsidy_rent=rent)
+    return carried.with_columns(
+        "person", pre_subsidy_rent=rent, real_estate_taxes=taxes
+    )
 
 
 def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
@@ -1346,6 +1395,32 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
     person_tenure = person["person_household_id"].map(tenure_by_household)
     nonrenter_positive = (
         positive_rent & ~person_tenure.eq(_ACS_RENT_TENURE_FILTER).to_numpy()
+    )
+
+    # Tax-file clones use SPM tenure and allocate a tax-unit amount across
+    # people. Neither their placement nor their weight belongs in this check.
+    survey = np.ones(len(person), dtype=bool)
+    if has_support_role_metadata(person, entity="person"):
+        survey = (
+            support_role_series(person, entity="person")
+            .eq(BASE_ASEC_SUPPORT_CHANNEL)
+            .to_numpy()
+        )
+    taxes = pd.to_numeric(person["real_estate_taxes"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    positive_tax = survey & np.isfinite(taxes) & (taxes > 0.0)
+    owner = person_tenure.eq(_ACS_OWNER_TENURE_FILTER).to_numpy()
+    household_ids = household["household_id"]
+    membership = person["person_household_id"]
+    survey_owners = household_ids.isin(membership[survey & owner]).to_numpy()
+    paying_owners = household_ids.isin(
+        membership[positive_tax & owner & head]
+    ).to_numpy()
+    weights = np.asarray(frame.resolve_weights("household").values, dtype=np.float64)
+    owner_weight = float(weights[survey_owners].sum())
+    tax_share = (
+        float(weights[paying_owners].sum()) / owner_weight if owner_weight > 0 else 0.0
     )
 
     receives, receives_missing, receives_invalid = _strict_boolean_signal(
@@ -1398,6 +1473,18 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         "pre_subsidy_rent_share_band": list(_RENT_SHARE_BAND),
         "pre_subsidy_rent_total": float(np.nansum(rent * person_weights)),
         "pre_subsidy_rent_unweighted_total": float(np.nansum(rent)),
+        "real_estate_taxes_owner_share": tax_share,
+        "real_estate_taxes_owner_share_band": list(_OWNER_TAX_SHARE_BAND),
+        "nonfinite_real_estate_taxes": int(
+            np.count_nonzero(survey & ~np.isfinite(taxes))
+        ),
+        "negative_real_estate_taxes": int(np.count_nonzero(survey & (taxes < 0))),
+        "positive_real_estate_taxes_nonhead": int(
+            np.count_nonzero(positive_tax & ~head)
+        ),
+        "positive_real_estate_taxes_nonowner": int(
+            np.count_nonzero(positive_tax & ~owner)
+        ),
         "housing_assistance_share": receives_share,
         "housing_assistance_share_band": list(_HOUSING_ASSISTANCE_SHARE_BAND),
         "housing_assistance_receipt_missing_count": receives_missing,
@@ -1429,8 +1516,10 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
 
 
 def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
-    """Require plausible non-default signal for all five restored inputs.
+    """Require plausible non-default signal for all six restored inputs.
 
+    Survey property tax may sit only on owner heads. Check its positive
+    share among survey owner households using household weights.
     Positive rent may sit only on the head of a renter household. Rent written
     to anyone in an owner or no-cash-rent household fails; rent moved from one
     renter household's head to another's passes. Housing assistance may sit
@@ -1501,6 +1590,16 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
         ("negative_rent", "negative pre_subsidy_rent"),
         ("positive_rent_nonhead", "positive rent on non-head people"),
         ("positive_rent_nonrenter", "positive rent outside renter households"),
+        ("nonfinite_real_estate_taxes", "nonfinite survey real_estate_taxes"),
+        ("negative_real_estate_taxes", "negative survey real_estate_taxes"),
+        (
+            "positive_real_estate_taxes_nonhead",
+            "positive real_estate_taxes on survey non-heads",
+        ),
+        (
+            "positive_real_estate_taxes_nonowner",
+            "positive real_estate_taxes outside survey owner households",
+        ),
         ("housing_assistance_nonrenter", "housing assistance outside renter SPM units"),
     ):
         count = int(summary[key])
@@ -1511,6 +1610,11 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
             "pre_subsidy_rent_share",
             "pre_subsidy_rent_share_band",
             "positive pre-subsidy-rent share",
+        ),
+        (
+            "real_estate_taxes_owner_share",
+            "real_estate_taxes_owner_share_band",
+            "positive real_estate_taxes share among survey owner households",
         ),
         (
             "housing_assistance_share",
