@@ -8,7 +8,7 @@ quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.js
 holds the donor money declaration, with a no-ageing copy beside it.
 earnings_bands.json holds the annual pay bands, which be.earnings.map reads. The
 pay runs go to tools/be_pay_scenarios.json, outside the package. The job step's rows
-come only with a feed that holds ONSS's table 6, which the pinned one doesn't.
+come only with a feed that holds ONSS's table 6. The pinned one does.
 
 The policy year is 2025. The Belgium session decided it on Max's delegation
 (d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
