@@ -129,6 +129,11 @@ STARTING = (
     "Starting weights treat each surveyed household alike, as be.create does. Here "
     "they add up to the same number of people as the US weights."
 )
+TWO_FILES = (
+    "Class sizes at starting weights are always withheld here. The report after a build "
+    "counts the same people at the same weights, so the two files together could give "
+    "the size of a small group."
+)
 UNCOVERED = (
     "No rule covers people with a reason and no dollars. If there is even one, no mark "
     "is measured."
@@ -584,6 +589,15 @@ def pension_counts(person, household, *, rates, source, internal=False):
     }
     if not internal:
         withhold(book.entries, count)
+        report["notes"].append(TWO_FILES)
+        for cell in cells if cells != NOT_MEASURED else []:
+            for row in cell["classes"]:
+                for key in row:
+                    if (
+                        key.endswith("_at_starting_weights")
+                        and row[key] != NOT_MEASURED
+                    ):
+                        row[key] = WITHHELD
     return report
 
 

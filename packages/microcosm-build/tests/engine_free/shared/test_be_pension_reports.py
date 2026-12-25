@@ -399,6 +399,29 @@ def test_a_cells_people_and_percents_give_no_two_small_classes(few):
     assert min(sizes[name] for name in ("11", "12", "of_99", "14")) > 0
 
 
+def test_the_public_check_shares_no_weights_with_the_report():
+    """The report has the same people at starting weights, and could complete a sum."""
+    people = [
+        {"sex": sex, "age": age, "reason": reason}
+        for sex, age in product(SEXES, BANDS.values())
+        for reason in (0, 1)
+        for _ in range(1_000)
+    ]
+    public, full = (_count(people, internal=internal) for internal in (False, True))
+    for found, hidden in ((public, True), (full, False)):
+        rows = [row for cell in found["cells"] for row in cell["classes"]]
+        starting = {
+            key: [row[key] for row in rows]
+            for key in ("people_at_starting_weights", "percent_at_starting_weights")
+        }
+        for values in starting.values():
+            assert len(values) == 10 * 3 + 2 * 8
+            assert all((value == HIDDEN) is hidden for value in values)
+        assert (check.TWO_FILES in found["notes"]) is hidden
+        # The marks' own weights stay.
+        assert rows[0]["percent_at_us_weights"] == 50
+
+
 def _failed(found):
     return [
         name for name, mark in found["marks"].items() if mark["verdict"] == "failed"
@@ -615,8 +638,8 @@ def test_the_count_withholds_cells_under_1000_rows(rows, shown):
     assert (lines["female__60_64"]["distance"] != HIDDEN) == shown
     row = found["cells"][0]["classes"][0]
     for name in ("people", "percent"):
-        for at in ("us", "starting"):
-            assert (row[f"{name}_at_{at}_weights"] != HIDDEN) == shown
+        assert (row[f"{name}_at_us_weights"] != HIDDEN) == shown
+        assert row[f"{name}_at_starting_weights"] == HIDDEN
     # Both totals from 65 are shown. With them, a sex's total or the men of 60 to 64
     # would give the women of 60 to 64 back.
     hidden = {
