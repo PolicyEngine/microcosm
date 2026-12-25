@@ -103,8 +103,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Counting the largest US capital gains once moves it again the same way,
     # through puf_capital_gains_tail's and puf_support's. Each fix's new site
     # joins only legacy-v1.1, which this fixture doesn't select.
+    # Splitting an untyped US benefit in quarters again moves it again through
+    # puf_support's attested bytes.
     assert first.spec_sha256 == (
-        'c8d361283e94955876896e814aa6788c6f426b308dbe51bb1c7e05147537bd55'
+        'da74601a12dd845e9d63ed1bc4588fbd8519a3dceb581aeec5a584144cb9d98b'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
