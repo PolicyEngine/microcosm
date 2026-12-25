@@ -468,6 +468,80 @@ entries:
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
   - entity: person
+    column: is_american_indian_or_alaska_native_for_medicaid_ce
+    fill_value: "False"
+    spines: [acs_2024_1yr]
+    rows: "every ACS person"
+    summary: >-
+      A drawn stand-in for the exemption of American Indians and Alaska Natives from
+      Medicaid's work requirement (tribal_status, microcosm#1657), never a statement
+      about anyone's tribal membership. The national file carries it; ACS rows lack it
+      until the second pull request for microcosm#1657 draws it there and removes this
+      entry.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: understates
+        note: >-
+          No effect for 2024. policyengine-us applies Medicaid's work requirement from
+          2027 (gov.hhs.medicaid.eligibility.work_requirements.applies). From then, an
+          ACS adult the law exempts must meet the requirement, unless another exemption
+          applies, such as reported Indian Health Service coverage
+          (medicaid_work_requirement_eligible).
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: mixed
+        via: [medicaid]
+        note: >-
+          No effect for 2024, and none in practice from 2027: an adult the Medicaid note
+          above leaves without Medicaid fails only the work requirement, which bars the
+          Marketplace too (is_medicaid_ineligible_due_to_work_requirement in
+          gov.aca.ineligible_coverage). Kept known_bias because REVIEWED_FILL_COUPLINGS
+          requires it wherever Medicaid is.
+      - programs: [lifeline]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
+        note: >-
+          Only through Medicaid enrollment, which confers categorical eligibility
+          (gov.fcc.lifeline.categorical_eligibility), so from 2027, and only where the
+          household qualifies by neither its income nor another program.
+      - programs: [chip, wic]
+        verdict: harmless
+        note: >-
+          CHIP reads Medicaid eligibility, and WIC reads Medicaid enrollment, only for
+          children and for pregnant and postpartum people, whom the work requirement
+          exempts by age, pregnancy or a young child.
+      - programs: [school_meals, snap]
+        verdict: harmless
+        note: >-
+          Reached only through state supplements to SSI that require Medicaid enrollment
+          (medicaid_enrolled_for_ssi_state_supplement, in Indiana, Kansas, Ohio and
+          Utah) and count as income. Their recipients are aged, blind or disabled, so
+          the work requirement doesn't apply to them.
+      - programs: [state_benefits]
+        verdict: harmless
+        note: >-
+          Its routes are the state supplements to SSI in the note above, California's
+          CVRP, whose increased rebate needs a purchased-vehicle amount
+          (ca_cvrp_vehicle_rebate_amount), and California CARE, whose discounts need an
+          electricity or gas expense. No stage writes either, so both pay nothing on
+          these files.
+      - programs: [ctc, eitc, general_assistance, head_start, housing_assistance, ssi,
+          tanf]
+        verdict: harmless
+        note: >-
+          Reached only through payments and premiums that enter household net income, and
+          from there through the behavioral responses (labor_supply_behavioral_response
+          and capital_gains_behavioral_response, which read household_net_income), which
+          return 0 before reading anything in an engine pass without a reform, the
+          2020-only charitable deduction for non-itemizers
+          (charitable_contributions_ald) and the contributed COLA means test
+          (social_security_cola_means_test_withheld), which is off by default; inert.
+  - entity: person
     column: is_enrolled_at_least_half_time_for_american_opportunity_credit
     fill_value: "False"
     spines: [acs_2024_1yr]
@@ -611,6 +685,92 @@ entries:
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
           in an engine pass without a reform; inert.
+  - entity: person
+    column: is_snap_abawd_indian_exempt
+    fill_value: "False"
+    spines: [acs_2024_1yr]
+    rows: "every ACS person"
+    summary: >-
+      A drawn stand-in for the exemption of Indians, Urban Indians and California Indians
+      from SNAP's time limit (tribal_status, microcosm#1657), never a statement about
+      anyone's tribal membership. The national file carries it; ACS rows lack it until
+      the second pull request for microcosm#1657 draws it there and removes this entry.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [snap]
+        verdict: known_bias
+        direction: understates
+        note: >-
+          No effect for 2024. The exemption starts with P.L. 119-21, on 4 July 2025
+          (gov.usda.snap.work_requirements.abawd.in_effect), which the engine's monthly
+          rule reads from August 2025, and later in California. From then, an ACS adult
+          the law exempts who works too few hours and has no other exemption is left out
+          of the SNAP unit (is_snap_excluded_member).
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: mixed
+        via: [snap]
+        note: >-
+          No effect for 2024. Medicaid reads the exemption only through the
+          community-engagement pass-through, and policyengine-us applies Medicaid's work
+          requirement from 2027. From then, an adult whose understated SNAP falls to zero
+          loses that pass-through, so Medicaid is understated. It is overstated for an
+          adult aged 60 to 64 whose household still receives SNAP: the pass-through goes
+          to people subject to the time limit (is_subject_to_snap_abawd), and at False
+          they count as subject to it.
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: mixed
+        via: [medicaid]
+        note: >-
+          No effect for 2024, and none in practice from 2027: an adult the Medicaid note
+          above leaves without Medicaid, or gives it to, differs only in the work
+          requirement, and failing that bars the Marketplace too
+          (is_medicaid_ineligible_due_to_work_requirement in
+          gov.aca.ineligible_coverage). Kept known_bias because REVIEWED_FILL_COUPLINGS
+          requires it wherever Medicaid is.
+      - programs: [lifeline, school_meals, wic]
+        verdict: known_bias
+        direction: understates
+        via: [snap]
+        note: >-
+          Only through SNAP receipt, which confers categorical or adjunctive eligibility,
+          and only where the understated SNAP falls to zero. The time limit doesn't
+          apply in a unit with a child under 14, so school meals move only for units
+          whose students are 14 or older, and WIC only for a pregnant person's unit
+          without a child.
+      - programs: [head_start]
+        verdict: harmless
+        note: >-
+          SNAP receipt confers categorical eligibility, but the time limit doesn't apply
+          in a unit with a child under 14 (has_snap_abawd_household_child), and every
+          child in Head Start is younger.
+      - programs: [chip]
+        verdict: harmless
+        note: >-
+          CHIP reads Medicaid eligibility only for children and for pregnant and
+          postpartum people, whom Medicaid's work requirement exempts.
+      - programs: [state_benefits]
+        verdict: harmless
+        note: >-
+          SNAP receipt confers eligibility for California CARE, and Los Angeles's
+          EZ-SAVE counts SNAP as income. Both discount an electricity or gas expense,
+          which no stage writes, so they pay nothing on these files. The state
+          supplements to SSI that require Medicaid enrollment go to aged, blind or
+          disabled people, and are calculated without the SNAP pass-through
+          (medicaid_enrolled_for_ssi_state_supplement).
+      - programs: [ctc, eitc, general_assistance, housing_assistance, ssi, tanf]
+        verdict: harmless
+        note: >-
+          Reached only through payments and premiums that enter household net income, and
+          from there through the behavioral responses (labor_supply_behavioral_response
+          and capital_gains_behavioral_response, which read household_net_income), which
+          return 0 before reading anything in an engine pass without a reform, the
+          2020-only charitable deduction for non-itemizers
+          (charitable_contributions_ald) and the contributed COLA means test
+          (social_security_cola_means_test_withheld), which is off by default; inert.
   - entity: person
     column: other_health_insurance_premiums
     fill_value: "0"

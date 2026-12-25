@@ -10733,6 +10733,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
+    # microcosm#1657: the drawn stand-in for the work rules' exemptions, which
+    # the national file carries and ACS rows lack.
+    ("person", "is_american_indian_or_alaska_native_for_medicaid_ce"),
+    ("person", "is_snap_abawd_indian_exempt"),
     # The tax-unit inputs policyengine-us 2.180.7 adds (microcosm#1985),
     # unsubsidized Marketplace take-up and the four price-response inputs,
     # are no reviewed fill: the ACS ACA stage assigns them at materialize

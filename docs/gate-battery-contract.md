@@ -617,7 +617,7 @@ does not clear its declared five-times positive-mass target
 
 A full national build is a release candidate; a sample build
 (`--sample-receipt`) is not. It is a reduced build with its receipt's
-sampled fraction, so a measured failure of one of the 33 entries of the
+sampled fraction, so a measured failure of one of the 34 entries of the
 part that declare `size_dependent` is recorded with its class and reason and
 does not stop it; the flag waives nothing. The release checks are four
 entries of one stage, evaluated one after another on the same solve

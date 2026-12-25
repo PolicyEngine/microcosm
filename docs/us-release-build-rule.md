@@ -1569,8 +1569,8 @@ It differs from a full build in these ways:
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
 - Checks. A measured failure of an entry of `us/checks.json` that declares
-  `size_dependent` is recorded and does not fail the build. 33 entries of the
-  `national` part do, each with its reason: 23 whose verdict can change with
+  `size_dependent` is recorded and does not fail the build. 34 entries of the
+  `national` part do, each with its reason: 24 whose verdict can change with
   about twenty times fewer households, and 10 of class `unclear`, whose
   dependence on the household count the code does not settle (the full-file
   value that decides them is not recorded). Every other entry fails a sample

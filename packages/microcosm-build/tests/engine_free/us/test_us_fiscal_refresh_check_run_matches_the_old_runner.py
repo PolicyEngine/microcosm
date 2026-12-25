@@ -66,9 +66,15 @@ _RECORDED = json.loads(
         / "us_national_check_outcomes_before_stage_by_stage.json"
     ).read_text()
 )
-#: The entries task 2.1 · 4 added after the recording.
+#: The entries added after the recording: task 2.1 · 4's two and the tribal
+#: status's two (microcosm#1657).
 _ADDED_AFTER_THE_RECORDING = frozenset(
-    {"us_national_ledger_feed_pin", "us_national_dollar_target_aging"}
+    {
+        "us_national_ledger_feed_pin",
+        "us_national_dollar_target_aging",
+        "us_national_tribal_status",
+        "us_national_tribal_status_totals",
+    }
 )
 #: The waiver settings task 2.1 · 4 kept, and the entries each waives.
 _KEPT_WAIVERS = {

@@ -85,6 +85,7 @@ EXPECTED_LEGACY_V1_SITES = {
     "survey_sample_asec",
     "tanf_take_up_assignment",
     "torch_calibration_reseed",
+    "tribal_status_assignment",
     "weeks_unemployed_training_cap",
     "wic_claim_assignment",
     "workers_compensation_training_cap",
@@ -167,6 +168,7 @@ AUDITED_SOURCE_BY_SITE = {
     "pregnancy_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/pregnancy.py",
     "wic_claim_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/wic_claim.py",
     "snap_discretionary_exemption_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/snap_discretionary_exemption.py",
+    "tribal_status_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/tribal_status.py",
     **dict.fromkeys(
         (
             "immigration_ead_workers_assignment",

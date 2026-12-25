@@ -26,6 +26,7 @@ import microcosm.build.us_runtime.snap_take_up as snap_take_up
 import microcosm.build.us_runtime.source_runtime as source_runtime
 import microcosm.build.us_runtime.ssi_take_up as ssi_take_up
 import microcosm.build.us_runtime.take_up as take_up
+import microcosm.build.us_runtime.tribal_status as tribal_status
 import microcosm.build.us_runtime.wic_claim as wic_claim
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 
@@ -99,6 +100,13 @@ _DRAWS = {
             _PERSONS, seed=seed
         ),
         "snap_abawd_discretionary_exemption",
+        _KEYS,
+    ),
+    "tribal_status": (
+        lambda seed: tribal_status._stable_household_draws(
+            pd.DataFrame({"person_household_id": [5, 1, 3]}), seed=seed
+        ),
+        "tribal_status",
         _KEYS,
     ),
     "pregnancy": (

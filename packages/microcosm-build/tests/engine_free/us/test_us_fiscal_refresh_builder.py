@@ -9888,6 +9888,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
     monkeypatch.setattr(
         builder,
+        "with_us_tribal_status_inputs",
+        lambda frame, *, seed, time_period: frame,
+    )
+    monkeypatch.setattr(
+        builder,
         "us_take_up_signal_gate",
         lambda frame: builder.GateResult(
             name="take_up_signal",
@@ -10090,6 +10095,24 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "us_snap_discretionary_exemption_signal_gate",
         lambda frame, **_thresholds: builder.GateResult(
             name="snap_discretionary_exemption_signal",
+            passed=True,
+            details={"checked": True},
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_tribal_status_signal_gate",
+        lambda frame: builder.GateResult(
+            name="tribal_status_signal",
+            passed=True,
+            details={"checked": True},
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_tribal_status_totals_gate",
+        lambda frame, **_thresholds: builder.GateResult(
+            name="tribal_status_totals",
             passed=True,
             details={"checked": True},
         ),
@@ -26207,7 +26230,7 @@ _SAMPLED_BASE_BYTES = b"sampled base"
 _SAMPLED_HOUSEHOLDS = 9_000
 
 #: The entries whose failure a sample build lets through, by the class each
-#: declares: 23 whose verdict depends on the number of households, and 10
+#: declares: 24 whose verdict depends on the number of households, and 10
 #: whose dependence the code does not settle. The two exact-k entries declare
 #: nothing, since a sample build cannot run --exact-k.
 _SAMPLE_SIZE_DEPENDENT_ENTRIES = (
@@ -26219,6 +26242,7 @@ _SAMPLE_SIZE_DEPENDENT_ENTRIES = (
     "us_national_casualty_loss",
     "us_national_retirement_distributions",
     "us_national_reported_coverage_vintage",
+    "us_national_tribal_status_totals",
     "us_national_ssi_take_up",
     "us_national_medicaid_take_up",
     "us_national_snap_state_take_up",

@@ -201,7 +201,7 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 80
+    assert len(_STAGES) == 82
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
     for stage in _STAGES:
         if stage != NATIONAL_RELEASE_CHECKS_STAGE:
