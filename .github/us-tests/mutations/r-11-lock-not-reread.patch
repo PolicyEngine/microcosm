@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a driver whose lock another start took after it wrote its pid stops
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+index 77f3970..2396472 100755
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1027,7 +1027,6 @@ fi
+ # second later holds the lock.
+ ( set -C; echo $$ > "$LOCK/pid" ) 2>/dev/null || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
+ sleep 1
+-[ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
+ trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT
+ rm -f "$RUN_ROOT/ROUTE_A_FAILED"
+ # A sample run's hand-over holds only for the run that wrote it.

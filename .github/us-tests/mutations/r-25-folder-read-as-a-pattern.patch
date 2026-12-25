@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: the driver finds its supervisors in a folder of any name
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1133,7 +1133,7 @@
+ # folder's name is made literal for pgrep, which reads a pattern.
+ supervisor_running() {
+   local folder
+-  folder=$(printf '%s' "$RUN/$1-sup" | LC_ALL=C sed 's/[][\.*^$+?(){}|]/\\&/g')
++  folder=$RUN/$1-sup
+   pgrep -f "supervise\.py $folder " >/dev/null 2>&1
+ }
+ # A stage this run may start: neither kept nor still running.

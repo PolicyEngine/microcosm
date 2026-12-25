@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 the refusal logs the arguments that differ
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -957,7 +957,7 @@
+   fi
+   release_command
+   if ! differs=$(release_ran "${RELEASE_ARGV[@]}"); then
+-    if [ "$RELEASE_MUST_MATCH" = 1 ]; then
++    if false; then
+       log "the arguments that differ, < build $RID's and > this run's:"
+       printf '%s\n' "$differs" | tee -a "$LOG"
+     fi

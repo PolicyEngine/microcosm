@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a cut never runs in the dense run's own root, whatever its name
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -188,7 +188,7 @@
+ case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
+ NEW_ROOT=${NEW_ROOT%/}
+ case "$NEW_ROOT$FROM_RUN" in *$'\n'*) die "neither the run root nor the dense run's directory may hold a line break" ;; esac
+-[ ! "$NEW_ROOT" -ef "$DENSE_ROOT" ] \
++[ "$NEW_ROOT" != "$DENSE_ROOT" ] \
+   || die "the sparse cut needs a RUN_ROOT of its own, not the dense run's ($DENSE_ROOT)"
+ COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
+   || die "cannot read the commit of the checkout at $SCRIPT_DIR"

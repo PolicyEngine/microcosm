@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: with RELEASE_MUST_MATCH=1 a release that this start neither compared nor started is refused
+diff --git a/tools/route_a/route_a.sh b/tools/route_a/route_a.sh
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1749,7 +1749,7 @@
+ # prepares one of its own. If its supervisor was not found (one folder mounted
+ # under two names, no pgrep), it can end in the meantime, and run_stage keeps
+ # it. This run has then replaced its inputs' key, so nothing can compare it.
+-if [ "$RELEASE_MUST_MATCH" = 1 ] && [ "$RELEASE_PENDING" = 1 ] && [ "$RID" != "$STARTED_RID" ]; then
++if false; then
+   rm -f "$RUN/release-inputs.key"
+   fail "build $RID was not started by this run and ended while it prepared its own, so its inputs cannot be compared: build in another run root (RUN_ROOT; SPARSE_CUT_RUN_ROOT for sparse_cut.sh)"
+ fi

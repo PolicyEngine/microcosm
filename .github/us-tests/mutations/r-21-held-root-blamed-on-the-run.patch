@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: a start that finds the root held says so
+diff --git a/tools/route_a/sparse_cut.sh b/tools/route_a/sparse_cut.sh
+index 23f5519..89421cc 100755
+--- a/tools/route_a/sparse_cut.sh
++++ b/tools/route_a/sparse_cut.sh
+@@ -308,7 +308,6 @@ rc=$?
+ case $rc in
+   0) say "done: certified, both preflights ran; hand-off $NEW_ROOT/ROUTE_A_DONE.json" ;;
+   4) say "built and certified, but the release-gate preflight is BLOCKED; hand-off $NEW_ROOT/ROUTE_A_BLOCKED.json" ;;
+-  75) say "stopped (exit 75): another start holds $NEW_ROOT" ;;
+   *) say "stopped (exit $rc): $NEW_ROOT/ROUTE_A_FAILED and $NEW_ROOT/route_a.log say where" ;;
+ esac
+ # The runbook's evidence command (docs/national-build-runbook.md, "Sending the
