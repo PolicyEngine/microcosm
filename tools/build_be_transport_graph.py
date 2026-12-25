@@ -2059,7 +2059,9 @@ def pension_amounts_released(
     if not _is_number(constants["tail_exponent"]["value"]):
         missing.append("tail_exponent")
     factor = constants["january_to_year"]["value"]
-    if not isinstance(factor, str) or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", factor):
+    if not isinstance(factor, str) or not re.fullmatch(
+        r"0*[1-9][0-9]*(\.[0-9]+)?", factor
+    ):
         missing.append("january_to_year")
     if any(
         not isinstance(constants["groups"][stage], list)

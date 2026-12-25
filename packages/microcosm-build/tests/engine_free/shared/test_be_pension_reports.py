@@ -223,6 +223,40 @@ def test_too_many_choices_to_try_means_withheld(monkeypatch):
     assert not all(_shown(sizes, *groups))
 
 
+@pytest.mark.usefixtures("small_is_under_10")
+def test_the_two_public_files_together_give_no_small_group():
+    """Each cell has 45 people with a record and 30 without. Three of those are filled.
+
+    The report's share with a pension, less the check's share with a record, times the
+    cell, is the weight of the three. The report shows its part, so the check may not.
+    """
+    record, filled, neither = (
+        {"reason": 1, "record": "retirement", "pension": True},
+        {"pension": True},
+        {},
+    )
+    people = [
+        {"sex": sex, "age": age, "region": "BE2", **who}
+        for sex, age in product(SEXES, BANDS.values())
+        for who, size in ((record, 45), (filled, 3), (neither, 27))
+        for _ in range(size)
+    ]
+    line = _by_name(_report(people, internal=False)["marks"]["J"]["lines"])[
+        "female__85_plus"
+    ]
+    assert line["at_starting_weights"] == pytest.approx(64)
+    first = {}
+    for internal in (True, False):
+        found = _count(people, internal=internal)
+        (cell,) = (row for row in found["cells"] if row["cell"] == "female__85_plus")
+        first[internal] = cell["classes"][0]
+    percent = first[True]["percent_at_starting_weights"]
+    whole = first[True]["people_at_starting_weights"] / percent * 100
+    assert (64 - percent) / 100 * whole == pytest.approx(3)
+    for name in ("people", "percent"):
+        assert first[False][f"{name}_at_starting_weights"] == HIDDEN
+
+
 # ---------------------------------------------------------------------------
 # Before a build: classes and records
 # ---------------------------------------------------------------------------

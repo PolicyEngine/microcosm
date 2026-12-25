@@ -491,6 +491,8 @@ def test_amounts_wait_for_everything_they_need(generated):
         ("january_to_year", {"value": ""}),
         ("january_to_year", {"value": 12.2198}),
         ("january_to_year", {"value": "1/3"}),
+        ("january_to_year", {"value": "0"}),
+        ("january_to_year", {"value": "0.0"}),
     ],
 )
 def test_an_empty_or_misspelled_constant_counts_as_missing(
