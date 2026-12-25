@@ -7,8 +7,7 @@ PolicyEngine-US exempts American Indians and Alaska Natives from Medicaid's
 work requirement and from SNAP's time limit. It reads one yes-or-no person
 input for each: ``is_american_indian_or_alaska_native_for_medicaid_ce`` and
 ``is_snap_abawd_indian_exempt``. Without this stage both are false for
-everyone, so neither exemption is ever used (microcosm#1657). The stage writes
-the same answer to both.
+everyone (microcosm#1657). The stage writes the same answer to both.
 
 The law covers members of tribes and other people eligible for care from the
 Indian Health Service (IHS), not everyone who reports the race. The survey asks
@@ -26,10 +25,11 @@ a share of the people who report the race:
   same number, and a second run gives the same answer.
 
 The three targets are data, not code: they are in the ``tribal_status`` stage
-of ``microcosm/build/us/source_stages.json``, each with its source. They split
-2.8 million people: KFF's number of members of federally recognized tribes, used
-as a stand-in for the Indian Health Service's service population, the people the
-law covers.
+of ``microcosm/build/us/source_stages.json``, each with its source. They are
+shares of 2.8 million people and sum to 2,153,200, because some of those people
+don't report the race. The 2.8 million is KFF's number of members of federally
+recognized tribes, used as a stand-in for the Indian Health Service's service
+population, the people the law covers.
 
 What the stage can't see:
 
@@ -47,7 +47,8 @@ What the stage can't see:
 
 A second run returns a frame that already carries both columns, equal and not
 constant, unchanged. It draws where neither column carries a signal, and stops
-on anything else.
+on anything else. The totals check reads the frame's weights as they are now, so
+it can fail a base that kept the status of a build with other weights.
 """
 
 from __future__ import annotations
@@ -246,6 +247,8 @@ def _household_keys(persons: pd.DataFrame) -> pd.Series:
     share one, and a frame without the survey's columns keys on the household
     ID."""
 
+    # ACS households can hold the same year and number as survey households, so
+    # the key needs the survey's name before any ACS row is drawn.
     if set(_SOURCE_HOUSEHOLD_COLUMNS) <= set(persons.columns):
         year, household = _SOURCE_HOUSEHOLD_COLUMNS
         return persons[year].astype(str) + ":" + persons[household].astype(str)

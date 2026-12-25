@@ -13,6 +13,9 @@ import pytest
 from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime import tribal_status
+from microcosm.build.us_runtime.l0_refit_export import (
+    US_RELEASE_REQUIRED_PERSON_SOURCE_COLUMNS,
+)
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.build.us_runtime.tribal_status import (
     US_TRIBAL_STATUS_AIAN_RACE_CODES,
@@ -276,9 +279,20 @@ class TestRaceCodes:
         assert set(race[not_hispanic == "M"].tolist()) == aian - {3}
         assert set(race[not_hispanic == ""].tolist()) == set(range(1, 27)) - aian
 
-        hispanic = us_tribal_status_groups(race, np.ones(26, dtype=int))
-        assert set(race[hispanic == "H"].tolist()) == aian
-        assert set(race[hispanic == ""].tolist()) == set(range(1, 27)) - aian
+        # The ASEC gives Hispanic origins the codes 1 to 8.
+        for origin in range(1, 9):
+            hispanic = us_tribal_status_groups(race, np.full(26, origin))
+            assert set(race[hispanic == "H"].tolist()) == aian, origin
+            assert set(race[hispanic == ""].tolist()) == set(range(1, 27)) - aian
+
+    def test_the_stage_reads_every_published_code(self) -> None:
+        # The packaged targets are far above these weights, so each rate is 1:
+        # everyone who reports the race has the status, and nobody else.
+        codes = [(race, origin) for race in range(1, 27) for origin in range(9)]
+        people = [_person(**{_RACE: race, _HISPANIC: origin}) for race, origin in codes]
+        assert _status(_draw(_frame(people))).tolist() == [
+            race in _AIAN_CODE_LABELS for race, _origin in codes
+        ]
 
 
 class TestHouseholdDraws:
@@ -474,6 +488,15 @@ class TestNothingElseMoves:
             us_source_operation_handlers()["derive_tribal_status"]
             is derive_us_tribal_status_from_manifest
         )
+        assert set(spec.outputs) <= set(US_RELEASE_REQUIRED_PERSON_SOURCE_COLUMNS)
+
+    def test_the_stage_reads_three_survey_columns(self) -> None:
+        # Written out here, so that another real column in place of one fails.
+        assert US_TRIBAL_STATUS_REQUIRED_SOURCE_COLUMNS == (
+            "PRDTRACE",
+            "PRDTHSP",
+            "has_indian_health_service_coverage_at_interview",
+        )
 
     def test_the_build_draws_before_it_joins_the_acs_race_codes(self) -> None:
         # The join gives race code 3 to Pacific Islander, other-race and
@@ -511,6 +534,16 @@ class TestNothingElseMoves:
             "national.tribal_status_totals",
             "join_acs_release_predictors",
         ]
+        # The draw takes the build's own seed, and the build goes on with its frame.
+        (stage,) = (
+            text
+            for text in map(ast.unparse, main.body)
+            if "with_us_tribal_status_inputs(" in text
+        )
+        assert stage == (
+            "base_frame = with_us_tribal_status_inputs("
+            "base_frame, seed=args.seed, time_period=PERIOD)"
+        )
 
 
 class TestTheStrictCheck:
@@ -531,6 +564,8 @@ class TestTheStrictCheck:
     def test_a_frame_that_follows_the_rule_passes(self) -> None:
         gate = us_tribal_status_signal_gate(_frame(self._PEOPLE))
         assert gate.passed, gate.failures
+        # The check run refuses a result under any other name.
+        assert gate.name == "tribal_status_signal"
         assert gate.details["records_with_the_status"] == 2
         assert gate.details["records_that_report_the_race"] == 4
 
@@ -656,6 +691,7 @@ class TestTheTotalsCheck:
         ]
         gate = us_tribal_status_totals_gate(_frame(people))
         assert gate.passed, gate.failures
+        assert gate.name == "tribal_status_totals"
         assert gate.details["groups"]["A"]["base"] == 130
         assert gate.details["groups"]["A"]["rate"] == 0
 
@@ -760,7 +796,8 @@ class TestTheTotalsCheck:
         assert "would_pass_with_nobody_drawn" not in details["A"]
 
     def test_only_group_h_has_the_wider_band(self) -> None:
-        # Group A at the numbers that pass for group H: 18 away from 20.
+        # Group A is 60 away from its target of 100: inside three standard errors,
+        # 116, and outside 15%.
         people = [_person("A", weight=20, status=index < 2) for index in range(20)]
         frame = _frame([*people, *self._on_target("M", "H")])
         gate = us_tribal_status_totals_gate(frame)
