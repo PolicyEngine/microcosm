@@ -28,11 +28,13 @@ floor) before it downloads anything else.
 
 The container has 8 cores and no more, 96 GiB of memory and up to 24 hours,
 on a machine Modal does not interrupt. Before the build starts, it checks that
-a file on the volume can be locked, a folder there renamed, and an HDF5 file
-there written and read back, and it builds nothing otherwise. The build gets
-23.5 of the 24 hours. Then the container stops the build's processes, saves
-the volume, prints in its own log the launch that goes on from the unfinished
-step, and exits 75.
+a file on the volume can be locked, a folder there renamed, a file there
+replaced by renaming another over it, and an HDF5 file there written and read
+back, within 10 minutes, and it builds nothing otherwise. The build gets
+23.5 of the 24 hours. Then the container stops the build's process group,
+prints in its own log the launch that goes on from the unfinished step, saves
+the volume, and exits 75. The telemetry emitter, which runs in a session of
+its own, ends by itself once the build has.
 
 Plan only (plain Python; contacts no Modal service and sends nothing; it
 prints the container's size and price)::
@@ -69,6 +71,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import modal
@@ -148,8 +151,12 @@ TIMEOUT_SECONDS = 24 * 3600
 #: How long after the container starts the build is stopped, leaving the rest
 #: of TIMEOUT_SECONDS to stop it, save the volume and say how to go on.
 BUILD_TIME_LIMIT_SECONDS = 23 * 3600 + 30 * 60
-#: How long the build's processes have after SIGTERM before SIGKILL.
+#: How long the build's processes have after SIGTERM before SIGKILL: the
+#: spine and national builds record their end when SIGTERM stops them.
 STOP_GRACE_SECONDS = 60
+#: How long the volume check may take: a mount that hangs would otherwise keep
+#: the paid container until its timeout.
+VOLUME_CHECK_TIMEOUT_SECONDS = 600
 #: ``cut``'s exit code after the time limit stopped the build (sysexits'
 #: EX_TEMPFAIL: launch again to go on).
 TIME_LIMIT_EXIT_CODE = 75
@@ -179,17 +186,19 @@ RESTART_OPTIONS = {
     "national-dry-run": "--retry-national",
     "national": "--retry-national",
 }
-#: The files certification's assembly writes, which it refuses to write over
-#: (``tools/certify_build.py``), under the build folder: the release folders,
-#: the calibration weights beside the dataset, and the assembly's summary.
-RELEASES_FOLDER = "releases"
+#: What certification's assembly writes that certification refuses to write
+#: over (``certify_uk_build`` in ``tools/certify_build.py``), under the build
+#: folder: the release folder and the calibration weights beside the dataset.
+ASSEMBLED_RELEASE_FOLDER = "releases/microcosm-uk-2024-25-national"
 ASSEMBLED_WEIGHTS = "artifacts/microcosm_uk_2024_25_calibration.npz"
-ASSEMBLY_SUMMARY = "assemble_summary.json"
+#: The format of the times the build's state file records.
+STATE_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 #: Run by the build environment's Python, whose h5py the build writes its
 #: HDF5 files with (the image's own Python has none), on the volume's mount,
 #: ``sys.argv[1]``. It works in a temporary folder there, which it removes.
-#: The build locks files with ``flock`` (the Logbook, the stage profiles) and
-#: renames folders to move an unfinished attempt aside.
+#: The build locks files with ``flock`` (the Logbook, the stage profiles),
+#: renames folders to move an unfinished attempt aside, and replaces files by
+#: renaming a new one over them (its state file, its record of verified inputs).
 VOLUME_CHECK_SCRIPT = """
 import fcntl, os, sys, tempfile
 
@@ -207,6 +216,12 @@ with tempfile.TemporaryDirectory(prefix=".volume-check-", dir=sys.argv[1]) as fo
     os.rename(before, after)
     if not os.path.isfile(os.path.join(after, "file")):
         raise SystemExit("a renamed folder lost its file")
+    with open(os.path.join(after, "file.tmp"), "w") as new_file:
+        new_file.write("new")
+    os.replace(os.path.join(after, "file.tmp"), os.path.join(after, "file"))
+    with open(os.path.join(after, "file")) as replaced:
+        if replaced.read() != "new":
+            raise SystemExit("a file renamed over another kept the old contents")
     written = numpy.arange(1024, dtype="float64")
     h5_path = os.path.join(after, "check.h5")
     with h5py.File(h5_path, "w") as h5_file:
@@ -215,7 +230,10 @@ with tempfile.TemporaryDirectory(prefix=".volume-check-", dir=sys.argv[1]) as fo
         read_back = h5_file["values"][()]
     if not numpy.array_equal(read_back, written):
         raise SystemExit("an HDF5 file read back other values")
-print("volume check: a file locked, a folder renamed, an HDF5 file written and read back")
+print(
+    "volume check: a file locked, a folder renamed, a file replaced, "
+    "an HDF5 file written and read back"
+)
 """
 
 
@@ -406,13 +424,17 @@ def _check_volume(python: str) -> str | None:
     """Why the volume can't hold the build (VOLUME_CHECK_SCRIPT, run by
     ``python``), or ``None`` when it can."""
 
-    checked = subprocess.run(
-        [python, "-I", "-c", VOLUME_CHECK_SCRIPT, WORK],
-        env=_without_credential(dict(os.environ)),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        checked = subprocess.run(
+            [python, "-I", "-c", VOLUME_CHECK_SCRIPT, WORK],
+            env=_without_credential(dict(os.environ)),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=VOLUME_CHECK_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return f"the check did not end within {VOLUME_CHECK_TIMEOUT_SECONDS} seconds"
     if checked.returncode == 0:
         print(checked.stdout.strip(), flush=True)
         return None
@@ -427,13 +449,26 @@ def _signal_group(group: int, signal_number: int) -> None:
         pass  # no process of the group is left
 
 
+def _group_alive(group: int) -> bool:
+    """Whether any process is left in ``group`` (as ``process_group_alive`` in
+    ``tools/modal_us_stage_plan.py`` checks)."""
+
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _run_build(argv: list[str], env: dict[str, str], deadline: float) -> int | None:
     """Run the build in a process group of its own until it ends or until
     ``deadline`` (``time.monotonic()``).
 
     Returns its exit code, or ``None`` when the deadline came first: then every
-    process of the group gets SIGTERM, and whatever is left STOP_GRACE_SECONDS
-    later, or once the build's own process has ended, gets SIGKILL.
+    process of the group gets SIGTERM, and whatever is left once the group is
+    empty or STOP_GRACE_SECONDS later gets SIGKILL.
     """
 
     build = subprocess.Popen(argv, cwd=CHECKOUT, env=env, process_group=0)
@@ -447,10 +482,14 @@ def _run_build(argv: list[str], env: dict[str, str], deadline: float) -> int | N
         flush=True,
     )
     _signal_group(build.pid, signal.SIGTERM)
-    try:
-        build.wait(timeout=STOP_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        pass
+    give_up = time.monotonic() + STOP_GRACE_SECONDS
+    # The build's own process ends at once; the steps it started may take a
+    # moment to record their end. poll() collects the build's process, which
+    # would otherwise keep the group alive.
+    while time.monotonic() < give_up:
+        if build.poll() is not None and not _group_alive(build.pid):
+            break
+        time.sleep(0.2)
     _signal_group(build.pid, signal.SIGKILL)
     build.wait()
     return None
@@ -463,10 +502,16 @@ def build_folder(work: str | Path, commit: str, label: str) -> Path:
     return Path(work) / "cuts" / f"{label}-{commit[:9]}"
 
 
-def _unfinished_step(state_path: Path) -> str | None:
+def _unfinished_step(state_path: Path, started_after: str | None) -> str | None:
     """The step the build's state file (``Runner.record`` in
     ``tools/run_uk_cut.py``) marks as running, the one started last if an
-    earlier stop left another so marked; ``None`` without one."""
+    earlier stop left another so marked; ``None`` without one.
+
+    With ``started_after`` (a STATE_TIME_FORMAT time), only a step started
+    then or later counts: one an earlier launch left marked running, which
+    that launch's successor finished without marking it done, is not this
+    launch's unfinished step.
+    """
 
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -480,6 +525,8 @@ def _unfinished_step(state_path: Path) -> str | None:
         for name, record in steps.items()
         if isinstance(record, dict) and record.get("status") == "running"
     ]
+    if started_after is not None:
+        running = [entry for entry in running if entry[0] >= started_after]
     return max(running)[1] if running else None
 
 
@@ -508,17 +555,26 @@ def launch_command(
     )
 
 
-def how_to_go_on(work: str | Path, commit: str, label: str, *, publish: bool) -> str:
+def how_to_go_on(
+    work: str | Path,
+    commit: str,
+    label: str,
+    *,
+    publish: bool,
+    container_started_at: str | None = None,
+) -> str:
     """What to do after the time limit stopped the build in ``work``.
 
     The launch that goes on, with the option the unfinished step needs
-    (RESTART_OPTIONS). After a stop in the certification's assembly, instead,
-    the files the assembly refuses to write over, which a person moves aside.
+    (RESTART_OPTIONS); only a step started at or after
+    ``container_started_at`` counts (``_unfinished_step``). After a stop in
+    the certification's assembly, instead, the files certification refuses to
+    write over, which a person moves aside.
     """
 
     work = Path(work)
     folder = build_folder(work, commit, label)
-    step = _unfinished_step(folder / "state.json")
+    step = _unfinished_step(folder / "state.json", container_started_at)
     stopped = (
         f"The build reached its time limit of {BUILD_TIME_LIMIT_SECONDS / 3600:g} "
         "hours "
@@ -527,20 +583,19 @@ def how_to_go_on(work: str | Path, commit: str, label: str, *, publish: bool) ->
         f"{UK_ENVIRONMENT}."
     )
     if step == "certify":
-        releases = folder / RELEASES_FOLDER
-        assembled = sorted(releases.iterdir()) if releases.is_dir() else []
-        assembled += [
+        assembled = [
             path
-            for path in (folder / ASSEMBLED_WEIGHTS, folder / ASSEMBLY_SUMMARY)
+            for path in (folder / ASSEMBLED_RELEASE_FOLDER, folder / ASSEMBLED_WEIGHTS)
             if path.exists() or path.is_symlink()
         ]
         if assembled:
             listing = "\n".join(f"  {path.relative_to(work)}" for path in assembled)
             return (
                 f"{stopped} Certification had begun to assemble the release, and "
-                "refuses to write over what it assembled, so move these aside on "
-                "the volume before the next launch (docs/national-build-runbook.md, "
-                '"Running the UK build on Modal"):\n' + listing
+                "refuses to write over what it assembled, so keep a copy of each "
+                "of these and delete it from the volume before the next launch "
+                '(docs/national-build-runbook.md, "Running the UK build on '
+                'Modal"):\n' + listing
             )
     options = [RESTART_OPTIONS[step]] if step in RESTART_OPTIONS else []
     return (
@@ -559,16 +614,17 @@ def how_to_go_on(work: str | Path, commit: str, label: str, *, publish: bool) ->
     nonpreemptible=True,
 )
 def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
-    """Clone at ``commit``, sync, check the volume, and run the cut with its
+    """Clone at ``commit``, sync, check the volume, and run the build with its
     state on the volume for at most BUILD_TIME_LIMIT_SECONDS.
 
     Returns the build's exit code; VOLUME_CHECK_EXIT_CODE when the volume
     failed its check and nothing was built; TIME_LIMIT_EXIT_CODE when the time
-    limit stopped the build, after it saved the volume and printed how to go
-    on (``how_to_go_on``).
+    limit stopped the build, after it printed how to go on (``how_to_go_on``)
+    and saved the volume.
     """
 
     deadline = time.monotonic() + BUILD_TIME_LIMIT_SECONDS
+    started_at = datetime.now(UTC).strftime(STATE_TIME_FORMAT)
     _sh(["git", "clone", "--quiet", REPO_URL, CHECKOUT])
     _sh(["git", "-C", CHECKOUT, "checkout", "--quiet", commit])
     python = f"{CHECKOUT}/.venv/bin/python"
@@ -605,12 +661,21 @@ def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
         argv.append("--publish")
     try:
         code = _run_build(argv, env, deadline)
+        if code is None:
+            # Before the commit, which can fail.
+            print(
+                how_to_go_on(
+                    WORK,
+                    commit,
+                    label,
+                    publish=publish,
+                    container_started_at=started_at,
+                ),
+                flush=True,
+            )
     finally:
         volume.commit()
-    if code is None:
-        print(how_to_go_on(WORK, commit, label, publish=publish), flush=True)
-        return TIME_LIMIT_EXIT_CODE
-    return code
+    return TIME_LIMIT_EXIT_CODE if code is None else code
 
 
 def _hourly_usd() -> float:

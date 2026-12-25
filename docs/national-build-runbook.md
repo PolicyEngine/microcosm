@@ -229,12 +229,14 @@ three times its usual price: $3.43 an hour at its list prices, and at most $82
 for one launch. Memory above 96 GiB is billed as it is used, at about $0.024 a
 GiB an hour. The plan prints these figures. A UK national build took about 3
 hours on a 32 GB Mac (2.5 without its score and certification, 19 December
-2026), and Modal took 2.2 to 3.9 times a Mac's time on US stages, so expect 7
-to 12 hours, about $23 to $40. No UK build has run on Modal yet.
+2026), and Modal took 2.2 to 3.9 times a Mac's time on US stages, so expect
+about 6.6 to 11.7 hours, about $23 to $40. No UK build has run on Modal yet.
 
 Before the build starts, the container checks that a file on the volume can be
-locked, a folder there renamed, and an HDF5 file there written and read back,
-as the build does there. If one fails, it builds nothing, and exits 74.
+locked, a folder there renamed, a file there replaced by renaming another over
+it, and an HDF5 file there written and read back, as the build does there. If
+one fails, or the check does not end within 10 minutes, it builds nothing, and
+exits 74.
 
 Planning contacts no Modal service and sends nothing. `modal run` creates the
 app before its entry point can refuse, so the token is attached only when
@@ -250,30 +252,41 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_u
 build, as on a Mac.
 
 **When the build reaches its time limit.** The build gets 23.5 of the
-container's 24 hours. Then the container stops every process of the build,
-saves the volume, prints in its own log (`modal app logs --env microcosm-uk
-<app ID>`) the launch that goes on, and exits 75. That launch has the option
-the unfinished step needs (`--retry-spine`, `--retry-national` or
-`--re-resolve-reference`), or none for a step that starts again by itself. A
-stop while the certify step assembles the release prints, instead, what it had
-assembled: the release folder, the calibration weights in `artifacts/` and
-`assemble_summary.json`, as they exist. Certification refuses to write over
-them. Move each aside on the volume, then launch again without a retry option:
+container's 24 hours. Then the container sends SIGTERM to the build's process
+group, gives its steps up to a minute to record their end, and sends SIGKILL
+to what is left. It prints in its own log (`modal app logs --env microcosm-uk
+<app ID>`) the launch that goes on, saves the volume, and exits 75. The
+telemetry emitter runs in a session of its own and ends by itself once the
+build has. The launch it prints has the option the step left unfinished needs
+(`--retry-spine`, `--retry-national` or `--re-resolve-reference`), or none for
+a step that starts again by itself. A step an earlier launch left marked
+running does not count. A stop while the certify step assembles the release
+prints, instead, what it had assembled: the release folder
+`releases/microcosm-uk-2024-25-national` and the calibration weights in
+`artifacts/`, as they exist. Certification refuses to write over them. The
+volume is a version 1 volume, on which `modal volume cp -r` fails, so keep a
+copy of each on the Mac, in a folder that exists, then delete it from the
+volume and launch again without a retry option:
 
 ```bash
-modal volume cp --env microcosm-uk -r microcosm-uk-cuts <path> <path>.superseded-<time>
-modal volume rm --env microcosm-uk -r microcosm-uk-cuts <path>
+mkdir -p <local folder>
+modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/<path> <local folder>
+modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>/<path>
 ```
 
 **At the end.** The volume keeps the licensed inputs and the build until
 someone deletes them. Once the build is certified, and uploaded if you passed
 `--publish`:
 
-1. Copy back the release folder and `artifacts/`, which upload reads:
+1. Copy back the whole build folder: the release folder and `artifacts/`,
+   which upload reads, and the receipt and the step logs. `modal volume get`
+   names each file after the path below `cuts/`, and writes into the
+   destination only when it is a folder that exists; it refuses to write over
+   a build folder already there:
 
    ```bash
-   modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/releases <build folder>/releases
-   modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/artifacts <build folder>/artifacts
+   mkdir -p ~/microcosm-uk-work/cuts
+   modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9> ~/microcosm-uk-work/cuts
    ```
 
 2. Check the copies: compare the SHA-256 of each file that the release
