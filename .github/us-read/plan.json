@@ -1,0 +1,182 @@
+{
+"p0": {
+"runs": [
+{
+"n": "v01",
+"t": "bc",
+"y": 2024,
+"blocks": 3,
+"extra": [
+"receives_housing_assistance",
+"takes_up_housing_assistance_if_eligible",
+"hud_hap",
+"housing_assistance",
+"hud_ttp",
+"hud_gross_rent",
+"hud_max_subsidy",
+"pre_subsidy_rent",
+"hud_utility_allowance",
+"hud_annual_income",
+"spm_unit_allocated_housing_subsidy",
+"spm_unit_allocated_tenant_payment",
+"is_eligible_for_housing_assistance"
+],
+"taxes": false,
+"net": true
+},
+{
+"n": "v02",
+"t": "bcm",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v03",
+"t": "bco",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v04",
+"t": "bcm",
+"y": 2024,
+"blocks": 3
+}
+]
+},
+"p1": {
+"runs": [
+{
+"n": "v05",
+"t": "bco",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "v06",
+"t": "bcdehkmov",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "v07",
+"t": "bcdefkmov",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "v08",
+"t": "bcdehkmovw",
+"y": 2024,
+"blocks": 3
+}
+]
+},
+"p2": {
+"runs": [
+{
+"n": "v09",
+"t": "bcdehkmouv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v10",
+"t": "bcdefkmouv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v11",
+"t": "bcdehkmouvxy",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v12",
+"t": "bcdefkmouvxy",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p3": {
+"runs": [
+{
+"n": "v13",
+"t": "m",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v14",
+"t": "o",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v15",
+"t": "bcdehkmov",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v16",
+"t": "bcdefkmov",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v17",
+"t": "bcdehkmovxy",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "v18",
+"t": "bcdefkmovxy",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p4": {
+"runs": [
+{
+"n": "v19",
+"t": "bcm",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+},
+{
+"n": "v20",
+"t": "bco",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+},
+{
+"n": "v21",
+"t": "bck",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+},
+{
+"n": "v22",
+"t": "bcdhmouv",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+},
+{
+"n": "v23",
+"t": "bcdhmouvxy",
+"y": 2026,
+"blocks": 5,
+"f": "N"
+}
+]
+}
+}
