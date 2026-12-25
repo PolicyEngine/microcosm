@@ -1,0 +1,36 @@
+{
+ "file": "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/",
+ "sha256": {
+  "microcosm_us_2024.h5": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
+  "microcosm_us_2024_calibration.npz": "8084ac9aa9d54140c6691a796644cc90257184ec98fee198cb660b8cc3949aa5",
+  "calibration_diagnostics.json": "f46704fce4c71002679c569e849960dbfe91acab2895420c114677673e764af8"
+ },
+ "step": 1.08721346938244,
+ "chain": 1.12034597479376,
+ "x": {
+  "100000.0,200000.0": [1.0548243752613635, 1.050011036332921],
+  "200000.0,500000.0": [1.1310611402291442, 1.127297917244094],
+  "500000.0,1000000.0": [1.1869681371493248, 1.1844025931531905],
+  "1000000.0,inf": [1.1984401109644238, 1.2117165506000889]
+ },
+ "y": {
+  "taxable_interest_amount": 1.337,
+  "ordinary_dividends_amount": 1.130,
+  "taxable_ira_distributions_amount": 1.213,
+  "taxable_pension_income_amount": 1.053,
+  "limited_state_local_taxes_amount": 0.988,
+  "ctc_amount": 0.999,
+  "actc_amount": 0.999,
+  "qbi_amount": 1.019,
+  "taxable_social_security_amount": 1.121
+ },
+ "z": {
+  "ordinary_dividends_amount": 1.223,
+  "taxable_ira_distributions_amount": 1.001,
+  "taxable_pension_income_amount": 1.022,
+  "limited_state_local_taxes_amount": 0.995,
+  "ctc_amount": 1.009,
+  "actc_amount": 1.009,
+  "taxable_social_security_amount": 1.150
+ }
+}
