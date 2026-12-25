@@ -26,6 +26,16 @@ import pytest
 
 from microcosm.data import ReleaseContractError, validate_release_dir
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
+from test_support.microcosm_data.annual_projections import (  # noqa: F401
+    annual_build_folder_of,
+    artifact_root,
+    national_build,
+    release_dir,
+)
+from test_support.microcosm_data.local_annual import (
+    local_annual_build_folder_of,
+    local_build_folder,
+)
 from test_support.microcosm_data.release_certification import (
     write_us_release_certification,
 )
@@ -865,6 +875,35 @@ def test_a_national_build_without_its_commit_is_refused_once(
     failures = _contract_failures(folder)
     commit_failures = [failure for failure in failures if "code.git_commit" in failure]
     assert len(commit_failures) == 1, failures
+
+
+def test_a_national_annual_build_carries_its_base_build_s_new_files(
+    national_build: Path,  # noqa: F811
+    artifact_root: Path,  # noqa: F811
+) -> None:
+    """An annual build carries its base build's files unchanged, the two new
+    files among them, which name the base build: the contract leaves them as
+    it leaves the base build's certification record, which the base's own
+    contract checked."""
+
+    _ship_new_files(national_build, "us_national")
+    annual = annual_build_folder_of(national_build, artifact_root)
+    assert (annual / "verification_report.json").is_file()
+
+    assert validate_release_dir(annual, artifact_root=artifact_root) == []
+
+
+def test_a_local_annual_build_carries_its_base_build_s_new_files(
+    tmp_path: Path,
+) -> None:
+    """The local-annual release, likewise, for a local-area base build."""
+
+    local = local_build_folder(tmp_path)
+    _ship_new_files(local, "us_local")
+    annual = local_annual_build_folder_of(local, tmp_path)
+    assert (annual / "verification_report.json").is_file()
+
+    assert validate_release_dir(annual, artifact_root=tmp_path) == []
 
 
 def _rename_artifact(folder: Path, key: str, new_key: str) -> None:
