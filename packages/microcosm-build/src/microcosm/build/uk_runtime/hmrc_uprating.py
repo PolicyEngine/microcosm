@@ -408,9 +408,9 @@ def installed_engine_version() -> str:
 def live_engine_parameter_value(path: str, instant: str) -> float:
     """The installed engine's value of ``path`` at ``instant`` (``YYYY-MM-DD``).
 
-    Only the pin tool and its lockstep test read the engine; the compile reads
-    the vendored pins. ``path`` may name a bracket of a scale by its position,
-    as in ``employer_scale[1].rate``.
+    The pin tools, their tests and the company car stage read the engine; the
+    compile reads the vendored pins. ``path`` may name a bracket of a scale by
+    its position, as in ``employer_scale[1].rate``.
     """
 
     from policyengine_core.parameters.operations.get_parameter import get_parameter
