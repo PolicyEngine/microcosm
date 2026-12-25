@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""Put Belgium's unemployment step beside the published figures.
+
+``unemployment_report`` takes the people of a finished build and returns one dictionary:
+the marks, which were fixed before any build, and the counts behind them. It fits
+nothing and changes no figure. ``main`` reads the file named on its command line and
+writes one JSON file. It finds no build by itself.
+
+Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
+``--internal`` asks for everything. Every verdict is worked out on the full figures.
+
+The draw aims at ONEM's counts, so hitting them says nothing about the rule. The tests
+are age, living alone and the regions, all after calibration.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from tools.build_be_transport_graph import (
+    BARRED_FROM_POOL,
+    IN_POOL,
+    JOB_FLAG,
+    JOBSEEKER_FLAG,
+    OTHER_FLAG,
+    PENSION_FLAG,
+    REGIONS,
+    UNEMPLOYMENT_AGES,
+    UNEMPLOYMENT_FLAG,
+    UNEMPLOYMENT_POOL,
+)
+from tools.generate_be_target_references import SEXES
+from tools.report_be_jobs import (
+    INTERNAL_NOTICE,
+    NOT_MEASURED,
+    SMALLEST_GROUP,
+    WITHHELD_NOTICE,
+    _with_small,
+    _withhold,
+)
+from tools.report_be_work_income import one_per_person
+
+#: The first key in the sorted file.
+NOTICE = "_notice"
+ANNUAL_REPORT = "ONEM, annual report 2025, average payments a month"
+OVERVIEW = "ONEM, Aperçu statistique 2025, average payments a month"
+_STATUS = "onem_rva.unemployment_region_status.cy2025."
+_AGE = "onem_rva.unemployment_region_age_duration.cy2025.under_25."
+_OLD = "onem_rva.unemployment_age_50_plus.cy2025.jobseeker.country"
+_HOME = "onem_rva.unemployment_region_household.cy2025.BE"
+_SEX = "onem_rva.unemployment_sex_household.cy2025."
+_PARTS = "onem_rva.unemployment.cy2025.complete_unemployment.parts.country"
+_STATBEL = "statbel.population_structure.cy2025.people.by_nuts1_age_sex"
+RESIDENTS = "Statbel, residents on 1 January 2025"
+#: Every published figure: the value, its source and Chronicle's record set.
+PUBLISHED = {
+    "everybody_paid": (
+        326_794,
+        ANNUAL_REPORT,
+        "onem_rva.unemployment.cy2025.complete_unemployment.country",
+    ),
+    "not_registered": (7_248, ANNUAL_REPORT, _PARTS),
+    "exemptions": (31_469, ANNUAL_REPORT, _PARTS),
+    "jobseekers": (
+        288_077.25,
+        f"{OVERVIEW}, the sum of its six statuses",
+        "onem_rva.unemployment_status.cy2025.jobseeker.country",
+    ),
+    "jobseekers_brussels": (61_303.00, OVERVIEW, f"{_STATUS}brussels"),
+    "jobseekers_flanders": (105_917.33, OVERVIEW, f"{_STATUS}flanders"),
+    "jobseekers_wallonia_excl_dg": (
+        119_536.08,
+        OVERVIEW,
+        f"{_STATUS}wallonia_excl_dg",
+    ),
+    "jobseekers_german_speaking_community": (
+        1_320.83,
+        OVERVIEW,
+        f"{_STATUS}german_speaking_community",
+    ),
+    "sex_table_male": (151_597.83, OVERVIEW, f"{_SEX}male.country"),
+    "sex_table_female": (111_595.67, OVERVIEW, f"{_SEX}female.country"),
+    "sex_table_all": (263_193.50, OVERVIEW, f"{_SEX}all.country"),
+    "under_25": (21_304.33, OVERVIEW, f"{_AGE}BE"),
+    "under_25_brussels": (2_156.42, OVERVIEW, f"{_AGE}brussels"),
+    "under_25_flanders": (7_519.67, OVERVIEW, f"{_AGE}flanders"),
+    "under_25_wallonia_excl_dg": (11_539.25, OVERVIEW, f"{_AGE}wallonia_excl_dg"),
+    "under_25_german_speaking_community": (
+        89.00,
+        OVERVIEW,
+        f"{_AGE}german_speaking_community",
+    ),
+    "50_and_over": (93_545.83, OVERVIEW, _OLD),
+    "60_and_over": (35_731.08, OVERVIEW, _OLD),
+    "heads_of_household": (73_719.58, OVERVIEW, _HOME),
+    "living_alone": (81_312.00, OVERVIEW, _HOME),
+    "cohabitants": (133_037.33, OVERVIEW, _HOME),
+    "residents_be1_male": (409_193, RESIDENTS, _STATBEL),
+    "residents_be1_female": (412_811, RESIDENTS, _STATBEL),
+    "residents_be2_male": (2_042_553, RESIDENTS, _STATBEL),
+    "residents_be2_female": (2_014_794, RESIDENTS, _STATBEL),
+    "residents_be3_male": (1_111_407, RESIDENTS, _STATBEL),
+    "residents_be3_female": (1_108_708, RESIDENTS, _STATBEL),
+}
+WALLONIA = ("wallonia_excl_dg", "german_speaking_community")
+#: Each region of the model, its name, and the ONEM areas that make it up.
+REGION_AREAS = {
+    "BE1": ("Brussels", ("brussels",)),
+    "BE2": ("Flanders", ("flanders",)),
+    "BE3": ("Wallonia, German-speaking Community included", WALLONIA),
+}
+STOP = "Stop: a code fault."
+FIT_REGIONS = "The next run also fits the regions. The rule stays."
+FAULTY_FIT = "A fault in the fit."
+RULE_FAILED = (
+    "The rule failed this test. The flag serves calibration only, and a change to the "
+    "rule must name a new test, because this one is used up."
+)
+NO_EVIDENCE = "The draw aims at this count, so a pass is no evidence for the rule."
+#: The interview statuses, in words. The first three are the known weakness.
+STATUSES = {
+    "disabled": "disabled at the interview, a known weakness of the rule",
+    "other_inactive": "not working and not looking at the interview, for another "
+    "reason than retirement or disability: a known weakness of the rule",
+    "employed": "employed at the interview, a known weakness of the rule",
+    "unemployed": "unemployed at the interview",
+    "retired": "retired at the interview",
+    "not_classified": "without a known status at the interview",
+}
+CODES = {
+    1: "worked and looked for work in the year",
+    2: "no work, 25 or over",
+    3: "no work, under 25, unemployed at the interview",
+}
+COLUMNS = (
+    "person_id",
+    "person_household_id",
+    "age",
+    "sex",
+    "region_nuts1",
+    "community_code",
+    "labour_force_status",
+    "weeks_looking_for_work",
+    "usual_weekly_hours",
+    "enrolled_full_time",
+    JOB_FLAG,
+    UNEMPLOYMENT_POOL,
+    JOBSEEKER_FLAG,
+    OTHER_FLAG,
+    UNEMPLOYMENT_FLAG,
+)
+#: The jobs step's two flags. The report says "not measured" without them.
+PROFIT_FLAGS = ("has_us_nonfarm_profit", "has_us_farm_profit")
+
+
+def _published(*names):
+    """The sum of some published figures."""
+    return math.fsum(PUBLISHED[name][0] for name in names)
+
+
+def _source(*names):
+    return [
+        {"figure": name, "source": source, "record_set": record_set}
+        for name in names
+        for _, source, record_set in [PUBLISHED[name]]
+    ]
+
+
+def cell_rates():
+    """The seven rates and the names of the figures behind each, from what is published.
+
+    They don't come from the build, so a fault in its rows shows.
+    """
+    rates = {}
+    for region, (_, areas) in REGION_AREAS.items():
+        for sex in SEXES:
+            above = [f"jobseekers_{area}" for area in areas]
+            split = [f"sex_table_{sex}", "sex_table_all"]
+            below = f"residents_{region.lower()}_{sex}"
+            share = _published(split[0]) / _published(split[1])
+            rate = _published(*above) * share / _published(below)
+            rates[f"{region.lower()}_{sex}"] = rate, [*above, *split, below]
+    others = ["not_registered", "exemptions"]
+    residents = [name for name in PUBLISHED if name.startswith("residents_")]
+    rates["others"] = (
+        _published(*others) / _published(*residents),
+        [*others, *residents],
+    )
+    return rates
+
+
+def _flag(person, name):
+    column = person[name]
+    if not pd.api.types.is_bool_dtype(column.dtype) or column.isna().any():
+        raise ValueError(f"{name} must be true or false for everybody.")
+    return column.to_numpy(dtype=bool)
+
+
+def _known(person, name, values):
+    if wrong := sorted(set(person[name].astype(object)) - set(values), key=str):
+        raise ValueError(f"{name} holds unknown values: {wrong[:3]}.")
+
+
+def _check(person, weights):
+    """Refuse a table that isn't the whole, finished population."""
+    if missing := [name for name in COLUMNS if name not in person]:
+        raise ValueError(f"The person table has no {missing}.")
+    if not person["person_id"].is_unique:
+        raise ValueError("The person table holds somebody twice.")
+    _known(person, "region_nuts1", REGIONS)
+    _known(person, "sex", SEXES)
+    _known(person, "labour_force_status", STATUSES)
+    _known(person, UNEMPLOYMENT_POOL, (*IN_POOL, BARRED_FROM_POOL))
+    if not (one_per_person("age", person["age"], len(person)) < 18).any():
+        raise ValueError(
+            "The person table holds nobody under 18. It must hold everybody, or "
+            "families would look like people living alone."
+        )
+    homes = person["person_household_id"].to_numpy()
+    for name, values in weights.items():
+        if (pd.Series(values).groupby(homes).nunique() > 1).any():
+            raise ValueError(f"The weights {name} differ inside a household.")
+
+
+class _Figures:
+    """The report's figures, each with the people behind it.
+
+    ``_withhold`` takes them in this order, so the most useful come first.
+    """
+
+    def __init__(self):
+        self.listed = []
+
+    def add(self, measure, holder, keys, groups):
+        self.listed.append((measure, holder, keys, groups))
+
+    def parts(self, measure, groups):
+        """Groups that a subtraction could give, though no figure shows them."""
+        self.listed.append((measure, None, (), _with_small(groups)))
+
+
+def _mark(label, model, published, limit, unit, then, source, distance=None, **more):
+    """One mark. A value exactly on its limit passes, up to rounding."""
+    if model is None:
+        model, passed = NOT_MEASURED, None
+        distance = None
+    else:
+        distance = abs(model - published) if distance is None else distance
+        scale = 1e-9 * max(1.0, abs(published))
+        passed = distance <= limit or math.isclose(distance, limit, abs_tol=scale)
+    return {
+        "label": label,
+        "model": model,
+        "published": published,
+        "distance": distance,
+        "limit": limit,
+        "unit": unit,
+        "passed": passed,
+        "source": source,
+        **more,
+        **({"then": then} if passed is False else {}),
+    }
+
+
+def _percent_mark(label, model, names, limit, then, **more):
+    """A count beside a published one. The limit is a percentage of the latter."""
+    published = _published(*names)
+    return _mark(
+        label,
+        model,
+        published,
+        limit,
+        "people, with the distance and the limit in percent",
+        then,
+        _source(*names),
+        distance=100 * abs(model - published) / published,
+        **more,
+    )
+
+
+def _share(counted, among, weights):
+    """The weighted percentage of ``among`` who are ``counted``. None if nobody is."""
+    whole = weights[among].sum()
+    return float(100 * weights[among & counted].sum() / whole) if whole else None
+
+
+def _split(counted, among):
+    return [among & counted, among & ~counted]
+
+
+def _seven_cells(person, seeker, other, pool):
+    """Each cell: who is in it, who may be chosen and who was."""
+    age, (first, last) = person["age"].to_numpy(), UNEMPLOYMENT_AGES
+    grown = (age >= first) & (age <= last)
+    cells = {}
+    for region in REGIONS:
+        for sex in SEXES:
+            place = (person["region_nuts1"] == region) & (person["sex"] == sex)
+            members = grown & place.to_numpy(dtype=bool)
+            name = f"{region.lower()}_{sex}"
+            cells[name] = members, members & pool, members & seeker
+    # The second draw takes from those whom the first one left.
+    cells["others"] = grown, grown & pool & ~seeker, grown & other
+    return cells
+
+
+def _cell_marks(cells, before, figures):
+    marks = {}
+    for name, (rate, names) in cell_rates().items():
+        members, _, taken = cells[name]
+        label = f"The number taken in the cell {name}, before calibration"
+        if members.any():
+            model = float(before[taken].sum())
+            wanted, heaviest = rate * before[members].sum(), before[members].max()
+        else:
+            model, wanted, heaviest = None, 0.0, 0.0
+        mark = marks[f"cell_{name}"] = _mark(
+            label,
+            model,
+            float(wanted),
+            float(heaviest / 2),
+            "people",
+            STOP,
+            _source(*names),
+            published_is="The rate from published figures times the model's people of "
+            "18 to 64 in the cell",
+            limit_is="Half of the heaviest person's weight in the cell",
+        )
+        if members.any():
+            one = np.zeros(len(members), dtype=bool)
+            one[np.where(members, before, -1).argmax()] = True
+            figures.add("before", mark, ("published",), [members])
+            figures.add("before", mark, ("model", "distance"), [taken, members])
+            figures.add("before", mark, ("limit",), [one])
+    return marks
+
+
+def _fault_marks(person, seeker, other, final, figures):
+    """People who break Belgium's rules. These count rows, so no weight hides one."""
+    any_flag = seeker | other | final
+    pairs = {
+        "two_flags": ("Both benefits' flags", seeker & other),
+        "job_and_flag": (
+            "A Belgian job and a flag",
+            _flag(person, JOB_FLAG) & any_flag,
+        ),
+        "pension_and_flag": ("A Belgian legal pension and a flag", None),
+    }
+    if PENSION_FLAG in person:
+        label, _ = pairs["pension_and_flag"]
+        pairs["pension_and_flag"] = label, _flag(person, PENSION_FLAG) & any_flag
+    marks = {}
+    for name, (label, group) in pairs.items():
+        model = None if group is None else int(group.sum())
+        mark = marks[name] = _mark(label, model, 0, 0, "surveyed people", STOP, [])
+        if group is not None:
+            figures.add("rows", mark, ("model", "distance"), [group])
+    return marks
+
+
+def _tests(person, seeker, final, alone, after, figures):
+    """The marks after calibration. All but one count registered jobseekers."""
+    age, region = person["age"].to_numpy(), person["region_nuts1"].to_numpy()
+    marks = {}
+    for code, (place, areas) in REGION_AREAS.items():
+        group = seeker & (region == code)
+        name = f"jobseekers_{place.partition(',')[0].lower()}"
+        marks[name] = _percent_mark(
+            f"Jobseekers in {place}, after calibration",
+            float(after[group].sum()),
+            [f"jobseekers_{area}" for area in areas],
+            5,
+            FIT_REGIONS,
+        )
+        figures.add("after", marks[name], ("model", "distance"), [group])
+    marks["everybody_paid"] = _percent_mark(
+        "Everybody paid, after calibration",
+        float(after[final].sum()),
+        ["everybody_paid"],
+        5,
+        FAULTY_FIT,
+        note=NO_EVIDENCE,
+    )
+    figures.add("after", marks["everybody_paid"], ("model", "distance"), [final])
+    for name, label, counted, whole, limit in (
+        ("under_25", "Jobseekers under 25", age < 25, ["jobseekers"], 2.5),
+        ("60_and_over", "Jobseekers of 60 and over", age >= 60, ["jobseekers"], 2.5),
+        ("50_and_over", "Jobseekers of 50 and over", age >= 50, ["jobseekers"], 5),
+        (
+            "living_alone",
+            "Jobseekers living alone",
+            alone,
+            ["heads_of_household", "living_alone", "cohabitants"],
+            5,
+        ),
+    ):
+        marks[name] = _mark(
+            f"{label}, after calibration",
+            _share(counted, seeker, after),
+            100 * _published(name) / _published(*whole),
+            limit,
+            "percent of jobseekers, with the distance and the limit in points",
+            RULE_FAILED,
+            _source(name, *(item for item in whole if item != name)),
+        )
+        figures.add(
+            "after", marks[name], ("model", "distance"), _split(counted, seeker)
+        )
+    marks["living_alone"]["note"] = (
+        "Alone means the only person in the model's household. ONEM's type is a legal "
+        "status, so the match is loose."
+    )
+    return marks
+
+
+def _cell_table(cells, weights, figures):
+    """People, rate, number wanted and taken, and the pool, at both weights."""
+    table = {}
+    for name, (rate, _) in cell_rates().items():
+        members, pool, taken = cells[name]
+        table[name] = {"rate": rate}
+        for when, values in weights.items():
+            people, held, got = (
+                float(values[group].sum()) for group in (members, pool, taken)
+            )
+            row = table[name][when] = {
+                "people": people,
+                "wanted": rate * people,
+                "taken": got,
+                "in_pool": held,
+                "taken_over_pool": got / held if held else None,
+            }
+            figures.add(when, row, ("people", "wanted"), [members])
+            figures.add(when, row, ("taken",), [taken])
+            figures.add(when, row, ("in_pool",), [pool])
+            figures.add(when, row, ("taken_over_pool",), _split(taken, pool))
+            figures.parts(when, [taken & pool, pool & ~taken, members & ~pool])
+            figures.parts(when, [taken, members & ~taken])
+    return table
+
+
+def _printed(person, seeker, other, final, alone, weights, figures):
+    """What the report prints without a mark. After calibration, unless it says not."""
+    after = weights["after"]
+    age, sex, region, status, code = (
+        person[name].to_numpy()
+        for name in (
+            "age",
+            "sex",
+            "region_nuts1",
+            "labour_force_status",
+            UNEMPLOYMENT_POOL,
+        )
+    )
+    weeks = one_per_person(
+        "weeks_looking_for_work", person["weeks_looking_for_work"], len(person)
+    )
+    hours = one_per_person(
+        "usual_weekly_hours", person["usual_weekly_hours"], len(person)
+    )
+
+    def count(group, label, *names, when="after", **more):
+        values = weights[when]
+        row = {"label": label, "people": float(values[group].sum()), **more}
+        if names:
+            row |= {"published": _published(*names), "source": _source(*names)}
+        figures.add(when, row, ("people",), [group])
+        return row
+
+    def share(counted, among, label, **more):
+        row = {"label": label, "percent": _share(counted, among, after), **more}
+        figures.add("after", row, ("percent",), _split(counted, among))
+        return row
+
+    printed = {
+        "everybody_paid_before_calibration": count(
+            final,
+            "Everybody paid, before calibration",
+            "everybody_paid",
+            when="before",
+            note="They needn't match: the rates meet the model's own population.",
+        )
+    }
+    for kind, group in (("jobseekers", seeker), ("others", other)):
+        printed[f"{kind}_by_code"] = {
+            str(number): count(group & (code == number), words)
+            for number, words in CODES.items()
+        }
+        printed[f"{kind}_by_interview_status"] = {
+            name: count(group & (status == name), words)
+            for name, words in STATUSES.items()
+        }
+        figures.parts("after", [group & (code == number) for number in CODES])
+        figures.parts("after", [group & (status == name) for name in STATUSES])
+        figures.parts("after", [group & (region == name) for name in REGIONS])
+        figures.parts("after", [group & (sex == name) for name in SEXES])
+        figures.parts("before", [group & (region == name) for name in REGIONS])
+        figures.parts("before", [group & (sex == name) for name in SEXES])
+        figures.parts("after", _split(alone, group))
+    ages = [(0, 25), (25, 50), (50, 60), (60, 200)]
+    figures.parts(
+        "after", [seeker & (age >= first) & (age < last) for first, last in ages]
+    )
+    looked = seeker & (code == 1)
+    printed["looked_for_fewer_than_13_weeks"] = count(
+        looked & (weeks < 13),
+        "Jobseekers who worked and looked for work, with fewer than 13 weeks looking",
+    )
+    figures.parts("after", _split(weeks < 13, looked))
+    # ONEM's share who are unemployed for less than a year would stand beside this one.
+    # Nobody has checked that figure at its source, so it isn't here.
+    printed["worked_part_of_the_year"] = share(
+        hours > 0, seeker, "Jobseekers who worked part of the year, in percent"
+    )
+    types = ("heads_of_household", "living_alone", "cohabitants")
+    printed["in_households_of_two_or_more"] = share(
+        ~alone,
+        seeker,
+        "Jobseekers in households of two or more, in percent",
+        published={
+            name: 100 * _published(name) / _published(*types)
+            for name in ("heads_of_household", "cohabitants")
+        },
+        source=_source(*types),
+        note="ONEM's two types depend on a relative's income, so the model can't tell "
+        "them apart.",
+    )
+    printed["living_alone_by_sex"] = {
+        name: share(
+            alone, seeker & (sex == name), f"Living alone, in percent of {name}"
+        )
+        for name in SEXES
+    }
+    young = {}
+    for name, (place, areas) in REGION_AREAS.items():
+        here = seeker & (region == name)
+        young[name] = count(
+            here & (age < 25),
+            f"Jobseekers under 25 in {place}",
+            *(f"under_25_{area}" for area in areas),
+        )
+        figures.parts("after", _split(age < 25, here))
+    figures.parts("after", [seeker & (age < 25) & (region == r) for r in REGIONS])
+    printed["under_25_by_region"] = young
+    german = seeker & (person["community_code"] == "german").to_numpy(dtype=bool)
+    printed["german_speaking_community"] = count(
+        german,
+        "Jobseekers in the German-speaking Community",
+        "jobseekers_german_speaking_community",
+        note="Expect too many: the Walloon rate is applied there.",
+    )
+    figures.parts("after", _split(german, seeker & (region == "BE3")))
+    label = "Recipients with US self-employment profit"
+    if all(name in person for name in PROFIT_FLAGS):
+        nonfarm, farm = (_flag(person, name) for name in PROFIT_FLAGS)
+        printed["with_us_self_employment_profit"] = count(
+            final & (nonfarm | farm), label
+        )
+        figures.parts("after", _split(nonfarm | farm, final))
+    else:
+        printed["with_us_self_employment_profit"] = {
+            "label": label,
+            "people": NOT_MEASURED,
+        }
+    return printed
+
+
+def unemployment_report(person, before, after, *, internal=False):
+    """One dictionary: marks, counts and labels. Writes nothing.
+
+    ``person`` holds everybody in the finished build. ``before`` and ``after`` are each
+    person's household weight before and after calibration, in the table's order.
+    Figures for small groups are withheld, unless the report is ``internal``.
+    """
+    count = len(person)
+    weights = {
+        "before": one_per_person("The weights before calibration", before, count),
+        "after": one_per_person("The weights after calibration", after, count),
+    }
+    _check(person, weights)
+    seeker, other, final = (
+        _flag(person, name) for name in (JOBSEEKER_FLAG, OTHER_FLAG, UNEMPLOYMENT_FLAG)
+    )
+    if (final != (seeker | other)).any():
+        raise ValueError(
+            f"{UNEMPLOYMENT_FLAG} must be true exactly when one of its two parts is."
+        )
+    _flag(person, "enrolled_full_time")
+    homes = person["person_household_id"]
+    alone = (homes.map(homes.value_counts()) == 1).to_numpy(dtype=bool)
+    pool = person[UNEMPLOYMENT_POOL].isin(IN_POOL).to_numpy(dtype=bool)
+    cells = _seven_cells(person, seeker, other, pool)
+    figures = _Figures()
+    marks = {
+        **_tests(person, seeker, final, alone, weights["after"], figures),
+        **_fault_marks(person, seeker, other, final, figures),
+        **_cell_marks(cells, weights["before"], figures),
+    }
+    report = {
+        NOTICE: INTERNAL_NOTICE if internal else WITHHELD_NOTICE,
+        "marks": marks,
+        "cells": _cell_table(cells, weights, figures),
+        "without_a_mark": _printed(
+            person, seeker, other, final, alone, weights, figures
+        ),
+    }
+    if not internal:
+        _withhold(figures.listed, count)
+    return report
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="PEOPLE.parquet isn't an output of the graph. Whoever runs a build "
+        "writes it\nfrom the people on be.family_benefits, everybody included. Its "
+        "columns are\n"
+        + "\n".join(f"  {name}" for name in (*COLUMNS, "weight_before", "weight_after"))
+        + "\nThe last two are each person's household weight before and after "
+        "be.calibrate.\nAdd receives_legal_pension once the build has it, and the jobs "
+        "step's\n" + " and ".join(PROFIT_FLAGS) + ".",
+    )
+    parser.add_argument("people", type=Path, help="PEOPLE.parquet, described below")
+    parser.add_argument("--out", type=Path, required=True, help="JSON: a new file")
+    parser.add_argument(
+        "--internal",
+        action="store_true",
+        help=f"Write every figure, also those for fewer than {SMALLEST_GROUP} surveyed "
+        "people. The file then isn't for publication",
+    )
+    args = parser.parse_args(argv)
+    if args.out.exists():
+        parser.error(f"{args.out} exists already.")
+    person = pd.read_parquet(args.people)
+    if missing := {"weight_before", "weight_after"} - set(person):
+        raise ValueError(f"The person table has no {sorted(missing)}.")
+    report = unemployment_report(
+        person,
+        person["weight_before"],
+        person["weight_after"],
+        internal=args.internal,
+    )
+    text = json.dumps(
+        report, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False
+    )
+    # Mode "x" also refuses a file that appeared since the first check.
+    with args.out.open("x") as out:
+        out.write(text + "\n")
+
+
+if __name__ == "__main__":
+    main()
