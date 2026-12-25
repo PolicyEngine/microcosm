@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-08
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -450,7 +450,6 @@
+     "REFUGEE",
+     "ASYLEE",
+     "DEPORTATION_WITHHELD",
+-    "TPS",
+ )
+ 
+ # CPS ASEC A_LFSR: 1 working, 2 with a job/not at work, 3 unemployed/looking,

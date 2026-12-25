@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-21
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -2722,6 +2722,11 @@
+         labels["ssn_card_type"] = _ssn_card_type_by_status(
+             labels["ssn_card_type"], labels["immigration_status_str"]
+         )
++        labels["immigration_status_str"] = np.where(
++            labels["immigration_status_str"] == "REFUGEE",
++            "LEGAL_PERMANENT_RESIDENT",
++            labels["immigration_status_str"],
++        )
+     return frame.with_columns("person", **labels)
+ 
+ 
