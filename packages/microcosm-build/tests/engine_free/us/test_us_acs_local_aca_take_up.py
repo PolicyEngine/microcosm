@@ -782,6 +782,22 @@ def test_the_gate_fails_a_tampered_receipt_and_incomplete_cells(
     assert any("No acs_local_aca_take_up receipt" in line for line in gate.failures)
 
 
+def test_an_assignment_saved_before_the_full_price_stay_rule_is_refused(
+    assigned,
+) -> None:
+    """microcosm#2373: a receipt under the method's earlier name describes
+    rows on which no credit taker holds the full-price yes."""
+
+    result, receipt = assigned
+    assert acs_local_aca_take_up_signal_gate(result, receipt=receipt).passed
+    earlier = "donor_aca_marketplace_stage_on_acs_tax_units_at_donor_residual_targets"
+    saved = {**receipt, "method": earlier}
+    gate = acs_local_aca_take_up_signal_gate(result, receipt=saved)
+    assert not gate.passed
+    assert any("No acs_local_aca_take_up receipt" in line for line in gate.failures)
+    assert "microcosm#2373" in receipt["price_response"]["rule"]
+
+
 def test_the_fill_draw_favours_the_fpl_bands_cms_weights_most(frame) -> None:
     """The stage divides each unit's draw by the propensity of its state and
     CMS FPL band (microcosm#1905): a band CMS weights far above its share of

@@ -562,8 +562,8 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": "74496c841de9772572db4857dc2819583802891d27037d547856ac4d33245b78",
-    "seed_protocol": "3584196c4aad22365fcd488e4ed37325c6bc10dbf94a11ac0f3cfd48e7888112",
+    "seed_map": 'd07450b00ec4c90b2fcae187aee54a2fc2f8a6ade8dcb7d12e864e5082ab6d7a',
+    "seed_protocol": '5f2bbd1fcc9536d2efe96426900dbf758d2ea4d688a143c9a9b27409cfc10180',
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
