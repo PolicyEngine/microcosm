@@ -1,0 +1,5 @@
+ta dec own 200 counties=3
+tb n1 own 200 counties=3
+tc dec own 200 counties=2
+td don own 200 counties=3
+te dec own 200 counties=5
