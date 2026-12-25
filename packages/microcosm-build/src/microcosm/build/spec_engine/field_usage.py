@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 33764
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 19534
-EXPECTED_CONFIGURATION_FIELD_COUNT = 53298
+EXPECTED_AUTHORED_FIELD_COUNT = 33792
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 19554
+EXPECTED_CONFIGURATION_FIELD_COUNT = 53346
 
 
 class FieldUsageError(AssertionError):
@@ -427,8 +427,8 @@ _PINS: dict[str, tuple[int, str]] = {
         3,
         "6a781915fd491d2c4b16d2b7d482f69cf362c904130093c59f9629f7a319269b",
     ),
-    "resolved_seed_protocol": (1322, 'd44bde9ff4626cf9ab205e5cae70fa979a5282d9e21df6ae4569a1e067f05126'),
-    "resolved_seed_site_bindings": (361, '5e1952de4b207187b0434d0fc870306513b26438fe8701f48d4e102760353cd6'),
+    "resolved_seed_protocol": (1339, 'bc7ecc62107894b7dee4fa794d195d0bd54bf84762d3eb879ef47f00fb7ca9ce'),
+    "resolved_seed_site_bindings": (364, '77229863fbe84691178b7fe01f1910c9cedf21a2b81bff8103a08eb6e17820b6'),
     "resolved_vintage_authorities": (
         67,
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
@@ -453,7 +453,7 @@ _PINS: dict[str, tuple[int, str]] = {
         2,
         "d6782c5de5bbed1bdc6bf653c4a6d4aadcad4ccc72d35e1092e130fcb04680a3",
     ),
-    "source_stages": (2037, '57c0cbced3788b49f63ae055d49cd2db340a0e6341a5c32bdcb7c869aedd3b64'),
+    "source_stages": (2062, 'e07fa8715ec1480a5a40f8f56bb7fc91fc502dbae125581a7404d90d9d2aca09'),
     "spine_assembly_household_mass_shares": (
         2,
         "2ef5d8ca4955d8fa99c723192e4cd948adfc5cb6d05b0c1edef1e28d110cdb2f",
@@ -475,7 +475,7 @@ _PINS: dict[str, tuple[int, str]] = {
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
     ),
-    "spine_seed_site_bindings": (361, 'f1e95459261e87a47cda666322256987ba23370a5331225dc18647675b66a1e6'),
+    "spine_seed_site_bindings": (364, 'f1f79ebd3b80fda6915327b5a2230830319f26d596c9c3c09bb87ae5cb042603'),
     "spine_support_roles": (
         29,
         "287f107f82a17a06c57cf50fbd81532ab616f7a1f8c0fdd2038a35065291addf",

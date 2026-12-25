@@ -481,7 +481,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2285 moves it again: the package declares
             # us/qrf_tail_reviewed_exclusions.json, and removing the relaxed SSI
             # fences changes ssi_take_up's attested bytes; no draw changes.
-            "spec_sha256": "8cc98812abc08adc7136ea379dad10d5a8bcf9d464d847e154aeff30bd7ea75e",
+            "spec_sha256": 'cb4cf3d3940ef619f9c5cb3372eea59fd442cc4917902faaaea93cd079974583',
         },
     }
 
