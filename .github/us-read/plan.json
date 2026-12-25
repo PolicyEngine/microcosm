@@ -1,0 +1,152 @@
+{
+ "p0": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "h11r1",
+    2026,
+    "r1"
+   ],
+   [
+    "h11r1",
+    2026,
+    "r2"
+   ]
+  ]
+ },
+ "p1": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "h11r1",
+    2026,
+    "r3"
+   ],
+   [
+    "f11r1",
+    2026,
+    "r3"
+   ]
+  ]
+ },
+ "p2": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "f11r1",
+    2026,
+    "r1"
+   ],
+   [
+    "f11r1",
+    2026,
+    "r2"
+   ]
+  ]
+ },
+ "p3": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "01100",
+    2026,
+    "r1"
+   ],
+   [
+    "01100",
+    2026,
+    "r2"
+   ]
+  ]
+ },
+ "p4": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "01100",
+    2026,
+    "r3"
+   ]
+  ]
+ },
+ "p5": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "c11r1",
+    2026,
+    "r1"
+   ],
+   [
+    "c11r1",
+    2026,
+    "r2"
+   ]
+  ]
+ },
+ "p6": {
+  "file": "S",
+  "sha": "6496cc43",
+  "uri": "https://huggingface.co/datasets/policyengine/populace-us/resolve/0ff35303e4e5c10bf1cfb2da8f65c83d7dfa9ab3/releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "blocks": 3,
+  "runs": [
+   [
+    "c11r1",
+    2026,
+    "r3"
+   ]
+  ]
+ },
+ "p7": {
+  "file": "S",
+  "sha": "6496cc43",
+  "blocks": 3,
+  "runs": [
+   [
+    "plain",
+    2026,
+    "r1"
+   ],
+   [
+    "plain",
+    2026,
+    "r2"
+   ]
+  ]
+ },
+ "p8": {
+  "file": "S",
+  "sha": "6496cc43",
+  "blocks": 3,
+  "runs": [
+   [
+    "plain",
+    2026,
+    "r3"
+   ],
+   [
+    "plain",
+    2026,
+    "none"
+   ]
+  ]
+ }
+}
