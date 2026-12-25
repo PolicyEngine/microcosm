@@ -45,6 +45,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.build_commit_check import (
+    BUILD_COMMIT_ON_MAIN,
+    REFERENCE_IS_CURRENT_BUILD,
+    build_commit_on_main,
+    reference_is_current_build,
+)
 from microcosm.build.country_spec import country_resource, load_country_spec
 from microcosm.build.current_build_comparison import (
     CURRENT_BUILD_COMPARISON,
@@ -2544,8 +2550,22 @@ def _evaluate_current_build_comparison(
     return current_build_comparison(
         candidate_folder=context.artifacts["candidate_build_folder"],
         current_build_folder=context.artifacts["current_build_folder"],
+        current_build_absent_reason=context.artifacts["current_build_absent_reason"],
+        candidate_check_results=context.artifacts["build_check_results"],
         **dict(parameters),
     )
+
+
+def _evaluate_build_commit_on_main(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return build_commit_on_main(context.artifacts["build_commit_evidence"])
+
+
+def _evaluate_reference_is_current_build(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return reference_is_current_build(context.artifacts["candidate_build_folder"])
 
 
 # ---------------------------------------------------------------------------
@@ -2974,8 +2994,26 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_score_receipt"],
         needs_frame=False,
     ),
-    # The promotion parts' check (2.1 · 5): the build against its release's
-    # current build, read from both builds' folders by the entry's release.
+    # The promotion parts' checks: where the build came from (3.1 · 1), and
+    # the build against its release's current build, read from both builds'
+    # folders by the entry's release (2.1 · 5). The build verification
+    # command (3.1 · 1) gives every artifact these read.
+    UKGateBinding(
+        name="uk_build_commit_on_main",
+        evaluator=_evaluate_build_commit_on_main,
+        parameter_keys=frozenset(),
+        artifact_keys=frozenset({"build_commit_evidence"}),
+        needs_frame=False,
+        legacy_names=frozenset({BUILD_COMMIT_ON_MAIN}),
+    ),
+    UKGateBinding(
+        name="uk_reference_is_current_build",
+        evaluator=_evaluate_reference_is_current_build,
+        parameter_keys=frozenset(),
+        artifact_keys=frozenset({"candidate_build_folder"}),
+        needs_frame=False,
+        legacy_names=frozenset({REFERENCE_IS_CURRENT_BUILD}),
+    ),
     UKGateBinding(
         name="uk_current_build_comparison",
         evaluator=_evaluate_current_build_comparison,
@@ -2988,7 +3026,14 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
                 "minimum_current_target_share",
             }
         ),
-        artifact_keys=frozenset({"candidate_build_folder", "current_build_folder"}),
+        artifact_keys=frozenset(
+            {
+                "candidate_build_folder",
+                "current_build_folder",
+                "current_build_absent_reason",
+                "build_check_results",
+            }
+        ),
         needs_frame=False,
         legacy_names=frozenset({CURRENT_BUILD_COMPARISON}),
     ),
@@ -3016,6 +3061,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.atomic_geography",
     "microcosm.build.atomic_support_conditioning",
     "microcosm.build.bounded_amounts",
+    "microcosm.build.build_commit_check",
     "microcosm.build.cell_pooling",
     "microcosm.build.check_registry",
     "microcosm.build.chronicle_epoch",

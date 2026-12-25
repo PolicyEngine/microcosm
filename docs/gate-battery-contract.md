@@ -97,9 +97,16 @@ tool's check run, which records each stage it never reached as missing
 evidence, never holds them. `GatesManifest.promotion_phases` lists those
 stages, and the manifest digests include that list only when a file has a
 promotion stage, so a file without one keeps its digests. No build tool
-runs a promotion part; the step that promotes a build runs it. Each
-release declares one entry there, comparing the build with the release's
-current build: `us_current_build_comparison` and
+runs a promotion part: the build verification command,
+`microcosm-verify-release-build` ([build-verification.md](build-verification.md)),
+runs the release's promotion part after the build and records it in the
+build's `check_results.json`. Each promotion part first runs
+`<part>.provenance`: `<country>_<scope>_build_commit_on_main` fails when the
+build's commit is not in `origin/main`'s history, and, in
+`national_promotion`, `<country>_national_reference_is_current_build` fails
+when the build's certification compared it with a build named by
+`--reference-build`. Then `<part>.current_build` compares the build with
+the release's current build: `us_current_build_comparison` and
 `uk_current_build_comparison` both call
 `microcosm.build.current_build_comparison.current_build_comparison`, which
 reads both builds' stored per-target rows through the release's reader

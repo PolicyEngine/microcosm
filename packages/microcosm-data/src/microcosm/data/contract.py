@@ -720,7 +720,9 @@ _UK_CHECK_FILE_STAGES = (
     "local.end",
     "local_diagnostic.end",
     "local_release.final",
+    "national_promotion.provenance",
     "national_promotion.current_build",
+    "local_promotion.provenance",
     "local_promotion.current_build",
 )
 # The stages one full report of a build holds (``full_gates.uk_full_gate_manifest``):
@@ -728,7 +730,7 @@ _UK_CHECK_FILE_STAGES = (
 # runs before its graph, ``national_feed.pin``, which only the national
 # build runs, after its graph, the certifier's ``national_release.final``,
 # ``local_release.final``, which the candidate pre-flight decides, and the
-# two promotion stages, which run when a build is promoted.
+# four promotion stages, which run when a build is verified.
 _UK_GATE_BATTERY_PHASES = (
     "spine.assembled",
     "spine.transferred",
@@ -766,13 +768,13 @@ _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
 # These three pin the whole check file, every stage of _UK_CHECK_FILE_STAGES,
 # which a certification record's spec names (_check_uk_certification_spec).
 _UK_CHECK_FILE_POLICY_SHA256 = (
-    "65259143d641b0b77f4ab687abcd2bd4c9dba8510ea6310c334ca3254820744e"
+    "aef4c8951d370aae4d255dbbde9a1cbabcffffc92cd6b9a0b647d92f7c6267aa"
 )
 _UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "1d7b1dad108af5abfe1262eddebc5be931c02ed9f92e792b2c27dd5ca287c988"
+    "ed494e0fd85efbcc634051bbc900b9e1210a5c941bc9baa1d46f74d6fff773d8"
 )
 _UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "e8ff31aa1cd56ea697427b75d36a923238f8de5093f866150a273137e52f6ce3"
+    "b3eaa7fc61aaa58abd1962d23b91c9321a3253cf6bf45ed51d79d07bfe97ad08"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1075,7 +1077,8 @@ _UK_GATE_BATTERY_ENTRY_IDS = frozenset(_UK_GATE_BATTERY_ENTRY_GATES)
 #: the national build's feed pin (``national_feed.pin``), the certifier's own
 #: (``national_release.final``), the candidate pre-flight's
 #: (``local_release.final``) and the promotion parts'
-#: (``national_promotion.current_build``, ``local_promotion.current_build``).
+#: (``national_promotion.provenance``, ``national_promotion.current_build``,
+#: ``local_promotion.provenance``, ``local_promotion.current_build``).
 _UK_CHECK_FILE_ENTRY_GATES = {
     "uk_household_base_spine_checks_passed": (
         "uk_household_base_spine_checks",
@@ -1132,9 +1135,21 @@ _UK_CHECK_FILE_ENTRY_GATES = {
         "uk_household_base_geography",
         "local_release.final",
     ),
+    "uk_national_build_commit_on_main": (
+        "uk_build_commit_on_main",
+        "national_promotion.provenance",
+    ),
+    "uk_national_reference_is_current_build": (
+        "uk_reference_is_current_build",
+        "national_promotion.provenance",
+    ),
     "uk_national_current_build_comparison": (
         "uk_current_build_comparison",
         "national_promotion.current_build",
+    ),
+    "uk_local_build_commit_on_main": (
+        "uk_build_commit_on_main",
+        "local_promotion.provenance",
     ),
     "uk_local_current_build_comparison": (
         "uk_current_build_comparison",
@@ -1508,9 +1523,12 @@ _UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(
         # The national build's feed pin, decided in its own part file
         # (national_feed), which --allow-unpinned-feed waives.
         "uk_national_ledger_feed_pin",
-        # The promotion parts' checks, which run when a build is promoted,
+        # The promotion parts' checks, which run when a build is verified,
         # after its certification.
+        "uk_national_build_commit_on_main",
+        "uk_national_reference_is_current_build",
         "uk_national_current_build_comparison",
+        "uk_local_build_commit_on_main",
         "uk_local_current_build_comparison",
     }
 )
