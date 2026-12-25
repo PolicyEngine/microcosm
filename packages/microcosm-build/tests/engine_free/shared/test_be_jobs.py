@@ -178,7 +178,7 @@ def test_the_packaged_step_is_off():
     assert generator.JOB_RESIDENTS_CONTRACT not in text
     assert "job_rate:" not in text and "job step" not in text
     graph = READ("transport_graph")
-    assert len(graph["nodes"]) == 56
+    assert len(graph["nodes"]) == 61
     assert not any(row["id"].startswith("be.jobs.") for row in graph["nodes"])
     (pay_map,) = (row for row in graph["nodes"] if row["id"] == MAP)
     assert pay_map["kernel"] == "transport.quantile_map@2"
@@ -340,8 +340,9 @@ def test_the_generator_adds_the_rows_at_the_end():
     # After the description is made, and before the loop that builds the documents.
     made = [ast.unparse(step).partition(" = ")[0] for step in steps[:place]]
     assert "description" in made
-    assert isinstance(steps[place + 1], ast.For)
-    assert "documents[REFERENCE_FILES[reference_set]]" in ast.unparse(steps[place + 1])
+    # Another step may add its own rows in between.
+    loop = next(step for step in steps[place:] if isinstance(step, ast.For))
+    assert "documents[REFERENCE_FILES[reference_set]]" in ast.unparse(loop)
 
 
 def test_an_active_row_is_what_the_generator_would_write(monkeypatch):
@@ -833,7 +834,7 @@ def test_the_step_needs_the_pay_step(monkeypatch, tmp_path):
 def test_the_graph_holds_the_job_nodes_or_none(graph):
     packaged = READ("transport_graph")
     ids = [row["id"] for row in graph["nodes"]]
-    assert len(ids) == 59
+    assert len(ids) == 64
     start = ids.index("be.jobs.flags")
     assert ids[start - 1 : start + 4] == [
         "be.central",
@@ -975,7 +976,9 @@ def test_the_builder_checks_the_job_nodes(monkeypatch, tmp_path, on):
     if on:
         turn_jobs_on(monkeypatch, tmp_path)
     calibration = builder.calibration_nodes
-    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*calibration(), EXTRA])
+    monkeypatch.setattr(
+        builder, "calibration_nodes", lambda **on: [*calibration(**on), EXTRA]
+    )
     with pytest.raises(ValueError, match="'be.jobs.extra'.*exactly the step's own"):
         builder.documents()
 
@@ -1052,7 +1055,9 @@ def test_only_the_flags_node_reads_money_before_calibration(graph, change, messa
 def test_the_builder_refuses_a_second_flags_node(monkeypatch, switched_on):
     calibration = builder.calibration_nodes
     second = {**builder.job_flags_node(), "id": "be.toy.flags"}
-    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*calibration(), second])
+    monkeypatch.setattr(
+        builder, "calibration_nodes", lambda **on: [*calibration(**on), second]
+    )
     with pytest.raises(ValueError, match="be.toy.flags runs transport.positive_flags"):
         builder.documents()
 

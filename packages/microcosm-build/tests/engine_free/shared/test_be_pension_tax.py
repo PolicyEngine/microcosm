@@ -23,6 +23,7 @@ from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surfac
 from microcosm.frame.concept_mapping import ConceptMapping
 from microcosm.frame.input_closure import InputClosure
 from test_support.microcosm_build import be_pensions_on as on
+from test_support.microcosm_build.be_income_engines import real_engines, run_node
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -172,6 +173,13 @@ def test_the_86_entries_follow_their_rules():
         "belgium_pit_pensioner_has_reached_legal_retirement_age": "be.work.flags",
         RATE: "be.work.rates",
         SHARE: "be.pension_tax.share",
+        # The low-income credit reads these four. One column feeds both files.
+        "belgium_pit_article_289ter_activity_income": "be.work.credit_income",
+        "belgium_pit_article_289ter_net_professional_income": "be.work.credit_income",
+        "belgium_pit_article_289ter_total_net_income": "be.work.credit_income",
+        "belgium_pit_article_289ter_low_activity_credit_conditions_met": (
+            "be.work.flags"
+        ),
     }
     assert {
         name
@@ -194,7 +202,7 @@ def test_the_86_entries_follow_their_rules():
     assert {name: defaults[name]["value"] for name in OWN_DEFAULTS} == OWN_DEFAULTS
 
     rest = defaults.keys() - shared - OWN_DEFAULTS.keys()
-    assert len(rest) == 41
+    assert len(rest) == 37
     assert all(name.startswith("belgium_pit_article_") for name in rest)
     kinds = Counter()
     for name in rest:
@@ -215,7 +223,7 @@ def test_the_86_entries_follow_their_rules():
         article = name.split("_")[3]
         cited = defaults[name]["citation"].split("article ")[1].replace("/", "")
         assert cited == article, name
-    assert kinds == {"bool": 15, "int": 2, "float": 24}
+    assert kinds == {"bool": 14, "int": 2, "float": 21}
     for row in defaults.values():
         assert row["new_default"] is True
         assert len(row["reason"]) > 40 and len(row["citation"]) > 20
@@ -225,7 +233,7 @@ def test_the_closure_leaves_exactly_the_family_inputs_open(made):
     documents = made[1]
     bindings = documents["axiom_rules_bindings.json"]
     rows = bindings["bindings"]
-    assert len(rows) == 15
+    assert len(rows) == 16
     modules = {row["id"]: SURFACE.modules[row["rulespec_path"]] for row in rows}
     nodes = _nodes(documents["transport_graph.json"])
     result = closure_partition(
@@ -270,6 +278,14 @@ def test_the_mapping_changes_only_with_the_tax(made):
     assert added["transform"] == {"kind": "scale", "factor": 1.1601963409192324}
 
 
+def packaged_columns():
+    """The rules' columns that today's checks keep out of the export."""
+    (check,) = (
+        row for row in READ("checks")["checks"] if row["id"] == "formula_owned_export"
+    )
+    return check["parameters"]["formula_owned_columns"]
+
+
 def test_the_checks_and_the_held_out_row_follow(made):
     documents = made[1]
     (check,) = (
@@ -279,7 +295,7 @@ def test_the_checks_and_the_held_out_row_follow(made):
     )
     owned = check["parameters"]["formula_owned_columns"]
     assert set(owned) >= {*RUN_1_VARIABLES, *RUN_2_VARIABLES}
-    assert len(owned) == 15 + 8 + 8
+    assert len(owned) == len(packaged_columns()) + 8
     name = "eurostat_d51a_c1_individual_income_tax"
     rows = documents["holdout_references.json"]["target_references"]
     packaged = READ("holdout_references")["target_references"]
@@ -560,6 +576,7 @@ def _people(cases):
         {
             "person_id": ids,
             "person_household_id": ids,
+            "person_family_benefit_unit_id": ids,
             "age": [case.get("age", 70) for case in cases],
             "commune_nis": [case.get("commune", "11002") for case in cases],
             "region_nuts1": [case.get("region", "BE2") for case in cases],
@@ -739,8 +756,13 @@ def test_each_reason_for_a_default_is_true(modules):
     reached = {
         name for name, row in entries.items() if row["class"] == "defaulted"
     } & reads
-    # The other 65 are read by no output that is bound, as their reasons say.
+    # The other 61 are read by no output that is bound, as their reasons say. Nor are
+    # the credit's four inputs, which hold real values.
     assert reached == set(OWN_DEFAULTS)
+    credit = {
+        name for name in entries if name.startswith("belgium_pit_article_289ter_")
+    }
+    assert len(credit) == 6 and not reads & credit
     assert not reads.intersection(SURFACE.modules[P].inputs["Family"])
     assert not reads.intersection(SURFACE.modules[P].inputs["Household"])
 
@@ -750,14 +772,31 @@ def test_each_reason_for_a_default_is_true(modules):
 # ---------------------------------------------------------------------------
 
 
+#: The contributions and the tax on work, with their two corrections, in this order.
+WORK_RULES = [
+    "be.work.contribution_costs",
+    "be.rules.self_employed_contributions",
+    "be.work.credit_income",
+    "be.rules.low_income_credit",
+    "be.work.credit_input",
+    "be.rules.individual_income_tax",
+]
+
+
 @pytest.fixture(scope="module")
-def engine(tmp_path_factory):
-    """Compile a module once, on the fixture's copy of the pinned rules."""
-    dense = pytest.importorskip("axiom_rules_engine.dense")
+def rulespec(tmp_path_factory):
+    """The fixture's copy of the pinned rules."""
     root = tmp_path_factory.mktemp("rules") / "rulespec-be"
     with tarfile.open(MODULES) as archive:
         archive.extractall(root, filter="data")
-    programs = {}
+    return root
+
+
+@pytest.fixture(scope="module")
+def engine(rulespec):
+    """Compile a module once. The rules on work run through their own kernels."""
+    dense = pytest.importorskip("axiom_rules_engine.dense")
+    root, programs = rulespec, {}
 
     def program(path):
         if path not in programs:
@@ -766,6 +805,7 @@ def engine(tmp_path_factory):
             )
         return programs[path]
 
+    program.work = real_engines(root)
     return program
 
 
@@ -819,7 +859,14 @@ def _tax(engine, made, composed, cases):
         old if new is None else float(new)
         for old, new in zip(person[builder.REFERENCE_PAY], stated, strict=True)
     ]
-    person = _rules(engine, nodes["be.rules.individual_income_tax"], S, person)
+    ids = person["person_id"].to_numpy()
+    homes = pd.DataFrame(
+        {"household_id": ids, "source_household_id": pd.array(ids.astype(str), TEXT)}
+    )
+    tables = {"person": person, "household": homes}
+    for name in WORK_RULES:
+        run_node(nodes[name], tables, made[1], engine.work)
+    person = tables["person"]
     person = _rules(engine, nodes[RUN_1], P, person, left_out=[SHARE])
     person = _node_run(composed, "be.pension_tax.share", person)
     person = _rules(engine, nodes[RUN_2], P, person)

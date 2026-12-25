@@ -4,7 +4,8 @@ The pinned feed holds neither PensionStat's counts nor SFPD's bands by sex, so t
 package holds no active pension row and the step is off. ``turn_pensions_on`` starts
 from the job step switched on (``be_jobs_on``). It lets the generator write the 72 rate
 rows, and with ``amounts`` the 98 band rows too, from the facts below, marks them active
-in copies, and serves the copies to the builder.
+in copies, and serves the copies to the builder. With ``unemployment`` it starts from
+the unemployment step switched on (``be_unemployment_on``), so all three steps are on.
 
 ``CELLS`` is published: pensioners are PensionStat's (Federal Pensions Service and
 Sigedis, January 2025, CC0), summed from its published cells, and residents are
@@ -36,6 +37,7 @@ from microcosm.graph.canonical import canonical_json
 from microcosm.graph.executor import _project_context
 from test_support.microcosm_build.be_jobs_on import _fact, jobs_on_documents
 from test_support.microcosm_build.be_pay_off import serve
+from test_support.microcosm_build.be_unemployment_on import unemployment_on_documents
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
 
@@ -333,13 +335,14 @@ def made_up_declarations():
     return parked
 
 
-def pensions_on_documents(amounts=False):
+def pensions_on_documents(amounts=False, unemployment=False):
     """The documents that the switches change, as copies, keyed by stem.
 
     ``amounts`` switches both on, and False only who receives a pension.
+    ``unemployment`` switches the unemployment step on as well.
     """
 
-    documents = jobs_on_documents()
+    documents = unemployment_on_documents() if unemployment else jobs_on_documents()
     inventory = generator.Inventory(pension_facts())
     references, listed = (
         documents["precal_references"],
@@ -358,7 +361,9 @@ def pensions_on_documents(amounts=False):
         listed["resolved_reads"] = [
             entry for entry in listed["resolved_reads"] if entry["name"] not in old
         ]
-        selection = builder.read("reference_selection")
+        selection = documents.get("reference_selection") or builder.read(
+            "reference_selection"
+        )
         exempt = selection["resources"]["precal_references"]
         exempt["exempt"] = [
             entry for entry in exempt["exempt"] if entry["name"] not in old
@@ -367,10 +372,9 @@ def pensions_on_documents(amounts=False):
         added += activate(
             generator.pension_band_references(inventory, REMOVED, STRETCH, TAIL)
         )
-        references["allowed_value_operations"] = [
-            *references["allowed_value_operations"],
-            "linear_combination",
-        ]
+        operations = references["allowed_value_operations"]
+        if "linear_combination" not in operations:
+            operations.append("linear_combination")
     rows = [*rows, *added]
     labels = {
         **references["hierarchy"]["target_labels"],
@@ -385,14 +389,14 @@ def pensions_on_documents(amounts=False):
     return documents
 
 
-def turn_pensions_on(monkeypatch, tmp_path, amounts=False):
+def turn_pensions_on(monkeypatch, tmp_path, amounts=False, unemployment=False):
     """Switch the step on for every document the builder reads, and return them.
 
     With ``amounts``, the builder also reads made-up constants, and takes the missing
     holiday pay for settled. Nothing else may do that.
     """
 
-    documents = pensions_on_documents(amounts)
+    documents = pensions_on_documents(amounts, unemployment)
     if amounts:
         declarations = tmp_path / "be_legal_pensions.json"
         declarations.write_text(json.dumps(made_up_declarations()))
@@ -407,8 +411,8 @@ def turn_pensions_on(monkeypatch, tmp_path, amounts=False):
     return serve(monkeypatch, tmp_path, documents)
 
 
-def compose(changed, made):
-    """Compose the real spec with these documents, and its shared activation check."""
+def spec_with(changed, made):
+    """The real spec with these documents, and rates for the takeup programs."""
     spec = load_transport_spec("be")
     documents = {
         **{name: value for name, value in changed.items() if name != "donor_profile"},
@@ -425,7 +429,13 @@ def compose(changed, made):
     for name, document in documents.items():
         spec["resources"][name] = document
         spec["resource_hashes"][name] = sha256(canonical_json(document)).hexdigest()
-    nodes = documents["transport_graph"]["nodes"]
+    return spec
+
+
+def compose(changed, made):
+    """Compose the real spec with these documents, and its shared activation check."""
+    spec = spec_with(changed, made)
+    nodes = spec["resources"]["transport_graph"]["nodes"]
     written = {
         (item["entity"], item["column"])
         for row in nodes

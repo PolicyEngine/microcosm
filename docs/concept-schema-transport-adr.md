@@ -669,14 +669,15 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   so more moves than when version 3 landed. The schema goes to version 4 and
   its digest changes. Both transport graphs carry the new digest as CREATE's
   `concept_schema_sha256`. So CREATE and every node after it re-key, and a
-  stored CREATE inventory stops matching. The implementation hashes of 16
+  stored CREATE inventory stops matching. The implementation hashes of 18
   shared kernels move: `transport.create@1` and `@2`,
-  `transport.currency@1`, `transport.quantile_map@1` and `@2`,
+  `transport.currency@1`, `transport.quantile_map@1`, `@2` and `@3`,
   `transport.support_bounds@1`, `transport.native_band_report@1`,
   `transport.scenario_override@1`, `transport.unit_attributes@1`,
   `concepts.encode@1`, `concepts.encode_groups@1`, `money.normalize@1`,
-  `takeup.assign@1`, `targets.problem@1`, `gates.battery@1` and
-  `transport.input_closure@1`. No US or UK kernel hashes an edited module.
+  `takeup.assign@1`, `takeup.assign_ordered@1`, `targets.problem@1`,
+  `gates.battery@1` and `transport.input_closure@1`. No US or UK kernel
+  hashes an edited module.
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
   from the concept pointers. Belgium's 39 `person_role` bindings on `Child`

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -829,16 +830,23 @@ def test_the_graph_holds_the_steps_nodes_or_none(made, jobs_only):
             + ("" if amounts else " Their amounts and tax are off.")
         )
     start = ids.index("be.earnings.cents") + 1
-    assert ids[start : start + 13] == [
+    # The tax on work stays last of the rules, because it takes the credit.
+    assert ids[start : start + 20] == [
         *AMOUNTS,
         "be.work.flags",
         "be.work.rate_bands",
         "be.work.rates",
         "be.encode.work",
+        "be.work.contribution_costs",
         "be.rules.worker_contributions",
         "be.rules.self_employed_contributions",
+        "be.work.credit_income",
+        "be.rules.low_income_credit",
+        *TAX[:3],
+        "be.work.credit_input",
         "be.rules.individual_income_tax",
-        *TAX[:2],
+        "be.work.before_corrections",
+        TAX[3],
     ]
     exported = nodes["be.export.prepare"]
     assert before["be.export.prepare"] == exported
@@ -1028,6 +1036,10 @@ READERS = {
         name: {
             "be.rules.self_employed_contributions",
             "be.rules.individual_income_tax",
+            # The corrections run both rules again.
+            "be.work.contribution_costs",
+            "be.work.credit_income",
+            "be.work.before_corrections",
             "be.evidence.input_closure",
         }
         for name in (builder.RECEIPT, builder.SECONDARY)
@@ -1496,6 +1508,26 @@ def test_the_flags_follow_the_steps_own_pension(composed, amounts):
         assert builder.PENSIONER_AGE not in person
 
 
+def test_nobody_with_a_pension_gets_the_low_income_credit(composed, jobs_only):
+    """The credit's net income leaves pensions out."""
+    people = [
+        (63, False, 0, 5_000, 0),
+        (63, True, 0, 5_000, 0),
+        (70, False, 0, 5_000, 0),
+        (70, True, 0, 5_000, 0),
+        (63, False, 20_000, 5_000, 0),
+    ]
+    for amounts in (False, True):
+        person = _flags(composed[amounts].node("be.work.flags"), people)
+        assert person[builder.CREDIT_CONDITIONS].tolist() == [True, *[False] * 4]
+    # Without the step nobody has a pension, so only age decides.
+    row = _nodes(jobs_only[1]["transport_graph.json"])["be.work.flags"]
+    params = {**composed[False].node("be.work.flags").params, **row["params"]}
+    node = replace(composed[False].node("be.work.flags"), params=params)
+    off = _flags(node, people)
+    assert off[builder.CREDIT_CONDITIONS].tolist() == [True, True, *[False] * 3]
+
+
 def test_a_loss_counts_as_self_employment(composed):
     people = [
         (70, True, 0, -1, 0),
@@ -1546,6 +1578,10 @@ def test_the_texts_say_what_is_on(made):
         "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling": (
             "gives some people under pension age a pension"
         ),
+        builder.CREDIT_CONDITIONS: "nobody with one gets the credit",
+        "belgium_pit_article_289ter_total_net_income": (
+            "It leaves state pensions out, and nobody with one gets the credit"
+        ),
     }
     packaged = {
         (row["rulespec_path"], row["input"]): row
@@ -1554,7 +1590,12 @@ def test_the_texts_say_what_is_on(made):
     for amounts in (False, True):
         entries = made[amounts][1]["axiom_input_closure.json"]["entries"]
         for name, words in names.items():
-            found = [row for row in entries if row["input"] == name]
+            # The pensioner file's own entries carry reasons of their own.
+            found = [
+                row
+                for row in entries
+                if row["input"] == name and (row["rulespec_path"], name) in packaged
+            ]
             assert found and all(words in row["reason"] for row in found)
         for row in entries:
             old = packaged.get((row["rulespec_path"], row["input"]))

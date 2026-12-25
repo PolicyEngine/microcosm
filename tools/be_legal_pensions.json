@@ -128,19 +128,21 @@
     "receipt": {
       "reasons": {
         "belgium_self_employed_receives_retirement_or_survivor_pension": "The pension step's own flag, receives_legal_pension: a stand-in, not a finding. The mapping binds this input to public_pension_income, which transport drops. Two other runs say that everyone past pension age receives a pension, and that nobody does.",
-        "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling": "The pension step gives some people under pension age a pension. It doesn't know their income ceiling, so nobody's pension counts as suspended."
+        "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling": "The pension step gives some people under pension age a pension. It doesn't know their income ceiling, so nobody's pension counts as suspended.",
+        "belgium_pit_article_289ter_low_activity_credit_conditions_met": "True for someone aged 18 or over and below pension age, without a state pension, whose self-employment is the main activity. Article 289ter leaves out a secondary activity. Pensions count in total net income, and the credit's income inputs leave them out, so nobody with one gets the credit. Self-employed people must be adults, and the donor puts profits on some children.",
+        "belgium_pit_article_289ter_total_net_income": "The tax module's belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income. It leaves state pensions out, and nobody with one gets the credit. The build has no other pensions, benefits or other income to add."
       }
     },
     "amounts": {
       "bindings": {
-        "description": "This file binds fifteen modules. The pensioner tax module computes contributions and income tax for people with a state pension, each person assessed alone, on Person for the calendar year 2025. Two graph nodes run it. The rest of this text covers the other fourteen:",
-        "period_note": "The pensioner tax binding runs for 2025 too, a calendar year. The rest of this text covers the other fourteen bindings:",
-        "rulespec.verification": "This check covers fifteen modules. The pensioner tax module's SHA-256 at the pin equals the committed input surface's. The rest of this text covers the other fourteen:",
-        "input_surface.notes": "The root_input_count of the pensioner tax module, 99, counts its Person, Household and Family inputs. Belgium's graph has no Family entity, so its 13 Family inputs stay open. No variable that is bound reads them. The rest of this text covers the other fourteen modules:"
+        "description": "This file binds sixteen modules. The pensioner tax module computes contributions and income tax for people with a state pension, each person assessed alone, on Person for the calendar year 2025. Two graph nodes run it. The rest of this text covers the other fifteen:",
+        "period_note": "The pensioner tax binding runs for 2025 too, a calendar year. The rest of this text covers the other fifteen bindings:",
+        "rulespec.verification": "This check covers sixteen modules. The pensioner tax module's SHA-256 at the pin equals the committed input surface's. The rest of this text covers the other fifteen:",
+        "input_surface.notes": "The root_input_count of the pensioner tax module, 99, counts its Person, Household and Family inputs. Belgium's graph has no Family entity, so its 13 Family inputs stay open. No variable that is bound reads them. The rest of this text covers the other fifteen modules:"
       },
       "closure": {
-        "description": "This closure covers fifteen modules. The pensioner tax module has 86 entries, 77 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. Its 13 Family inputs aren't here, because Belgium's graph has no Family entity. The rest of this text covers the other fourteen modules:",
-        "status": "The Belgium session set the 77 defaults of the pensioner tax module, and Max hasn't ruled on them. The rest of this text covers the other fourteen modules:"
+        "description": "This closure covers sixteen modules. The pensioner tax module has 86 entries, 73 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. Its 13 Family inputs aren't here, because Belgium's graph has no Family entity. The rest of this text covers the other fifteen modules:",
+        "status": "The Belgium session set the 73 defaults of the pensioner tax module, and Max hasn't ruled on them. The rest of this text covers the other fifteen modules:"
       },
       "holdout_notes": [
         "be.rules.individual_income_tax writes the measure after calibration, from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, and",
@@ -571,11 +573,10 @@
       "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
       "entity": "Person",
       "input": "belgium_pit_article_289ter_activity_income",
-      "class": "defaulted",
-      "value": 0.0,
-      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
-      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_income",
+      "reason": "The low-income credit's own input, which one column supplies to both files. Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
@@ -601,31 +602,28 @@
       "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
       "entity": "Person",
       "input": "belgium_pit_article_289ter_low_activity_credit_conditions_met",
-      "class": "defaulted",
-      "value": false,
-      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
-      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "The low-income credit's own input, which one column supplies to both files. Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
       "entity": "Person",
       "input": "belgium_pit_article_289ter_net_professional_income",
-      "class": "defaulted",
-      "value": 0.0,
-      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
-      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_income",
+      "reason": "The low-income credit's own input, which one column supplies to both files. Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
       "entity": "Person",
       "input": "belgium_pit_article_289ter_total_net_income",
-      "class": "defaulted",
-      "value": 0.0,
-      "reason": "Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file.",
-      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_income",
+      "reason": "The low-income credit's own input, which one column supplies to both files. Only rules in tax_reductions_and_credits.yaml read it, and the pensioner file imports only parameters from that file."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",

@@ -1285,9 +1285,11 @@ def test_the_income_report_knows_when_the_step_is_on():
 
     diagnostics = {"comparisons": [row("rsz_people_with_pay"), row("rsz_pay")]}
     before = deepcopy(income.ROWS)
-    off = income.comparison_rows({"comparisons": []}, diagnostics)
-    on = income.comparison_rows({"comparisons": []}, diagnostics, jobs=True)
-    assert off == income.comparison_rows({"comparisons": []}, diagnostics, jobs=False)
+    documents = {"comparisons": []}, diagnostics
+    person = pd.DataFrame({"people_with_pay": [1] * 1_000})
+    off = income.comparison_rows(*documents, person)
+    on = income.comparison_rows(*documents, person, jobs=True)
+    assert off == income.comparison_rows(*documents, person, jobs=False)
     assert off[0]["caveats"] == [
         "RSZ counts people employed in Belgium at a quarter end, wherever they live. "
         "Ours counts residents with any pay in the year."

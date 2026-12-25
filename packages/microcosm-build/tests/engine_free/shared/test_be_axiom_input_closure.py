@@ -1,7 +1,7 @@
 """Belgium's input closure, against the committed engine surface.
 
-``build/be/axiom_rules_bindings.json`` binds fourteen rulespec-be modules. Three
-compute contributions and income tax on ``Person``, with some couples' inputs on
+``build/be/axiom_rules_bindings.json`` binds fifteen rulespec-be modules. Four
+compute contributions, income tax and a credit on ``Person``, with some couples' inputs on
 ``Household``; ``INCOME_MODULES`` holds their counts. The rest of this text covers
 the eleven family-benefit modules, whose programs run on the engine entity ``Child``, and
 ``build/be/axiom_input_closure.json`` decides how each of their 170 ``Child``
@@ -57,24 +57,30 @@ ROOTS = 170
 ENCODED = 25
 DEFAULTED = 145
 #: The income modules: roots, encoded and defaulted. No view: they run on Person.
+#: The credit module's other 36 roots are declared unreached.
 INCOME_MODULES = {
     "be/regulations/social_security/workers/employee_contributions.yaml": (4, 2, 2),
-    "be/regulations/social_security/self_employed/contributions.yaml": (20, 4, 16),
+    "be/regulations/social_security/self_employed/contributions.yaml": (20, 5, 15),
     "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": (
         59,
-        10,
-        49,
+        12,
+        47,
     ),
+    "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml": (42, 4, 2),
 }
 INCOME_BINDINGS = {
     "worker_contributions",
     "self_employed_contributions",
     "individual_income_tax",
+    "low_income_credit",
 }
-#: The same sums over all fourteen modules.
-ALL_ROOTS = 253
-ALL_ENCODED = 41
-ALL_DEFAULTED = 212
+#: The roots that no bound output reads, per binding. They have no closure entry.
+UNREACHED = {"low_income_credit": 36}
+#: The same sums over all fifteen modules.
+ALL_ROOTS = 295
+ALL_ENTRIES = 259
+ALL_ENCODED = 48
+ALL_DEFAULTED = 211
 #: The one module on Child that no binding names. Its rules start on
 #: 2026-01-01, so it can't run in 2025. The surface and the mapping keep it.
 UNBOUND_MODULE = "be/statutes/family_benefits/regional_routing.yaml"
@@ -239,7 +245,7 @@ def partition() -> dict:
 
 
 class TestPartition:
-    def test_the_income_bindings_are_the_three_that_run_on_person(self) -> None:
+    def test_the_income_bindings_are_the_four_that_run_on_person(self) -> None:
         rows = _bindings_payload()["bindings"]
         assert len(rows) == MODULES + len(INCOME_BINDINGS)
         income = [row for row in rows if row["id"] in INCOME_BINDINGS]
@@ -308,8 +314,9 @@ class TestPartition:
             assert row["sha256"] == row["reviewed_sha256"]
             for name in ("gap", "unexpected", "unmapped_entity"):
                 assert row[name] == [], (row["binding"], name)
-            for name in ("engine_optional", "knob_targeted", "relation", "unreached"):
+            for name in ("engine_optional", "knob_targeted", "relation"):
                 assert row[name] == [], (row["binding"], name)
+            assert len(row["unreached"]) == UNREACHED.get(row["binding"], 0)
             totals.update(counts)
             totals["roots"] += len(row["roots"])
         assert [family[name] for name in ("roots", "encoded", "defaulted")] == [
@@ -322,9 +329,10 @@ class TestPartition:
             ALL_ENCODED,
             ALL_DEFAULTED,
         ]
-        # Graph nodes write eight of the income modules' sixteen encoded inputs.
+        assert ALL_ENTRIES == ALL_ROOTS - sum(UNREACHED.values())
+        # Graph nodes write 15 of the income modules' 23 encoded inputs.
         assert by_node.keys() == INCOME_MODULES.keys()
-        assert sum(by_node.values()) == 8
+        assert sum(by_node.values()) == 15
 
     def test_the_closure_check_is_empty(self, partition: dict) -> None:
         assert partition["check"] == []
@@ -413,10 +421,10 @@ class TestClosure:
         assert closure.content_basis is ContentBasis.TRANSPORT
         assert Counter(entry.entity for entry in closure.entries) == {
             LOGICAL_ENTITY: ROOTS,
-            "Person": 72,
+            "Person": 78,
             "Household": 11,
         }
-        assert len(closure.entries) == ALL_ROOTS
+        assert len(closure.entries) == ALL_ENTRIES
         child = {row.module for row in closure.entries if row.entity == LOGICAL_ENTITY}
         assert child == set(PER_MODULE)
         assert closure.modules == {
@@ -442,7 +450,7 @@ class TestClosure:
         ]
         assert len(defaults) == ALL_DEFAULTED
         family = [entry for entry in defaults if entry.entity == LOGICAL_ENTITY]
-        assert (len(family), len(defaults) - len(family)) == (DEFAULTED, 67)
+        assert (len(family), len(defaults) - len(family)) == (DEFAULTED, 66)
         assert closure.new_defaults() == tuple(defaults)
         # ClosureEntry refuses an empty reason or citation; a stub is no better.
         assert all(len(entry.reason) > 40 for entry in defaults)
@@ -451,7 +459,7 @@ class TestClosure:
         # directions; every default still lists itself as new. The session set the
         # income modules' defaults, and the text must not lend them that ruling.
         assert (
-            "The Belgium session set the 67 defaults of the three income modules: "
+            "The Belgium session set the 66 defaults of the four income modules: "
             "BE-MC13 doesn't cover them, and Max hasn't ruled on them."
         ) in payload["status"]
         assert "BE-MC13" in payload["status"]
@@ -483,11 +491,11 @@ class TestClosure:
         }
         assert encoded == bound
         assert len(encoded) == ENCODED
-        # The mapping writes eight income inputs, and graph nodes write the other eight.
+        # The mapping writes eight income inputs, and graph nodes write the other 15.
         income = [entry for entry in entries if entry.entity != LOGICAL_ENTITY]
         assert Counter(entry.encoded_by for entry in income) == {
             EncodedBy.CONCEPT_BINDING: 8,
-            EncodedBy.GRAPH_NODE: 8,
+            EncodedBy.GRAPH_NODE: 15,
         }
         # The mapping also binds the pension receipt, from the donor's pension. That
         # column is dropped at CREATE, so a graph node writes the declared scenario.
@@ -700,7 +708,7 @@ class TestGate:
 
 
 def test_the_pension_step_leaves_the_packaged_closure_alone(monkeypatch, tmp_path):
-    """Its entries come on top, and only two reasons change."""
+    """Its entries come on top, and only four reasons change."""
     turn_pensions_on(monkeypatch, tmp_path, amounts=True)
     packaged = _closure_payload()
     closure = builder.documents()["axiom_input_closure.json"]
@@ -714,12 +722,15 @@ def test_the_pension_step_leaves_the_packaged_closure_alone(monkeypatch, tmp_pat
     assert reworded == {
         "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
         "belgium_self_employed_receives_retirement_or_survivor_pension",
+        # Nobody with a pension gets the low-income credit.
+        "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+        "belgium_pit_article_289ter_total_net_income",
     }
     added = entries[len(kept) :]
     assert Counter(row.get("encoded_by", "default") for row in added) == {
-        "graph_node": 5,
+        "graph_node": 9,
         "concept_binding": 4,
-        "default": 77,
+        "default": 73,
     }
     assert {row["rulespec_path"] for row in added} == {builder.PENSIONER_FILE}
     assert set(closure["rulespec_paths"]) - set(packaged["rulespec_paths"]) == {

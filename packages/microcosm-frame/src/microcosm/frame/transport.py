@@ -884,7 +884,7 @@ _PAYER_ZERO_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
 #: persons whose ``HRSWK`` is blank or not a whole number from 0 to 99 are
 #: counted on their own and left out of the first count, and without the column
 #: both counts read ``not_measured``.
-#: The profile reads no benefit and no ``weeks_unemployed``: the US build
+#: Neither new concept reads a US benefit or ``weeks_unemployed``: the US build
 #: imputes that column on part of the donor from a US benefit.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
