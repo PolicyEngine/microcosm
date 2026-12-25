@@ -998,10 +998,11 @@ copies of the two pinned files, then regenerate the case. For calibration change
 regenerate the [NZ target inventory](nz-calibration-targets.md) with
 `python tools/generate_nz_target_references.py --artifact <pinned Chronicle NZ artifact>`,
 then run `python tools/build_nz_transport_graph.py` and
-`python tools/build_nz_entitlement_graph.py`. Working for Families counts use
-calculated positive entitlement. Keep Accommodation Supplement strictly held
-out of calibration. The golden case covers the AS bridge and provides no
-certification of the WFF calculations.
+`python tools/build_nz_entitlement_graph.py`. Working for Families targets and
+diagnostic counts use take-up-adjusted payments. Accommodation Supplement recipients and
+expenditure are calibration targets, so no New Zealand program is held out. The
+sensitivity scenarios compare with `entitlement_comparators.json`. The golden
+case covers the AS bridge and provides no certification of the WFF calculations.
 
 UK size experiments use `microcosm-build-uk --release-role dense --dataset-households`
 (`tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py` is a stub over it)

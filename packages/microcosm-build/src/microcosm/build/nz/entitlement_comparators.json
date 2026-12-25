@@ -1,0 +1,124 @@
+{
+  "country": "nz",
+  "reference_set": "entitlement_comparator",
+  "description": "tools/generate_nz_target_references.py generates NZ post-calibration full-statutory-entitlement diagnostic comparators for sensitivity scenarios S0-S5 and V1-VPT. H1 compares full-entitlement national positive-payment units with June 2026 MSD recipients and H2 compares annualised full-entitlement model dollars with historical FY2024/25 Accommodation Assistance expenditure. These are not held out from v1 calibration (paid AS recipients and FY2026/27 expenditure are active targets in target_references.json). The historical Treasury AN 24/01 comparator remains parked pending a pinned fact and scope review.",
+  "allowed_value_operations": [
+    "identity"
+  ],
+  "target_references": [
+    {
+      "name": "msd_accommodation_supplement_recipients_national",
+      "ledger_selector": {
+        "source_name": "msd",
+        "source_measure_id": "recipients",
+        "source_concept": "msd.supplementary_assistance_recipients",
+        "entity_name": "person",
+        "period_type": "month",
+        "period_value": "2026-06",
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "msd_benefit_statistics.month2026_06.national_supplementary_assistance",
+        "dimensions": [
+          "msd_supplementary_assistance_type"
+        ],
+        "dimension_values": {
+          "msd_supplementary_assistance_type": "accommodation_supplement"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:ecdce133eeb78feb10d567cc"
+      },
+      "entity": "family",
+      "measure": "accommodation_supplement_positive_payment_indicator",
+      "period": "2026-06",
+      "family": "accommodation_supplement",
+      "metadata": {
+        "activation_status": "active",
+        "criticality": "diagnostic",
+        "measure_kind": "prepared_column",
+        "publisher": "Ministry of Social Development",
+        "target_role": "validation",
+        "reference_set": "entitlement_comparator",
+        "method_card_row": "MC5",
+        "holdout_use": "accommodation_supplement_recipient_comparator",
+        "annualisation_factor": "1",
+        "indicator_input_column": "accommodation_supplement_entitled_weekly_payment",
+        "indicator_operator": "positive",
+        "indicator_threshold": "0",
+        "measurement_basis": "National positive-payment recipient count; June 2026 snapshot stock, not annual recipients or dollars."
+      },
+      "notes": "H1 compares the June 2026 national recipient stock with family units whose full statutory accommodation_supplement_entitled_weekly_payment exceeds zero: the rounded payment where the engine judges the non-rate entitlement requirements to hold and, outside S5, the unit is not superannuitant. The declared positive-payment indicator counts each unit once, with factor 1; it never sums dollars. In v1 this is a post-calibration full-entitlement sensitivity comparator rather than an uncalibrated holdout, because target_references.json calibrates full statutory entitlement, with no take-up adjustment, to national AS recipients and FY2026/27 expenditure."
+    },
+    {
+      "name": "msd_annual_report_accommodation_assistance_expenditure",
+      "ledger_selector": {
+        "source_name": "msd",
+        "source_measure_id": "actual_expenses_nzd",
+        "source_concept": "msd.benefits_or_related_expenses",
+        "entity_name": "government",
+        "period_type": "fiscal_year",
+        "period_value": 2024,
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "geography_vintage": "current",
+        "record_set_id": "msd.benefit_expenses.fy2024",
+        "dimensions": [
+          "benefit_expense_component"
+        ],
+        "dimension_values": {
+          "benefit_expense_component": "Accommodation Assistance"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:10c6ad3bbb19b8137b471748"
+      },
+      "entity": "family",
+      "measure": "accommodation_supplement_entitled_weekly_payment",
+      "period": 2024,
+      "family": "accommodation_supplement",
+      "metadata": {
+        "activation_status": "active",
+        "measure_kind": "prepared_column",
+        "publisher": "Ministry of Social Development",
+        "source_period_kind": "fiscal_year",
+        "source_period_start": "2024-07-01",
+        "source_period_end": "2025-06-30",
+        "target_role": "validation",
+        "criticality": "diagnostic",
+        "reference_set": "entitlement_comparator",
+        "method_card_row": "MC2",
+        "holdout_use": "accommodation_supplement_dollar_comparator",
+        "annualisation_factor": "52",
+        "measurement_basis": "Historical fiscal-year 2024/25 Accommodation Assistance expenditure versus annualised model dollars; no period alignment or AS-only scope claim."
+      },
+      "notes": "H2 annualises full statutory accommodation_supplement_entitled_weekly_payment by 52 and compares model dollars with the historical fiscal-year 2024/25 Accommodation Assistance line in MSD Annual Report 2025. The published appropriation may cover more than Accommodation Supplement; this comparator makes no AS-only scope claim and never uprates the historical observation. The selector pins msd.benefit_expenses.fy2024 because the feed repeats this amount in another record set."
+    },
+    {
+      "name": "treasury_an24_01_accommodation_supplement_fiscal_total",
+      "ledger_selector": {
+        "source_name": "treasury_an24_01",
+        "source_measure_id": "fiscal_totals_accommodation_supplement",
+        "geography_level": "country"
+      },
+      "entity": "family",
+      "measure": "accommodation_supplement_annual_amount",
+      "period": 2019,
+      "family": "accommodation_supplement",
+      "metadata": {
+        "activation_status": "requires_harvested_fact_reference",
+        "measure_kind": "prepared_column",
+        "publisher": "The Treasury",
+        "source_period_kind": "tax_year",
+        "source_period_start": "2018-04-01",
+        "source_period_end": "2019-03-31",
+        "target_role": "validation",
+        "criticality": "diagnostic",
+        "reference_set": "entitlement_comparator",
+        "method_card_row": "MC2",
+        "holdout_use": "accommodation_supplement_dollar_comparator"
+      },
+      "notes": "Treasury Analytical Note AN 24/01 fiscal_totals.csv, Accommodation Supplement row, tax year 2018/19 (targets doc T4, CC0). A secondary historical comparator only; it is never scaled or uprated to the model year."
+    }
+  ],
+  "target_profile": {
+    "schema_version": 1,
+    "hierarchy_reconciliations": []
+  }
+}

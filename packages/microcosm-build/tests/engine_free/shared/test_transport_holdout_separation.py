@@ -250,7 +250,11 @@ def test_packaged_reference_documents_pass_the_guard(country):
             if name != "holdout_references"
             for row in document["target_references"]
         }
-        assert holdout and not holdout & others
+        # NZ v1 lifted its v0 permanent AS holdout (empty holdout_references),
+        # while BE retains its permanent holdout rows.
+        if country == "be":
+            assert holdout
+        assert not holdout & others
 
 
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
@@ -315,6 +319,7 @@ def test_packaged_precalibration_stages_pass_the_stage_guard(country):
 
     stages = compose_module._precalibration_stages(load_transport_spec(country))
     expected = {
+        "accommodation_supplement",
         "income_tax_schedule_1",
         "main_benefits_rates",
         "nz_super",
@@ -329,13 +334,18 @@ def test_packaged_precalibration_stages_pass_the_stage_guard(country):
 def test_nz_stage_output_on_a_holdout_measure_refuses_across_entities():
     """The control: an NZ ``person`` stage output against a ``family`` holdout.
 
-    An entity-keyed stage guard lets this input through.
+    An entity-keyed stage guard lets this input through. Since NZ v1 lifted
+    its v0 permanent AS holdout, plant a synthetic ``family`` holdout row on
+    the NZ spec to exercise the cross-entity stage guard on NZ's real stages.
     """
 
     spec = copy.deepcopy(load_transport_spec("nz"))
-    holdout = _rows(spec, "holdout_references")[0]
-    assert holdout["entity"] == "family"
-    holdout["measure"] = "jobseeker_support_annual_gross"
+    holdout = reference_row(
+        "synthetic_nz_family_holdout",
+        entity="family",
+        measure="jobseeker_support_annual_gross",
+    )
+    _rows(spec, "holdout_references").append(holdout)
     with pytest.raises(ValueError) as refused:
         compose_module._precalibration_stages(spec)
     assert str(refused.value).startswith(

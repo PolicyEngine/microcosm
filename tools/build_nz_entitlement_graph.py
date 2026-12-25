@@ -179,8 +179,8 @@ def bridge_masks(nz, population, prefix):
         ],
         params={
             "bindings": select("as_rate_bridge", "json", "mask_bindings"),
-            "references": select("holdout_references"),
-            "references_sha256": select("holdout_references", "sha256"),
+            "references": select("entitlement_comparators"),
+            "references_sha256": select("entitlement_comparators", "sha256"),
         },
     )
 
@@ -339,8 +339,8 @@ def superannuitant_masks(nz, population, prefix):
             "bindings": select(
                 "as_rate_bridge", "json", "superannuitant_units", "s5_mask_bindings"
             ),
-            "references": select("holdout_references"),
-            "references_sha256": select("holdout_references", "sha256"),
+            "references": select("entitlement_comparators"),
+            "references_sha256": select("entitlement_comparators", "sha256"),
         },
     )
 
@@ -493,8 +493,8 @@ def as_nodes(nz, population, prefix, scenario, *, baseline=False):
                 "bindings": select(
                     "holdout_comparator_bindings", "json", "s5" if s5 else "central"
                 ),
-                "references": select("holdout_references"),
-                "references_sha256": select("holdout_references", "sha256"),
+                "references": select("entitlement_comparators"),
+                "references_sha256": select("entitlement_comparators", "sha256"),
             },
         ),
         node(
@@ -537,8 +537,8 @@ def as_nodes(nz, population, prefix, scenario, *, baseline=False):
             ],
             params={
                 "country": "nz",
-                "references": select("holdout_references"),
-                "references_sha256": select("holdout_references", "sha256"),
+                "references": select("entitlement_comparators"),
+                "references_sha256": select("entitlement_comparators", "sha256"),
                 "entities": ENTITIES,
                 "weight_entity": "household",
                 "annualisation_factors": select("gap_annualisation"),
@@ -642,7 +642,6 @@ def documents(nz=NZ):
             rows.extend(
                 [
                     boundary(population, calibrated),
-                    group_node(nz, population, prefix),
                     *shared_bridge_nodes(nz, population, prefix),
                     *as_nodes(nz, population, prefix, scenario["id"]),
                 ]
@@ -651,6 +650,10 @@ def documents(nz=NZ):
     scenarios_document = {**read(nz, "scenarios"), "scenarios": scenarios}
     conventions = copy.deepcopy(scenarios_document["gap_conventions"])
     conventions["reporting_cells"]["measure"] = ENTITLED
+    conventions.pop("references", None)
+    conventions["comparators"]["references"] = (
+        "entitlement_comparators.json, holdout_use accommodation_supplement_dollar_comparator"
+    )
     scenarios_document["gap_conventions"] = conventions
     return {
         "entitlement_graph": {

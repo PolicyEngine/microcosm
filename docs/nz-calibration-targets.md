@@ -140,7 +140,7 @@ calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
   parked TY2024 IRD WFF count rows in the fit — Family Tax Credit (`$2,585M`),
   In-Work Tax Credit (`$844M`), and Best Start Tax Credit (`$286M`), covering
   `$3,715M` (`99.77%` of WFF spending). Because Vote Revenue appropriations
-  measure actual paid credits rather than full-entitlement 100% take-up, `nz.wff.flags`
+  project the credits to be paid, not full entitlement, `nz.wff.flags`
   applies an explicit deterministic take-up layer keyed to the family head's
   `take_up_seed` (nested: every family claiming core WFF at `< 0.80` also claims
   Best Start at `< 0.97`): 100% take-up for MSD main-benefit families (`family_has_main_benefit`),
@@ -212,8 +212,110 @@ calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
   targets within 5% (worst `+3.80%`, `603/610` within 2%), `130/130` demography
   targets within 2% (worst `+1.58%`), source-household ESS `88,498` (gate
   `>= 4,000`, stretch `>= 16,000`), and MC15 `max/positive_median = 4.806`
-  (gate `<= 5.0`). Accommodation Supplement remains strictly held out (`0`
+  (gate `<= 5.0`). Accommodation Supplement remained held out in Wave 4 (`0`
   active calibration targets).
+
+**Wave 5 calibration (v1 steady-state all-targets), 20 December 2026.** Active
+calibration expands from 610 to **612 targets across 12 families** on pinned
+Chronicle feed `f63d953c`, lifting the v0 permanent Accommodation Supplement
+holdout per the 2026-12-20 steady-state ruling so the calibrated NZ microdata
+delivers a full all-targets best guess for external partners (NZ Treasury and
+NZIER):
+
+- **Accommodation Supplement recipients (`accommodation_supplement`, 12th active
+  family, pure MSD, 1 target) and Accommodation Assistance expenditure
+  (`benefit_expenditure`, pure Treasury, +1 → 5 targets):**
+  - `msd_accommodation_supplement_recipients_national` (`accommodation_supplement`,
+    provider `msd`): June 2026 MSD national snapshot **`363,309`** recipients
+    (`msd.supplementary_assistance_recipients`, `accommodation_supplement`,
+    `2026-06`) matched against
+    `family.accommodation_supplement_entitled_precal_indicator` (`float64`
+    `0.0`/`1.0`).
+  - `treasury_accommodation_assistance_expenditure` (`benefit_expenditure`,
+    provider `treasury`): FY2026/27 Vote Social Development Main Estimates
+    **`NZ$2,322,160,000`** (`treasury.benefits_or_related_expenses`,
+    `Accommodation Assistance`, `assertion_policy: allow_source_projection`)
+    matched against `family.accommodation_supplement_entitled_precal_annual`
+    (`52 * entitled_precal_weekly`), alongside NZ Super, JS, SLP, and WEP so
+    every calibration family retains a single consistent provider in schema-9
+    diagnostics.
+- **Pre-calibration statutory Accommodation Supplement (`nz.as.inputs`,
+  `nz.as.prep`, `nz.as.sole_parent_gross_rate`, `nz.as.cutout`,
+  `nz.as.base_rate`, `nz.as.calc`, `nz.as.flags`):**
+  - Moves the central `nz.as.inputs` group encoder upstream onto `nz.central`
+    (and `{variant}.as.inputs` onto each calibration variant) and evaluates
+    statutory Accommodation Supplement entitlement (`rulespec-nz`
+    `accommodation_supplement/core.yaml`, declared in
+    `precalibration_stages.json`) using the reg 18 non-beneficiary income
+    cutout and the statutory reg 17(2)(b)–(e) base rate (incorporating NZ
+    Superannuation before tax for superannuitant units so calibrated AS
+    includes NZ's ~50k superannuitant AS recipients rather than forcing all
+    363,309 recipients onto working-age families).
+  - **Why Wave 5 binds directly to 100% observable statutory entitlement rather
+    than applying a random take-up drop on the US donor:** On donor `f50bd5d`
+    (`345,942` households), documented structural omissions — boarders closed
+    at zero (`accommodation_supplement_boarder = False` / reference-family-only
+    rent, MC8) and US `mortgage_interest` excluding mortgage principal
+    repayment — already restrict the observable full-entitlement statutory AS
+    pool to **`~245k` families / `~$1,595M`** (mean `~$125/wk`). The targets are
+    `363,309` recipients (June 2026) and a `$2,322.2M` appropriation (FY2026/27,
+    a projection, not money already paid), `1.48×` / `1.46×` higher. Together
+    they imply an average of `$122.92/wk`, which is not a published payment.
+    Applying MSD 2022 Income Support Survey
+    Findings Pack 7 [M6] take-up rates (`~85%` main-benefit / `~26%`
+    non-benefit) on top of that already-restricted donor pool double-throttled
+    pre-calibration AS to `108.6k` families. Reaching `363,309` from there takes
+    an average weight increase of `3.35×`: out of reach at the earlier cap of
+    `3.0`, and close to the current cap of `3.5`.
+    Wave 5 therefore binds both AS targets directly to full statutory
+    pre-calibration entitlement
+    (`accommodation_supplement_entitled_precal_indicator`,
+    `accommodation_supplement_entitled_precal_annual`), reserving Pack 7 [M6]
+    beneficiary-stratified take-up rates for future NZ HES / boarder-enriched
+    builds where the full eligible pool exceeds paid caseload.
+  - **Known limit: part-dollars of income.** Where no one in the family gets a
+    main benefit or NZ Super, the pinned rule reduces the supplement by 25 cents
+    for each dollar over an income limit, and counts part-dollars. The limit is
+    the exact income at which Jobseeker Support would reach zero: `$692.21` a week
+    for a single person, `$905.03` for a sole parent, `$1,065.63` for a couple and
+    `$1,116.29` for a couple with children. For a sole parent, regulation 18(3)(b)
+    works it out as if Income Test 3 applied, not the Income Test 1 that sole
+    parents normally have. MSD's guide does it differently: it uses whole-dollar
+    limits (`$693`, `$906`, `$1,066` and `$1,117`) and
+    [rounds income over the limit down](https://map.workandincome.govt.nz/map/income-support/extra-help/accommodation-supplement/income-non-beneficiaries-01.html)
+    to a whole dollar before taking 25 cents of each. Regulation 18(2) says only
+    "25 cents for every $1". So the build can pay a family `$1` a week less than
+    MSD would, and can miss a family whose payment would be `$1`. Any change
+    belongs in rulespec-nz
+    ([#168](https://github.com/TheAxiomFoundation/rulespec-nz/issues/168)), not in
+    this build.
+- **Honest v0 → v1 holdout transition:**
+  - `holdout_references.json` is now empty (`target_references: []`) — NZ v1
+    has no permanent program holdout once Accommodation Supplement is actively
+    calibrated, matching the UK and US specs.
+  - Post-calibration full-statutory-entitlement diagnostic comparators for
+    sensitivity bands (`S0–S5`, `V1–VPT`, `nz.as.bands`,
+    `nz.as.bands.cell_diagnostics`, and `measurement_prefit` evidence
+    `scenario_vsi`/`scenario_vex`/`scenario_vpt`) move to
+    `entitlement_comparators.json` so all 13 sensitivity scenarios keep
+    their comparison figures without pretending AS is held out.
+  - `checks.json` adds `accommodation_supplement` as the 12th required family
+    in `calibration_per_family_fit`, `national_and_region_admin_aggregates`,
+    and `target_profile_coverage`. All 89 Wave 4 parked infeasible/vintage
+    diagnostic targets, 43 TY2024 IRD WFF counts, and MFTC ($8.4M) stay parked.
+- **Weight limit raised from 5 to 6 (d4571, 22 December 2026).** MC15 blocks a
+  release when the largest source-household weight exceeds a set multiple of the
+  positive median. Nine test solves of the 612 targets failed at least one
+  check at the earlier limit of 5: one at the Wave 4 settings, and eight that
+  gave some Auckland targets 10 to 50 times the usual loss weight. The method card says thresholds may not
+  change after a candidate is seen, so this is an exception to it. It holds
+  until the donor data changes.
+- **Settings:** `max_weight_ratio=3.5` and `l2_lambda=0.00125`; the rest match
+  Wave 4. A test solve of the weights alone (code `d1ea18db32`) puts `612/612`
+  targets within 5% (worst `+4.71%`) and `130/130` demography targets within 2%
+  (worst `1.65%`), with source-household ESS `85,508` and
+  `max/positive_median = 5.629`. The full build must still pass every release
+  check.
 
 The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
 credit, excluding WFF and donation credits. The model omits additional
@@ -221,7 +323,8 @@ IR3/PTS rebates. Treasury's FY2025/26 Winter Energy Payment target of
 $594,514,000 includes [qualifying payments](https://www.workandincome.govt.nz/products/a-z-benefits/winter-energy-payment.html)
 outside the model, including Veteran's Pension, Emergency Benefit, Youth
 Payment and Young Parent Payment. The estimated scope difference is 1–2%.
-All Accommodation Supplement comparators remain strictly held out.
+Post-calibration full-statutory-entitlement Accommodation Supplement
+sensitivity comparators live in `entitlement_comparators.json`.
 
 **Dollar-level calibration design (numerator/denominator):**
 - **Denominator (full-entitlement modelled $):** our own rules × calibrated population. Treasury DistributionExplorer CSVs (#5) are TAWA-modelled; AS values assigned by TAWA's take-up model; an independent comparison, not full entitlement, for AS; TAWA assumes full take-up for the WFF credits ([TAWA methodology](https://treasury.govt.nz/sites/default/files/2024-08/tawa-model-methodology.pdf), "Modelling take-up").

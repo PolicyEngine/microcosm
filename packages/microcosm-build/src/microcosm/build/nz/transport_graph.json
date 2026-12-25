@@ -3071,6 +3071,1013 @@
       }
     },
     {
+      "id": "nz.as.inputs",
+      "kernel": "concepts.encode_groups@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age",
+            "sex",
+            "partner_person_id",
+            "parent_1_person_id",
+            "parent_2_person_id",
+            "usual_weekly_hours",
+            "take_up_seed",
+            "employment_income",
+            "nonfarm_self_employment_income",
+            "farm_self_employment_income",
+            "liquid_financial_assets",
+            "interest_income",
+            "dividend_income",
+            "rental_income",
+            "private_pension_income",
+            "enrolled_full_time",
+            "legal_marital_status",
+            "has_disability",
+            "receives_nz_super",
+            "receives_supported_living_payment",
+            "receives_sole_parent_support",
+            "receives_jobseeker_support"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "reference_person_id",
+            "source_household_id",
+            "donor_support_stratum",
+            "tenure",
+            "rent",
+            "mortgage_interest",
+            "property_tax",
+            "as_area",
+            "as_area_alt"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "family_household_id",
+            "family_head_person_id",
+            "family_source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_additional_resident_in_social_housing",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_area_let_to_nonresidents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_boarder",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_business_use_area",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_cash_assets",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_concessionary_mortgage_payments_to_kainga_ora_or_crown",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_costs_are_homeownership",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_disability_accommodation_or_care_funded_under_pae_ora_act",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_has_accommodation_costs",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_has_dependent_children",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_has_two_or_more_dependent_children",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_in_relationship",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_joint_owner_with_resident",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_non_beneficiary",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_owner_weekly_payment_share",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_owner_weekly_required_payments",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_owns_premises_and_not_joint_owner_with_resident",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_partner_receiving_accommodation_supplement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_receiving_or_eligible_for_student_allowance_grant",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_relevant_weekly_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_rent_paid_to_kainga_ora",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_residential_care_funded_under_residential_care_act",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_resides_in_area_1",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_resides_in_area_2",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_resides_in_area_3",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_section_68_joint_tenant_exception_applies",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_self_contained_area_let_to_residents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_social_housing_weekly_contributions_paid",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_sole_parent",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_super_or_veterans_pension_income_above_schedule_5_limit",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_total_premises_area",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_weekly_board_and_lodgings_paid",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_weekly_boarder_payments_received",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_weekly_contributions_received_from_additional_residents",
+          "dtype": "int64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_weekly_rent_paid",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_weekly_rent_received_from_other_residents",
+          "dtype": "int64"
+        }
+      ],
+      "params": {
+        "mapping": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "json"
+        },
+        "mapping_sha256": {
+          "resource": "concept_mapping",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "closure": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "json"
+        },
+        "closure_sha256": {
+          "resource": "axiom_input_closure",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "unit_rule": {
+          "resource": "benefit_unit_rule",
+          "path": [],
+          "encoding": "json"
+        },
+        "unit_rule_sha256": {
+          "resource": "benefit_unit_rule",
+          "path": [],
+          "encoding": "sha256"
+        },
+        "engine_entity": "Family",
+        "rulespec_paths": [
+          "nz/statutes/social_security/accommodation_supplement/core.yaml"
+        ],
+        "knobs": {
+          "resource": "as_encoding",
+          "path": [],
+          "encoding": "json"
+        },
+        "scenario_sha256": {
+          "resource": "as_encoding",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "nz.as.prep",
+      "kernel": "transport.group_columns@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "receives_nz_super"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "n_dependent_children",
+            "is_single",
+            "is_partnered"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "family_has_nz_super",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_has_dependent_child",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_single_without_dependent_child",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_single_non_superannuitant",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_partnered_non_superannuitant",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_single_superannuitant",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_partnered_superannuitant",
+          "dtype": "bool"
+        }
+      ],
+      "params": {
+        "group": "family",
+        "declaration": "{\"columns\":[{\"column\":\"family_has_nz_super\",\"entity\":\"family\",\"expression\":[\"max\",\"receives_nz_super\"]},{\"column\":\"as_precal_has_dependent_child\",\"entity\":\"family\",\"expression\":[\"ge\",[\"column\",\"n_dependent_children\"],1]},{\"column\":\"as_precal_single_without_dependent_child\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"is_single\"],[\"eq\",[\"column\",\"n_dependent_children\"],0]]},{\"column\":\"as_precal_single_non_superannuitant\",\"entity\":\"family\",\"expression\":[\"and\",[\"eq\",[\"column\",\"is_partnered\"],false],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]},{\"column\":\"as_precal_partnered_non_superannuitant\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"is_partnered\"],[\"eq\",[\"column\",\"family_has_nz_super\"],false]]},{\"column\":\"as_precal_single_superannuitant\",\"entity\":\"family\",\"expression\":[\"and\",[\"eq\",[\"column\",\"is_partnered\"],false],[\"column\",\"family_has_nz_super\"]]},{\"column\":\"as_precal_partnered_superannuitant\",\"entity\":\"family\",\"expression\":[\"and\",[\"column\",\"is_partnered\"],[\"column\",\"family_has_nz_super\"]]}]}"
+      }
+    },
+    {
+      "id": "nz.as.sole_parent_gross_rate",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "jobseeker_support_applicant_age",
+            "jobseeker_support_benefit_commenced_on_or_after_1998_07_01",
+            "jobseeker_support_dependent_children_count",
+            "jobseeker_support_living_with_parent",
+            "jobseeker_support_partner_ineligible_due_to_sanction_or_strike",
+            "jobseeker_support_partner_receives_main_benefit",
+            "jobseeker_support_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "jobseeker_support_single",
+            "jobseeker_support_total_income",
+            "jobseeker_support_transferred_2013_no_dependent_children",
+            "jobseeker_support_youngest_dependent_child_age",
+            "main_benefit_income_test_assessable_income",
+            "sole_parent_support_personal_earnings_used_for_childcare",
+            "sole_parent_support_total_income",
+            "supported_living_blind_average_weekly_earnings",
+            "supported_living_blind_beneficiary_employed",
+            "supported_living_blind_other_weekly_amounts_from_all_sources",
+            "supported_living_payment_applicant_age",
+            "supported_living_payment_beneficiary_personal_earnings",
+            "supported_living_payment_caring",
+            "supported_living_payment_dependent_children_count",
+            "supported_living_payment_partner_receives_main_benefit",
+            "supported_living_payment_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "supported_living_payment_partnered_long_term_residential_care_halving_applies",
+            "supported_living_payment_restricted_or_blind",
+            "supported_living_payment_single",
+            "supported_living_payment_total_income",
+            "supported_living_payment_totally_blind"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "n_dependent_children",
+            "is_partnered",
+            "is_single",
+            "is_sole_parent",
+            "youngest_dependent_child_age",
+            "as_precal_has_dependent_child",
+            "as_precal_single_without_dependent_child"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "as_precal_sole_parent_gross_rate",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "main_benefits_rates",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "main_benefits_rates",
+          "field": "period"
+        },
+        "variables": [
+          "jobseeker_support_gross_weekly_rate"
+        ],
+        "input_overrides": [
+          {
+            "entity": "person",
+            "column": "jobseeker_support_single",
+            "value": true
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_dependent_children_count",
+            "value": 1
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_youngest_dependent_child_age",
+            "value": 0
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_total_income",
+            "value": 0
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "jobseeker_support_gross_weekly_rate",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "as_precal_sole_parent_gross_rate",
+            "aggregation": "first",
+            "mask": {
+              "entity": "family",
+              "column": "is_sole_parent",
+              "equals": true
+            }
+          }
+        ],
+        "resource_sha256": {
+          "resource": "as_rate_bridge",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "nz.as.cutout",
+      "kernel": "simulate.solve_zero@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "jobseeker_support_applicant_age",
+            "jobseeker_support_benefit_commenced_on_or_after_1998_07_01",
+            "jobseeker_support_dependent_children_count",
+            "jobseeker_support_living_with_parent",
+            "jobseeker_support_partner_ineligible_due_to_sanction_or_strike",
+            "jobseeker_support_partner_receives_main_benefit",
+            "jobseeker_support_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "jobseeker_support_single",
+            "jobseeker_support_total_income",
+            "jobseeker_support_transferred_2013_no_dependent_children",
+            "jobseeker_support_youngest_dependent_child_age",
+            "main_benefit_income_test_assessable_income",
+            "sole_parent_support_personal_earnings_used_for_childcare",
+            "sole_parent_support_total_income",
+            "supported_living_blind_average_weekly_earnings",
+            "supported_living_blind_beneficiary_employed",
+            "supported_living_blind_other_weekly_amounts_from_all_sources",
+            "supported_living_payment_applicant_age",
+            "supported_living_payment_beneficiary_personal_earnings",
+            "supported_living_payment_caring",
+            "supported_living_payment_dependent_children_count",
+            "supported_living_payment_partner_receives_main_benefit",
+            "supported_living_payment_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "supported_living_payment_partnered_long_term_residential_care_halving_applies",
+            "supported_living_payment_restricted_or_blind",
+            "supported_living_payment_single",
+            "supported_living_payment_total_income",
+            "supported_living_payment_totally_blind"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "n_dependent_children",
+            "is_partnered",
+            "is_single",
+            "is_sole_parent",
+            "youngest_dependent_child_age",
+            "as_precal_has_dependent_child",
+            "as_precal_single_without_dependent_child",
+            "as_precal_sole_parent_gross_rate"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "as_precal_cutout_weekly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "main_benefits_rates",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "main_benefits_rates",
+          "field": "period"
+        },
+        "variables": [
+          "jobseeker_support_net_weekly_payment",
+          "jobseeker_support_weekly_income_test_reduction"
+        ],
+        "input_overrides": "[{\"column\":\"jobseeker_support_applicant_age\",\"entity\":\"person\",\"value\":25},{\"column\":\"jobseeker_support_benefit_commenced_on_or_after_1998_07_01\",\"entity\":\"person\",\"value\":false},{\"column\":\"jobseeker_support_dependent_children_count\",\"entity\":\"person\",\"source_column\":\"n_dependent_children\",\"source_entity\":\"family\"},{\"column\":\"jobseeker_support_living_with_parent\",\"entity\":\"person\",\"value\":false},{\"column\":\"jobseeker_support_partner_ineligible_due_to_sanction_or_strike\",\"entity\":\"person\",\"value\":false},{\"column\":\"jobseeker_support_partner_receives_main_benefit\",\"entity\":\"person\",\"source_column\":\"is_partnered\",\"source_entity\":\"family\"},{\"column\":\"jobseeker_support_partner_receives_new_zealand_superannuation_or_veterans_pension\",\"entity\":\"person\",\"value\":false},{\"column\":\"jobseeker_support_single\",\"entity\":\"person\",\"source_column\":\"as_precal_single_without_dependent_child\",\"source_entity\":\"family\"},{\"column\":\"jobseeker_support_transferred_2013_no_dependent_children\",\"entity\":\"person\",\"value\":false},{\"column\":\"jobseeker_support_youngest_dependent_child_age\",\"entity\":\"person\",\"mask\":{\"column\":\"as_precal_has_dependent_child\",\"entity\":\"family\",\"equals\":true},\"source_column\":\"youngest_dependent_child_age\",\"source_entity\":\"family\"}]",
+        "output_coefficients": "[{\"aggregation\":\"first\",\"coefficient\":1,\"column\":\"as_precal_cutout_weekly_amount\",\"entity\":\"family\",\"mask\":{\"column\":\"is_sole_parent\",\"entity\":\"family\",\"equals\":false},\"variable\":\"jobseeker_support_net_weekly_payment\"},{\"aggregation\":\"first\",\"coefficient\":-1,\"column\":\"as_precal_cutout_weekly_amount\",\"entity\":\"family\",\"mask\":{\"column\":\"is_sole_parent\",\"entity\":\"family\",\"equals\":true},\"variable\":\"jobseeker_support_weekly_income_test_reduction\"},{\"coefficient\":1,\"column\":\"as_precal_cutout_weekly_amount\",\"entity\":\"family\",\"source_column\":\"as_precal_sole_parent_gross_rate\",\"source_entity\":\"family\"}]",
+        "solve_input": "{\"column\":\"jobseeker_support_total_income\",\"entity\":\"person\"}",
+        "bracket": [
+          0,
+          5000
+        ],
+        "tolerance": 1e-09,
+        "iterations": 43,
+        "resource_sha256": {
+          "resource": "as_rate_bridge",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "nz.as.base_rate",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "jobseeker_support_applicant_age",
+            "jobseeker_support_benefit_commenced_on_or_after_1998_07_01",
+            "jobseeker_support_dependent_children_count",
+            "jobseeker_support_living_with_parent",
+            "jobseeker_support_partner_ineligible_due_to_sanction_or_strike",
+            "jobseeker_support_partner_receives_main_benefit",
+            "jobseeker_support_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "jobseeker_support_single",
+            "jobseeker_support_total_income",
+            "jobseeker_support_transferred_2013_no_dependent_children",
+            "jobseeker_support_youngest_dependent_child_age",
+            "main_benefit_income_test_assessable_income",
+            "sole_parent_support_personal_earnings_used_for_childcare",
+            "sole_parent_support_total_income",
+            "supported_living_blind_average_weekly_earnings",
+            "supported_living_blind_beneficiary_employed",
+            "supported_living_blind_other_weekly_amounts_from_all_sources",
+            "supported_living_payment_applicant_age",
+            "supported_living_payment_beneficiary_personal_earnings",
+            "supported_living_payment_caring",
+            "supported_living_payment_dependent_children_count",
+            "supported_living_payment_partner_receives_main_benefit",
+            "supported_living_payment_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "supported_living_payment_partnered_long_term_residential_care_halving_applies",
+            "supported_living_payment_restricted_or_blind",
+            "supported_living_payment_single",
+            "supported_living_payment_total_income",
+            "supported_living_payment_totally_blind",
+            "nz_super_all_shared_adults_are_exempt_dependent_children_or_temporary_visitors",
+            "nz_super_birth_year",
+            "nz_super_born_on_or_before_30_june_of_birth_year",
+            "nz_super_elected_weekly_compensation_instead_of_superannuation",
+            "nz_super_ordinarily_resident_in_new_zealand_on_application",
+            "nz_super_overseas_application_residence_exception_applies",
+            "nz_super_person_age",
+            "nz_super_principal_residence_is_qualifying_accommodation",
+            "nz_super_resident_present_since_age_20_new_zealand_years",
+            "nz_super_resident_present_since_age_20_total_years",
+            "nz_super_resident_present_since_age_50_total_years",
+            "nz_super_shares_residence_with_person_at_least_adult_age",
+            "nz_super_single"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "n_dependent_children",
+            "is_partnered",
+            "is_single",
+            "is_sole_parent",
+            "youngest_dependent_child_age",
+            "as_precal_has_dependent_child",
+            "as_precal_single_without_dependent_child",
+            "as_precal_single_non_superannuitant",
+            "as_precal_partnered_non_superannuitant",
+            "as_precal_single_superannuitant",
+            "as_precal_partnered_superannuitant"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "as_precal_base_rate_weekly_amount",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "main_benefits_rates",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "main_benefits_rates",
+          "field": "period"
+        },
+        "variables": [
+          "jobseeker_support_net_weekly_payment"
+        ],
+        "input_overrides": [
+          {
+            "entity": "person",
+            "column": "jobseeker_support_applicant_age",
+            "value": 25
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_benefit_commenced_on_or_after_1998_07_01",
+            "value": false
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_dependent_children_count",
+            "source_entity": "family",
+            "source_column": "n_dependent_children"
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_living_with_parent",
+            "value": false
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_partner_ineligible_due_to_sanction_or_strike",
+            "value": false
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_partner_receives_main_benefit",
+            "source_entity": "family",
+            "source_column": "is_partnered"
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_partner_receives_new_zealand_superannuation_or_veterans_pension",
+            "value": false
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_single",
+            "source_entity": "family",
+            "source_column": "is_single"
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_transferred_2013_no_dependent_children",
+            "value": false
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_youngest_dependent_child_age",
+            "source_entity": "family",
+            "source_column": "youngest_dependent_child_age",
+            "mask": {
+              "entity": "family",
+              "column": "as_precal_has_dependent_child",
+              "equals": true
+            }
+          },
+          {
+            "entity": "person",
+            "column": "jobseeker_support_total_income",
+            "value": 0
+          }
+        ],
+        "components": [
+          {
+            "engine_ref": {
+              "binding": "family_tax_credits",
+              "field": "engine_ref"
+            },
+            "period": {
+              "binding": "family_tax_credits",
+              "field": "period"
+            },
+            "variables": [
+              "family_tax_credit_prescribed_amount"
+            ],
+            "input_overrides": [
+              {
+                "entity": "family",
+                "column": "family_tax_credit_eldest_dependent_child_care_units",
+                "value": 1
+              },
+              {
+                "entity": "family",
+                "column": "family_tax_credit_subsequent_dependent_child_care_units",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "engine_ref": {
+              "binding": "nz_super",
+              "field": "engine_ref"
+            },
+            "period": {
+              "binding": "nz_super",
+              "field": "period"
+            },
+            "variables": [
+              "nz_super_weekly_amount_before_tax"
+            ],
+            "input_overrides": []
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "jobseeker_support_net_weekly_payment",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "as_precal_base_rate_weekly_amount",
+            "aggregation": "first",
+            "mask": {
+              "entity": "family",
+              "column": "as_precal_single_non_superannuitant",
+              "equals": true
+            }
+          },
+          {
+            "variable": "jobseeker_support_net_weekly_payment",
+            "coefficient": 2,
+            "entity": "family",
+            "column": "as_precal_base_rate_weekly_amount",
+            "aggregation": "first",
+            "mask": {
+              "entity": "family",
+              "column": "as_precal_partnered_non_superannuitant",
+              "equals": true
+            }
+          },
+          {
+            "variable": "nz_super_weekly_amount_before_tax",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "as_precal_base_rate_weekly_amount",
+            "engine_ref": {
+              "binding": "nz_super",
+              "field": "engine_ref"
+            },
+            "aggregation": "max",
+            "mask": {
+              "entity": "family",
+              "column": "as_precal_single_superannuitant",
+              "equals": true
+            }
+          },
+          {
+            "variable": "nz_super_weekly_amount_before_tax",
+            "coefficient": 2,
+            "entity": "family",
+            "column": "as_precal_base_rate_weekly_amount",
+            "engine_ref": {
+              "binding": "nz_super",
+              "field": "engine_ref"
+            },
+            "aggregation": "max",
+            "mask": {
+              "entity": "family",
+              "column": "as_precal_partnered_superannuitant",
+              "equals": true
+            }
+          },
+          {
+            "variable": "family_tax_credit_prescribed_amount",
+            "coefficient": 0.019230769230769232,
+            "entity": "family",
+            "column": "as_precal_base_rate_weekly_amount",
+            "engine_ref": {
+              "binding": "family_tax_credits",
+              "field": "engine_ref"
+            },
+            "mask": {
+              "entity": "family",
+              "column": "as_precal_has_dependent_child",
+              "equals": true
+            }
+          }
+        ],
+        "resource_sha256": {
+          "resource": "as_rate_bridge",
+          "path": [],
+          "encoding": "sha256"
+        }
+      }
+    },
+    {
+      "id": "nz.as.calc",
+      "kernel": "simulate.counterfactual@1",
+      "population": "nz.central",
+      "sources": [
+        "rulespec_nz"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "accommodation_supplement_additional_resident_in_social_housing",
+            "accommodation_supplement_area_let_to_nonresidents",
+            "accommodation_supplement_boarder",
+            "accommodation_supplement_business_use_area",
+            "accommodation_supplement_cash_assets",
+            "accommodation_supplement_concessionary_mortgage_payments_to_kainga_ora_or_crown",
+            "accommodation_supplement_costs_are_homeownership",
+            "accommodation_supplement_disability_accommodation_or_care_funded_under_pae_ora_act",
+            "accommodation_supplement_has_accommodation_costs",
+            "accommodation_supplement_has_dependent_children",
+            "accommodation_supplement_has_two_or_more_dependent_children",
+            "accommodation_supplement_in_relationship",
+            "accommodation_supplement_joint_owner_with_resident",
+            "accommodation_supplement_non_beneficiary",
+            "accommodation_supplement_owner_weekly_payment_share",
+            "accommodation_supplement_owner_weekly_required_payments",
+            "accommodation_supplement_owns_premises_and_not_joint_owner_with_resident",
+            "accommodation_supplement_partner_receiving_accommodation_supplement",
+            "accommodation_supplement_receiving_or_eligible_for_student_allowance_grant",
+            "accommodation_supplement_relevant_weekly_income",
+            "accommodation_supplement_rent_paid_to_kainga_ora",
+            "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing",
+            "accommodation_supplement_residential_care_funded_under_residential_care_act",
+            "accommodation_supplement_resides_in_area_1",
+            "accommodation_supplement_resides_in_area_2",
+            "accommodation_supplement_resides_in_area_3",
+            "accommodation_supplement_section_68_joint_tenant_exception_applies",
+            "accommodation_supplement_self_contained_area_let_to_residents",
+            "accommodation_supplement_social_housing_weekly_contributions_paid",
+            "accommodation_supplement_sole_parent",
+            "accommodation_supplement_super_or_veterans_pension_income_above_schedule_5_limit",
+            "accommodation_supplement_total_premises_area",
+            "accommodation_supplement_weekly_board_and_lodgings_paid",
+            "accommodation_supplement_weekly_boarder_payments_received",
+            "accommodation_supplement_weekly_contributions_received_from_additional_residents",
+            "accommodation_supplement_weekly_rent_paid",
+            "accommodation_supplement_weekly_rent_received_from_other_residents",
+            "as_precal_base_rate_weekly_amount",
+            "as_precal_cutout_weekly_amount"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "as_precal_rounded_weekly_payment",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_rounded_annual_payment",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "as_precal_entitlement_requirements",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "accommodation_supplement",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "accommodation_supplement",
+          "field": "period"
+        },
+        "variables": [
+          "accommodation_supplement_rounded_weekly_payment",
+          "accommodation_supplement_non_rate_entitlement_requirements"
+        ],
+        "input_overrides": [
+          {
+            "entity": "family",
+            "column": "accommodation_supplement_base_rate_weekly_amount",
+            "source_entity": "family",
+            "source_column": "as_precal_base_rate_weekly_amount"
+          },
+          {
+            "entity": "family",
+            "column": "accommodation_supplement_non_beneficiary_income_cutout_weekly_amount",
+            "source_entity": "family",
+            "source_column": "as_precal_cutout_weekly_amount"
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "accommodation_supplement_rounded_weekly_payment",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "as_precal_rounded_weekly_payment"
+          },
+          {
+            "variable": "accommodation_supplement_rounded_weekly_payment",
+            "coefficient": 52,
+            "entity": "family",
+            "column": "as_precal_rounded_annual_payment"
+          },
+          {
+            "variable": "accommodation_supplement_non_rate_entitlement_requirements",
+            "coefficient": 1,
+            "entity": "family",
+            "column": "as_precal_entitlement_requirements"
+          }
+        ]
+      }
+    },
+    {
+      "id": "nz.as.flags",
+      "kernel": "transport.group_columns@1",
+      "population": "nz.central",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "age"
+          ]
+        },
+        {
+          "entity": "family",
+          "columns": [
+            "as_precal_rounded_weekly_payment",
+            "as_precal_rounded_annual_payment",
+            "as_precal_entitlement_requirements"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "as_precal_positive_entitlement",
+          "dtype": "bool"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_entitled_precal_weekly",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_entitled_precal_annual",
+          "dtype": "float64"
+        },
+        {
+          "entity": "family",
+          "column": "accommodation_supplement_entitled_precal_indicator",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "group": "family",
+        "declaration": "{\"columns\":[{\"column\":\"as_precal_positive_entitlement\",\"entity\":\"family\",\"expression\":[\"and\",[\"gt\",[\"column\",\"as_precal_rounded_weekly_payment\"],0],[\"eq\",[\"column\",\"as_precal_entitlement_requirements\"],1.0]]},{\"column\":\"accommodation_supplement_entitled_precal_weekly\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],[\"column\",\"as_precal_rounded_weekly_payment\"],0.0]},{\"column\":\"accommodation_supplement_entitled_precal_annual\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],[\"column\",\"as_precal_rounded_annual_payment\"],0.0]},{\"column\":\"accommodation_supplement_entitled_precal_indicator\",\"entity\":\"family\",\"expression\":[\"where\",[\"column\",\"as_precal_positive_entitlement\"],1.0,0.0]}]}"
+      }
+    },
+    {
       "id": "nz.targets.prepare",
       "kernel": "calibration.prepare@1",
       "population": "nz.central",
@@ -6363,7 +7370,9 @@
           "columns": [
             "family_tax_credit_paid",
             "in_work_tax_credit_paid",
-            "best_start_tax_credit_paid"
+            "best_start_tax_credit_paid",
+            "accommodation_supplement_entitled_precal_indicator",
+            "accommodation_supplement_entitled_precal_annual"
           ]
         }
       ],
@@ -6479,295 +7488,6 @@
           ]
         }
       ]
-    },
-    {
-      "id": "nz.as.inputs",
-      "kernel": "concepts.encode_groups@1",
-      "population": "nz.as",
-      "inputs": [
-        {
-          "entity": "person",
-          "columns": [
-            "age",
-            "sex",
-            "partner_person_id",
-            "parent_1_person_id",
-            "parent_2_person_id",
-            "usual_weekly_hours",
-            "take_up_seed",
-            "employment_income",
-            "nonfarm_self_employment_income",
-            "farm_self_employment_income",
-            "liquid_financial_assets",
-            "interest_income",
-            "dividend_income",
-            "rental_income",
-            "private_pension_income",
-            "enrolled_full_time",
-            "legal_marital_status",
-            "has_disability",
-            "receives_nz_super",
-            "receives_supported_living_payment",
-            "receives_sole_parent_support",
-            "receives_jobseeker_support"
-          ]
-        },
-        {
-          "entity": "household",
-          "columns": [
-            "reference_person_id",
-            "source_household_id",
-            "donor_support_stratum",
-            "tenure",
-            "rent",
-            "mortgage_interest",
-            "property_tax",
-            "as_area",
-            "as_area_alt"
-          ]
-        },
-        {
-          "entity": "family",
-          "columns": [
-            "family_household_id",
-            "family_head_person_id",
-            "family_source_household_id"
-          ]
-        }
-      ],
-      "outputs": [
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_additional_resident_in_social_housing",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_area_let_to_nonresidents",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_boarder",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_business_use_area",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_cash_assets",
-          "dtype": "float64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_concessionary_mortgage_payments_to_kainga_ora_or_crown",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_costs_are_homeownership",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_disability_accommodation_or_care_funded_under_pae_ora_act",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_has_accommodation_costs",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_has_dependent_children",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_has_two_or_more_dependent_children",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_in_relationship",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_joint_owner_with_resident",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_non_beneficiary",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_owner_weekly_payment_share",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_owner_weekly_required_payments",
-          "dtype": "float64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_owns_premises_and_not_joint_owner_with_resident",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_partner_receiving_accommodation_supplement",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_receiving_or_eligible_for_student_allowance_grant",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_relevant_weekly_income",
-          "dtype": "float64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_rent_paid_to_kainga_ora",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_residential_care_funded_under_residential_care_act",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_resides_in_area_1",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_resides_in_area_2",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_resides_in_area_3",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_section_68_joint_tenant_exception_applies",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_self_contained_area_let_to_residents",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_social_housing_weekly_contributions_paid",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_sole_parent",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_super_or_veterans_pension_income_above_schedule_5_limit",
-          "dtype": "bool"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_total_premises_area",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_weekly_board_and_lodgings_paid",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_weekly_boarder_payments_received",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_weekly_contributions_received_from_additional_residents",
-          "dtype": "int64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_weekly_rent_paid",
-          "dtype": "float64"
-        },
-        {
-          "entity": "family",
-          "column": "accommodation_supplement_weekly_rent_received_from_other_residents",
-          "dtype": "int64"
-        }
-      ],
-      "params": {
-        "mapping": {
-          "resource": "concept_mapping",
-          "path": [],
-          "encoding": "json"
-        },
-        "mapping_sha256": {
-          "resource": "concept_mapping",
-          "path": [],
-          "encoding": "sha256"
-        },
-        "closure": {
-          "resource": "axiom_input_closure",
-          "path": [],
-          "encoding": "json"
-        },
-        "closure_sha256": {
-          "resource": "axiom_input_closure",
-          "path": [],
-          "encoding": "sha256"
-        },
-        "unit_rule": {
-          "resource": "benefit_unit_rule",
-          "path": [],
-          "encoding": "json"
-        },
-        "unit_rule_sha256": {
-          "resource": "benefit_unit_rule",
-          "path": [],
-          "encoding": "sha256"
-        },
-        "engine_entity": "Family",
-        "rulespec_paths": [
-          "nz/statutes/social_security/accommodation_supplement/core.yaml"
-        ],
-        "knobs": {
-          "resource": "as_encoding",
-          "path": [],
-          "encoding": "json"
-        },
-        "scenario_sha256": {
-          "resource": "as_encoding",
-          "path": [],
-          "encoding": "sha256"
-        }
-      }
     },
     {
       "id": "nz.terminal",
