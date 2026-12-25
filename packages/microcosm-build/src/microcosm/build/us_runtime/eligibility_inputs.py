@@ -10,7 +10,7 @@ logic), and ``veterans_benefits`` 0 (``is_veteran`` — a formula over this
 input — is False for everyone, erasing the pre-HR1 veteran ABAWD
 exemption). That is the failure mode of microcosm issues #244/#248.
 
-The stage writes five PolicyEngine-facing person input columns, each a
+The stage writes these PolicyEngine-facing person input columns, each a
 direct mapping of measured CPS ASEC person variables, reproducing the
 retired enhanced-CPS pipeline's constructions (cited per mapping below
 against the retired enhanced-CPS repo @ 42ed5d45c5; nothing is imputed):
@@ -64,6 +64,12 @@ against the retired enhanced-CPS repo @ 42ed5d45c5; nothing is imputed):
   a contract change on the PolicyEngine-US side (policyengine-us#9404
   specifies 0), not something this stage decides.
 - ``veterans_benefits`` ← VET_VAL (veterans' payments received).
+- ``financial_assistance`` ← FIN_VAL (money from people outside the
+  household) and ``survivor_benefits`` ← the survivor income whose source is
+  workers' compensation, black lung or "other or don't know" (SUR_SC1/SUR_SC2
+  codes 6, 7 and 10). :mod:`.survivor_income` has the split and its rules, and
+  adds the other sources, which are pensions and estate income, to the survey
+  half's own lines after the tax-file copies are final.
 
 Ownership note: ``is_veteran`` is formula-owned in PolicyEngine-US
 (derived from ``veterans_benefits``), so this stage exports the input
@@ -103,6 +109,11 @@ reference-person links under the same PEPAR names (``acs_pums``), which
 requires the two to agree exactly and fails closed if they do not. A frame
 without those carried columns passes through untouched, without parent ids;
 the gate asserts the parent-id identities only on frames that carry them.
+
+``financial_assistance`` and ``survivor_benefits`` follow the same rule: a frame
+built before their Census columns were fetched carries neither and stays as it
+is. The gate requires both on any frame that carries either of them or one of
+those columns.
 """
 
 from __future__ import annotations
@@ -123,6 +134,11 @@ from microcosm.build.source_runtime import (
     SourceRuntimeContext,
     SourceRuntimeError,
     run_source_stage,
+)
+from microcosm.build.us_runtime.survivor_income import (
+    US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+    derive_us_survivor_and_assistance_inputs,
+    us_inputs_older_files_lack,
 )
 from microcosm.frame import (
     Frame,
@@ -453,6 +469,8 @@ def derive_us_eligibility_inputs_from_manifest(
     result["veterans_benefits"] = np.maximum(
         _numeric("VET_VAL").fillna(0.0).to_numpy(dtype=np.float64), 0.0
     )
+    for column, values in derive_us_survivor_and_assistance_inputs(frame).items():
+        result[column] = values
     return result
 
 
@@ -599,7 +617,9 @@ def with_us_eligibility_inputs(frame: Frame, *, seed: int, time_period: int) -> 
         time_period: The dataset's time period.
 
     Returns:
-        A new frame whose person table carries every eligibility column.
+        A new frame whose person table carries every eligibility column, and
+        ``financial_assistance`` and ``survivor_benefits`` when it carries their
+        Census columns.
         The parent-id columns land as int64 so a clone-remapped
         ``person_id`` past 2**53 stays exact.
 
@@ -651,7 +671,15 @@ def with_us_eligibility_inputs(frame: Frame, *, seed: int, time_period: int) -> 
         config=SourceRuntimeConfig(seed=int(seed), target_year=int(time_period)),
     )
     aligned = output.set_index("person_id").reindex(person["person_id"])
-    for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS:
+    written = (
+        *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+        *(
+            column
+            for column in US_SURVIVOR_AND_ASSISTANCE_INPUTS
+            if column in aligned.columns
+        ),
+    )
+    for column in written:
         if aligned[column].isna().any():
             raise ValueError(
                 f"US eligibility-inputs stage output does not cover every "
@@ -673,7 +701,7 @@ def with_us_eligibility_inputs(frame: Frame, *, seed: int, time_period: int) -> 
 
     bool_columns = ("is_disabled", "is_blind", "is_full_time_college_student")
     output_columns: dict[str, np.ndarray] = {}
-    for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS:
+    for column in written:
         if column in bool_columns:
             output_columns[column] = aligned[column].to_numpy(dtype=bool)
         elif column in US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS:
@@ -748,7 +776,10 @@ def us_eligibility_inputs_summary(
     veterans = pd.to_numeric(person["veterans_benefits"], errors="coerce").fillna(0.0)
     unique_counts = {
         column: int(person[column].dropna().nunique())
-        for column in US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS
+        for column in (
+            *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+            *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+        )
         if column in person.columns
     }
     summary: dict[str, object] = {
@@ -977,6 +1008,11 @@ def us_eligibility_inputs_signal_gate(
     (microcosm#884). Those hold for every valid frame, so they fail closed
     on a stale or donated id rather than on an unusual population. The
     parent ids themselves may be all zero ("unknown").
+
+    ``financial_assistance`` and ``survivor_benefits`` must be there and vary on
+    a frame built with them. A frame built before them carries neither, nor
+    their Census columns, and passes without
+    (:func:`.survivor_income.us_inputs_older_files_lack`).
     """
 
     person = frame.table("person")
@@ -984,9 +1020,15 @@ def us_eligibility_inputs_signal_gate(
     # The parent ids are optional: a frame built before them (or without raw
     # pointers) carries none, and PolicyEngine-US then uses its count-based
     # proxy. When present, their identities are asserted below.
-    missing = [
-        column for column in _LEGACY_OUTPUT_COLUMNS if column not in person.columns
-    ]
+    required = (
+        *_LEGACY_OUTPUT_COLUMNS,
+        *(
+            ()
+            if us_inputs_older_files_lack(frame)
+            else US_SURVIVOR_AND_ASSISTANCE_INPUTS
+        ),
+    )
+    missing = [column for column in required if column not in person.columns]
     if missing:
         return GateResult(
             name="eligibility_inputs_signal",
@@ -1003,7 +1045,7 @@ def us_eligibility_inputs_signal_gate(
         veterans_benefits_share_band=veterans_benefits_share_band,
     )
     for column, count in summary["unique_counts"].items():
-        if column not in US_ELIGIBILITY_INPUTS_NONCONSTANT_PERSON_COLUMNS:
+        if column not in required:
             continue
         if count < 2:
             failures.append(

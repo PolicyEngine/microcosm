@@ -301,6 +301,7 @@ from microcosm.build.us_runtime.puf_support import (
     with_us_survey_rental_on_line_26,
 )
 from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
+from microcosm.build.us_runtime.survivor_income import with_us_survivor_income_by_source
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.build.us_runtime.unit_placement import split_by_weights
 from microcosm.frame import Frame, WeightKind, Weights
@@ -379,7 +380,11 @@ STAGE_BOUNDARIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("primary_qrf_chain", ("run_primary_puf_qrf_chain[target_subprocesses]",)),
     (
         "qrf_finalization",
-        ("finalize_primary_puf_qrf_chain", "with_us_survey_rental_on_line_26"),
+        (
+            "finalize_primary_puf_qrf_chain",
+            "with_us_survey_rental_on_line_26",
+            "with_us_survivor_income_by_source",
+        ),
     ),
     (
         PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
@@ -2959,6 +2964,8 @@ def _run_all_steps(
             survey_rental_map=survey_rental_map,
         )
     imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
+    survivor_income: dict[str, object] = {}
+    imputed = with_us_survivor_income_by_source(imputed, diagnostics=survivor_income)
     _observe_frame_boundary(boundary_observer, "qrf_finalization", imputed)
     imputed, capital_gains_tail_transfer = _capital_gains_tail_transfer_stage(
         args,
@@ -3310,6 +3317,7 @@ def _run_all_steps(
         "weights_audit": weights_audit,
         "puf_tax_detail_tail_bounds": tail_bound_diagnostics,
         "survey_rental_map": survey_rental_map,
+        "survivor_income_by_source": survivor_income,
         "puf_capital_gains_tail_transfer": capital_gains_tail_transfer,
         "qbi_inputs_signal": {
             "passed": qbi_inputs_gate.passed,
@@ -4306,6 +4314,8 @@ def _qrf_finalization_stage(
         survey_rental_map=survey_rental_map,
     )
     imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
+    survivor_income: dict[str, object] = {}
+    imputed = with_us_survivor_income_by_source(imputed, diagnostics=survivor_income)
     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
     report = _base_check(
         "base.weights_audit",
@@ -4319,6 +4329,7 @@ def _qrf_finalization_stage(
         },
         "puf_tax_detail_tail_bounds": tail_bound_diagnostics,
         "survey_rental_map": survey_rental_map,
+        "survivor_income_by_source": survivor_income,
     }
 
 
@@ -5018,6 +5029,7 @@ def _export_staged_result(
         "weights_audit": qrf["weights_audit"],
         "puf_tax_detail_tail_bounds": qrf["puf_tax_detail_tail_bounds"],
         "survey_rental_map": qrf["survey_rental_map"],
+        "survivor_income_by_source": qrf["survivor_income_by_source"],
         "puf_capital_gains_tail_transfer": capital_gains_tail,
         **{name: signals[name] for name in required_signals},
         "congressional_district_assignment": congressional,

@@ -414,6 +414,8 @@ RETIREMENT_DISTRIBUTION_INPUTS = (
     "taxable_sep_distributions",
 )
 
+SURVIVOR_AND_ASSISTANCE_INPUTS = ("financial_assistance", "survivor_benefits")
+
 # Reference-populated inputs whose primary-source restoration has shipped.
 # They remain hard requirements even if a stale parity-gap entry is
 # accidentally reintroduced later.
@@ -443,6 +445,7 @@ RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS = (
     *HOUSING_INPUTS,
     *PRIOR_YEAR_INCOME_INPUTS,
     *RETIREMENT_DISTRIBUTION_INPUTS,
+    *SURVIVOR_AND_ASSISTANCE_INPUTS,
     "domestic_production_ald",
     "household_weight",
     "investment_interest_expense",

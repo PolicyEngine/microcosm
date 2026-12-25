@@ -201,6 +201,9 @@ class USGateSpec:
         flags: Routed parameter to the tool's argparse destination that
             also sets it per run. The entry declares the parser's default,
             and the battery grades the entry at the declared value.
+        frame_arguments: Keyword argument to the reference of a function of
+            the phase's frame that gives its value, for evidence that depends
+            on the file the check grades and that its site doesn't hold.
         failure_lines: For a ``mapping`` gate, the reference of the function
             that gives the mapping's failure lines, passing or failing, as
             today's verdict reads them, for a gate whose own ``failures`` do
@@ -219,6 +222,7 @@ class USGateSpec:
     returns: str = "result"
     refusals: tuple[type[BaseException], ...] = ()
     flags: Mapping[str, str] = field(default_factory=dict)
+    frame_arguments: Mapping[str, str] = field(default_factory=dict)
     failure_lines: str | None = None
 
     def __post_init__(self) -> None:
@@ -233,11 +237,16 @@ class USGateSpec:
                 f"{self.check}: {sorted(set(self.parameters) & set(self.pinned))} "
                 "are both routed and pinned."
             )
-        overlap = keys & set(self.arguments)
+        overlap = keys & (set(self.arguments) | set(self.frame_arguments))
         if overlap:
             raise ValueError(
                 f"{self.check}: {sorted(overlap)} are both evidence and thresholds."
             )
+        twice = set(self.arguments) & set(self.frame_arguments)
+        if twice:
+            raise ValueError(f"{self.check}: {sorted(twice)} have two sources.")
+        for reference in self.frame_arguments.values():
+            _split_reference(reference)
         if self.returns not in RETURNS:
             raise ValueError(
                 f"{self.check}: returns {self.returns!r} is not one of {sorted(RETURNS)}."
@@ -259,6 +268,9 @@ class USGateSpec:
         object.__setattr__(self, "arguments", MappingProxyType(dict(self.arguments)))
         object.__setattr__(self, "pinned", MappingProxyType(dict(self.pinned)))
         object.__setattr__(self, "flags", MappingProxyType(dict(self.flags)))
+        object.__setattr__(
+            self, "frame_arguments", MappingProxyType(dict(self.frame_arguments))
+        )
 
     @property
     def parameter_keys(self) -> frozenset[str]:
@@ -274,14 +286,17 @@ class USGateSpec:
 
     @property
     def needs_frame(self) -> bool:
-        return FRAME in self.sources
+        return FRAME in self.sources or bool(self.frame_arguments)
 
     @property
     def callables(self) -> tuple[str, ...]:
-        """The references the binding calls: the gate and its line maker."""
+        """The references the binding calls: the gate, the functions of the
+        frame and the gate's line maker."""
 
-        return (self.gate,) + (
-            (self.failure_lines,) if self.failure_lines is not None else ()
+        return (
+            self.gate,
+            *self.frame_arguments.values(),
+            *((self.failure_lines,) if self.failure_lines is not None else ()),
         )
 
     @property
@@ -416,6 +431,10 @@ class USCheckBinding:
                 **{
                     argument: _source(context, source)
                     for argument, source in spec.arguments.items()
+                },
+                **{
+                    argument: self._resolve(reference)(context.frame)
+                    for argument, reference in spec.frame_arguments.items()
                 },
                 **{
                     key: _routed(declared[key])
@@ -1318,6 +1337,13 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="parity",
             gate="tool:_ecps_parity_gate",
             positional=(FRAME,),
+            # The checked-in gaps, and the inputs an older file was built before.
+            frame_arguments={
+                "known_gaps": (
+                    "microcosm.build.us_runtime.release_input_coverage:"
+                    "us_ecps_parity_known_gaps_for"
+                )
+            },
         ),
         # After the solve: the terminal batch and the export checks.
         USGateSpec(

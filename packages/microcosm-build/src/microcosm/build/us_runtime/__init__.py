@@ -2538,7 +2538,10 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "measured ASEC person variables (PEDIS*, A_HSCOL/A_FTPT, "
             "PEPAR1/PEPAR2, VET_VAL, SSI_VAL) — nothing imputed. Without "
             "them disability, student, parent/child, and veteran "
-            "exemption channels default to False/0."
+            "exemption channels default to False/0. The stage also carries "
+            "financial assistance from outside the household (FIN_VAL) and "
+            "survivor income that is no pension or estate payment (SRVS_VAL "
+            "by source)."
         ),
     ),
     US_RELATIONSHIP_INPUTS_STAGE_NAME: DonorSpec(

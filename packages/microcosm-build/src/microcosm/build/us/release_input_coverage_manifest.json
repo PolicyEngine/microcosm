@@ -104,9 +104,7 @@
    "status": "required"
   },
   "financial_assistance": {
-   "issue": "PolicyEngine/microcosm#38",
-   "reason": "SOURCE UNAVAILABILITY WITH EVIDENCE: archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1493-1496 derives person-level financial_assistance directly from FIN_VAL; datasets/cps/census_cps.py lines 39-58 and 306-359 make FIN_VAL a required person source. All three SHA-recorded 2022-2024 ASEC H5 inputs consumed by the hermetic --asec-h5 build omit FIN_VAL, FIN_YN, and I_FINVAL from their person tables. HFINVAL and FFINVAL are household/family aggregates and cannot recover the person recipient without synthetic allocation. The retired PUF-clone QRF at datasets/cps/extended_cps.py lines 140-194 and 639-745 trains financial_assistance from CPS person observations, so PUF provides no independent replacement source. From policyengine-us 2.239.23 CBO household market income counts financial_assistance (policyengine-us#10726), so that total leaves this income out.",
-   "status": "reviewed_exclusion"
+   "status": "required"
   },
   "first_home_mortgage_balance": {
    "status": "required"
@@ -438,9 +436,7 @@
    "status": "required"
   },
   "survivor_benefits": {
-   "issue": "PolicyEngine/microcosm#38",
-   "reason": "SOURCE UNAVAILABILITY WITH EVIDENCE: archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py line 1495 derives person-level survivor_benefits exclusively from SRVS_VAL; datasets/cps/census_cps.py lines 39-58 and 306-359 make SRVS_VAL a required person source. All three SHA-recorded 2022-2024 ASEC H5 inputs consumed by the hermetic --asec-h5 build omit SRVS_VAL from their person tables. Their FSURVAL/HSURVAL fields are only family/household aggregates: each household value exactly equals summed family values, and 657/647/610 positive families have multiple people, so the recipient cannot be recovered. The retired PUF-clone QRF at datasets/cps/extended_cps.py lines 140-194 and 639-745 trains survivor_benefits from CPS person observations, so PUF provides no independent replacement source. Restoring a nonzero person-year amount without SRVS_VAL would synthesize data. From policyengine-us 2.239.23 CBO household market income counts survivor_benefits (policyengine-us#10726), so that total leaves this income out.",
-   "status": "reviewed_exclusion"
+   "status": "required"
   },
   "takes_up_aca_if_eligible": {
    "status": "required"
@@ -579,8 +575,8 @@
   }
  },
  "counts": {
-  "required": 177,
-  "reviewed_exclusion": 5,
+  "required": 179,
+  "reviewed_exclusion": 3,
   "total": 182
  },
  "derivation": "Required surface = input columns in the pinned, sha-verified ecps_parity_reference.json populated layers, plus the documented post-reference fsla_overtime_premium, qualified_passenger_vehicle_loan_interest, five desired retirement-contribution inputs, meets_ssi_disability_criteria required by shipped validation probes, the #282 Schedule-D capital-gain-distributions route leg schedule_d_capital_gain_distributions (PolicyEngine/microcosm#462), the three ASEC reported-receipt inputs receives_wic, receives_snap, receives_tanf that the ACS local-area transfer requires in its donor (PolicyEngine/microcosm#978 option 1), the work-experience inputs detailed_industry_recode, major_industry_recode, worked_last_year (PolicyEngine/microcosm#719), the immigration stage's entry clock years_since_us_entry (PolicyEngine/microcosm#776), the public defined-benefit pension leaves taxable_public_pension_income and tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), the federal subset taxable_federal_pension_income (PolicyEngine/microcosm#2173), the disability months months_receiving_social_security_disability (PolicyEngine/microcosm#876), and the engine's declared dataset source input is_spm_independent_minor_role (the spm_independence_role base-builder stage; PolicyEngine/microcosm#893). status='reviewed_exclusion' for ecps_parity_known_gaps.json entries (reason+issue from that register); EXCEPT every primary-source restoration pinned by RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS (including the Section 199A QBI family), and the SSI countable-resource asset inputs (bank_account_assets, stock_assets, bond_assets), which are status='required' with NO exclusion per PolicyEngine/microcosm#368 so the gate fails on today's artifacts and asset restoration (Deliverable 2) turns it green. All other populated layers are 'required'. Regenerate with tools/build_us_release_input_coverage_manifest.py.",

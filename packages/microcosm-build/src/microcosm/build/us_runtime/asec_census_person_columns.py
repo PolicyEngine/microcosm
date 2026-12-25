@@ -114,6 +114,27 @@ Its domain, codes 40--59, is the whole value set of the Census API codebooks
 for survey years 2023-2026 (identical labels in all four), and every one of
 the four pinned members takes exactly those twenty codes with no blanks
 (2026-12-01).
+
+Six more columns, which every pinned H5 lacks too, carry income after a death
+and money from people outside the household, read by
+:mod:`.survivor_income`:
+
+======================  ======================================================
+Column                  Build reader
+======================  ======================================================
+``FIN_VAL``             ``survivor_income.derive_us_survivor_and_assistance_
+                        inputs`` -> ``financial_assistance``
+``SRVS_VAL``            ``survivor_income.split_us_survivor_income`` -> the
+                        total its two sources are held to
+``SUR_SC1``,            same -> ``survivor_benefits``, or on the survey half a
+``SUR_SC2``             private pension, a public one or ``estate_income``
+``SUR_VAL1``,           same -> the amount of each source
+``SUR_VAL2``
+======================  ======================================================
+
+The domain of the two source codes, 0 to 10, is the whole value list of the
+Census API codebooks for survey years 2024, 2025 and 2026, which agree
+(2026-12-25). The four amounts are whole dollars.
 """
 
 from __future__ import annotations
@@ -207,6 +228,12 @@ WEIND_TO_WEMIND: MappingProxyType[int, int] = MappingProxyType(
 #: Civilian WEIND industry groups 1--21 and Armed Forces group 22.
 WORKER_INDUSTRY_CODES: tuple[int, ...] = tuple(range(1, 23))
 _ESI_READER = "microcosm.build.us_runtime.esi_premiums._esi_person_codes"
+_SURVIVOR_SOURCE_COLUMNS = (
+    "microcosm.build.us_runtime.survivor_income."
+    "US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS"
+)
+#: ``SUR_SC1`` and ``SUR_SC2``: 0 = none or not in universe, 1--10 the source.
+_SURVIVOR_SOURCE_CODES = frozenset(range(11))
 
 _HEALTH_COVERAGE_READER = (
     "microcosm.build.us_runtime.cps_carried._fill_health_coverage_inputs"
@@ -220,7 +247,8 @@ _MICROUNIT_OPTIONAL_READER = (
 #: (2026-09-23); pppub26 (income year 2025) falls inside every one of them
 #: (2026-09-27). ``A_EXPRRP`` has no code 6 in the Census codebook or the data.
 #: The six #454 columns were observed in pppub23/24/25/26 on 2026-10-10, and
-#: ``PERRP`` (#38) in pppub23/24/25/26 on 2026-12-01.
+#: ``PERRP`` (#38) in pppub23/24/25/26 on 2026-12-01. The survivor source codes
+#: are the Census codebooks' (2026-12-25).
 ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
     AsecCensusPersonColumn(
         "NOW_CAID",
@@ -371,6 +399,37 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
             "microcosm.build.us_runtime.relationship_inputs."
             "US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS",
         ),
+    ),
+    # Income after a death, by source, and money from outside the household.
+    AsecCensusPersonColumn(
+        "FIN_VAL",
+        None,
+        (f"{_SURVIVOR_SOURCE_COLUMNS} (financial_assistance)",),
+    ),
+    AsecCensusPersonColumn(
+        "SRVS_VAL",
+        None,
+        (f"{_SURVIVOR_SOURCE_COLUMNS} (the total of the two sources)",),
+    ),
+    AsecCensusPersonColumn(
+        "SUR_SC1",
+        _SURVIVOR_SOURCE_CODES,
+        (f"{_SURVIVOR_SOURCE_COLUMNS} (what the first source is)",),
+    ),
+    AsecCensusPersonColumn(
+        "SUR_SC2",
+        _SURVIVOR_SOURCE_CODES,
+        (f"{_SURVIVOR_SOURCE_COLUMNS} (what the second source is)",),
+    ),
+    AsecCensusPersonColumn(
+        "SUR_VAL1",
+        None,
+        (f"{_SURVIVOR_SOURCE_COLUMNS} (the first source's amount)",),
+    ),
+    AsecCensusPersonColumn(
+        "SUR_VAL2",
+        None,
+        (f"{_SURVIVOR_SOURCE_COLUMNS} (the second source's amount)",),
     ),
 )
 ASEC_CENSUS_PERSON_COLUMN_NAMES: tuple[str, ...] = tuple(

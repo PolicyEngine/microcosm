@@ -28,6 +28,9 @@ from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
 )
 from microcosm.build.us_runtime.relationship_inputs import _VALID_PERRP_CODES
+from microcosm.build.us_runtime.survivor_income import (
+    US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 __all__ = [
@@ -68,7 +71,10 @@ ASEC_RAW_STAGE_OPERATOR_STATUS = "operator_untouched"
 # Version 6 added measured A_LFSR for the Pew civilian-labor-force control;
 # older artifacts lack the current labor-force status and must fail loudly
 # rather than substitute prior-year earnings (microcosm#767).
-ASEC_RAW_STAGE_SCHEMA_VERSION = 6
+# Version 7 added survivor income by source and financial assistance from
+# outside the household. A base resumed from an older artifact would lack both
+# inputs and read as a file built before them, so it must fail loudly.
+ASEC_RAW_STAGE_SCHEMA_VERSION = 7
 ASEC_RAW_STAGE_STAGE = "raw_source_mapping"
 _RAW_STAGE_BINDING_KEYS = frozenset(
     {
@@ -99,6 +105,7 @@ _RAW_STAGE_REQUIRED_PERSON_COLUMNS = frozenset(
         "PERIDNUM",
         "PERRP",
         "source_year",
+        *US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
     }
 )
 _RAW_SOURCE_MAPPING_KEYS = frozenset(
@@ -539,6 +546,15 @@ def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:
             f"ASEC raw-stage checkpoint {path} A_LFSR must be complete integers "
             "in {0, 1, 2, 3, 4, 7}."
         )
+
+    for column in US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS:
+        values = pd.to_numeric(person[column], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not (np.isfinite(values) & np.equal(values, np.floor(values))).all():
+            raise ValueError(
+                f"ASEC raw-stage checkpoint {path} {column} must be complete integers."
+            )
 
 
 def _validate_asec_frame(
