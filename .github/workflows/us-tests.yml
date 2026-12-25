@@ -1,0 +1,40 @@
+name: US tests (test copy)
+
+# Test-only branches named us-tests-*: run the named tests, then break one rule
+# at a time and check that a test notices. Never merged.
+on:
+  push:
+    branches: ["us-tests-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["base 0 6", "base 1 6", "base 2 6", "base 3 6", "base 4 6", "base 5 6"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: uv run --no-sync python -u .github/us-tests/run_tests.py ${{ matrix.share }}
+      - if: ${{ always() && startsWith(matrix.share, 'base 0 ') }}
+        run: uv run --no-sync ruff check . --extend-exclude .github/us-tests && git diff --name-only HEAD~2 HEAD~1 -- '*.py' | xargs -r uv run --no-sync ruff format --check
+      - if: ${{ always() }}
+        run: echo "name=us-tests-$(echo '${{ matrix.share }}' | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+        id: out
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.out.outputs.name }}
+          path: us-tests-out/
+          retention-days: 7
