@@ -1,0 +1,5 @@
+{
+"p1": {"year": 2026, "cuts": 16, "runs": ["base", "fix"]},
+"p2": {"year": 2026, "cuts": 16, "runs": ["base", "one+age"]},
+"p3": {"year": 2026, "cuts": 16, "runs": ["base", "few"]}
+}
