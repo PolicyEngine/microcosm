@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-04
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1253,6 +1253,7 @@
+         )
+     except SourceRuntimeError as exc:
+         raise ValueError(f"ACS local immigration evidence is unusable: {exc}") from exc
++    codes = np.where(codes == 3, 2, codes)
+     derived_status = np.full(len(person), None, dtype=object)
+     derived_status[acs] = _derive_immigration_status(
+         view, codes, marks, time_period=time_period, arrival_year=entry_year

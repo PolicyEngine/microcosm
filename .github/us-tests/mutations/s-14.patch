@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-14
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -871,7 +871,7 @@
+             "statuses that allow work"
+         )
+     older = step.get("older_cards")
+-    if type(older) is not int or older != 0:
++    if type(older) is not int:
+         failures.append(
+             f"{_CARD_STEP}.older_cards is {older!r}, not 0: people keep a card "
+             "from before it followed the status"

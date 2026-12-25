@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-18
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1364,7 +1364,7 @@
+         "preserved_acs_label_rows": int((acs & ~fill).sum()),
+         _CARD_STEP: {
+             "statuses": list(_WORK_AUTHORIZED_STATUS_VALUES),
+-            "older_cards": int(_older_cards(final).sum()),
++            "older_cards": int((_older_cards(final) & acs).sum()),
+         },
+         "controls": {
+             "method": ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD,

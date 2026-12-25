@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-09
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1114,7 +1114,9 @@
+         raise ValueError(
+             f"The donor's immigration surface has missing cells in {incomplete}."
+         )
+-    older = _older_cards(person)
++    older = _older_cards(person) & person["immigration_status_str"].eq(
++        "LEGAL_PERMANENT_RESIDENT"
++    ).to_numpy()
+     if older.any():
+         statuses = person.loc[older, "immigration_status_str"].astype(str)
+         raise ValueError(

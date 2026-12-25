@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-20
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1609,7 +1609,6 @@
+         failures += _entry_clock_failures(spine, rows, columns)
+         if all(column in rows for column in US_IMMIGRATION_OUTPUT_COLUMNS):
+             entry["composition"] = _composition(rows, weights[selected])
+-            failures += _older_card_failures(spine, rows)
+         if graded:
+             failures += _measured_citizenship_failures(
+                 spine,

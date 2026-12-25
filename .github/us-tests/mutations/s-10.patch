@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-10
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -852,7 +852,7 @@
+         person[column].astype(object).fillna("").to_numpy(dtype=object)
+         for column in ("ssn_card_type", "immigration_status_str")
+     )
+-    return _ssn_card_type_by_status(card, status) != card
++    return card == "OTHER_NON_CITIZEN"
+ 
+ 
+ def _card_step_failures(receipt: object) -> list[str]:

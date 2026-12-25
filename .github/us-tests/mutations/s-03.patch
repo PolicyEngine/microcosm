@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-03
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -1265,7 +1265,9 @@
+     # Both labels are settled, so the card follows the status, by the same step
+     # that ends the donor's immigration stage. Every count reads the codes, the
+     # marks or the status, or knows the step (_humanitarian_emitted_mask).
+-    derived_ssn[acs] = _ssn_card_type_by_status(assigned_cards, derived_status[acs])
++    derived_ssn[acs] = np.where(
++        assigned_cards == "OTHER_NON_CITIZEN", "NON_CITIZEN_VALID_EAD", assigned_cards
++    )
+ 
+     if YEARS_SINCE_US_ENTRY_COLUMN in person:
+         stored_years = pd.to_numeric(

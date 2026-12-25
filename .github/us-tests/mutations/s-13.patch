@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py
+# rule: s-13
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_immigration.py
+@@ -893,7 +893,7 @@
+     humanitarian draws.
+     """
+ 
+-    failures = _card_step_failures(receipt)
++    failures: list[str] = []
+     controls = receipt.get("controls") if isinstance(receipt, Mapping) else None
+     if (
+         not isinstance(controls, Mapping)
