@@ -44,7 +44,7 @@ REFERENCE = "us-national-reference"
 BASE_CHECK = "us-national-preflight"
 DRY_RUN = "us-national-dry-run"
 BUILD = "us-national-release"
-#: Each national tool's one stage, in the order a run starts them.
+#: The stages before certification, by tool, in the order a run starts them.
 NATIONAL_STAGES = {
     REFERENCE: "reference",
     BASE_CHECK: "preflight-base",
