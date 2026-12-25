@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-02
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -2727,7 +2727,7 @@
+         column: aligned[column].to_numpy()
+         for column in US_IMMIGRATION_OWNED_PERSON_COLUMNS
+     }
+-    if not feeds_acs_transfer:
++    if True:
+         labels["ssn_card_type"] = _ssn_card_type_by_status(
+             labels["ssn_card_type"], labels["immigration_status_str"]
+         )

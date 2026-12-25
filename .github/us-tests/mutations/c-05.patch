@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_immigration_properties.py packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py packages/microcosm-build/tests/engine_free/us/test_us_multispine_pool.py
+# rule: c-05
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py
+@@ -453,7 +453,6 @@
+ #: card decides.
+ _WORK_AUTHORIZED_STATUS_VALUES: tuple[str, ...] = (
+     "LEGAL_PERMANENT_RESIDENT",
+-    "REFUGEE",
+     "ASYLEE",
+     "DEPORTATION_WITHHELD",
+     "CONDITIONAL_ENTRANT",
