@@ -1,0 +1,559 @@
+{
+"first": {
+"S": {
+"salt": "1a3712cb5cedb2e1",
+"columns": {
+"4d4906e9d902f27a204fd494": {
+"table": "person",
+"second": "none"
+},
+"ee27eb34e2f6cfdfd3b2a6e1": {
+"table": "person",
+"second": "all"
+},
+"78b2456f5a3ecf4c0a0c2f5e": {
+"table": "person",
+"second": "none"
+},
+"23d3492830bc165670a5a113": {
+"table": "person",
+"second": "none"
+},
+"c43a60580e950949806395eb": {
+"table": "person",
+"second": "none"
+},
+"8f2505173bcebeffaa341015": {
+"table": "person",
+"second": "all"
+},
+"1fb05a84e6f0dd97f6e5b19a": {
+"table": "person",
+"second": "none"
+},
+"06089f5ba158583df98c4f78": {
+"table": "person",
+"second": "none"
+},
+"1d9b6804981dd7cdcd5f25c0": {
+"table": "person",
+"second": "none"
+},
+"453a11c686ed52258d31da1b": {
+"table": "person",
+"second": "none"
+},
+"a753a19b4057f8bfb7be386c": {
+"table": "person",
+"second": "none"
+},
+"b06eaa1957a77e333501e4e9": {
+"table": "person",
+"second": "all"
+},
+"7dd6a18f616e24c2cbac0c77": {
+"table": "person",
+"second": "none"
+},
+"6392cb10d980827636623003": {
+"table": "person",
+"second": "none"
+},
+"5774ca4e2511c9acaecab546": {
+"table": "person",
+"second": "all"
+},
+"9b9c2b812c7483da213494df": {
+"table": "person",
+"second": "all"
+},
+"197d60b1542c5f561407bc00": {
+"table": "spm_unit",
+"second": "none"
+},
+"05572c277ee6a07ac6289666": {
+"table": "person",
+"second": "none"
+},
+"105032040d0703be21be4b74": {
+"table": "person",
+"second": "none"
+},
+"3261c6af3589f92eabf3ab11": {
+"table": "person",
+"second": "none"
+},
+"dcbad81e259e29eef86c55b2": {
+"table": "person",
+"second": "all"
+},
+"5d8e420f51013a29722efc64": {
+"table": "person",
+"second": "none"
+},
+"987c85de9f8528667fbb1d71": {
+"table": "person",
+"second": "all"
+},
+"5ea5923489f56b64949bab14": {
+"table": "person",
+"second": "none"
+},
+"042545873792c3a5ef80c6ac": {
+"table": "person",
+"second": "none"
+},
+"190dbd1b15783e2d208974d9": {
+"table": "person",
+"second": "none"
+},
+"5508c3a9dbf85b48eedfa06f": {
+"table": "spm_unit",
+"second": "none"
+},
+"6fca088b5a5837305a7ad9a4": {
+"table": "person",
+"second": "none"
+},
+"5f6599b85ac47fdd1af2c00f": {
+"table": "person",
+"second": "none"
+},
+"184526d892e953fd12b2814d": {
+"table": "person",
+"second": "all"
+},
+"2cb91dc4677d81927fc6db4c": {
+"table": "person",
+"second": "all"
+},
+"cc1ac35a316bc73bc7e23838": {
+"table": "person",
+"second": "none"
+},
+"bd786ec92a8ecae4bf328762": {
+"table": "person",
+"second": "none"
+},
+"e8a4b966a99dde98ad1bb0c8": {
+"table": "person",
+"second": "none"
+},
+"e203edd4bb2d227479a5fd4c": {
+"table": "person",
+"second": "none"
+},
+"3fbe2761025bc6071e8814f3": {
+"table": "person",
+"second": "none"
+},
+"d9dd61fcbee9e521be00ed0f": {
+"table": "person",
+"second": "all"
+},
+"6114ce599a469bf433e79356": {
+"table": "person",
+"second": "all"
+},
+"77dd596168793e0dc1edc06c": {
+"table": "person",
+"second": "none"
+},
+"14645eae23daaef973b537ad": {
+"table": "person",
+"second": "all"
+},
+"77189bd69801d0550b4663be": {
+"table": "person",
+"second": "none"
+},
+"202e26d73ce04f4ae1d3cfb1": {
+"table": "person",
+"second": "all"
+},
+"34454f3a6d7fa4ea0001f970": {
+"table": "person",
+"second": "all"
+},
+"60f8f97a41ac5adf8e457372": {
+"table": "person",
+"second": "none"
+},
+"a8ef4159b6d6bfaae4381368": {
+"table": "person",
+"second": "none"
+}
+}
+},
+"N": {
+"salt": "d283b97c826436a0",
+"columns": {
+"23a782b2c7e1a7aa44d96534": {
+"table": "spm_unit",
+"second": "none"
+},
+"05d5bb483ca3cfeb32b33dec": {
+"table": "person",
+"second": "none"
+},
+"0bbe9b7f8286d9011e957a83": {
+"table": "person",
+"second": "none"
+},
+"74b438d4ca8eab33d6351f11": {
+"table": "person",
+"second": "all"
+},
+"4e0590a94070a7e2efbd78f1": {
+"table": "person",
+"second": "none"
+},
+"dfe42fb70e7d29cc3c9abc60": {
+"table": "person",
+"second": "none"
+},
+"f67bfd90f093c7512595e65f": {
+"table": "spm_unit",
+"second": "none"
+},
+"1d553a888a08721d4f5ce0c1": {
+"table": "person",
+"second": "none"
+},
+"6eb03533e71885cd3024802b": {
+"table": "person",
+"second": "none"
+},
+"99189a71e88edd4c50689dbf": {
+"table": "person",
+"second": "equal",
+"k": 0.9609936765714332
+},
+"58a99f8aa0a43d22eb232e80": {
+"table": "person",
+"second": "all"
+},
+"745c4859563056e496cfc76b": {
+"table": "person",
+"second": "none"
+},
+"3af1e4c63e5969215aaf8cf0": {
+"table": "person",
+"second": "none"
+},
+"dbf8b9344a1ba753fd6ce51d": {
+"table": "person",
+"second": "none"
+},
+"40ef9ce8dedd0a0d1965f432": {
+"table": "person",
+"second": "none"
+},
+"d96eed4465b3cbd1e83cc48f": {
+"table": "person",
+"second": "all"
+},
+"30894eb378c86f7a242fff6e": {
+"table": "person",
+"second": "none"
+},
+"2e5605dc0d6374bd14b5fbb7": {
+"table": "person",
+"second": "all"
+},
+"b4c7df99cd77fb86bc9a231d": {
+"table": "person",
+"second": "none"
+},
+"3268ecb6a77b624449545cfb": {
+"table": "person",
+"second": "none"
+},
+"56f0d40a0a6e417c449df518": {
+"table": "person",
+"second": "none"
+},
+"b9e827312ceaf7ff9b7fba87": {
+"table": "person",
+"second": "equal",
+"k": 0.9422468701499508
+},
+"5bff06e01b691e477ba8038c": {
+"table": "person",
+"second": "none"
+},
+"f5fab021bf1942909dc19d18": {
+"table": "person",
+"second": "none"
+},
+"45a0f3f746bf89706a64b18c": {
+"table": "person",
+"second": "none"
+},
+"f6a871241053f6a7212c809c": {
+"table": "person",
+"second": "none"
+},
+"b8213e104f9b1d72bb18e672": {
+"table": "person",
+"second": "none"
+},
+"2082cdd57ae149065c3b859e": {
+"table": "person",
+"second": "all"
+},
+"0e64f0f18705ff2bc2e61df2": {
+"table": "person",
+"second": "none"
+},
+"ed8bc1705a74640226aa8e2b": {
+"table": "person",
+"second": "none"
+},
+"d9d0b0a229e24406c9a19baa": {
+"table": "person",
+"second": "none"
+},
+"dfe70aec7e2bd33ad6751e6e": {
+"table": "person",
+"second": "all"
+},
+"ebbea69cf68c0007ca00d0a3": {
+"table": "person",
+"second": "none"
+},
+"1f8eca8a86d768fbf965147d": {
+"table": "person",
+"second": "none"
+},
+"cbfe048ff81ddb7e4c1d8004": {
+"table": "person",
+"second": "none"
+},
+"a9c44245318b2d22adbdecb8": {
+"table": "person",
+"second": "none"
+},
+"bf3c149e5d6fe77c5e7b9978": {
+"table": "person",
+"second": "equal",
+"k": 2.2902031611604086
+},
+"6c1aec0fdc546f0c82c6382c": {
+"table": "person",
+"second": "none"
+},
+"96433d31ba10fc68af44a850": {
+"table": "person",
+"second": "none"
+},
+"aa09c4d1c96b049889cb6a7d": {
+"table": "person",
+"second": "none"
+},
+"2764ffaacc699d7455c49b86": {
+"table": "person",
+"second": "all"
+},
+"02600287f08975f51a958a43": {
+"table": "person",
+"second": "none"
+},
+"60f2a7f940115bdde735d832": {
+"table": "person",
+"second": "none"
+},
+"9a0faa4c2560a5398e1ea53e": {
+"table": "person",
+"second": "none"
+},
+"47e30e1434fffeb94b2320c9": {
+"table": "person",
+"second": "equal",
+"k": 0.854173245043643
+},
+"caa0647e3d95f819d581dc73": {
+"table": "person",
+"second": "none"
+}
+}
+}
+},
+"second": {
+"salt": "46911b3c4ffac69e",
+"steps": {
+"ac606c65b9bd6cc4a807ce1f": [
+2.047287861959857,
+0.4884510959991262
+],
+"abd6fc104d9464db1c8a8640": [
+2.231372463733738,
+0.4481546744225336
+],
+"2e8e1997952fd7ec049626ab": [
+0.4671568168001568,
+2.1406088149363045
+],
+"9d36d096ef38603c6fbebd4c": [
+0.6839254562433731,
+1.462147652015679
+],
+"c82c21fbd8edf1380828b42d": [
+0.7957241972160882,
+1.2567168417129815
+],
+"f34fac7c144d06ee4a1489f5": [
+2.9762287715941644,
+0.3359956766577348
+],
+"1a74549ae00a73c9f7cd4333": [
+0.8733998616246131,
+1.1449509485150338
+],
+"182f89dad9782569fa42e474": [
+1.8905919260488708,
+0.528934872841592
+],
+"aae9f9c101fb9a01f3ad2ffc": [
+1.0164977906142676,
+0.9837699690382032
+],
+"22833f1cad17169aa484daf4": [
+2.513641728409524,
+0.39782916900919596
+],
+"2c78c75af636902cdcaae079": [
+2.012739680407731,
+0.4968352389204276
+],
+"3a8c61500c214861e967af87": [
+2.764535798749406,
+0.361724380799254
+],
+"736e47017c9aad8caf837a29": [
+0.07263951327144871,
+13.766612067774613
+],
+"7a8a8dc2756bdfd5c468d160": [
+0.8894526485026095,
+1.1242869439800944
+],
+"3d188402e90c435580faabd0": [
+1.2264478363952516,
+0.8153628473422709
+],
+"67a6ff7035cba43d0901e9fc": [
+2.525624901463032,
+0.3959416140618208
+],
+"1f64580ddf72752cf47c77ef": [
+2.5564440209069477,
+0.39116835409727874
+],
+"7dd2b413f403eac5d23a5bb0": [
+2.0523692341886894,
+0.4872417610544159
+],
+"abe7113edd1d0e42ac957ac0": [
+1.873076933201336,
+0.5338809006050104
+],
+"7c86dab8fb19fc42cd355b42": [
+0.38558554209758134,
+2.5934582364266316
+],
+"970c5439c0e7975b07437a9e": [
+2.3145394552961256,
+0.43205139480850135
+],
+"3b6a3131aa7f96661da47e89": [
+0.7273936837342841,
+1.3747713547170402
+],
+"5e327ff0a1a917dc2964aea6": [
+1.0116442082567867,
+0.9884898186914435
+],
+"551f7a8a5fc1ed32f84c0a6c": [
+0.6681964727946722,
+1.4965658166640556
+],
+"bfdd80c8fd46fff618553c67": [
+1.280085622238291,
+0.004432093493538366
+],
+"2c4421c5bab4e3375afda435": [
+2.7700129217864684,
+0.3610091462515881
+],
+"083580512a0267fb553cb5a5": [
+1.5305529662458162,
+0.6533586370766563
+],
+"2577bc6a58464358b1d86938": [
+0.3549450431550106,
+2.8173375548824975
+],
+"ef0f3a625d576ba3cb82c024": [
+2.1433607678695847,
+0.46655701410171846
+],
+"12937ffd21ad39d491dc9b6d": [
+2.376813798258467,
+0.4207313171661648
+],
+"62739848e06aaabd11dc787a": [
+0.5618983702928081,
+1.7796812606502044
+],
+"cc9ec31da1aa1a8582c2fe82": [
+2.763936444480887,
+0.3618028200311301
+],
+"8607604c74eb632d066b0e2b": [
+0.9803798031007298,
+1.0200128530159596
+],
+"d6ebf3c8b184b2264c362fb0": [
+0.8409792821520934,
+1.1890899350587656
+],
+"4761db8b497d8b6f47e3909b": [
+0.33296252956954514,
+3.003340950385026
+],
+"6198f855827597c8174ff4e7": [
+0.26643503178958383,
+3.7532601973667887
+],
+"dd7c93833ea05dadf3b9836b": [
+2.0122381400424953,
+0.49695907263684086
+],
+"4519e1dbf5c03648cc9f29dd": [
+2.2509917640227695,
+0.44424862675325394
+],
+"184f05be86772d2a27973626": [
+0.2147476844547626,
+4.656627625759819
+],
+"cd95f41926e42a2d324cc09d": [
+2.9909942386465036,
+0.33433698637029935
+],
+"003260660122db274fc0af49": [
+1.2420596298327435,
+0.8051143246115008
+],
+"021166d06b4592c0f5fa176a": [
+0.9987213966461992,
+1.0012802402733079
+],
+"b558ae853fcbc1f4c32231c5": [
+0.2822030585174147,
+3.5435477037478327
+]
+}
+}
+}

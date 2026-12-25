@@ -1,0 +1,422 @@
+{
+"p0": {
+"runs": [
+{
+"n": "u01",
+"t": "",
+"y": 2026,
+"blocks": 3,
+"full": true,
+"raw": true,
+"taxes": true
+},
+{
+"n": "u02",
+"t": "bc",
+"y": 2026,
+"blocks": 3,
+"full": true,
+"taxes": true
+},
+{
+"n": "u03",
+"t": "bcdeh",
+"y": 2026,
+"blocks": 3,
+"taxes": true,
+"net": true
+},
+{
+"n": "u04",
+"t": "bcdef",
+"y": 2026,
+"blocks": 3,
+"taxes": true,
+"net": true
+}
+]
+},
+"p1": {
+"runs": [
+{
+"n": "u05",
+"t": "h",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u06",
+"t": "f",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u07",
+"t": "b",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u08",
+"t": "c",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p2": {
+"runs": [
+{
+"n": "u09",
+"t": "d",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u10",
+"t": "e",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u11",
+"t": "bce",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u12",
+"t": "bcde",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p3": {
+"runs": [
+{
+"n": "u13",
+"t": "cdeh",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u14",
+"t": "bdeh",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u15",
+"t": "bceh",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u16",
+"t": "bcdh",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p4": {
+"runs": [
+{
+"n": "u17",
+"t": "cdef",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u18",
+"t": "bdef",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u19",
+"t": "bcef",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u20",
+"t": "bcdf",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p5": {
+"runs": [
+{
+"n": "u21",
+"t": "bcu",
+"y": 2026,
+"blocks": 3,
+"net": true
+},
+{
+"n": "u22",
+"t": "bcdehu",
+"y": 2026,
+"blocks": 3,
+"net": true
+},
+{
+"n": "u23",
+"t": "bcdefu",
+"y": 2026,
+"blocks": 3,
+"net": true
+}
+]
+},
+"p6": {
+"runs": [
+{
+"n": "u24",
+"t": "bck",
+"y": 2026,
+"blocks": 3,
+"taxes": true
+},
+{
+"n": "u25",
+"t": "bcdehk",
+"y": 2026,
+"blocks": 3,
+"taxes": true
+},
+{
+"n": "u26",
+"t": "bcdehku",
+"y": 2026,
+"blocks": 3,
+"taxes": true
+},
+{
+"n": "u27",
+"t": "bcdefku",
+"y": 2026,
+"blocks": 3,
+"taxes": true
+}
+]
+},
+"p7": {
+"runs": [
+{
+"n": "u28",
+"t": "bcv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u29",
+"t": "bcdehv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u30",
+"t": "bcdehkuv",
+"y": 2026,
+"blocks": 3,
+"full": true
+},
+{
+"n": "u31",
+"t": "bcdefkuv",
+"y": 2026,
+"blocks": 3,
+"net": true
+}
+]
+},
+"p8": {
+"runs": [
+{
+"n": "u32",
+"t": "bc",
+"y": 2024,
+"blocks": 3,
+"full": true,
+"raw": true
+},
+{
+"n": "u33",
+"t": "bcu",
+"y": 2024,
+"blocks": 3,
+"net": true
+},
+{
+"n": "u34",
+"t": "bcdeh",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u35",
+"t": "bcdehu",
+"y": 2024,
+"blocks": 3
+}
+]
+},
+"p9": {
+"runs": [
+{
+"n": "u36",
+"t": "",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u37",
+"t": "bcdef",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u38",
+"t": "bck",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u39",
+"t": "bcv",
+"y": 2024,
+"blocks": 3
+}
+]
+},
+"pa": {
+"runs": [
+{
+"n": "u40",
+"t": "",
+"y": 2026,
+"blocks": 3,
+"full": true,
+"taxes": true,
+"raw": true
+},
+{
+"n": "u41",
+"t": "",
+"y": 2024,
+"blocks": 3,
+"full": true
+},
+{
+"n": "u42",
+"t": "bcdeh",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u43",
+"t": "bcdef",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u44",
+"t": "bcdeh",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u45",
+"t": "k",
+"y": 2026,
+"blocks": 3,
+"taxes": true
+}
+]
+},
+"pb": {
+"runs": [
+{
+"n": "u46",
+"t": "b",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u47",
+"t": "c",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u48",
+"t": "d",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u49",
+"t": "e",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u50",
+"t": "h",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u51",
+"t": "f",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u52",
+"t": "v",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"pc": {
+"runs": [
+{
+"n": "u53",
+"t": "bcdehkv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u54",
+"t": "bcdefkv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "u55",
+"t": "bcdef",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u56",
+"t": "k",
+"y": 2024,
+"blocks": 3
+},
+{
+"n": "u57",
+"t": "v",
+"y": 2024,
+"blocks": 3
+}
+]
+}
+}
