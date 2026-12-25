@@ -159,7 +159,9 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
     ]
     groups = report["groups"]
     assert groups["build"]["mode"] == diagnostics.least_strict_check_group_mode(
-        part["run"]["mode"] for part in parts
+        part["run"]["mode"]
+        for part in parts
+        if part["part"] not in {"national_promotion", "local_promotion"}
     )
     assert groups["build"]["entries"] + groups["promotion"]["entries"] == len(outcomes)
     assert groups["build"]["blocking"] + groups["promotion"]["blocking"] == [

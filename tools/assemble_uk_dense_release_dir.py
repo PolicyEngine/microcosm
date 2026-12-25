@@ -47,6 +47,7 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import NamedTuple
 
 from pydantic import ValidationError
@@ -807,7 +808,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _recorded_check_parts(
-    candidate_dir: Path, manifest: Mapping[str, object], preflight
+    candidate_dir: Path, manifest: Mapping[str, object], preflight: ModuleType
 ) -> dict[str, str]:
     """Each part's policy digest, as its own part file records it: the four
     build parts' files the candidate manifest lists, which the build wrote

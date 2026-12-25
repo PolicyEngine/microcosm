@@ -4910,9 +4910,11 @@ def _check_build_checks_list_the_record_s_overrides(
 
 # ---------------------------------------------------------------------------
 # check_results.json and verification_report.json (tracker task 2.1 · 6).
-# The names below copy the build package's check files and check runner,
-# which the data package does not import; the build package's tests
-# (test_gate_battery_contract_pins.py) hold each copy equal to its source.
+# The check results file name, each release's build-manifest parts, the
+# promotion parts and the check-file path copy the build package's check
+# files, check runner and writers, which the data package does not import;
+# the build package's tests (test_gate_battery_contract_pins.py,
+# TestCheckResultsMirrors) hold each of those copies equal to its source.
 # ---------------------------------------------------------------------------
 _CHECK_RESULTS_FILE = "check_results.json"
 _VERIFICATION_REPORT_FILE = "verification_report.json"
@@ -5092,9 +5094,16 @@ def _check_check_results_and_report(
     The report's ``release_candidate`` and ``reduced_parts`` are compared
     with nothing: release candidacy is required by the files that require it
     today (the certification record's tier and shape, and the UK local-area
-    gate report).
+    gate report). A build of an annual release
+    (:data:`US_ANNUAL_BASE_RELEASES`) carries its base build's two files,
+    which name the base build, and they are not checked again.
     """
 
+    if release_id in US_ANNUAL_BASE_RELEASES:
+        # An annual build carries its base build's files unchanged, these two
+        # among them, naming the base build; the base's own contract checked
+        # them, as it did the certification record an annual build carries.
+        return
     if release_id not in _BUILD_MANIFEST_CHECK_PARTS:
         failures.append(
             f"{_CHECK_RESULTS_FILE} and {_VERIFICATION_REPORT_FILE} ship only in a "
@@ -6679,6 +6688,11 @@ def _validate_uk_dense_release_dir(release_dir: Path, release_id: str) -> list[s
     build (the calibration attempt) and its artifacts pin no revision.
     Per-area support figures ship (María's ruling of 2026-10-26 dropped their
     withholding, microcosm#1301), so the line returns no warnings.
+    A build whose release manifest lists ``check_results.json`` and
+    ``verification_report.json`` needs no ``gate_summary.json``, and its
+    check results are not read: the report's build verdict replaces them
+    (:func:`_check_check_results_and_report`, tracker task 2.1 · 6).
+    ``uk_local_gates.json`` stays required either way.
     """
 
     failures: list[str] = []
@@ -8803,7 +8817,9 @@ def validate_release_dir(
       ``default_datasets`` map, and artifacts pinned to the release id; a US
       release must also carry the package stage's stored-input gate
       (:func:`_check_us_local_area_stored_inputs_gate`) and its SPM
-      measurement gate (:func:`_check_us_local_area_spm_measurement_gate`). The
+      measurement gate (:func:`_check_us_local_area_spm_measurement_gate`),
+      unless it ships ``check_results.json`` and ``verification_report.json``,
+      whose build verdict replaces them. The
       national critical-target set deliberately does not apply: the artifact
       is calibrated to a local surface by design.
 
@@ -8826,12 +8842,15 @@ def validate_release_dir(
 
     A build whose release manifest lists both ``check_results.json`` and
     ``verification_report.json`` is checked against them
-    (:func:`_check_check_results_and_report`, tracker task 2.1 · 6). It then
-    needs none of the check reports its certification record names, nor the
-    UK national build's three check reports, and the record is checked
-    without what the new files replace. The US source coverage's stored
-    verdict is not read; ``us_source_coverage.json`` and ``stored_inputs.json``
-    stay required, since the checks that recompute from the data read them.
+    (:func:`_check_check_results_and_report`, tracker task 2.1 · 6), and its
+    certification record without what the new files replace: the UK national
+    build then needs none of its three check reports, and a local-area build
+    no ``gate_summary.json``. A US national build still needs
+    ``us_source_coverage.json``, whose stored verdict is no longer read but
+    from which :func:`_check_us_fiscal_source_consistency` recomputes, and,
+    with data checks, ``stored_inputs.json``, which
+    :func:`_check_us_stored_input_evidence` still reads, verdict included, as
+    the task's design keeps it.
 
     ``data_checks`` false leaves the checks of what the data shows to the
     build, which ran them when it finished and recorded that it did

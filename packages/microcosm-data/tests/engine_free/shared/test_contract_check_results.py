@@ -712,6 +712,18 @@ _US_NATIONAL_DIGESTS = {
             id="build_manifest_names_no_commit",
         ),
         pytest.param(
+            "uk_local",
+            {
+                "edit_build_manifest": lambda build_manifest: build_manifest[
+                    "code"
+                ].update(git_commit="abc1234")
+            },
+            None,
+            "build_manifest.json code.git_commit must be the build's 40-character "
+            "commit",
+            id="uk_local_build_manifest_names_a_short_commit",
+        ),
+        pytest.param(
             "us_national",
             {
                 "check_results": _check_results(

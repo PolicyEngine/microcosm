@@ -566,14 +566,17 @@ file recorded, which the build's writer copied (US national `national` and
   promotion parts (`least_strict_check_group_mode`)
 
 A build that ships them needs none of the older check reports they replace:
-`gate_summary.json` in either local-area release, the UK national build's
-three check reports, and the check reports a certification record names.
-The verdict readers of those files are skipped, as is the US source
-coverage's stored verdict; the checks that recompute from the data files run
-either way. A US national build still needs `us_source_coverage.json` and,
-with data checks, `stored_inputs.json`: they are not among the older check
-reports, the checks that recompute from the data read them, and
-`_check_us_stored_input_evidence` still runs. `release_certification.json` stays required where it is today,
+`gate_summary.json` in either local-area release and the UK national build's
+three check reports. The certification record no longer has to name its
+check reports, and the verdict readers of the replaced files are skipped, as
+is the US source coverage's stored verdict; the checks that recompute from
+the data files run either way. Two check reports a US national record names
+stay required, as the task's design keeps them: `us_source_coverage.json`,
+from which `_check_us_fiscal_source_consistency` recomputes, and, with data
+checks, `stored_inputs.json`, which `_check_us_stored_input_evidence` still
+reads, verdict included. A build of either annual release carries its base
+build's two files, which name the base build, and they are not checked
+again, as its copy of the base's certification record is not. `release_certification.json` stays required where it is today,
 with its tier, its UK part digests and spec pins, its reform validation, its
 comparison and its overrides still checked, and so does the UK dense
 `uk_local_gates.json`; release candidacy is required through those files,
