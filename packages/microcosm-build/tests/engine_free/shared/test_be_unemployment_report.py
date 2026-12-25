@@ -607,6 +607,41 @@ def test_a_subtraction_cannot_give_a_withheld_figure_back(large):
     assert statuses["disabled"]["people"] == 0
 
 
+def _few(person, regions, extra=lambda person: True):
+    """The table with 400 homes of jobseekers left in each of these regions."""
+    for region in regions:
+        group = person[SEEKER] & (person["region_nuts1"] == region) & extra(person)
+        person = _small(person, group, 400)
+    return person
+
+
+def test_two_small_groups_together_stay_hidden(large):
+    """800 people in two groups: a total less the third group would give them."""
+    codes = large.copy()
+    first = codes.index[codes[SEEKER]]
+    codes.loc[first, "unemployment_pool_group"] = 2
+    codes.loc[first[:400], "unemployment_pool_group"] = 1
+    codes.loc[first[400:800], "unemployment_pool_group"] = 3
+    found = _report(codes, internal=False)
+    by_code = found["without_a_mark"]["jobseekers_by_code"]
+    assert found["marks"]["under_25"]["model"] != "withheld"
+    assert [by_code[code]["people"] for code in "123"] == ["withheld"] * 3
+
+    found = _report(_few(large, ["BE1", "BE2"]), internal=False)
+    marks = found["marks"]
+    assert marks["jobseekers_brussels"]["model"] == "withheld"
+    assert marks["jobseekers_flanders"]["model"] == "withheld"
+    assert marks["jobseekers_wallonia"]["model"] != "withheld"
+    # Each of these gives all jobseekers, so Wallonia's would leave the 800.
+    assert marks["under_25"]["model"] == marks["living_alone"]["model"] == "withheld"
+
+    young = _few(large, ["BE1", "BE2"], lambda person: person["age"] < 25)
+    found = _report(young, internal=False)
+    by_region = found["without_a_mark"]["under_25_by_region"]
+    assert found["marks"]["under_25"]["model"] != "withheld"
+    assert {by_region[name]["people"] for name in RESIDENTS_REGIONS} == {"withheld"}
+
+
 def test_the_command_writes_one_new_file(tmp_path, capsys):
     person = _people()
     path, out = tmp_path / "people.parquet", tmp_path / "report.json"

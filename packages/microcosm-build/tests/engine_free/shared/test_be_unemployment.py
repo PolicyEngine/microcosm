@@ -1119,6 +1119,13 @@ BREAKS = {
         lambda g: _node(g, RECEIVES).update(population="be.family_benefits"),
         "receives must run on be.central, before calibration",
     ),
+    "a fit that waits for none": (
+        lambda g: (
+            _node(g, "be.calibrate").update(base="be.open"),
+            _reads_less(g, "be.targets.problem", FINAL),
+        ),
+        "pool must run on be.central, before calibration",
+    ),
     "on the first population": (
         lambda g: _node(g, POOL).update(population="be.open"),
         "pool must run on be.central, before calibration",
