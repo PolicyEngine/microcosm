@@ -3970,7 +3970,8 @@ def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) ->
         "_recorded_aca_take_up",
         "_recorded_snap_take_up",
     ):
-        monkeypatch.setattr(module, name, lambda *a: ({}, None))
+        # Each reader takes the step's --checks mode as a keyword.
+        monkeypatch.setattr(module, name, lambda *arguments, **keywords: ({}, None))
     staging = SimpleNamespace(
         columns=lambda entity: ["taxable_public_pension_income"], close=lambda: None
     )
@@ -4699,6 +4700,75 @@ def test_snap_consumers_accept_a_current_checkpoint(tmp_path) -> None:
     )
     assert recorded == receipt
     assert path == tmp_path / module.ACS_SNAP_TAKE_UP_FILENAME
+
+
+@pytest.mark.parametrize("mode", ["report", "skip"])
+@pytest.mark.parametrize("program", ["ssi_medicaid", "snap"])
+def test_take_up_consumers_take_a_failed_or_skipped_verdict_under_report_or_skip(
+    tmp_path, program, mode
+) -> None:
+    """Under ``--checks report`` or ``skip`` the steps after materialize take
+    the take-up assignment it recorded with a failed or skipped verdict; the
+    rest of the receipt is held as before, and a verdict that is not a
+    boolean is refused."""
+
+    from microcosm.build.check_run import SKIPPED_CHECK_LINE
+
+    module = _load_tool_module()
+    if program == "ssi_medicaid":
+        receipt = _ssi_medicaid_receipt(module, tmp_path)
+        key, read, issue = (
+            "acs_local_ssi_medicaid_take_up",
+            module._recorded_ssi_medicaid_take_up,
+            r"microcosm#1022",
+        )
+    else:
+        receipt = _snap_receipt(module, tmp_path)
+        key, read, issue = (
+            "acs_local_snap_take_up",
+            module._recorded_snap_take_up,
+            r"microcosm#1712",
+        )
+    failure = "invented band miss" if mode == "report" else SKIPPED_CHECK_LINE
+    receipt["gate"] = {"passed": False, "failures": [failure]}
+    identity = {key: receipt}
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path)
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path, mode="enforce")
+    recorded, _ = read(identity, tmp_path, mode=mode)
+    assert recorded == receipt
+    receipt["gate"] = {"passed": "false", "failures": [failure]}
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path, mode=mode)
+    receipt["gate"] = {"passed": False, "failures": [failure]}
+    receipt["seed"] = "0"
+    with pytest.raises(SystemExit, match=issue):
+        read(identity, tmp_path, mode=mode)
+
+
+def test_each_reader_of_a_recorded_take_up_verdict_gets_the_steps_mode() -> None:
+    """Calibrate, the calibrated export and package read the take-up verdicts
+    materialize recorded; each call passes the step's ``--checks`` mode."""
+
+    module = _load_tool_module()
+    readers = {
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_snap_take_up",
+        "_recorded_ssi_take_up_handling",
+        "_require_ssi_take_up_handling",
+    }
+    calls = [
+        node
+        for node in ast.walk(ast.parse(Path(module.__file__).read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in readers
+    ]
+    assert {call.func.id for call in calls} == readers
+    for call in calls:
+        keywords = {keyword.arg for keyword in call.keywords}
+        assert "mode" in keywords, (call.func.id, call.lineno)
 
 
 def _snap_stage_receipt(share: float = 0.8) -> dict:
@@ -7568,7 +7638,10 @@ def _staging_frame_with_hours(weekly: list[float], last_week: list[float]):
     )
 
 
-def _finalize_args(module, tmp_path: Path):
+def _finalize_args(module, tmp_path: Path, *options: str):
+    """Finalize's arguments, parsed by the tool, with ``options`` after the
+    fixture's own."""
+
     staging = tmp_path / "staging.h5"
     staging.touch()
     (tmp_path / "staging.summary.json").write_text(
@@ -7629,6 +7702,7 @@ def _finalize_args(module, tmp_path: Path):
             str(tmp_path / "out.h5"),
             "--ladder",
             str(ladder),
+            *options,
         ]
     )
 
@@ -8479,7 +8553,10 @@ def test_recorded_ssi_take_up_handling_lifts_the_block(tmp_path, monkeypatch):
     module = _load_tool_module()
     handling = {"stage": "invented_ssi_take_up"}
     monkeypatch.setattr(
-        module, "_recorded_ssi_take_up_handling", lambda identity, ckpt: handling
+        module,
+        "_recorded_ssi_take_up_handling",
+        # The reader takes the step's --checks mode as a keyword.
+        lambda identity, ckpt, **keywords: handling,
     )
     block = module._require_ssi_take_up_handling(
         {"acs_local_ssi_disability": _staged_ssi_criteria(12)}, {}, tmp_path
@@ -8551,6 +8628,30 @@ def test_an_invalid_ssi_medicaid_take_up_receipt_does_not_lift_the_block(
     with pytest.raises(SystemExit, match=message):
         module.do_package(args)
     assert not (args.out / "releases").exists(), "a blocked release leaves nothing"
+
+
+@pytest.mark.parametrize("mode", ["report", "skip"])
+def test_a_failed_ssi_medicaid_take_up_verdict_lifts_the_block_under_report_or_skip(
+    tmp_path, monkeypatch, mode
+):
+    """The assignment materialize recorded is the handling, whatever its
+    verdict, when the run's checks are relaxed; the verdict ships as
+    recorded."""
+
+    module = _load_tool_module()
+    args = _block_evidence_args(module, tmp_path, monkeypatch, acs_true_rows=12)
+    receipt = _with_recorded_ssi_medicaid_take_up(
+        module, args, gate={"passed": False, "failures": ["x"]}
+    )
+    args.checks = mode
+
+    result = module.do_package(args)
+
+    manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    handling = manifest["ssi_take_up_release_block"]["take_up_handling"]
+    assert handling["assigned_sha256"] == receipt["assigned_sha256"]
 
 
 @pytest.mark.parametrize(
@@ -9153,6 +9254,256 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
         == result["root_artifact"]["sha256"]
         == module._sha256(Path(result["root_artifact"]["local_path"]))
         == artifact_sha
+    )
+
+
+def _refuse_failed_results_as_the_contract_does(monkeypatch) -> None:
+    """The release contract's own refusal of a release whose
+    ``gate_summary.json`` records a result that did not pass, in place of the
+    passing stand-in."""
+
+    from microcosm.data import contract
+
+    def refusing_contract(release_dir, *, artifact_root=None):
+        failures: list[str] = []
+        gate_summary = json.loads((Path(release_dir) / "gate_summary.json").read_text())
+        contract._check_local_area_gates(gate_summary, failures)
+        if failures:
+            raise contract.ReleaseContractError(Path(release_dir), failures)
+        return []
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+
+
+_EARLIER_STEP_ENTRY = "us_local_snap_take_up_materialize"
+
+
+@requires_pytables
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
+    tmp_path, monkeypatch, mode
+) -> None:
+    """A check materialize recorded as failed under ``--checks report`` is one
+    of finalize's blockers and a failed result in ``gate_summary.json``.
+
+    ``report``: finalize writes a summary that is not simulation_ready and
+    names the entry, and ends; package writes the release directory, which
+    the release contract refuses, without the record of its checks or
+    ``package_result.json``. ``enforce``: finalize stops on it.
+    """
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path, "--checks", mode)
+    save_passing_local_check_results(
+        args.checkpoint_dir, ("materialize",), failing={_EARLIER_STEP_ENTRY}
+    )
+    _write_frame_h5(args.out_h5, _plausible_hours_frame())
+    artifact_sha = module._sha256(args.out_h5)
+    evidence = {
+        "run_identity.json": {
+            "staging_sha256": module._sha256(args.staging_h5),
+            "ladder_sha256": module._sha256(args.ladder),
+            "population_cells_dropped": [],
+            "sampling": _FULL_RUNG,
+        },
+        "spine_qa.json": {
+            "plain_consumption": True,
+            "artifact_sha256": artifact_sha,
+            "per_spine": {},
+        },
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
+    }
+    for name, value in evidence.items():
+        (args.checkpoint_dir / name).write_text(json.dumps(value))
+    _patch_finalize_collaborators(module, monkeypatch, identity=False)
+    _refuse_failed_results_as_the_contract_does(monkeypatch)
+
+    if mode == "enforce":
+        with pytest.raises(SystemExit, match=_EARLIER_STEP_ENTRY):
+            module.do_finalize(args)
+    else:
+        module.do_finalize(args)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert summary["simulation_readiness_blockers"] == [_EARLIER_STEP_ENTRY]
+    recorded = json.loads(args.gate_report.read_text())["gates"][_EARLIER_STEP_ENTRY]
+    assert recorded["passed"] is False
+    assert recorded["failures"]
+    if mode == "enforce":
+        # The check run stops on it, as it would at package, and writes the
+        # part's results first.
+        (part,) = json.loads(module._local_check_results_path(args).read_text())[
+            "parts"
+        ]
+        assert (part["run"]["mode"], part["stopped_at"]) == (
+            "enforce",
+            "local.snap_take_up_materialize",
+        )
+        return
+
+    args.out = tmp_path / "release"
+    args.allow_dirty = True
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    shipped = json.loads((release_dir / "gate_summary.json").read_text())["gates"]
+    assert shipped[_EARLIER_STEP_ENTRY]["passed"] is False
+    assert any(
+        f"{_EARLIER_STEP_ENTRY!r} did not pass" in failure
+        for failure in result["release_contract_failures"]
+    )
+    assert not (args.out / "package_result.json").exists()
+
+
+@requires_pytables
+def test_package_names_the_checks_of_a_step_whose_results_never_arrived(
+    tmp_path, monkeypatch
+) -> None:
+    """Under ``--checks report`` a step whose saved check results are missing
+    leaves its checks without evidence, which blocks a full build: package
+    records each in ``gate_summary.json`` as a failed result, so the release
+    contract refuses the release, and writes neither the record of its checks
+    nor ``package_result.json``."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path, "--checks", "report")
+    (
+        args.checkpoint_dir / module.STEP_CHECK_RESULTS_DIRECTORY / "materialize.json"
+    ).unlink()
+    _write_frame_h5(args.out_h5, _plausible_hours_frame())
+    artifact_sha = module._sha256(args.out_h5)
+    evidence = {
+        "run_identity.json": {
+            "staging_sha256": module._sha256(args.staging_h5),
+            "ladder_sha256": module._sha256(args.ladder),
+            "population_cells_dropped": [],
+            "sampling": _FULL_RUNG,
+        },
+        "spine_qa.json": {
+            "plain_consumption": True,
+            "artifact_sha256": artifact_sha,
+            "per_spine": {},
+        },
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
+    }
+    for name, value in evidence.items():
+        (args.checkpoint_dir / name).write_text(json.dumps(value))
+    _patch_finalize_collaborators(module, monkeypatch, identity=False)
+    _refuse_failed_results_as_the_contract_does(monkeypatch)
+    module.do_finalize(args)
+
+    args.out = tmp_path / "release"
+    args.allow_dirty = True
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    shipped = json.loads((release_dir / "gate_summary.json").read_text())["gates"]
+    recorded = shipped[_EARLIER_STEP_ENTRY]
+    assert recorded["passed"] is False
+    assert any(
+        "materialize step saved no check results" in line
+        for line in recorded["failures"]
+    )
+    assert any(
+        f"{_EARLIER_STEP_ENTRY!r} did not pass" in failure
+        for failure in result["release_contract_failures"]
+    )
+    assert not (args.out / "package_result.json").exists()
+
+
+@requires_pytables
+@pytest.mark.parametrize("mode", ["enforce", "report", "skip"])
+def test_each_checks_mode_through_finalize_and_package(
+    tmp_path, monkeypatch, mode
+) -> None:
+    """``--checks`` on finalize and package, with the ESI premium anchor red.
+
+    ``enforce``: finalize stops on it, as before the option, and package
+    refuses the summary. ``report``: finalize records it in
+    ``gate_summary.json``,
+    writes a summary that is not simulation_ready and names it, and ends;
+    package writes the release directory, which the release contract refuses,
+    and ends without the record of its checks or ``package_result.json``.
+    ``skip``: the same, with ``checks_skipped`` the summary's one blocker.
+    """
+
+    from microcosm.build.check_run import SKIPPED_CHECK_LINE
+    from microcosm.data import build_checks
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path, "--checks", mode)
+    _write_frame_h5(args.out_h5, _plausible_hours_frame())
+    artifact_sha = module._sha256(args.out_h5)
+    evidence = {
+        "run_identity.json": {
+            "staging_sha256": module._sha256(args.staging_h5),
+            "ladder_sha256": module._sha256(args.ladder),
+            "population_cells_dropped": [],
+            "sampling": _FULL_RUNG,
+        },
+        "spine_qa.json": {
+            "plain_consumption": True,
+            "artifact_sha256": artifact_sha,
+            "per_spine": {},
+        },
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
+    }
+    for name, value in evidence.items():
+        (args.checkpoint_dir / name).write_text(json.dumps(value))
+    _patch_finalize_collaborators(module, monkeypatch, identity=False)
+    _stub_esi_premium_gates(module, monkeypatch, anchor=("invented: off the anchor",))
+    _refuse_failed_results_as_the_contract_does(monkeypatch)
+
+    if mode == "enforce":
+        with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_anchor\]"):
+            module.do_finalize(args)
+    else:
+        module.do_finalize(args)
+    summary = json.loads(args.out_summary.read_text())
+    anchor = json.loads(args.gate_report.read_text())["gates"]["esi_premiums_anchor"]
+    assert summary["simulation_ready"] is False
+    assert anchor["passed"] is False
+    assert anchor["artifact_sha256"] == artifact_sha
+    assert anchor["enforced"] is (mode == "enforce")
+    if mode == "skip":
+        assert summary["simulation_readiness_blockers"] == ["checks_skipped"]
+        assert anchor["failures"] == [SKIPPED_CHECK_LINE]
+    else:
+        assert summary["simulation_readiness_blockers"] == ["esi_premiums_anchor"]
+        assert anchor["failures"] == ["invented: off the anchor"]
+
+    args.out = tmp_path / "release"
+    args.allow_dirty = True
+    if mode == "enforce":
+        with pytest.raises(SystemExit, match="not simulation_ready"):
+            module.do_package(args)
+        assert not (args.out / "releases").exists()
+        return
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    shipped = json.loads((release_dir / "gate_summary.json").read_text())["gates"]
+    assert shipped["esi_premiums_anchor"]["passed"] is False
+    assert any(
+        "'esi_premiums_anchor' did not pass" in failure
+        for failure in result["release_contract_failures"]
+    )
+    assert build_checks.recorded_build_checks(release_dir) is None
+    assert not (args.out / "package_result.json").exists()
+    (part,) = json.loads(module._local_check_results_path(args).read_text())["parts"]
+    assert (part["run"]["mode"], part["finished"], part["stopped_at"]) == (
+        mode,
+        True,
+        None,
     )
 
 
@@ -12418,46 +12769,33 @@ def test_finalize_hard_fails_on_a_red_esi_premium_gate(
     assert report["gates"]["input_coverage"]["passed"] is False
 
 
-def test_finalize_records_a_waived_esi_premium_gate_without_failing_on_it(
+def test_finalize_under_checks_report_records_a_red_esi_premium_verdict(
     tmp_path, monkeypatch, esi_lane_frame
 ) -> None:
-    from microcosm.build.check_run import StageBlockedError
+    """Under ``--checks report`` the check run records the red ESI premium
+    anchor and every other failed entry, and does not stop finalize; a check
+    this code decides (``consumer_ready``, red on this fixture's evidence)
+    still stops it, after the summary and ``gate_summary.json`` are written."""
 
     module = _load_tool_module()
-    args = _finalize_args(module, tmp_path)
-    args.allow_esi_premium_gaps = True
+    args = _finalize_args(module, tmp_path, "--checks", "report")
     frame = _with_acs_premium_scaled(esi_lane_frame, 1.4)
     _patch_esi_finalize(module, monkeypatch, args, frame)
 
     with pytest.raises(SystemExit) as exc:
         module.do_finalize(args)
-    report = json.loads(args.gate_report.read_text())
 
-    # Finalize still fails here on the fixture's other evidence, not on this:
-    # the check run records the waived failure, beside the flag, and stops on
-    # the others. Its message lists every failure line of the stages that block.
-    blocked = exc.value.__cause__
-    assert isinstance(blocked, StageBlockedError)
-    esi_entries = {f"us_local_{name}" for name in module.ESI_PREMIUM_GATE_NAMES}
-    assert "us_local_hours_worked" in blocked.blocking_gate_ids
-    assert not esi_entries & set(blocked.blocking_gate_ids)
-    assert "esi_premiums" not in str(exc.value).splitlines()[-1]
-    (part,) = json.loads(module._local_check_results_path(args).read_text())["parts"]
-    assert part["stopped_at"] == blocked.stopped_at
-    assert part["run"]["waivers"] == {
-        entry_id: ["--allow-esi-premium-gaps"] for entry_id in esi_entries
-    }
-    (anchor_row,) = [
-        outcome
-        for stage in part["stages"]
-        for outcome in stage["outcomes"]
-        if outcome["entry"] == "us_local_esi_premiums_anchor"
+    # Not a stop of the check run: finalize's own refusal of consumer_ready.
+    assert exc.value.__cause__ is None
+    assert str(exc.value).startswith("finalize: hard gate failure(s): ")
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert summary["simulation_readiness_blockers"] == [
+        "hours_worked_signal",
+        "consumer_ready",
+        "esi_premiums_anchor",
     ]
-    assert (anchor_row["status"], anchor_row["waived"], anchor_row["blocking"]) == (
-        "failed",
-        True,
-        False,
-    )
+    report = json.loads(args.gate_report.read_text())
     anchor = report["gates"]["esi_premiums_anchor"]
     assert anchor["passed"] is False
     assert anchor["enforced"] is False
@@ -12625,45 +12963,43 @@ def _sibling_refusal(name: str) -> str:
     return f"Packaging requires a present, passing {name} gate bound to the packaged H5"
 
 
+def _bound_verdict_refusal(name: str) -> str:
+    """The text package refuses a finalize result with that is missing or
+    bound to other bytes, under ``--checks report`` or ``skip``, where a failed
+    result packages."""
+
+    return f"Packaging requires a present {name} verdict bound to the packaged H5"
+
+
+_ESI_VERDICT_STATES = {
+    "missing": "esi_premiums_signal",
+    "truthy": "esi_premiums_anchor",
+    "unbound": "esi_premiums_anchor",
+    "stale": "esi_premiums_signal",
+}
+
+
 @pytest.mark.parametrize(
-    ("state", "allow_gaps", "match"),
+    ("state", "mode", "match"),
     [
-        # Without the waiver the gates are held as every other finalize gate is.
-        ("missing", False, _sibling_refusal("esi_premiums_signal")),
-        ("truthy", False, _sibling_refusal("esi_premiums_anchor")),
-        ("unbound", False, _sibling_refusal("esi_premiums_anchor")),
-        ("stale", False, _sibling_refusal("esi_premiums_signal")),
-        ("failed", False, _sibling_refusal("esi_premiums_anchor")),
-        # The waiver admits a red verdict, never a missing or unbound one.
-        ("missing", True, "carries no esi_premiums_signal verdict"),
-        ("truthy", True, "carries no esi_premiums_anchor verdict"),
-        ("unbound", True, "esi_premiums_anchor gate is missing its artifact binding"),
-        ("stale", True, "esi_premiums_signal gate is missing its artifact binding"),
-        # Nor a red verdict finalize enforced (``enforced: true``): only the
-        # waiver finalize itself recorded ships.
-        (
-            "failed",
-            True,
-            "esi_premiums_anchor gate is red and finalize did not record a waiver",
-        ),
-        # Only ``enforced: false`` is that record: not an absent key, a null,
-        # or a zero, which a truthiness or equality test would read as false.
+        # Enforcing, package holds both results as it holds every other
+        # finalize result.
         *(
-            (
-                state,
-                True,
-                "esi_premiums_anchor gate is red and finalize did not record a waiver",
-            )
-            for state in (
-                "failed_enforced_absent",
-                "failed_enforced_null",
-                "failed_enforced_zero",
-            )
+            (state, "enforce", _sibling_refusal(name))
+            for state, name in _ESI_VERDICT_STATES.items()
+        ),
+        ("failed", "enforce", _sibling_refusal("esi_premiums_anchor")),
+        # Under report or skip a failed verdict packages, but never a missing
+        # or unbound one.
+        *(
+            (state, mode, _bound_verdict_refusal(name))
+            for mode in ("report", "skip")
+            for state, name in _ESI_VERDICT_STATES.items()
         ),
     ],
 )
 def test_package_requires_the_esi_premium_verdict_bound_to_the_packaged_bytes(
-    tmp_path: Path, monkeypatch, state, allow_gaps, match
+    tmp_path: Path, monkeypatch, state, mode, match
 ) -> None:
     module = _load_tool_module()
     args = _package_evidence_args(
@@ -12672,7 +13008,7 @@ def test_package_requires_the_esi_premium_verdict_bound_to_the_packaged_bytes(
         monkeypatch,
         hours_report={"passed": True, "failures": [], "detail": {}},
     )
-    args.allow_esi_premium_gaps = allow_gaps
+    args.checks = mode
 
     def edit(gates) -> None:
         if state == "missing":
@@ -12688,12 +13024,6 @@ def test_package_requires_the_esi_premium_verdict_bound_to_the_packaged_bytes(
             gates["esi_premiums_anchor"].update(
                 passed=False, failures=["invented: off the anchor"]
             )
-            if state == "failed_enforced_absent":
-                del gates["esi_premiums_anchor"]["enforced"]
-            elif state == "failed_enforced_null":
-                gates["esi_premiums_anchor"]["enforced"] = None
-            elif state == "failed_enforced_zero":
-                gates["esi_premiums_anchor"]["enforced"] = 0
 
     _rewrite_package_gates(args, edit)
 
@@ -12705,8 +13035,12 @@ def test_package_requires_the_esi_premium_verdict_bound_to_the_packaged_bytes(
     assert not (args.out / "package_result.json").exists()
 
 
-def test_package_ships_a_red_esi_premium_gate_only_as_a_recorded_waiver(
-    tmp_path: Path, monkeypatch
+@pytest.mark.parametrize(
+    ("mode", "blocker"),
+    [("report", "esi_premiums_signal"), ("skip", "checks_skipped")],
+)
+def test_package_ships_a_red_esi_premium_verdict_only_under_report_or_skip(
+    tmp_path: Path, monkeypatch, mode, blocker
 ) -> None:
     module = _load_tool_module()
     args = _package_evidence_args(
@@ -12714,6 +13048,14 @@ def test_package_ships_a_red_esi_premium_gate_only_as_a_recorded_waiver(
         tmp_path,
         monkeypatch,
         hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    # What finalize writes under the mode: a summary that is not
+    # simulation_ready, naming the failed check or the skip, and the red
+    # verdict, which no longer stops the build.
+    args.out_summary.write_text(
+        json.dumps(
+            {"simulation_ready": False, "simulation_readiness_blockers": [blocker]}
+        )
     )
     _rewrite_package_gates(
         args,
@@ -12723,10 +13065,11 @@ def test_package_ships_a_red_esi_premium_gate_only_as_a_recorded_waiver(
             enforced=False,
         ),
     )
-    with pytest.raises(SystemExit, match=_sibling_refusal("esi_premiums_signal")):
+    with pytest.raises(SystemExit, match="not simulation_ready"):
         module.do_package(args)
+    assert not (args.out / "releases").exists()
 
-    args.allow_esi_premium_gaps = True
+    args.checks = mode
     result = module.do_package(args)
 
     shipped = json.loads(
@@ -12740,10 +13083,112 @@ def test_package_ships_a_red_esi_premium_gate_only_as_a_recorded_waiver(
     assert shipped["esi_premiums_anchor"]["passed"] is True
 
 
-def test_the_esi_premium_waiver_is_off_by_default(tmp_path: Path) -> None:
+#: The finalize results package requires bound to the bytes it packages,
+#: by their names in ``gate_summary.json``.
+_PACKAGE_BOUND_FINALIZE_RESULTS = (
+    "hours_worked_signal",
+    "acs_local_take_up_signal",
+    "acs_local_immigration_signal",
+    "acs_local_work_disability_signal",
+    "acs_local_income_transfer_signal",
+    "acs_local_ssi_disability_signal",
+    "acs_local_ssi_medicaid_take_up_signal",
+    "acs_local_receipt_anchor_signal",
+    "acs_local_reviewed_fill_consumers",
+    "acs_local_spm_unit_signal",
+    "esi_premiums_signal",
+    "esi_premiums_anchor",
+)
+
+
+@pytest.mark.parametrize("name", _PACKAGE_BOUND_FINALIZE_RESULTS)
+def test_package_under_checks_report_takes_a_failed_finalize_verdict_only_if_bound(
+    tmp_path: Path, monkeypatch, name
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    _rewrite_package_gates(
+        args, lambda gates: gates[name].update(passed=False, failures=["invented"])
+    )
+    with pytest.raises(
+        SystemExit, match=f"Packaging requires a present, passing {name} gate"
+    ):
+        module.do_package(args)
+
+    args.checks = "report"
+    _rewrite_package_gates(
+        args, lambda gates: gates[name].update(artifact_sha256="0" * 64)
+    )
+    with pytest.raises(SystemExit, match=_bound_verdict_refusal(name)):
+        module.do_package(args)
+    assert not (args.out / "releases").exists()
+
+    h5_sha = module._sha256(args.out_h5)
+    _rewrite_package_gates(
+        args, lambda gates: gates[name].update(artifact_sha256=h5_sha)
+    )
+    result = module.do_package(args)
+    shipped = json.loads(
+        (Path(result["release_dir"]) / "gate_summary.json").read_text()
+    )["gates"][name]
+    if name == "acs_local_reviewed_fill_consumers":
+        # Package grades the fills it packages again and ships its own verdict.
+        assert shipped["checked_at_stage"] == "package"
+    else:
+        assert (shipped["passed"], shipped["failures"]) == (False, ["invented"])
+
+
+@pytest.mark.parametrize(
+    "blockers",
+    [
+        ["consumer_ready"],
+        ["calibration"],
+        ["district_ess_collapse"],
+        ["esi_premiums_anchor", "consumer_ready"],
+        [],
+        None,
+    ],
+)
+def test_package_under_checks_report_refuses_a_summary_a_code_check_blocks(
+    tmp_path: Path, monkeypatch, blockers
+) -> None:
+    """Under ``--checks report`` package takes a summary that is not
+    simulation_ready only when each blocker is a check of us/checks.json or
+    the skip: a blocker this code decides, or none named, is refused."""
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary: dict[str, object] = {"simulation_ready": False}
+    if blockers is not None:
+        summary["simulation_readiness_blockers"] = blockers
+    args.out_summary.write_text(json.dumps(summary))
+    args.checks = "report"
+    with pytest.raises(SystemExit, match="not simulation_ready"):
+        module.do_package(args)
+    assert not (args.out / "releases").exists()
+
+
+def test_the_esi_premium_waiver_option_is_gone_and_checks_enforce_by_default(
+    tmp_path: Path,
+) -> None:
     module = _load_tool_module()
 
-    assert _finalize_args(module, tmp_path).allow_esi_premium_gaps is False
+    args = _finalize_args(module, tmp_path)
+    assert args.checks == "enforce"
+    assert not hasattr(args, "allow_esi_premium_gaps")
+    with pytest.raises(SystemExit) as refused:
+        _finalize_args(module, tmp_path, "--allow-esi-premium-gaps")
+    assert refused.value.code == 2
     assert "--allow-esi-premium-gaps" not in module.LEGACY_STAGING_REFRESH_RECIPE
 
 
@@ -14767,6 +15212,109 @@ def test_take_up_runs_get_the_batches_the_whole_frame_gives(
             )
             compared += 1
     assert compared >= 16
+
+
+def _one_household_at_a_time(batch_function):
+    """``batch_function`` called on each household of its batch alone, its
+    results put together in household order: each value then depends on its own
+    household's rows only, as policyengine-us's do, where a stand-in's values
+    come from everything in the batch."""
+
+    from microcosm.build.us_runtime.household_batches import (
+        select_households_by_position,
+    )
+
+    def by_household(batch_frame, **options):
+        parts = [
+            batch_function(
+                select_households_by_position(batch_frame, np.array([position])),
+                **options,
+            )
+            for position in range(batch_frame.n("household"))
+        ]
+        if isinstance(parts[0], pd.DataFrame):
+            return pd.concat(parts, ignore_index=True)
+        ids, values = zip(*parts, strict=True)
+        return np.concatenate(ids), np.concatenate(values)
+
+    return by_household
+
+
+@requires_pytables
+def test_the_default_household_batch_is_the_measured_one(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """A run that names no ``--hh-chunk`` takes 20,000 households a batch, the
+    size every documented release command sets and the one the December 2026
+    builds in the cost model ran at (tracker task 4.1 · 2).
+
+    The size changes no take-up result: on the staging fixture, two batch
+    sizes write the same take-up assignments, byte for byte, from a different
+    number of batches.
+    """
+
+    module = _load_tool_module()
+    args = module._parse_args(
+        [
+            "--stage",
+            "materialize",
+            "--staging-h5",
+            str(materialize_staging),
+            "--feed",
+            str(materialize_staging.parent / "facts.jsonl"),
+            "--ladder",
+            str(materialize_staging.parent / "ladder.npz"),
+            "--checkpoint-dir",
+            str(tmp_path / "unused"),
+        ]
+    )
+    assert args.hh_chunk == 20_000
+    assert module.county_surface.DEFAULT_MATERIALIZE_HH_CHUNK == 20_000
+
+    batch_function_names = {
+        "_december_ssi_batch",
+        "_medicaid_eligibility_batch",
+        "_aca_source_input_batch",
+        "_snap_eligibility_batch",
+    }
+    take_up_outputs = {}
+    batches_run = {}
+    for hh_chunk in (40, 15):
+        calls: list[str] = []
+
+        def prepare(_module, calls=calls) -> None:
+            import build_us_fiscal_refresh_release as fiscal
+
+            for name in batch_function_names:
+                by_household = _one_household_at_a_time(getattr(fiscal, name))
+
+                def counted(
+                    batch_frame, *, _name=name, _by_household=by_household, **options
+                ):
+                    calls.append(_name)
+                    return _by_household(batch_frame, **options)
+
+                monkeypatch.setattr(fiscal, name, counted)
+
+        digests = _run_materialize_for_outputs(
+            monkeypatch,
+            materialize_staging,
+            tmp_path / f"batches_of_{hh_chunk}",
+            None,
+            settings=(0.25, "serial", False, hh_chunk),
+            prepare=prepare,
+        )
+        take_up_outputs[hh_chunk] = {
+            name: digest
+            for name, digest in digests.items()
+            if name.endswith("_take_up.npz")
+        }
+        batches_run[hh_chunk] = {name: calls.count(name) for name in calls}
+    assert len(take_up_outputs[40]) == 3
+    assert take_up_outputs[15] == take_up_outputs[40]
+    assert batches_run[40].keys() == batches_run[15].keys() == batch_function_names
+    for name in batch_function_names:
+        assert batches_run[15][name] > batches_run[40][name] > 2, name
 
 
 # ---------------------------------------------------------------------------

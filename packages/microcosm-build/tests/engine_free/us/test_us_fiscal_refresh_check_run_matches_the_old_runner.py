@@ -16,6 +16,15 @@ stop names a stage where it named a phase, and an entry without an outcome in a
 stage after the stop is ``unreached`` (not blocking) where it was
 ``evidence_absent``. Here that second change reaches one case: a full build
 that fails at its end and whose QRF tail register never loaded.
+
+Task 2.1 · 4 changed two things the recording cannot know. It added two
+entries (``us_national_ledger_feed_pin`` and
+``us_national_dollar_target_aging``), which the comparison leaves out: no
+case makes them fail, so each passes wherever its stage runs. And it removed
+the options that waived seven of the eight failures of ``waived_failures``,
+so that case keeps the one failure its remaining option,
+``--allow-unpinned-feed``, waives; the other seven entries are compared with
+the passing run.
 """
 
 from __future__ import annotations
@@ -57,7 +66,66 @@ _RECORDED = json.loads(
         / "us_national_check_outcomes_before_stage_by_stage.json"
     ).read_text()
 )
-_CASES = _RECORDED["cases"]
+#: The entries task 2.1 · 4 added after the recording.
+_ADDED_AFTER_THE_RECORDING = frozenset(
+    {"us_national_ledger_feed_pin", "us_national_dollar_target_aging"}
+)
+#: The waiver settings task 2.1 · 4 kept, and the entries each waives.
+_KEPT_WAIVERS = {
+    "allow_unpinned_feed": {
+        "us_national_ledger_feed_pin",
+        "us_national_esi_anchor_feed",
+    },
+    "allow_unaged_dollar_targets": {"us_national_dollar_target_aging"},
+}
+
+
+def _without_the_removed_waivers(case: dict) -> dict:
+    """``case`` as it runs since task 2.1 · 4 removed most waiver options: the
+    entries a removed option waived no longer fail, and its rows are the
+    passing run's."""
+
+    flags = case["settings"]["waiver_flags"]
+    kept = [flag for flag in flags if flag in _KEPT_WAIVERS]
+    if kept == flags:
+        return case
+    still_waived = set().union(*(_KEPT_WAIVERS[flag] for flag in kept))
+    dropped = {
+        entry_id
+        for entry_id, row in (case["entries"] or {}).items()
+        if row["waived"] and entry_id not in still_waived
+    }
+    settings = case["settings"]
+    return {
+        **case,
+        "settings": {
+            **settings,
+            "waiver_flags": kept,
+            "failing_entries": [
+                entry_id
+                for entry_id in settings["failing_entries"]
+                if entry_id not in dropped
+            ],
+        },
+        "entries": None
+        if case["entries"] is None
+        else {
+            entry_id: row
+            for entry_id, row in case["entries"].items()
+            if entry_id not in dropped
+        },
+        "places": {
+            entry_id: row
+            for entry_id, row in case["places"].items()
+            if entry_id not in dropped
+        },
+    }
+
+
+_CASES = {
+    name: _without_the_removed_waivers(case)
+    for name, case in _RECORDED["cases"].items()
+}
 _COMPARED = (
     "status",
     "failures",
@@ -331,7 +399,9 @@ def _now_unreached(case: str) -> set[str]:
 
 def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None:
     assert sorted(_RECORDED["passing"]["entries"]) == sorted(
-        set(us_national_entries()) - set(_ADDED_SINCE_THE_RECORDING)
+        set(us_national_entries())
+        - set(_ADDED_SINCE_THE_RECORDING)
+        - _ADDED_AFTER_THE_RECORDING
     )
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
@@ -360,6 +430,29 @@ def test_one_case_has_the_named_change_of_status() -> None:
     }
 
 
+def test_the_removed_waivers_change_one_case() -> None:
+    """Only ``waived_failures`` used a removed option to go on past a
+    failure; it keeps the failure the remaining option waives.
+    ``waived_check_that_crashes`` passed a removed option too, but a crash is
+    never waived, so it loses only the option."""
+
+    changed = {
+        name for name, case in _CASES.items() if case != _RECORDED["cases"][name]
+    }
+    assert changed == {"waived_failures", "waived_check_that_crashes"}
+    crashed = _RECORDED["cases"]["waived_check_that_crashes"]
+    assert _CASES["waived_check_that_crashes"] == {
+        **crashed,
+        "settings": {**crashed["settings"], "waiver_flags": []},
+    }
+    case = _CASES["waived_failures"]
+    assert case["settings"]["waiver_flags"] == ["allow_unpinned_feed"]
+    assert case["settings"]["failing_entries"] == ["us_national_esi_anchor_feed"]
+    assert {entry_id for entry_id, row in case["entries"].items() if row["waived"]} == {
+        "us_national_esi_anchor_feed"
+    }
+
+
 @pytest.mark.parametrize("case", sorted(_CASES))
 def test_each_entry_is_decided_as_the_old_runner_decided_it(
     tmp_path, monkeypatch, release, case
@@ -370,6 +463,13 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
     stand_in_gates(monkeypatch, NATIONAL_PART, release)
     release._open_national_check_run(run_arguments, release_id=NATIONAL_TEST_RELEASE_ID)
     driven = _drive(release, settings, run_arguments)
+
+    # The entries added after the recording pass wherever their places run.
+    for entry_id in _ADDED_AFTER_THE_RECORDING & set(driven["places"]):
+        row = driven["places"].pop(entry_id)
+        assert row["verdict"]["passed"] is True, entry_id
+        assert row["blocks"] is False, entry_id
+        assert row["error"] is None, entry_id
 
     # What each place got back, and the lines the build reports.
     passing = _RECORDED["passing"]["places"]
@@ -424,10 +524,12 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
+    for entry_id in _ADDED_AFTER_THE_RECORDING:
+        assert decided[entry_id]["status"] in {"passed", "unreached"}, entry_id
+        assert decided[entry_id]["blocking"] is False, entry_id
+    added = set(_ADDED_SINCE_THE_RECORDING) | _ADDED_AFTER_THE_RECORDING
     assert {
-        entry_id: row
-        for entry_id, row in decided.items()
-        if entry_id not in _ADDED_SINCE_THE_RECORDING
+        entry_id: row for entry_id, row in decided.items() if entry_id not in added
     } == _expected_entries(case)
     expected = _expected_entries(case)
     for entry_id, before in _ADDED_SINCE_THE_RECORDING.items():

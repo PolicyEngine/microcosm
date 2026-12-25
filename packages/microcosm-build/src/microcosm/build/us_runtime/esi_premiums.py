@@ -957,8 +957,9 @@ def refuse_unassigned_us_esi_premiums(frame: Frame, *, consumer: str) -> None:
     is zero on part of the population yet looks populated. The ACS local lane
     transfers the premium onto its ACS rows and grades it with both ESI gates
     (``acs_local_esi_premiums``), so on that lineage a null means an older
-    staging frame or one a diagnostic build waived (``--allow-esi-premium-gaps``).
-    The consumer refuses it, as the backstop.
+    staging frame, or one written by a run that did not enforce its checks
+    (``--checks report`` or ``--checks skip``). The consumer refuses it, as the
+    backstop.
     """
 
     person = frame.table("person")

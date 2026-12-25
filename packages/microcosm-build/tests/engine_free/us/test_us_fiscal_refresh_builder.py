@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import weakref
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -928,13 +929,11 @@ def test_dense_ssi_fences_cover_the_enforced_bands_and_cite_the_adjudication() -
         assert "oscillat" not in source_path.read_text().lower(), source_path
 
 
-def test_ssi_delivery_fences_follow_the_arm_and_the_l0_flag() -> None:
-    """The --exact-k arm, and the L0+refit arm without --fence-ssi-adult-bands,
-    must keep hard enforcement: structurally, main()'s single
-    _enforce_ssi_take_up_delivery call passes the dense table under
-    args.dense_default_dataset, the L0+refit table under
-    args.fence_ssi_adult_bands, and None otherwise (the #443 AST-guard
-    pattern); the parser refuses the flag beside --exact-k."""
+def test_ssi_delivery_fences_follow_the_arm() -> None:
+    """The --exact-k and L0+refit arms keep hard enforcement: structurally,
+    main()'s single _enforce_ssi_take_up_delivery call passes the dense table
+    under args.dense_default_dataset and None otherwise (the #443 AST-guard
+    pattern). The L0+refit arm's fence table and its option went in 2.1 · 4."""
     import ast
 
     builder = _load_builder_module()
@@ -959,53 +958,21 @@ def test_ssi_delivery_fences_follow_the_arm_and_the_l0_flag() -> None:
     assert getattr(value.test.value, "id", "") == "args"
     assert value.test.attr == "dense_default_dataset"
     assert getattr(value.body, "id", "") == "US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES"
-    nested = value.orelse
-    assert isinstance(nested, ast.IfExp), "the L0+refit fence must be flag-gated"
-    assert isinstance(nested.test, ast.Attribute)
-    assert getattr(nested.test.value, "id", "") == "args"
-    assert nested.test.attr == "fence_ssi_adult_bands"
-    assert getattr(nested.body, "id", "") == "US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES"
-    assert isinstance(nested.orelse, ast.Constant) and nested.orelse.value is None
-
-
-def test_l0_ssi_fences_cover_the_enforced_bands_and_cite_the_child_gap() -> None:
-    """The L0+refit arm's fence table covers exactly the normally-enforced
-    bands with its own adjudication: the flag that sets it, the child gap it
-    accepts (microcosm#453), the current default that carries the same gap,
-    its re-adjudication trigger, and the arms that keep hard enforcement."""
-    from microcosm.build.us_runtime.ssi_take_up import (
-        US_SSI_TAKE_UP_ENFORCED_BAND_KEYS,
-    )
-
-    builder = _load_builder_module()
-    fences = builder.US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES
-    assert set(fences) == set(US_SSI_TAKE_UP_ENFORCED_BAND_KEYS)
-    for band, text in fences.items():
-        assert "--fence-ssi-adult-bands" in text, band
-        assert "microcosm#1928" in text, band
-        assert "L0+refit arm" in text, band
-        assert "microcosm#453" in text, band
-        assert "populace-us-2024-spm-20260915" in text, band
-        assert "microcosm#2166" in text, band
-        assert "re-adjudicates before a build with the stage uses it" in text, band
-        assert "the --exact-k arm always does" in text, band
-        assert text != builder.US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES[band], band
+    assert isinstance(value.orelse, ast.Constant) and value.orelse.value is None
+    assert not hasattr(builder, "US_L0_SSI_TAKE_UP_ENFORCEMENT_FENCES")
 
 
 def _l0_builder_argv(*extra: str) -> list[str]:
     return ["--ledger-facts", "facts.jsonl", "--out", "release", *extra]
 
 
-def test_l0_target_records_and_the_adult_band_fence_parse_on_the_l0_arm() -> None:
+def test_l0_target_records_parse_on_the_l0_arm() -> None:
     builder = _load_builder_module()
     plain = builder._parse_args(_l0_builder_argv())
     assert plain.l0_target_records is None
-    assert plain.fence_ssi_adult_bands is False
-    cut = builder._parse_args(
-        _l0_builder_argv("--l0-target-records", "57240", "--fence-ssi-adult-bands")
-    )
-    assert cut.l0_target_records == 57_240
-    assert cut.fence_ssi_adult_bands is True
+    assert not hasattr(plain, "fence_ssi_adult_bands")
+    counted = builder._parse_args(_l0_builder_argv("--l0-target-records", "57240"))
+    assert counted.l0_target_records == 57_240
 
 
 @pytest.mark.parametrize(
@@ -1017,13 +984,9 @@ def test_l0_target_records_and_the_adult_band_fence_parse_on_the_l0_arm() -> Non
         ),
         (("--l0-target-records", "0"), "must be a positive household count"),
         (("--l0-target-records", "-5"), "must be a positive household count"),
-        (
-            ("--fence-ssi-adult-bands", "--dense-default-dataset"),
-            "--dense-default-dataset fences them already",
-        ),
     ],
 )
-def test_the_l0_count_and_fence_are_refused_off_the_l0_arm(
+def test_the_l0_count_is_refused_off_the_l0_arm(
     capsys, extra: tuple[str, ...], message: str
 ) -> None:
     builder = _load_builder_module()
@@ -1037,10 +1000,9 @@ def test_the_l0_count_and_fence_are_refused_off_the_l0_arm(
     ("flag", "message"),
     [
         (("--l0-target-records", "20000"), "--exact-k sets its own count"),
-        (("--fence-ssi-adult-bands",), "--exact-k keeps hard enforcement"),
     ],
 )
-def test_the_l0_count_and_fence_are_refused_beside_exact_k(
+def test_the_l0_count_is_refused_beside_exact_k(
     capsys, flag: tuple[str, ...], message: str
 ) -> None:
     builder = _load_builder_module()
@@ -2989,31 +2951,6 @@ def test_scf_education_debt_fit_is_written_at_calibrated_weights_before_scoring(
     assert export < cleanup < write < scoring
 
 
-def test_builder_gate_failed_base_pool_override_is_explicit(capsys) -> None:
-    builder = _load_builder_module()
-
-    base_argv = [
-        "--base-h5",
-        "pool.h5",
-        "--ledger-facts",
-        "facts.jsonl",
-        "--out",
-        "release",
-        "--no-staging",
-    ]
-    parsed = builder._parse_args(base_argv)
-    assert parsed.allow_gate_failed_base_pool is False
-
-    parsed = builder._parse_args([*base_argv, "--allow-gate-failed-base-pool"])
-    assert parsed.allow_gate_failed_base_pool is True
-
-    with pytest.raises(SystemExit):
-        builder._parse_args(
-            [*_exact_k_builder_argv("20000"), "--allow-gate-failed-base-pool"]
-        )
-    assert "requires --base-h5" in capsys.readouterr().err
-
-
 def test_builder_exact_k_stages_unless_opted_out() -> None:
     """Version 2 runs write no pointer file, so --exact-k needs no --no-staging."""
     builder = _load_builder_module()
@@ -3111,28 +3048,27 @@ def test_builder_rejects_replaced_authenticated_pool_h5_at_first_consumer(
 
 
 @pytest.mark.parametrize(
+    ("checks_mode", "status", "simulation_ready", "passed", "rejected"),
     (
-        "allow_gate_failed",
-        "status",
-        "simulation_ready",
-        "passed",
-        "rejected",
-    ),
-    (
-        (False, "simulation_ready", True, True, False),
-        (True, "gate_failed", False, False, False),
-        (True, "simulation_ready", True, True, True),
+        ("enforce", "simulation_ready", True, True, False),
+        ("report", "simulation_ready", True, True, False),
+        ("report", "gate_failed", False, False, False),
+        ("skip", "gate_failed", False, False, False),
+        ("enforce", "gate_failed", False, False, True),
     ),
 )
-def test_builder_base_h5_pool_loader_receives_explicit_terminal_gate_policy(
+def test_builder_base_h5_pool_loader_reads_a_gate_failed_pool_only_off_enforce(
     monkeypatch,
     tmp_path,
-    allow_gate_failed,
+    checks_mode,
     status,
     simulation_ready,
     passed,
     rejected,
 ) -> None:
+    # 2.1 · 4: a pool whose checks failed is read only by a build that does
+    # not enforce its checks (--checks report or skip); the option that let
+    # an enforcing build read one is gone.
     builder = _load_builder_module()
     pool_h5 = tmp_path / "pool.h5"
     pool_h5.write_bytes(b"authenticated pool")
@@ -3167,10 +3103,12 @@ def test_builder_base_h5_pool_loader_receives_explicit_terminal_gate_policy(
         lambda path: manifest_path,
     )
 
-    def selected(path, *, allow_terminal_gate_failure):
+    def selected(path, *, checks_mode):
         assert path == manifest_path
-        assert allow_terminal_gate_failure is allow_gate_failed
+        assert checks_mode == expected_mode
         return frame, manifest, authenticated
+
+    expected_mode = checks_mode
 
     monkeypatch.setattr(
         builder,
@@ -3179,22 +3117,20 @@ def test_builder_base_h5_pool_loader_receives_explicit_terminal_gate_policy(
     )
 
     if rejected:
-        with pytest.raises(ValueError, match="override is valid only"):
-            builder._load_base_pool_if_identified(
-                pool_h5,
-                allow_gate_failed_base_pool=allow_gate_failed,
-            )
+        with pytest.raises(ValueError, match="doesn't enforce its checks"):
+            builder._load_base_pool_if_identified(pool_h5, checks_mode=checks_mode)
         return
 
     loaded_frame, receipt, loaded_identity = builder._load_base_pool_if_identified(
-        pool_h5,
-        allow_gate_failed_base_pool=allow_gate_failed,
+        pool_h5, checks_mode=checks_mode
     )
 
     assert loaded_frame is frame
     assert loaded_identity is authenticated
     assert receipt["status"] == status
-    assert receipt["allow_gate_failed_base_pool"] is allow_gate_failed
+    # The receipt records no opt-in (2.1 · 4): the run's --checks mode is the
+    # build record's.
+    assert not any(key.startswith("allow_") for key in receipt)
     assert receipt["agreement_gate_reference"]["failure_count"] == len(gate_failures)
 
 
@@ -5800,24 +5736,6 @@ def test_non_sch_d_cgd_value_repair_pins_the_aged_soi_fact(small_frame) -> None:
         builder._with_non_sch_d_cgd_value_repair(frame_missing, (spec,))
 
 
-def test_load_qrf_tail_concentration_exclusions(tmp_path) -> None:
-    builder = _load_builder_module()
-    assert builder._load_qrf_tail_concentration_exclusions(None) == {}
-    good = tmp_path / "tail.json"
-    good.write_text('{"estate_income": "tracked defect microcosm#481"}')
-    assert builder._load_qrf_tail_concentration_exclusions(good) == {
-        "estate_income": "tracked defect microcosm#481"
-    }
-    bad = tmp_path / "bad.json"
-    bad.write_text('{"estate_income": "  "}')
-    with pytest.raises(ValueError, match="non-empty reason"):
-        builder._load_qrf_tail_concentration_exclusions(bad)
-    notdict = tmp_path / "list.json"
-    notdict.write_text("[1]")
-    with pytest.raises(ValueError, match="JSON object"):
-        builder._load_qrf_tail_concentration_exclusions(notdict)
-
-
 def test_release_gate_failures_reject_positive_zero_support_targets() -> None:
     builder = _load_builder_module()
     result = SimpleNamespace(
@@ -7655,8 +7573,9 @@ def _run_dry_run_release(
         assert "no_such_register.json" in tail["failures"][0]
         assert "terminal gates" in tail["failures"][0]
         register = inputs["registers"]["qrf_tail_concentration"]
-        assert register["path"].endswith("no_such_register.json")
+        assert register["path"] == builder.US_QRF_TAIL_EXCLUSION_REGISTER_PATH
         assert register["error"].startswith("FileNotFoundError")
+        assert "no_such_register.json" in register["error"]
         return
     assert exit_code == 2
     assert payload["status"] == "AT_RISK"
@@ -7851,6 +7770,44 @@ def _assert_a_refused_certification_keeps_its_manifests(
     assert (release_dir / "release_manifest.json").is_file()
 
 
+def _read_qrf_tail_list_from(
+    builder, monkeypatch, source: Path, reasons: Mapping[str, str] | None
+) -> None:
+    """Have the build's QRF check read ``source`` as the committed list
+    (2.1 · 4). With ``reasons``, the list is written when the check reads it,
+    with one in-force receipt for each column under the base the build asks
+    for; without, ``source`` is read as it is."""
+
+    from microcosm.build.us_runtime.qrf_tail_exclusions import (
+        us_qrf_tail_reviewed_exclusions as read_list,
+    )
+
+    def committed_list(base_dataset_sha256, *, now):
+        if reasons is not None:
+            receipts = {
+                column: {
+                    "reason": reason,
+                    "approved_by": "harness reviewer",
+                    "adjudication": "harness fixture",
+                    "approved_on": "2026-01-01",
+                    "expires_on": "2099-01-01",
+                }
+                for column, reason in reasons.items()
+            }
+            source.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 3,
+                        "description": "The harness's QRF tail list.",
+                        "references": {base_dataset_sha256: receipts},
+                    }
+                )
+            )
+        return read_list(base_dataset_sha256, now=now, source=source)
+
+    monkeypatch.setattr(builder, "us_qrf_tail_reviewed_exclusions", committed_list)
+
+
 def _run_green_register_release(
     builder,
     monkeypatch,
@@ -7860,7 +7817,6 @@ def _run_green_register_release(
     release_id: str,
     tail_register: Path,
     export_mass_reference: Path,
-    skipped_smoke: bool,
     stored_input_mode: str | None = None,
     evidence_failure: str | None = None,
     infant_support_sample: bool = False,
@@ -8077,6 +8033,29 @@ def _run_green_register_release(
         )
 
     monkeypatch.setattr(builder, "us_reform_coverage_smoke_gate", fake_smoke)
+
+    # Certification runs reform validation and demographics on every build
+    # since 2.1 · 4. Both score with the full engine, which the engine-free
+    # lane does not install, so they are stood in. Reform validation writes
+    # its in-sample rows only (out_of_sample_simulated false), which
+    # certification's build checks refuse unless
+    # --allow-incomplete-reform-validation is given.
+    def in_sample_reform_validation(*, release_dir, dataset_path, release_id, **_):
+        captured["reform_validation_scored"] = Path(dataset_path)
+        (release_dir / "reform_validation.json").write_text(
+            json.dumps({"release_id": release_id, "out_of_sample_simulated": False})
+        )
+
+    def stand_in_demographics(*, release_dir, dataset_path, release_id, **_):
+        captured["demographics_scored"] = Path(dataset_path)
+        (release_dir / "demographics.json").write_text(
+            json.dumps({"release_id": release_id})
+        )
+
+    monkeypatch.setattr(
+        builder, "_write_reform_validation", in_sample_reform_validation
+    )
+    monkeypatch.setattr(builder, "_write_demographics", stand_in_demographics)
     monkeypatch.setattr(
         builder,
         "us_take_up_participation_diagnostics",
@@ -8086,8 +8065,7 @@ def _run_green_register_release(
         builder, "_fiscal_target_source_provenance", lambda target_specs: []
     )
     # A superseded attempt under the same --release-id left a verdict for
-    # every gate behind. Each gate this run evaluates rewrites its file; the
-    # smoke, when skipped, must leave no verdict at all rather than the old one.
+    # every gate behind. Each gate this run evaluates rewrites its file.
     build_dir.mkdir(parents=True, exist_ok=True)
     for filename in builder.US_RELEASE_GATE_EVIDENCE_FILES.values():
         (build_dir / filename).write_text('{"stale": true}')
@@ -8174,11 +8152,6 @@ def _run_green_register_release(
     assert not (out / "releases").exists()
     assert not list(build_dir.glob("*manifest*"))
     assert (build_dir / "stored_inputs.json").is_file()
-    # The harness build skipped its reform validation, which certification
-    # refuses before it scores anything unless told to go on.
-    with pytest.raises(SystemExit, match="--allow-incomplete-reform-validation"):
-        builder.certify_main([str(out)])
-    assert "scorer_opened_on" not in captured
     if checks_refused:
         _assert_a_refused_certification_keeps_its_manifests(
             builder, monkeypatch, captured=captured, out=out, release_dir=release_dir
@@ -8219,16 +8192,14 @@ def _run_green_register_release(
         captured["written_dataset"],
         captured["written_dataset"],
     )
-    if skipped_smoke:
-        # The report-only holdout runs even when the smoke is skipped.
-        assert "smoke_scored" not in captured
-        assert not (release_dir / "reform_coverage_smoke.json").exists()
-    else:
-        assert captured["smoke_scored"] == captured["written_dataset"]
-        # _main hands the smoke its plan's reform pass count (#1556). This
-        # test's smoke gate asks no reformed simulation for a key, so the dry
-        # run counted none; a consumer opened without a count gets None.
-        assert captured["planned_reform_passes"]["reform_coverage_smoke"] == 0
+    assert captured["smoke_scored"] == captured["written_dataset"]
+    # _main hands the smoke its plan's reform pass count (#1556). This test's
+    # smoke gate asks no reformed simulation for a key, so the dry run counted
+    # none; a consumer opened without a count gets None.
+    assert captured["planned_reform_passes"]["reform_coverage_smoke"] == 0
+    # Reform validation and demographics score the written H5 too.
+    assert captured["reform_validation_scored"] == captured["written_dataset"]
+    assert captured["demographics_scored"] == captured["written_dataset"]
     # The holdouts score no reform, so _main gives them no count.
     assert captured["planned_reform_passes"]["ssi_social_security_holdout"] is None
     assert (
@@ -8333,7 +8304,7 @@ def _run_green_register_release(
     assert release_manifest["artifacts"]["us_certification_comparison"]["sha256"] == (
         hashlib.sha256(STUB_CERTIFICATION_SCORECARD).hexdigest()
     )
-    assert ("reform_coverage_smoke" in certification["checks"]) is not skipped_smoke
+    assert "reform_coverage_smoke" in certification["checks"]
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
     _assert_infant_support_manifests(
@@ -8357,45 +8328,33 @@ def _run_green_register_release(
         assert pinned.get(artifact["path"]) == artifact["sha256"], key
     assert build_manifest["dataset"]["filename"] == "microcosm_us_2024.h5"
     assert release_manifest["default_datasets"] == {"national": "microcosm_us_2024"}
-    if not skipped_smoke:
-        # The smoke verdict names the bytes it scored, and they are the bytes
-        # the manifest pins.
-        smoke_scoring = json.loads(
-            (release_dir / "reform_coverage_smoke.json").read_text()
-        )["post_export_scoring"]
-        assert smoke_scoring == {
-            "dataset_sha256": hashlib.sha256(b"release h5").hexdigest(),
-            "consumer": "reform_coverage_smoke",
-        }
-        assert build_manifest["dataset"]["sha256"] == smoke_scoring["dataset_sha256"]
+    # The smoke verdict names the bytes it scored, and they are the bytes the
+    # manifest pins.
+    smoke_scoring = json.loads(
+        (release_dir / "reform_coverage_smoke.json").read_text()
+    )["post_export_scoring"]
+    assert smoke_scoring == {
+        "dataset_sha256": hashlib.sha256(b"release h5").hexdigest(),
+        "consumer": "reform_coverage_smoke",
+    }
+    assert build_manifest["dataset"]["sha256"] == smoke_scoring["dataset_sha256"]
     # Both manifests carry how the post-export gates were scored (route A
     # remediation PR-3's rule): the scorer's block, taken after every consumer
-    # finished and naming the bytes the manifest pins. The observational
-    # holdout is scored independently of whether the smoke was skipped.
+    # finished and naming the bytes the manifest pins. Reform validation and
+    # demographics are stood in above, so they open no consumer here.
     for block in (build_manifest, release_manifest):
         assert block["post_export_scoring"] == {
             "dataset_sha256": build_manifest["dataset"]["sha256"],
-            "consumers": (
-                [
-                    "ssi_social_security_holdout",
-                    "medicare_irmaa_holdout",
-                    "snap_caseload_composition_holdout",
-                ]
-                if skipped_smoke
-                else [
-                    "reform_coverage_smoke",
-                    "ssi_social_security_holdout",
-                    "medicare_irmaa_holdout",
-                    "snap_caseload_composition_holdout",
-                ]
-            ),
+            "consumers": [
+                "reform_coverage_smoke",
+                "ssi_social_security_holdout",
+                "medicare_irmaa_holdout",
+                "snap_caseload_composition_holdout",
+            ],
         }
 
     artifacts = release_manifest["artifacts"]
     bound = dict(builder.US_RELEASE_GATE_EVIDENCE_FILES)
-    if skipped_smoke:
-        bound.pop("reform_coverage_smoke")
-        assert "reform_coverage_smoke" not in artifacts
     for key, filename in bound.items():
         assert json.loads((release_dir / filename).read_text()) != {"stale": True}
         assert artifacts[key] == {
@@ -8419,9 +8378,8 @@ def _run_green_register_release(
         "sha256": hashlib.sha256(snap_holdout_path.read_bytes()).hexdigest(),
         "role": "us_snap_caseload_composition_holdout",
     }
-    if not skipped_smoke:
-        smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
-        assert smoke["reform_coverage_smoke"]["passed"] is True
+    smoke = json.loads((release_dir / "reform_coverage_smoke.json").read_text())
+    assert smoke["reform_coverage_smoke"]["passed"] is True
     tail = json.loads((release_dir / "qrf_tail_concentration.json").read_text())
     assert tail["tail_concentration"]["passed"] is True
     assert set(tail["tail_concentration"]["details"]["reviewed_exclusions"]) == {
@@ -8475,7 +8433,7 @@ def _run_green_register_release(
         "input_coverage": "bound",
         "input_mass_parity": "bound",
         "qrf_tail_concentration": "bound",
-        "reform_coverage_smoke": "skipped" if skipped_smoke else "bound",
+        "reform_coverage_smoke": "bound",
         "stored_inputs": "bound",
     }
     stored_inputs_evidence = json.loads(
@@ -8572,7 +8530,6 @@ def _run_green_register_release(
         "qrf_tail_register_clean",
         "target_frame_checkpoint",
         "qrf_tail_register_green",
-        "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
         "infant_support",
         "infant_support_sample",
@@ -8628,8 +8585,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     immigration drift while still writing diagnostics.
     ``spm_missing_pool``: a prepared pool without the source role fails at
     the real SPM signal gate before calibration or terminal coverage checks.
-    ``qrf_tail_register``: the per-run tail register carries a stale and an
-    absent entry under earlier failures; the mismatch rides the batch as its
+    ``qrf_tail_register``: the committed tail list carries a stale and an
+    absent receipt for the build's base under earlier failures; the mismatch rides the batch as its
     own line (it used to collapse into one "evaluation error" line that nulled
     the gate) while the tail JSON, the gate's own failures, and the
     final-weight evidence all survive.
@@ -8650,10 +8607,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     bind the four gate-evidence files as release artifacts and record the
     register the gate evaluated, the export-mass reference, the solve's
     thread geometry, and where the fiscal-target exclusion receipt lives.
-    ``qrf_tail_register_green_skipped_smoke``: the same green run with the
-    reform-coverage smoke skipped, over a release directory a superseded
-    attempt left a smoke verdict in. That stale verdict must not be bound as
-    this run's.
     ``evidence_certification``: the green run with one release-gate failure
     the standing register owns. A build has no tier (microcosm#1585 item 11):
     it records the failure, writes its H5 and record and exits with its
@@ -8680,10 +8633,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ``dry_run_refusal``: the degenerate-input evaluation itself crashes before
     the stop point. main() must turn the refusal into the report's certain
     failure (exit 1), not a traceback.
-    ``dry_run_bad_register``: the dry run with a QRF tail register path that
-    does not exist, through the real stop-point grading (nothing stubbed). The
-    report must keep every graded check and name the register as a certain
-    qrf_tail_register failure, never as a pre-solve refusal.
+    ``dry_run_bad_register``: the dry run with a committed QRF tail list that
+    does not read, through the real stop-point grading (nothing else
+    stubbed). The report must keep every graded check and name the list as a
+    certain qrf_tail_register failure, never as a pre-solve refusal.
     """
     builder = _load_builder_module()
     prepared_pool = terminal_mode in {"puf_tail", "spm_missing_pool"}
@@ -8694,7 +8647,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ssi_retry = terminal_mode == "ssi_retry"
     green_modes = {
         "qrf_tail_register_green",
-        "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
         "infant_support",
         "infant_support_sample",
@@ -8972,38 +8924,33 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "f" * 64,
     ]
     if terminal_mode in qrf_tail_register_modes:
-        tail_register = tmp_path / "qrf_tail_exclusions.json"
-        tail_register.write_text(
-            json.dumps(
-                {"estate_income": "donor tail concentrated before calibration"}
-                if green_run
-                else {
-                    "estate_income": "measured concentrated on another lineage",
-                    "bond_assets": "measured concentrated on another lineage",
-                }
-            )
+        # The build's QRF check reads this file as the committed list
+        # (2.1 · 4), with these receipts under the build's base.
+        tail_register = tmp_path / "qrf_tail_reviewed_exclusions.json"
+        _read_qrf_tail_list_from(
+            builder,
+            monkeypatch,
+            tail_register,
+            {"estate_income": "donor tail concentrated before calibration"}
+            if green_run
+            else {
+                "estate_income": "measured concentrated on another lineage",
+                "bond_assets": "measured concentrated on another lineage",
+            },
         )
-        argv += ["--qrf-tail-concentration-exclusions", str(tail_register)]
     # A build reads its export check's reference record at start, so every
     # run but a dry run names one (microcosm#2088).
     export_mass_reference = tmp_path / "reference.json"
     export_mass_reference.write_text(json.dumps(_US_EXPORT_INPUT_MASS_RECORD))
     if terminal_mode not in dry_run_modes:
         argv += ["--export-input-mass-reference-record", str(export_mass_reference)]
-    if green_run:
-        argv += [
-            "--skip-reform-validation",
-            "--skip-demographics",
-        ]
-        if terminal_mode == "qrf_tail_register_green_skipped_smoke":
-            argv.append("--skip-reform-coverage-smoke")
     if terminal_mode in dry_run_modes:
         argv += ["--dry-run-gates-report", str(dry_run_report)]
     if terminal_mode == "dry_run_bad_register":
-        argv += [
-            "--qrf-tail-concentration-exclusions",
-            str(tmp_path / "no_such_register.json"),
-        ]
+        # A committed list that does not read.
+        _read_qrf_tail_list_from(
+            builder, monkeypatch, tmp_path / "no_such_register.json", None
+        )
     monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr(builder, "_git_dirty", lambda: False)
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
@@ -9313,11 +9260,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ),
     )
     # The invented feed is not the committed pin; this test is about the
-    # corridor contract, not the pin, which has its own tests. Nor does it
-    # carry the ESI anchor's B4923C facts (checked in test_us_esi_premiums).
-    monkeypatch.setattr(
-        builder, "_check_committed_us_ledger_feed_pin", lambda *a, **k: None
-    )
+    # corridor contract, not the pin, which has its own tests: its check
+    # runs, and finds the feed pinned. Nor does the feed carry the ESI
+    # anchor's B4923C facts (checked in test_us_esi_premiums).
+    monkeypatch.setattr(builder, "_us_ledger_feed_pin_mismatches", lambda *a, **k: [])
     monkeypatch.setattr(
         builder, "us_esi_premiums_anchor_feed_mismatches", lambda facts: []
     )
@@ -11274,7 +11220,6 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             release_id=release_id,
             tail_register=tail_register,
             export_mass_reference=export_mass_reference,
-            skipped_smoke=terminal_mode == "qrf_tail_register_green_skipped_smoke",
             stored_input_mode=(
                 terminal_mode if terminal_mode in stored_input_modes else None
             ),
@@ -11446,8 +11391,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # "evaluation error" that nulls the gate.
             assert "QRF tail concentration failed: Stale reviewed exclusions" in message
             assert (
-                f"{builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the per-run "
-                "exclusion register must exactly match" in message
+                f"{builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the receipts of "
+                "us/qrf_tail_reviewed_exclusions.json for the build's base must "
+                "exactly match" in message
             )
             assert "['estate_income']" in message
             assert "['bond_assets']" in message
@@ -15975,7 +15921,7 @@ def _gate_failed_exact_k_inputs(builder):
         exact_k=20_000,
         seed=17,
         pool_release_id="fixture-publication",
-        allow_gate_failed_base_pool=True,
+        checks="report",
     )
     failures = ["asec incidence differs", "puf_tax_detail incidence differs"]
     pool_manifest = {
@@ -16109,7 +16055,6 @@ def _gate_failed_base_pool_receipt() -> dict[str, object]:
         "publication_run_id": "fixture-publication",
         "pool_h5_sha256": "1" * 64,
         "pool_h5_size_bytes": 123,
-        "allow_gate_failed_base_pool": True,
         "agreement_gate_reference": {
             "battery_status": "red",
             "passed": False,
@@ -17155,7 +17100,6 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
             release_dir,
             _qrf_export_frame(builder, _qrf_build_m_values()),
             register=register,
-            allow=False,
             failures=failures,
         )[0]
         == []
@@ -17269,13 +17213,18 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
         (release_dir / filename).write_bytes(original)
 
 
-def test_build_manifests_records_a_blanket_waiver_without_register_and_absent_receipt(
+def test_build_manifests_records_an_empty_committed_list_and_absent_receipt(
     monkeypatch, tmp_path
 ) -> None:
-    """A --allow-qrf-tail-concentration run on concentrated values, with no
-    register: the block still says so (null path and sha256, no entries) and
-    records that the tail gate was not enforced, and a coverage file without
-    the PR-1 receipt is referenced as absent rather than silently omitted."""
+    """A run on concentrated values whose base has no receipt in the
+    committed list: the block names the committed list (its path and SHA-256,
+    no entries) and that the tail check was enforced, the check's failure is
+    on the build's failures, and a coverage file without the PR-1 receipt is
+    referenced as absent rather than silently omitted."""
+    from microcosm.build.us_runtime.qrf_tail_exclusions import (
+        US_QRF_TAIL_EXCLUSION_REGISTER_PATH,
+    )
+
     builder = _load_builder_module()
     release_id, release_dir, artifact_root = _gate_evidence_release_dir(
         builder, monkeypatch, tmp_path, coverage={}
@@ -17286,10 +17235,12 @@ def test_build_manifests_records_a_blanket_waiver_without_register_and_absent_re
         release_dir,
         _qrf_export_frame(builder, _qrf_build_m_values()),
         register=None,
-        allow=True,
         failures=failures,
     )
-    assert failures == []
+    assert len(failures) == 1
+    assert failures[0].startswith(
+        "QRF tail concentration failed: non_sch_d_capital_gains: top 100"
+    )
 
     builder._build_manifests(
         **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
@@ -17297,12 +17248,15 @@ def test_build_manifests_records_a_blanket_waiver_without_register_and_absent_re
 
     release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
     build = release_manifest["build"]
+    committed = paths_for("microcosm-build").repository / (
+        US_QRF_TAIL_EXCLUSION_REGISTER_PATH
+    )
     assert build["qrf_tail_register"] == {
-        "path": None,
-        "sha256": None,
+        "path": US_QRF_TAIL_EXCLUSION_REGISTER_PATH,
+        "sha256": hashlib.sha256(committed.read_bytes()).hexdigest(),
         "entries": {},
         "mismatch": {"stale": [], "unused": []},
-        "enforced": False,
+        "enforced": True,
     }
     assert build["fiscal_target_exclusion_receipt"]["present"] is False
     assert build["fiscal_target_exclusion_receipt"]["receipt_sha256"] is None
@@ -17642,9 +17596,9 @@ def test_gate_evidence_files_are_the_files_their_gates_write() -> None:
         "export_input_mass_reference"
     )
     assert _recorded(builder, "calibration_runtime") == "calibration_runtime"
-    assert keywords["skipped_gates"] == (
-        "('reform_coverage_smoke',) if args.skip_reform_coverage_smoke else ()"
-    )
+    # No option skips a gate since 2.1 · 4, so certification records none
+    # as skipped.
+    assert "skipped_gates" not in keywords
     [diagnostics_call] = [
         node
         for node in ast.walk(main_fn)
@@ -17779,7 +17733,7 @@ def test_a_pool_identified_through_base_h5_gets_the_snap_fill_check_first(
     )
     loads = []
 
-    def identified(path, *, allow_gate_failed_base_pool):
+    def identified(path, *, checks_mode):
         loads.append(Path(path))
         return pool, {"status": "simulation_ready"}, identity
 
@@ -20669,9 +20623,7 @@ def test_qrf_tail_evidence_file_carries_the_single_record_block(tmp_path) -> Non
     _, surface = builder._qrf_tail_concentration_gate(frame)
     failures: list[str] = []
 
-    _record_qrf_tail(
-        builder, tmp_path, frame, register=None, allow=False, failures=failures
-    )
+    _record_qrf_tail(builder, tmp_path, frame, register=None, failures=failures)
 
     assert failures == []
 
@@ -21238,37 +21190,6 @@ def test_qrf_tail_single_record_measurement_never_moves_the_gate() -> None:
     check()
 
 
-def test_allow_qrf_tail_concentration_flag_parses(monkeypatch) -> None:
-    builder = _load_builder_module()
-
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "build_us_fiscal_refresh_release.py",
-            "--ledger-facts",
-            "facts.jsonl",
-            "--out",
-            "release",
-        ],
-    )
-    assert not builder._parse_args().allow_qrf_tail_concentration
-
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "build_us_fiscal_refresh_release.py",
-            "--ledger-facts",
-            "facts.jsonl",
-            "--out",
-            "release",
-            "--allow-qrf-tail-concentration",
-        ],
-    )
-    assert builder._parse_args().allow_qrf_tail_concentration
-
-
 # --- QRF tail register mismatch is a batched, evidence-preserving failure ---
 
 
@@ -21287,9 +21208,35 @@ def _qrf_build_m_values() -> np.ndarray:
     return values
 
 
+#: The base dataset SHA-256 the QRF record tests key their receipts under.
+_QRF_TEST_BASE = "c" * 64
+
+
 def _qrf_tail_register(tmp_path, entries: dict[str, str]) -> Path:
-    path = tmp_path / "qrf_tail_exclusions.json"
-    path.write_text(json.dumps(entries))
+    """A file in the committed list's format (2.1 · 4) with one in-force
+    receipt for each column of ``entries`` (column to reason) under
+    :data:`_QRF_TEST_BASE`."""
+    path = tmp_path / "qrf_tail_reviewed_exclusions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "description": "A test list of QRF tail-concentration receipts.",
+                "references": {
+                    _QRF_TEST_BASE: {
+                        column: {
+                            "reason": reason,
+                            "approved_by": "reviewer",
+                            "adjudication": "test fixture",
+                            "approved_on": "2026-01-01",
+                            "expires_on": "2099-01-01",
+                        }
+                        for column, reason in entries.items()
+                    }
+                },
+            }
+        )
+    )
     return path
 
 
@@ -21310,22 +21257,32 @@ def _record_qrf_tail(
     frame,
     *,
     register,
-    allow,
     failures,
     sample=None,
 ):
-    """The tail check at the end of the build, under the run's check run:
-    ``allow`` is the run's --allow-qrf-tail-concentration, which waives the entry, and
-    ``sample`` a sample build's."""
+    """The tail check at the end of the build, under the run's check run,
+    for a build whose base is :data:`_QRF_TEST_BASE`: ``register`` is a file
+    the check reads as the committed list (the committed list itself when
+    None), and ``sample`` a sample build's."""
+    from microcosm.build.us_runtime.qrf_tail_exclusions import (
+        us_qrf_tail_reviewed_exclusions,
+    )
+
     recorder = _RecordingTelemetry()
-    with open_national_check_run(
-        builder, tmp_path / "out", allow_qrf_tail_concentration=allow, sample=sample
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        open_national_check_run(builder, tmp_path / "out", sample=sample),
     ):
+        if register is not None:
+            patch.setattr(
+                builder,
+                "us_qrf_tail_reviewed_exclusions",
+                functools.partial(us_qrf_tail_reviewed_exclusions, source=register),
+            )
         register_failures = builder._record_qrf_tail_concentration_gate(
             frame,
             base_frame=frame,
-            exclusions_path=register,
-            allow_concentration=allow,
+            base_dataset_sha256=_QRF_TEST_BASE,
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(recorder, failures),
@@ -21358,8 +21315,7 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
         register_failures = builder._record_qrf_tail_concentration_gate(
             export,
             base_frame=base,
-            exclusions_path=None,
-            allow_concentration=False,
+            base_dataset_sha256=_QRF_TEST_BASE,
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(recorder, failures),
@@ -21451,7 +21407,6 @@ def test_qrf_tail_register_mismatch_on_a_clean_run_is_batched_not_raised(
         tmp_path,
         _qrf_export_frame(builder, _qrf_dispersed_values()),
         register=register,
-        allow=False,
         failures=failures,
     )
 
@@ -21503,7 +21458,6 @@ def test_qrf_tail_register_mismatch_under_earlier_failures_keeps_evidence(
         tmp_path,
         _qrf_export_frame(builder, _qrf_build_m_values()),
         register=register,
-        allow=False,
         failures=failures,
     )
 
@@ -21524,34 +21478,6 @@ def test_qrf_tail_register_mismatch_under_earlier_failures_keeps_evidence(
     ]
 
 
-def test_qrf_tail_register_mismatch_refuses_whatever_the_allow_flag_says(
-    tmp_path,
-) -> None:
-    builder = _load_builder_module()
-    register = _qrf_tail_register(
-        tmp_path, {"short_term_capital_gains": "absent from this export"}
-    )
-    failures: list[str] = []
-
-    register_failures, recorder = _record_qrf_tail(
-        builder,
-        tmp_path,
-        _qrf_export_frame(builder, _qrf_build_m_values()),
-        register=register,
-        allow=True,
-        failures=failures,
-    )
-
-    # --allow-qrf-tail-concentration waives the concentrated column, never
-    # the register mismatch (the replaced raise ignored the flag too).
-    assert failures == register_failures
-    assert len(failures) == 1
-    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
-    assert payload["enforced"] is False
-    assert payload["tail_concentration"]["passed"] is False
-    assert recorder.events[-1][2]["failures"] == register_failures
-
-
 def test_qrf_tail_matching_register_records_a_clean_pass(tmp_path) -> None:
     builder = _load_builder_module()
     register = _qrf_tail_register(tmp_path, {"non_sch_d_capital_gains": "#481"})
@@ -21562,7 +21488,6 @@ def test_qrf_tail_matching_register_records_a_clean_pass(tmp_path) -> None:
         tmp_path,
         _qrf_export_frame(builder, _qrf_build_m_values()),
         register=register,
-        allow=False,
         failures=failures,
     )
 
@@ -21581,11 +21506,11 @@ def test_qrf_tail_evaluation_crash_keeps_the_degraded_contract(tmp_path) -> None
     bad_register = _qrf_tail_register(tmp_path, {"non_sch_d_capital_gains": " "})
     frame = _qrf_export_frame(builder, _qrf_dispersed_values())
 
-    # A clean run still propagates a genuine evaluation crash.
-    with pytest.raises(ValueError, match="non-empty"):
-        _record_qrf_tail(
-            builder, tmp_path, frame, register=bad_register, allow=False, failures=[]
-        )
+    # A clean run still refuses on a genuine evaluation crash. The check
+    # reads the list itself since 2.1 · 4, so the check run reports the
+    # crash as its check's, naming the error.
+    with pytest.raises(RuntimeError, match="failed closed with ValueError.*non-empty"):
+        _record_qrf_tail(builder, tmp_path, frame, register=bad_register, failures=[])
 
     failures = ["ctc failed"]
     assert (
@@ -21594,7 +21519,6 @@ def test_qrf_tail_evaluation_crash_keeps_the_degraded_contract(tmp_path) -> None
             tmp_path,
             frame,
             register=bad_register,
-            allow=False,
             failures=failures,
         )[0]
         == []
@@ -22311,43 +22235,68 @@ def load_us_chronicle_feed_for_test():
     return load_us_chronicle_feed()
 
 
-def test_committed_feed_pin_accepts_the_pinned_feed_and_refuses_another() -> None:
+def test_the_feed_pin_comparison_accepts_the_pinned_feed_and_names_another() -> None:
     builder = _load_builder_module()
     bare = _feed_pin(bare=True)
-    builder._check_committed_us_ledger_feed_pin(
-        "a" * 64, manifest_sha256=None, allow_unpinned_feed=False, pin=bare
+    assert (
+        builder._us_ledger_feed_pin_mismatches("a" * 64, manifest_sha256=None, pin=bare)
+        == []
     )
     # A bare pin says nothing about a manifest, so an artifact feed with the
     # pinned facts passes too.
-    builder._check_committed_us_ledger_feed_pin(
-        "a" * 64, manifest_sha256="c" * 64, allow_unpinned_feed=False, pin=bare
-    )
-    with pytest.raises(SystemExit, match=r"facts: loaded " + "f" * 64) as excinfo:
-        builder._check_committed_us_ledger_feed_pin(
-            "f" * 64, manifest_sha256=None, allow_unpinned_feed=False, pin=bare
+    assert (
+        builder._us_ledger_feed_pin_mismatches(
+            "a" * 64, manifest_sha256="c" * 64, pin=bare
         )
-    assert "committed " + "a" * 64 in str(excinfo.value)
-    assert "--allow-unpinned-feed" in str(excinfo.value)
+        == []
+    )
+    (line,) = builder._us_ledger_feed_pin_mismatches(
+        "f" * 64, manifest_sha256=None, pin=bare
+    )
+    assert f"facts: loaded {'f' * 64}, committed {'a' * 64}" in line
 
 
-def test_committed_feed_pin_holds_the_manifest_when_the_pin_is_an_artifact() -> None:
+def test_the_feed_pin_comparison_holds_the_manifest_when_the_pin_is_an_artifact() -> (
+    None
+):
     builder = _load_builder_module()
     artifact = _feed_pin(bare=False)
-    builder._check_committed_us_ledger_feed_pin(
-        "a" * 64, manifest_sha256="b" * 64, allow_unpinned_feed=False, pin=artifact
-    )
-    with pytest.raises(SystemExit, match="manifest: loaded None"):
-        builder._check_committed_us_ledger_feed_pin(
-            "a" * 64, manifest_sha256=None, allow_unpinned_feed=False, pin=artifact
+    assert (
+        builder._us_ledger_feed_pin_mismatches(
+            "a" * 64, manifest_sha256="b" * 64, pin=artifact
         )
-
-
-def test_committed_feed_pin_is_waived_only_by_the_flag() -> None:
-    builder = _load_builder_module()
-    bare = _feed_pin(bare=True)
-    builder._check_committed_us_ledger_feed_pin(
-        "f" * 64, manifest_sha256=None, allow_unpinned_feed=True, pin=bare
+        == []
     )
+    (line,) = builder._us_ledger_feed_pin_mismatches(
+        "a" * 64, manifest_sha256=None, pin=artifact
+    )
+    assert "manifest: loaded None" in line
+
+
+def test_a_feed_off_the_pin_stops_the_build_and_names_the_setting(tmp_path) -> None:
+    """The ``us_national_ledger_feed_pin`` entry stops the build where it runs
+    (exit 1), as the check it replaced did, and names the one setting that
+    waives it: a stage with a hint stops with the check run's stop and the
+    hint after it."""
+    from microcosm.build.check_run import StageBlockedError
+
+    builder = _load_builder_module()
+    with open_national_check_run(
+        builder, tmp_path / "out", at_stage="national.ledger_feed_pin"
+    ):
+        with pytest.raises(RuntimeError) as stopped:
+            builder._check_committed_us_ledger_feed_pin(
+                "f" * 64, manifest_sha256=None, pin=_feed_pin(bare=True)
+            )
+    assert isinstance(stopped.value.__cause__, StageBlockedError)
+    message = str(stopped.value)
+    assert "us_national_ledger_feed_pin" in message
+    assert "facts: loaded " + "f" * 64 in message
+    assert "--allow-unpinned-feed" in message
+
+
+def test_the_unpinned_feed_setting_parses() -> None:
+    builder = _load_builder_module()
     assert builder._parse_args(_minimal_pin_argv()).allow_unpinned_feed is False
     assert (
         builder._parse_args(
@@ -22468,7 +22417,8 @@ def test_the_esi_anchor_feed_check_passes_on_the_banked_series(tmp_path) -> None
 
 def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees(tmp_path) -> None:
     """A revised or missing B4923C fact stops a release build at the check's
-    stage, with the flags that waive it."""
+    stage, with the setting that waives it (--allow-esi-premium-gaps, which
+    waived it too, went in 2.1 · 4)."""
     builder = _load_builder_module()
     # BEA's pre-revision 2024 value, and no 2025 fact.
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
@@ -22479,25 +22429,16 @@ def test_the_esi_anchor_feed_check_refuses_a_feed_that_disagrees(tmp_path) -> No
         ) as stopped,
     ):
         builder._check_us_esi_anchor_against_feed(facts)
-    assert "--allow-unpinned-feed or --allow-esi-premium-gaps" in str(stopped.value)
+    assert "Pass --allow-unpinned-feed only for" in str(stopped.value)
+    assert "--allow-esi-premium-gaps" not in str(stopped.value)
 
 
-@pytest.mark.parametrize(
-    ("allow_unpinned_feed", "allow_esi_premium_gaps"),
-    [(True, False), (False, True), (True, True)],
-)
-def test_a_waived_esi_anchor_feed_mismatch_stays_on_the_record(
-    tmp_path, allow_unpinned_feed, allow_esi_premium_gaps
-) -> None:
-    """A diagnostic flag lets the build go on; the difference is recorded."""
+def test_a_waived_esi_anchor_feed_mismatch_stays_on_the_record(tmp_path) -> None:
+    """--allow-unpinned-feed lets the build go on; the difference is
+    recorded."""
     builder = _load_builder_module()
     facts = _b4923c_facts({2023: 923_195_000_000, 2024: 1_002_920_000_000})
-    with open_national_check_run(
-        builder,
-        tmp_path / "out",
-        allow_unpinned_feed=allow_unpinned_feed,
-        allow_esi_premium_gaps=allow_esi_premium_gaps,
-    ):
+    with open_national_check_run(builder, tmp_path / "out", allow_unpinned_feed=True):
         mismatches = builder._check_us_esi_anchor_against_feed(facts)
     assert len(mismatches) == 2
     evidence = builder._esi_anchor_feed_evidence(mismatches, enforced=False)
@@ -22787,13 +22728,13 @@ def test_spm_composition_gate_rides_the_batched_pre_export_raise() -> None:
     )
 
 
-def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None:
+def test_spm_composition_gate_runs_in_the_build_under_no_skip_option() -> None:
     """The check needs no engine and no reform-validation machinery.
 
-    ``--skip-reform-validation``'s help is "Do not emit reform_validation.json
-    for this release" — nothing in it suggests it also disables a data-integrity
-    gate. Walking the ``if not args.skip_reform_validation:`` bodies proves the
-    gate call is not inside one, rather than trusting indentation.
+    It runs in the build, never in certification, and no option guards it:
+    --skip-reform-validation, whose help named only reform_validation.json,
+    went in 2.1 · 4 with the other skip options, so ``_main`` reads no
+    ``args.skip_*`` setting at all.
     """
     import ast
     import inspect
@@ -22801,28 +22742,8 @@ def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None
     builder = _load_builder_module()
     source = inspect.getsource(builder._main)
     tree = ast.parse(source)
-
-    def guarded_lines(source: str) -> set[int]:
-        lines: set[int] = set()
-        for node in ast.walk(ast.parse(source)):
-            if not isinstance(node, ast.If):
-                continue
-            if "args.skip_reform_validation" not in (
-                ast.get_source_segment(source, node.test) or ""
-            ):
-                continue
-            for branch in (*node.body, *node.orelse):
-                for inner in ast.walk(branch):
-                    if hasattr(inner, "lineno"):
-                        lines.add(inner.lineno)
-        return lines
-
-    # Reform validation runs in certification (microcosm#1585 item 11, PR
-    # 4a), where the guard lives; the gate runs in the build.
-    certify_source = inspect.getsource(builder._certify_us_build)
-    assert guarded_lines(certify_source), (
-        "expected at least one --skip-reform-validation guard"
-    )
+    assert "args.skip_" not in source
+    assert "args.skip_" not in inspect.getsource(builder._certify_us_build)
     certify = _builder_function(builder, "_certify_us_build")
     assert not _calls_named(certify, "_spm_composition_gate_failures")
     assert not [
@@ -22830,7 +22751,6 @@ def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None
         for node in ast.walk(certify)
         if isinstance(node, ast.Call) and _names_stage(node, "national.spm_composition")
     ]
-    skipped_lines = guarded_lines(source)
     gate_calls = [
         node.lineno
         for node in ast.walk(tree)
@@ -22838,10 +22758,7 @@ def test_spm_composition_gate_is_not_guarded_by_skip_reform_validation() -> None
         and getattr(node.func, "id", None) == "_national_waiting_check"
         and _names_stage(node, "national.spm_composition")
     ]
-    assert gate_calls and not skipped_lines.intersection(gate_calls), (
-        "--skip-reform-validation must not disable the SPM composition gate; "
-        f"gate call at {gate_calls} sits inside one of its branches"
-    )
+    assert gate_calls
 
 
 # ---------------------------------------------------------------------------
@@ -23399,12 +23316,8 @@ def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch(tmp_path) -> None:
     builder = _load_builder_module()
     args = SimpleNamespace(
         evidence_release=False,
-        allow_qrf_tail_concentration=False,
-        allow_input_mass_drift=False,
-        allow_ecps_parity_gaps=False,
-        allow_input_coverage_gaps=False,
-        allow_esi_premium_gaps=False,
         allow_unpinned_feed=True,
+        allow_unaged_dollar_targets=False,
     )
     dry_run = builder._ReleaseDryRun(
         args=args,
@@ -23425,18 +23338,24 @@ def test_a_dry_run_reports_a_waived_esi_anchor_feed_mismatch(tmp_path) -> None:
             facts
         )
     inputs = dry_run.inputs()
-    assert inputs["waivers"]["allow_unpinned_feed"] is True
+    # The run's waivers are the two settings that remain (2.1 · 4).
+    assert inputs["waivers"] == {
+        "allow_unpinned_feed": True,
+        "allow_unaged_dollar_targets": False,
+    }
     assert inputs["esi_anchor_feed"]["enforced"] is False
     assert inputs["esi_anchor_feed"]["matches"] is False
     assert len(inputs["esi_anchor_feed"]["mismatches"]) == 2
 
 
 def test_esi_premium_signal_evidence_keeps_a_waived_failure_on_the_record() -> None:
-    """microcosm#454: --allow-esi-premium-gaps records, it does not erase.
+    """microcosm#454: a failure the build went on past is recorded, not
+    erased.
 
     The evidence file carries the base and export signal verdicts, so a build
-    that waived an assignment failure still says which check was red. A gate
-    that never ran (it crashed under earlier failures) is recorded as such.
+    that went on past an assignment failure (--checks report) still says
+    which check was red. A gate that never ran (it crashed under earlier
+    failures) is recorded as such.
     """
 
     builder = _load_builder_module()
@@ -23562,9 +23481,8 @@ def _build_record_fixture(
     # The engine-bound consumers (the smoke, reform validation and
     # demographics) skipped, so the scoring plan builds without an engine and
     # records its batching.
-    args = SimpleNamespace(
-        **{name: name.startswith("skip_") for name in builder.US_BUILD_RECORD_SETTINGS},
-    )
+    args = SimpleNamespace(**dict.fromkeys(builder.US_BUILD_RECORD_SETTINGS, False))
+    args.checks = "enforce"
     args.maximum_microsim_batch_size = 2
     plan = builder._record_post_export_scoring_plan(
         args, n_households=5, result=result, release_id="populace-us-2024-test-build"
@@ -23717,13 +23635,16 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 7
+    assert payload["schema_version"] == 8
     # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
     # which certification puts in the manifests beside its own; schema 5
     # added the feed's path and its target-period options (microcosm#1889);
     # schema 6 added the cps_educational_attainment setting (microcosm#297);
-    # schema 7 the infant-support gate's verdict (microcosm#1888).
+    # schema 7 the infant-support gate's verdict (microcosm#1888); schema 8
+    # replaced the skip settings with the run's --checks mode (2.1 · 4).
     assert "infant_support_gate" in payload["manifest"]["gates"]
+    assert payload["settings"]["checks"] == "enforce"
+    assert not [name for name in payload["settings"] if name.startswith("skip_")]
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert payload["settings"]["cps_educational_attainment"] is False
@@ -24050,6 +23971,45 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert seen_telemetry["progress_run_id"] == "populace-us-2024-test-build-certify"
     assert seen_telemetry["progress_build"] == "populace-us-2024-test-build"
     assert telemetry is seen_telemetry["telemetry"]
+
+
+@pytest.mark.parametrize("checks", ["report", "skip"])
+def test_the_certified_tier_refuses_a_build_that_did_not_enforce_its_checks(
+    tmp_path: Path, monkeypatch, checks: str
+) -> None:
+    """A build made with --checks report or skip may hold failed checks, its
+    own or its base's, that stopped nothing: a base built with --checks report
+    carries no mark of its failures. So the certified tier refuses the build
+    before placing it, even when the build recorded no failure, and a report
+    build goes on at the evidence tier (review of microcosm#2293)."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    relaxed = {key: value for key, value in payload.items() if key != "record_sha256"}
+    relaxed["settings"] = {**payload["settings"], "checks": checks}
+    relaxed["record_sha256"] = builder._us_build_record_digest(relaxed)
+    path.write_text(json.dumps(relaxed))
+    assert builder._recorded_release_gate_failures(relaxed) == []
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    _stub_certify_telemetry(builder, monkeypatch)
+    certifications: list[object] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, *, certification, **options: certifications.append(
+            certification
+        ),
+    )
+
+    with pytest.raises(SystemExit, match=f"ran with --checks {checks}"):
+        builder.certify_main([str(path.parent)])
+    assert certifications == []
+    assert not (path.parent / "releases").exists()
+
+    if checks == "report":
+        builder.certify_main([str(path.parent), "--evidence-release"])
+        (certification,) = certifications
+        assert certification.evidence_release
 
 
 def test_certification_records_its_resource_plan_beside_the_build_s(
@@ -24585,37 +24545,6 @@ def _certify_until_scoring(builder, monkeypatch) -> list[Path]:
 
     monkeypatch.setattr(builder, "_open_post_export_scorer", open_scorer)
     return opened
-
-
-@pytest.mark.parametrize(
-    ("settings", "refusal"),
-    [
-        ({"skip_reform_validation": True}, "--skip-reform-validation"),
-        (
-            {"skip_reform_validation": False, "skip_out_of_sample_reforms": True},
-            "out_of_sample_simulated=false",
-        ),
-    ],
-    ids=["reform-validation-skipped", "out-of-sample-reforms-skipped"],
-)
-def test_certification_refuses_an_incomplete_reform_validation_before_scoring(
-    tmp_path: Path, monkeypatch, settings, refusal
-) -> None:
-    """A build that skipped its reform validation, or its out-of-sample
-    reforms, would publish blank reform rows on the dashboard; certification
-    refuses it before it scores anything, unless told to go on."""
-    builder = _load_builder_module()
-    path, payload = _build_record_fixture(builder, tmp_path)
-    payload["settings"] = {**payload["settings"], **settings}
-    builder._write_us_build_record(path.parent, payload)
-    opened = _certify_until_scoring(builder, monkeypatch)
-
-    with pytest.raises(SystemExit) as refused:
-        builder.certify_main([str(path.parent)])
-
-    assert refusal in str(refused.value)
-    assert "--allow-incomplete-reform-validation" in str(refused.value)
-    assert opened == []
 
 
 def test_certification_goes_on_with_an_incomplete_reform_validation_when_told_to(
@@ -26614,42 +26543,37 @@ def test_a_sample_builds_export_audit_reads_the_targets_it_calibrated() -> None:
     assert builder._sample_audited_target_specs(specs, None) == specs
 
 
-def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
+def test_a_sample_run_records_the_qrf_tail_verdict_it_lets_through(
     tmp_path: Path,
 ) -> None:
-    """--allow-qrf-tail-concentration keeps the tail check's failure off the
-    build's failures; the sample build's check results still name its
-    verdict and why the build went on past it."""
+    """A sample build keeps the tail check's failure off the build's
+    failures; its check results still name the verdict and why the build
+    went on past it."""
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_build_m_values())
 
-    for allow in (False, True):
-        failures: list[str] = []
-        with open_national_check_run(
-            builder,
-            tmp_path / "out",
-            sample={"households": 3000, "fraction": 0.05},
-            sample_receipt=tmp_path / "sample_receipt.json",
-            allow_qrf_tail_concentration=allow,
-        ) as check_run:
-            builder._record_qrf_tail_concentration_gate(
-                frame,
-                base_frame=frame,
-                exclusions_path=None,
-                allow_concentration=allow,
-                terminal_gate_failures=failures,
-                release_dir=tmp_path,
-                telemetry=builder._TerminalBatchProgress(
-                    _RecordingTelemetry(), failures
-                ),
-            )
-            outcome = check_run.outcome("us_national_qrf_tail_concentration")
-        payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
+    failures: list[str] = []
+    with open_national_check_run(
+        builder,
+        tmp_path / "out",
+        sample={"households": 3000, "fraction": 0.05},
+        sample_receipt=tmp_path / "sample_receipt.json",
+    ) as check_run:
+        builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            base_dataset_sha256=_QRF_TEST_BASE,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+        )
+        outcome = check_run.outcome("us_national_qrf_tail_concentration")
+    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
 
-        assert failures == [], allow
-        assert outcome.status.value == "failed", allow
-        assert outcome.result.failures, allow
-        assert payload["enforced"] is False, allow
+    assert failures == []
+    assert outcome.status.value == "failed"
+    assert outcome.result.failures
+    assert payload["enforced"] is False
 
 
 def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
@@ -26661,6 +26585,9 @@ def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
     size dependence (2.1 · 5): a sample build records the entry's failure with
     that reason and goes on, and a full build fails on the same line."""
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+    from microcosm.build.us_runtime.qrf_tail_exclusions import (
+        us_qrf_tail_reviewed_exclusions,
+    )
 
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_dispersed_values())
@@ -26676,14 +26603,21 @@ def test_a_sample_run_lets_the_qrf_register_lines_through_with_their_reason(
     results = {}
     for sample in (None, {"households": 3000, "fraction": 0.05}):
         failures: list[str] = []
-        with open_national_check_run(
-            builder, tmp_path / "out", sample=sample
-        ) as check_run:
+        with (
+            pytest.MonkeyPatch.context() as patch,
+            open_national_check_run(
+                builder, tmp_path / "out", sample=sample
+            ) as check_run,
+        ):
+            patch.setattr(
+                builder,
+                "us_qrf_tail_reviewed_exclusions",
+                functools.partial(us_qrf_tail_reviewed_exclusions, source=register),
+            )
             register_failures = builder._record_qrf_tail_concentration_gate(
                 frame,
                 base_frame=frame,
-                exclusions_path=register,
-                allow_concentration=False,
+                base_dataset_sha256=_QRF_TEST_BASE,
                 terminal_gate_failures=failures,
                 release_dir=tmp_path,
                 telemetry=builder._TerminalBatchProgress(
@@ -26744,16 +26678,17 @@ def test_a_crashed_qrf_tail_check_under_earlier_failures_adds_only_its_own_line(
 
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_dispersed_values())
-    register = _qrf_tail_register(tmp_path, {})
 
     def crash_here(*_arguments, **_keywords):
         raise ValueError("the QRF tail check crashed")
 
+    # Since 2.1 · 4 the check reads the committed list itself, so a list that
+    # does not load is the check crashing.
     monkeypatch.setattr(
         builder,
         "_qrf_tail_concentration_gate"
         if crash == "in_the_check"
-        else "_load_qrf_tail_concentration_exclusions",
+        else "us_qrf_tail_reviewed_exclusions",
         crash_here,
     )
     failures = ["an earlier failure"]
@@ -26761,8 +26696,7 @@ def test_a_crashed_qrf_tail_check_under_earlier_failures_adds_only_its_own_line(
         register_lines = builder._record_qrf_tail_concentration_gate(
             frame,
             base_frame=frame,
-            exclusions_path=register,
-            allow_concentration=False,
+            base_dataset_sha256=_QRF_TEST_BASE,
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
@@ -26799,6 +26733,10 @@ def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
     through with the reason each declares; a crashed evaluation fails
     us_national_medicaid_final_diagnostics, which every build stops on."""
 
+    from microcosm.build.us_runtime.qrf_tail_exclusions import (
+        us_qrf_tail_reviewed_exclusions,
+    )
+
     builder = _load_builder_module()
     frame = _qrf_export_frame(builder, _qrf_dispersed_values())
     register = _qrf_tail_register(
@@ -26808,7 +26746,15 @@ def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
 
     # A quarantined measurement, then a register mismatch, in one run.
     quarantined_out = tmp_path / "quarantined"
-    with open_national_check_run(builder, quarantined_out, sample=sample):
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        open_national_check_run(builder, quarantined_out, sample=sample),
+    ):
+        patch.setattr(
+            builder,
+            "us_qrf_tail_reviewed_exclusions",
+            functools.partial(us_qrf_tail_reviewed_exclusions, source=register),
+        )
         quarantined = builder._record_medicaid_final_diagnostics(
             [_MEDICAID_QUARANTINE_LINE], quarantined=True, degraded=True
         )
@@ -26816,8 +26762,7 @@ def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
         register_lines = builder._record_qrf_tail_concentration_gate(
             frame,
             base_frame=frame,
-            exclusions_path=register,
-            allow_concentration=False,
+            base_dataset_sha256=_QRF_TEST_BASE,
             terminal_gate_failures=failures,
             release_dir=tmp_path,
             telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),

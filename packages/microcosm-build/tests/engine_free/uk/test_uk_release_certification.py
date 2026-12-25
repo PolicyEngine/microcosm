@@ -241,6 +241,7 @@ def test_compose_green_certification(green_certification_inputs):
         | set(uk_part_ids("local_diagnostic"))
         | set(uk_part_ids("local_release"))
         | set(uk_part_ids("national_release"))
+        | set(uk_part_ids("national_feed"))
         | set(uk_part_ids("national_promotion"))
         | set(uk_part_ids("local_promotion"))
     )
@@ -1486,13 +1487,15 @@ def test_the_record_certifies_both_calibration_stages(green_certification_inputs
 def test_the_national_release_part_is_left_out_like_the_local_parts():
     """The certifier's own checks are decided in their own part file, not
     in the three reports the record composes, so the record leaves their
-    entries out as it does the local-area parts', and the promotion parts'
-    (2.1 · 5), decided when a build is promoted."""
+    entries out as it does the local-area parts', the national build's feed
+    pin (``national_feed``) and the promotion parts' (2.1 · 5), decided when a
+    build is promoted."""
     assert set(release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS) == (
         set(uk_part_ids("local"))
         | set(uk_part_ids("local_diagnostic"))
         | set(uk_part_ids("local_release"))
         | set(uk_part_ids("national_release"))
+        | set(uk_part_ids("national_feed"))
         | set(uk_part_ids("national_promotion"))
         | set(uk_part_ids("local_promotion"))
     )
@@ -1544,6 +1547,42 @@ def test_the_promotion_parts_are_left_out_like_the_local_parts(
         ):
             compose_uk_release_certification(**green_certification_inputs)
         monkeypatch.undo()
+
+
+def test_a_waived_feed_pin_leaves_certification_unchanged(
+    green_certification_inputs, monkeypatch
+):
+    """The feed pin entry, which ``--allow-unpinned-feed`` waives, is decided
+    in the national build's ``national_feed`` part file, which certification
+    neither reads nor certifies: the record leaves the entry out as it leaves
+    out the local-area parts', and certifies the three parts it certified
+    before, so a national build made with the option certifies as one made
+    without it. Left in, the entry is a certification gap."""
+    (feed_entry,) = uk_part_ids("national_feed")
+    assert feed_entry == "uk_national_ledger_feed_pin"
+    certified_parts = {
+        str(spec["part"])
+        for spec in release_certification._CERTIFICATION_PARTS.values()
+    }
+    assert certified_parts == {"spine", "calibration", "national"}
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["certified"] is True
+    spec = certification["uk"]["spec"]
+    assert feed_entry in spec["certification_excluded_gate_ids"]
+    assert "national_feed.pin" in spec["declared_phases"]
+    assert not any(
+        feed_entry in part["entry_ids"]
+        for part in certification["uk"]["parts"].values()
+    )
+    assert len(certification["uk"]["parts"]["calibration_seam"]["entry_ids"]) == 14
+    monkeypatch.setattr(
+        release_certification,
+        "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+        release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS - {feed_entry},
+    )
+    with pytest.raises(UKReleaseCertificationError, match="certification gap") as gap:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert feed_entry in str(gap.value)
 
 
 def test_manifest_digests_do_not_depend_on_condition_values():

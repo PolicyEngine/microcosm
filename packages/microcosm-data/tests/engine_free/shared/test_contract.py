@@ -188,13 +188,13 @@ UK_GATE_BATTERY_SPEC_FINGERPRINT = (
 #: (2.1 · 1); the three above pin the stages an exact-record-count release's
 #: one terminal_gates.json declares.
 UK_CHECK_FILE_POLICY_SHA256 = (
-    "e51890fa50e17ab789ee4a954a88dc9930caae4a03d1fa9451b57b3e2664941e"
+    "65259143d641b0b77f4ab687abcd2bd4c9dba8510ea6310c334ca3254820744e"
 )
 UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "4adc58cba605d724f8feac6ab694e6d25bb78f101291e405bae3898d51ae6391"
+    "1d7b1dad108af5abfe1262eddebc5be931c02ed9f92e792b2c27dd5ca287c988"
 )
 UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "11f20a8af47ae7e8b5d3142c087e17e3d2e3c5bc43d5fbbcb13f095fe02b51d2"
+    "e8ff31aa1cd56ea697427b75d36a923238f8de5093f866150a273137e52f6ce3"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -7177,17 +7177,19 @@ def test_uk_release_certification_refusals() -> None:
 
 
 def test_a_uk_certification_declares_every_check_file_stage() -> None:
-    """A UK certification declares the check file's ten stages and counts
+    """A UK certification declares the check file's eleven stages and counts
     its entries, the household-base and the certifier's own among them: a
     record that lists today's seven stages, or counts the entries without
     the ten 2.1 · 1 added, is refused, and the record leaves out the
-    certifier's own entries, which are decided in their own part file, and
-    the candidate pre-flight's (``local_release``)."""
+    certifier's own entries, which are decided in their own part file, the
+    candidate pre-flight's (``local_release``) and the national build's feed
+    pin (``national_feed``, 2.1 · 4), decided in its part file too."""
     assert contract._UK_CHECK_FILE_STAGES == (
         "spine.assembled",
         "spine.transferred",
         "calibration.household_base",
         "calibration.end",
+        "national_feed.pin",
         "national.preflight",
         "national.end",
         "national_release.final",
@@ -7220,16 +7222,25 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         and entry_id != "uk_national_area_basis_exclusion_signed"
     }
     assert certification["parts"]["calibration_seam"]["statuses"] == {"passed": 14}
-
-    certification = _green_uk_certification()
-    certification["spec"]["declared_phases"] = [
-        stage
-        for stage in contract._UK_CHECK_FILE_STAGES
-        if stage not in ("calibration.household_base", "national_release.final")
-    ]
-    assert any(
-        "declared_phases" in line for line in _certification_failures(certification)
+    feed_pin = "uk_national_ledger_feed_pin"
+    assert contract._UK_CHECK_FILE_ENTRY_GATES[feed_pin] == (
+        "uk_ledger_feed_pin",
+        "national_feed.pin",
     )
+    assert feed_pin not in contract._UK_GATE_BATTERY_ENTRY_IDS
+    assert feed_pin in certification["spec"]["certification_excluded_gate_ids"]
+
+    for left_out in (
+        ("calibration.household_base", "national_release.final"),
+        ("national_feed.pin",),
+    ):
+        certification = _green_uk_certification()
+        certification["spec"]["declared_phases"] = [
+            stage for stage in contract._UK_CHECK_FILE_STAGES if stage not in left_out
+        ]
+        assert any(
+            "declared_phases" in line for line in _certification_failures(certification)
+        ), left_out
     certification = _green_uk_certification()
     certification["spec"]["declared_entry_count"] -= len(added)
     assert any(

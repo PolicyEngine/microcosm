@@ -266,7 +266,6 @@ def test_the_dry_run_preview_agrees_with_the_gate(
         minimum_reference_total=policy.minimum_reference_total,
         maximum_relative_drop=policy.maximum_relative_drop,
         margin=0.1,
-        allow_drift=False,
         reference_label=record.label,
     )
     row = {row["column"]: row for row in check.rows}[LONG]

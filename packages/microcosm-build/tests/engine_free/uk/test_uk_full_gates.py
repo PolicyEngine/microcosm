@@ -45,10 +45,11 @@ _NO_LOCAL_TARGETS = (
 
 def test_default_full_gate_scope_owns_every_gate_the_build_runs():
     """Every entry but those of the stages run outside the build's graph:
-    the household base's checks, which run before it, the certifier's own
-    (2.1 · 1), the local_release part's, which the candidate preflight runs
-    on the finished build, and the promotion stages', decided when a build
-    is promoted (2.1 · 5)."""
+    the household base's checks, which run before it, the national build's
+    feed pin, which runs after it (2.1 · 4), the certifier's own (2.1 · 1),
+    the local_release part's, which the candidate preflight runs on the
+    finished build, and the promotion stages', decided when a build is
+    promoted (2.1 · 5)."""
     declared = load_country_spec("uk").gates
     assert set(declared.promotion_phases) == {
         "national_promotion.current_build",
@@ -56,6 +57,7 @@ def test_default_full_gate_scope_owns_every_gate_the_build_runs():
     }
     outside = {
         "calibration.household_base",
+        "national_feed.pin",
         "national_release.final",
         "local_release.final",
     } | set(declared.promotion_phases)

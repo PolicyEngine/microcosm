@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from microcosm.build.country_spec import ALLOWED_COUNTRY_RESOURCE_KINDS
 from microcosm.build.spec_engine import GENERATED_LOCK_FILENAMES, load_yaml12
 from test_support.paths import paths_for
+from tools import build_be_transport_graph
 
 _TEST_PATHS = paths_for("microcosm-build")
 
@@ -579,6 +581,462 @@ def test__given_untyped_aggregate_fact_key_list__then_entrypoint_shapes_are_reje
     assert expected in offenders
 
 
+FACT_KEY = "ledger.aggregate_fact.v2:" + "a1" * 12
+ENTRYPOINT = "dotted.module:callable"
+
+
+def _offenders(payload: object, location: str = "graph") -> list[str]:
+    offenders: list[str] = []
+    _collect_executable_content(payload, location, offenders)
+    return offenders
+
+
+def _nested_text(value: object, depth: int) -> str:
+    text = json.dumps(value)
+    for _ in range(depth - 1):
+        text = json.dumps({"text": text})
+    return text
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4])
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"aggregate_fact_key": FACT_KEY},
+        {"ledger_fact_key": FACT_KEY},
+        {"fact_key": "microcosm.derived_fact.some_source.v1:" + "a1" * 12},
+        {"ledger_selector": {"aggregate_fact_key": [FACT_KEY]}},
+        _partition_fact_key_roster(),
+        _reconciliation_receipt(),
+    ],
+    ids=["aggregate", "ledger", "derived", "selector_list", "partition", "receipt"],
+)
+def test__given_a_fact_key_in_its_field_in_json_text__then_it_is_data(
+    document, depth
+) -> None:
+    assert _offenders({"references": _nested_text(document, depth)}) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            json.dumps({"note": FACT_KEY}), "<json>.note", id="fact_key_elsewhere"
+        ),
+        pytest.param(
+            json.dumps({FACT_KEY: 1}), f"<json>.{FACT_KEY}", id="fact_key_as_key"
+        ),
+        pytest.param(
+            json.dumps({"rows": [{"note": ENTRYPOINT}]}),
+            "<json>.rows[0].note",
+            id="value",
+        ),
+        pytest.param(json.dumps([ENTRYPOINT]), "<json>[0]", id="list"),
+        pytest.param(f" \n{json.dumps([ENTRYPOINT])}", "<json>[0]", id="whitespace"),
+        pytest.param(
+            json.dumps({"pkg.mod:fn": 1}), "<json>.pkg.mod:fn", id="entrypoint_key"
+        ),
+        pytest.param('{"pkg.mod\\u003afn": 1}', "<json>.pkg.mod:fn", id="escaped_key"),
+        pytest.param(
+            '{"note": "dotted.module\\u003acallable"}',
+            "<json>.note",
+            id="escaped_value",
+        ),
+        pytest.param(json.dumps({"loader": 1}), "<json>.loader", id="executable_key"),
+        pytest.param(
+            _nested_text({"note": ENTRYPOINT}, 2),
+            "<json>.text<json>.note",
+            id="nested",
+        ),
+        pytest.param(
+            '{"note": "dotted.module\\u003acallable", "note": 1}',
+            "<json>",
+            id="duplicate_key",
+        ),
+        pytest.param(
+            '{"rows": [{"note": 1, "note": 2}]}', "<json>", id="inner_duplicate_key"
+        ),
+        pytest.param('{"note": NaN}', "<json>", id="nan"),
+        pytest.param('{"note": -Infinity}', "<json>", id="infinity"),
+        pytest.param(_nested_text({}, 5), "<json>.text" * 4 + "<json>", id="too_deep"),
+        pytest.param("[" * 200_000 + "]" * 200_000, "<json>", id="too_deep_to_parse"),
+        pytest.param("[" * 2_000 + "]" * 2_000, "<json>", id="too_deep_to_scan"),
+        pytest.param(
+            '{"n": %s, "loader": 1}' % ("9" * 5_000), "<json>.loader", id="long_integer"
+        ),
+        pytest.param(
+            r'{"note": "\b.dotted:callable"}', "<json>", id="only_the_raw_text_matches"
+        ),
+        pytest.param(
+            json.dumps({"note": f'"{FACT_KEY}" :/' + "/"}).replace("//", r"\/\/"),
+            "<json>.note",
+            id="escaped_url",
+        ),
+        pytest.param(
+            json.dumps({"fact_key": "ledger.module:callable"}),
+            "<json>.fact_key",
+            id="loose_fact_key",
+        ),
+        pytest.param(
+            json.dumps(
+                {"aggregate_fact_key": FACT_KEY.replace("v2", "v\u0662")},
+                ensure_ascii=False,
+            ),
+            "<json>",
+            id="non_ascii_version",
+        ),
+        pytest.param(f"{{{ENTRYPOINT}", "", id="not_json"),
+        pytest.param(json.dumps(ENTRYPOINT), "", id="plain_json_string"),
+    ],
+)
+def test__given_json_text__then_what_it_holds_is_refused(text, expected) -> None:
+    assert f"graph.references{expected}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize("field", ["aggregate_fact_key", "ledger_fact_key"])
+@pytest.mark.parametrize("version", ["\u0662", r"\u0662"], ids=["plain", "escaped"])
+def test__given_a_non_ascii_version_in_json_text__then_the_fact_key_is_refused(
+    field, version
+) -> None:
+    fact_key = FACT_KEY.replace("v2", f"v{version}")
+    text = f'{{"{field}": "{fact_key}"}}'
+    assert f"graph.references<json>.{field}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        (
+            {"value_operands": [{"aggregate_fact_key": [FACT_KEY]}]},
+            ".value_operands[0].aggregate_fact_key[0]",
+        ),
+        (
+            {"ledger_selector": {"aggregate_fact_key": [FACT_KEY]}},
+            ".ledger_selector.aggregate_fact_key[0]",
+        ),
+        (_partition_fact_key_roster(), ".allocation_member_keys[0]"),
+        (_reconciliation_receipt(), ".raw_fact_keys.total"),
+    ],
+    ids=["operand_list", "selector_list", "partition", "receipt"],
+)
+def test__given_non_ascii_versions_in_json_text__then_no_roster_is_exempt(
+    document, expected
+) -> None:
+    text = json.dumps(document)
+    assert _offenders({"references": text}) == []
+    text = text.replace(".v2:", r".v\u0662:")
+    assert f"graph.references<json>{expected}" in _offenders({"references": text})
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"note": NaN, "loader": 1}', "<json>"),
+        ('{"loader": 1, "loader": 2}', "<json>"),
+        (_nested_text({"loader": 1}, 5), "<json>.text" * 4 + "<json>"),
+        (_nested_text({"loader": 1}, 4), "<json>.text" * 3 + "<json>.loader"),
+    ],
+    ids=["nan", "duplicate_key", "fifth_level", "fourth_level"],
+)
+def test__given_refused_json_text__then_it_is_reported_once(text, expected) -> None:
+    assert _offenders({"references": text}) == [f"graph.references{expected}"]
+
+
+ESCAPED_URL = r"https:\/\/example.org\/a"
+
+
+@pytest.mark.parametrize(
+    "beside", ["", '"url": "https://example.org", '], ids=["alone", "beside_a_url"]
+)
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        (f'"note": "{ESCAPED_URL}"', []),
+        (r'"note": "https\u003a//example.org"', []),
+        (
+            f'"note": "{ESCAPED_URL}", "aggregate_fact_key": "{FACT_KEY}"',
+            [],
+        ),
+        (rf'"note": "dotted.module\u003acallable {ESCAPED_URL}"', ["<json>.note"]),
+        (
+            r'"note": "dotted.module\u003acallable https://example.org"',
+            ["<json>.note"],
+        ),
+        (r'"note": "\b.dotted:callable"', ["<json>"]),
+        (
+            r'"note": "[dotted.module\u003acallable https://example.org"',
+            ["<json>.note"],
+        ),
+    ],
+    ids=[
+        "escaped_slashes",
+        "escaped_colon",
+        "with_a_fact_key",
+        "hides_an_entrypoint",
+        "plain_url_hides_an_entrypoint",
+        "only_the_raw_text_matches",
+        "hides_an_entrypoint_in_broken_text",
+    ],
+)
+def test__given_a_url_in_json_text__then_it_changes_no_answer(
+    row, expected, beside
+) -> None:
+    text = f"{{{beside}{row}}}"
+    assert _offenders({"references": text}) == [
+        f"graph.references{place}" for place in expected
+    ]
+
+
+@pytest.mark.parametrize("opening", ["", "["], ids=["plain", "bracket"])
+def test__given_a_url_in_a_file_string__then_it_excuses_the_string(opening) -> None:
+    text = f"{opening}{ENTRYPOINT}"
+    assert _offenders({"note": text}) == ["graph.note"]
+    assert _offenders({"note": f"{text} https://example.org"}) == []
+
+
+def test__given_a_virtual_resource__then_its_label_is_data() -> None:
+    assert _offenders({"virtual_resources": [{"module": ENTRYPOINT}]}) == []
+
+
+@pytest.mark.parametrize("depth", [1, 2, 4])
+@pytest.mark.parametrize(
+    ("field", "place"), [("aggregate_fact_key", None), ("note", "note")]
+)
+def test__given_an_escaped_fact_key__then_it_is_judged_as_the_plain_one(
+    field, place, depth
+) -> None:
+    plain = json.dumps({field: FACT_KEY})
+    expected = [] if place is None else [f"<json>.{place}"]
+    for spelled in (
+        plain,
+        plain.replace(FACT_KEY, FACT_KEY.replace("_", r"\u005f")),
+        plain.replace(FACT_KEY, FACT_KEY.replace("ledger", r"\u006Cedger")),
+        plain.replace(FACT_KEY, FACT_KEY.replace(":", r"\u003A")),
+    ):
+        assert json.loads(spelled) == {field: FACT_KEY}
+        for _ in range(depth - 1):
+            spelled = json.dumps({"text": spelled})
+        assert _offenders({"references": spelled}) == [
+            "graph.references" + "<json>.text" * (depth - 1) + item for item in expected
+        ]
+
+
+@pytest.mark.parametrize("note", [f"\\{FACT_KEY}", f"{FACT_KEY}\n"])
+def test__given_more_than_a_fact_key__then_the_raw_text_is_refused_too(note) -> None:
+    assert _offenders({"references": json.dumps({"note": note})}) == [
+        "graph.references<json>",
+        "graph.references<json>.note",
+    ]
+
+
+def test__given_long_dotted_text__then_the_scan_takes_linear_time() -> None:
+    names = 40_000
+    started = time.process_time()
+    for text in (
+        '["' + r"a\u002e" * names + 'a"]',
+        '["' + "a." * names + 'a"]',
+        '["' + "a." * names + 'a:1"]',
+        '["' + "a.a:1." * names + '"]',
+        '["' + "a" * names + ':1"]',
+        "a." * names + "a:1",
+    ):
+        assert _offenders({"references": text}) == []
+    # Matching each path from each of its names takes over ten seconds.
+    assert time.process_time() - started < 5
+
+
+def test__given_text_without_a_colon__then_the_pattern_is_not_run(monkeypatch) -> None:
+    monkeypatch.setitem(globals(), "_PYTHON_ENTRYPOINT", None)
+    assert not _looks_like_python_entrypoint("dotted.module.callable")
+
+
+@pytest.mark.parametrize(
+    ("value", "refused"),
+    [
+        ("a.b:c", True),
+        ("a.b.c.d:e", True),
+        ("1.b.c:d", True),
+        ("x a.b:c.d", True),
+        ("a:b.c", False),
+        ("a.1b:c", False),
+        ("1.b:c", False),
+        ("a..b:c", False),
+        ("a.b:1", False),
+        ("a.b: c", False),
+        ("a.b:c https://example.org", False),
+    ],
+)
+def test__given_a_string_in_a_file__then_a_dotted_name_and_colon_is_refused(
+    value, refused
+) -> None:
+    assert _looks_like_python_entrypoint(value) is refused
+
+
+@pytest.mark.parametrize(
+    "text", ["12", '"text"', "[not json", "{}", '{"a": [1, null]}']
+)
+def test__given_harmless_text__then_it_passes(text) -> None:
+    assert _offenders({"references": text}) == []
+
+
+@pytest.mark.parametrize(
+    ("location", "payload", "expected"),
+    [
+        # Each of these fields is exempt in a file, by its place there.
+        (
+            "graph",
+            {"virtual_resources": [json.dumps({"module": ENTRYPOINT})]},
+            "graph.virtual_resources[0]<json>.module",
+        ),
+        (
+            "graph",
+            json.dumps(
+                {"x/release_input_coverage_manifest.json.columns": {"entry": 1}}
+            ),
+            "graph<json>.x/release_input_coverage_manifest.json.columns.entry",
+        ),
+        (
+            "graph",
+            {"ledger_selector": json.dumps({"aggregate_fact_key": [FACT_KEY]})},
+            "graph.ledger_selector<json>.aggregate_fact_key[0]",
+        ),
+    ],
+    ids=["virtual_resource", "coverage_column", "selector_list"],
+)
+def test__given_json_text__then_rules_about_a_place_in_a_file_do_not_apply(
+    location, payload, expected
+) -> None:
+    assert expected in _offenders(payload, location)
+
+
+@pytest.mark.parametrize(
+    ("row", "refused"),
+    [
+        ({"ledger_selector": {"aggregate_fact_key": FACT_KEY}}, False),
+        ({"note": FACT_KEY}, True),
+    ],
+    ids=["own_field", "other_field"],
+)
+def test__given_belgian_comparison_nodes__then_only_misplaced_fact_keys_are_refused(
+    row, refused
+) -> None:
+    documents = {
+        resource: {
+            "country": "be",
+            "schema_version": 1,
+            "hierarchy": {"target_labels": {"made_up": "A made-up total"}},
+            "target_references": [
+                {
+                    "name": f"{resource}_made_up",
+                    "entity": "person",
+                    "measure": "made_up",
+                    "metadata": {"activation_status": "active"},
+                    **row,
+                }
+            ],
+        }
+        for resource in build_be_transport_graph.COMPARISON_NODES
+    }
+    nodes = build_be_transport_graph.comparison_nodes(
+        documents, {"schema_version": 1, "resources": {}}
+    )
+    assert len(nodes) == len(documents)
+    assert all(FACT_KEY in node["params"]["references"] for node in nodes)
+    assert _offenders({"nodes": nodes}) == [
+        f"graph.nodes[{index}].params.references<json>.target_references[0].note"
+        for index in range(len(nodes))
+        if refused
+    ]
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            {"virtual_resources": [{"module": '{"loader": 1}'}]},
+            "checks.json.virtual_resources[0].module<json>.loader",
+        ),
+        (
+            {"checks": [{"parameters": {"exemptions": {"column": '{"loader": 1}'}}}]},
+            "checks.json.checks[0].parameters.exemptions.column<json>.loader",
+        ),
+    ],
+    ids=["virtual_resource", "gate_exemption"],
+)
+def test__given_json_text_in_an_exempt_file_field__then_it_is_still_scanned(
+    payload, expected
+) -> None:
+    offenders: list[str] = []
+    _collect_executable_content(
+        payload, "checks.json", offenders, resource_path="checks.json"
+    )
+    assert expected in offenders
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ("[legacy]", False),
+        ("[law] rationale", False),
+        ("[law] see https://example.org", False),
+        ("{law} rationale", False),
+        ("plain rationale", False),
+        ("[law] dotted.module:callable", True),
+        ("[law] https://example.org dotted.module:callable", True),
+        (r"[law] dotted.module\u003acallable", True),
+        ("[]", True),
+        ('["law"]', True),
+        ('{"note": 1, "note": 2}', True),
+        ('{"note": NaN}', True),
+        (f"[{'9' * 5_000}]", True),
+        (_nested_text({}, 5), True),
+        ("[" * 200_000, True),
+    ],
+    ids=[
+        "word",
+        "prose",
+        "prose_with_url",
+        "brace",
+        "no_bracket",
+        "entrypoint",
+        "entrypoint_beside_url",
+        "escaped_entrypoint",
+        "empty_list",
+        "list",
+        "duplicate_key",
+        "nan",
+        "long_integer",
+        "too_deep",
+        "too_deep_to_parse",
+    ],
+)
+@pytest.mark.parametrize(
+    ("payload", "place"),
+    [
+        (
+            lambda text: {"virtual_resources": [{"module": text}]},
+            "virtual_resources[0].module",
+        ),
+        (
+            lambda text: {
+                "checks": [{"parameters": {"exemptions": {"years_since_entry": text}}}]
+            },
+            "checks[0].parameters.exemptions.years_since_entry",
+        ),
+    ],
+    ids=["virtual_resource", "gate_exemption"],
+)
+def test__given_bracketed_text_in_an_exempt_file_field__then_only_prose_is_exempt(
+    payload, place, text, refused
+) -> None:
+    offenders: list[str] = []
+    _collect_executable_content(
+        payload(text), "checks.json", offenders, resource_path="checks.json"
+    )
+    assert (f"checks.json.{place}" in offenders) is refused
+    assert bool(offenders) is refused
+
+
 def _collect_executable_content(
     value: object,
     location: str,
@@ -586,10 +1044,21 @@ def _collect_executable_content(
     *,
     resource_path: str | None = None,
     ancestry: tuple[str | int, ...] = (),
+    text_depth: int = 0,
 ) -> None:
+    """Collect the location of each executable key and entry-point-shaped string.
+
+    ``text_depth`` counts the JSON strings around ``value``. Inside one, only the
+    fact-key fields are exempt, and object keys are read as text too.
+    """
+    in_text = text_depth > 0
     if isinstance(value, dict):
         for key, child in value.items():
             child_location = f"{location}.{key}"
+            if in_text:
+                _collect_executable_content(
+                    key, child_location, offenders, text_depth=text_depth
+                )
             declared_kernel_loader = (
                 key == "loader"
                 and isinstance(child, str)
@@ -602,17 +1071,21 @@ def _collect_executable_content(
                 location=location,
                 resource_path=resource_path,
                 ancestry=ancestry,
+                in_text=in_text,
             )
             if (
                 _is_executable_key(key)
                 and not declared_kernel_loader
                 and not compiler_identity_field
-                and not _is_release_input_column_key(key=key, location=location)
+                and (
+                    in_text
+                    or not _is_release_input_column_key(key=key, location=location)
+                )
             ):
                 offenders.append(child_location)
             if (
                 compiler_identity_field
-                or _is_fact_key_field(key=key, value=child)
+                or _is_fact_key_field(key=key, value=child, in_text=in_text)
                 or _is_partition_fact_key_roster(key=key, value=child, parent=value)
                 or _is_reconciliation_raw_fact_keys(key=key, value=child, parent=value)
             ):
@@ -623,6 +1096,7 @@ def _collect_executable_content(
                 offenders,
                 resource_path=resource_path,
                 ancestry=(*ancestry, key),
+                text_depth=text_depth,
             )
     elif isinstance(value, list):
         for index, child in enumerate(value):
@@ -632,9 +1106,101 @@ def _collect_executable_content(
                 offenders,
                 resource_path=resource_path,
                 ancestry=(*ancestry, index),
+                text_depth=text_depth,
             )
-    elif isinstance(value, str) and _looks_like_python_entrypoint(value):
-        offenders.append(location)
+    elif isinstance(value, str):
+        if _may_hold_json(value):
+            _collect_json_text(value, location, offenders, text_depth=text_depth)
+        elif _looks_like_python_entrypoint(value, url_excuses=not in_text):
+            offenders.append(location)
+
+
+_MAX_JSON_TEXT_DEPTH = 4
+
+
+def _may_hold_json(text: str) -> bool:
+    """Whether the first character after JSON whitespace opens an object or list."""
+    return text.lstrip(" \t\n\r").startswith(("{", "["))
+
+
+def _load_json_text(text: str) -> tuple[object, bool]:
+    """Decode JSON, and say whether decoding lost a repeated key or met ``NaN``."""
+    lossy: list[str] = []
+
+    def unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            lossy.append("duplicate key")
+        return result
+
+    # ``parse_int=str`` reads integers too long for ``int``.
+    parsed = json.loads(
+        text, object_pairs_hook=unique, parse_constant=lossy.append, parse_int=str
+    )
+    return parsed, bool(lossy)
+
+
+def _is_plain_text(text: str) -> bool:
+    """Whether a file's free-text field holds prose, such as ``[law] rationale``.
+
+    Text that opens with a bracket is prose only if it isn't JSON. It must also
+    hold no entry point, even beside a URL, and no backslash, which could spell
+    one that this check can't see.
+    """
+    if not _may_hold_json(text):
+        return True
+    if "\\" in text or _looks_like_python_entrypoint(text, url_excuses=False):
+        return False
+    try:
+        _load_json_text(text)
+    except json.JSONDecodeError:
+        return True
+    except RecursionError:
+        return False
+    return False
+
+
+def _collect_json_text(
+    text: str,
+    location: str,
+    offenders: list[str],
+    *,
+    text_depth: int,
+) -> None:
+    """Scan a string that may hold a JSON object or list, as text and as data.
+
+    The text is read as any other string is, except that whole fact keys are set
+    aside. The parsed value then decides whether each one is in its own field.
+    Text this function can't read in full is refused. The scan of the parsed
+    value starts with no path, so no rule about a place in a file applies to it.
+
+    In a file, ``://`` excuses the whole string it is in. Inside JSON text it
+    excuses nothing, so the answer doesn't depend on how a URL is spelled or on
+    what sits beside it.
+    """
+    inside = f"{location}<json>"
+    try:
+        parsed, lossy = _load_json_text(text)
+    except json.JSONDecodeError:
+        if _looks_like_python_entrypoint(text, url_excuses=text_depth == 0):
+            offenders.append(location)
+        return
+    except RecursionError:
+        offenders.append(inside)
+        return
+    if lossy or text_depth >= _MAX_JSON_TEXT_DEPTH:
+        offenders.append(inside)
+        return
+    if _looks_like_python_entrypoint(
+        _QUOTED_TEXT.sub(_set_fact_key_aside, text), url_excuses=False
+    ):
+        offenders.append(inside)
+    try:
+        _collect_executable_content(
+            parsed, inside, offenders, text_depth=text_depth + 1
+        )
+    except RecursionError:
+        offenders.append(inside)
 
 
 def _country_package_roots() -> list[Path]:
@@ -690,15 +1256,15 @@ def _is_executable_key(key: str) -> bool:
     return any(token in FORBIDDEN_EXECUTABLE_TOKENS for token in tokens)
 
 
-def _looks_like_python_entrypoint(value: str) -> bool:
-    if "://" in value:
+#: The last two names before the colon settle it. Matching a longer dotted path
+#: from each of its names would take time quadratic in its length.
+_PYTHON_ENTRYPOINT = re.compile(r"\b[a-zA-Z_]\w*\.[a-zA-Z_]\w*:[a-zA-Z_]")
+
+
+def _looks_like_python_entrypoint(value: str, *, url_excuses: bool = True) -> bool:
+    if ":" not in value or (url_excuses and "://" in value):
         return False
-    return bool(
-        re.search(
-            r"\b[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+:[a-zA-Z_]\w*\b",
-            value,
-        )
-    )
+    return _PYTHON_ENTRYPOINT.search(value) is not None
 
 
 _FACT_KEY_FIELDS = frozenset(
@@ -711,24 +1277,44 @@ _FACT_KEY_NAMESPACES = (
 )
 
 
-def _is_fact_key_field(*, key: str, value: object) -> bool:
+#: A whole fact key. Inside JSON text the fact-key fields admit nothing looser.
+_FACT_KEY = (
+    r"(?:ledger|microcosm\.(?:derived|semantic)_fact)\.[a-z0-9_]+\.v[0-9]+:[0-9a-f]{24}"
+)
+#: The text between two quotes, if ``\\u`` escapes are the only ones in it. Each
+#: level of nesting adds backslashes, before the closing quote too.
+_QUOTED_TEXT = re.compile(r'(?<=")(?:[^"\\]|\\+u[0-9a-fA-F]{4})+(?=\\*")')
+
+
+def _set_fact_key_aside(quoted: re.Match[str]) -> str:
+    """Drop a whole fact key, however it is spelled, and keep any other text."""
+    spelled = re.sub(
+        r"\\+u([0-9a-fA-F]{4})", lambda code: chr(int(code[1], 16)), quoted[0]
+    )
+    return "" if re.fullmatch(_FACT_KEY, spelled) else quoted[0]
+
+
+def _is_fact_key_field(*, key: str, value: object, in_text: bool = False) -> bool:
     """Admit consumer-fact identifiers in their published ``namespace:id`` shape.
 
     Chronicle keys its facts ``ledger.aggregate_fact.v2:<id>`` and Microcosm's
     derived facts (microcosm#1240) follow the same shape under the owned
     ``microcosm.derived_fact.`` and ``microcosm.semantic_fact.`` namespaces. They are opaque identifiers the
     compiler matches by prefix, never entrypoints; only the named key fields
-    with a known namespace are admitted.
+    with a known namespace are admitted. Inside JSON text the value must also be
+    one whole fact key.
     """
 
     return (
         key in _FACT_KEY_FIELDS
         and isinstance(value, str)
         and value.startswith(_FACT_KEY_NAMESPACES)
+        and (not in_text or re.fullmatch(_FACT_KEY, value) is not None)
     )
 
 
-_AGGREGATE_FACT_KEY = r"ledger\.aggregate_fact\.v\d+:[0-9a-f]{24}"
+#: ``[0-9]``, not ``\d``, which also matches digits outside ASCII.
+_AGGREGATE_FACT_KEY = r"ledger\.aggregate_fact\.v[0-9]+:[0-9a-f]{24}"
 
 
 def _is_partition_fact_key_roster(*, key: str, value: object, parent: dict) -> bool:
@@ -838,6 +1424,7 @@ def _is_compiler_identity_field(
     location: str,
     resource_path: str | None = None,
     ancestry: tuple[str | int, ...] = (),
+    in_text: bool = False,
 ) -> bool:
     """Admit inert legacy-identity fields inside the typed compiler surface.
 
@@ -845,13 +1432,16 @@ def _is_compiler_identity_field(
     the imputation IR carries its historical ``module``/``callable`` labels.
     They are data consumed by the constants adapter, never country entrypoints:
     only a node's schema-bound virtual-resource record may contain them.  The
-    narrow location check preserves this test's refusal everywhere else.
+    narrow location check preserves this test's refusal everywhere else. Inside
+    JSON text only the fact identities are admitted: the other fields belong to
+    a place in a file.
     """
 
     virtual_resource_label = (
         key in {"module", "callable"}
         and isinstance(value, str)
         and bool(value)
+        and _is_plain_text(value)
         and re.search(r"\.virtual_resources(?:\.|\[)", location) is not None
     )
     generated_lock_count = (
@@ -872,7 +1462,7 @@ def _is_compiler_identity_field(
     ledger_fact_identity = (
         key in {"aggregate_fact_key", "ledger_fact_key"}
         and isinstance(value, str)
-        and re.fullmatch(r"ledger\.[a-z_]+\.v\d+:[0-9a-f]{24}", value) is not None
+        and re.fullmatch(r"ledger\.[a-z_]+\.v[0-9]+:[0-9a-f]{24}", value) is not None
     ) or (
         key == "aggregate_fact_key"
         and (
@@ -892,6 +1482,8 @@ def _is_compiler_identity_field(
         )
         and len(set(value)) == len(value)
     )
+    if in_text:
+        return ledger_fact_identity
     # A concept mapping's ``module`` names the RuleSpec file that scopes one
     # binding. ``ConceptMapping.from_dict`` reads that field and the transport
     # kernels select bindings by it, so a packaged mapping has to spell it so.
@@ -920,6 +1512,7 @@ def _is_compiler_identity_field(
         and re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None
         and isinstance(value, str)
         and bool(value)
+        and _is_plain_text(value)
         and not _looks_like_python_entrypoint(value)
     )
     return (

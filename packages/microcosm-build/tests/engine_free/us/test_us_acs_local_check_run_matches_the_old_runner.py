@@ -18,6 +18,11 @@ the rest of the old phase. The run stops in the same step either way.
 Finalize's own two decisions became entries after the recording (2.1 · 5):
 they pass with their stand-in checks wherever finalize runs, and are
 ``unreached`` where the run stops before it.
+
+The case the old runner ran with ``--allow-esi-premium-gaps`` runs with
+``--checks report`` now, which replaced that option: the run goes on past the
+two failed ESI premium entries as it did, and records them as blocking an
+enforcing run and not waived, since no option waives them now.
 """
 
 from __future__ import annotations
@@ -49,6 +54,11 @@ _RECORDED = json.loads(
     ).read_text()
 )
 _COMPARED = ("status", "failures", "details", "blocking", "waived")
+
+#: The case the old runner ran with ``--allow-esi-premium-gaps``, and the two
+#: entries the option waived.
+_REPORTED_CASE = "waived_esi_premium_failures"
+_ESI_ENTRIES = ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor")
 
 #: Per stopped case: the phase the old report named in ``blocked_at_phase``,
 #: and the stage the run stops at now.
@@ -90,7 +100,8 @@ def _run_arguments(root: Path, settings: dict):
         staging_h5=root / "staging.h5",
         staging_summary=summary,
         sample_fraction=settings["sample_fraction"],
-        allow_esi_premium_gaps=settings["allow_esi_premium_gaps"],
+        # --checks report replaced --allow-esi-premium-gaps.
+        checks="report" if settings["allow_esi_premium_gaps"] else "enforce",
     )
 
 
@@ -127,8 +138,11 @@ def _decided(document: dict) -> dict[str, dict]:
 
 
 def _expected(case: str) -> dict[str, dict]:
-    """The recorded outcomes, with question 5's named change applied: on a
-    stopped run, a missing entry in a stage after the stop is ``unreached``."""
+    """The recorded outcomes, with the named changes applied: on a stopped
+    run, a missing entry in a stage after the stop is ``unreached`` (question
+    5); on the case that ran with ``--allow-esi-premium-gaps``, now run with
+    ``--checks report``, the two failed ESI premium entries block and are not
+    waived."""
 
     stages = us_local_part_stages()
     entries = us_local_entries()
@@ -142,6 +156,8 @@ def _expected(case: str) -> dict[str, dict]:
             and stages.index(entries[entry_id].phase) > stages.index(stop)
         ):
             row = {**row, "status": "unreached", "blocking": False}
+        if case == _REPORTED_CASE and entry_id in _ESI_ENTRIES:
+            row = {**row, "blocking": True, "waived": False}
         expected[entry_id] = row
     for entry_id in _ADDED_SINCE_THE_RECORDING:
         expected[entry_id] = {
@@ -163,7 +179,7 @@ def test_the_recording_covers_every_local_entry_and_names_each_stop() -> None:
         assert (case["stopped_step"] is not None) is (name in _STOPPED_AT)
 
 
-def test_only_the_stopped_cases_with_a_missing_file_have_a_named_change() -> None:
+def test_only_the_named_changes_move_an_outcome() -> None:
     changed = {}
     for name, case in _RECORDED["cases"].items():
         expected = _expected(name)
@@ -184,6 +200,7 @@ def test_only_the_stopped_cases_with_a_missing_file_have_a_named_change() -> Non
         "missing_step_sample_build_stops_at_calibrate": {
             "us_local_self_employment_identity_calibrate",
         },
+        _REPORTED_CASE: set(_ESI_ENTRIES),
     }
 
 

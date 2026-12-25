@@ -24,7 +24,10 @@ GAINS_LABEL = (
     "The US donor's extreme-gains records start at ordinary weights here, so this "
     "total means nothing. Don't use."
 )
-PAY_LABEL = "Raw US dollars. Nothing converts, maps or exports it."
+PAY_LABEL = (
+    "Euros of 2025, mapped from RSZ's daily-wage classes after calibration. Not "
+    "converted at the rate, and not exported."
+)
 DEPENDENT_BASIS = (
     "The donor carries no dependent flag. Likely dependents are people with a "
     "parent in the household who are under 19, or under 24 and in full-time "

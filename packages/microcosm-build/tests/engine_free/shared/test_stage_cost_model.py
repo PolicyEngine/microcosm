@@ -27,6 +27,7 @@ from microcosm.build.stage_cost_model import (
     SMALL_BATCH_HOUSEHOLDS,
     SMALL_BATCHES,
     KeyedReading,
+    StageCost,
     StageCostModelError,
     StageKey,
     batch_band,
@@ -271,59 +272,111 @@ def test_a_reading_s_memory_with_one_worker_is_read_written_and_merged() -> None
     assert (moved.before.value, moved.after.value) == (29 * GIB, 31 * GIB)
 
 
-def test_the_packaged_pooled_scoring_entry_is_unmeasured_and_says_why() -> None:
-    """No full-size pooled post-export scoring run has reported, so the pool's
-    entries hold no figures (Anthony, 5 December 2026: only figures recent
-    runs measured), one for each batch band."""
+#: The December 2026 runs whose pools the packaged model reads (tracker task
+#: 4.1 · 1), a certification and a release of two different national builds.
+#: Both ran with batches of 2,000 households.
+POOLED_CERTIFICATION_RUN = (
+    "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z-certify"
+)
+POOLED_RELEASE_RUN = "populace-us-2024-1ed085d-eb4962373c8b-20261216T000342Z"
+
+
+def _assert_measured_by(pool: StageCost, run_id: str, worker_source: str) -> None:
+    """``pool`` holds one reading, ``run_id``'s, with a worker's peak from
+    ``worker_source`` and the build process's peak, both footprints."""
+    assert pool.pooled
+    assert pool.key.batch_band == SMALL_BATCHES
+    assert pool.measured
+    assert pool.unmeasured is None
+    assert [reading.run_id for reading in pool.readings] == [run_id]
+    worker = _figure(pool, "worker_peak")
+    assert (worker.run_id, worker.measure, worker.source) == (
+        run_id,
+        "footprint",
+        worker_source,
+    )
+    main = _figure(pool, "main_process_peak")
+    assert (main.run_id, main.measure, main.source) == (
+        run_id,
+        "footprint",
+        "stage_end_figures",
+    )
+
+
+def _assert_unmeasured_for_large_batches(pool: StageCost) -> None:
+    """``pool`` holds no figure, and says that no full-size build has run
+    it with batches of more than 2,000 households."""
+    assert pool.pooled
+    assert pool.key.batch_band == LARGE_BATCHES
+    assert not pool.measured
+    assert pool.readings == ()
+    assert pool.figure("worker_peak") is None
+    assert pool.figure("main_process_peak") is None
+    assert "batches of more than 2,000 households" in pool.unmeasured
+
+
+def test_the_packaged_pooled_scoring_entry_is_measured_for_the_batches_builds_use() -> (
+    None
+):
+    """Tracker task 4.1 · 1: the certification of 16 December 2026 scored in
+    the pool with batches of 2,000 households, the size national builds use,
+    so that band holds one worker's and the certifying process's peak. No
+    full-size build has run larger batches, so that band says so."""
     model = load_stage_cost_model()
-    for size in (2_000, 5_000):
-        pool = model.find(
+
+    def scoring_pool(size: int) -> StageCost:
+        return _found(
+            model,
             "us_fiscal_refresh",
             "post_export_scoring",
             run_kind="certification",
             maximum_batch_size=size,
         )
-        assert pool is not None
-        assert pool.pooled
-        assert pool.key.batch_band == batch_band(size)
-        assert not pool.measured
-        assert pool.readings == ()
-        assert pool.figure("worker_peak") is None
-        assert pool.figure("main_process_peak") is None
-        assert "pooled" in pool.unmeasured
+
+    pool = scoring_pool(2_000)
+    _assert_measured_by(pool, POOLED_CERTIFICATION_RUN, "stage_end_figures")
+    assert round(_figure(pool, "worker_peak").value / GIB, 2) == 3.21
+    assert round(_figure(pool, "main_process_peak").value / GIB, 2) == 4.30
+    _assert_unmeasured_for_large_batches(scoring_pool(5_000))
 
 
-STAGE_START_POOLS = (
-    "pooled_target_compilation",
-    "december_ssi_amounts",
-    "aca_source_inputs",
-    "medicaid_eligibility",
-    "snap_eligibility",
-    "other_health_insurance_premiums",
-)
+#: One worker's peak in each pool that the release build plans when the pool
+#: starts, in GiB, from the pool's own report.
+STAGE_START_POOL_WORKER_GIB = {
+    "pooled_target_compilation": 5.11,
+    "december_ssi_amounts": 1.28,
+    "aca_source_inputs": 1.71,
+    "medicaid_eligibility": 1.65,
+    "snap_eligibility": 1.55,
+    "other_health_insurance_premiums": 2.35,
+}
 
 
-def test_the_packaged_stage_start_pool_entries_are_unmeasured_and_say_why() -> None:
-    """Tracker task 2.6 · 5 (Anthony, 9 December 2026): pooled target
-    compilation and each pooled input run hold entries of their own, one for
-    each batch band, beside the release's stage entries; no pooled build has
-    reported, so they hold no figures. Target compilation's own entry, the
-    release stage's whole, stays as it is."""
+def test_the_packaged_stage_start_pool_entries_are_measured_for_the_batches_builds_use() -> (
+    None
+):
+    """Tracker tasks 2.6 · 5 and 4.1 · 1: pooled target compilation and each
+    pooled input run hold entries of their own, one for each batch band,
+    beside the release's stage entries. The release of 16 December 2026
+    measured them at 2,000 households; no full-size build has run larger
+    batches. Target compilation's own entry, the release stage's whole,
+    stays unpooled."""
     model = load_stage_cost_model()
-    for stage in STAGE_START_POOLS:
-        for size in (2_000, 5_000):
-            pool = _found(
+    for stage, worker_gib in STAGE_START_POOL_WORKER_GIB.items():
+        pools = {
+            size: _found(
                 model,
                 "us_fiscal_refresh",
                 stage,
                 run_kind="release",
                 maximum_batch_size=size,
             )
-            assert pool.pooled
-            assert pool.key.batch_band == batch_band(size)
-            assert not pool.measured
-            assert pool.readings == ()
-            assert "pool" in pool.unmeasured
+            for size in (2_000, 5_000)
+        }
+        _assert_measured_by(pools[2_000], POOLED_RELEASE_RUN, "pool_report")
+        worker = _figure(pools[2_000], "worker_peak")
+        assert round(worker.value / GIB, 2) == worker_gib, stage
+        _assert_unmeasured_for_large_batches(pools[5_000])
     compilation = _found(
         model, "us_fiscal_refresh", "target_compilation", run_kind="release"
     )

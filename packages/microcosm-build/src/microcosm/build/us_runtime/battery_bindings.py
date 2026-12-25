@@ -1158,11 +1158,33 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "nonconstant_required_columns": "nonconstant_required_columns",
             },
         ),
+        # The loaded Chronicle feed against the committed pin; a mismatch is
+        # a failure line (2.1 · 4).
+        USGateSpec(
+            check="us_ledger_feed_pin",
+            legacy_name="ledger_feed_pin",
+            gate="tool:_us_ledger_feed_pin_mismatches",
+            positional=("ledger_facts_sha256",),
+            arguments={
+                "manifest_sha256": "ledger_manifest_sha256",
+                "pin": "ledger_feed_pin",
+            },
+            returns="failures",
+        ),
         USGateSpec(
             check="us_esi_anchor_feed",
             legacy_name="esi_anchor_feed",
             gate="tool:us_esi_premiums_anchor_feed_mismatches",
             positional=("ledger_facts",),
+            returns="failures",
+        ),
+        # The compiled targets that --allow-unaged-dollar-targets let in
+        # (2.1 · 4).
+        USGateSpec(
+            check="us_dollar_target_aging",
+            legacy_name="dollar_target_aging",
+            gate="tool:_unaged_dollar_target_failures",
+            positional=("target_registry",),
             returns="failures",
         ),
         USGateSpec(
@@ -1456,9 +1478,9 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
         USGateSpec(
             check="us_qrf_tail_concentration",
             legacy_name="tail_concentration",
-            gate="tool:_qrf_tail_concentration_gate",
+            gate="tool:_qrf_tail_concentration_check",
             positional=(FRAME,),
-            arguments={"reviewed_exclusions": "qrf_tail_reviewed_exclusions"},
+            arguments={"base_dataset_sha256": "base_dataset_sha256"},
             returns="result_and_details",
             pinned=_tool_pins(
                 "US_QRF_TAIL_CONCENTRATION_TOP_K",

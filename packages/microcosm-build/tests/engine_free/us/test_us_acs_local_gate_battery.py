@@ -4,10 +4,11 @@
 ``tools/build_us_acs_local_release.py`` runs the ``local`` part of
 ``us/checks.json`` through ``check_run``: each place calls ``run_stage`` with
 its stage's name and evidence, and the run stops a step only where an entry
-blocks under the run's release-candidate status, condition and waivers. A
+blocks under the run's release-candidate status, condition and mode. A
 full build is a release candidate and a sample build is not; the block
-location applies on block_v1 staging; and ``--allow-esi-premium-gaps`` waives
-exactly the two ESI premium entries. Each step, whether it runs as its own
+location applies on block_v1 staging; and ``--checks`` sets the mode each
+step's checks run in: ``report`` records a failed stage and goes on. Each
+step, whether it runs as its own
 process or not, opens a check run of its own, carries the stages the earlier
 steps saved in ``<checkpoint dir>/check_results/<step>.json`` and saves its
 own when it completes. Finalize's stages wait for ``local.finalize``, whose
@@ -50,7 +51,6 @@ _ENTRIES = us_local_entries()
 _PART_STAGES = us_local_part_stages()
 _SPECS = part_check_specs("local")
 _STEPS = ("materialize", "calibrate", "finalize", "package")
-_ALLOW = "--allow-esi-premium-gaps"
 _ESI = ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor")
 _LOCATION = "us_local_block_location"
 
@@ -66,7 +66,7 @@ def _args(
     location: str = "legacy",
     sample_fraction: float = 1.0,
     max_households: int | None = None,
-    allow_esi_premium_gaps: bool = False,
+    checks: str = "enforce",
 ):
     orchestration: dict[str, object] = {"max_households": max_households}
     if location == "block_v1":
@@ -78,7 +78,7 @@ def _args(
         staging_h5=tmp_path / "staging.h5",
         staging_summary=summary,
         sample_fraction=sample_fraction,
-        allow_esi_premium_gaps=allow_esi_premium_gaps,
+        checks=checks,
     )
 
 
@@ -278,12 +278,13 @@ def test_a_rerun_step_that_stops_leaves_no_earlier_runs_stages(
 def test_a_rerun_finalize_is_the_one_package_finishes_on(
     tmp_path, monkeypatch, acs
 ) -> None:
-    # Run 1's finalize waived the ESI failures; run 2's finalize measured no
-    # failure. Package records run 2's stages.
+    # Run 1's finalize, under --checks report, recorded the ESI failure and
+    # went on; run 2's finalize measured no failure. Package records run 2's
+    # stages.
     stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
-    allowed = _args(tmp_path, allow_esi_premium_gaps=True)
+    reporting = _args(tmp_path, checks="report")
     for step in ("materialize", "calibrate", "finalize"):
-        run_step(acs, allowed, step)
+        run_step(acs, reporting, step)
     stand_in_gates(monkeypatch, "local", acs)
     args = _args(tmp_path)
     for step in ("finalize", "package"):
@@ -426,9 +427,9 @@ def test_an_injected_fault_is_decided_by_the_entrys_criticality(
             assert stage_status == "unreached", stage
 
 
-@pytest.mark.parametrize("allowed", [True, False])
-def test_the_allow_flag_waives_an_esi_failure_the_gate_measured(
-    tmp_path, monkeypatch, acs, allowed
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_checks_report_records_an_esi_failure_and_goes_on(
+    tmp_path, monkeypatch, acs, mode
 ) -> None:
     stand_in_gates(
         monkeypatch,
@@ -436,10 +437,10 @@ def test_the_allow_flag_waives_an_esi_failure_the_gate_measured(
         acs,
         failing={"us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"},
     )
-    args = _args(tmp_path, allow_esi_premium_gaps=allowed)
+    args = _args(tmp_path, checks=mode)
     for step in ("materialize", "calibrate"):
         run_step(acs, args, step)
-    if not allowed:
+    if mode == "enforce":
         # Both are evaluated before finalize stops on them.
         with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_signal\]"):
             run_step(acs, args, "finalize")
@@ -452,51 +453,62 @@ def test_the_allow_flag_waives_an_esi_failure_the_gate_measured(
     for step in ("finalize", "package"):
         run_step(acs, args, step)
     part = _results(acs, args)
-    assert part["stopped_at"] is None
-    assert part["run"]["waivers"] == {entry_id: [_ALLOW] for entry_id in _ESI}
+    assert (part["finished"], part["stopped_at"]) == (True, None)
+    assert part["run"]["mode"] == "report"
+    assert part["run"]["waivers"] == {}
     for entry_id in _ESI:
         row = _outcomes(part)[entry_id]
+        # Recorded as failed, and as blocking an enforcing run.
         assert (row["status"], row["blocking"], row["waived"]) == (
             "failed",
-            False,
             True,
+            False,
         )
 
 
-def test_each_step_applies_the_waivers_its_own_flags_give(
-    tmp_path, monkeypatch, acs
-) -> None:
-    # Finalize ran with the flag and went on past the failed ESI checks; a
-    # package run without it stops on the stages finalize saved, as its own
-    # check of the gate summary does.
+def test_each_step_runs_its_checks_in_its_own_mode(tmp_path, monkeypatch, acs) -> None:
+    # Finalize ran under --checks report and went on past the failed ESI
+    # check; a package run that enforces stops on the stages finalize saved,
+    # as its own check of gate_summary.json does.
     stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
-    allowed = _args(tmp_path, allow_esi_premium_gaps=True)
+    reporting = _args(tmp_path, checks="report")
     for step in ("materialize", "calibrate", "finalize"):
-        run_step(acs, allowed, step)
+        run_step(acs, reporting, step)
     with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_signal\]"):
         run_step(acs, _args(tmp_path), "package")
-    part = _results(acs, allowed)
+    part = _results(acs, reporting)
     assert part["stopped_at"] == "local.esi_premiums_signal"
-    assert part["run"]["waivers"] == {}
+    assert part["run"]["mode"] == "enforce"
 
 
-def test_the_allow_flag_does_not_excuse_an_esi_gate_that_could_not_measure(
-    tmp_path, monkeypatch, acs
+def test_a_step_under_checks_report_prints_the_stages_that_failed(
+    tmp_path, monkeypatch, acs, capsys
 ) -> None:
-    stand_in_gates(monkeypatch, "local", acs)
-
-    def crashes(*args, **kwargs):
-        raise KeyError("employer_sponsored_insurance_premiums")
-
-    monkeypatch.setitem(vars(acs), "acs_local_esi_premium_signal_gate", crashes)
-    args = _args(tmp_path, allow_esi_premium_gaps=True)
+    stand_in_gates(monkeypatch, "local", acs, failing={"us_local_esi_premiums_signal"})
+    args = _args(tmp_path, checks="report")
     for step in ("materialize", "calibrate"):
         run_step(acs, args, step)
-    with pytest.raises(SystemExit, match=r"\[us_local_esi_premiums_signal\]"):
-        run_step(acs, args, "finalize")
-    row = _outcomes(_results(acs, args))["us_local_esi_premiums_signal"]
-    assert (row["status"], row["waived"], row["blocking"]) == ("failed", False, True)
-    assert "evaluation_error" in row["details"]
+    capsys.readouterr()
+
+    def finalize(args):
+        results: list = []
+        for stage in _stages(acs, args, "finalize"):
+            run_place(acs, "finalize", stage, results)
+        acs._decide_finalize_stages(hint="finalize: see gate_summary.json.")
+
+    acs._local_gate_stage("finalize")(finalize)(args)
+    printed = capsys.readouterr().out
+    assert (
+        "--checks report: the finalize step's checks failed at stage(s) "
+        "local.esi_premiums_signal; the step goes on:"
+    ) in printed
+    assert "  - [us_local_esi_premiums_signal] " in printed
+    run_step(acs, args, "package")
+    printed = capsys.readouterr().out
+    assert (
+        "--checks report: the local part's checks failed at stage(s) "
+        "local.esi_premiums_signal; package goes on"
+    ) in printed
 
 
 def test_a_full_build_is_a_release_candidate_and_a_sample_build_is_not(

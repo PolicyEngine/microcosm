@@ -153,6 +153,11 @@ PART_PINS: dict[str, dict[str, str]] = {
         # fits are entries of their own.
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): seven
+        # entries are no longer waivable, the notes that named a removed option
+        # say what happens now (the QRF tail entry's name the committed list),
+        # and the feed-pin and dollar-target-aging entries are added, each
+        # waivable by its kept setting.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
         # Moved by 2.1 · 5: the exact-k frozen-register fit left for the
@@ -160,13 +165,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # parameter, and the final Medicaid measurement's two guard lines and
         # the QRF tail register's match became entries.
         "gates_manifest_sha256": (
-            "376be453eacd4ac02c705a019f421c1357ec5c1a2fa8f238f2d3d17f58b6f8d8"
+            "182ab390eda04b0bf03dbef6939edcc91d91df66c288a16b422fd5d21060a46e"
         ),
         "policy_sha256": (
-            "b926969c7c7d963a43ca1807c5ead6a2c95ea4c414017b77dbeb5cd8826d175e"
+            "6448eecc48e7068be6ee01037b9380bc81ea1a0de1c11eb493057f618535070c"
         ),
         "spec_fingerprint": (
-            "aa3f691faf73e0cf7a981649915d82dd3372c7eb6895ee0a9c68d8c84bf63e13"
+            "358783be3de12f8d1f96c761301d67196cdb63e4dd4c8f984d8cb0990e8ab4b6"
         ),
     },
     "national_release": {
@@ -224,18 +229,21 @@ PART_PINS: dict[str, dict[str, str]] = {
         # share band leaving it (review of #2135).
         # Moved by each entry naming its own check, with no check parameter.
         # Moved by each entry running at its part's own stage (microcosm#2172).
+        # Moved by the removal of the waiver options (microcosm#2285): the two
+        # ESI premium entries are no longer waivable, and their notes no longer
+        # name a removed option.
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
         # Moved by 2.1 · 5: finalize's calibration and consumer-readiness
         # entries, and the district ESS entry's notes.
         "gates_manifest_sha256": (
-            "a7fc76bcbbaee8c6d26661a0ec2b933d8c09a8847076f92cefbf65dde48d8e1d"
+            "da39da1d28e338ed07498e826750168c5be7404fce7e06ff77934cbac7db36d7"
         ),
         "policy_sha256": (
-            "b3b6c7952468b55c3f93f035d53afacbc0ab9e7eda89b2bd6a57ccaecd610181"
+            "87db385a1bd316ecf8965a79d02c8c41856d82fbe5ef13ed8f1c4577422d0c22"
         ),
         "spec_fingerprint": (
-            "f0f19c2f46d69a743b271491923358f0ee0fe737c8c2f001b6b34f3fa98c54b6"
+            "24108842fb6a3a56061af9b71609863b51c52b807593328525c9e2b930cc5816"
         ),
     },
 }
