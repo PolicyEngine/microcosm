@@ -894,9 +894,8 @@ def test_a_national_annual_build_carries_its_base_build_s_new_files(
     artifact_root: Path,  # noqa: F811
 ) -> None:
     """An annual build carries its base build's files unchanged, the two new
-    files among them, which name the base build: the contract leaves them as
-    it leaves the base build's certification record, which the base's own
-    contract checked."""
+    files among them, which name the base build; the contract checks the
+    copied report against the base build, not against the annual one."""
 
     _ship_new_files(national_build, "us_national")
     annual = annual_build_folder_of(national_build, artifact_root)
@@ -908,14 +907,109 @@ def test_a_national_annual_build_carries_its_base_build_s_new_files(
 def test_a_local_annual_build_carries_its_base_build_s_new_files(
     tmp_path: Path,
 ) -> None:
-    """The local-annual release, likewise, for a local-area base build."""
+    """The local-annual release, likewise, for a local-area base build that
+    ships the new files in place of ``gate_summary.json``."""
 
     local = local_build_folder(tmp_path)
+    _leave_out_what_the_new_files_replace(local, "us_local")
     _ship_new_files(local, "us_local")
+    assert not (local / "gate_summary.json").exists()
     annual = local_annual_build_folder_of(local, tmp_path)
     assert (annual / "verification_report.json").is_file()
 
     assert validate_release_dir(annual, artifact_root=tmp_path) == []
+
+
+def _change_the_copied_check_results(annual: Path) -> None:
+    """Give the annual folder's ``check_results.json`` other bytes, listed with
+    their own SHA-256, so it is no longer the file the copied report covers."""
+
+    path = annual / "check_results.json"
+    path.write_bytes(path.read_bytes() + b"\n")
+    manifest_path = annual / "release_manifest.json"
+    manifest = _read_json(manifest_path)
+    manifest["artifacts"]["check_results"]["sha256"] = _file_digest(path)
+    _write_json(manifest_path, manifest)
+    _refresh_ledger(annual)
+
+
+@pytest.mark.parametrize(
+    ("ship", "after", "expected"),
+    [
+        pytest.param(
+            {"edit_report": _fail_the_build_group},
+            None,
+            "verification_report.json groups.build.verdict is 'failed'",
+            id="base_build_failed",
+        ),
+        pytest.param(
+            {"edit_report": _set("build", value="another-build")},
+            None,
+            "verification_report.json build 'another-build' is not the base build",
+            id="another_base_build",
+        ),
+        pytest.param(
+            {"edit_report": _set("release", value=US_LOCAL_RELEASE_ID)},
+            None,
+            f"verification_report.json release {US_LOCAL_RELEASE_ID!r} is not "
+            "'microcosm-us-2024-national'",
+            id="another_base_release",
+        ),
+        pytest.param(
+            {},
+            _change_the_copied_check_results,
+            "verification_report.json check_results.sha256 is not the SHA-256",
+            id="check_results_changed",
+        ),
+        pytest.param(
+            {"listed": ("check_results",)},
+            None,
+            "lists 'check_results.json' without 'verification_report.json'",
+            id="report_not_listed",
+        ),
+    ],
+)
+def test_an_annual_build_s_copied_report_must_show_its_base_build_passed(
+    national_build: Path,  # noqa: F811
+    artifact_root: Path,  # noqa: F811
+    ship: dict,
+    after: Callable[[Path], None] | None,
+    expected: str,
+) -> None:
+    """An annual build may be assembled from a base folder that was never
+    uploaded, so its copy of the base's report must still name the base
+    build, cover the check results beside it, and record that the base's
+    build group passed."""
+
+    _ship_new_files(national_build, "us_national", **ship)
+    annual = annual_build_folder_of(national_build, artifact_root)
+    if after is not None:
+        after(annual)
+
+    with pytest.raises(ReleaseContractError) as refusal:
+        validate_release_dir(annual, artifact_root=artifact_root)
+    assert any(expected in failure for failure in refusal.value.failures), (
+        refusal.value.failures
+    )
+
+
+def test_a_local_annual_build_of_a_failed_base_build_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The local-annual release, likewise: a base whose report failed, and
+    which ships no ``gate_summary.json``, gives no passing annual build."""
+
+    local = local_build_folder(tmp_path)
+    _leave_out_what_the_new_files_replace(local, "us_local")
+    _ship_new_files(local, "us_local", edit_report=_fail_the_build_group)
+    annual = local_annual_build_folder_of(local, tmp_path)
+
+    with pytest.raises(ReleaseContractError) as refusal:
+        validate_release_dir(annual, artifact_root=tmp_path)
+    assert any(
+        "verification_report.json groups.build.verdict is 'failed'" in failure
+        for failure in refusal.value.failures
+    ), refusal.value.failures
 
 
 def _rename_artifact(folder: Path, key: str, new_key: str) -> None:
