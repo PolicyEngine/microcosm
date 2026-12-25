@@ -154,12 +154,20 @@ def test_the_pension_step_adds_its_own_binding_only_with_tax(
         assert nodes[name] == old[name]
     new = nodes["be.encode.work"]
     assert new["params"]["rulespec_paths"] == [row["rulespec_path"] for row in others]
-    # The tax adds 12 defaults of its own and 37 for rules that its results don't need. The rest
+    # The tax adds 12 defaults of its own and 35 for rules that its results don't need. The rest
     # of what its file reads is encoded already, or comes from another node.
     names = {item["column"] for item in new["outputs"]}
-    assert len(names - {i["column"] for i in old["be.encode.work"]["outputs"]}) == (
-        49 if amounts else 0
-    )
+    names -= {item["column"] for item in old["be.encode.work"]["outputs"]}
+    assert len(names) == (47 if amounts else 0)
+    # The six inputs of the credit for low self-employment income aren't among them. The
+    # corrections of the work file supply them: four real columns and two defaults.
+    credit = {
+        row["input"]
+        for row in merged["axiom_input_closure.json"]["entries"]
+        if row["input"].startswith("belgium_pit_article_289ter_")
+    }
+    assert len(credit) == 6
+    assert not names & credit
 
 
 def test_switch_on_says_who_set_the_income_defaults(merged):
