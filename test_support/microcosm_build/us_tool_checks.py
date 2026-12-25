@@ -267,7 +267,8 @@ def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> N
 
     A check in ``failing`` fails with one line; a refusal-style check
     raises its refusal instead. A name in ``failing`` that no entry of the
-    part names is refused.
+    part names is refused. A function that reads an argument from the frame
+    (``frame_arguments``) gives nothing, because the frame may be a stand-in.
     """
 
     from microcosm.build.gates import GateResult
@@ -307,3 +308,6 @@ def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> N
                 return _value
 
         monkeypatch.setitem(target, name, gate)
+        for reference in spec.frame_arguments.values():
+            reader, reader_name = gate_namespace(tool, reference)
+            monkeypatch.setitem(reader, reader_name, lambda _frame: ())
