@@ -767,18 +767,19 @@ entries:
           postpartum people, whom Medicaid's work requirement exempts.
       - programs: [state_benefits]
         verdict: known_bias
-        direction: understates
+        direction: mixed
         via: [medicaid]
         note: >-
           From 2027, for very few Colorado couples: a spouse whose unit loses all its
           SNAP loses the pass-through, and Medicaid with it, which lowers the other
-          spouse's Old Age Pension (co_adult_financial_medicaid_enrolled). The other
-          routes don't move. SNAP receipt confers eligibility for California CARE, and
-          Los Angeles's EZ-SAVE counts SNAP as income, but both discount an electricity
-          or gas expense, which no stage writes, so they pay nothing on these files. The
-          state supplements to SSI that require Medicaid enrollment go to aged, blind or
-          disabled people, and are calculated without the SNAP pass-through
-          (medicaid_enrolled_for_ssi_state_supplement).
+          spouse's Old Age Pension (co_adult_financial_medicaid_enrolled). It goes the
+          other way where SNAP appears at False (the SNAP note above) and gives the
+          spouse Medicaid. The other routes don't move. SNAP receipt confers eligibility
+          for California CARE, and Los Angeles's EZ-SAVE counts SNAP as income, but both
+          discount an electricity or gas expense, which no stage writes, so they pay
+          nothing on these files. The state supplements to SSI that require Medicaid
+          enrollment go to aged, blind or disabled people, and are calculated without the
+          SNAP pass-through (medicaid_enrolled_for_ssi_state_supplement).
       - programs: [ctc, eitc, general_assistance, housing_assistance, ssi, tanf]
         verdict: harmless
         note: >-
