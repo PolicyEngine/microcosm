@@ -1,0 +1,165 @@
+{
+"p0": {
+"runs": [
+{
+"n": "z01",
+"t": "",
+"y": 2026,
+"blocks": 3,
+"full": true,
+"raw": true,
+"taxes": true
+},
+{
+"n": "z02",
+"t": "bcdeh",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z03",
+"t": "bcdef",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z04",
+"t": "k",
+"y": 2026,
+"blocks": 3,
+"taxes": true
+}
+]
+},
+"p1": {
+"runs": [
+{
+"n": "z05",
+"t": "bcdehkv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z06",
+"t": "bcdefkv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z07",
+"t": "bcdeghkmov",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z08",
+"t": "g",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p2": {
+"runs": [
+{
+"n": "z09",
+"t": "",
+"y": 2024,
+"blocks": 12,
+"full": true
+}
+]
+},
+"p3": {
+"runs": [
+{
+"n": "z10",
+"t": "bcdeh",
+"y": 2024,
+"blocks": 12
+}
+]
+},
+"p4": {
+"runs": [
+{
+"n": "z11",
+"t": "bcdef",
+"y": 2024,
+"blocks": 12
+}
+]
+},
+"p5": {
+"runs": [
+{
+"n": "z12",
+"t": "bcdehkmov",
+"y": 2024,
+"blocks": 12
+}
+]
+},
+"p6": {
+"runs": [
+{
+"n": "z13",
+"t": "bcdehmouv",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z14",
+"t": "bcdefmouv",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p7": {
+"runs": [
+{
+"n": "z15",
+"t": "bcdehmouvxy",
+"y": 2026,
+"blocks": 3
+},
+{
+"n": "z16",
+"t": "bcdefmouvxy",
+"y": 2026,
+"blocks": 3
+}
+]
+},
+"p8": {
+"runs": [
+{
+"n": "z17",
+"t": "bcdehkmov",
+"y": 2026,
+"blocks": 3,
+"change": {
+"gov.irs.credits.ctc.amount.arpa[0].amount": 3600,
+"gov.irs.credits.ctc.amount.arpa[1].amount": 3000,
+"gov.irs.credits.ctc.amount.base[1].threshold": 18,
+"gov.irs.credits.ctc.phase_out.arpa.in_effect": true,
+"gov.irs.credits.ctc.refundable.fully_refundable": true
+}
+},
+{
+"n": "z18",
+"t": "bcdefkmov",
+"y": 2026,
+"blocks": 3,
+"change": {
+"gov.irs.credits.ctc.amount.arpa[0].amount": 3600,
+"gov.irs.credits.ctc.amount.arpa[1].amount": 3000,
+"gov.irs.credits.ctc.amount.base[1].threshold": 18,
+"gov.irs.credits.ctc.phase_out.arpa.in_effect": true,
+"gov.irs.credits.ctc.refundable.fully_refundable": true
+}
+}
+]
+}
+}
