@@ -44,6 +44,7 @@ from microcosm.build.us_runtime.immigration import (
     _derive_immigration_status,
     _pew_unauthorized_rows,
     us_immigration_controls,
+    us_immigration_humanitarian_draw_mask,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.fragmented_tables import (
@@ -143,10 +144,13 @@ def _acs_population() -> list[dict[str, object]]:
 
 
 def _asec_population() -> list[dict[str, object]]:
-    """100 donor persons, 7% non-citizen, already labelled by the donor."""
+    """100 donor persons, 7% non-citizen, already labelled by the donor.
+
+    The donor's cards follow the status, as the national base writes them.
+    """
 
     lpr = {
-        "ssn_card_type": "OTHER_NON_CITIZEN",
+        "ssn_card_type": "NON_CITIZEN_VALID_EAD",
         "immigration_status_str": "LEGAL_PERMANENT_RESIDENT",
     }
     mexico = {"PENATVTY": 303}
@@ -398,11 +402,12 @@ def test_citizenship_is_measured_from_cit() -> None:
         {"YOEP": 1981},
     ],
 )
-def test_acs_legal_status_indicators_mark_other_non_citizen(indicator) -> None:
+def test_acs_legal_status_indicators_mark_a_green_card_holder(indicator) -> None:
     result = _filled(_with_extra_acs_person(**indicator))
     person = result.table("person")
-    assert person["ssn_card_type"].iloc[-2] == "OTHER_NON_CITIZEN"
     assert person["immigration_status_str"].iloc[-2] == "LEGAL_PERMANENT_RESIDENT"
+    # The card follows that status.
+    assert person["ssn_card_type"].iloc[-2] == "NON_CITIZEN_VALID_EAD"
 
 
 @pytest.mark.parametrize(
@@ -432,7 +437,8 @@ def test_non_indicators_leave_a_non_worker_undocumented(non_indicator) -> None:
 @pytest.mark.parametrize("esr", [1, 2, 3])
 def test_a_civilian_labor_force_esr_is_a_worker_not_an_indicator(esr) -> None:
     """ESR 1-3 is not the Armed Forces indicator (4/5): the person stays in
-    the residual pool, where the kernel counts them as a worker."""
+    the residual pool, where the kernel counts them as a worker. The capacity
+    tells the two apart; a documented person's card is the permit's too."""
 
     _, before = with_acs_local_immigration_inputs(_frame(), seed=0, time_period=PERIOD)
     result, after = with_acs_local_immigration_inputs(
@@ -621,9 +627,9 @@ def test_draw_keys_are_unique_across_households_sharing_sporder() -> None:
     # they would share one draw and spill all-or-nothing.
     result = _filled(frame)
     after = result.table("person")
-    workers = _acs(result) & (after["WAGP"].fillna(0) > 0) & after["CIT"].eq(5)
+    workers = _acs(result) & after["ESR"].eq(1) & after["CIT"].eq(5)
     residual = after.loc[workers, "ssn_card_type"]
-    assert set(residual) == {"NONE", "NON_CITIZEN_VALID_EAD", "OTHER_NON_CITIZEN"}
+    assert set(residual) == {"NONE", "NON_CITIZEN_VALID_EAD"}
 
 
 def test_acs_rows_target_the_donor_residual() -> None:
@@ -855,6 +861,23 @@ def test_a_donor_without_worker_or_student_columns_is_refused() -> None:
         )
 
 
+#: A receipt's entry for cards that follow the status, as the stage writes it.
+_CARD_STEP = {
+    "card_follows_status": {
+        "statuses": [
+            "LEGAL_PERMANENT_RESIDENT",
+            "REFUGEE",
+            "ASYLEE",
+            "DEPORTATION_WITHHELD",
+            "CONDITIONAL_ENTRANT",
+            "COFA_RESIDENT",
+            "TPS",
+        ],
+        "older_cards": 0,
+    }
+}
+
+
 def _status(control: float, donor: float, assigned: float) -> dict[str, float]:
     return {
         "control": control,
@@ -915,12 +938,17 @@ def _status(control: float, donor: float, assigned: float) -> dict[str, float]:
     ],
 )
 def test_receipt_failures_name_a_target_that_is_not_the_residual(controls, match):
-    receipt = {"issue": "microcosm#1020"}
+    receipt = {"issue": "microcosm#1020", **_CARD_STEP}
     if controls is not None:
         receipt["controls"] = controls
     failures = acs_local_immigration_receipt_failures(receipt)
     assert failures
     assert any(match in failure for failure in failures), failures
+    # Without the card entry the same faults are named, after its own.
+    del receipt["card_follows_status"]
+    both = acs_local_immigration_receipt_failures(receipt)
+    assert both[0].startswith("card_follows_status is missing")
+    assert both[1:] == failures
 
 
 def _draw_entry(target: float, donor: float, assigned: float) -> dict[str, float]:
@@ -995,7 +1023,9 @@ def test_receipt_failures_name_a_humanitarian_target_that_is_not_the_residual(
     controls = _receipt_controls(humanitarian)
     if humanitarian is None:
         del controls["humanitarian"]
-    failures = acs_local_immigration_receipt_failures({"controls": controls})
+    failures = acs_local_immigration_receipt_failures(
+        {"controls": controls, **_CARD_STEP}
+    )
     assert failures
     assert any(match in failure for failure in failures), failures
     valid = _receipt_controls(
@@ -1004,7 +1034,9 @@ def test_receipt_failures_name_a_humanitarian_target_that_is_not_the_residual(
             "tps:venezuela": _draw_entry(6e5, 2e5, 4e5),
         }
     )
-    assert acs_local_immigration_receipt_failures({"controls": valid}) == []
+    assert (
+        acs_local_immigration_receipt_failures({"controls": valid, **_CARD_STEP}) == []
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1053,7 +1085,7 @@ def _humanitarian_frame() -> Frame:
             "PRCITSHP": 5,
             "PEINUSYR": 28,
             "PENATVTY": 412,
-            "ssn_card_type": "OTHER_NON_CITIZEN",
+            "ssn_card_type": "NON_CITIZEN_VALID_EAD",
             "immigration_status_str": "REFUGEE",
         },
     ]
@@ -1117,7 +1149,7 @@ def test_humanitarian_draws_target_the_donor_residual_per_draw(monkeypatch):
         "LEGAL_PERMANENT_RESIDENT",
         "REFUGEE",
     ]
-    assert congolese["ssn_card_type"].eq("OTHER_NON_CITIZEN").all()
+    assert congolese["ssn_card_type"].eq("NON_CITIZEN_VALID_EAD").all()
     # TPS holders stay inside Pew's universe; refugees do not.
     unauthorized = _pew_unauthorized_rows(person)
     assert unauthorized[person.index.get_indexer(venezuelan.index)].all()
@@ -1130,50 +1162,246 @@ def test_humanitarian_draws_target_the_donor_residual_per_draw(monkeypatch):
     assert achieved["refugee"]["population"] == pytest.approx(3 * U)
 
 
-def test_a_donor_whose_card_followed_its_status_leaves_the_acs_rows_alone(
+def _with_older_donor_cards(frame: Frame) -> Frame:
+    """The frame with its donor rows labelled before the card followed the status."""
+
+    person = frame.table("person").copy()
+    older = person[TAG].eq(ASEC_PUF_DONOR_SPINE) & person[
+        "immigration_status_str"
+    ].isin(["LEGAL_PERMANENT_RESIDENT", "REFUGEE"])
+    assert older.sum() >= 4
+    person.loc[older, "ssn_card_type"] = "OTHER_NON_CITIZEN"
+    return _with_person(frame, person)
+
+
+def test_an_older_donor_gives_the_same_acs_labels_and_a_failing_gate(
     monkeypatch,
 ) -> None:
-    """The national base writes the permit card's value for green card holders,
-    refugees and the other statuses that allow work. The state stage must read
-    such a donor as before: the same delivered counts, so the same ACS labels,
-    and a passing gate over both spines."""
+    """The stage counts a donor by its status, so cards from before the last step
+    give the same delivered counts and the same ACS labels. But the stage never
+    rewrites a donor row, so the file would mix both kinds of card: the receipt
+    says so, the release tool refuses it, and the gate stops the staging run."""
 
     _install_controls(monkeypatch, _controls(humanitarian=_DRAWS))
-    before = _humanitarian_frame()
+    current = _humanitarian_frame()
     # One donor green card holder came young, inside the DACA cohort.
-    person = before.table("person").copy()
-    young = person.index[person["ssn_card_type"].eq("OTHER_NON_CITIZEN")][0]
+    person = current.table("person").copy()
+    young = person.index[
+        person["immigration_status_str"].eq("LEGAL_PERMANENT_RESIDENT")
+    ][0]
     person.loc[young, ["PEINUSYR", "age"]] = [19.0, 29.0]
-    before = _with_person(before, person)
-    donor = person[TAG].eq(ASEC_PUF_DONOR_SPINE)
-    follows = donor & person["ssn_card_type"].eq("OTHER_NON_CITIZEN")
-    relabelled = person.copy()
-    relabelled.loc[follows, "ssn_card_type"] = "NON_CITIZEN_VALID_EAD"
-    assert set(person.loc[follows, "immigration_status_str"]) == {
-        "LEGAL_PERMANENT_RESIDENT",
-        "REFUGEE",
-    }
+    current = _with_person(current, person)
 
     results, receipts = zip(
         *(
             with_acs_local_immigration_inputs(frame, seed=7, time_period=PERIOD)
-            for frame in (before, _with_person(before, relabelled))
+            for frame in (_with_older_donor_cards(current), current)
         ),
         strict=True,
     )
     assert receipts[0].pop("assigned_sha256") != receipts[1].pop("assigned_sha256")
+    steps = [receipt["card_follows_status"] for receipt in receipts]
+    assert steps[0] == {**steps[1], "older_cards": 5}
+    assert steps[1] == _CARD_STEP["card_follows_status"]
+    assert acs_local_immigration_receipt_failures(receipts[0]) == [
+        "card_follows_status.older_cards is 5, not 0: people keep a card from "
+        "before it followed the status"
+    ]
+    assert acs_local_immigration_receipt_failures(receipts[1]) == []
+    for receipt in receipts:
+        del receipt["card_follows_status"]
     assert receipts[0] == receipts[1]
     acs = _acs(results[0])
     for column in (*LABELS, YEARS):
         old, new = (result.table("person")[column] for result in results)
         assert old[acs].equals(new[acs])
-    assert (
-        results[1].table("person").loc[follows, "ssn_card_type"]
-        == "NON_CITIZEN_VALID_EAD"
-    ).all()
-    for result in results:
-        gate = acs_local_immigration_signal_gate(result, time_period=PERIOD)
-        assert gate.passed, gate.failures
+
+    older, right = (
+        acs_local_immigration_signal_gate(result, time_period=PERIOD)
+        for result in results
+    )
+    assert right.passed, right.failures
+    (failure,) = older.failures
+    assert failure.startswith(
+        f"{ASEC_PUF_DONOR_SPINE}: 5 person(s) hold the ssn_card_type "
+        "OTHER_NON_CITIZEN with a status that allows work by itself"
+    )
+    assert "Label a new national base" in failure
+    assert "run staging again" in failure
+
+
+# --------------------------------------------------------------------------
+# The card follows the status (step 7 of the immigration stage's method)
+# --------------------------------------------------------------------------
+
+#: Every status the stage can give an ACS person: the person, the status, the
+#: card as assigned and the card the stage writes. Written from the law and the
+#: cohorts' texts, not from the stage's list: green card holders, refugees,
+#: people granted asylum or withholding and TPS holders may work because of the
+#: status (8 CFR 274a.12(a)); everybody else needs a permit.
+_ASSIGNED_AND_WRITTEN = (
+    # Medicaid is a legal-status indicator.
+    ({"YOEP": 2021, "HINS4": 1}, "LEGAL_PERMANENT_RESIDENT", "OTHER", "VALID"),
+    ({"POBP": 412, "YOEP": 2023, "HINS4": 1}, "REFUGEE", "OTHER", "VALID"),
+    ({"POBP": 207, "YOEP": 2021, "HINS4": 1}, "ASYLEE", "OTHER", "VALID"),
+    ({"YOEP": 2015, "HINS4": 1}, "DEPORTATION_WITHHELD", "OTHER", "VALID"),
+    ({"POBP": 248, "YOEP": 2021, "HINS4": 1}, "TPS", "OTHER", "VALID"),
+    # Permit holders, whatever the status, keep the permit card.
+    ({"POBP": 248, "YOEP": 2021}, "TPS", "VALID", "VALID"),
+    ({"POBP": 164, "YOEP": 2023}, "PAROLED_ONE_YEAR", "VALID", "VALID"),
+    ({"YOEP": 2021, "ESR": 1}, "LEGAL_PERMANENT_RESIDENT", "VALID", "VALID"),
+    ({"YOEP": 2005, "AGEP": 29, "ESR": 1}, "DACA", "VALID", "VALID"),
+    # Parolees and Cuban/Haitian entrants without one keep the other card.
+    ({"POBP": 164, "YOEP": 2023, "HINS4": 1}, "PAROLED_ONE_YEAR", "OTHER", "OTHER"),
+    ({"POBP": 327, "HINS4": 1}, "CUBAN_HAITIAN_ENTRANT", "OTHER", "OTHER"),
+    ({"POBP": 332, "HINS4": 1}, "CUBAN_HAITIAN_ENTRANT", "OTHER", "OTHER"),
+    ({"YOEP": 2021}, "UNDOCUMENTED", "NONE", "NONE"),
+    ({"CIT": 4, "YOEP": 2000}, "CITIZEN", "CITIZEN", "CITIZEN"),
+    ({"CIT": 1, "YOEP": np.nan, "POBP": 6}, "CITIZEN", "CITIZEN", "CITIZEN"),
+)
+_CARDS = {"OTHER": "OTHER_NON_CITIZEN", "VALID": "NON_CITIZEN_VALID_EAD"}
+_EVERY_DRAW = tuple(
+    HumanitarianDraw(
+        category=category,
+        origin=origin,
+        status=status,
+        target=1_000 * U,
+        source=f"https://example.com/{category}",
+    )
+    for category, origin, status in (
+        ("paroled_one_year", "ukraine", "PAROLED_ONE_YEAR"),
+        ("refugee", None, "REFUGEE"),
+        ("asylee", None, "ASYLEE"),
+        ("deportation_withheld", None, "DEPORTATION_WITHHELD"),
+        ("tps", "other_designated", "TPS"),
+    )
+)
+
+
+def _with_and_without_the_card_step(
+    frame: Frame, controls: ImmigrationControls, *, seed: int = 0
+) -> tuple[tuple[Frame, dict, object], tuple[Frame, dict, object]]:
+    """The stage's result, receipt and gate, with the last step and without it."""
+
+    runs = []
+    for step in (True, False):
+        with pytest.MonkeyPatch.context() as patch:
+            _install_controls(patch, controls)
+            if not step:
+                patch.setattr(
+                    acs_local_immigration,
+                    "_ssn_card_type_by_status",
+                    lambda card, status: np.array(card, dtype=object),
+                )
+            result, receipt = with_acs_local_immigration_inputs(
+                frame, seed=seed, time_period=PERIOD
+            )
+            gate = acs_local_immigration_signal_gate(result, time_period=PERIOD)
+        runs.append((result, receipt, gate))
+    return runs[0], runs[1]
+
+
+def test_the_card_follows_every_status_that_allows_work_and_no_other() -> None:
+    people, statuses, assigned, written = zip(*_ASSIGNED_AND_WRITTEN, strict=True)
+    rows = [row for person in people for row in (_noncitizen(**person), {})]
+    national = _packaged().undocumented
+    controls = _controls(
+        # No room for an undocumented worker: every ACS one spills to a permit.
+        dataclasses.replace(national, workers=1.0),
+        _EVERY_DRAW,
+    )
+    (result, receipt, _), (before, _, _) = _with_and_without_the_card_step(
+        _frame(acs_rows=rows), controls
+    )
+    acs = _acs(result)
+    labels = result.table("person").loc[acs, list(LABELS)].iloc[::2]
+    old = before.table("person").loc[acs, list(LABELS)].iloc[::2]
+    assert tuple(labels["immigration_status_str"]) == statuses
+    assert tuple(old["immigration_status_str"]) == statuses
+    assert [_CARDS.get(card, card) for card in assigned] == list(old["ssn_card_type"])
+    assert [_CARDS.get(card, card) for card in written] == list(labels["ssn_card_type"])
+    assert receipt["card_follows_status"] == _CARD_STEP["card_follows_status"]
+
+
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [
+        ("LEGAL_PERMANENT_RESIDENT", True),
+        ("REFUGEE", True),
+        ("ASYLEE", True),
+        ("DEPORTATION_WITHHELD", True),
+        ("CONDITIONAL_ENTRANT", True),
+        ("COFA_RESIDENT", True),
+        ("TPS", True),
+        ("CUBAN_HAITIAN_ENTRANT", False),
+        ("PAROLED_ONE_YEAR", False),
+    ],
+)
+def test_a_donor_with_a_card_from_before_the_step_is_refused(status, refused) -> None:
+    """One person is enough. The message names the status and says what to do.
+    The other card is right for a status that needs a permit of its own."""
+
+    donor = _donor()
+    person = donor.table("person").copy()
+    row = person.index[-1]
+    person["immigration_status_str"] = person["immigration_status_str"].mask(
+        person.index == row, status
+    )
+    person.loc[row, "ssn_card_type"] = "NON_CITIZEN_VALID_EAD"
+    require_acs_local_immigration_donor(
+        _with_person(donor, person.copy()), time_period=PERIOD
+    )
+    person.loc[row, "ssn_card_type"] = "OTHER_NON_CITIZEN"
+    older = _with_person(donor, person)
+    if not refused:
+        require_acs_local_immigration_donor(older, time_period=PERIOD)
+        return
+    with pytest.raises(ValueError) as refusal:
+        require_acs_local_immigration_donor(older, time_period=PERIOD)
+    message = str(refusal.value)
+    assert message.startswith("1 donor person(s) hold the ssn_card_type")
+    assert f"({status})" in message
+    assert "Label a new national base with the current code" in message
+    assert "run staging again" in message
+
+
+@pytest.mark.parametrize("dtype", [object, "string"])
+def test_the_step_reads_either_string_storage(dtype) -> None:
+    frame = _with_extra_acs_person(HINS4=1)
+    person = frame.table("person").copy()
+    person[list(LABELS)] = person[list(LABELS)].astype(dtype)
+    result, receipt = with_acs_local_immigration_inputs(
+        _with_person(frame, person), seed=0, time_period=PERIOD
+    )
+    after = result.table("person")
+    assert after["ssn_card_type"].iloc[-2] == "NON_CITIZEN_VALID_EAD"
+    assert receipt["card_follows_status"]["older_cards"] == 0
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (None, "card_follows_status is missing (a staging run from before"),
+        ({"older_cards": 3}, "card_follows_status.older_cards is 3, not 0"),
+        ({"older_cards": None}, "card_follows_status.older_cards is None, not 0"),
+        ({"older_cards": False}, "card_follows_status.older_cards is False, not 0"),
+        ({"statuses": ["REFUGEE"]}, "card_follows_status.statuses is not the"),
+        ({"statuses": None}, "card_follows_status.statuses is not the"),
+    ],
+    ids=["before-the-step", "older-cards", "no-count", "boolean", "short-list", "none"],
+)
+def test_a_receipt_that_does_not_show_the_step_is_refused(change, reason) -> None:
+    """The targets of a staging run from before the step are the same, so only
+    this entry tells it from a current one."""
+
+    _, receipt = with_acs_local_immigration_inputs(_frame(), seed=0, time_period=PERIOD)
+    assert acs_local_immigration_receipt_failures(receipt) == []
+    if change is None:
+        del receipt["card_follows_status"]
+    else:
+        receipt["card_follows_status"].update(change)
+    (failure,) = acs_local_immigration_receipt_failures(receipt)
+    assert failure.startswith(reason)
 
 
 def test_a_donor_over_a_humanitarian_stock_leaves_no_acs_residual(monkeypatch):
@@ -1375,7 +1603,7 @@ def test_years_since_us_entry_on_both_spines() -> None:
             "PEINUSYR": 28,
             "PENATVTY": 303,
             "age": 30.0,
-            "ssn_card_type": "OTHER_NON_CITIZEN",
+            "ssn_card_type": "NON_CITIZEN_VALID_EAD",
             "immigration_status_str": "LEGAL_PERMANENT_RESIDENT",
         },
         {
@@ -1383,7 +1611,7 @@ def test_years_since_us_entry_on_both_spines() -> None:
             "PEINUSYR": 29,
             "PENATVTY": 303,
             "age": 1.0,
-            "ssn_card_type": "OTHER_NON_CITIZEN",
+            "ssn_card_type": "NON_CITIZEN_VALID_EAD",
             "immigration_status_str": "LEGAL_PERMANENT_RESIDENT",
         },
         {"PRCITSHP": 2, "PEINUSYR": 0, "age": 61.0},
@@ -1442,6 +1670,21 @@ def test_stored_cells_are_kept() -> None:
     assert after[YEARS].iloc[0] == 3.0
     assert receipt["preserved_acs_label_rows"] == 1
     assert receipt["filled_rows"]["immigration_labels"] == int(_acs(frame).sum()) - 1
+    # A stored card from before the last step is kept as well, so the receipt
+    # counts it and neither the gate nor the release tool lets it pass.
+    assert receipt["card_follows_status"]["older_cards"] == 1
+    assert acs_local_immigration_receipt_failures(receipt) == [
+        "card_follows_status.older_cards is 1, not 0: people keep a card from "
+        "before it followed the status"
+    ]
+    gate = acs_local_immigration_signal_gate(result, time_period=PERIOD)
+    assert any(
+        failure.startswith(
+            f"{ACS_2024_1YR_SPINE}: 1 person(s) hold the ssn_card_type "
+            "OTHER_NON_CITIZEN with a status that allows work by itself"
+        )
+        for failure in gate.failures
+    ), gate.failures
 
 
 def test_a_filled_frame_passes_through_unchanged() -> None:
@@ -1621,7 +1864,7 @@ def test_gate_fails_when_labels_contradict_cit_or_leave_the_band() -> None:
     acs = np.flatnonzero(_acs(frame))
     person = frame.table("person").copy()
     person.loc[person.index[acs[-1]], list(LABELS)] = [
-        "OTHER_NON_CITIZEN",
+        "NON_CITIZEN_VALID_EAD",
         "LEGAL_PERMANENT_RESIDENT",
     ]
     contradicted = acs_local_immigration_signal_gate(
@@ -1636,7 +1879,7 @@ def test_gate_fails_when_labels_contradict_cit_or_leave_the_band() -> None:
     person = frame.table("person").copy()
     person["CIT"] = person["CIT"].where(~_acs(frame), 5)
     person.loc[_acs(frame), list(LABELS)] = [
-        "OTHER_NON_CITIZEN",
+        "NON_CITIZEN_VALID_EAD",
         "LEGAL_PERMANENT_RESIDENT",
     ]
     out_of_band = acs_local_immigration_signal_gate(
@@ -1655,7 +1898,7 @@ def test_gate_reports_but_does_not_grade_donor_composition() -> None:
     # A donor spine far outside the band: 47% non-citizen.
     flipped = np.flatnonzero(asec)[:40]
     person.loc[person.index[flipped], list(LABELS)] = [
-        "OTHER_NON_CITIZEN",
+        "NON_CITIZEN_VALID_EAD",
         "LEGAL_PERMANENT_RESIDENT",
     ]
     gate = acs_local_immigration_signal_gate(
@@ -1733,6 +1976,10 @@ def test_gate_fails_on_missing_tags_or_unknown_spines() -> None:
 #   infeasible one takes every candidate; and (deduced: threshold
 #   selection) a larger stock selects a superset of a smaller stock's rows.
 #
+# - The last step, differential (the stage with it and without it): it moves
+#   the card of ACS people whose status allows work by itself and nothing
+#   else, person by person and count by count.
+#
 # Independence limits: the ESR table below transcribes the ACS and CPS
 # codebooks, written by the author of the mapping; the stage properties take
 # each draw's candidate mass from the stage itself (an exhausting stock),
@@ -1797,6 +2044,7 @@ def test_every_receipt_the_producers_write_passes_the_checker(
         assert min(entry["residual"], entry["donor_excess"]) == 0.0
         humanitarian[draw.label] = entry
     receipt = {
+        **_CARD_STEP,
         "controls": {
             "method": ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD,
             "statuses": {
@@ -1804,7 +2052,7 @@ def test_every_receipt_the_producers_write_passes_the_checker(
                 "undocumented_students": _status_reconciliation(*students),
             },
             "humanitarian": humanitarian,
-        }
+        },
     }
     with pytest.MonkeyPatch.context() as patch:
         _install_controls(patch, _controls(humanitarian=_DRAWS))
@@ -1891,14 +2139,94 @@ def test_a_larger_stock_selects_a_superset_of_acs_rows(low, high, seed) -> None:
         assert not (acs & before.to_numpy() & ~after.to_numpy()).any()
 
 
+#: ACS people across the cohorts' borders. An arrival never precedes the birth.
+_ACS_PERSON = st.fixed_dictionaries(
+    {
+        "CIT": st.sampled_from((5, 5, 5, 4)),
+        "POBP": st.sampled_from((303, 327, 332, 412, 207, 164, 248, 373)),
+        "YOEP": st.sampled_from((1979, 1998, 2005, 2015, 2021, 2022, 2023)),
+        "AGEP": st.sampled_from((20, 29, 40, 66)),
+        "HINS4": st.sampled_from((1, 2)),
+        "ESR": st.sampled_from((1, 6)),
+        "SCHG": st.sampled_from((np.nan, 15)),
+    }
+).filter(lambda person: person["YOEP"] >= PERIOD - person["AGEP"])
+
+
+@settings(_STAGE, max_examples=12)
+@given(
+    people=st.lists(_ACS_PERSON, min_size=1, max_size=12),
+    stocks=st.tuples(*(st.integers(0, 6) for _ in _EVERY_DRAW)),
+    workers=st.integers(1, 16),
+    seed=st.integers(0, 2**16),
+)
+def test_the_card_step_moves_cards_and_nothing_else(
+    people, stocks, workers, seed
+) -> None:
+    """Differential: the stage against itself without the last step. Only an
+    ACS person's card can differ, only from the other card to the permit's, and
+    exactly where the status allows work by itself. Every status, clock, target
+    population (person by person), receipt count and gate verdict is equal."""
+
+    controls = _controls(
+        dataclasses.replace(_packaged().undocumented, workers=workers * U),
+        tuple(
+            dataclasses.replace(draw, target=stock * U)
+            for draw, stock in zip(_EVERY_DRAW, stocks, strict=True)
+        ),
+    )
+    rows = _acs_population() + [row for person in people for row in (person, {})]
+    (result, receipt, gate), (before, old_receipt, old_gate) = (
+        _with_and_without_the_card_step(_frame(acs_rows=rows), controls, seed=seed)
+    )
+    new, old = result.table("person"), before.table("person")
+    pd.testing.assert_frame_equal(
+        new.drop(columns="ssn_card_type"), old.drop(columns="ssn_card_type")
+    )
+    allows_work = old["immigration_status_str"].isin(
+        ["LEGAL_PERMANENT_RESIDENT", "REFUGEE", "ASYLEE", "DEPORTATION_WITHHELD", "TPS"]
+    )
+    moves = old["ssn_card_type"].eq("OTHER_NON_CITIZEN") & allows_work
+    assert moves.any()  # the default population holds green card holders
+    assert _acs(before)[moves.to_numpy()].all()
+    assert (
+        new["ssn_card_type"].tolist()
+        == old["ssn_card_type"].mask(moves, "NON_CITIZEN_VALID_EAD").tolist()
+    )
+
+    for draw in controls.humanitarian:
+        masks = [
+            us_immigration_humanitarian_draw_mask(frame, draw, time_period=PERIOD)
+            for frame in (result, before)
+        ]
+        assert np.array_equal(*masks), draw.label
+    assert np.array_equal(_pew_unauthorized_rows(new), _pew_unauthorized_rows(old))
+    assert receipt.pop("assigned_sha256") != old_receipt.pop("assigned_sha256")
+    assert receipt == old_receipt
+    assert receipt["card_follows_status"]["older_cards"] == 0
+
+    # The gate reports who holds which card, and how many kinds there are.
+    assert (gate.passed, gate.failures) == (old_gate.passed, old_gate.failures)
+    cards, old_cards = (
+        one.details["file"]["details"]["summary"].pop("ssn_card_type")
+        for one in (gate, old_gate)
+    )
+    assert cards != old_cards
+    for one in (gate, old_gate):
+        kinds = one.details["per_spine"][ACS_2024_1YR_SPINE]["columns"]
+        assert kinds["ssn_card_type"].pop("unique_values") >= 3
+    assert gate.details == old_gate.details
+
+
 # ---------------------------------------------------------------------------
 # Results are built without copying the input frame's tables (2.2 · 5).
 
 #: ``frame_contents_sha256`` of the fixture's result, measured before the
 #: stage stopped copying every table and updated for humanitarian status
-#: imputation and reconciliation (microcosm#767).
+#: imputation and reconciliation (microcosm#767) and for cards that follow the
+#: status, on the fixture's donor rows and on the ACS rows.
 _IMMIGRATION_RESULT_SHA256 = (
-    "a189aef5f7813fcaca85bc9229505979b648eeb6292d6b681b61411499bc9c56"
+    "6b28e91ca6fb1cd5ae701cc1def78c9480b726becde0e442656dc433209ab08a"
 )
 
 
