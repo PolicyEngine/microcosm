@@ -27,6 +27,9 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
     puf_capital_gains_tail_support_contract_identity,
 )
+from microcosm.build.us_runtime.retirement_distributions import (
+    with_us_retirement_distribution_inputs,
+)
 from microcosm.build.us_runtime.spm_independence_role import (
     US_SPM_INDEPENDENCE_ROLE_PROVENANCE_KEY,
     _role_binding_sha256,
@@ -38,6 +41,10 @@ from microcosm.frame import (
     MassChangeRecord,
     WeightKind,
     Weights,
+)
+from test_support.microcosm_build.us_retirement_distributions import (
+    _PUF_QRF_OUTPUTS,
+    _person_source,
 )
 from test_support.paths import paths_for
 
@@ -3851,8 +3858,9 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         ("disability-benefits-direct", 7, 2024, False)
     ]
     if failing_gate == "retirement_distributions":
+        # After the copying the step draws with its own number, 7 + 1.
         expected_retirement_distribution_calls.append(
-            ("disability-benefits-puf", 7, 2024, True)
+            ("disability-benefits-puf", 8, 2024, True)
         )
     assert retirement_distribution_calls == expected_retirement_distribution_calls
     assert retirement_distribution_gate_frames == (
@@ -3880,6 +3888,153 @@ def test_resume_retirement_stage_forces_puf_imputation() -> None:
     window = source.split(marker, 1)[1].split("elif ", 1)[0]
     assert "with_us_retirement_distribution_inputs(" in window
     assert "force_puf_imputation=True" in window
+
+
+def _without_checks(monkeypatch: pytest.MonkeyPatch, builder: ModuleType) -> None:
+    monkeypatch.setattr(builder, "_base_check", lambda _stage, _frame: None)
+    monkeypatch.setattr(builder, "_checked_gate_payload", lambda _verdict: {})
+
+
+def test_the_saved_steps_after_the_copying_draw_with_the_builds_number_but_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Runs each saved step from the WIC claims to the education inputs."""
+    builder = _load_support_builder_module()
+    _without_checks(monkeypatch, builder)
+    monkeypatch.setattr(builder, "_sha256", lambda _path: "weeks-sha256")
+    for loader in (
+        "load_asec_2023_weeks_unemployed_source",
+        "load_asec_education_assistance_sources",
+        "_asec_education_source_paths",
+        "_pooled_income_years",
+    ):
+        monkeypatch.setattr(builder, loader, lambda *_args, **_kwargs: None)
+    functions = dict(builder.STAGE_BOUNDARIES)
+    first = builder.PIPELINE_STEPS.index("wic_post_clone")
+    last = builder.PIPELINE_STEPS.index("education_inputs_post_clone")
+    steps = builder.PIPELINE_STEPS[first : last + 1]
+    numbers: dict[str, list[int]] = {step: [] for step in steps}
+
+    def recorder(step: str):
+        def record(frame, *, seed, **_kwargs):
+            numbers[step].append(seed)
+            return frame
+
+        return record
+
+    for step in steps:
+        (function,) = functions[step]
+        monkeypatch.setattr(builder, function, recorder(step))
+        builder._post_qrf_frame_stage(
+            step,
+            SimpleNamespace(seed=7, target_year=2024),
+            "frame",
+            {
+                "source_construction": {
+                    "weeks_unemployed_source_path": str(tmp_path / "weeks.zip")
+                },
+                "pre_clone_enrichment": {
+                    "weeks_unemployed_source": {"sha256": "weeks-sha256"}
+                },
+            },
+        )
+
+    assert numbers == {
+        step: [8 if step == "retirement_distributions_post_clone" else 7]
+        for step in steps
+    }
+
+
+def test_no_other_step_of_either_build_path_has_its_own_number() -> None:
+    builder = _load_support_builder_module()
+    functions = {
+        node.name: node
+        for node in ast.parse(Path(builder.__file__).read_text(encoding="utf-8")).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    own = {
+        name: [
+            (ast.unparse(call.func), ast.unparse(keyword.value))
+            for call in ast.walk(functions[name])
+            if isinstance(call, ast.Call)
+            for keyword in call.keywords
+            # Every other step passes an option of the build as it is.
+            if keyword.arg == "seed" and not isinstance(keyword.value, ast.Attribute)
+        ]
+        for name in (
+            "_run_all_steps",
+            "_pre_clone_enrichment_stage",
+            "_post_qrf_frame_stage",
+        )
+    }
+    after_the_copying = [("with_us_retirement_distribution_inputs", "args.seed + 1")]
+    assert own == {
+        "_run_all_steps": after_the_copying,
+        "_pre_clone_enrichment_stage": [],
+        "_post_qrf_frame_stage": after_the_copying,
+    }
+
+
+def _copied_families_with_retirement_distributions() -> Frame:
+    """Sixty made-up couples with a dependent each, and their copies."""
+    families = 60
+    person = pd.concat([_person_source()] * 23, ignore_index=True)
+    person = person.iloc[: 3 * families].copy()
+    row = np.arange(len(person))
+    groups = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
+    person["person_id"] = row + 1
+    for group in groups:
+        person[f"person_{group}_id"] = row // 3 + 1
+    person["tax_unit_role_input"] = ["HEAD", "SPOUSE", "DEPENDENT"] * families
+    person["DST_VAL1"] = np.where(person["DST_SC1"] > 0, 1_000.0 + 10.0 * row, 0.0)
+    tables = {
+        group: pd.DataFrame({f"{group}_id": np.arange(families) + 1})
+        for group in groups
+    }
+    tables["tax_unit"]["filing_status_input"] = "JOINT"
+    tables["person"] = person
+    frame = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.full(families, 10.0), WeightKind.DESIGN)},
+    )
+    return clone_us_frame_for_puf_support(
+        with_us_retirement_distribution_inputs(frame, seed=0, time_period=2024)
+    )
+
+
+def test_its_own_number_moves_only_what_the_step_draws_on_the_copies(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compares the step's draw with one that takes the build's number, 0."""
+    builder = _load_support_builder_module()
+    _without_checks(monkeypatch, builder)
+    frame = _copied_families_with_retirement_distributions()
+    result, _ = builder._post_qrf_frame_stage(
+        "retirement_distributions_post_clone",
+        SimpleNamespace(seed=0, target_year=2024),
+        frame,
+        {},
+    )
+    with_builds_number = with_us_retirement_distribution_inputs(
+        frame, seed=0, time_period=2024, force_puf_imputation=True
+    )
+
+    for entity in set(result.entities) - {"person"}:
+        pd.testing.assert_frame_equal(
+            result.table(entity), with_builds_number.table(entity)
+        )
+    drawn = list(_PUF_QRF_OUTPUTS)
+    person = result.table("person")
+    other = with_builds_number.table("person")
+    pd.testing.assert_frame_equal(person.drop(columns=drawn), other.drop(columns=drawn))
+    moved = person[drawn].ne(other[drawn])
+    copied_filers = person["person_support_channel"].eq("puf_tax_detail") & person[
+        "tax_unit_role_input"
+    ].isin(["HEAD", "SPOUSE"])
+    assert int(copied_filers.sum()) == 120
+    assert moved[copied_filers].any().all()
+    assert not moved[~copied_filers].any(axis=None)
 
 
 def test_main_summary_records_retirement_distribution_gate() -> None:
