@@ -1,0 +1,4 @@
+ra n2 own 10
+rb n2 own 200
+rc don own 10
+rd don own 200
