@@ -168,6 +168,10 @@ _STARTS_WORKER_PROCESSES = {
     # for compiling its targets.
     ("us-national-dry-run", "release-dry-run"): True,
     ("us-national-release", "release"): True,
+    # The comparison with the published build.
+    ("us-national-certification", "certify"): True,
+    ("us-national-preflight", "preflight-release"): False,
+    ("us-national-preflight", "preflight-evidence-release"): False,
     ("runner-smoke", "smoke"): False,
 }
 

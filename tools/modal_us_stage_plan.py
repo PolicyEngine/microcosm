@@ -1682,7 +1682,6 @@ US_NATIONAL_REFERENCE_FILES = (
     US_NATIONAL_REFERENCE_TOTALS,
     StateFile(US_NATIONAL_REFERENCE_RECORD, "us-national-reference"),
 )
-US_NATIONAL_PREFLIGHT_REPORT = "preflight-base.json"
 US_NATIONAL_DRY_RUN_REPORT = "release-dry-run.json"
 US_NATIONAL_BUILD_FOLDER = "build-folder"
 #: The build writes its record last, also when some of its checks failed.
@@ -1718,11 +1717,29 @@ US_NATIONAL_REFERENCE = ToolSpec(
 )
 
 
+#: The release each release check reads, by stage: certification writes the
+#: national release, or the evidence release with ``evidence_release``.
+US_NATIONAL_RELEASE_CHECKS = {
+    "preflight-release": "microcosm-us-2024-national",
+    "preflight-evidence-release": "microcosm-us-2024-evidence",
+}
+
+
+def _us_national_release_manifest(stage: str) -> StateFile:
+    release = US_NATIONAL_RELEASE_CHECKS[stage]
+    return StateFile(
+        f"{US_NATIONAL_BUILD_FOLDER}/releases/{release}/release_manifest.json",
+        "us-national-certification",
+    )
+
+
 def _us_national_preflight_argv(
     plan: Plan, input_paths: Mapping[str, str], state_dir: str
 ) -> list[str]:
+    """The base check's arguments, and for a release check its manifest."""
+
     state = PurePosixPath(state_dir)
-    return [
+    argv = [
         "--base-h5",
         input_paths["base_h5"],
         "--ledger-facts",
@@ -1733,8 +1750,12 @@ def _us_national_preflight_argv(
         str(state / US_NATIONAL_REFERENCE_TOTALS.path),
         "--new-lineage",
         "--json-out",
-        str(state / US_NATIONAL_PREFLIGHT_REPORT),
+        str(state / f"{plan.stage}.json"),
     ]
+    if plan.stage in US_NATIONAL_RELEASE_CHECKS:
+        manifest = _us_national_release_manifest(plan.stage)
+        argv += ["--release-manifest", str(state / manifest.path)]
+    return argv
 
 
 US_NATIONAL_PREFLIGHT_INPUTS = ("base_h5", "ledger_facts")
@@ -1748,7 +1769,19 @@ US_NATIONAL_PREFLIGHT = ToolSpec(
             LIGHT,
             US_NATIONAL_PREFLIGHT_INPUTS,
             needs_state=US_NATIONAL_REFERENCE_FILES,
-        )
+        ),
+        **{
+            stage: StageSpec(
+                stage,
+                LIGHT,
+                US_NATIONAL_PREFLIGHT_INPUTS,
+                needs_state=(
+                    *US_NATIONAL_REFERENCE_FILES,
+                    _us_national_release_manifest(stage),
+                ),
+            )
+            for stage in US_NATIONAL_RELEASE_CHECKS
+        },
     },
     options={},
     owned_flags=frozenset(
@@ -1759,6 +1792,7 @@ US_NATIONAL_PREFLIGHT = ToolSpec(
             "--export-input-mass-reference-record",
             "--new-lineage",
             "--json-out",
+            "--release-manifest",
             # The mode of the program's checks. The runner never passes it, so
             # they always run in full.
             "--checks",
@@ -2106,12 +2140,7 @@ US_NATIONAL_CERTIFICATION = ToolSpec(
             runner_overhead_seconds=CERTIFICATION_RUNNER_OVERHEAD_SECONDS,
             # Route A's floor for certification (tools/route_a/README.md).
             min_free_disk_gib=45,
-            needs_state=(
-                StateFile(
-                    f"{US_NATIONAL_BUILD_FOLDER}/build_record.json",
-                    "us-national-release",
-                ),
-            ),
+            needs_state=(StateFile(US_NATIONAL_BUILD_RECORD, "us-national-release"),),
         )
     },
     options={
@@ -2138,57 +2167,6 @@ US_NATIONAL_CERTIFICATION = ToolSpec(
     # It downloads the published build it compares with, and stops at once
     # when HF_HUB_OFFLINE is set.
     reads_public_hub=True,
-)
-
-#: The release each release check reads, by stage: certification writes the
-#: national release, or the evidence release with ``evidence_release``.
-US_NATIONAL_RELEASE_CHECKS = {
-    "preflight-release": "microcosm-us-2024-national",
-    "preflight-evidence-release": "microcosm-us-2024-evidence",
-}
-
-
-def _us_national_release_manifest(stage: str) -> StateFile:
-    release = US_NATIONAL_RELEASE_CHECKS[stage]
-    return StateFile(
-        f"{US_NATIONAL_BUILD_FOLDER}/releases/{release}/release_manifest.json",
-        "us-national-certification",
-    )
-
-
-def _us_national_release_check_argv(
-    plan: Plan, input_paths: Mapping[str, str], state_dir: str
-) -> list[str]:
-    """The base check's arguments, and for a release check its manifest."""
-
-    argv = _us_national_preflight_argv(plan, input_paths, state_dir)
-    if plan.stage in US_NATIONAL_RELEASE_CHECKS:
-        state = PurePosixPath(state_dir)
-        argv[argv.index("--json-out") + 1] = str(state / f"{plan.stage}.json")
-        manifest = _us_national_release_manifest(plan.stage)
-        argv += ["--release-manifest", str(state / manifest.path)]
-    return argv
-
-
-_US_NATIONAL_BASE_CHECK = US_NATIONAL_PREFLIGHT.stages["preflight-base"]
-US_NATIONAL_PREFLIGHT = replace(
-    US_NATIONAL_PREFLIGHT,
-    stages={
-        **US_NATIONAL_PREFLIGHT.stages,
-        **{
-            stage: replace(
-                _US_NATIONAL_BASE_CHECK,
-                name=stage,
-                needs_state=(
-                    *_US_NATIONAL_BASE_CHECK.needs_state,
-                    _us_national_release_manifest(stage),
-                ),
-            )
-            for stage in US_NATIONAL_RELEASE_CHECKS
-        },
-    },
-    owned_flags=US_NATIONAL_PREFLIGHT.owned_flags | {"--release-manifest"},
-    argv_builder=_us_national_release_check_argv,
 )
 
 TOOLS: dict[str, ToolSpec] = {
