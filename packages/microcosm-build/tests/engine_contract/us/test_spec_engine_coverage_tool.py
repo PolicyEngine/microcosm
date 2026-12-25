@@ -83,22 +83,22 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert_coverage_complete(coverage_report)
     assert coverage_report["status"] == "pass"
     fields = coverage_report["field_usage"]
-    assert fields["configuration_field_count"] == 53297
-    assert fields["authored_normative_field_count"] == 33763
-    assert fields["resolved_binding_field_count"] == 19534
-    assert fields["consumed_field_count"] == 53297
+    assert fields["configuration_field_count"] == 53345
+    assert fields["authored_normative_field_count"] == 33791
+    assert fields["resolved_binding_field_count"] == 19554
+    assert fields["consumed_field_count"] == 53345
     assert fields["unused_field_count"] == 0
     assert fields["multiple_primary_use_field_count"] == 0
     assert fields["claim_count"] == 49
     assert fields["mode_counts"] == {
-        "legacy_behavior": 23791,
-        "compiler_semantic": 28767,
+        "legacy_behavior": 23816,
+        "compiler_semantic": 28790,
         "front_end_validation": 636,
         "identity_only": 103,
     }
     assert fields["generation0_effect_counts"] == {
-        "legacy_behavior": 48670,
-        "no_generation0_effect": 4627,
+        "legacy_behavior": 48695,
+        "no_generation0_effect": 4650,
     }
 
     inventory = coverage_report["inventory_coverage"]
@@ -109,7 +109,7 @@ def test_us_coverage_is_exact_complete_and_honest(
     assert inventory["counts"]["producer_inputs"] == 2775
     assert inventory["counts"]["ownership_rows"] == 18
     assert inventory["counts"]["tail_control_fields"] == 939
-    assert inventory["counts"]["seed_owner_bindings"] == 140
+    assert inventory["counts"]["seed_owner_bindings"] == 141
 
 
 @pytest.mark.parametrize(

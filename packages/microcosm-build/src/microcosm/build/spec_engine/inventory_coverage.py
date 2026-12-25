@@ -327,6 +327,7 @@ EXPECTED_SEED_GROUPS: Mapping[str, tuple[str, ...]] = {
         "pregnancy_assignment",
         "wic_claim_assignment",
         "snap_discretionary_exemption_assignment",
+        "tribal_status_assignment",
         "immigration_humanitarian_paroled_one_year_afghanistan_assignment",
         "immigration_humanitarian_paroled_one_year_ukraine_assignment",
         "immigration_humanitarian_paroled_one_year_nicaragua_assignment",
@@ -410,12 +411,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23",
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": "2fc5980072d3588adbe5dc2bc67149aeac755f47e46567b90c56547408e2967e",
+    "full_checkpoint": "af0b1f8e568a2fcbd8a43d725bdefb234f0dad13c7778488cdff843f3cd4d707",
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": "6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": "45fdaa59747f8b86ce72bfbac0d7c1c026c8b5806934e5501840f2be274edb2b",
+    "late_resource_semantics": "4aebfe6963d7959cd55b208239b1069d0f84af5e8b186a94f98d55ac30c990b7",
     "late_schedule": "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -562,9 +563,11 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": "74496c841de9772572db4857dc2819583802891d27037d547856ac4d33245b78",
-    "seed_protocol": "3584196c4aad22365fcd488e4ed37325c6bc10dbf94a11ac0f3cfd48e7888112",
-    "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
+    # microcosm#1657 adds the tribal-status draw to legacy-v1.1 and its stage to the
+    # source manifest, which moves all three below. No other draw changes.
+    "seed_map": "883dfa7b7fc1b6c427103fd60b5702b5d312bc119d8edb0f38559286fe2f4284",
+    "seed_protocol": "4b5c48b2c47e8c0bdf5de3b80a518e444b654d24106b6d3785279767a16487a5",
+    "source_manifest": "c14cd9a841c78ddb8e5346bc13648e4e48631d0024f783ea026fe0dc89586d16",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
@@ -637,12 +640,12 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_virtual_resources": 75,
     "release_rungs": 5,
     "resolved_references": 353,
-    "seed_owner_bindings": 140,
-    "seed_owner_rows": 55,
-    "seed_sites": 81,
+    "seed_owner_bindings": 141,
+    "seed_owner_rows": 56,
+    "seed_sites": 82,
     "seed_streams": 14,
     "source_operators": 16,
-    "source_stages": 39,
+    "source_stages": 40,
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
@@ -1392,7 +1395,7 @@ def build_inventory_coverage(
             "source manifest digest differs": sha256_json(source_manifest)
             == EXPECTED_HASHES["source_manifest"],
             "stage count differs": len(_array(sources["stages"], "source stages"))
-            == 39,
+            == 40,
         },
         homes=("/sources/stage_manifest", "/sources/stages"),
         consumers=(
@@ -1403,7 +1406,7 @@ def build_inventory_coverage(
             "stages": len(_array(sources["stages"], "source stages")),
             "sha256": sha256_json(source_manifest),
         },
-        expected={"stages": 39, "sha256": EXPECTED_HASHES["source_manifest"]},
+        expected={"stages": 40, "sha256": EXPECTED_HASHES["source_manifest"]},
     )
     pipeline = _mapping(spine["pipeline_contract"], "spine pipeline contract")
     operator_order = tuple(
@@ -1982,7 +1985,7 @@ def build_inventory_coverage(
         "seed_site_definitions_exact",
         clauses={
             "seed site definitions differ": site_definitions_exact,
-            "seed site count differs": len(protocol_sites) == 81,
+            "seed site count differs": len(protocol_sites) == 82,
         },
         homes=("/bundle/seed_protocol",),
         consumers=("compiler_ir.seed_stream_map.sites", "compiler_ir.node_slices"),
@@ -1990,7 +1993,7 @@ def build_inventory_coverage(
             "sites": len(protocol_sites),
             "sha256": sha256_json([site.to_wire() for site in protocol.sites]),
         },
-        expected={"sites": 81, "relation": "all site fields preserved exactly"},
+        expected={"sites": 82, "relation": "all site fields preserved exactly"},
     )
     binding_by_site = {binding.site: binding for binding in spec.seed_site_bindings}
     binding_exact = set(binding_by_site) == set(compiled_sites) and all(
@@ -2005,7 +2008,7 @@ def build_inventory_coverage(
             "owner binding count differs": sum(
                 len(site.owners) for site in compiled_sites.values()
             )
-            == 140,
+            == 141,
             "one or more sites have no owner": all(
                 site.owners for site in compiled_sites.values()
             ),
@@ -2015,7 +2018,7 @@ def build_inventory_coverage(
         observed={
             "bindings": sum(len(site.owners) for site in compiled_sites.values())
         },
-        expected={"bindings": 140, "coverage": "all 81 sites"},
+        expected={"bindings": 141, "coverage": "all 82 sites"},
     )
     expected_owner_sites: dict[tuple[str, str], list[str]] = {}
     for site in protocol.sites:
@@ -2039,13 +2042,13 @@ def build_inventory_coverage(
             "seed owner rows differ": _json_equal(
                 compiled_owner_rows, expected_owner_rows
             ),
-            "seed owner row count differs": len(compiled_owner_rows) == 55,
+            "seed owner row count differs": len(compiled_owner_rows) == 56,
         },
         homes=("/spine/seed_site_bindings", "/bundle/seed_protocol"),
         consumers=("compiler_ir.seed_stream_map.owners",),
         observed={"owner_rows": len(compiled_owner_rows)},
         expected={
-            "owner_rows": 55,
+            "owner_rows": 56,
             "relation": "site-order-preserving owner aggregation",
         },
     )
@@ -2059,7 +2062,7 @@ def build_inventory_coverage(
             "seed groups overlap": groups_disjoint,
             "seed groups do not cover the protocol exactly": set(grouped_ids)
             == set(protocol_sites),
-            "seed group cardinality differs": len(grouped_ids) == 81,
+            "seed group cardinality differs": len(grouped_ids) == 82,
         },
         homes=("/bundle/seed_protocol", "/spine/seed_site_bindings"),
         consumers=("compiler_ir.seed_stream_map",),
@@ -2069,7 +2072,7 @@ def build_inventory_coverage(
         },
         expected={
             "groups": len(EXPECTED_SEED_GROUPS),
-            "sites": 81,
+            "sites": 82,
             "partition": "disjoint and exhaustive",
         },
     )

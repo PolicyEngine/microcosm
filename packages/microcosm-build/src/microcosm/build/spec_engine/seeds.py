@@ -794,6 +794,16 @@ _LEGACY_SITES = (
         ),
         candidate_universe="all_person_rows_before_abawd_eligibility_mask",
     ),
+    # A household's people share one key, so they share one draw (microcosm#1657).
+    _stable_site(
+        "tribal_status_assignment",
+        salt="tribal_status",
+        key_grammar=(
+            "source_year:source_household_id_if_complete",
+            "else_person_household_id",
+        ),
+        candidate_universe="all_person_rows_before_race_mention_and_ihs_masks",
+    ),
     *(
         _stable_site(
             f"immigration_humanitarian_{label.replace(':', '_')}_assignment",
@@ -983,9 +993,10 @@ _LEGACY_SITES = (
 )
 
 
-# Historical v1 predates the child-disability stage's two draws and the
-# immigration stage's arrival-year and humanitarian draws, and used the source
-# year and person alone for its two EAD sites.
+# Historical v1 predates the child-disability stage's two draws, the
+# immigration stage's arrival-year and humanitarian draws and the tribal-status
+# draw (microcosm#1657), and used the source year and person alone for its two
+# EAD sites.
 _V1_EAD_SITES = {
     site.id: site
     for site in _immigration_ead_sites(
@@ -1000,6 +1011,7 @@ LEGACY_V1_SITES = tuple(
         "child_disability_donor_draw",
         "child_disability_tie_draw",
         "immigration_arrival_year_draw",
+        "tribal_status_assignment",
     }
     and not site.id.startswith("immigration_humanitarian_")
 )
@@ -1021,7 +1033,8 @@ LEGACY_V1_PROTOCOL = _validated_legacy_v1()
 # decision d3800 dropped the stale TY2022 IRS SOI PTC joint-calibration override
 # from ``aca_marketplace_inputs`` and attests ``us_runtime.aca_take_up`` and
 # the ACS local immigration key builder. It also holds the child-disability
-# stage's two draws and attests the module that makes them (microcosm#453).
+# stage's two draws and the tribal-status draw, and attests the modules that
+# make them (microcosm#453, microcosm#1657).
 # Historical and non-US bundles carrying ``seed_protocol: legacy-v1`` retain
 # their original module inventory.
 _DIRECT_KERNEL_MODULES_V1_1 = tuple(
@@ -1031,6 +1044,7 @@ _DIRECT_KERNEL_MODULES_V1_1 = tuple(
             "microcosm.build.us_runtime.aca_take_up",
             "microcosm.build.us_runtime.acs_local_immigration",
             "microcosm.build.us_runtime.child_disability_donor",
+            "microcosm.build.us_runtime.tribal_status",
         )
     )
 )

@@ -3106,6 +3106,85 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "group_targets": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "A": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "source": {
+           "type": "string",
+           "x-spec-surface": "operational"
+          },
+          "value": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "source",
+          "value"
+         ]
+        },
+        "H": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "source": {
+           "type": "string",
+           "x-spec-surface": "operational"
+          },
+          "value": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "source",
+          "value"
+         ]
+        },
+        "M": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "source": {
+           "type": "string",
+           "x-spec-surface": "operational"
+          },
+          "value": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "source",
+          "value"
+         ]
+        }
+       },
+       "required": [
+        "A",
+        "H",
+        "M"
+       ]
+      },
+      "kind": {
+       "const": "derive_tribal_status"
+      },
+      "seed_from_build_config": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "group_targets",
+      "kind",
+      "seed_from_build_config"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
       "kind": {
        "const": "derive_weeks_unemployed"
       },

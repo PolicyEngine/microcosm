@@ -92,6 +92,9 @@ from microcosm.build.us_runtime.snap_take_up import (
 from microcosm.build.us_runtime.spm_independence_role import (
     derive_us_spm_independence_role_from_manifest,
 )
+from microcosm.build.us_runtime.tribal_status import (
+    derive_us_tribal_status_from_manifest,
+)
 from microcosm.build.us_runtime.weeks_unemployed import (
     derive_us_weeks_unemployed_from_manifest,
     impute_us_weeks_unemployed_to_puf_support_from_manifest,
@@ -371,6 +374,7 @@ def us_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
             impute_us_weeks_unemployed_to_puf_support_from_manifest
         ),
         "derive_snap_abawd_discretionary_exemption": derive_us_snap_discretionary_exemption_from_manifest,
+        "derive_tribal_status": derive_us_tribal_status_from_manifest,
         "derive_immigration_status": derive_us_immigration_status_from_manifest,
         "derive_snap_take_up": derive_us_snap_take_up_from_manifest,
         "derive_puf_policyengine_variables": (

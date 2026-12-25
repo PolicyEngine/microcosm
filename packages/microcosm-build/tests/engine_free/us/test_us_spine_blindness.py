@@ -703,6 +703,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
+        # The stand-in for the work rules' tribal exemptions (microcosm#1657),
+        # shaped like snap_discretionary_exemption. It finds ACS rows by their
+        # blank race code, never by a source or spine column.
+        "tribal_status.py",
         # Data-only final-owner matrix; provenance owner above.
         "us_late_overlap_ownership.py",
         # Data-only late input/output registry; provenance owner above.

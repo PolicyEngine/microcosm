@@ -28,7 +28,11 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.gates import GateResult
-from microcosm.build.us_runtime import spm_measurement_gate, stored_builds
+from microcosm.build.us_runtime import (
+    acs_local_reviewed_fill_consumers,
+    spm_measurement_gate,
+    stored_builds,
+)
 from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     load_reviewed_fill_consumer_register,
     reviewed_fill_register_failures,
@@ -10909,6 +10913,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
+    # microcosm#1657: the drawn stand-in for the work rules' exemptions, which
+    # the national file carries and ACS rows lack.
+    ("person", "is_american_indian_or_alaska_native_for_medicaid_ce"),
+    ("person", "is_snap_abawd_indian_exempt"),
     # The tax-unit inputs policyengine-us 2.180.7 adds (microcosm#1985),
     # unsubsidized Marketplace take-up and the four price-response inputs,
     # are no reviewed fill: the ACS ACA stage assigns them at materialize
@@ -12846,6 +12854,14 @@ _SUMMARIES_BEFORE = (
     / "fixtures"
     / "us_local_gate_summaries_before_stage_by_stage.json"
 )
+#: Register entries added after the summaries were recorded: the tribal
+#: status's two inputs (microcosm#1657). The old runner is gone, so the
+#: summaries can't be recorded again; the comparison takes these entries out
+#: of the register, and the rest must hash to the recorded digest.
+_REGISTER_ENTRIES_ADDED_AFTER_THE_SUMMARIES = {
+    ("person", "is_american_indian_or_alaska_native_for_medicaid_ce"),
+    ("person", "is_snap_abawd_indian_exempt"),
+}
 
 
 @pytest.mark.parametrize("step", ["finalize", "package"])
@@ -12856,11 +12872,29 @@ def test_the_gate_summary_keeps_its_keys_and_values(
     ``gate_summary.json``: finalize's, on a failed take-up check, and
     package's, on checks that all pass, equal the ones the tool wrote for the
     same inputs when its old runner decided them, key order included.
-    ``generated_at`` differs on every run. One sentence of the district ESS
-    limitation changed since: it named ``--district-ess-gate-blocking``, which
-    2.1 · 5 removed."""
+    ``generated_at`` differs on every run, and both steps read the register
+    without the entries added since the recording. One sentence of the district
+    ESS limitation changed since: it named ``--district-ess-gate-blocking``,
+    which 2.1 · 5 removed."""
 
     module = _load_tool_module()
+    register = load_reviewed_fill_consumer_register()
+    before_register = dict(
+        register,
+        entries=[
+            entry
+            for entry in register["entries"]
+            if (entry["entity"], entry["column"])
+            not in _REGISTER_ENTRIES_ADDED_AFTER_THE_SUMMARIES
+        ],
+    )
+    assert len(register["entries"]) - len(before_register["entries"]) == len(
+        _REGISTER_ENTRIES_ADDED_AFTER_THE_SUMMARIES
+    )
+    for reader in (module, acs_local_reviewed_fill_consumers):
+        monkeypatch.setattr(
+            reader, "load_reviewed_fill_consumer_register", lambda: before_register
+        )
     if step == "finalize":
         args = _finalize_args(module, tmp_path)
         _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())

@@ -265,6 +265,12 @@
       "name": "national.snap_discretionary_exemption"
     },
     {
+      "name": "national.tribal_status"
+    },
+    {
+      "name": "national.tribal_status_totals"
+    },
+    {
       "name": "national.scf_wealth"
     },
     {
@@ -341,6 +347,9 @@
     },
     {
       "name": "national.esi_premiums_export"
+    },
+    {
+      "name": "national.tribal_status_totals_export"
     },
     {
       "name": "national.infant_support"
@@ -2319,6 +2328,29 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): SNAP discretionary exemption, in every arm. Raises at once today."
     },
     {
+      "id": "us_national_tribal_status",
+      "check": "us_tribal_status_signal",
+      "stage": "national.tribal_status",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the drawn tribal status, a stand-in for the Medicaid and SNAP exemption rules, after its stage, in every arm. Both columns are present, equal and not constant; nobody has the status without reporting the race; everyone who reports the race and Indian Health Service coverage has it; each group's rate is between 0 and 1. It holds person by person, so a sample build is held to it too. Raises at once."
+    },
+    {
+      "id": "us_national_tribal_status_totals",
+      "check": "us_tribal_status_totals",
+      "stage": "national.tribal_status_totals",
+      "criticality": "release_blocking",
+      "parameters": {
+        "total_relative_tolerance": 0.15,
+        "hispanic_standard_errors": 3
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "Each group's weighted total is held to its target. Under 1% of people have the status, so on a few households the drawn total can miss its target by more than 15% by chance alone, and only the Hispanic group's allowed distance grows with the draw's standard error."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the drawn tribal status against its three targets, after its stage, in every arm. Each group's weighted total is within 15% of the larger of its target and the group's weight with Indian Health Service coverage; the Hispanic group may also miss by three standard errors of its drawn total, whose rate is low. The 15% and the three are our choices, not sourced. The details carry people with the status who report Medicaid, by State, beside published counts, which fail nothing. A base that came with the status keeps it, under weights fitted after its draw, so there the check passes and judges nothing: its details say so and list the misses. The build asks whether the base carries it before the stage runs. Raises at once."
+    },
+    {
       "id": "us_national_scf_wealth",
       "check": "us_scf_wealth_signal",
       "stage": "national.scf_wealth",
@@ -2774,6 +2806,17 @@
         ]
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_tribal_status_totals_export",
+      "check": "us_tribal_status_totals",
+      "stage": "national.tribal_status_totals_export",
+      "criticality": "diagnostic",
+      "parameters": {
+        "total_relative_tolerance": 0.15,
+        "hispanic_standard_errors": 3
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the drawn tribal status against its three targets again, at the delivered weights on the export frame, because the final fit can move the totals. It judges a status that came with the base too. A diagnostic: a miss, a missing column or a crash of the check is recorded, stops no build and joins none of its failures. calibration_diagnostics.json carries the verdict and each group's total, under build.tribal_status_totals_export."
     },
     {
       "id": "us_national_infant_support",
