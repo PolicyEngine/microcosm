@@ -238,19 +238,34 @@ def _country(**scales):
 
 
 def test_counts_that_equal_the_published_ones_pass():
-    result = _report(_country())
+    """Each region, sex and age has its own size, so another's figure can't fit."""
+    people, rates = [], _rates()
+    for region, sex, age in CELLS:
+        size = {"BE1": 100, "BE2": 200, "BE3": 300}[region]
+        size += {"male": 10, "female": 20}[sex] + list(AGES).index(age)
+        cell = f"{region.lower()}__{sex}__{age}"
+        # No quarter equals the mean of the four.
+        for quarter, more in enumerate((-60, -10, 30, 40), start=1):
+            name = f"rsz_employees_by_residence_region_sex_age__{cell}__2025q{quarter}"
+            rates[name] = size + more
+        shared = {"region": region, "sex": sex, "age": AGES[age]}
+        for weight, pay in ((size, 20_000), (1_000 - size, 0)):
+            people += [{**shared, "pay": pay, "starting": weight, "calibrated": weight}]
+    result = _report(people, rates=rates, receipt=_receipt(people, rates))
     for mark in "ABC":
         assert _main(result, mark)["verdict"] == "pass"
-        assert {line["distance"] for line in _main(result, mark)["lines"]} == {0}
+        distances = [line["distance"] for line in _main(result, mark)["lines"]]
+        assert distances == pytest.approx([0] * len(distances), abs=1e-9)
     assert len(_lines(result, "A")) == 72
     found = {name: line["published"] for name, line in _lines(result, "B").items()}
     assert found == {
-        "country": 36_000,
-        **dict.fromkeys(("be1", "be2", "be3"), 12_000),
-        **dict.fromkeys(("male", "female"), 18_000),
+        "country": 15_876,
+        **{"be1": 2_892, "be2": 5_292, "be3": 7_692},
+        **{"male": 7_758, "female": 8_118},
     }
     found = {name: line["published"] for name, line in _lines(result, "C").items()}
-    assert found == dict.fromkeys(AGES, 3_000) | {"65_and_over": 6_000}
+    bands = {age: 1_290 + 6 * place for place, age in enumerate(AGES)}
+    assert found == bands | {"65_and_over": 2_706}
 
 
 @pytest.mark.parametrize("internal", [True, False])
@@ -489,6 +504,13 @@ def test_mark_i_compares_high_pay_by_sex(men, women, missed):
     assert _main(result, "I")["verdict"] == ("miss" if missed else "pass")
 
 
+@pytest.mark.parametrize(("factor", "share"), [("224.1", 30), ("224.2", 0), (224, 100)])
+def test_high_pay_follows_the_annual_factor(factor, share):
+    """EUR 44,820 is 200 a day over 224.1 days, and over no other number of days."""
+    line = _lines(_report(_paid(300, 700), annual_factor=factor), "I")["male"]
+    assert line["model"] == pytest.approx(share)
+
+
 def _by_age(young, middle, old):
     """1,000 people with a job in each age group, paid by which end they are at."""
     people = []
@@ -705,6 +727,18 @@ def test_the_control_runs_stand_beside_the_main_run():
         "merged_classes": "pass",
         "random_in_cell": "not measured",
     }
+    # Only the random run gives a job to one more woman of 30, who weighs 1 and then 55.
+    for mark, names, weight in (
+        ("A", ["be2__female__30_34"], 1),
+        ("B", ["country", "be2", "female"], 55),
+        ("C", ["30_34"], 55),
+    ):
+        main, merged, random = (
+            {line["name"]: line["model"] for line in marks["lines"]}
+            for marks in result["marks"][mark]["runs"].values()
+        )
+        assert merged == main
+        assert random == main | {name: main[name] + weight for name in names}
     alone = _report(people)
     assert list(alone["marks"]["B"]["runs"]) == ["main"]
     assert alone["against_random"] is alone["order"] is None
@@ -1024,6 +1058,71 @@ def test_a_comparison_of_runs_is_withheld_with_its_lines():
     for mark in "IJ":
         line = result["against_random"]["marks"][mark]
         assert line == full["against_random"]["marks"][mark]
+
+
+def test_a_small_table_leaves_no_figure_of_its_own():
+    """Other weights change the internal report. The public one stays the same."""
+    chance = ("random_in_cell",)
+    people = _three_runs(G=chance, I=chance, J=("merged_classes", *chance))
+    code = {"main": 6, "merged_classes": 6, "random_in_cell": 1}
+    # The first had US pay and a profit, and gets no job. The second has a loss, gets a
+    # job and owes more than it pays. At these ages, no cell sits on mark A's limit.
+    people += [
+        {"sex": "female", "age": 25, "nonfarm": 900},
+        {"age": 35, "pay": 500, "us_pay": False, "farm": -1, "code": code, "owed": 700},
+    ]
+    others = [
+        person
+        | {
+            name: person.get(name, 1) * (1 + place / 100_000)
+            for name in ("starting", "calibrated")
+        }
+        for place, person in enumerate(people)
+    ]
+    full, other = (_report(table, controls=True) for table in (people, others))
+    for name in ("cells", "groups", "order", "against_random"):
+        assert full[name] != other[name]
+    for mark in "ABCDGHIJ":
+        for run, marks in full["marks"][mark]["runs"].items():
+            if (mark, run) != ("D", "random_in_cell"):
+                assert marks != other["marks"][mark]["runs"][run]
+    public, same = (
+        _report(table, controls=True, internal=False) for table in (people, others)
+    )
+    assert public == same
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+@pytest.mark.parametrize(("rest", "shown"), [(10, 15), (9, HIDDEN), (0, 15)])
+def test_people_who_lose_us_pay_cannot_be_found_by_subtraction(rest, shown):
+    """All of them less those with a profit leaves those without one.
+
+    Mark H would count those too, if they were under 60.
+    """
+    people = [{"nonfarm": 900}] * 15 + [{"age": 62}] * rest
+    lost = _report(people, internal=False)["groups"]["us_pay_without_a_belgian_job"]
+    assert lost["people"] == 15 + rest
+    assert lost["with_self_employment_profit"] == shown
+
+
+@pytest.mark.usefixtures("small_is_under_10")
+def test_mark_ds_highest_cell_counts_only_its_own_people():
+    """Nine people of 30 have a job and no US pay, and 19 in the whole table."""
+    people = [
+        {"pay": 20_000, "age": age, "code": code}
+        for age, code, size in ((40, 1, 40), (40, 5, 10), (30, 1, 10), (30, 5, 9))
+        for _ in range(size)
+    ]
+    result = _report(people, internal=False)
+    assert list(_lines(result, "D")) == [
+        name
+        for weights in ("starting", "calibrated")
+        for name in (
+            f"overall, {weights} weights",
+            f"highest cell, be2__male__30_34, {weights} weights",
+        )
+    ]
+    assert _shown(result, "D") == list(_lines(result, "D"))[::2]
 
 
 def test_the_limit_is_one_number():
