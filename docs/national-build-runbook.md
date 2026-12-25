@@ -190,8 +190,10 @@ the build Mac is busy, short of disk or asleep. The container:
   certificate authorities that certifi and Debian distrust (an upgraded CA
   store, a hash-pinned pip, uv 0.13.4 and a certifi floor), as the US image
   does;
-- keeps the work directory, with its inputs and every step's outputs, on the
-  Modal volume `microcosm-uk-cuts`, so a rerun resumes.
+- keeps the work directory on the Modal volume `microcosm-uk-cuts`, so a
+  rerun resumes: the verified inputs in `inputs/`, the survey archives they
+  were taken from in the download cache `cache/`, and every step's outputs in
+  the build folder.
 
 Anthony Volk decided on 2026-12-24 that our terms for these files cover
 Modal. Only people who may read the UK survey files may open the licensed
@@ -203,7 +205,8 @@ things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
   secret keeps it.
-- The licensed inputs and every output, on the volume in that environment.
+- The licensed inputs, the archives they come from, and every output, on the
+  volume in that environment.
 - The app and its image, built from the pushed commit. The app and its logs
   are in that environment.
 
@@ -260,33 +263,40 @@ telemetry emitter runs in a session of its own and ends by itself once the
 build has. The launch it prints has the option the step left unfinished needs
 (`--retry-spine`, `--retry-national` or `--re-resolve-reference`), or none for
 a step that starts again by itself. A step an earlier launch left marked
-running does not count. A stop while the certify step assembles the release
-prints, instead, what it had assembled: the release folder
+running counts only when this launch was given its option and never reached
+it: then that option is passed on. A stop while the certify step assembles
+the release prints first what it had assembled: the release folder
 `releases/microcosm-uk-2024-25-national` and the calibration weights in
-`artifacts/`, as they exist. Certification refuses to write over them. The
-volume is a version 1 volume, on which `modal volume cp -r` fails, so keep a
-copy of each on the Mac, in a folder that exists, then delete it from the
-volume and launch again without a retry option:
+`artifacts/`, as they exist, each as a path on the volume. Certification
+refuses to write over them. The volume is a version 1 volume, on which
+`modal volume cp -r` fails, so keep a copy of each on the Mac, in a new folder,
+and delete it from the volume only once the copy has succeeded. Then launch
+as printed:
 
 ```bash
-mkdir -p <local folder>
-modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/<path> <local folder>
-modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>/<path>
+mkdir <local folder>
+modal volume get --env microcosm-uk microcosm-uk-cuts <printed path> <local folder> \
+  && modal volume rm --env microcosm-uk -r microcosm-uk-cuts <printed path>
 ```
 
-**At the end.** The volume keeps the licensed inputs and the build until
-someone deletes them. Once the build is certified, and uploaded if you passed
-`--publish`:
+**At the end.** The volume keeps the licensed inputs, the archives in
+`cache/` and the build until someone deletes them. Once the build is
+certified, and uploaded if you passed `--publish`:
 
-1. Copy back the whole build folder: the release folder and `artifacts/`,
-   which upload reads, and the receipt and the step logs. `modal volume get`
-   names each file after the path below `cuts/`, and writes into the
-   destination only when it is a folder that exists; it refuses to write over
-   a build folder already there:
+1. Copy back what upload reads, the release folder and `artifacts/`, and the
+   build's record: `build/`, with the checks' results and the certification
+   record, `logs/`, `state.json`, `build_record.json` and `cut_receipt.json`.
+   The rest of the build folder, the spine's checkpoints (about 13 GB) and the
+   attempts set aside, stays behind. `modal volume get` names each file after
+   the path below the build folder, and writes into the destination only when
+   it is a folder that exists; it refuses to write over a file already there:
 
    ```bash
-   mkdir -p ~/microcosm-uk-work/cuts
-   modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9> ~/microcosm-uk-work/cuts
+   build=cuts/<label>-<sha9>
+   mkdir -p ~/microcosm-uk-work/$build
+   for item in releases artifacts build logs state.json build_record.json cut_receipt.json; do
+     modal volume get --env microcosm-uk microcosm-uk-cuts $build/$item ~/microcosm-uk-work/$build
+   done
    ```
 
 2. Check the copies: compare the SHA-256 of each file that the release
@@ -294,8 +304,10 @@ someone deletes them. Once the build is certified, and uploaded if you passed
    records, then run the upload preflight on the copy (step 2).
 3. Only then delete the build folder from the volume:
    `modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>`.
-   The verified inputs in `inputs/` can stay there for the next build; delete
-   them the same way when none is planned.
+   The verified inputs in `inputs/` and the survey archives in `cache/` can
+   stay there for the next build. When none is planned, delete both the same
+   way (`modal volume rm --env microcosm-uk -r microcosm-uk-cuts inputs`, then
+   `cache`), so no licensed file is left on Modal.
 
 Read a run's receipt:
 

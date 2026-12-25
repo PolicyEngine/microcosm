@@ -45,7 +45,7 @@ prints the container's size and price)::
 credentials only when ``MICROCOSM_UK_CUT_MODAL_RUN=1`` says the run is
 deliberate and ``--env microcosm-uk`` names the environment, and the
 entrypoint refuses a launch without either, or without ``--run``. Run (paid).
-``HF_TOKEN``, the one credential a cut needs, goes to Modal as an ephemeral
+``HF_TOKEN``, the one credential a build needs, goes to Modal as an ephemeral
 secret for this run only: Modal holds it for the run, but no named secret
 keeps it::
 
@@ -112,7 +112,7 @@ CERTIFI_MINIMUM_VERSION = "2026.10.19"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 #: The launcher's opt-in for attaching credentials to a ``modal run``.
 RUN_OPT_IN = "MICROCOSM_UK_CUT_MODAL_RUN"
-#: The one credential a cut needs.
+#: The one credential a build needs.
 CREDENTIAL = "HF_TOKEN"
 #: The oldest emitter release a build starts, written once in microcosm-build's
 #: package data (``MINIMUM_EMITTER_VERSION`` in
@@ -502,10 +502,27 @@ def build_folder(work: str | Path, commit: str, label: str) -> Path:
     return Path(work) / "cuts" / f"{label}-{commit[:9]}"
 
 
+def _running_steps(state_path: Path) -> list[tuple[str, str]]:
+    """``(started_at, step)`` for each step the build's state file
+    (``Runner.record`` in ``tools/run_uk_cut.py``) marks as running."""
+
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    steps = state.get("steps") if isinstance(state, dict) else None
+    if not isinstance(steps, dict):
+        return []
+    return [
+        (str(record.get("started_at", "")), name)
+        for name, record in steps.items()
+        if isinstance(record, dict) and record.get("status") == "running"
+    ]
+
+
 def _unfinished_step(state_path: Path, started_after: str | None) -> str | None:
-    """The step the build's state file (``Runner.record`` in
-    ``tools/run_uk_cut.py``) marks as running, the one started last if an
-    earlier stop left another so marked; ``None`` without one.
+    """The step the build's state file marks as running, the one started last
+    if an earlier stop left another so marked; ``None`` without one.
 
     With ``started_after`` (a STATE_TIME_FORMAT time), only a step started
     then or later counts: one an earlier launch left marked running, which
@@ -513,21 +530,38 @@ def _unfinished_step(state_path: Path, started_after: str | None) -> str | None:
     launch's unfinished step.
     """
 
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    steps = state.get("steps") if isinstance(state, dict) else None
-    if not isinstance(steps, dict):
-        return None
-    running = [
-        (str(record.get("started_at", "")), name)
-        for name, record in steps.items()
-        if isinstance(record, dict) and record.get("status") == "running"
-    ]
+    running = _running_steps(state_path)
     if started_after is not None:
         running = [entry for entry in running if entry[0] >= started_after]
     return max(running)[1] if running else None
+
+
+def _restart_options(
+    state_path: Path,
+    step: str | None,
+    started_after: str | None,
+    given_options: Sequence[str],
+) -> list[str]:
+    """The restart options the next launch needs.
+
+    The option ``step``, this launch's unfinished step, needs; then each
+    option this launch was given for a step an earlier launch left marked
+    running and this launch never reached, since that step is still
+    unfinished. An option nobody gave is never added for such a step: the
+    step may be finished (``_unfinished_step``), and ``--re-resolve-reference``
+    would set a finished reference aside.
+    """
+
+    options = [RESTART_OPTIONS[step]] if step in RESTART_OPTIONS else []
+    if started_after is None:
+        return options
+    not_reached = {
+        name for started, name in _running_steps(state_path) if started < started_after
+    }
+    for name, option in RESTART_OPTIONS.items():
+        if name in not_reached and option in given_options and option not in options:
+            options.append(option)
+    return options
 
 
 def launch_command(
@@ -562,19 +596,28 @@ def how_to_go_on(
     *,
     publish: bool,
     container_started_at: str | None = None,
+    given_options: Sequence[str] = (),
 ) -> str:
     """What to do after the time limit stopped the build in ``work``.
 
-    The launch that goes on, with the option the unfinished step needs
-    (RESTART_OPTIONS); only a step started at or after
-    ``container_started_at`` counts (``_unfinished_step``). After a stop in
-    the certification's assembly, instead, the files certification refuses to
-    write over, which a person moves aside.
+    The launch that goes on, with the options it needs (``_restart_options``):
+    only a step started at or after ``container_started_at`` counts as this
+    launch's unfinished step (``_unfinished_step``), and of ``given_options``,
+    the options this launch was given, those for steps it never reached are
+    passed on. After a stop in the certification's assembly, first the files
+    certification refuses to write over, which a person moves aside.
     """
 
     work = Path(work)
     folder = build_folder(work, commit, label)
-    step = _unfinished_step(folder / "state.json", container_started_at)
+    state_path = folder / "state.json"
+    step = _unfinished_step(state_path, container_started_at)
+    launch = launch_command(
+        commit,
+        label,
+        publish=publish,
+        options=_restart_options(state_path, step, container_started_at, given_options),
+    )
     stopped = (
         f"The build reached its time limit of {BUILD_TIME_LIMIT_SECONDS / 3600:g} "
         "hours "
@@ -593,15 +636,11 @@ def how_to_go_on(
             return (
                 f"{stopped} Certification had begun to assemble the release, and "
                 "refuses to write over what it assembled, so keep a copy of each "
-                "of these and delete it from the volume before the next launch "
+                "of these paths on the volume and delete it there "
                 '(docs/national-build-runbook.md, "Running the UK build on '
-                'Modal"):\n' + listing
+                'Modal"):\n' + listing + "\nThen launch again:\n  " + launch
             )
-    options = [RESTART_OPTIONS[step]] if step in RESTART_OPTIONS else []
-    return (
-        f"{stopped} To go on from where it stopped, launch again:\n  "
-        + launch_command(commit, label, publish=publish, options=options)
-    )
+    return f"{stopped} To go on from where it stopped, launch again:\n  {launch}"
 
 
 @app.function(
@@ -670,6 +709,7 @@ def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
                     label,
                     publish=publish,
                     container_started_at=started_at,
+                    given_options=extra,
                 ),
                 flush=True,
             )
