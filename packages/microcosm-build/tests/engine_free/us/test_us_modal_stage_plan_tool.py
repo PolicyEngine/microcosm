@@ -161,6 +161,13 @@ _STARTS_WORKER_PROCESSES = {
     ("us-puf-support-base-rerun", "all"): True,
     ("us-puf-support-base-income-2023-2025", "all"): True,
     ("us-puf-support-base-block-v1", "all"): True,
+    # One process each: they read frames and count or compare.
+    ("us-national-reference", "reference"): False,
+    ("us-national-preflight", "preflight-base"): False,
+    # The build's pools for its input runs, which the dry run also does, and
+    # for compiling its targets.
+    ("us-national-dry-run", "release-dry-run"): True,
+    ("us-national-release", "release"): True,
     ("runner-smoke", "smoke"): False,
 }
 
@@ -581,6 +588,18 @@ _STAGING_DONOR_FILES = {
     "scf_2022_full_dta",
     "org_2024_wages_gz",
 }
+#: The settings without which a plan for the national build, or its dry run, is
+#: refused.
+_NATIONAL_BUILD_OPTIONS = {
+    "release_id": "populace-us-2024-national-test",
+    "target_surface": "national_state",
+    "maximum_microsim_batch_size": 2000,
+    "dense_default_dataset": True,
+}
+_NEEDED_OPTIONS = {
+    "us-national-dry-run": _NATIONAL_BUILD_OPTIONS,
+    "us-national-release": _NATIONAL_BUILD_OPTIONS,
+}
 _RELEASE_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
 
 
@@ -636,12 +655,7 @@ _TODAYS_STEPS = [
         "national-release",
         "us-national-release",
         "release",
-        {
-            "release_id": "populace-us-2024-national-test",
-            "target_surface": "national_state",
-            "maximum_microsim_batch_size": 2000,
-            "dense_default_dataset": True,
-        },
+        _NATIONAL_BUILD_OPTIONS,
     ),
 ]
 
@@ -2399,7 +2413,12 @@ def test_every_valid_plan_has_a_runner_with_its_class_and_placement(app) -> None
         (plan.resources.name, plan.nonpreemptible)
         for plan in [
             plan_lib.parse_plan(
-                registered_plan_data(tool.name, stage, nonpreemptible=flag)
+                registered_plan_data(
+                    tool.name,
+                    stage,
+                    options=_NEEDED_OPTIONS.get(tool.name, {}),
+                    nonpreemptible=flag,
+                )
             )
             for tool in plan_lib.TOOLS.values()
             for stage, spec in tool.stages.items()
