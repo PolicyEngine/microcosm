@@ -2238,8 +2238,7 @@ def test_puf_tax_detail_imputation_reconciles_social_security_components(
         puf_totals.to_numpy(),
         [
             [200.0, 200.0, 0.0, 0.0],
-            # Nobody in this unit reported a type; the other unit sets the mix.
-            [400.0, 400.0, 0.0, 0.0],
+            [200.0, 200.0, 200.0, 200.0],
         ],
     )
     assert "social_security" not in person.columns

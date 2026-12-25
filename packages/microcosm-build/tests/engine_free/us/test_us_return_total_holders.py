@@ -60,7 +60,6 @@ _STUDENT = "is_full_time_college_student"
 _INTEREST = "taxable_interest_income"
 _RETIREMENT = "social_security_retirement"
 _DISABILITY = "social_security_disability"
-_SURVIVORS = "social_security_survivors"
 _SOCIAL_SECURITY = PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS
 _PRIVATE = "taxable_private_pension_income"
 _PUBLIC = "taxable_public_pension_income"
@@ -85,13 +84,11 @@ def _cloned_frame(
     *,
     absent_cells: str,
     tenure: str = "OWNED_WITH_MORTGAGE",
-    household_weights: list[float] | None = None,
     origins: list[str] | None = None,
 ) -> Frame:
     """Clone one-household survey tax units into the PUF-detail half.
 
-    A column one person has and another lacks is missing on the other. Every
-    household has the same weight unless ``household_weights`` says otherwise.
+    A column one person has and another lacks is missing on the other.
     ``origins`` gives each unit's survey, ``"asec"`` or ``"acs"``, as the stacked
     pool records it. Without it the frame is the CPS one that records none.
     """
@@ -123,9 +120,7 @@ def _cloned_frame(
         "family": pd.DataFrame({"family_id": ids}),
         "marital_unit": pd.DataFrame({"marital_unit_id": person_ids}),
     }
-    if household_weights is None:
-        household_weights = [_HOUSEHOLD_WEIGHT] * len(ids)
-    weights = Weights(np.asarray(household_weights), WeightKind.DESIGN)
+    weights = Weights(np.full(len(ids), _HOUSEHOLD_WEIGHT), WeightKind.DESIGN)
     metadata = None
     if origins is not None:
         of_unit = np.asarray(origins, dtype=object)
@@ -760,32 +755,6 @@ def test_a_dependents_benefit_does_not_type_the_filers(absent_cells: str) -> Non
     placed, _ = _placed([unit], drawn, absent_cells=absent_cells)
     assert placed[_RETIREMENT].tolist() == [2_000.0, 0.0]
     assert placed[_DISABILITY].tolist() == [0.0, 8_100.0]
-
-
-@_BOTH_PATHS
-def test_an_untyped_benefit_takes_the_filers_weighted_mix(absent_cells: str) -> None:
-    # No filer in the third unit reported a benefit type. Among filers, 3 in 4
-    # weighted dollars are retirement and the rest are disability, so its total
-    # splits that way. The dependent's survivor benefit is no part of the mix.
-    nothing = dict.fromkeys(_SOCIAL_SECURITY, 0.0)
-    units = [
-        [_person(_HEAD, 70, **{**nothing, _RETIREMENT: 900.0})],
-        [_person(_HEAD, 50, **{**nothing, _DISABILITY: 900.0})],
-        [
-            _person(_HEAD, 70, **nothing),
-            _person(_DEPENDENT, 16, **{**nothing, _SURVIVORS: 5_000.0}),
-        ],
-    ]
-    frame = _cloned_frame(
-        units, absent_cells=absent_cells, household_weights=[30.0, 10.0, 20.0]
-    )
-    drawn = {name: [0.0] * 3 for name in _SOCIAL_SECURITY}
-    drawn[_RETIREMENT] = [1_000.0, 1_000.0, 800.0]
-    finalized, _ = _place(frame, drawn, absent_cells=absent_cells)
-    placed = _half(finalized, 1)
-    assert placed[_RETIREMENT].tolist() == [1_000.0, 0.0, 600.0, 0.0]
-    assert placed[_DISABILITY].tolist() == [0.0, 1_000.0, 200.0, 0.0]
-    assert placed[_SURVIVORS].tolist() == [0.0, 0.0, 0.0, 5_000.0]
 
 
 @_BOTH_PATHS

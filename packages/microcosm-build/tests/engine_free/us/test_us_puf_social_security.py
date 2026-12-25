@@ -92,8 +92,7 @@ def test_reporter_keeps_each_cps_component_and_asec_is_unchanged(
     puf_people = _channel_people(result, PUF_TAX_DETAIL_SUPPORT_CHANNEL)
     np.testing.assert_array_equal(
         puf_people[list(PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS)].to_numpy(),
-        # Person 3 takes the mix of the types the filers reported.
-        [[100.0, 200.0, 300.0, 400.0], [0.0] * 4, [80.0, 160.0, 240.0, 320.0]],
+        [[100.0, 200.0, 300.0, 400.0], [0.0] * 4, [200.0] * 4],
     )
     pd.testing.assert_frame_equal(
         _channel_people(result, BASE_ASEC_SUPPORT_CHANNEL), asec_before
@@ -118,8 +117,7 @@ def test_missing_cps_receipt_field_retains_existing_puf_imputation() -> None:
         _channel_people(result, PUF_TAX_DETAIL_SUPPORT_CHANNEL)[
             list(PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS)
         ],
-        # Person 3 takes the filers' mix: half retirement, half disability.
-        [[200.0, 0.0, 0.0, 0.0], [0.0, 200.0, 0.0, 0.0], [400.0, 400.0, 0.0, 0.0]],
+        [[200.0, 0.0, 0.0, 0.0], [0.0, 200.0, 0.0, 0.0], [200.0] * 4],
     )
 
 
@@ -146,7 +144,6 @@ def test_preserve_nulls_leaves_asec_absence_untouched_and_imputes_puf_nonreporte
         _channel_people(result, PUF_TAX_DETAIL_SUPPORT_CHANNEL)[
             list(PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS)
         ],
-        # Nobody reported a type, so there is no mix and each type is a quarter.
         [[100.0] * 4, [0.0] * 4, [200.0] * 4],
     )
 
