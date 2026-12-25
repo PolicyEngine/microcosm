@@ -50,6 +50,39 @@ def test_the_regression_holds_on_an_h5_read_from_metadata(tmp_path):
     assert verdict["registered_non_variables"] == ["person_source_id"]
 
 
+def test_the_social_security_build_names_are_refused_only_when_asked(tmp_path):
+    """A release build asks the check to refuse the build name of a Social
+    Security amount, which the engine still defines; a source enrichment, which
+    copies its parent's names, does not ask."""
+
+    engine = _engine(
+        "person_id",
+        "household_id",
+        "social_security_retirement",
+        "social_security_retirement_reported",
+    )
+    path = tmp_path / "release.h5"
+    _write_pandas_layout(
+        path,
+        {
+            "person": ["person_id", "social_security_retirement"],
+            "household": ["household_id"],
+        },
+    )
+
+    assert (
+        require_h5_stored_inputs(path, engine=engine)["registered_non_variables"] == []
+    )
+    with pytest.raises(StoredInputRefusalError) as refusal:
+        require_h5_stored_inputs(
+            path, engine=engine, refuse_social_security_build_names=True
+        )
+
+    (line,) = refusal.value.failures
+    assert "stored column 'social_security_retirement' (person table)" in line
+    assert "'social_security_retirement_reported'" in line
+
+
 def test_a_column_stored_in_two_tables_is_one_line_naming_both():
     failures = stored_input_failures(
         {"person": ("stale_input",), "household": ("stale_input", "household_id")},

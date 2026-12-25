@@ -1679,8 +1679,12 @@ def _verify_written_subsample(
     """Re-read the written subsample and check it against the selection.
 
     Its stored tables must hold the source's columns except
-    ``dropped_columns``, which must be absent."""
+    ``dropped_columns``, which must be absent. The release writer stores the
+    four Social Security amounts under their ``_reported`` names, so a source
+    written before that, which stores the build names, is compared under the
+    ``_reported`` names (``microcosm.data.us_stored_names``)."""
     from microcosm.data.stored_inputs import h5_stored_tables
+    from microcosm.data.us_stored_names import stored_columns, stored_layout
 
     with pd.HDFStore(str(out_path), mode="r") as store:
         household = read_table_rows(
@@ -1733,12 +1737,16 @@ def _verify_written_subsample(
     if person_households != set(draw.selected_ids.tolist()):
         failures.append("written persons do not cover exactly the selected households")
     dropped_columns = dropped_columns or {}
-    source_tables = {
-        table: tuple(
-            column for column in columns if column not in dropped_columns.get(table, ())
-        )
-        for table, columns in h5_stored_tables(source_path).items()
-    }
+    source_tables = stored_layout(
+        {
+            table: [
+                column
+                for column in columns
+                if column not in dropped_columns.get(table, ())
+            ]
+            for table, columns in h5_stored_tables(source_path).items()
+        }
+    )
     written_tables = h5_stored_tables(out_path)
     column_differences = {
         table: {
@@ -1756,6 +1764,11 @@ def _verify_written_subsample(
     if column_differences:
         failures.append(f"stored columns differ from the source: {column_differences}")
     source_kinds = _stored_dtype_kinds(source_path)
+    if US_PERSON_ENTITY in source_kinds:
+        person_kinds = source_kinds[US_PERSON_ENTITY]
+        source_kinds[US_PERSON_ENTITY] = dict(
+            zip(stored_columns(person_kinds), person_kinds.values(), strict=True)
+        )
     written_kinds = _stored_dtype_kinds(out_path)
     kind_differences = sorted(
         f"{table}.{column}: {kind}->{written_kinds.get(table, {}).get(column)}"

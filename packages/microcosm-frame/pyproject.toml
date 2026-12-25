@@ -5,12 +5,17 @@ description = "The microcosm kernel: the Frame (weighted sampling frame of entit
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    # microcosm-data holds Microcosm's own list of the names US release files
+    # store the four Social Security amounts under (us_stored_names), which
+    # the US adapter renames with.
+    "microcosm-data>=0.1,<0.2",
     "microcosm-graph>=0.1,<0.2",
     "numpy>=2",
     "pandas>=2.3",
 ]
 
 [tool.uv.sources]
+microcosm-data = { workspace = true }
 microcosm-graph = { workspace = true }
 
 [project.optional-dependencies]

@@ -759,6 +759,13 @@ from microcosm.data.us_critical_targets import (
 from microcosm.data.us_critical_targets import (
     US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT as SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
 )
+from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
+    build_tables,
+    old_name_failures,
+    stored_columns,
+    stored_tables,
+)
 from microcosm.diagnostics import (
     CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION,
     DiagnosticsWriteFailure,
@@ -4447,15 +4454,18 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
     dataset = USSingleYearDataset(file_path=str(path))
     # Each table is a new DataFrame read from the H5 that only this local
     # dataset object holds, so the frame takes the tables over instead of
-    # copying them.
-    tables = {
-        "person": dataset.person,
-        "household": dataset.household,
-        "tax_unit": dataset.tax_unit,
-        "spm_unit": dataset.spm_unit,
-        "family": dataset.family,
-        "marital_unit": dataset.marital_unit,
-    }
+    # copying them. A release file stores the four Social Security amounts
+    # under their ``_reported`` names; the build code uses the build names.
+    tables = build_tables(
+        {
+            "person": dataset.person,
+            "household": dataset.household,
+            "tax_unit": dataset.tax_unit,
+            "spm_unit": dataset.spm_unit,
+            "family": dataset.family,
+            "marital_unit": dataset.marital_unit,
+        }
+    )
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame.adopt(
@@ -7174,6 +7184,9 @@ def _dataset_from_frame(
         if entity is not None and variable_name in tables[entity]:
             tables[entity][variable_name] = 0
     tables["household"]["household_weight"] = frame.weights_for("household").values
+    # policyengine-us takes the four Social Security amounts as their
+    # ``_reported`` inputs.
+    tables = stored_tables(tables)
     dataset = USSingleYearDataset(
         person=tables["person"],
         household=tables["household"],
@@ -12683,7 +12696,10 @@ def _export_stored_tables(frame: Frame) -> dict[str, tuple[str, ...]]:
     The release writes the export frame through ``PolicyEngineUSEngine()``,
     whose export contract is empty, so the writer adds no default column. It
     stores each non-empty entity table's columns, plus the typed household
-    weights materialized as ``household_weight``. Only names are read, never a
+    weights materialized as ``household_weight``, with the person table's four
+    Social Security amounts under their ``_reported`` names
+    (:func:`microcosm.data.us_stored_names.stored_columns`; ``ValueError`` if
+    the person table holds both names of one). Only names are read, never a
     row, so the export frame is not copied. A ``requires_us`` test writes a
     small frame through the real writer and checks this view against the
     written H5's stored tables.
@@ -12695,12 +12711,43 @@ def _export_stored_tables(frame: Frame) -> dict[str, tuple[str, ...]]:
         if len(table) == 0:
             continue
         columns = list(table.columns)
+        if entity == "person":
+            columns = stored_columns(columns)
         if entity in _EXPORT_MATERIALIZED_WEIGHT_ENTITIES:
             weight_column = f"{entity}_weight"
             if weight_column not in columns:
                 columns.append(weight_column)
         tables[entity] = tuple(columns)
     return tables
+
+
+def _refused_stored_columns(
+    stored: Mapping[str, Iterable[object]], *, engine
+) -> dict[str, str]:
+    """Each stored column the stored-input check refuses, with its failure line.
+
+    Two rules refuse a column: it looks like a model input that ``engine``
+    does not define and the register does not list
+    (:func:`microcosm.data.stored_inputs.stored_input_failures`), or it is the
+    build name of one of the four Social Security amounts, which a release
+    file stores under its ``_reported`` name
+    (:func:`microcosm.data.us_stored_names.old_name_failures`). The mapping is
+    sorted by column, one line per column, each quoting its column, as the
+    publisher's check of the evidence file requires.
+    """
+
+    columns = {column for names in stored.values() for column in names}
+    undefined = list(
+        undefined_stored_inputs(columns, engine_variables=engine.variables)
+    )
+    lines = dict(
+        zip(undefined, stored_input_failures(stored, engine=engine), strict=True)
+    )
+    old_names = sorted(
+        str(column) for column in columns if column in REPORTED_SOCIAL_SECURITY_NAMES
+    )
+    lines.update(zip(old_names, old_name_failures(stored), strict=True))
+    return {column: lines[column] for column in sorted(lines)}
 
 
 def _stored_input_gate_failures(
@@ -12750,6 +12797,7 @@ def _stored_input_gate_failures(
             {"evaluated": False, "error": f"{type(error).__name__}: {error}"},
         )
     columns = {column for names in stored.values() for column in names}
+    refused = _refused_stored_columns(stored, engine=engine)
     details: dict[str, object] = {
         "evaluated": True,
         "engine": engine.label,
@@ -12761,16 +12809,11 @@ def _stored_input_gate_failures(
             and column not in engine.variables
             and column in US_STORED_NON_VARIABLE_COLUMNS
         ),
-        "refused": list(
-            undefined_stored_inputs(columns, engine_variables=engine.variables)
-        ),
+        "refused": list(refused),
         "register_sha256": register_sha256(),
     }
     return (
-        [
-            f"Stored model inputs failed ({stage}): {line}"
-            for line in stored_input_failures(stored, engine=engine)
-        ],
+        [f"Stored model inputs failed ({stage}): {line}" for line in refused.values()],
         details,
     )
 
@@ -12783,7 +12826,9 @@ def _written_stored_input_verdict_mismatch(
     The pre-export gate (:func:`_stored_input_gate_failures`) grades
     :func:`_export_stored_tables`, a model of what the writer stores, so that a
     refusal joins the batched raise before any H5 exists. This grades the
-    written file's HDF metadata against the same engine and register. Grading
+    written file's HDF metadata against the same engine and register, and
+    refuses the build names of the four Social Security amounts as the gate
+    does (:func:`_refused_stored_columns`). Grading
     the written file needs neither the model nor the gate's result, so it runs
     whatever the gate reached:
 
@@ -12813,15 +12858,15 @@ def _written_stored_input_verdict_mismatch(
             f"engine ({type(error).__name__}: {error}), so this H5 cannot be "
             "certified."
         )
-    columns = {column for names in written.values() for column in names}
-    refused = list(undefined_stored_inputs(columns, engine_variables=engine.variables))
+    refused = list(_refused_stored_columns(written, engine=engine))
     if refused == expected:
         return None
     if not evaluated:
         return (
             "Stored-input gate premise failed: the written H5 "
             f"({dataset_path.name}) stores model-named columns that "
-            f"{engine.label} does not define {refused}, and the pre-export "
+            f"{engine.label} does not define, or the build names of Social "
+            f"Security amounts, {refused}, and the pre-export "
             "gate never graded them because it could not evaluate the export "
             f"frame ({pre_export.get('error', 'no reason recorded')}). Rename "
             "each to its live input or add a reviewed register entry before "
@@ -12830,7 +12875,8 @@ def _written_stored_input_verdict_mismatch(
     return (
         "Stored-input gate premise failed: the written H5 "
         f"({dataset_path.name}) stores model-named columns that "
-        f"{engine.label} does not define {refused}, but the pre-export gate "
+        f"{engine.label} does not define, or the build names of Social "
+        f"Security amounts, {refused}, but the pre-export gate "
         f"graded the export frame's modeled stored tables as refusing "
         f"{expected}. _export_stored_tables no longer matches what "
         "release_engine.write_dataset stores; fix the model before this H5 "

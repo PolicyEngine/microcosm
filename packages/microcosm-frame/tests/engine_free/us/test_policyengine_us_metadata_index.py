@@ -437,11 +437,13 @@ _MIGRATED_SOCIAL_SECURITY = frozenset(
 
 
 def test_engine_migrated_social_security_names_are_storable_inputs() -> None:
-    """policyengine-us migrates the four public components to ``_reported``.
+    """Microcosm's build code names the four Social Security amounts by their
+    old names, which have formulas in policyengine-us.
 
-    Their classes have formulas, but the engine moves a stored component to
-    its ``_reported`` source, so each is a storable input on its own and a
-    formula-owned column next to its ``_reported`` input.
+    The adapter hands them to policyengine-us under their ``_reported`` names
+    (:mod:`microcosm.data.us_stored_names`), so each old name is a storable
+    input on its own and a formula-owned column next to its ``_reported``
+    input.
     """
 
     _installed_package()
@@ -473,30 +475,23 @@ def test_engine_migrated_social_security_names_are_storable_inputs() -> None:
     }
 
 
-def test_migrated_input_declaration_is_read_without_the_engine(tmp_path: Path) -> None:
-    assert module._policyengine_us_migrated_inputs(tmp_path) == frozenset()
+def test_the_adapter_reads_no_list_of_the_four_names_from_policyengine_us() -> None:
+    """The adapter's list is Microcosm's own: once policyengine-us refuses an
+    old name given alone, it declares no list of names it moves."""
 
-    declaration = tmp_path / module._MIGRATED_INPUTS_MODULE
-    declaration.parent.mkdir(parents=True)
-    declaration.write_text(
-        'OTHER = "x"\nSOCIAL_SECURITY_COMPONENTS = ("first", "second")\n',
-        encoding="utf-8",
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+
+    for name in (
+        "_MIGRATED_INPUTS_DECLARATION",
+        "_MIGRATED_INPUTS_MODULE",
+        "_policyengine_us_migrated_inputs",
+        "_engine_migrated_inputs",
+        "_installed_policyengine_us_migrated_inputs",
+    ):
+        assert not hasattr(module, name), name
+    assert module.PolicyEngineUSEngine()._migrated_inputs() == frozenset(
+        REPORTED_SOCIAL_SECURITY_NAMES
     )
-    assert module._policyengine_us_migrated_inputs(tmp_path) == {"first", "second"}
-
-    declaration.write_text("OTHER = 1\n", encoding="utf-8")
-    assert module._policyengine_us_migrated_inputs(tmp_path) == frozenset()
-
-    declaration.write_text(
-        "SOCIAL_SECURITY_COMPONENTS = tuple(name for name in NAMES)\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(RuntimeError, match="not a literal collection"):
-        module._policyengine_us_migrated_inputs(tmp_path)
-
-    declaration.write_text("SOCIAL_SECURITY_COMPONENTS = (1, 2)\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="collection of variable names"):
-        module._policyengine_us_migrated_inputs(tmp_path)
 
 
 def test_a_migrated_name_conflicts_only_with_its_own_reported_input() -> None:

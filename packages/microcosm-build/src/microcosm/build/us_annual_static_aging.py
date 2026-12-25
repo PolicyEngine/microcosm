@@ -138,6 +138,11 @@ from microcosm.calibrate.static_aging import (
     LADDER_WIDE_BOUNDS,
 )
 from microcosm.data.contract import US_LOCAL_RELEASE_ID, US_NATIONAL_RELEASE_ID
+from microcosm.data.us_stored_names import (
+    build_tables,
+    stored_layout,
+    stored_tables,
+)
 from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import (
     multi_year_dataset,
@@ -866,6 +871,13 @@ def _verify(path: Path, tables: Mapping[str, pd.DataFrame], year: int) -> dict:
 
 
 def _write_year(path: Path, tables: Mapping[str, pd.DataFrame], year: int) -> dict:
+    """Write one national year and check it round-trips.
+
+    The person table stores the four Social Security amounts under their
+    ``_reported`` names (:func:`microcosm.data.us_stored_names.stored_tables`),
+    and the round trip compares the file with the renamed tables.
+    """
+    tables = stored_tables(tables)
     temporary = path.with_suffix(".tmp.h5")
     with pd.HDFStore(temporary, "w") as store:
         for entity, table in tables.items():
@@ -1502,6 +1514,11 @@ def write_local_year(
     every table, the period, the metadata row and the root attributes before
     the file is moved into place; this then checks the stored column order
     against the base's and the stored root attributes against the base's.
+
+    The person table stores the four Social Security amounts under their
+    ``_reported`` names (:func:`microcosm.data.us_stored_names.stored_tables`),
+    whichever names the base stored, so ``columns`` (the base's stored
+    columns) is compared under those names.
     """
     from microcosm.build.us_runtime.h5_io import (
         read_nullable_us_h5_metadata,
@@ -1509,6 +1526,11 @@ def write_local_year(
     )
 
     _require_positive_local_weights(frame.weights_for("household").values)
+    person = frame.table("person")
+    stored_person = stored_tables({"person": person})["person"]
+    if stored_person is not person:
+        frame = frame.replace_tables(person=stored_person)
+    del person, stored_person
     write_nullable_us_h5(
         frame,
         path,
@@ -1522,7 +1544,7 @@ def write_local_year(
         _period(store, year)
         stored = {entity: _stored_columns(store, entity) for entity in columns}
         stored_attributes = local_root_attributes(store)
-    if stored != {entity: list(names) for entity, names in columns.items()}:
+    if stored != stored_layout(columns):
         raise ValueError(f"{path} does not keep the base's columns in order")
     if stored_attributes != dict(root_attributes):
         raise ValueError(f"{path} does not keep the base's root attributes")
@@ -2204,6 +2226,12 @@ def build_annual_static_aging(
         }
         _verify(base, base_tables, base_year)
         del tables, base_tables
+        # The build code uses the build names of the four Social Security
+        # amounts, whichever names the base stores them under.
+        person = build_tables({"person": frame.table("person")})["person"]
+        if person is not frame.table("person"):
+            frame = frame.replace_tables(person=person)
+        del person
     age_column = _AGE_CELL_COLUMN if local else "age"
     cell_options = {
         "age_top": _SSA_AGE_TOP,
@@ -2511,9 +2539,12 @@ def build_annual_static_aging(
                     frame, base_year, {year: (year_weights, factors)}
                 ).datasets[year]
                 if local:
-                    projected_tables = {
-                        entity: getattr(dataset, entity) for entity in frame.entities
-                    }
+                    # The engine's dataset stores the four Social Security
+                    # amounts under their ``_reported`` names; the checks and
+                    # the frame use the build names.
+                    projected_tables = build_tables(
+                        {entity: getattr(dataset, entity) for entity in frame.entities}
+                    )
                     del dataset
                     check_carried_columns(frame, projected_tables, factored=factors)
                     year_frame = projected_local_frame(projected_tables, frame)
@@ -2537,7 +2568,9 @@ def build_annual_static_aging(
                         frame.table("household"), base_weights, year_weights
                     )
                     projected_tables = {
-                        entity: getattr(dataset, entity).loc[:, columns[entity]]
+                        entity: getattr(dataset, entity).loc[
+                            :, stored_layout(columns)[entity]
+                        ]
                         for entity in frame.entities
                     }
                     del dataset
@@ -2555,7 +2588,9 @@ def build_annual_static_aging(
                 "sha256": _sha256(path),
                 "year": year,
                 "rows": rows,
-                "columns": columns,
+                # The base year is the base's own bytes; a projected year
+                # stores the four Social Security amounts as ``_reported``.
+                "columns": columns if year == base_year else stored_layout(columns),
                 "round_trip": round_trip,
             }
             if projection_receipt:

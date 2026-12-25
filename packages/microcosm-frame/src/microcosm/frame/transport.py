@@ -1847,11 +1847,18 @@ def read_populace_us_donor(
             raise ValueError("Donor size mismatch.")
         if file_digest(source, "sha256").hexdigest() != sha256:
             raise ValueError("Donor SHA-256 mismatch.")
+    # A US release stores the four Social Security amounts under their
+    # ``_reported`` names; the donor steps and the concept mapping read the
+    # build names (``microcosm.data.us_stored_names``).
+    from microcosm.data.us_stored_names import build_tables
+
     with pd.HDFStore(path, mode="r") as store:
-        raw = {
-            entity: read_frame_table(store, entity)
-            for entity in ("person", "household")
-        }
+        raw = build_tables(
+            {
+                entity: read_frame_table(store, entity)
+                for entity in ("person", "household")
+            }
+        )
         time_period = _donor_time_period(store)
         spm_unit = None if profile is None else _donor_spm_unit(store, profile)
     staged = _donor_extras(raw["person"], raw["household"])
