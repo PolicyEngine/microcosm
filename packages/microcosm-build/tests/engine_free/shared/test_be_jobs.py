@@ -655,6 +655,19 @@ def test_men_and_women_cannot_trade_rows():
         builder.check_job_rows({"target_references": rows})
 
 
+def test_none_of_the_360_rows_may_read_its_neighbours_cell():
+    rows = activate(_rows(job_facts()))
+    selectors = [row["ledger_selector"] for row in rows]
+    for row, own, other in zip(
+        rows, selectors, [*selectors[1:], selectors[0]], strict=True
+    ):
+        row["ledger_selector"] = other
+        with pytest.raises(ValueError, match=f"^{row['name']} doesn't read its own"):
+            builder.check_job_rows({"target_references": rows})
+        row["ledger_selector"] = own
+    builder.check_job_rows({"target_references": rows})
+
+
 def test_every_cell_divides_employees_by_residents():
     cells = builder.job_cells()
     above = [name for cell in cells for name in cell["numerator"]]
@@ -919,11 +932,6 @@ def _an_extra_node(graph):
     graph["nodes"].append(EXTRA)
 
 
-def _a_second_writer(graph):
-    outputs = [builder.owned("person", "has_belgian_job", "bool")]
-    graph["nodes"].append({**EXTRA, "id": "be.toy.jobs", "outputs": outputs})
-
-
 EXTRA = builder.node(
     "jobs.extra",
     "transport.group_columns@1",
@@ -940,13 +948,26 @@ EXTRA = builder.node(
         _another_class_order,
         _another_order_of_nodes,
         _an_extra_node,
-        _a_second_writer,
     ],
 )
 def test_the_job_nodes_are_exactly_the_steps_own(graph, change):
     _check_nodes(graph)
     change(graph)
     with pytest.raises(ValueError, match="must be exactly the step's own"):
+        _check_nodes(graph)
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        *("has_us_pay", "has_us_nonfarm_profit", "has_us_farm_profit"),
+        *("us_work_class", "has_belgian_job", "belgian_job_class", "belgian_job_draw"),
+    ],
+)
+def test_no_other_node_may_write_what_the_step_writes(graph, column):
+    outputs = [builder.owned("person", column, "float64")]
+    graph["nodes"].append({**EXTRA, "id": "be.toy.jobs", "outputs": outputs})
+    with pytest.raises(ValueError, match="'be.toy.jobs'.*must be exactly the step's"):
         _check_nodes(graph)
 
 
@@ -1552,6 +1573,20 @@ def test_every_cell_gets_its_number(chosen):
                 assert min(abs(other - rate) for other in others) * people > heaviest
     young = person["age"] < 15
     assert young.sum() == 1_200 and not job[young].any()
+
+
+def test_each_cell_is_filled_in_the_order_of_the_classes(chosen):
+    """A class gives people a job only when everybody in the classes before has one."""
+    person, _, _ = chosen
+    grown = person[person["age"] >= 15]
+    band = np.searchsorted([first for _, _, first, _ in AGES], grown["age"], "right")
+    last = []
+    for _, cell in grown.groupby(["region_nuts1", "sex", band]):
+        codes, job = cell["us_work_class"], cell["has_belgian_job"]
+        last.append(codes[job].max())
+        assert job[codes < last[-1]].all()
+    # The 72 cells end in different classes, the last resort among them.
+    assert len(last) == 72 and len(set(last)) > 4 and max(last) > 4
 
 
 def test_the_class_column_is_the_pool_and_zero_for_children(chosen):
