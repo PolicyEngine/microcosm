@@ -1,0 +1,4 @@
+policyengine-us @ https://github.com/PolicyEngine/policyengine-us/archive/620773087f465cff0d884f38606cd3b10244b426.zip
+numpy
+pandas
+tables

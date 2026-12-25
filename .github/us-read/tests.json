@@ -1,0 +1,206 @@
+{
+ "ages": [
+  15,
+  16,
+  17,
+  18,
+  19
+ ],
+ "rows": {
+  "age 15": 4363695,
+  "age 16": 4532690,
+  "age 17": 4538195,
+  "age 18": 4484083,
+  "age 19": 4457162,
+  "others": 21154000,
+  "line 12": 0,
+  "young, not citizens": 0,
+  "kids": 63392853.39866979,
+  "families": 37215027.61052216
+ },
+ "weight": 20,
+ "arms": {
+  "c1": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age"
+   ]
+  },
+  "c2": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "young, not citizens"
+   ]
+  },
+  "c3": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "young, not citizens",
+    "others"
+   ]
+  },
+  "c4": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "young, not citizens",
+    "others",
+    "kids"
+   ]
+  },
+  "c5": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "young, not citizens",
+    "others",
+    "kids",
+    "families"
+   ]
+  },
+  "k": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "kids"
+   ]
+  },
+  "kf": {
+   "off": [
+    "ctc_amount",
+    "actc_amount"
+   ],
+   "level": [
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "kids",
+    "families"
+   ]
+  },
+  "z": {
+   "level": [
+    "ctc_amount",
+    "actc_amount",
+    "ctc_claims",
+    "actc_claims"
+   ],
+   "rows": [
+    "age",
+    "young, not citizens",
+    "others",
+    "kids",
+    "families"
+   ]
+  }
+ },
+ "plan": [
+  "c1",
+  "c2",
+  "c3",
+  "c4",
+  "c5",
+  "k",
+  "kf",
+  "z",
+  "c1 j1",
+  "c2 j1",
+  "c3 j1",
+  "c4 j1",
+  "c5 j1",
+  "k j1",
+  "kf j1",
+  "z j1",
+  "c1 j2",
+  "c2 j2",
+  "c3 j2",
+  "c4 j2",
+  "c5 j2",
+  "k j2",
+  "kf j2",
+  "z j2"
+ ],
+ "big": [
+  "public",
+  "start",
+  "c2",
+  "c3",
+  "c4",
+  "c5",
+  "k",
+  "kf",
+  "z"
+ ],
+ "published": {
+  "ctc_amount": [
+   83525546,
+   80775.5,
+   81715.1
+  ],
+  "actc_amount": [
+   33534993,
+   33487.3,
+   32679.8
+  ],
+  "line 12": [
+   134989127,
+   37235.5,
+   37467.6
+  ],
+  "ctc_claims": [
+   38390.07,
+   37235.5,
+   37467.6
+  ],
+  "actc_claims": [
+   17128.73,
+   16637.9,
+   16815.2
+  ],
+  "young": 68594525
+ }
+}
