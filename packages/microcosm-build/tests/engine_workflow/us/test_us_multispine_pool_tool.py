@@ -484,7 +484,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Giving the US card type the value that a status allowing work needs
             # moves it again the same way, and through the immigration stage's
             # notes.
-            "spec_sha256": 'cd29712499fc7fb648bcdc3499900de311a4074c62575f0594aabfb6cb2c212f',
+            # Giving the ACS people of the US local-area release that card by the
+            # same step moves it again through the seed protocol.
+            "spec_sha256": '74fedd25ad48034ae69db729ec2fbcd4c720a0ed35ae3427a00ca81883ed1f32',
         },
     }
 
