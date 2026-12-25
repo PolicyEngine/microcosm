@@ -32,8 +32,8 @@ row counts only.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
-from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 import numpy as np
@@ -353,14 +353,13 @@ def _check_declaration(declaration: Mapping[str, object]) -> str:
 
 def _annual_factor(declaration: Mapping[str, object]) -> Fraction:
     text = declaration["annual_factor"]
-    try:
-        # Decimal, because Fraction would also read "1/3".
-        factor = Decimal(text) if isinstance(text, str) else None
-    except InvalidOperation:
-        factor = None
-    if factor is None or not factor.is_finite() or factor <= 0:
+    # Fraction and Decimal both read more spellings than a plain decimal.
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", text):
         raise _boundary_error("annual_factor must be a positive decimal in text.")
-    return Fraction(factor)
+    factor = Fraction(text)
+    if factor == 0:
+        raise _boundary_error("annual_factor must be a positive decimal in text.")
+    return factor
 
 
 def _stage_writes(declaration: Mapping[str, object]) -> tuple[str, ...]:
@@ -490,6 +489,12 @@ def _amount_stage(person: pd.DataFrame, declaration) -> dict[str, np.ndarray]:
             f"found {stray} rows with an amount in {euros_name} and no pension."
         )
     factor = _annual_factor(declaration)
+    # The year in cents must fit in an int64, with room for rounding.
+    large = int(np.count_nonzero(~computed & (euros * 100 * float(factor) >= 2**62)))
+    if large:
+        raise _boundary_error(
+            f"found {large} rows too large for cents in {euros_name}."
+        )
     monthly = np.zeros(len(person), dtype=np.int64)
     annual = np.zeros(len(person), dtype=np.int64)
     # Fraction rounds exact halves to even; a float product would lose them.
@@ -522,9 +527,12 @@ def _amount_stage(person: pd.DataFrame, declaration) -> dict[str, np.ndarray]:
     _check_labels(receipt, has, RECEIPT_SOURCE, {NONE, US_RECORD, RATE_FILL, COMPUTED})
     _check_labels(types, has, TYPE, PENSION_TYPES)
     _check_labels(source, has, AMOUNT_SOURCE, {NONE, US_ORDER, RANDOM_ORDER, COMPUTED})
-    _check_stand_in_age(
-        np.isin(source, [US_ORDER, RANDOM_ORDER]), age, "amount in " + AMOUNT_SOURCE
-    )
+    # The amount may be computed and the receipt still a stand-in, so both count.
+    for labels, stand_ins, name in (
+        (source, [US_ORDER, RANDOM_ORDER], "amount in " + AMOUNT_SOURCE),
+        (receipt, [US_RECORD, RATE_FILL], "pension in " + RECEIPT_SOURCE),
+    ):
+        _check_stand_in_age(np.isin(labels, stand_ins), age, name)
     return {MONTHLY: monthly, ANNUAL: annual, AMOUNT_SOURCE: source, TYPE: types}
 
 

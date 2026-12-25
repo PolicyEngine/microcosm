@@ -37,6 +37,7 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 from test_support.microcosm_build.be_pay_off import serve, turn_pay_off
+from test_support.microcosm_build.be_pensions_on import turn_pensions_on
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -137,6 +138,35 @@ def test_switch_on_runs_every_income_node(merged):
         1,
     ]
     assert len(nodes["be.encode.work"]["outputs"]) == 46 + 11
+
+
+@pytest.mark.parametrize("amounts", [False, True], ids=["who", "amounts and tax"])
+def test_the_pension_step_adds_its_own_binding_only_with_tax(
+    monkeypatch, tmp_path, merged, amounts
+):
+    """The three income bindings, their roots and their nodes stay as they are."""
+    turn_pensions_on(monkeypatch, tmp_path, amounts)
+    made = {**merged, **builder.documents()}
+    before = {row["id"]: row for row in merged["axiom_rules_bindings.json"]["bindings"]}
+    after = {row["id"]: row for row in made["axiom_rules_bindings.json"]["bindings"]}
+    added = ["pensioner_tax"] if amounts else []
+    assert list(after) == [*before, *added]
+    assert {name: after[name] for name in before} == before
+    others = builder.other_bindings(made["axiom_rules_bindings.json"])
+    assert [row["root_input_count"] for row in others] == [4, 20, 59] + [99] * amounts
+    entries = made["axiom_input_closure.json"]["entries"]
+    assert len(entries) == 170 + 83 + 86 * amounts
+    nodes, old = _nodes(made), _nodes(merged)
+    for name in WORK_NODES[4:]:
+        assert nodes[name] == old[name]
+    new = nodes["be.encode.work"]
+    assert new["params"]["rulespec_paths"] == [row["rulespec_path"] for row in others]
+    # The tax adds 12 defaults of its own and 41 for rules that nobody runs. The rest
+    # of what its file reads is encoded already, or comes from another node.
+    names = {item["column"] for item in new["outputs"]}
+    assert len(names - {i["column"] for i in old["be.encode.work"]["outputs"]}) == (
+        53 if amounts else 0
+    )
 
 
 def test_switch_on_says_who_set_the_income_defaults(merged):
