@@ -1,0 +1,5 @@
+qa dec own 200 county=3
+qb dec own 200 county=10
+qc dec own 200 county=30
+qd dec own 200 share=0.6
+qe dec own 200 share=0.3 atleast=200
