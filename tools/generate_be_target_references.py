@@ -7,7 +7,8 @@ B.1 checks, the counts behind the quantile surfaces) and every exclusion,
 quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.json
 holds the donor money declaration, with a no-ageing copy beside it.
 earnings_bands.json holds the annual pay bands, which be.earnings.map reads. The
-pay runs go to tools/be_pay_scenarios.json, outside the package.
+pay runs go to tools/be_pay_scenarios.json, outside the package. The job step's rows
+come only with a feed that holds ONSS's table 6, which the pinned one doesn't.
 
 The policy year is 2025. The Belgium session decided it on Max's delegation
 (d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
@@ -34,6 +35,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -455,6 +457,244 @@ PENSION_REASON = (
     "are assigned. " + PENSION_WAIT + " No decision says how these monthly "
     "amounts are annualized."
 )
+# The job step's rows: employees by where they live over residents, in 72 cells
+# (3 regions, 2 sexes, 12 age bands). be.jobs.choose reads them before calibration.
+# The pinned feed doesn't hold ONSS's table 6 yet, so job_references writes nothing.
+JOB_SPEC = "rsz.t6.residence_district.v1"
+JOB_QUARTERS = tuple(f"{POLICY_YEAR}-Q{quarter}" for quarter in (1, 2, 3, 4))
+JOB_SEXES = {"male": "Man-Homme", "female": "Vrouw-Femme"}
+# The 43 districts by region, from their NIS codes in thousands.
+JOB_DISTRICTS = {
+    region: tuple(f"nis_{code}000" for code in codes)
+    for region, codes in {
+        "BE1": (21,),
+        "BE2": (11, 12, 13, 23, 24, *range(31, 39), *range(41, 47), 71, 72, 73),
+        "BE3": (25, 51, 52, 53, *range(55, 59), *range(61, 65), *range(81, 86))
+        + (91, 92, 93),
+    }.items()
+}
+# Table 6 lists these beside the districts. No row may read them.
+JOB_OTHER_PLACES = (
+    "neighbouring_countries",
+    "not_locatable",
+    "other_european_countries",
+    "outside_europe",
+)
+# Name, ONSS's class, first age, age after the last, Statbel's bands.
+JOB_AGES = (
+    ("15_19", "-20", 15, 20, ("15_19",)),  # ONSS's "under 20" stands for 15 to 19
+    *(
+        (f"{age}_{age + 4}", f"{age}-{age + 4}", age, age + 5, (f"{age}_{age + 4}",))
+        for age in range(20, 70, 5)
+    ),
+    ("70_plus", "70+", 70, None, ("70_74", "75_79", "80_84", "85_plus")),
+)
+JOB_CONTRACT = "rsz_employees_by_residence_region_sex_age"
+JOB_RESIDENTS_CONTRACT = "statbel_residents_by_region_sex_job_age"
+JOB_LABELS = {
+    JOB_CONTRACT: (
+        "RSZ/ONSS employees living in Belgium at each quarter end of 2025, by "
+        "region of residence, sex and age (job rates, above the line)"
+    ),
+    JOB_RESIDENTS_CONTRACT: (
+        "Statbel residents on 1 January 2025 by region, sex and age (job rates, "
+        "below the line)"
+    ),
+}
+JOB_EMPLOYEES_USE, JOB_RESIDENTS_USE = "job_rate:employees", "job_rate:residents"
+JOB_STATUS = "requires_job_step_release"
+JOB_DECISION = SESSION_DECISION
+JOB_REASON = (
+    "The job step is off. be.jobs.choose reads this row only when all 360 rows of "
+    "the step are active and none is exempt. Turning them on needs an independent "
+    "review of the rows."
+)
+JOB_NOTE = (
+    "be.jobs.choose reads this row before calibration: ONSS's employees living in "
+    "Belgium, averaged over four quarter ends, over Statbel's residents. It is never "
+    "fitted."
+)
+# What the rows add to the description of precal_references.json.
+JOB_SENTENCE = (
+    " The job step's 360 rows are RSZ/ONSS employees living in Belgium at the four quarter "
+    "ends of 2025, by region, sex and age, and Statbel's residents on 1 January 2025. "
+    "be.jobs.choose reads them before calibration, and only when all are active."
+)
+# The pension step's rows (be.pensions.*). The package holds none of them: the functions
+# below run on made-up facts in the tests, and build_reference_documents doesn't call
+# them. The labels follow Chronicle's packages sfpd/legal_pension_caseload_2025 and
+# sfpd/pension_amount_bands_2025. The pinned feed holds neither the counts nor the bands
+# by sex, so each constant that carries a label says so.
+PENSIONER_RECORD_SET = "pensionstat.2025.gepensioneerden"
+PENSIONER_MEASURE = "aantal"  # not checked against the feed
+PENSIONER_PERIOD = {"type": "month", "value": "2025-01"}  # not checked against the feed
+PENSIONER_SOURCE = "sfpd_pensions"  # not checked against the feed
+PENSIONER_CONCEPT = "pensionstat.gepensioneerden.aantal"  # not checked against the feed
+PENSIONER_SEX = "pensionstat.geslacht"  # not checked against the feed
+PENSIONER_HOME = "pensionstat.woonplaats"  # not checked against the feed
+PENSIONER_AGE_CLASS = "pensionstat.leeftijdsklasse"  # not checked against the feed
+PENSIONER_SCHEME = "pensionstat.stelsel"  # not checked against the feed
+PENSIONER_SEXES = {"female": "V", "male": "M"}  # not checked against the feed
+# "BUI" (abroad) is published too. No row reads it.
+PENSIONER_HOMES = {
+    "BE1": "BRU",  # not checked against the feed
+    "BE2": "VLA",  # not checked against the feed
+    "BE3": "WAL",  # not checked against the feed
+}
+# The four dimensions that every row adds up, with every value that they may take.
+PENSIONER_ROSTERS = {
+    "pensionstat.burgerlijke_staat": (  # not checked against the feed
+        "Gehuwd",
+        "Gescheiden",
+        "Ongehuwd",
+        "Weduwnaar/Weduwe",
+    ),
+    "pensionstat.nationaliteit": ("BE", "EU", "N-EU"),  # not checked against the feed
+    "pensionstat.pensioentype": ("OP", "RP", "RP_OP"),  # not checked against the feed
+    PENSIONER_SCHEME: (  # not checked against the feed
+        "Ambtenaar",
+        "Werknemer",
+        "Werknemer_Ambtenaar",
+        "Werknemer_Zelfstandige",
+        "Werknemer_Zelfstandige_Ambtenaar",
+        "Zelfstandige",
+        "Zelfstandige_Ambtenaar",
+    ),
+}
+CIVIL_SERVICE = "Ambtenaar"  # in a scheme's name; not checked against the feed
+# Name, PensionStat's classes, first age, age after the last. Statbel's band has the
+# same name.
+PENSION_AGES = (
+    ("60_64", ("b) 60-64",), 60, 65),  # not checked against the feed
+    ("65_69", ("c) 65-69",), 65, 70),  # not checked against the feed
+    ("70_74", ("d) 70-74",), 70, 75),  # not checked against the feed
+    ("75_79", ("e) 75-79",), 75, 80),  # not checked against the feed
+    ("80_84", ("f) 80-84",), 80, 85),  # not checked against the feed
+    ("85_plus", ("g) 85-89", "h) >=90"), 85, None),  # not checked against the feed
+)
+PENSIONERS_CONTRACT = "pensionstat_legal_pensioners"
+PENSION_RESIDENTS_CONTRACT = "statbel_residents_by_region_sex_pension_age"
+PENSION_BAND_CONTRACT = "sfpd_legal_pension_band"
+PENSION_STEP_LABELS = {
+    PENSIONERS_CONTRACT: (
+        "PensionStat pensioners living in Belgium in January 2025, by region of "
+        "residence, sex and age (pension rates, above the line)"
+    ),
+    PENSION_RESIDENTS_CONTRACT: (
+        "Statbel residents on 1 January 2025 by region, sex and age (pension rates, "
+        "below the line)"
+    ),
+    PENSION_BAND_CONTRACT: (
+        "Pensioners in January 2025 by sex and gross monthly amount, reshaped from "
+        "SFPD's bands for three careers (pension quantile surface)"
+    ),
+}
+PENSION_RATE_USE = "pension_receipt_rate"
+PENSION_BAND_USE = "quantile_surface:legal_pensions"
+PENSION_STEP_STATUS = "requires_pension_step_release"
+PENSION_RATE_REASON = (
+    "The pension step is off. be.pensions.choose reads this row only when all 72 rows "
+    "of the step are active and none is exempt. Turning them on needs an independent "
+    "review of the rows."
+)
+PENSION_BAND_STEP_REASON = (
+    "Pension amounts and their tax are off. be.pensions.map reads this row only when "
+    "all 98 band rows are active and none is exempt. Turning them on needs an "
+    "independent review of the rows."
+)
+# The three careers without a civil-service pension.
+PENSION_CAREERS = (
+    "Zuivere loopbaan werknemer",  # not checked against the feed
+    "Zuivere loopbaan zelfstandige",  # not checked against the feed
+    "Gemengde loopbaan werknemer en zelfstandige",  # not checked against the feed
+)
+PENSION_BAND_SEXES = {
+    "female": "Vrouwen",  # not checked against the feed
+    "male": "Mannen",  # not checked against the feed
+}
+# SFPD prints 26 bands of EUR 125, the last open. The rows have 49, the last open too.
+PENSION_BAND_WIDTH, PENSION_SOURCE_BANDS, PENSION_TARGET_BANDS = 125, 26, 49
+PENSION_LOW_BANDS = 8  # the bands under EUR 1,000
+UNEMPLOYMENT_USE = "unemployment_receipt_rate"
+# Parked until the change that switches the step on sets it to "active".
+UNEMPLOYMENT_STATUS = "requires_unemployment_step"
+UNEMPLOYMENT_DECISION = SESSION_DECISION
+UNEMPLOYMENT_REASON = (
+    "The unemployment step reads this row before calibration. It runs only when all "
+    "its rows are active, ONEM's 2025 target is active and the jobs step is on."
+)
+UNEMPLOYMENT_NOTE = (
+    "The unemployment step reads this row before calibration. ONEM counts payments, "
+    "and they stand in for people. Full-time students are left out on purpose, "
+    "although ONEM pays exemptions for study: the model can't tell an exempted "
+    "jobseeker from another student."
+)
+UNEMPLOYMENT_TARGET_NOTE = (
+    "ONEM counts payments, and they stand in for people. The draw before calibration "
+    "aims at the same count, so a good fit is no evidence for the rule."
+)
+UNEMPLOYMENT_TARGET = "onem_complete_unemployment_recipients"
+ONEM_AGEING = f"none: average of the twelve months of {POLICY_YEAR}"
+_ONEM = "onem_rva."
+_JOB_SEARCH = "onem_rva.job_search_status"
+# ONEM prints the German-speaking Community apart from Wallonia, and Chronicle gives
+# each its own scope: area slug -> model region, geography level, id and vintage.
+ONEM_AREAS = {
+    "brussels": ("be1", "nuts1", "BE1", "NUTS_2024"),
+    "flanders": ("be2", "nuts1", "BE2", "NUTS_2024"),
+    "wallonia_excl_dg": (
+        "be3",
+        "statistical_scope",
+        "onem_rva:wallonia_excluding_german_speaking_community",
+        "current",
+    ),
+    "german_speaking_community": (
+        "be3",
+        "statistical_scope",
+        "ostbelgien:deutschsprachige_gemeinschaft",
+        "nis_2025",
+    ),
+}
+ONEM_SCOPES = {
+    (area, vintage)
+    for _, level, area, vintage in ONEM_AREAS.values()
+    if level == "statistical_scope"
+}
+ONEM_RECORD_SETS = {
+    "total": f"{_ONEM}unemployment.cy{POLICY_YEAR}.complete_unemployment.country",
+    "parts": f"{_ONEM}unemployment.cy{POLICY_YEAR}.complete_unemployment.parts.country",
+    **{
+        area: f"{_ONEM}unemployment_region_status.cy{POLICY_YEAR}.{area}"
+        for area in ONEM_AREAS
+    },
+    **{
+        sex: f"{_ONEM}unemployment_sex_household.cy{POLICY_YEAR}.{sex}.country"
+        for sex in (*SEXES, "all")
+    },
+}
+UNEMPLOYMENT_LABELS = {
+    "onem_jobseekers_by_area_sex": (
+        "ONEM/RVA complete-unemployment payments to registered jobseekers by area, "
+        f"split by the national shares of men and women, {POLICY_YEAR} monthly average"
+    ),
+    "onem_other_payments": (
+        "ONEM/RVA complete-unemployment payments to people not registered as "
+        f"jobseekers and for specific exemptions, {POLICY_YEAR} monthly average"
+    ),
+    "statbel_people_18_64_for_jobseekers": (
+        "Statbel residents aged 18 to 64 by region and sex, 1 January "
+        f"{POLICY_YEAR} (below the line of the jobseeker rates)"
+    ),
+    "statbel_people_18_64_for_other_payments": (
+        "Statbel residents aged 18 to 64 by region and sex, 1 January "
+        f"{POLICY_YEAR} (below the line of the national rate of the other payments)"
+    ),
+}
+IDENTITY_SENTENCE = "Identity and sums only; no observation is carried."
+UNEMPLOYMENT_SENTENCE = (
+    "No observation is carried. 21 rows give the unemployment step its rates: ONEM's "
+    "payments over Statbel's residents."
+)
 SURFACE_RESOURCE = "quantile_surfaces.json"
 EARNINGS_RESOURCE = "earnings_bands.json"
 PAY_SCENARIOS = Path(__file__).resolve().parents[1] / "tools/be_pay_scenarios.json"
@@ -633,6 +873,7 @@ CATEGORIES = {
     "statbel.geography_support": ("statbel", "Geography support"),
     "onss.wage_distribution": ("onss", "Daily-wage distribution"),
     "sfpd.pension_distribution": ("sfpd", "Legal-pension amount distribution"),
+    "sfpd.pension_recipients": ("sfpd", "Legal-pension recipients"),
     "statbel.fiscal_income": ("statbel", "Fiscal income"),
     "statbel.income_tax": ("statbel", "Assessed income tax"),
     "onss.social_security": ("onss", "Social security contributions"),
@@ -676,6 +917,10 @@ def _belgian(fact, communes=None):
             level == "commune"
             and re.fullmatch(r"[1-9][0-9]{4}", area)
             and (communes is None or area in communes)
+        )
+        or (
+            level == "statistical_scope"
+            and (area, geography.get("vintage")) in ONEM_SCOPES
         )
     ):
         return fact
@@ -768,16 +1013,29 @@ def _typed_equal(actual, expected):
     )
 
 
-def _eurostat(inventory, spec, period, **dimensions):
+def _eurostat(inventory, spec, period, *, record_set=None, **dimensions):
+    """One Belgian Eurostat cell. ``record_set`` names one of several editions."""
+
+    cells = (
+        inventory.cells(spec=spec, geography="BE", period=period)
+        if record_set is None
+        else [
+            fact
+            for fact in inventory.cells(record_set, geography="BE", period=period)
+            if fact["layout"]["record_set_spec_id"] == spec
+        ]
+    )
     matches = [
         fact
-        for fact in inventory.cells(spec=spec, geography="BE", period=period)
+        for fact in cells
         if all(
             fact["dimensions"].get(key) == value for key, value in dimensions.items()
         )
     ]
     if len(matches) != 1:
-        raise ValueError(f"Expected one Eurostat cell {spec} {period} {dimensions}")
+        raise ValueError(
+            f"Expected one Eurostat cell {record_set or spec} {period} {dimensions}"
+        )
     return _belgian(matches[0])
 
 
@@ -920,7 +1178,8 @@ def _vintage_authority(fact):
     """Return a subnational fact's typed authority; refuse an unreviewed label."""
 
     geography = fact["geography"]
-    if geography["level"] == "country":
+    # _belgian has checked the vintage of ONEM's two scopes. No layer types them.
+    if geography["level"] in ("country", "statistical_scope"):
         return None
     vintage, authority = GEOGRAPHY_VINTAGES[geography["level"]]
     if geography["vintage"] != vintage:
@@ -1090,6 +1349,91 @@ def _band_members(classes):
     if flat != [code for _, _, code in classes]:
         raise ValueError("Stand-in bands must partition A.1's positive classes")
     return members
+
+
+def onem_facts(inventory):
+    """ONEM's 2025 facts for the step, or None without any. Some of them: an error."""
+
+    if not any(inventory.cells(name) for name in ONEM_RECORD_SETS.values()):
+        return None
+    jobseeker = {_JOB_SEARCH: "jobseeker"}
+    in_table = {**jobseeker, "onem_rva.admission_basis": "work_sex_household_table"}
+
+    def read(name, dimensions):
+        return inventory.one(ONEM_RECORD_SETS[name], dimensions=dimensions)
+
+    facts = {
+        "total": read("total", {}),
+        "others": [
+            read("parts", {_JOB_SEARCH: part})
+            for part in ("non_jobseeker", "specific_exemption")
+        ],
+        # The row for all statuses, the only one without a status dimension.
+        "areas": {area: read(area, jobseeker) for area in ONEM_AREAS},
+        "sexes": {sex: read(sex, {**in_table, "person.sex": sex}) for sex in SEXES},
+        "both_sexes": read("all", in_table),
+    }
+    for slug, (_, level, area, vintage) in ONEM_AREAS.items():
+        place = facts["areas"][slug]["geography"]
+        if (place["level"], place["id"], place["vintage"]) != (level, area, vintage):
+            raise ValueError(f"ONEM's area {slug} has another geography: {place}.")
+    return facts
+
+
+def unemployment_target(inventory):
+    """The national ONEM row and its label: 2025's payments, or 2024's until then."""
+
+    shared = {
+        "name": UNEMPLOYMENT_TARGET,
+        "contract": UNEMPLOYMENT_TARGET,
+        "category": "onem.caseloads",
+        "entity": "person",
+        "measure": "receives_unemployment_benefit",
+        "family": "caseloads",
+        "reference_set": "calibration",
+        "method_card": "BE-MC6",
+        "measure_kind": "receipt_flag",
+        "tolerance": "0.05",
+    }
+    facts = onem_facts(inventory)
+    if facts is None:
+        row = _reference(
+            # By record set: the 2025 fact will have the same specification id.
+            inventory.one(
+                f"{_ONEM}unemployment.cy2024.complete_unemployment.country",
+                geography="BE",
+            ),
+            status="requires_ageing_ruling_and_receipt_binding",
+            reason=(
+                "No declared ageing pair: FPB publishes jobseeker levels, not "
+                "benefit recipients. Chronicle holds no 2025 ONEM/RVA count, so "
+                "this 2024 count is never fitted. Kept unaged at its 2024 source "
+                "period. Also needs W3's receipt contract for unemployment."
+            ),
+            **shared,
+        )
+        ageing = "none declared: no recipient series"
+        label = (
+            "ONEM/RVA complete-unemployment benefit recipients, 2024 monthly average "
+            "(parked, unaged)"
+        )
+    else:
+        parked = UNEMPLOYMENT_STATUS != "active"
+        row = _reference(
+            facts["total"],
+            status=UNEMPLOYMENT_STATUS,
+            method_card_status=UNEMPLOYMENT_DECISION,
+            reason=UNEMPLOYMENT_REASON if parked else None,
+            note=None if parked else UNEMPLOYMENT_TARGET_NOTE,
+            **shared,
+        )
+        ageing = ONEM_AGEING
+        label = (
+            f"ONEM/RVA complete-unemployment payments, {POLICY_YEAR} monthly average"
+        )
+    row["period_match_policy"] = "exact"
+    row["metadata"]["ageing"] = ageing
+    return row, label
 
 
 def calibration_references(inventory, pairs, members):
@@ -1301,37 +1645,9 @@ def calibration_references(inventory, pairs, members):
     # that GRAPA waits for the legal-pension step, which Max decided (d4553) and
     # nobody has built. So each row keeps a pending status. ONSS contributions
     # and FPB net mixed income are holdouts.
-    onem = inventory.one(
-        spec="onem_rva.unemployment.complete_unemployment.country.v1", geography="BE"
-    )
-    rows.append(
-        _reference(
-            onem,
-            name="onem_complete_unemployment_recipients",
-            contract="onem_complete_unemployment_recipients",
-            category="onem.caseloads",
-            entity="person",
-            measure="receives_unemployment_benefit",
-            family="caseloads",
-            reference_set="calibration",
-            status="requires_ageing_ruling_and_receipt_binding",
-            method_card="BE-MC6",
-            measure_kind="receipt_flag",
-            reason=(
-                "No declared ageing pair: FPB publishes jobseeker levels, not "
-                "benefit recipients. Chronicle holds no 2025 ONEM/RVA count, so "
-                "this 2024 count is never fitted. Kept unaged at its 2024 source "
-                "period. Also needs W3's receipt contract for unemployment."
-            ),
-            tolerance="0.05",
-        )
-    )
-    rows[-1]["period_match_policy"] = "exact"
-    rows[-1]["metadata"]["ageing"] = "none declared: no recipient series"
-    labels["onem_complete_unemployment_recipients"] = (
-        "ONEM/RVA complete-unemployment benefit recipients, 2024 monthly average "
-        "(parked, unaged)"
-    )
+    row, label = unemployment_target(inventory)
+    rows.append(row)
+    labels[UNEMPLOYMENT_TARGET] = label
     for (
         name,
         fpb_row,
@@ -1615,7 +1931,8 @@ def earnings_bands_document():
         "generator": "tools/generate_be_target_references.py",
         "status": PAY_DECISION,
         "description": (
-            "Annual pay bands in euros for transport.quantile_map@2: RSZ's daily "
+            "Annual pay bands in euros for transport.quantile_map@"
+            f"{3 if JOB_STATUS == 'active' else 2}: RSZ's daily "
             "wage classes in quantile_surfaces.json times one annual factor. "
             "be.earnings.map reads them after calibration. Max decided the map and "
             "its factor on 2026-12-23 (d4552)."
@@ -1925,6 +2242,665 @@ def pension_surface_references(inventory):
     return rows, labels, {"bands": bands, "total": total}
 
 
+def job_employees_name(region, sex, age, quarter):
+    """The row that counts one cell's employees at one quarter end."""
+
+    ending = quarter.replace("-", "").lower()
+    return f"{JOB_CONTRACT}__{region.lower()}__{sex}__{age}__{ending}"
+
+
+def job_residents_name(region, sex, age):
+    """The row that counts one cell's residents."""
+
+    return f"{JOB_RESIDENTS_CONTRACT}__{region.lower()}__{sex}__{age}"
+
+
+def _observed_people(fact, period_type):
+    """Whether a fact is an observed count of persons over this type of period."""
+
+    return (
+        fact["entity"]["name"] == "person"
+        and fact["observed_measure"]["unit"] == "count"
+        and fact["period"]["type"] == period_type
+        and fact["assertion"] == "observation"
+    )
+
+
+def _job_employees(inventory):
+    """Table 6's cells by quarter, sex, age class and place, each there once.
+
+    A district must lie in its own region. The four other places have no region.
+    """
+
+    places = {
+        **{
+            district: {
+                "rsz.residence_district": district,
+                "rsz.residence_region": region,
+            }
+            for region, districts in JOB_DISTRICTS.items()
+            for district in districts
+        },
+        **{place: {"rsz.residence_district": place} for place in JOB_OTHER_PLACES},
+    }
+    age_classes = [age_class for _, age_class, *_ in JOB_AGES]
+    expected = Counter(
+        itertools.product(JOB_QUARTERS, JOB_SEXES.values(), age_classes, places)
+    )
+    found, cells = Counter(), {}
+    for fact in inventory.cells(spec=JOB_SPEC):
+        names = ("rsz.sex", "rsz.age_class", "rsz.residence_district")
+        cell = (
+            fact["period"]["value"],
+            *(fact["dimensions"].get(name) for name in names),
+        )
+        found[cell] += 1
+        cells[cell] = _belgian(fact)
+    # repr keeps the number -20 apart from the label "-20".
+    missing = sorted((expected - found).elements(), key=repr)
+    extra = sorted((found - expected).elements(), key=repr)
+    if missing or extra:
+        raise ValueError(
+            "RSZ table 6 must hold each quarter, sex, age class and place once. "
+            f"{len(missing)} missing: {missing[:3]}. {len(extra)} extra: {extra[:3]}."
+        )
+    for cell, fact in cells.items():
+        _, sex, age_class, place = cell
+        dimensions = {"rsz.age_class": age_class, "rsz.sex": sex, **places[place]}
+        if fact["dimensions"] != dimensions:
+            raise ValueError(
+                f"RSZ table 6's {cell} must have the dimensions {dimensions}, "
+                f"not {fact['dimensions']}."
+            )
+        measure = fact["observed_measure"]["source_measure_id"]
+        if measure != WAGE_MEASURE or not _observed_people(fact, "quarter"):
+            raise ValueError(
+                f"RSZ table 6's {cell} isn't an observed quarterly count of employees."
+            )
+    return cells
+
+
+def _check_job_totals(inventory, employees):
+    """Table 6's 47 places must add up to table 17's total, unknown pay included.
+
+    This catches a source that reads the label "-20" as a number in some quarters.
+    That would lose people under 20 without an error.
+    """
+
+    for quarter in JOB_QUARTERS:
+        gaps = Counter()
+        by_class, _, _ = _wage_classes(inventory, quarter)
+        for fact in itertools.chain.from_iterable(by_class.values()):
+            dimensions = fact["dimensions"]
+            cell = dimensions["rsz.sex"], dimensions["rsz.age_class"]
+            gaps[cell] += _value(fact)
+        for (period, sex, age_class, _), fact in employees.items():
+            if period == quarter:
+                gaps[sex, age_class] -= _value(fact)
+        if wrong := {cell: float(gap) for cell, gap in gaps.items() if gap}:
+            raise ValueError(
+                f"In {quarter}, RSZ table 17 less the places of table 6 must be zero "
+                f"for each sex and age class: {wrong}."
+            )
+
+
+def _job_residents(inventory):
+    """Statbel's residents by region, sex and age band. A missing band refuses."""
+
+    cells = {}
+    for region, sex, (_, _, first, _, bands) in itertools.product(
+        REGIONS, JOB_SEXES, JOB_AGES
+    ):
+        ages = "15_to_59" if first < 60 else "60_plus"
+        for band in bands:
+            fact = inventory.one(
+                f"{STATBEL_POPULATION.format(year=POLICY_YEAR)}_{ages}",
+                measure="people",
+                geography=region,
+                period=POLICY_YEAR,
+                dimensions={"person.age_band": band, "person.sex": sex},
+            )
+            if not _observed_people(fact, "calendar_year"):
+                raise ValueError(
+                    f"Statbel's residents {region} {sex} {band} aren't an observed "
+                    "count of persons."
+                )
+            cells[region, sex, band] = fact
+    return cells
+
+
+def _job_row(facts, **fields):
+    """An identity row on one fact, or a sum over several."""
+
+    row = _reference(facts[0], **fields)
+    if len(facts) > 1:
+        row["ledger_selector"] = _member_selector(facts)
+        row["value_operation"] = "sum"
+        row["expected_member_count"] = len(facts)
+    row["period_match_policy"] = "exact"
+    return row
+
+
+def job_references(inventory):
+    """The job step's 360 rows and their labels, or none without ONSS's table 6.
+
+    Statbel's bands alone add nothing, because they can reach the feed first. The
+    kernel averages the four quarters: the shared compiler refuses operands from
+    different periods.
+    """
+
+    if not inventory.cells(spec=JOB_SPEC):
+        return [], {}
+    employees = _job_employees(inventory)
+    _check_job_totals(inventory, employees)
+    residents = _job_residents(inventory)
+    shared = {
+        "entity": "person",
+        "measure": "people",
+        "family": "employee_rates",
+        "reference_set": "precal",
+        "status": JOB_STATUS,
+        "method_card": "BE-MC3",
+        "method_card_status": JOB_DECISION,
+        "measure_kind": "prepared_column",
+        **({"note": JOB_NOTE} if JOB_STATUS == "active" else {"reason": JOB_REASON}),
+    }
+    rows = []
+    for region, sex, (age, age_class, *_), quarter in itertools.product(
+        REGIONS, JOB_SEXES, JOB_AGES, JOB_QUARTERS
+    ):
+        row = _job_row(
+            [
+                employees[quarter, JOB_SEXES[sex], age_class, district]
+                for district in JOB_DISTRICTS[region]
+            ],
+            name=job_employees_name(region, sex, age, quarter),
+            contract=JOB_CONTRACT,
+            category="onss.employment",
+            **shared,
+        )
+        row["metadata"].update(
+            {
+                "precal_use": JOB_EMPLOYEES_USE,
+                "ageing": f"none: quarter-end stock, {quarter}",
+                "source_snapshot": (
+                    f"RSZ/ONSS employees living in the region at the end of {quarter}"
+                ),
+            }
+        )
+        rows.append(row)
+    for region, sex, (age, *_, bands) in itertools.product(
+        REGIONS, JOB_SEXES, JOB_AGES
+    ):
+        row = _job_row(
+            [residents[region, sex, band] for band in bands],
+            name=job_residents_name(region, sex, age),
+            contract=JOB_RESIDENTS_CONTRACT,
+            category="statbel.demography",
+            **shared,
+        )
+        row["metadata"].update(
+            {
+                "precal_use": JOB_RESIDENTS_USE,
+                "ageing": f"none: residents on 1 January {POLICY_YEAR}",
+                "source_snapshot": (
+                    f"Statbel residents of the region on 1 January {POLICY_YEAR}"
+                ),
+            }
+        )
+        rows.append(row)
+    return rows, JOB_LABELS
+
+
+def add_job_references(precal, labels, description, inventory):
+    """The pre-calibration rows, labels and description, with the job step's added.
+
+    All three come back unchanged when the step has no rows.
+    """
+
+    rows, job_labels = job_references(inventory)
+    if not rows:
+        return precal, labels, description
+    return [*precal, *rows], {**labels, **job_labels}, description + JOB_SENTENCE
+
+
+def pensioners_name(region, sex, band):
+    """The row that counts one cell's pensioners."""
+
+    return f"{PENSIONERS_CONTRACT}__{region.lower()}__{sex}__{band}"
+
+
+def pension_residents_name(region, sex, band):
+    """The row that counts one cell's residents, for the pension rate."""
+
+    return f"{PENSION_RESIDENTS_CONTRACT}__{region.lower()}__{sex}__{band}"
+
+
+def pension_band_name(sex, index):
+    """The row of one of the 49 amount bands."""
+
+    lower = PENSION_BAND_WIDTH * index
+    last = index == PENSION_TARGET_BANDS - 1
+    upper = "plus" if last else lower + PENSION_BAND_WIDTH
+    return f"{PENSION_BAND_CONTRACT}__{sex}_{lower}_{upper}"
+
+
+def _roster(values):
+    """One value as itself, and several as a sorted list."""
+
+    return sorted(values) if len(values) > 1 else values[0]
+
+
+def _pensioners(inventory):
+    """PensionStat's published counts by region, sex and age, for people from 60.
+
+    Not every combination is published, so this can't tell a combination that is
+    missing from one that nobody is in. It refuses a cell without any fact, and a
+    label that isn't among the declared ones.
+    """
+
+    regions = {home: region for region, home in PENSIONER_HOMES.items()}
+    sexes = {label: sex for sex, label in PENSIONER_SEXES.items()}
+    bands = {label: band for band, labels, *_ in PENSION_AGES for label in labels}
+    names = {PENSIONER_SEX, PENSIONER_HOME, PENSIONER_AGE_CLASS, *PENSIONER_ROSTERS}
+    cells, seen = {}, set()
+    for fact in inventory.cells(PENSIONER_RECORD_SET, measure=PENSIONER_MEASURE):
+        read = fact["dimensions"]
+        if set(read) != names:
+            raise ValueError(
+                f"PensionStat's pensioners must have the dimensions {sorted(names)}, "
+                f"not {sorted(read)}."
+            )
+        # People abroad and people under 60 are published too. No row reads them.
+        region, band = (
+            regions.get(read[PENSIONER_HOME]),
+            bands.get(read[PENSIONER_AGE_CLASS]),
+        )
+        if region is None or band is None:
+            continue
+        unknown = {
+            name: read[name]
+            for name, values in PENSIONER_ROSTERS.items()
+            if read[name] not in values
+        }
+        if unknown or read[PENSIONER_SEX] not in sexes:
+            raise ValueError(
+                "PensionStat's pensioners have a label that the pension step doesn't "
+                f"know: {unknown or {PENSIONER_SEX: read[PENSIONER_SEX]}}."
+            )
+        place = tuple(sorted(read.items()))
+        if place in seen:
+            raise ValueError(f"PensionStat publishes {dict(place)} twice.")
+        seen.add(place)
+        if (
+            not _observed_people(fact, "month")
+            or fact["period"] != PENSIONER_PERIOD
+            or _belgian(fact)["geography"]["id"] != region
+        ):
+            raise ValueError(
+                f"PensionStat's {dict(place)} isn't an observed count of persons in "
+                f"{region} in January 2025."
+            )
+        cells.setdefault((region, sexes[read[PENSIONER_SEX]], band), []).append(fact)
+    missing = [
+        cell
+        for cell in itertools.product(
+            REGIONS, PENSIONER_SEXES, [band for band, *_ in PENSION_AGES]
+        )
+        if cell not in cells
+    ]
+    if missing:
+        raise ValueError(
+            f"No fact in {PENSIONER_RECORD_SET} matches {len(missing)} of the 36 "
+            f"pension cells: {missing[:3]}."
+        )
+    return cells
+
+
+def _pensioner_selector(inventory, facts, sex, home, classes):
+    """One selector for a cell's published combinations, and for no other fact.
+
+    ``_member_selector`` refuses a roster product larger than its members, which this
+    one is: the rosters list every value, and the row's count says how many of the
+    combinations are published.
+    """
+
+    selector = _selector(facts[0], pin_key=False)
+    selector["dimension_values"] = dict(
+        sorted(
+            {
+                PENSIONER_SEX: PENSIONER_SEXES[sex],
+                PENSIONER_HOME: home,
+                PENSIONER_AGE_CLASS: _roster(classes),
+                **{name: _roster(values) for name, values in PENSIONER_ROSTERS.items()},
+            }.items()
+        )
+    )
+    matched = sorted(
+        fact["aggregate_fact_key"] for fact in _matching(inventory, selector)
+    )
+    if matched != sorted(fact["aggregate_fact_key"] for fact in facts):
+        raise ValueError(
+            f"A pension row's selector matches {len(matched)} facts, not exactly its "
+            f"{len(facts)} members."
+        )
+    return selector
+
+
+def pension_rate_references(inventory):
+    """The pension step's 72 rows: pensioners and residents, in 36 cells each."""
+
+    pensioners = _pensioners(inventory)
+    shared = {
+        "entity": "person",
+        "measure": "people",
+        "family": "pension_receipt_rates",
+        "reference_set": "precal",
+        "status": PENSION_STEP_STATUS,
+        "method_card": "BE-MC3",
+        "method_card_status": PENSION_DECISION,
+        "measure_kind": "prepared_column",
+        "reason": PENSION_RATE_REASON,
+    }
+    cells = list(itertools.product(REGIONS, PENSIONER_SEXES, PENSION_AGES))
+    rows = []
+    for region, sex, (band, classes, *_) in cells:
+        facts = pensioners[region, sex, band]
+        row = _reference(
+            facts[0],
+            name=pensioners_name(region, sex, band),
+            contract=PENSIONERS_CONTRACT,
+            category="sfpd.pension_recipients",
+            **shared,
+        )
+        row["ledger_selector"] = _pensioner_selector(
+            inventory, facts, sex, PENSIONER_HOMES[region], classes
+        )
+        row["value_operation"] = "sum"
+        row["expected_member_count"] = len(facts)
+        row["metadata"].update(
+            {
+                "precal_use": PENSION_RATE_USE,
+                "ageing": "none: people paid a pension in January 2025",
+                "source_snapshot": (
+                    "PensionStat pensioners living in the region, January 2025"
+                ),
+            }
+        )
+        rows.append(row)
+    for region, sex, (band, *_) in cells:
+        fact = inventory.one(
+            f"{STATBEL_POPULATION.format(year=POLICY_YEAR)}_60_plus",
+            measure="people",
+            geography=region,
+            period=POLICY_YEAR,
+            dimensions={"person.age_band": band, "person.sex": sex},
+        )
+        if not _observed_people(fact, "calendar_year"):
+            raise ValueError(
+                f"Statbel's residents {region} {sex} {band} aren't an observed count "
+                "of persons."
+            )
+        row = _reference(
+            fact,
+            name=pension_residents_name(region, sex, band),
+            contract=PENSION_RESIDENTS_CONTRACT,
+            category="statbel.demography",
+            **shared,
+        )
+        row["metadata"].update(
+            {
+                "precal_use": PENSION_RATE_USE,
+                "ageing": f"none: residents on 1 January {POLICY_YEAR}",
+                "source_snapshot": (
+                    f"Statbel residents of the region on 1 January {POLICY_YEAR}"
+                ),
+            }
+        )
+        rows.append(row)
+    for row in rows:
+        row["period_match_policy"] = "exact"
+    return rows
+
+
+def pension_scheme_counts(inventory):
+    """Pensioners from 60 in Belgium by sex: without, and with, a civil-service pension."""
+
+    counts = {sex: [Fraction(), Fraction()] for sex in PENSIONER_SEXES}
+    for (_, sex, _), facts in _pensioners(inventory).items():
+        for fact in facts:
+            scheme = fact["dimensions"][PENSIONER_SCHEME]
+            counts[sex][CIVIL_SERVICE in scheme.split("_")] += _value(fact)
+    return {sex: tuple(pair) for sex, pair in counts.items()}
+
+
+def _band_share(source, target, factor, tail):
+    """The share of a source band in a target band, its edges times ``factor``.
+
+    People are spread evenly inside a closed band. The open one follows a Pareto law
+    from its lower edge.
+    """
+
+    width = PENSION_BAND_WIDTH
+    lower = Fraction(width * target)
+    upper = None if target == PENSION_TARGET_BANDS - 1 else lower + width
+    start = Fraction(width * source) * factor
+    if source == PENSION_SOURCE_BANDS - 1:
+
+        def above(amount):
+            return 1.0 if amount <= start else float(start / amount) ** float(tail)
+
+        return above(lower) - (0.0 if upper is None else above(upper))
+    end = start + width * factor
+    top = end if upper is None else min(end, upper)
+    return float(max(top - max(start, lower), Fraction()) / (end - start))
+
+
+def pension_band_weights(counts, without, with_civil, removed, stretch, tail):
+    """How much of each of the 26 source bands goes into each of the 49 rows.
+
+    ``counts`` is the three careers together. ``removed`` is the share taken out of the
+    bands under EUR 1,000. People without a civil-service pension follow the bands that
+    are left, and people with one follow the same bands times ``stretch``.
+    """
+
+    if len(counts) != PENSION_SOURCE_BANDS:
+        raise ValueError(f"There must be {PENSION_SOURCE_BANDS} source bands.")
+    if not 0 <= removed < 1 or not stretch > 0 or not tail > 0:
+        raise ValueError(
+            "A removed share is from 0 to under 1. A stretch and a tail exponent are "
+            "above 0."
+        )
+    keep = [
+        1 - removed if index < PENSION_LOW_BANDS else 1
+        for index in range(PENSION_SOURCE_BANDS)
+    ]
+    total = float(sum(share * count for share, count in zip(keep, counts, strict=True)))
+    factor = Fraction(str(stretch))
+    return [
+        [
+            float(keep[source])
+            / total
+            * (
+                float(without) * _band_share(source, target, Fraction(1), tail)
+                + float(with_civil) * _band_share(source, target, factor, tail)
+            )
+            for source in range(PENSION_SOURCE_BANDS)
+        ]
+        for target in range(PENSION_TARGET_BANDS)
+    ]
+
+
+def pension_band_constants(removed, stretch, tail):
+    """What a band row says of the constants that it was made with."""
+
+    return {
+        "removed_share": removed,
+        "civil_service_stretch": stretch,
+        "tail_exponent": tail,
+    }
+
+
+def _career_bands(inventory, sex):
+    """The 26 bands of each of the three careers, for one sex."""
+
+    result = {}
+    for career in PENSION_CAREERS:
+        cohort = {
+            **PENSION_COHORT,
+            "sfpd.career": career,
+            "sfpd.sex": PENSION_BAND_SEXES[sex],
+        }
+        facts = [
+            _belgian(fact)
+            for found in inventory.by_record_set.values()
+            for fact in found
+            if fact["observed_measure"]["source_measure_id"] == "recipients"
+            and PENSION_BAND in fact["dimensions"]
+            and {k: v for k, v in fact["dimensions"].items() if k != PENSION_BAND}
+            == cohort
+        ]
+        if not facts:
+            raise ValueError(f"No SFPD amount band matches {cohort}.")
+        if len({fact["layout"]["record_set_id"] for fact in facts}) != 1 or any(
+            not _observed_people(fact, "month")
+            or fact["period"] != {"type": "month", "value": "2025-01"}
+            for fact in facts
+        ):
+            raise ValueError(
+                f"SFPD's bands for {cohort} must be observed counts of persons in one "
+                "record set of January 2025."
+            )
+        totals = [
+            fact
+            for fact in facts
+            if fact["dimensions"][PENSION_BAND] == PENSION_TOTAL_LABEL
+        ]
+        tiled = _pension_bands([fact for fact in facts if fact not in totals])
+        # SFPD's first band starts at one cent.
+        edges = [Fraction(1, 100)] + [
+            Fraction(PENSION_BAND_WIDTH * index)
+            for index in range(1, PENSION_SOURCE_BANDS)
+        ]
+        bands = [fact for *_, fact in tiled]
+        if [lower for lower, *_ in tiled] != edges or [
+            _value(total) for total in totals
+        ] != [sum(map(_value, bands), Fraction())]:
+            raise ValueError(
+                f"SFPD's bands for {cohort} must be {PENSION_SOURCE_BANDS}, each EUR "
+                f"{PENSION_BAND_WIDTH} wide, and add up to their published total."
+            )
+        result[career] = bands
+    return result
+
+
+def pension_band_references(inventory, removed, stretch, tail):
+    """The 98 amount rows, 49 for each sex, from SFPD's bands for three careers.
+
+    ``removed`` and ``stretch`` each name both sexes. Each row adds up source bands,
+    each times a weight that is worked out here and rounded to 8 places.
+    """
+
+    schemes = pension_scheme_counts(inventory)
+    rows = []
+    for sex in PENSION_BAND_SEXES:
+        careers = _career_bands(inventory, sex)
+        counts = [
+            sum(map(_value, facts), Fraction())
+            for facts in zip(*careers.values(), strict=True)
+        ]
+        weights = pension_band_weights(
+            counts, *schemes[sex], removed[sex], stretch[sex], tail
+        )
+        for index, shares in enumerate(weights):
+            operands = []
+            for career, facts in careers.items():
+                for fact, share in zip(facts, shares, strict=True):
+                    weight = round(share, 8)
+                    if weight == 0:
+                        continue
+                    label = fact["dimensions"][PENSION_BAND]
+                    operands.append(
+                        {
+                            "label": f"{career}, {label}",
+                            "weight": weight,
+                            "record_set_id": fact["layout"]["record_set_id"],
+                            "dimension_values": {
+                                "sfpd.career": career,
+                                PENSION_BAND: label,
+                            },
+                            "expected_member_count": 1,
+                            "aggregate_fact_key": fact["aggregate_fact_key"],
+                        }
+                    )
+            row = _reference(
+                careers[PENSION_CAREERS[0]][0],
+                name=pension_band_name(sex, index),
+                contract=PENSION_BAND_CONTRACT,
+                category="sfpd.pension_distribution",
+                entity="person",
+                measure="people",
+                family="pension_distribution",
+                reference_set="precal",
+                status=PENSION_STEP_STATUS,
+                method_card="BE-MC3",
+                method_card_status=PENSION_DECISION,
+                measure_kind="prepared_column",
+                reason=PENSION_BAND_STEP_REASON,
+            )
+            # The operands hold what differs between them.
+            for key in ("record_set_id", "aggregate_fact_key"):
+                row["ledger_selector"].pop(key)
+            for name in ("sfpd.career", PENSION_BAND):
+                row["ledger_selector"]["dimension_values"].pop(name)
+            row["value_operation"] = "linear_combination"
+            row["value_operands"] = operands
+            row["period_match_policy"] = "exact"
+            lower = PENSION_BAND_WIDTH * index
+            row["metadata"].update(
+                {
+                    "precal_use": PENSION_BAND_USE,
+                    "made_with": pension_band_constants(
+                        removed[sex], stretch[sex], tail
+                    ),
+                    "band_lower_eur": str(lower),
+                    "band_upper_eur": "open"
+                    if index == PENSION_TARGET_BANDS - 1
+                    else str(lower + PENSION_BAND_WIDTH),
+                    "ageing": "none: gross monthly amounts of January 2025",
+                    "source_snapshot": (
+                        "SFPD pension beneficiaries on 1 January 2025, reshaped to "
+                        "PensionStat's pensioners"
+                    ),
+                }
+            )
+            rows.append(row)
+    return rows
+
+
+def pension_map_bands():
+    """The 49 bands of euros a month for each sex, as the map reads them."""
+
+    return {
+        "components": [
+            {
+                "value": sex,
+                "bands": [
+                    {
+                        "lower": float(PENSION_BAND_WIDTH * index),
+                        "upper": None
+                        if index == PENSION_TARGET_BANDS - 1
+                        else float(PENSION_BAND_WIDTH * (index + 1)),
+                        "reference": pension_band_name(sex, index),
+                    }
+                    for index in range(PENSION_TARGET_BANDS)
+                ],
+            }
+            for sex in PENSION_BAND_SEXES
+        ]
+    }
+
+
 def _surface_document(wage_rows, pension_rows, pensions):
     """The band resource: each band_document is transport.quantile_map@1's bands."""
 
@@ -2208,6 +3184,11 @@ def holdout_references(inventory, pairs):
         inventory,
         "eurostat.gov_10a_taxag.income_tax_revenue_by_taxpayer.country.v1",
         2025,
+        # July's edition, which the row was reviewed on. November's sits beside it
+        # under the same specification id.
+        record_set=(
+            "eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country"
+        ),
         na_item="D51A_C1",
         sector="S13",
     )
@@ -2399,6 +3380,142 @@ def _combine(row, shared, operands):
     row["ledger_selector"] = shared
     row["value_operation"] = "linear_combination"
     row["value_operands"] = operands
+
+
+def _rate_row(fact, *, name, contract, category, extra):
+    """One row that the unemployment step reads for its rates."""
+
+    parked = UNEMPLOYMENT_STATUS != "active"
+    row = _reference(
+        fact,
+        name=name,
+        contract=contract,
+        category=category,
+        entity="person",
+        # Not the flag: an active input may not share a diagnostic's measure.
+        measure="people",
+        measure_kind="prepared_column",
+        family="unemployment_receipt",
+        reference_set="precal",
+        status=UNEMPLOYMENT_STATUS,
+        method_card="BE-MC6",
+        method_card_status=UNEMPLOYMENT_DECISION,
+        reason=UNEMPLOYMENT_REASON if parked else None,
+        note=None if parked else UNEMPLOYMENT_NOTE,
+    )
+    row["period_match_policy"] = "exact"
+    row["metadata"].update(precal_use=UNEMPLOYMENT_USE, **extra)
+    return row
+
+
+def _people_18_64(inventory, region, sex, weight, use):
+    """Statbel's residents of one region and sex, times ``weight``.
+
+    Calibration's population rows read the same facts as their base, and the checks
+    refuse a base that two files share. A linear combination has no base.
+    """
+
+    fact = inventory.one(
+        STATBEL_POPULATION.format(year=POLICY_YEAR),
+        geography=region,
+        dimensions={"person.age_band": "18_64", "person.sex": sex},
+    )
+    contract = f"statbel_people_18_64_for_{use}"
+    row = _rate_row(
+        fact,
+        name=f"{contract}__{region.lower()}__{sex}",
+        contract=contract,
+        category="statbel.demography",
+        extra={"ageing": f"none: 1 January {POLICY_YEAR} resident population"},
+    )
+    shared = row["ledger_selector"]
+    pins, key = shared.pop("dimension_values"), shared.pop("aggregate_fact_key")
+    operand = {
+        "weight": weight,
+        "label": f"{region} {sex} 18 to 64",
+        "dimension_values": pins,
+        "aggregate_fact_key": key,
+    }
+    _combine(row, shared, [operand])
+    return row
+
+
+def unemployment_references(inventory):
+    """The unemployment step's 21 rows and their labels, or none without the facts.
+
+    takeup.assign_ordered@1 divides the mean of a cell's rows above the line by the
+    mean of those below it. The rate is sum over sum, so each row below the line is
+    weighted by the number of rows below over the number above.
+    """
+
+    facts = onem_facts(inventory)
+    if facts is None:
+        return [], {}
+    ageing = {"ageing": ONEM_AGEING}
+    rows = []
+    for (area, fact), (sex, share) in itertools.product(
+        facts["areas"].items(), facts["sexes"].items()
+    ):
+        row = _rate_row(
+            fact,
+            name=f"onem_jobseekers_by_area_sex__{area}__{sex}",
+            contract="onem_jobseekers_by_area_sex",
+            category="onem.caseloads",
+            extra=ageing,
+        )
+        row["value_operation"] = "scaled_by_ratio"
+        row["value_operands"] = [
+            {"role": "base"},
+            _operand("numerator", share),
+            _operand("denominator", facts["both_sexes"]),
+        ]
+        rows.append(row)
+    others = _rate_row(
+        facts["others"][0],
+        name="onem_other_payments",
+        contract="onem_other_payments",
+        category="onem.caseloads",
+        extra=ageing,
+    )
+    others["ledger_selector"] = _member_selector(facts["others"])
+    others["value_operation"] = "sum"
+    others["expected_member_count"] = len(facts["others"])
+    rows.append(others)
+    cells = list(itertools.product(REGIONS, SEXES))
+    areas = Counter(region for region, *_ in ONEM_AREAS.values())
+    for region, sex in cells:
+        weight = _number(Fraction(1, areas[region.lower()]))
+        rows.append(_people_18_64(inventory, region, sex, weight, "jobseekers"))
+    for region, sex in cells:
+        weight = _number(Fraction(len(cells), 1))
+        rows.append(_people_18_64(inventory, region, sex, weight, "other_payments"))
+    return rows, UNEMPLOYMENT_LABELS
+
+
+def add_unemployment_references(precal, labels, description, operations, inventory):
+    """The pre-calibration parts, with the unemployment step's rows added at the end.
+
+    All four come back unchanged when the step has no rows.
+    """
+
+    rows, added = unemployment_references(inventory)
+    if not rows:
+        return precal, labels, description, operations
+    if description.count(IDENTITY_SENTENCE) != 1:
+        raise ValueError(f"The description must say once: {IDENTITY_SENTENCE}")
+    return (
+        [*precal, *rows],
+        {**labels, **added},
+        description.replace(IDENTITY_SENTENCE, UNEMPLOYMENT_SENTENCE),
+        [
+            *operations,
+            *(
+                name
+                for name in ("scaled_by_ratio", "linear_combination")
+                if name not in operations
+            ),
+        ],
+    )
 
 
 def _people_with_pay_operands(inventory):
@@ -3231,10 +4348,14 @@ def _digest(payload):
 
 
 def selector_digest(row):
-    """Digest everything a reference row selects, however it is spelled."""
+    """Digest all that a reference row selects and what it does with it."""
 
     return _digest(
-        {key: row[key] for key in ("ledger_selector", "value_operands") if key in row}
+        {
+            key: row[key]
+            for key in ("ledger_selector", "value_operands", "value_operation")
+            if key in row
+        }
     )
 
 
@@ -3449,6 +4570,17 @@ def _ageing_receipts(pairs, documents):
     return receipts
 
 
+def _parked_targets_sentence():
+    """What the calibration description says about the rows that aren't demography."""
+
+    if UNEMPLOYMENT_STATUS == "active":
+        return (
+            f"ONEM's {POLICY_YEAR} total is active; every other row is parked with a "
+            "named reason."
+        )
+    return "Every other row is parked with a named reason."
+
+
 def build_reference_documents(artifact, *, package_dir=SPEC):
     """Return generated file-name/document pairs; verify the full feed identity first."""
 
@@ -3485,8 +4617,9 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "by tools/generate_be_target_references.py from the pinned Chronicle be "
             "feed. Selectors only: no observation is carried. The 18 BE-MC6 demography "
             "rows target Statbel's 1 January 2025 population directly. BE-MC6 was "
-            "adopted (Max, 2026-12-07, d3517). Every other row is parked with a named "
-            "reason. It reads a 2025 observation, rolls a 2023 fact to 2025 "
+            "adopted (Max, 2026-12-07, d3517). "
+            + _parked_targets_sentence()
+            + " It reads a 2025 observation, rolls a 2023 fact to 2025 "
             "by a declared FPB June 2026 ratio pair of two observations, or stays at "
             "its source period. The policy year is 2025: the Belgium session decided it on Max's "
             "delegation (d4540). The roll-forward method is BE-MC0's, adopted by Max under "
@@ -3504,6 +4637,18 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions are parked until the pinned facts hold ONSS's 2025 figure. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
         "diagnostic": "Belgian diagnostic references: compared with the model, never fitted, and not holdouts, because they may share facts with the build's inputs. Each row's reuses_inputs names the pre-calibration rows, targets and factors it shares a fact or semantic key with. A linear_combination row's selector holds what its operands share; each operand adds its own fields and weight. Every row is active, and be.evidence.work_income_diagnostics compares them after calibration.",
     }
+    precal, precal_labels, description["precal"] = add_job_references(
+        precal, precal_labels, description["precal"], inventory
+    )
+    precal, precal_labels, description["precal"], precal_operations = (
+        add_unemployment_references(
+            precal,
+            precal_labels,
+            description["precal"],
+            ["identity", "sum"],
+            inventory,
+        )
+    )
     for reference_set, rows, labels, operations in (
         (
             "calibration",
@@ -3515,7 +4660,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "precal",
             precal,
             precal_labels,
-            ["identity", "sum"],
+            precal_operations,
         ),
         (
             "holdout",
@@ -3714,7 +4859,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "german_and_french_rows",
-            "Four Eurostat members carry DE and FR rows (72 of 87,112); the generator refuses any non-Belgian fact before it can name one.",
+            f"Four Eurostat members carry DE and FR rows (72 of {feed_pin['fact_row_count']:,}); the generator refuses any non-Belgian fact before it can name one.",
         ),
     ]
     return {

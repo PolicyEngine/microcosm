@@ -41,6 +41,7 @@ from test_support.microcosm_build.be_income_engines import (
 from test_support.microcosm_build.be_income_engines import nodes_by_id as _nodes
 from test_support.microcosm_build.be_income_engines import supply as _supply
 from test_support.microcosm_build.be_pay_off import serve, turn_pay_off
+from test_support.microcosm_build.be_pensions_on import turn_pensions_on
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -129,6 +130,44 @@ def test_switch_on_runs_every_income_node(merged):
         1,
     ]
     assert len(nodes["be.encode.work"]["outputs"]) == 46 + 11
+
+
+@pytest.mark.parametrize("amounts", [False, True], ids=["who", "amounts and tax"])
+def test_the_pension_step_adds_its_own_binding_only_with_tax(
+    monkeypatch, tmp_path, merged, amounts
+):
+    """The four income bindings, their roots and their nodes stay as they are."""
+    turn_pensions_on(monkeypatch, tmp_path, amounts)
+    made = {**merged, **builder.documents()}
+    before = {row["id"]: row for row in merged["axiom_rules_bindings.json"]["bindings"]}
+    after = {row["id"]: row for row in made["axiom_rules_bindings.json"]["bindings"]}
+    added = ["pensioner_tax"] if amounts else []
+    assert list(after) == [*before, *added]
+    assert {name: after[name] for name in before} == before
+    others = builder.other_bindings(made["axiom_rules_bindings.json"])
+    counts = [row["root_input_count"] for row in others]
+    assert counts == [4, 20, 59, 42] + [99] * amounts
+    entries = made["axiom_input_closure.json"]["entries"]
+    assert len(entries) == 170 + 89 + 86 * amounts
+    nodes, old = _nodes(made), _nodes(merged)
+    for name in WORK_NODES[4:]:
+        assert nodes[name] == old[name]
+    new = nodes["be.encode.work"]
+    assert new["params"]["rulespec_paths"] == [row["rulespec_path"] for row in others]
+    # The tax adds 12 defaults of its own and 35 for rules that its results don't need. The rest
+    # of what its file reads is encoded already, or comes from another node.
+    names = {item["column"] for item in new["outputs"]}
+    names -= {item["column"] for item in old["be.encode.work"]["outputs"]}
+    assert len(names) == (47 if amounts else 0)
+    # The six inputs of the credit for low self-employment income aren't among them. The
+    # corrections of the work file supply them: four real columns and two defaults.
+    credit = {
+        row["input"]
+        for row in merged["axiom_input_closure.json"]["entries"]
+        if row["input"].startswith("belgium_pit_article_289ter_")
+    }
+    assert len(credit) == 6
+    assert not names & credit
 
 
 def test_switch_on_says_who_set_the_income_defaults(merged):

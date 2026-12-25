@@ -80,7 +80,7 @@
           "encoding": "sha256"
         },
         "country": "be",
-        "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
+        "concept_schema_sha256": "b65f240341b8d239a826719f7771aea3c9fc0f5761bea99296ebca6873cab51b",
         "seed_stream": "be:takeup:v0",
         "weight_initialization": "uniform_source_household"
       }

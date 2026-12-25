@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "kind": "be_rulespec_bound_modules_fixture",
-  "use": "test_be_family_benefits_run.py extracts these modules and runs Belgium's family-benefit rules on them. test_be_work_income.py runs the four income modules on made-up people where the engine is installed; CI has no engine and skips that. test_be_self_employed_corrections.py reads the credit module's formulas, in CI too.",
+  "use": "test_be_family_benefits_run.py extracts these modules and runs Belgium's family-benefit rules on them. test_be_work_income.py runs the four income modules on made-up people where the engine is installed; CI has no engine and skips that. test_be_self_employed_corrections.py reads the credit module's formulas, in CI too. test_be_pension_tax.py runs the pensioner tax module on made-up people where the engine is installed.",
   "source": {
     "repository": "TheAxiomFoundation/rulespec-be",
     "commit": "632e1da1110ba881c68165e0cd3c2287b5b8ab08"
   },
-  "selection": "The fifteen modules that be/axiom_rules_bindings.json binds, eleven for family benefits and four for income; the eight modules that the income modules import; and the federal regional router (be/statutes/family_benefits/regional_routing.yaml). It binds neither the eight nor the router. All are copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
+  "selection": "The fifteen modules that be/axiom_rules_bindings.json binds, eleven for family benefits and four for income; the eight modules that the income modules import; the pensioner tax module, which tools/be_legal_pensions.json binds while the pension step is off, and the four more modules that it imports; and the federal regional router (be/statutes/family_benefits/regional_routing.yaml). No binding names the twelve imported modules or the router. All are copied byte for byte from the pinned commit, with the repository's LICENSE and NOTICE.",
   "members": [
     "LICENSE",
     "NOTICE",
@@ -26,15 +26,20 @@
     "be/statutes/family_benefits/lgaf_amounts.yaml",
     "be/statutes/family_benefits/regional_routing.yaml",
     "be/statutes/income_tax/individual/communal_additions.yaml",
+    "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml",
     "be/statutes/income_tax/individual/pilot_worker_oracle_pipeline.yaml",
     "be/statutes/income_tax/individual/rate_scale.yaml",
+    "be/statutes/income_tax/individual/replacement_income_complementary_reduction_parameters.yaml",
     "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
     "be/statutes/income_tax/individual/tax_free_amount.yaml",
     "be/statutes/income_tax/individual/tax_free_amount_tax.yaml",
     "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
     "be/statutes/income_tax/professional_expenses/article_51_forfaits.yaml",
+    "be/statutes/social_security/non_labour_income_contributions.yaml",
+    "be/statutes/social_security/pension_health_insurance_article_191.yaml",
+    "be/statutes/social_security/pension_solidarity_article_68.yaml",
     "be/statutes/social_security/workers/article_38_ordinary_worker_rates.yaml"
   ],
   "licence": "The encodings are CC BY 4.0, as the archive's LICENSE and NOTICE state, not MIT like this repository.",
-  "integrity": "At the pinned commit, be/axiom_rules_bindings.json records the SHA-256 of the eleven family-benefit modules and of the four income modules. The bindings loader refuses a bound module whose bytes differ. No binding names the eight imported modules or the router: packages/microcosm-frame/tests/fixtures/axiom_input_surfaces/be.json records their SHA-256."
+  "integrity": "At the pinned commit, be/axiom_rules_bindings.json records the SHA-256 of the eleven family-benefit modules and of the four income modules. The bindings loader refuses a bound module whose bytes differ. tools/be_legal_pensions.json records the pensioner tax module's. No binding names the imported modules or the router: packages/microcosm-frame/tests/fixtures/axiom_input_surfaces/be.json records their SHA-256."
 }

@@ -682,6 +682,6 @@ def test_only_the_map_may_write_pay(monkeypatch, change):
     nodes = builder.pay_nodes(True)
     assert nodes[0]["outputs"][0]["rewrite"] is True
     change(nodes)
-    monkeypatch.setattr(builder, "pay_nodes", lambda released: nodes)
+    monkeypatch.setattr(builder, "pay_nodes", lambda released, jobs=False: nodes)
     with pytest.raises(ValueError, match="Only be.earnings.map may write person.emp"):
         builder.documents()
