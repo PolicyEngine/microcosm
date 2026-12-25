@@ -163,6 +163,9 @@ def test_aggregate_population_registration_installs_exactly_the_declared_kernels
         "concepts.encode_groups@1",
         "takeup.assign@1",
         "takeup.assign_ordered@1",
+        "takeup.draw@1",
+        "measure.prorate@1",
+        "pensions.boundary@1",
         "geography.support_from_facts@1",
         "transport.scenario_override@1",
     }

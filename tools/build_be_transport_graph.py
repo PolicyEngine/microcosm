@@ -13,6 +13,8 @@ import re
 from calendar import month_name, monthrange
 from copy import deepcopy
 from datetime import date
+from itertools import product
+from math import prod
 from pathlib import Path
 
 import pandas as pd
@@ -43,7 +45,48 @@ from microcosm.frame.concepts import (
 )
 from microcosm.graph.canonical import canonical_json
 from tools.build_be_additional_tax_rates import communal_rates, regional_rate
-from tools.generate_be_target_references import selector_digest
+from tools.generate_be_target_references import (
+    JOB_AGES,
+    JOB_CONTRACT,
+    JOB_DISTRICTS,
+    JOB_EMPLOYEES_USE,
+    JOB_QUARTERS,
+    JOB_RESIDENTS_CONTRACT,
+    JOB_RESIDENTS_USE,
+    JOB_SEXES,
+    ONEM_AREAS,
+    PENSION_AGES,
+    PENSION_BAND_CONTRACT,
+    PENSION_BAND_SEXES,
+    PENSION_BAND_USE,
+    PENSION_CONTRACT,
+    PENSION_RATE_USE,
+    PENSION_RESIDENTS_CONTRACT,
+    PENSION_TARGET_BANDS,
+    PENSIONER_AGE_CLASS,
+    PENSIONER_HOME,
+    PENSIONER_HOMES,
+    PENSIONER_MEASURE,
+    PENSIONER_PERIOD,
+    PENSIONER_RECORD_SET,
+    PENSIONER_ROSTERS,
+    PENSIONER_SEX,
+    PENSIONER_SEXES,
+    PENSIONERS_CONTRACT,
+    POLICY_YEAR,
+    SEXES,
+    UNEMPLOYMENT_LABELS,
+    UNEMPLOYMENT_TARGET,
+    UNEMPLOYMENT_USE,
+    job_employees_name,
+    job_residents_name,
+    pension_band_constants,
+    pension_band_name,
+    pension_map_bands,
+    pension_residents_name,
+    pensioners_name,
+    selector_digest,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 BE = ROOT / "packages/microcosm-build/src/microcosm/build/be"
@@ -87,6 +130,7 @@ RULES_WITHOUT_LAST_DAY = {
 }
 CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
 PAY_SCENARIOS = ROOT / "tools/be_pay_scenarios.json"
+LEGAL_PENSIONS = ROOT / "tools/be_legal_pensions.json"
 RATES = "additional_tax_rates"
 REGIONS = ("BE1", "BE2", "BE3")
 NONFARM = ("person", "nonfarm_self_employment_income")
@@ -105,8 +149,122 @@ CREDIT_CONDITIONS = "belgium_pit_article_289ter_low_activity_credit_conditions_m
 CREDIT_INPUT = (
     "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit"
 )
+COSTS_NODE = "be.work.contribution_costs"
+CREDIT_INCOME_NODE = "be.work.credit_income"
+CREDIT_INPUT_NODE = "be.work.credit_input"
+BEFORE_CORRECTIONS_NODE = "be.work.before_corrections"
 # A labelled assumption. No legal basis found.
 REFERENCE_DAYS = 260
+# The pension step. Version 5 of the donor profile will write the two US columns. The
+# 26 parked rows are the amount bands of all careers and both sexes, which nothing reads.
+PENSION_PROFILE_VERSION, PENSION_PARKED_ROWS = 5, 26
+TAX_HOLDOUT = "eurostat_d51a_c1_individual_income_tax"
+PENSION_RECORD, PENSION_RANK = "us_pension_record", "us_pension_rank"
+PENSION_CLASS, PENSION_FLAG = "pension_standin_class", "pension_standin"
+PENSION_CLASS_USED = "pension_standin_class_used"
+PENSION_DRAW, PENSION_ORDER = "pension_standin_draw", "pension_standin_order"
+PENSION_ORDER_IS_US = "pension_order_is_us"
+PENSION_STREAM = "be:legal_pensions:v1"
+PENSION_ORDER_STREAM = "be:legal_pension_order:v1"
+PENSION_CLASSES, PENSION_BARRED = [1, 2, 3, 11, 12, 13, 14, 15, 16], 99
+PENSION_FIRST_AGE, PENSION_OLD_AGE = 60, 65
+# A US record that puts someone in the queue. "none" and "dependent" don't.
+PENSION_RECORDS = ["retirement", "survivor", "no_reason"]
+# The boundary: the only six pension columns that a later step may read. Computed
+# pensions can replace the stand-in behind them. So nothing else may read any other
+# column of the step, and no concept may have one of these names.
+RECEIVES_PENSION = "receives_legal_pension"
+PENSION_RECEIPT_SOURCE = "legal_pension_receipt_source"
+PENSION_TYPE = "legal_pension_type"
+PENSION_MONTHLY = "legal_pension_gross_monthly_cents"
+PENSION_ANNUAL = "legal_pension_gross_annual_cents"
+PENSION_AMOUNT_SOURCE = "legal_pension_amount_source"
+# The pensioner income tax file. It has a fault, and the communal rate that the graph
+# gives it is a workaround for that. merge_legal_pensions accepts no other file.
+PENSIONER_FILE = "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml"
+PENSIONER_SHA256 = "0ddb549dc8e9bdbd842be392002a976753874dd702550e70b7f51507dc2abd58"
+WORK_TAX_FILE = "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
+WORK_TAX = (
+    "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+)
+PENSIONER_GROSS = "belgium_pit_pensioner_annual_gross_pension"
+PENSIONER_LEGAL = "belgium_pit_pensioner_annual_legal_pension"
+PENSIONER_AGE = "belgium_pit_pensioner_has_reached_legal_retirement_age"
+PENSIONER_RATE = "belgium_pit_pensioner_communal_additional_tax_rate"
+PENSIONER_SHARE = (
+    "belgium_pit_pensioner_article_153_tax_share_attributable_to_pension_income"
+)
+PENSIONER_TAX_BEFORE = "belgium_pit_pensioner_tax_after_tax_free_amount"
+PENSIONER_NET = "belgium_pit_pensioner_net_pension"
+PENSIONER_TAXABLE = "belgium_pit_pensioner_taxable_income"
+PENSIONER_TAX = "belgium_pit_pensioner_federal_and_local_tax_before_withholding"
+HAS_PROFIT = "has_self_employment_income"
+TOTAL_TAX, TOTAL_TAX_FILE = "individual_income_tax_total", "income_tax_file"
+PENSIONER_RUNS = (
+    "be.rules.pensioner_tax_before_reductions",
+    "be.rules.pensioner_tax",
+)
+SHARE_NODE, TOTAL_NODE = "be.pension_tax.share", "be.income_tax.total"
+CLOSURE_EVIDENCE = "be.evidence.input_closure"
+# The unemployment step's first node. Someone with a pension isn't in its pool.
+UNEMPLOYMENT_POOL_NODE = "be.unemployment.pool"
+# Each column of the pension step, and the only nodes that may read or rewrite it.
+PENSION_READERS = {
+    PENSION_RECORD: {"be.pensions.pool", "be.pensions.order", "be.pensions.receipt"},
+    PENSION_RANK: {"be.pensions.order"},
+    PENSION_DRAW: {"be.pensions.order"},
+    PENSION_CLASS: {"be.pensions.choose"},
+    PENSION_CLASS_USED: set(),
+    PENSION_FLAG: {"be.pensions.order", "be.pensions.receipt"},
+    PENSION_ORDER_IS_US: {"be.pensions.amount"},
+    PENSION_ORDER: {"be.pensions.map", "be.pensions.amount"},
+    RECEIVES_PENSION: {
+        "be.pensions.amount",
+        "be.work.flags",
+        TOTAL_NODE,
+        UNEMPLOYMENT_POOL_NODE,
+    },
+    PENSION_RECEIPT_SOURCE: {"be.pensions.amount"},
+    PENSION_TYPE: {"be.pensions.amount"},
+    PENSION_MONTHLY: set(),
+    PENSION_ANNUAL: {"be.pension_tax.gross", "be.pension_tax.legal"},
+    PENSION_AMOUNT_SOURCE: set(),
+    "pension_tax_gross_cents": set(),
+    "pension_tax_gross_sign_status": set(),
+    "pension_tax_legal_cents": set(),
+    "pension_tax_legal_sign_status": set(),
+    PENSIONER_GROSS: {*PENSIONER_RUNS, CLOSURE_EVIDENCE},
+    PENSIONER_LEGAL: {*PENSIONER_RUNS, CLOSURE_EVIDENCE},
+    PENSIONER_SHARE: {PENSIONER_RUNS[1], CLOSURE_EVIDENCE},
+    # These three aren't pensions. The tax can't be worked out without their readers.
+    PENSIONER_AGE: {*PENSIONER_RUNS, CLOSURE_EVIDENCE},
+    PENSIONER_RATE: {*PENSIONER_RUNS, CLOSURE_EVIDENCE},
+    HAS_PROFIT: {TOTAL_NODE},
+    # be.work.flags writes the pension flag again under this rules input's name, and
+    # works the second activity out from it.
+    **dict.fromkeys(
+        (RECEIPT, SECONDARY),
+        {
+            "be.rules.self_employed_contributions",
+            "be.rules.individual_income_tax",
+            # The corrections run the same two rules again.
+            COSTS_NODE,
+            CREDIT_INCOME_NODE,
+            BEFORE_CORRECTIONS_NODE,
+            CLOSURE_EVIDENCE,
+        },
+    ),
+}
+# The two nodes that may read a rule's output, each with exactly the ones it reads.
+NAMED_VARIABLE_READERS = {
+    SHARE_NODE: {PENSIONER_TAX_BEFORE, PENSIONER_NET, PENSIONER_TAXABLE},
+    TOTAL_NODE: {PENSIONER_TAX, WORK_TAX},
+}
+# What the graph's pending list says of pensions. The first line is for either switch.
+PENSIONS_PENDING = (
+    "Legal pensions are a stand-in ordered by US records, for test builds."
+)
+PENSION_AMOUNTS_PENDING = "Their amounts and tax are off."
 # The closure records a graph_node input's node, not its type.
 GRAPH_NODE_DTYPES = {
     PENSION_AGE: "bool",
@@ -120,12 +278,15 @@ GRAPH_NODE_DTYPES = {
     "belgium_pit_article_289ter_activity_income": "float64",
     "belgium_pit_article_289ter_net_professional_income": "float64",
     "belgium_pit_article_289ter_total_net_income": "float64",
+    PENSIONER_GROSS: "float64",
+    PENSIONER_LEGAL: "float64",
+    PENSIONER_AGE: "bool",
+    PENSIONER_RATE: "float64",
+    PENSIONER_SHARE: "float64",
 }
-# This module also has rules for couples, on Household. The engine lists their
+# These modules also have rules for couples, on Household. The engine lists their
 # inputs, so the closure must hold them. No bound output reads them.
-HOUSEHOLD_DEFAULT_PATHS = {
-    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
-}
+HOUSEHOLD_DEFAULT_PATHS = {WORK_TAX_FILE, PENSIONER_FILE}
 # Only a comparison may read what a non-family binding computes. Refusing every
 # other reader also stops a derived copy from reaching calibration or export.
 OTHER_VARIABLE_READERS = {"takeup.compare@1"}
@@ -160,6 +321,7 @@ INVENTORIED_OPERATIONS = {
     "sum",
     "rolled_forward_by_ratio",
     "linear_combination",
+    "scaled_by_ratio",
 }
 
 
@@ -295,7 +457,8 @@ def geography_nodes(assignment, assigned, derived):
     ]
 
 
-def calibration_nodes():
+def calibration_nodes(unemployment=False):
+    """Prepare, compile and fit the targets. ``unemployment``: is that step on?"""
     bindings = read("calibration_bindings")
     outputs = [
         owned(row["entity"], row["name"], "int64" if "constant" in row else "bool")
@@ -304,6 +467,8 @@ def calibration_nodes():
     problem_inputs = {entity: [] for entity in ENTITIES}
     for output in outputs:
         problem_inputs[output["entity"]].append(output["column"])
+    if unemployment:
+        problem_inputs["person"].append(UNEMPLOYMENT_FLAG)
     problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
     problem_inputs["family_benefit_unit"].append(UNIT_HEAD)
     return [
@@ -827,7 +992,7 @@ MONEY = "money_normalization"
 MONEY_HOLD_FIXED = "money_normalization_hold_fixed"
 AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
-# The only other nodes that may read money, each with the columns it may read.
+# The only other nodes that may read amounts, each with the columns it may read.
 # Every one must run on be.family_benefits, after calibration. The graph holds
 # them because pay_step_released says so, and check_pay_nodes holds it to that.
 # The comparison comes only with an active diagnostic row.
@@ -845,6 +1010,65 @@ MONEY_READERS = {
 # total. The donor's extreme-gains records start at ordinary weights here, so the
 # Belgian total of realized capital gains means nothing.
 BARRED_MONEY = {("person", "rental_income"), ("person", "realized_capital_gains")}
+# The job step decides who has a job before calibration. Its first node asks only
+# whether pay and profit are above zero, so it isn't in MONEY_READERS:
+# check_money_reads holds the whole node instead.
+JOB_FLAGS_NODE = "be.jobs.flags"
+JOB_FLAGS = {
+    "has_us_pay": PAY,
+    "has_us_nonfarm_profit": NONFARM,
+    "has_us_farm_profit": FARM,
+}
+JOB_POOL, JOB_CLASS_COUNT, JOB_BARRED, JOB_FIRST_AGE = "us_work_class", 8, 9, 15
+JOB_FLAG, JOB_CLASS = "has_belgian_job", "belgian_job_class"
+JOB_DRAW, JOB_STREAM = "belgian_job_draw", "be:jobs:v0"
+# The two control runs, which change only be.jobs.pool.
+JOB_RUNS = ("merged_classes", "random_in_cell")
+# What the graph's pending list says of pay and jobs while the step is on.
+JOBS_PENDING = (
+    "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes for people with a Belgian job and is zero for everyone else. Before calibration, one node reads whether pay and self-employment income are above zero, and no amount.",
+    "Employees living in Belgium only: people who work across the border, staff of international bodies and students with a student contract have no Belgian job here.",
+)
+
+# The unemployment step decides who receives unemployment benefit, after the jobs step
+# and before calibration. Everybody in the pool has the same chance.
+UNEMPLOYMENT_AGES = (18, 64)
+IN_POOL, BARRED_FROM_POOL = (1, 2, 3), 4
+UNEMPLOYMENT_POOL, UNEMPLOYMENT_REST = (
+    "unemployment_pool_group",
+    "unemployment_rest_group",
+)
+UNEMPLOYMENT_FLAG = "receives_unemployment_benefit"
+JOBSEEKER_FLAG = "receives_unemployment_benefit_as_jobseeker"
+OTHER_FLAG = "receives_unemployment_benefit_other"
+# Each node of the step: the person columns it reads, and those it writes.
+UNEMPLOYMENT_NODES = {
+    "be.unemployment.pool": (
+        {
+            "age",
+            "enrolled_full_time",
+            JOB_FLAG,
+            "labour_force_status",
+            "usual_weekly_hours",
+            "weeks_looking_for_work",
+        },
+        {UNEMPLOYMENT_POOL},
+    ),
+    "be.unemployment.jobseekers": (
+        {"age", "region_nuts1", "sex", "take_up_seed", UNEMPLOYMENT_POOL},
+        {JOBSEEKER_FLAG, "unemployment_jobseeker_class"},
+    ),
+    "be.unemployment.rest": (
+        {JOBSEEKER_FLAG, UNEMPLOYMENT_POOL},
+        {UNEMPLOYMENT_REST},
+    ),
+    "be.unemployment.others": (
+        {"age", "take_up_seed", UNEMPLOYMENT_REST},
+        {OTHER_FLAG, "unemployment_other_class"},
+    ),
+    "be.unemployment.receives": ({JOBSEEKER_FLAG, OTHER_FLAG}, {UNEMPLOYMENT_FLAG}),
+}
+UNEMPLOYMENT_PENDING = "Unemployment benefit is a true-or-false column for an average month of 2025. It has no amount, and the export leaves it out."
 
 
 def money_node(money, resource=MONEY):
@@ -907,10 +1131,16 @@ def cells_read(row):
 
 
 def check_money_reads(graph, declaration, money_columns):
-    """Refuse any reader of money that isn't named, wherever it sits."""
+    """Refuse any reader of money that isn't named, wherever it sits.
+
+    be.jobs.flags runs before calibration and every other reader after it. So that
+    one must be exactly its declared node, which writes no amount. The shared
+    composition check exempts its kernel by name, so no other node may use it.
+    """
     suffix = declaration["cents_suffix"]
     readers = {
         MONEY_NORMALIZER: set(normalized_column_families(declaration)),
+        JOB_FLAGS_NODE: set(JOB_FLAGS.values()),
         **MONEY_READERS,
     }
     barred = {
@@ -928,6 +1158,17 @@ def check_money_reads(graph, declaration, money_columns):
             raise ValueError(
                 f"{row['id']} normalizes money. Only {MONEY_NORMALIZER} may."
             )
+        flags = row["id"] == JOB_FLAGS_NODE
+        if flags and row != job_flags_node():
+            raise ValueError(
+                f"{JOB_FLAGS_NODE} reads money before calibration, so it must be "
+                "exactly the job step's own node."
+            )
+        if row["kernel"] == "transport.positive_flags@1" and not flags:
+            raise ValueError(
+                f"{row['id']} runs transport.positive_flags@1. Only {JOB_FLAGS_NODE} "
+                "may."
+            )
         for cell in cells_read(row):
             if cell in barred and row["id"] != MONEY_NORMALIZER:
                 raise ValueError(
@@ -935,11 +1176,15 @@ def check_money_reads(graph, declaration, money_columns):
                 )
             if cell in money_columns and cell not in readers.get(row["id"], ()):
                 raise ValueError(f"{row['id']} reads money column {'.'.join(cell)}.")
-        if row["id"] in readers and row.get("population") != FAMILY_BENEFITS:
+        if (
+            row["id"] in readers
+            and not flags
+            and row.get("population") != FAMILY_BENEFITS
+        ):
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
 
 
-def check_money_inputs(graph, bindings, closure, mapping, money):
+def check_money_inputs(graph, bindings, closure, mapping, money, runs=None):
     """Refuse any other reader of the rules inputs that hold pay or profit.
 
     An encoder writes pay and profit again under the rules' own input names,
@@ -963,8 +1208,9 @@ def check_money_inputs(graph, bindings, closure, mapping, money):
     readers = {
         "be.evidence.input_closure": "transport.input_closure@1",
         **{
-            f"be.rules.{row['id']}": "simulate.rules_by_ref@1"
+            run["node"]: "simulate.rules_by_ref@1"
             for row in other_bindings(bindings)
+            for run in binding_runs(row, runs)
         },
         **{f"be.{name}": "takeup.compare@1" for name in COMPARISON_NODES.values()},
         **CORRECTION_MONEY_READERS,
@@ -1332,11 +1578,17 @@ def pay_step_released(references, selection):
     return states == {(True, False)}
 
 
-def pay_nodes(released):
-    """The pay map and its cents, or nothing while the pay rows are parked."""
+def pay_nodes(released, jobs=False):
+    """The pay map and its cents, or nothing while the pay rows are parked.
+
+    With the job step on, the map pays exactly the people with a Belgian job. Someone
+    without US pay takes a place by the job draw. It is between 0 and 1, so they rank
+    below everybody with a dollar of pay or more.
+    """
     if not released:
         return []
     entity, column = PAY
+    flagged = {"flag_column": JOB_FLAG, "fill_column": JOB_DRAW} if jobs else {}
     cents = {
         "entity": entity,
         "columns": [
@@ -1352,9 +1604,9 @@ def pay_nodes(released):
     return [
         node(
             "earnings.map",
-            "transport.quantile_map@2",
+            "transport.quantile_map@3" if jobs else "transport.quantile_map@2",
             population=FAMILY_BENEFITS,
-            inputs=[slice_(entity, (column,))],
+            inputs=[slice_(entity, (column, *flagged.values()))],
             outputs=[{**owned(entity, column, "float64"), "rewrite": True}],
             params={
                 "entity": entity,
@@ -1362,6 +1614,7 @@ def pay_nodes(released):
                 "bands": select("earnings_bands", "json", "map_bands"),
                 "bands_sha256": select("earnings_bands", "sha256"),
                 "interpolation": select("earnings_bands", "json", "tail"),
+                **flagged,
             },
             artifact_inputs=[edge("surface", "facts.precal")],
         ),
@@ -1416,6 +1669,1480 @@ def check_pay_nodes(graph, released, compared):
         raise ValueError(
             f"Only be.earnings.map may write {'.'.join(PAY)}, once. Found {writers}."
         )
+
+
+def job_flags_node():
+    """Whether US pay and each self-employment income are above zero, and no amount."""
+    flags = {flag: column for flag, (_, column) in JOB_FLAGS.items()}
+    return node(
+        JOB_FLAGS_NODE.removeprefix("be."),
+        "transport.positive_flags@1",
+        population="be.central",
+        inputs=[slice_("person", flags.values())],
+        outputs=[owned("person", flag, "bool") for flag in flags],
+        params={"entity": "person", "flags": canonical_json(flags).decode()},
+    )
+
+
+def job_pool_expression(run="main"):
+    """Each person's work class, from US answers. The first test that holds decides.
+
+    be.jobs.choose fills a cell in the order of codes 1 to 8 and never takes 9. Code 5
+    comes before 6 because those people said that they have a job, which is what a
+    count at the end of a quarter measures. A loss isn't above zero, so it bars nobody.
+
+    ``merged_classes`` turns codes 1 to 4 into one class. ``random_in_cell`` bars only
+    people under 15 and people with a self-employment profit, whatever their US work.
+    """
+    if run not in ("main", *JOB_RUNS):
+        raise ValueError(f"Unknown job run {run!r}.")
+
+    def says(status):
+        return ["eq", ["column", "labour_force_status"], status]
+
+    pay, nonfarm, farm = (["column", flag] for flag in JOB_FLAGS)
+    age, student = ["column", "age"], ["column", "enrolled_full_time"]
+    hours = ["column", "usual_weekly_hours"]
+    weeks_looking = ["column", "weeks_looking_for_work"]
+    # The kernel has no "less than".
+    under_15 = ["le", age, JOB_FIRST_AGE - 1]
+    if run == "random_in_cell":
+        return ["where", ["or", under_15, nonfarm, farm], JOB_BARRED, 1]
+    out_of_reach = ["or", nonfarm, farm, ["ge", age, 65], student]
+    out_of_reach += [says("disabled"), says("retired")]
+    tests = [
+        (under_15, JOB_BARRED),
+        (["and", pay, ["or", student, ["le", hours, 0]]], 4),
+        (["and", pay, says("employed"), ["le", weeks_looking, 0]], 1),
+        (["and", pay, says("employed")], 2),
+        (pay, 3),
+        # From here on, nobody has US pay.
+        (out_of_reach, JOB_BARRED),
+        (["gt", hours, 0], 6),
+        (says("employed"), 5),
+        (says("unemployed"), 7),
+        (says("other_inactive"), 8),
+    ]
+    expression = JOB_BARRED
+    for test, code in reversed(tests):
+        merged = run == "merged_classes" and code <= 4
+        expression = ["where", test, 1 if merged else code, expression]
+    return expression
+
+
+def job_pool_node(run="main"):
+    """The work class. Every run reads the same columns, used or not."""
+    return person_columns_node(
+        "jobs.pool",
+        (
+            "age",
+            "enrolled_full_time",
+            "usual_weekly_hours",
+            "labour_force_status",
+            "weeks_looking_for_work",
+            *JOB_FLAGS,
+        ),
+        [(JOB_POOL, "int64", job_pool_expression(run))],
+        population="be.central",
+    )
+
+
+def job_cells():
+    """The 72 cells, each with the rows that give its rate."""
+    return [
+        {
+            "name": f"{region.lower()}__{sex}__{age}",
+            "predicates": [
+                predicate("region_nuts1", "eq", region),
+                predicate("sex", "eq", sex),
+                predicate("age", "ge", lower),
+                *([] if upper is None else [predicate("age", "lt", upper)]),
+            ],
+            "numerator": [
+                job_employees_name(region, sex, age, quarter)
+                for quarter in JOB_QUARTERS
+            ],
+            "denominator": [job_residents_name(region, sex, age)],
+        }
+        for region in REGIONS
+        for sex in JOB_SEXES
+        for age, _, lower, upper, _ in JOB_AGES
+    ]
+
+
+def job_assignment():
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        "stream": JOB_STREAM,
+        "class_column": JOB_POOL,
+        "classes": list(range(1, JOB_CLASS_COUNT + 1)),
+        "barred_class": JOB_BARRED,
+        "input_domains": {
+            "age": {"kind": "nonnegative_integer"},
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": ["female", "male"]},
+        },
+        "eligible": [predicate("age", "ge", JOB_FIRST_AGE)],
+        "cells": job_cells(),
+        "mode": "ordered",
+        "outputs": {"flag": JOB_FLAG, "class": JOB_CLASS, "draw": JOB_DRAW},
+    }
+
+
+def job_choice_node():
+    """Who has a Belgian job: each cell's rate times its people, in class order."""
+    assignment = canonical_json(job_assignment())
+    return node(
+        "jobs.choose",
+        "takeup.assign_ordered@1",
+        population="be.central",
+        inputs=[
+            slice_("person", ("take_up_seed", "age", "sex", "region_nuts1", JOB_POOL))
+        ],
+        outputs=[
+            owned("person", JOB_FLAG, "bool"),
+            owned("person", JOB_CLASS, "int64"),
+            owned("person", JOB_DRAW, "float64"),
+        ],
+        params={
+            "assignment": assignment.decode(),
+            "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
+        },
+        artifact_inputs=[edge("surface", "facts.precal")],
+    )
+
+
+def jobs_nodes(jobs):
+    """The three nodes of the job step, or nothing while it is off."""
+    return [job_flags_node(), job_pool_node(), job_choice_node()] if jobs else []
+
+
+def jobs_step_released(references, selection):
+    """True only when all 360 job rows are active and none is exempt.
+
+    The rows are the switch, so there is no flag to forget. The package holds none of
+    them yet, because the pinned feed lacks ONSS's table 6. This is the only guard on
+    their status: the shared activation check doesn't see the names in a cell's
+    numerator and denominator.
+    """
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") in (JOB_EMPLOYEES_USE, JOB_RESIDENTS_USE)
+        or row["metadata"].get("contract_target_id")
+        in (JOB_CONTRACT, JOB_RESIDENTS_CONTRACT)
+    ]
+    if not rows:
+        return False
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"Job rows must state activation_status: {unstated}.")
+    exempt = {
+        row["name"]
+        for row in selection_resources(selection).get(
+            "precal_references", {"exempt": []}
+        )["exempt"]
+    }
+    names = [row["name"] for row in rows]
+    expected = [
+        name
+        for cell in job_cells()
+        for name in (*cell["numerator"], *cell["denominator"])
+    ]
+    states = {
+        (row["metadata"]["activation_status"], row["name"] in exempt) for row in rows
+    }
+    released = states == {("active", False)}
+    parked = len(states) == 1 and all(
+        status != "active" and held for status, held in states
+    )
+    if sorted(names) != sorted(expected) or not (released or parked):
+        raise ValueError(
+            f"The {len(expected)} job rows switch together: all active and selected, or "
+            f"all parked under one status and exempt. Found {len(rows)} rows, with "
+            f"(status, exempt) {sorted(states)}. Names on one side only: "
+            f"{sorted(set(names).symmetric_difference(expected))[:3]}."
+        )
+    return released
+
+
+def check_job_profile(profile):
+    """Refuse a donor profile that doesn't stage weeks looking for work.
+
+    Version 4 of the profile stages them, with labour force status. The step takes a
+    zero as "none, or not asked".
+    """
+    if profile["choices"].get("weeks_looking_not_asked") != "read_zero":
+        raise ValueError(
+            "The job step reads weeks looking for work, so donor_profile.json must "
+            "choose weeks_looking_not_asked: read_zero."
+        )
+
+
+def job_row_selectors():
+    """What each of the 360 rows must read, by name.
+
+    Record sets and fact keys are left out. They come from the feed, and a fact must
+    match every other field too.
+    """
+
+    def roster(values):
+        return list(values) if len(values) > 1 else values[0]
+
+    selectors = {}
+    for region, (sex, label), (age, age_class, _, _, bands) in product(
+        REGIONS, JOB_SEXES.items(), JOB_AGES
+    ):
+        for quarter in JOB_QUARTERS:
+            selectors[job_employees_name(region, sex, age, quarter)] = {
+                "source_name": "rsz_employment_by_residence",
+                "source_measure_id": "employed_workers",
+                "source_concept": "rsz.employed_workers",
+                "entity_name": "person",
+                "period_type": "quarter",
+                "period_value": quarter,
+                "geography_level": "country",
+                "geography_id": "BE",
+                "geography_vintage": "current",
+                "dimensions": [
+                    "rsz.age_class",
+                    "rsz.residence_district",
+                    "rsz.residence_region",
+                    "rsz.sex",
+                ],
+                "dimension_values": {
+                    "rsz.age_class": age_class,
+                    "rsz.residence_district": roster(JOB_DISTRICTS[region]),
+                    "rsz.residence_region": region,
+                    "rsz.sex": label,
+                },
+            }
+        selectors[job_residents_name(region, sex, age)] = {
+            "source_name": "statbel_population_structure",
+            "source_measure_id": "people",
+            "source_concept": "statbel.population_structure.population",
+            "entity_name": "person",
+            "period_type": "calendar_year",
+            "period_value": POLICY_YEAR,
+            "geography_level": "nuts1",
+            "geography_id": region,
+            "geography_vintage": "NUTS_2024",
+            "dimensions": ["person.age_band", "person.sex"],
+            "dimension_values": {
+                "person.age_band": roster(bands),
+                "person.sex": sex,
+            },
+        }
+    return selectors
+
+
+def check_job_rows(references):
+    """Refuse a job row that doesn't read its own cell, whole and once.
+
+    The kernel compares only units, and ONSS's count of posts has the same unit as its
+    count of employees. Nothing else would stop a row from reading posts, another
+    sex's employees or a region with a district missing.
+    """
+    rows = {row["name"]: row for row in references["target_references"]}
+    for name, expected in job_row_selectors().items():
+        row = rows[name]
+        selector = {
+            field: value
+            for field, value in row["ledger_selector"].items()
+            if field not in ("record_set_id", "aggregate_fact_key")
+        }
+        members = prod(
+            len(value)
+            for value in expected["dimension_values"].values()
+            if isinstance(value, list)
+        )
+        reads = {"value_operation": "sum", "expected_member_count": members}
+        wrong = sorted(
+            field
+            for field in {*selector, *expected}
+            if selector.get(field) != expected.get(field)
+        ) + sorted(
+            field
+            for field in ("value_operation", "expected_member_count", "value_operands")
+            if row.get(field) != (reads.get(field) if members > 1 else None)
+        )
+        if wrong:
+            raise ValueError(
+                f"{name} doesn't read its own cell. It differs in {wrong}."
+            )
+
+
+def check_jobs_nodes(graph, jobs, receipts):
+    """The graph holds the three job nodes when the step is on, else none.
+
+    The pay map follows the same switch. And every draw needs a stream of its own:
+    two draws on one stream use the same numbers, and shared code doesn't stop it.
+    """
+    columns = {*JOB_FLAGS, JOB_POOL, JOB_FLAG, JOB_CLASS, JOB_DRAW}
+    found = [
+        row
+        for row in graph["nodes"]
+        if row["id"].startswith("be.jobs.")
+        or any(item["column"] in columns for item in row.get("outputs", ()))
+    ]
+    expected = jobs_nodes(jobs)
+    if found != expected:
+        raise ValueError(
+            f"The nodes named be.jobs. or writing the job step's columns are "
+            f"{[row['id'] for row in found]}. They must be exactly the step's own: "
+            f"{[row['id'] for row in expected]}."
+        )
+    version = f"transport.quantile_map@{3 if jobs else 2}"
+    for row in graph["nodes"]:
+        kernel = row["kernel"]
+        # check_pension_nodes holds the pension map to its own version.
+        if row["id"] == "be.pensions.map":
+            continue
+        if kernel.startswith("transport.quantile_map@") and kernel != version:
+            raise ValueError(
+                f"{row['id']} runs {kernel}. While the job step is "
+                f"{'on' if jobs else 'off'}, the pay map must run {version}."
+            )
+    streams = [program["program"] for program in receipts["programs"]] + [
+        from_json(row["params"]["assignment"])["stream"]
+        for row in graph["nodes"]
+        if row["kernel"] == "takeup.assign_ordered@1"
+    ]
+    streams += [
+        row["params"]["stream"]
+        for row in graph["nodes"]
+        if row["kernel"] == "takeup.draw@1"
+    ]
+    if shared := sorted({name for name in streams if streams.count(name) > 1}):
+        raise ValueError(f"Every draw needs a stream of its own. Several use {shared}.")
+
+
+def legal_pensions():
+    """The pension step's constants and declarations, which wait outside the package."""
+    return json.loads(LEGAL_PENSIONS.read_text())
+
+
+def _switch_rows(references, selection, use, contracts):
+    """The rows of one switch, and their (status, exempt) pairs. Each states a status."""
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") == use
+        or row["metadata"].get("contract_target_id") in contracts
+    ]
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"Pension rows must state activation_status: {unstated}.")
+    exempt = {
+        row["name"]
+        for row in selection_resources(selection).get(
+            "precal_references", {"exempt": []}
+        )["exempt"]
+    }
+    return rows, {
+        (row["metadata"]["activation_status"], row["name"] in exempt) for row in rows
+    }
+
+
+def _rows_released(rows, states, expected, what):
+    """Whether exactly the expected rows are all on. A mix, or other rows, raise."""
+    names = [row["name"] for row in rows]
+    released = states == {("active", False)}
+    parked = all(status != "active" and held for status, held in states)
+    if sorted(names) != sorted(expected) or not (released or parked):
+        raise ValueError(
+            f"The {len(expected)} pension {what} rows switch together: all active and "
+            f"selected, or all parked and exempt. Found {len(rows)} rows, with "
+            f"(status, exempt) {sorted(states)}. Names on one side only: "
+            f"{sorted(set(names).symmetric_difference(expected))[:3]}."
+        )
+    return released
+
+
+def pension_receipt_released(references, selection):
+    """True only when all 72 rate rows are active and none is exempt.
+
+    The rows are the switch, so there is no flag to forget. The package holds none of
+    them yet, because the pinned feed lacks PensionStat's counts.
+    """
+    rows, states = _switch_rows(
+        references,
+        selection,
+        PENSION_RATE_USE,
+        (PENSIONERS_CONTRACT, PENSION_RESIDENTS_CONTRACT),
+    )
+    if not rows:
+        return False
+    expected = [
+        name
+        for cell in pension_cells()
+        for name in (*cell["numerator"], *cell["denominator"])
+    ]
+    return _rows_released(rows, states, expected, "rate")
+
+
+def _is_number(value):
+    return type(value) in (int, float)
+
+
+def pension_amounts_released(
+    references, selection, receipt, parked, *, require_holiday_pay=True
+):
+    """True only when all 98 band rows are active, with everything that they need.
+
+    Today's 26 parked rows are off. Only a test may pass ``require_holiday_pay=False``:
+    without holiday pay, the year's taxed pension is too low.
+    """
+    rows, states = _switch_rows(
+        references, selection, PENSION_BAND_USE, (PENSION_BAND_CONTRACT,)
+    )
+    today = {row["metadata"].get("contract_target_id") for row in rows} == {
+        PENSION_CONTRACT
+    }
+    if not rows or (
+        today
+        and len(rows) == PENSION_PARKED_ROWS
+        and all(status != "active" and held for status, held in states)
+    ):
+        return False
+    expected = [
+        pension_band_name(sex, index)
+        for sex in PENSION_BAND_SEXES
+        for index in range(PENSION_TARGET_BANDS)
+    ]
+    if not _rows_released(rows, states, expected, "band"):
+        return False
+    if not receipt:
+        raise ValueError(
+            "Pension amounts need the step that says who receives one: its 72 rate "
+            "rows must be active too."
+        )
+    constants = parked["constants"]
+    sexes = set(PENSION_BAND_SEXES)
+    missing = [
+        name
+        for name in ("removed_share", "civil_service_stretch")
+        if set(constants[name]["values"]) != sexes
+        or not all(map(_is_number, constants[name]["values"].values()))
+    ]
+    if not _is_number(constants["tail_exponent"]["value"]):
+        missing.append("tail_exponent")
+    factor = constants["january_to_year"]["value"]
+    if not isinstance(factor, str) or not re.fullmatch(
+        r"0*[1-9][0-9]*(\.[0-9]+)?", factor
+    ):
+        missing.append("january_to_year")
+    if any(
+        not isinstance(constants["groups"][stage], list)
+        for stage in ("receipt", "amount")
+    ):
+        missing.append("groups")
+    if missing:
+        raise ValueError(f"Pension amounts wait for {LEGAL_PENSIONS.name}: {missing}.")
+    for row in rows:
+        (sex,) = (
+            sex
+            for sex in PENSION_BAND_SEXES
+            if row["name"].startswith(f"{PENSION_BAND_CONTRACT}__{sex}_")
+        )
+        made_with = row["metadata"].get("made_with")
+        if made_with != pension_band_constants(
+            constants["removed_share"]["values"][sex],
+            constants["civil_service_stretch"]["values"][sex],
+            constants["tail_exponent"]["value"],
+        ):
+            raise ValueError(
+                f"{row['name']} was made with other constants than those in "
+                f"{LEGAL_PENSIONS.name}. Generate the band rows again."
+            )
+    if require_holiday_pay:
+        if constants["holiday_pay_2025"]["value"] is None:
+            raise ValueError(
+                "Pension amounts wait for holiday_pay_2025: the 2025 holiday pay has "
+                "no sourced figure yet."
+            )
+        raise ValueError("No node adds holiday pay to the taxed pension yet.")
+    return True
+
+
+def check_pension_profile(profile):
+    """Refuse a donor profile that writes no US pension record or rank."""
+    if profile["version"] < PENSION_PROFILE_VERSION:
+        raise ValueError(
+            f"The pension step reads {PENSION_RECORD} and {PENSION_RANK}, which no "
+            f"donor profile below version {PENSION_PROFILE_VERSION} writes. "
+            f"donor_profile.json is version {profile['version']}."
+        )
+
+
+def _has_record():
+    record = ["column", PENSION_RECORD]
+    return ["or", *(["eq", record, value] for value in PENSION_RECORDS)]
+
+
+def pension_pool_expression():
+    """Each person's place in the queue. The first test that holds decides.
+
+    be.pensions.choose fills a cell in the order of the codes and never takes 99. From
+    65 nobody is barred, and class 2 holds everyone without a record, at work or not.
+    A record that isn't one of the five gives code 0, which be.pensions.choose refuses.
+    """
+    age, record = ["column", "age"], ["column", PENSION_RECORD]
+
+    def says(status):
+        return ["eq", ["column", "labour_force_status"], status]
+
+    def where(*tests):
+        """Nested tests. Nobody known reaches the last branch."""
+        expression = 0
+        for test, code in reversed(tests):
+            expression = ["where", test, code, expression]
+        return expression
+
+    has_record, no_record = _has_record(), ["eq", record, "none"]
+    barred = [
+        "or",
+        says("disabled"),
+        ["eq", record, "dependent"],
+        # These may be disability benefits: US retirement starts at 62.
+        ["and", ["eq", record, "no_reason"], ["le", age, 61]],
+    ]
+    # The kernel has no "less than" and no "not".
+    return [
+        "where",
+        ["le", age, PENSION_FIRST_AGE - 1],
+        0,
+        [
+            "where",
+            ["ge", age, PENSION_OLD_AGE],
+            where((has_record, 1), (no_record, 2), (["eq", record, "dependent"], 3)),
+            [
+                "where",
+                barred,
+                PENSION_BARRED,
+                [
+                    "where",
+                    ["column", JOB_FLAG],
+                    where((has_record, 15), (no_record, 16)),
+                    [
+                        "where",
+                        says("employed"),
+                        where((has_record, 13), (no_record, 14)),
+                        where((has_record, 11), (no_record, 12)),
+                    ],
+                ],
+            ],
+        ],
+    ]
+
+
+def pension_cells():
+    """The 36 cells, each with the two rows that give its rate."""
+    return [
+        {
+            "name": f"{region.lower()}__{sex}__{band}",
+            "predicates": [
+                predicate("region_nuts1", "eq", region),
+                predicate("sex", "eq", sex),
+                predicate("age", "ge", lower),
+                *([] if upper is None else [predicate("age", "lt", upper)]),
+            ],
+            "numerator": [pensioners_name(region, sex, band)],
+            "denominator": [pension_residents_name(region, sex, band)],
+        }
+        for region in REGIONS
+        for sex in PENSIONER_SEXES
+        for band, _, lower, upper in PENSION_AGES
+    ]
+
+
+def pension_assignment():
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        "stream": PENSION_STREAM,
+        "class_column": PENSION_CLASS,
+        "classes": PENSION_CLASSES,
+        "barred_class": PENSION_BARRED,
+        "input_domains": {
+            "age": {"kind": "nonnegative_integer"},
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": ["female", "male"]},
+        },
+        "eligible": [predicate("age", "ge", PENSION_FIRST_AGE)],
+        "cells": pension_cells(),
+        "mode": "ordered",
+        "outputs": {"flag": PENSION_FLAG, "class": PENSION_CLASS_USED},
+    }
+
+
+def pension_boundary_node(id_, declaration, reads, dtypes, *, population):
+    """One stage of the boundary, with whatever its groups supply."""
+    text = canonical_json(declaration)
+    supplied = {
+        column
+        for group in declaration["groups"]
+        for column in (group["member_column"], *group["supplies"].values())
+    }
+    return node(
+        id_,
+        "pensions.boundary@1",
+        population=population,
+        inputs=[slice_("person", sorted({*reads, *supplied}))],
+        outputs=[
+            {
+                **owned("person", name, dtypes[name]),
+                # Only a group of the amount stage may change the type.
+                **(
+                    {"rewrite": True}
+                    if declaration["stage"] == "amount" and name == PENSION_TYPE
+                    else {}
+                ),
+            }
+            for name in declaration["outputs"]
+        ],
+        params={
+            "declaration": text.decode(),
+            "declaration_sha256": hashlib.sha256(text).hexdigest(),
+        },
+    )
+
+
+def pension_receipt_nodes(parked):
+    """Who receives a pension, on be.central. No node here holds an amount."""
+    assignment = canonical_json(pension_assignment())
+    flag, record = ["column", PENSION_FLAG], ["column", PENSION_RECORD]
+    rank, draw = ["column", PENSION_RANK], ["column", PENSION_DRAW]
+    # The kernel can't refuse by name, but it refuses an infinite result. So a rank
+    # outside 0 to 1, which would pass everyone placed by the draw, stops the build.
+    outside = ["or", ["gt", rank, 1], ["gt", 0, rank]]
+    stop = ["subtract", *(["where", outside, x, 0.0] for x in (-1.7e308, 1.7e308))]
+    return [
+        person_columns_node(
+            "pensions.pool",
+            ("age", PENSION_RECORD, "labour_force_status", JOB_FLAG),
+            [(PENSION_CLASS, "int64", pension_pool_expression())],
+            population="be.central",
+        ),
+        node(
+            "pensions.choose",
+            "takeup.assign_ordered@1",
+            population="be.central",
+            inputs=[
+                slice_(
+                    "person",
+                    ("age", "sex", "region_nuts1", "take_up_seed", PENSION_CLASS),
+                )
+            ],
+            outputs=[
+                owned("person", PENSION_FLAG, "bool"),
+                owned("person", PENSION_CLASS_USED, "int64"),
+            ],
+            params={
+                "assignment": assignment.decode(),
+                "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
+            },
+            artifact_inputs=[edge("surface", "facts.precal")],
+        ),
+        # The chosen people all have low numbers in the choice's own draw.
+        node(
+            "pensions.draw",
+            "takeup.draw@1",
+            population="be.central",
+            inputs=[slice_("person", ("take_up_seed",))],
+            outputs=[owned("person", PENSION_DRAW, "float64")],
+            params={
+                "seed_column": "take_up_seed",
+                "stream": PENSION_ORDER_STREAM,
+                "seed": 0,
+                "output": PENSION_DRAW,
+            },
+        ),
+        # A place above zero for everyone chosen: the map leaves a zero at zero.
+        person_columns_node(
+            "pensions.order",
+            (PENSION_FLAG, PENSION_RECORD, PENSION_RANK, PENSION_DRAW),
+            [
+                (
+                    PENSION_ORDER_IS_US,
+                    "bool",
+                    ["and", flag, _has_record(), ["gt", rank, 0]],
+                ),
+                (
+                    PENSION_ORDER,
+                    "float64",
+                    [
+                        "where",
+                        outside,
+                        stop,
+                        [
+                            "where",
+                            flag,
+                            [
+                                "where",
+                                ["column", PENSION_ORDER_IS_US],
+                                rank,
+                                ["where", ["gt", draw, 0], draw, 1e-12],
+                            ],
+                            0.0,
+                        ],
+                    ],
+                ),
+            ],
+            population="be.central",
+        ),
+        pension_boundary_node(
+            "pensions.receipt",
+            {
+                "stage": "receipt",
+                "flag": PENSION_FLAG,
+                "record": PENSION_RECORD,
+                "record_values": PENSION_RECORDS,
+                "age": "age",
+                "minimum_age": PENSION_FIRST_AGE,
+                "groups": parked["constants"]["groups"]["receipt"],
+                "outputs": [RECEIVES_PENSION, PENSION_RECEIPT_SOURCE, PENSION_TYPE],
+            },
+            (PENSION_FLAG, record[1], "age"),
+            {
+                RECEIVES_PENSION: "bool",
+                PENSION_RECEIPT_SOURCE: "string",
+                PENSION_TYPE: "string",
+            },
+            population="be.central",
+        ),
+    ]
+
+
+def pension_amount_nodes(parked):
+    """Euros a month from the bands, cents, and the year's pension that the tax reads.
+
+    The map is version 1: only that one takes bands by sex and a literal exponent.
+    """
+    constants = parked["constants"]
+    bands = canonical_json(pension_map_bands())
+    groups = constants["groups"]["amount"]
+    typed = any(PENSION_TYPE in group["supplies"] for group in groups)
+    return [
+        node(
+            "pensions.map",
+            "transport.quantile_map@1",
+            population=FAMILY_BENEFITS,
+            inputs=[slice_("person", (PENSION_ORDER, "sex"))],
+            outputs=[{**owned("person", PENSION_ORDER, "float64"), "rewrite": True}],
+            params={
+                "entity": "person",
+                "column": PENSION_ORDER,
+                "component_column": "sex",
+                "bands": bands.decode(),
+                "bands_sha256": hashlib.sha256(bands).hexdigest(),
+                "interpolation": canonical_json(
+                    {"method": "pareto", "alpha": constants["tail_exponent"]["value"]}
+                ).decode(),
+            },
+            artifact_inputs=[edge("surface", "facts.precal")],
+        ),
+        pension_boundary_node(
+            "pensions.amount",
+            {
+                "stage": "amount",
+                "monthly_euros": PENSION_ORDER,
+                "order_is_us": PENSION_ORDER_IS_US,
+                "annual_factor": constants["january_to_year"]["value"],
+                "groups": groups,
+                "outputs": [
+                    PENSION_MONTHLY,
+                    PENSION_ANNUAL,
+                    PENSION_AMOUNT_SOURCE,
+                    *([PENSION_TYPE] if typed else []),
+                ],
+            },
+            (
+                PENSION_ORDER,
+                PENSION_ORDER_IS_US,
+                RECEIVES_PENSION,
+                PENSION_RECEIPT_SOURCE,
+                PENSION_TYPE,
+                "age",
+            ),
+            {
+                PENSION_MONTHLY: "int64",
+                PENSION_ANNUAL: "int64",
+                PENSION_AMOUNT_SOURCE: "string",
+                PENSION_TYPE: "string",
+            },
+            population=FAMILY_BENEFITS,
+        ),
+        *(
+            pension_euros_node(name, output)
+            for name, output in (("gross", PENSIONER_GROSS), ("legal", PENSIONER_LEGAL))
+        ),
+    ]
+
+
+def pension_euros_node(name, output):
+    """The year's pension in euros, under a rules input's name."""
+    outputs = {
+        "measure": f"pension_tax_{name}_cents",
+        "unit": output,
+        "universe_status": f"pension_tax_{name}_sign_status",
+    }
+    declaration = canonical_json(
+        {
+            "entity": "person",
+            "components": [{"column": PENSION_ANNUAL, "sign": 1}],
+            "add_backs": [],
+            "floor": 0,
+            "scale": 100,
+            "outputs": outputs,
+        }
+    )
+    return node(
+        f"pension_tax.{name}",
+        "measure.combine@1",
+        population=FAMILY_BENEFITS,
+        inputs=[slice_("person", (PENSION_ANNUAL,))],
+        outputs=[
+            owned("person", outputs["measure"], "int64"),
+            owned("person", output, "float64"),
+            owned("person", outputs["universe_status"], "string"),
+        ],
+        params={
+            "measure": declaration.decode(),
+            "measure_sha256": hashlib.sha256(declaration).hexdigest(),
+        },
+    )
+
+
+def pension_share_node(credits=True):
+    """The part of the tax before reductions that falls on the pension.
+
+    Article 153 caps the pension's reductions at that part. The run
+    pension_credits_off sets it to 0 for everyone, so nobody gets a reduction.
+    """
+    reads = (PENSIONER_TAX_BEFORE, PENSIONER_NET, PENSIONER_TAXABLE)
+    if not credits:
+        return person_columns_node(
+            "pension_tax.share", reads, [(PENSIONER_SHARE, "float64", 0.0)]
+        )
+    return node(
+        "pension_tax.share",
+        "measure.prorate@1",
+        population=FAMILY_BENEFITS,
+        inputs=[slice_("person", reads)],
+        outputs=[owned("person", PENSIONER_SHARE, "float64")],
+        params={
+            "entity": "person",
+            "amount": PENSIONER_TAX_BEFORE,
+            "numerator": PENSIONER_NET,
+            "denominator": PENSIONER_TAXABLE,
+            "output": PENSIONER_SHARE,
+        },
+    )
+
+
+def income_tax_total_node():
+    """One income tax for each person, and the rules file that it comes from.
+
+    Both files tax pay, so their totals are never added. The pensioner file knows no
+    profit, and the other file no pension. Someone with both gets the larger total,
+    so one euro of profit can't take away the tax on a pension.
+    """
+    pension, profit = ["column", RECEIVES_PENSION], ["column", HAS_PROFIT]
+    ours, theirs = ["column", PENSIONER_TAX], ["column", WORK_TAX]
+    # The kernel's own "max" works across a group.
+    larger = ["ge", ours, theirs]
+    return person_columns_node(
+        "income_tax.total",
+        (RECEIVES_PENSION, HAS_PROFIT, PENSIONER_TAX, WORK_TAX),
+        [
+            (
+                TOTAL_TAX,
+                "float64",
+                [
+                    "where",
+                    pension,
+                    ["where", profit, ["where", larger, ours, theirs], ours],
+                    theirs,
+                ],
+            ),
+            (
+                TOTAL_TAX_FILE,
+                "string",
+                [
+                    "where",
+                    pension,
+                    ["where", profit, ["where", larger, "P", "S"], "P"],
+                    "S",
+                ],
+            ),
+        ],
+    )
+
+
+def pension_nodes(receipt, amounts, parked=None):
+    """The step's own nodes, or none. Who comes before calibration, amounts after it."""
+    if not receipt:
+        return []
+    parked = legal_pensions() if parked is None else parked
+    return [
+        *pension_receipt_nodes(parked),
+        *(
+            [
+                *pension_amount_nodes(parked),
+                pension_share_node(),
+                income_tax_total_node(),
+            ]
+            if amounts
+            else []
+        ),
+    ]
+
+
+def check_pension_nodes(graph, receipt, amounts, parked=None):
+    """The graph holds exactly the step's own nodes when it is on, else none."""
+    expected = pension_nodes(receipt, amounts, parked)
+    written = {
+        *PENSION_READERS,
+        TOTAL_TAX,
+        TOTAL_TAX_FILE,
+    } - {PENSIONER_AGE, PENSIONER_RATE, HAS_PROFIT, RECEIPT, SECONDARY}
+    found = [
+        row
+        for row in graph["nodes"]
+        if row["id"].startswith(("be.pensions.", "be.pension_tax.", "be.income_tax."))
+        or any(item["column"] in written for item in row.get("outputs", ()))
+    ]
+    if found != expected:
+        raise ValueError(
+            "The nodes named for the pension step or writing its columns are "
+            f"{[row['id'] for row in found]}. They must be exactly the step's own: "
+            f"{[row['id'] for row in expected]}."
+        )
+    # Three more columns come from the work nodes, and only while tax is on.
+    for column, writer in (
+        (PENSIONER_AGE, "be.work.flags"),
+        (HAS_PROFIT, "be.work.flags"),
+        (PENSIONER_RATE, "be.work.rates"),
+    ):
+        writers = [
+            row["id"]
+            for row in graph["nodes"]
+            for item in row.get("outputs", ())
+            if item["column"] == column
+        ]
+        if writers != ([writer] if amounts else []):
+            raise ValueError(
+                f"{column} must come from {writer} while pension tax is on, and from "
+                f"no node while it is off. Found {writers}."
+            )
+
+
+def check_pension_reads(graph):
+    """Refuse any reader of a pension column that PENSION_READERS doesn't name."""
+    for row in graph["nodes"]:
+        for entity, column in cells_read(row):
+            if entity != "person" or column not in PENSION_READERS:
+                continue
+            if row["id"] not in PENSION_READERS[column]:
+                raise ValueError(
+                    f"{row['id']} must not read or rewrite {column}. Only "
+                    f"{sorted(PENSION_READERS[column])} may."
+                )
+
+
+def pension_row_selectors():
+    """What each of the 72 rows must read, by name.
+
+    PensionStat's source name and concept come from the feed, as fact keys do.
+    """
+
+    def roster(values):
+        return sorted(values) if len(values) > 1 else values[0]
+
+    selectors = {}
+    for region, sex, (band, classes, *_) in product(
+        REGIONS, PENSIONER_SEXES, PENSION_AGES
+    ):
+        values = {
+            PENSIONER_SEX: PENSIONER_SEXES[sex],
+            PENSIONER_HOME: PENSIONER_HOMES[region],
+            PENSIONER_AGE_CLASS: roster(classes),
+            **{name: roster(labels) for name, labels in PENSIONER_ROSTERS.items()},
+        }
+        selectors[pensioners_name(region, sex, band)] = {
+            "record_set_id": PENSIONER_RECORD_SET,
+            "source_measure_id": PENSIONER_MEASURE,
+            "entity_name": "person",
+            "period_type": PENSIONER_PERIOD["type"],
+            "period_value": PENSIONER_PERIOD["value"],
+            "geography_level": "nuts1",
+            "geography_id": region,
+            "geography_vintage": "NUTS_2024",
+            "dimensions": sorted(values),
+            "dimension_values": values,
+        }
+        selectors[pension_residents_name(region, sex, band)] = {
+            "source_name": "statbel_population_structure",
+            "source_measure_id": "people",
+            "source_concept": "statbel.population_structure.population",
+            "entity_name": "person",
+            "period_type": "calendar_year",
+            "period_value": POLICY_YEAR,
+            "geography_level": "nuts1",
+            "geography_id": region,
+            "geography_vintage": "NUTS_2024",
+            "dimensions": ["person.age_band", "person.sex"],
+            "dimension_values": {"person.age_band": band, "person.sex": sex},
+        }
+    return selectors
+
+
+def check_pension_rows(references, inventory):
+    """Refuse a rate row that doesn't read its own cell, whole and once.
+
+    A pensioner row's rosters name every combination, published or not. So its count
+    of members must be the number of facts that the reviewed inventory lists.
+    """
+    rows = {row["name"]: row for row in references["target_references"]}
+    listed = {
+        entry["name"]: len(entry["base_facts"])
+        for entry in inventory["resolved_reads"]
+        if entry["reference_set"] == references["reference_set"]
+    }
+    for name, expected in pension_row_selectors().items():
+        row = rows[name]
+        # What the feed alone can say is left out, as in job_row_selectors.
+        unsaid = {
+            "aggregate_fact_key",
+            "record_set_id",
+            "source_name",
+            "source_concept",
+        }
+        selector = {
+            field: value
+            for field, value in row["ledger_selector"].items()
+            if field not in unsaid - expected.keys()
+        }
+        counted = name.startswith(PENSIONERS_CONTRACT)
+        reads = (
+            {"value_operation": "sum", "expected_member_count": listed.get(name)}
+            if counted
+            else {}
+        )
+        wrong = sorted(
+            field
+            for field in {*selector, *expected}
+            if selector.get(field) != expected.get(field)
+        ) + sorted(
+            field
+            for field in ("value_operation", "expected_member_count", "value_operands")
+            if row.get(field) != reads.get(field)
+        )
+        if wrong or (counted and not listed.get(name)):
+            raise ValueError(
+                f"{name} doesn't read its own cell. It differs in {wrong}."
+            )
+
+
+def merge_pension_receipt(parked, closure):
+    """The closure with the texts that are true once the step says who has a pension."""
+    closure = deepcopy(closure)
+    reasons = parked["texts"]["receipt"]["reasons"]
+    for name, reason in reasons.items():
+        entries = [entry for entry in closure["entries"] if entry["input"] == name]
+        if not entries:
+            raise ValueError(
+                f"{LEGAL_PENSIONS.name} rewords {name}, which no file has."
+            )
+        for entry in entries:
+            entry["reason"] = reason
+    return closure
+
+
+def merge_legal_pensions(parked, bindings, closure, mapping, checks, holdouts):
+    """The five documents with the pensioner tax added, as copies.
+
+    It accepts one version of the pensioner file, because the graph works around a
+    fault in it.
+    """
+    bindings, closure, mapping, checks, holdouts = deepcopy(
+        (bindings, closure, mapping, checks, holdouts)
+    )
+    hashes = [row["sha256"] for row in parked["bindings"]] + [
+        *parked["rulespec_paths"].values()
+    ]
+    if set(parked["rulespec_paths"]) != {PENSIONER_FILE} or set(hashes) != {
+        PENSIONER_SHA256
+    }:
+        raise ValueError(
+            f"{LEGAL_PENSIONS.name} must bind {PENSIONER_FILE} at {PENSIONER_SHA256}. "
+            f"The graph gives that file (1 + regional rate) x (1 + communal rate) - 1 "
+            "as its communal rate. This is a workaround: the file adds no regional "
+            "tax. A corrected file would count the regional tax twice."
+        )
+
+    def bound(rows):
+        return {
+            (row["module"], row["engine_entity"], row["engine_input"]) for row in rows
+        }
+
+    for packaged, added in (
+        (
+            {row["id"] for row in bindings["bindings"]},
+            {row["id"] for row in parked["bindings"]},
+        ),
+        (set(closure["rulespec_paths"]), set(parked["rulespec_paths"])),
+        (bound(mapping["bindings"]), bound(parked["mapping_bindings"])),
+    ):
+        if repeated := sorted(packaged & added):
+            raise ValueError(
+                f"{LEGAL_PENSIONS.name} repeats packaged entries: {repeated}."
+            )
+    removed = bound(parked["mapping_removals"])
+    if missing := sorted(removed - bound(mapping["bindings"])):
+        raise ValueError(
+            f"{LEGAL_PENSIONS.name} removes mapping bindings that aren't there: "
+            f"{missing}."
+        )
+    bindings["bindings"] += deepcopy(parked["bindings"])
+    closure["rulespec_paths"].update(parked["rulespec_paths"])
+    closure["entries"] += deepcopy(parked["entries"])
+    mapping["bindings"] = [
+        row for row in mapping["bindings"] if not bound([row]) & removed
+    ] + deepcopy(parked["mapping_bindings"])
+    texts = parked["texts"]["amounts"]
+    # The packaged texts describe the other modules. Each opening says what was added.
+    for name, held in (("bindings", bindings), ("closure", closure)):
+        for path, opening in texts[name].items():
+            *parents, key = path.split(".")
+            holder = held
+            for parent in parents:
+                holder = holder[parent]
+            holder[key] = f"{opening} {holder[key]}"
+    (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
+    check["parameters"]["formula_owned_columns"] = sorted(
+        {name for row in bindings["bindings"] for name in row["variables"]}
+    )
+    (row,) = (
+        row for row in holdouts["target_references"] if row["name"] == TAX_HOLDOUT
+    )
+    if row["measure"] != WORK_TAX:
+        raise ValueError(f"{TAX_HOLDOUT} must measure {WORK_TAX} before the merge.")
+    row["measure"] = TOTAL_TAX
+    for before, after in (texts["holdout_notes"], texts["holdout_scope"]):
+        if row["notes"].count(before) != 1:
+            raise ValueError(f"{TAX_HOLDOUT}'s notes must hold {before!r} once.")
+        row["notes"] = row["notes"].replace(before, after)
+    return bindings, closure, mapping, checks, holdouts
+
+
+def unemployment_pool_expression(pensions=False):
+    """Who can be chosen, from answers about work. Code 4 is barred.
+
+    1 worked and looked for work, 2 has no work and is 25 or over, 3 has no work, is
+    under 25 and was looking at the interview. Weeks looking are 0 for "none" and for
+    "not asked".
+    """
+    age, status = ["column", "age"], ["column", "labour_force_status"]
+    hours, weeks = (
+        ["column", "usual_weekly_hours"],
+        ["column", "weeks_looking_for_work"],
+    )
+    first, last = UNEMPLOYMENT_AGES
+    may_be_chosen = [
+        "and",
+        ["ge", age, first],
+        ["le", age, last],
+        ["eq", ["column", "enrolled_full_time"], False],
+        ["eq", ["column", JOB_FLAG], False],
+    ]
+    if pensions:
+        # Belgium doesn't pay both benefits to one person.
+        may_be_chosen.append(["eq", ["column", RECEIVES_PENSION], False])
+    no_work, adult = ["eq", hours, 0], ["ge", age, 25]
+    # The kernel has no "not".
+    not_retired = ["where", ["eq", status, "retired"], False, True]
+    not_adult = ["where", adult, False, True]
+    groups = (
+        ["and", may_be_chosen, ["gt", hours, 0], ["gt", weeks, 0]],
+        ["and", may_be_chosen, no_work, adult, not_retired],
+        ["and", may_be_chosen, no_work, not_adult, ["eq", status, "unemployed"]],
+    )
+    expression = BARRED_FROM_POOL
+    for code, test in reversed(list(zip(IN_POOL, groups, strict=True))):
+        expression = ["where", test, code, expression]
+    return expression
+
+
+def unemployment_assignment(program):
+    """One of the step's two draws: who is paid as a jobseeker, or for the rest.
+
+    A cell holds everybody of 18 to 64, barred or not, because its rate does.
+    """
+    if program not in ("jobseekers", "other_payments"):
+        raise ValueError(f"Unknown unemployment program {program!r}.")
+    ages = [
+        predicate("age", "ge", UNEMPLOYMENT_AGES[0]),
+        predicate("age", "lt", UNEMPLOYMENT_AGES[1] + 1),
+    ]
+    domains = {"age": {"kind": "nonnegative_integer"}}
+    people = {
+        (region, sex): f"statbel_people_18_64_for_{program}__{region.lower()}__{sex}"
+        for region, sex in product(REGIONS, SEXES)
+    }
+    if program == "jobseekers":
+        domains |= {
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": list(SEXES)},
+        }
+        cells = [
+            {
+                "name": f"{region.lower()}_{sex}",
+                "predicates": [
+                    predicate("region_nuts1", "eq", region),
+                    predicate("sex", "eq", sex),
+                    *ages,
+                ],
+                "numerator": [
+                    f"onem_jobseekers_by_area_sex__{area}__{sex}"
+                    for area, (model_region, *_) in ONEM_AREAS.items()
+                    if model_region == region.lower()
+                ],
+                "denominator": [residents],
+            }
+            for (region, sex), residents in people.items()
+        ]
+        group, flag, chosen_class = (
+            UNEMPLOYMENT_POOL,
+            JOBSEEKER_FLAG,
+            "unemployment_jobseeker_class",
+        )
+    else:
+        cells = [
+            {
+                "name": "be",
+                "predicates": ages,
+                "numerator": ["onem_other_payments"],
+                "denominator": list(people.values()),
+            }
+        ]
+        group, flag, chosen_class = (
+            UNEMPLOYMENT_REST,
+            OTHER_FLAG,
+            "unemployment_other_class",
+        )
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        # A stream of its own. On one stream, both draws would use the same numbers.
+        "stream": f"be:unemployment:{program}:v0",
+        "class_column": group,
+        "classes": list(IN_POOL),
+        "barred_class": BARRED_FROM_POOL,
+        "input_domains": domains,
+        "eligible": ages,
+        "cells": cells,
+        # Everybody in the pool has the same chance. "ordered" is another rule.
+        "mode": "control",
+        "outputs": {"flag": flag, "class": chosen_class},
+    }
+
+
+def unemployment_draw_node(id_, program):
+    declared = unemployment_assignment(program)
+    reads = [declared["seed_column"], *declared["input_domains"]]
+    assignment = canonical_json(declared)
+    return node(
+        id_,
+        "takeup.assign_ordered@1",
+        population="be.central",
+        inputs=[slice_("person", sorted([*reads, declared["class_column"]]))],
+        outputs=[
+            owned("person", declared["outputs"]["flag"], "bool"),
+            owned("person", declared["outputs"]["class"], "int64"),
+        ],
+        params={
+            "assignment": assignment.decode(),
+            "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
+        },
+        artifact_inputs=[edge("surface", "facts.precal")],
+    )
+
+
+def unemployment_nodes(released, pensions=False):
+    """The five nodes of the unemployment step, or nothing while it is off."""
+    if not released:
+        return []
+
+    def columns(id_, output, dtype, expression, extra=()):
+        reads, _ = UNEMPLOYMENT_NODES[f"be.{id_}"]
+        return person_columns_node(
+            id_,
+            {*reads, *extra},
+            [(output, dtype, expression)],
+            population="be.central",
+        )
+
+    chosen, other = ["column", JOBSEEKER_FLAG], ["column", OTHER_FLAG]
+    return [
+        columns(
+            "unemployment.pool",
+            UNEMPLOYMENT_POOL,
+            "int64",
+            unemployment_pool_expression(pensions),
+            [RECEIVES_PENSION] if pensions else [],
+        ),
+        unemployment_draw_node("unemployment.jobseekers", "jobseekers"),
+        columns(
+            "unemployment.rest",
+            UNEMPLOYMENT_REST,
+            "int64",
+            ["where", chosen, BARRED_FROM_POOL, ["column", UNEMPLOYMENT_POOL]],
+        ),
+        unemployment_draw_node("unemployment.others", "other_payments"),
+        columns(
+            "unemployment.receives", UNEMPLOYMENT_FLAG, "bool", ["or", chosen, other]
+        ),
+    ]
+
+
+def unemployment_step_released(precal, targets, selection):
+    """True only when the 21 rate rows and ONEM's 2025 target are active.
+
+    The rows are the switch, so there is no flag to forget. The package holds no rate
+    row yet, because the pinned feed lacks ONEM's 2025 facts. Any mix is refused. So
+    is a target that counts anything but the step's flag, over everybody.
+    """
+    rows = [
+        row
+        for row in precal["target_references"]
+        if row["metadata"].get("precal_use") == UNEMPLOYMENT_USE
+        or row["metadata"].get("contract_target_id") in UNEMPLOYMENT_LABELS
+    ]
+    target = [
+        row
+        for row in targets["target_references"]
+        if row["name"] == UNEMPLOYMENT_TARGET
+    ]
+    if unstated := [
+        row["name"]
+        for row in (*rows, *target)
+        if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(f"Unemployment rows must state activation_status: {unstated}.")
+    resources = selection_resources(selection)
+
+    def states(found, resource):
+        """Whether each row is active, and whether it is exempt."""
+        listed = resources.get(resource, {"exempt": []})["exempt"]
+        exempt = {row["name"] for row in listed}
+        return {
+            (row["metadata"]["activation_status"] == "active", row["name"] in exempt)
+            for row in found
+        }
+
+    on, off = {(True, False)}, {(False, True)}
+    fitted = states(target, "target_references")
+    if not rows:
+        if any(active for active, _ in fitted):
+            raise ValueError(
+                f"{UNEMPLOYMENT_TARGET} is active without the unemployment step's "
+                "rate rows."
+            )
+        return False
+    names = [row["name"] for row in rows]
+    expected = {
+        name
+        for program in ("jobseekers", "other_payments")
+        for cell in unemployment_assignment(program)["cells"]
+        for name in (*cell["numerator"], *cell["denominator"])
+    }
+    rates = states(rows, "precal_references")
+    if (
+        sorted(names) == sorted(expected)
+        and len(target) == 1
+        and rates == fitted
+        and rates in (on, off)
+        and (rates == off or target[0]["period"] == POLICY_YEAR)
+    ):
+        if rates == off:
+            return False
+        # Otherwise calibration would fit another column, or only some recipients.
+        measure, where = target[0]["measure"], target[0].get("filter")
+        if measure != UNEMPLOYMENT_FLAG or where is not None:
+            raise ValueError(
+                f"{UNEMPLOYMENT_TARGET} must count {UNEMPLOYMENT_FLAG} without a "
+                f"filter. It counts {measure} with the filter {where}."
+            )
+        return True
+    raise ValueError(
+        f"The {len(expected)} unemployment rate rows and {UNEMPLOYMENT_TARGET} for "
+        f"{POLICY_YEAR} switch together: all active and selected, or all parked and "
+        f"exempt. Found {len(rows)} rate rows and {len(target)} target rows, with "
+        f"(active, exempt) {sorted(rates)} and {sorted(fitted)}. Names on one side "
+        f"only: {sorted(set(names).symmetric_difference(expected))[:3]}."
+    )
+
+
+def check_unemployment_nodes(graph, released):
+    """The graph holds the step's five nodes, each on its own columns, or none.
+
+    check_jobs_nodes already compares the streams of all draws.
+    """
+    found = [row for row in graph["nodes"] if row["id"].startswith("be.unemployment.")]
+    names = [row["id"] for row in found]
+    expected = list(UNEMPLOYMENT_NODES) if released else []
+    if names != expected:
+        raise ValueError(
+            f"The nodes named be.unemployment. are {names}. They must be exactly "
+            f"{expected}, in that order."
+        )
+    before = calibration_ancestors(graph)
+    order = [row["id"] for row in graph["nodes"]]
+    pension = [
+        row["id"]
+        for row in graph["nodes"]
+        if row.get("population") == "be.central"
+        and any(item["column"] == RECEIVES_PENSION for item in row.get("outputs", ()))
+    ]
+    for row in found:
+        name = row["id"]
+        if row.get("population") != "be.central" or name not in before:
+            raise ValueError(f"{name} must run on be.central, before calibration.")
+        reads = {column for entity, column in cells_read(row) if entity == "person"}
+        wanted, _ = UNEMPLOYMENT_NODES[name]
+        if name == "be.unemployment.pool" and pension:
+            if any(order.index(writer) > order.index(name) for writer in pension):
+                raise ValueError(f"{name} must run after {pension}.")
+            wanted = {*wanted, RECEIVES_PENSION}
+        if reads != wanted:
+            raise ValueError(
+                f"{name} must read exactly {sorted(wanted)}. It differs in "
+                f"{sorted(reads ^ wanted)}."
+            )
+    columns = {
+        ("person", column)
+        for _, writes in UNEMPLOYMENT_NODES.values()
+        for column in writes
+    }
+    for row in graph["nodes"]:
+        own = UNEMPLOYMENT_NODES.get(row["id"], (set(), set()))[1]
+        writes = {(item["entity"], item["column"]) for item in row.get("outputs", ())}
+        if wrong := (writes & columns) - {("person", column) for column in own}:
+            raise ValueError(
+                f"{row['id']} writes {sorted(wrong)}, which only the unemployment "
+                "step's own node may write."
+            )
+        reads = set(cells_read(row)) & columns
+        if reads and row["id"] not in {*UNEMPLOYMENT_NODES, "be.targets.problem"}:
+            raise ValueError(
+                f"{row['id']} reads {sorted(reads)}. Outside the unemployment step, "
+                "only be.targets.problem may."
+            )
 
 
 def pay_row_facts(references):
@@ -1487,7 +3214,7 @@ def pension_age_threshold(year):
     return next(age for age in range(65, 68) if age >= pension_age(year - age - 1))
 
 
-def person_columns_node(id_, columns, outputs):
+def person_columns_node(id_, columns, outputs, *, population=FAMILY_BENEFITS):
     """Person columns from others. The kernel also needs a group table to check."""
     declaration = {
         "columns": [
@@ -1498,7 +3225,7 @@ def person_columns_node(id_, columns, outputs):
     return node(
         id_,
         "transport.group_columns@1",
-        population=FAMILY_BENEFITS,
+        population=population,
         inputs=[
             slice_("person", sorted(columns)),
             slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
@@ -1511,22 +3238,34 @@ def person_columns_node(id_, columns, outputs):
     )
 
 
-def work_flags_node(year, receipt="all_past_pension_age"):
-    """Pension age, the pension scenario, a second activity, pay and the credit.
+def work_flags_node(year, receipt="all_past_pension_age", tax=False):
+    """Pension age, who has a pension, a second activity, pay and the credit.
 
-    The last flag says who can get the credit for low self-employment income. The
+    With the pension step on, ``boundary`` is the main case: a pension is the step's
+    own flag. ``tax`` adds the two flags that the tax on pensions reads.
+
+    One flag says who can get the credit for low self-employment income. The
     activity must be the main one: article 289ter leaves out a secondary activity.
-    Pensions count in total net income, and the build has no pension amounts, so
-    nobody past pension age gets it. The donor puts profits on some children, and
-    Belgium requires self-employed people to be adults.
+    Pensions count in total net income, and the credit's three incomes leave them
+    out. So nobody past pension age gets it, and nobody younger whom the pension
+    step gives a pension. The donor puts profits on some children, and Belgium
+    requires self-employed people to be adults.
     """
     reached = ["column", PENSION_AGE]
     pay = ["column", PAY[1]]
     # The kernel subtracts but doesn't add.
     income = ["subtract", ["column", NONFARM[1]], ["subtract", 0, ["column", FARM[1]]]]
+    nothing = ["and", *(["eq", ["column", name], 0] for _, name in (NONFARM, FARM))]
+    boundary = receipt == "boundary"
     return person_columns_node(
         "work.flags",
-        ("age", PAY[1], NONFARM[1], FARM[1]),
+        (
+            "age",
+            PAY[1],
+            NONFARM[1],
+            FARM[1],
+            *([RECEIVES_PENSION] if boundary else []),
+        ),
         [
             (
                 PENSION_AGE,
@@ -1536,7 +3275,11 @@ def work_flags_node(year, receipt="all_past_pension_age"):
             (
                 RECEIPT,
                 "bool",
-                {"all_past_pension_age": reached, "none": False}[receipt],
+                {
+                    "all_past_pension_age": reached,
+                    "none": False,
+                    "boundary": ["column", RECEIVES_PENSION],
+                }[receipt],
             ),
             (
                 SECONDARY,
@@ -1559,17 +3302,33 @@ def work_flags_node(year, receipt="all_past_pension_age"):
                         reached,
                         ["le", ["column", "age"], 17],
                         ["column", SECONDARY],
+                        *([["column", RECEIVES_PENSION]] if boundary else []),
                     ],
                     False,
                     True,
                 ],
             ),
+            *(
+                [
+                    (PENSIONER_AGE, "bool", reached),
+                    # A loss counts too. The kernel has no "not".
+                    (HAS_PROFIT, "bool", ["eq", nothing, False]),
+                ]
+                if tax
+                else []
+            ),
         ],
     )
 
 
-def rate_nodes(rates, year):
-    """One band per distinct communal rate and per region, then the two rates."""
+def rate_nodes(rates, year, tax=False):
+    """One band per distinct communal rate and per region, then the two rates.
+
+    ``tax`` adds the combined rate that the pensioner tax file is given as its communal
+    rate. That file adds no regional tax and takes communal tax on the State's part
+    alone, while the law takes it on State plus regional tax. This is a workaround:
+    see merge_legal_pensions.
+    """
     communal = communal_rates(rates, year)
     by_rate = {}
     for nis, rate in communal.items():
@@ -1589,6 +3348,37 @@ def rate_nodes(rates, year):
         ],
     }
 
+    # Each band's rate and its conditions. The first two sets test one column each.
+    conditions = {
+        source: [(name, [predicate(source, "in", codes)]) for name, _, codes in rows]
+        for source, rows in bands.items()
+    }
+    if tax:
+        by_region = {}
+        for region in REGIONS:
+            by_region.setdefault(regional_rate(rates, region, year), []).append(region)
+        pairs = list(product(sorted(by_region), sorted(by_rate)))
+        bands["combined"] = [
+            (
+                f"combined_rate_band_{index:02}",
+                (1 + regional) * (1 + municipal) - 1,
+                None,
+            )
+            for index, (regional, municipal) in enumerate(pairs)
+        ]
+        conditions["combined"] = [
+            (
+                name,
+                [
+                    predicate("region_nuts1", "in", by_region[regional]),
+                    predicate("commune_nis", "in", sorted(by_rate[municipal])),
+                ],
+            )
+            for (name, *_), (regional, municipal) in zip(
+                bands["combined"], pairs, strict=True
+            )
+        ]
+
     def rate_expression(source):
         # The bands partition the codes, and the bands node refuses any other
         # code, so nobody reaches the last branch.
@@ -1605,9 +3395,9 @@ def rate_nodes(rates, year):
                 "region_nuts1": {"values": sorted(REGIONS)},
             },
             [
-                (name, "bool", [predicate(source, "in", codes)])
-                for source, rows in bands.items()
-                for name, _, codes in rows
+                (name, "bool", tests)
+                for rows in conditions.values()
+                for name, tests in rows
             ],
         ),
         person_columns_node(
@@ -1616,6 +3406,11 @@ def rate_nodes(rates, year):
             [
                 (COMMUNAL_RATE, "float64", rate_expression("commune_nis")),
                 (REGIONAL_RATE, "float64", rate_expression("region_nuts1")),
+                *(
+                    [(PENSIONER_RATE, "float64", rate_expression("combined"))]
+                    if tax
+                    else []
+                ),
             ],
         ),
     ]
@@ -1625,16 +3420,10 @@ CONTRIBUTION_RULE = "self_employed_contributions"
 CREDIT_RULE = "low_income_credit"
 TAX_RULE = "individual_income_tax"
 SELF_EMPLOYED_PATH = "be/regulations/social_security/self_employed/contributions.yaml"
-TAX_PATH = "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
+TAX_PATH = WORK_TAX_FILE
 CREDIT_PATH = "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml"
 SELF_EMPLOYED = "belgium_self_employed_selected_annual_social_contribution"
-FINAL_TAX = (
-    "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
-)
-COSTS_NODE = "be.work.contribution_costs"
-CREDIT_INCOME_NODE = "be.work.credit_income"
-CREDIT_INPUT_NODE = "be.work.credit_input"
-BEFORE_CORRECTIONS_NODE = "be.work.before_corrections"
+FINAL_TAX = WORK_TAX
 # The rule files that the corrections were checked against.
 #
 # The contribution rule charges contributions on income before contributions, and
@@ -1865,7 +3654,8 @@ def check_correction_nodes(graph, released, bindings, closure):
     readers = {
         COSTS: {f"be.rules.{CONTRIBUTION_RULE}", tax, CREDIT_INCOME_NODE, evidence},
         **{
-            name: {f"be.rules.{CREDIT_RULE}", evidence}
+            # The pensioner tax file asks for them too, and none of its results needs them.
+            name: {f"be.rules.{CREDIT_RULE}", *PENSIONER_RUNS, evidence}
             for name in CREDIT_INCOME
             if name != TAX_BEFORE_CREDIT
         },
@@ -1891,11 +3681,25 @@ def check_correction_nodes(graph, released, bindings, closure):
                 )
 
 
-def work_rule_nodes(bindings, closure, mapping):
+def binding_runs(binding, runs):
+    """The nodes that run a binding: its own one, or those that ``runs`` lists."""
+    return (runs or {}).get(binding["id"]) or [
+        {
+            "node": f"be.rules.{binding['id']}",
+            "variables": binding["variables"],
+            "left_out_inputs": [],
+        }
+    ]
+
+
+def work_rule_nodes(bindings, closure, mapping, runs=None):
     """Encode every input no graph node supplies, then run each income module.
 
     The solver runs before the rules that read its costs. The tax rule runs last,
     because it takes the credit, and the credit needs net income from a first run.
+
+    ``runs`` lists the nodes of a binding that more than one node runs. A binding that
+    it doesn't name has one node.
     """
     others = other_bindings(bindings)
     paths = [row["rulespec_path"] for row in others]
@@ -1933,22 +3737,20 @@ def work_rule_nodes(bindings, closure, mapping):
     ]
     for row in sorted(others, key=lambda row: row["id"] == TAX_RULE):
         nodes += before.get(row["id"], [])
-        nodes.append(
+        inputs = person_inputs(closure, row["rulespec_path"])
+        nodes += [
             node(
-                f"rules.{row['id']}",
+                run["node"].removeprefix("be."),
                 "simulate.rules_by_ref@1",
                 population=FAMILY_BENEFITS,
                 sources=[RULESPEC],
                 rules_binding=row["id"],
-                inputs=[
-                    slice_(
-                        "person", sorted(person_inputs(closure, row["rulespec_path"]))
-                    )
-                ],
-                outputs=[owned("person", name, "float64") for name in row["variables"]],
-                params={"variables": row["variables"]},
+                inputs=[slice_("person", sorted(inputs - {*run["left_out_inputs"]}))],
+                outputs=[owned("person", name, "float64") for name in run["variables"]],
+                params={"variables": run["variables"]},
             )
-        )
+            for run in binding_runs(row, runs)
+        ]
     return [*nodes, before_corrections_node(closure)]
 
 
@@ -2033,8 +3835,16 @@ def run_documents(name):
 
     Each run makes one declared change and should keep the main run's weights.
     be.facts.precal does run before calibration, and five runs change the file it
-    reads. But the only rows they change are the five pay rows, and geography
-    support, its only reader before calibration, resolves only the commune rows.
+    reads. But the only rows they change are the five pay rows. Two nodes read that
+    file's facts before calibration: geography support, which resolves only the
+    commune rows, and be.jobs.choose while the job step is on, which resolves only
+    the job rows. With the pension step on there is a third, be.pensions.choose, which
+    resolves only the 72 rate rows. The unemployment step's two draws read its own rows
+    in the same way.
+
+    Two runs need the pension step. receipt_by_age gives everyone past pension age a
+    pension for the contribution rules, as the main run does while the step is off.
+    pension_credits_off takes the tax reductions of pensions away.
     """
     references, selection = read("precal_references"), read("reference_selection")
     if not pay_step_released(references, selection):
@@ -2042,9 +3852,18 @@ def run_documents(name):
     made = documents()
     graph, mapping = made["transport_graph.json"], made["concept_mapping.json"]
     bands = read("earnings_bands")
+    ids = {row["id"] for row in graph["nodes"]}
+    tax = SHARE_NODE in ids
+    needs = {"receipt_by_age": "be.pensions.receipt", "pension_credits_off": SHARE_NODE}
+    if name in needs and needs[name] not in ids:
+        raise ValueError(f"Run {name!r} is refused while {needs[name]} is off.")
     replaced = {
         "no_ageing": lambda: money_node(read(MONEY_HOLD_FIXED), MONEY_HOLD_FIXED),
-        "no_pension_receipt": lambda: work_flags_node(policy_year(), "none"),
+        "no_pension_receipt": lambda: work_flags_node(policy_year(), "none", tax),
+        "receipt_by_age": lambda: work_flags_node(
+            policy_year(), "all_past_pension_age", tax
+        ),
+        "pension_credits_off": lambda: pension_share_node(credits=False),
     }
     if name in replaced:
         changed = replaced[name]()
@@ -2080,6 +3899,25 @@ def run_documents(name):
         cents["params"]["measurement_id"] = "rsz_daily_wage_class_2025q4_v1"
         result["transport_graph.json"] = graph
     return result
+
+
+def job_run_documents(name):
+    """The graph of one control run of the job step, as a copy.
+
+    Only be.jobs.pool differs, so both runs keep the main run's stream, cells and
+    numbers. They change who has a job, which no run of run_documents does, so they
+    aren't among those. Calibration reads none of the step's columns, so the weights
+    stay the main run's.
+    """
+    if not jobs_step_released(read("precal_references"), read("reference_selection")):
+        raise ValueError(f"Job run {name!r} is refused while the job step is off.")
+    if name not in JOB_RUNS:
+        raise ValueError(f"Unknown job run {name!r}.")
+    graph, pool = documents()["transport_graph.json"], job_pool_node(name)
+    graph["nodes"] = [
+        pool if row["id"] == pool["id"] else row for row in graph["nodes"]
+    ]
+    return {"transport_graph.json": graph}
 
 
 def active_rows(references):
@@ -2464,8 +4302,50 @@ def calendar_period(label):
     }
 
 
-def validate_other_bindings(graph, bindings, closure):
+def check_binding_runs(binding, listed, inputs):
+    """Refuse runs that don't split the binding's variables, or leave an input open.
+
+    A left-out input is one that a later run reads, because it comes from this run.
+    """
+    name = binding["id"]
+    nodes = [run["node"] for run in listed]
+    variables = [variable for run in listed for variable in run["variables"]]
+    if len(set(nodes)) != len(nodes) or not all(run["variables"] for run in listed):
+        raise ValueError(f"{name} must list each run once, with variables: {nodes}.")
+    if sorted(variables) != sorted(binding["variables"]):
+        odd = sorted(
+            variable
+            for variable in {*variables, *binding["variables"]}
+            if variables.count(variable) != 1 or variable not in binding["variables"]
+        )
+        raise ValueError(
+            f"{name}'s runs must split its variables, each in exactly one run: {odd}."
+        )
+    for index, run in enumerate(listed):
+        for left_out in run["left_out_inputs"]:
+            if left_out not in inputs:
+                raise ValueError(
+                    f"{run['node']} leaves out {left_out}, which the closure doesn't "
+                    "hold."
+                )
+            if not any(
+                left_out not in later["left_out_inputs"]
+                for later in listed[index + 1 :]
+            ):
+                raise ValueError(
+                    f"{run['node']} leaves out {left_out}, and no later run reads it."
+                )
+
+
+def validate_other_bindings(graph, bindings, closure, runs=None):
+    """Hold each income binding to its nodes, its inputs and the readers it may have.
+
+    ``runs`` lists the nodes of a binding that runs more than once. Every other binding
+    must run exactly once.
+    """
     others = other_bindings(bindings)
+    if unknown := sorted(set(runs or {}) - {binding["id"] for binding in others}):
+        raise ValueError(f"Runs are listed for bindings that aren't there: {unknown}.")
     ids = {binding["id"] for binding in bindings["bindings"]}
     if len(ids) != len(bindings["bindings"]):
         raise ValueError("Belgian rules bindings must have unique ids.")
@@ -2504,19 +4384,14 @@ def validate_other_bindings(graph, bindings, closure):
                 f"{binding_id} must use a declared calendar period whose kind and "
                 "bounds match its label."
             )
-        matches = rules.get(binding_id, [])
-        expected_id = f"be.rules.{binding_id}"
-        if len(matches) != 1 or matches[0]["id"] != expected_id:
-            raise ValueError(f"{binding_id} must run exactly once as {expected_id}.")
-        row = matches[0]
-        variables = binding["variables"]
-        if (
-            row.get("population") != FAMILY_BENEFITS
-            or row.get("sources") != [RULESPEC]
-            or row.get("params") != {"variables": variables}
+        listed = binding_runs(binding, runs)
+        matches = {row["id"]: row for row in rules.get(binding_id, [])}
+        expected_ids = [run["node"] for run in listed]
+        if sorted(row["id"] for row in rules.get(binding_id, [])) != sorted(
+            expected_ids
         ):
             raise ValueError(
-                f"{row['id']} must use {FAMILY_BENEFITS}, {RULESPEC} and its bound variables."
+                f"{binding_id} must run exactly once as {' and once as '.join(expected_ids)}."
             )
         closed = sorted(
             cell(entry)
@@ -2524,27 +4399,43 @@ def validate_other_bindings(graph, bindings, closure):
             if entry["rulespec_path"] == binding["rulespec_path"]
         )
         inputs = [name for table, name in closed if table == "person"]
-        if row.get("inputs") != [slice_("person", inputs)]:
-            raise ValueError(f"{row['id']} must read its sorted person closure inputs.")
-        if row.get("outputs") != [
-            owned("person", name, "float64") for name in variables
-        ]:
-            raise ValueError(
-                f"{row['id']} must output exactly its bound variables as person float64 columns."
-            )
-        for name in variables:
-            producers = [producer["id"] for producer, _ in suppliers["person", name]]
-            if producers != [row["id"]]:
+        check_binding_runs(binding, listed, inputs)
+        for run in listed:
+            row, variables = matches[run["node"]], run["variables"]
+            if (
+                row.get("population") != FAMILY_BENEFITS
+                or row.get("sources") != [RULESPEC]
+                or row.get("params") != {"variables": variables}
+            ):
                 raise ValueError(
-                    f"{row['id']} must be the only producer of {name}. Found {producers}."
+                    f"{row['id']} must use {FAMILY_BENEFITS}, {RULESPEC} and its bound variables."
                 )
+            read = [name for name in inputs if name not in run["left_out_inputs"]]
+            if row.get("inputs") != [slice_("person", read)]:
+                raise ValueError(
+                    f"{row['id']} must read its sorted person closure inputs."
+                )
+            if row.get("outputs") != [
+                owned("person", name, "float64") for name in variables
+            ]:
+                raise ValueError(
+                    f"{row['id']} must output exactly its bound variables as person float64 columns."
+                )
+            for name in variables:
+                producers = [
+                    producer["id"] for producer, _ in suppliers["person", name]
+                ]
+                if producers != [row["id"]]:
+                    raise ValueError(
+                        f"{row['id']} must be the only producer of {name}. Found {producers}."
+                    )
         # The rules read only the person inputs, but the closure evidence reads
         # the household defaults too, so each of those also needs its encoder.
         for place in closed:
             _, name = place
             found = suppliers.get(place, [])
             if len(found) != 1 or any(
-                supplier is row
+                supplier["id"] in matches
                 or supplier.get("population") != FAMILY_BENEFITS
                 or output.get("rewrite", False)
                 or output.get("ownership", "produced") != "produced"
@@ -2576,15 +4467,17 @@ def validate_other_bindings(graph, bindings, closure):
                 )
 
     variables = {name for binding in others for name in binding["variables"]}
+    # The total is a rule's output under another name.
+    variables |= {TOTAL_TAX, TOTAL_TAX_FILE}
     for row in graph["nodes"]:
         if row["kernel"] in OTHER_VARIABLE_READERS:
             continue
         # It copies the credit to the tax module's input, and nothing else.
         if row == credit_input_node():
             continue
-        for item in row.get("inputs", ()):
-            if forbidden := variables.intersection(item["columns"]):
-                raise ValueError(f"{row['id']} must not read {sorted(forbidden)}.")
+        forbidden = variables.intersection(name for _, name in cells_read(row))
+        if forbidden and forbidden != NAMED_VARIABLE_READERS.get(row["id"]):
+            raise ValueError(f"{row['id']} must not read {sorted(forbidden)}.")
 
 
 def check_family_benefit_geography(graph, year=None):
@@ -2714,8 +4607,53 @@ def documents():
     money = read("money_normalization")
     # Check the year before anything uses it, so the error names every file.
     check_policy_year(year, money, read("target_references"), bindings, closure)
-    released = pay_step_released(read("precal_references"), read("reference_selection"))
+    precal, selection = read("precal_references"), read("reference_selection")
+    released = pay_step_released(precal, selection)
+    jobs = jobs_step_released(precal, selection)
+    if jobs:
+        if not released:
+            raise ValueError(
+                "The job step needs the pay step, which writes everyone's pay."
+            )
+        check_job_profile(read("donor_profile"))
+        check_job_rows(precal)
+    unemployment = unemployment_step_released(
+        precal, read("target_references"), selection
+    )
+    if unemployment:
+        if not jobs:
+            raise ValueError(
+                "The unemployment step needs the job step: nobody with a Belgian job "
+                "is chosen."
+            )
+        check_job_profile(read("donor_profile"))
     compared = {resource: read(resource) for resource in COMPARISON_NODES}
+    parked, merged, runs = legal_pensions(), {}, {}
+    receipt = pension_receipt_released(precal, selection)
+    amounts = pension_amounts_released(precal, selection, receipt, parked)
+    if receipt:
+        if not (released and jobs):
+            raise ValueError(
+                "The pension step needs the pay step and the job step: it reads who "
+                "has a Belgian job."
+            )
+        check_pension_profile(read("donor_profile"))
+        check_pension_rows(precal, read("reference_inventory"))
+        closure = merge_pension_receipt(parked, closure)
+        merged[f"{CLOSURE}.json"] = closure
+    if amounts:
+        holdouts = "holdout_references"
+        bindings, closure, mapping, checks, compared[holdouts] = merge_legal_pensions(
+            parked, bindings, closure, mapping, read("checks"), compared[holdouts]
+        )
+        runs = parked["runs"]
+        merged |= {
+            f"{RULES_BINDINGS}.json": bindings,
+            f"{CLOSURE}.json": closure,
+            "checks.json": checks,
+            f"{holdouts}.json": compared[holdouts],
+        }
+    pensions = pension_nodes(receipt, amounts, parked)
     work = []
     if not released:
         for resource, references in compared.items():
@@ -2727,10 +4665,20 @@ def documents():
         validate_work_income(
             bindings, mapping, read("earnings_bands")["annual_factor"], year
         )
+        after = [row for row in pensions if row["population"] == FAMILY_BENEFITS]
+        rules = work_rule_nodes(bindings, closure, mapping, runs)
+        if amounts:
+            # The share sits between the two runs of the pensioner file.
+            *after, share, total = after
+            second = [row["id"] for row in rules].index(PENSIONER_RUNS[1])
+            rules = [*rules[:second], share, *rules[second:], total]
         work = [
-            work_flags_node(year),
-            *rate_nodes(read(RATES), year),
-            *work_rule_nodes(bindings, closure, mapping),
+            *after,
+            work_flags_node(
+                year, "boundary" if receipt else "all_past_pension_age", amounts
+            ),
+            *rate_nodes(read(RATES), year, amounts),
+            *rules,
             *comparison_nodes(compared, read("reference_selection")),
         ]
     assigned = list(assignment["outputs"].values())
@@ -2797,13 +4745,18 @@ def documents():
             ),
             *geography_nodes(assignment, assigned, derived),
             boundary("central", "open"),
-            *calibration_nodes(),
+            *jobs_nodes(jobs),
+            # Jobs, then pensions, then unemployment: nobody with a Belgian job or a
+            # state pension may be chosen for unemployment benefit.
+            *(row for row in pensions if row["population"] == "be.central"),
+            *unemployment_nodes(unemployment, pensions=receipt),
+            *calibration_nodes(unemployment=unemployment),
             boundary("family_benefits", "calibrate"),
             *family_benefit_geography_nodes(year),
             *family_benefit_rule_nodes(bindings, closure, mapping),
             *takeup_nodes(receipts),
             money_node(money),
-            *pay_nodes(released),
+            *pay_nodes(released, jobs),
             *work,
             # A boundary waits for all nodes on its base population, including
             # amount-only rules whose outputs the battery and export omit.
@@ -2818,10 +4771,21 @@ def documents():
         "pending_outputs": [
             "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
             f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
-            "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
-            if released
-            else "Pay is off: its rows are parked. It stays in raw US dollars, and no node reads or exports it.",
-            "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
+            *(
+                JOBS_PENDING
+                if jobs
+                else [
+                    "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
+                    if released
+                    else "Pay is off: its rows are parked. It stays in raw US dollars, and no node reads or exports it."
+                ]
+            ),
+            " ".join(
+                [PENSIONS_PENDING, *([] if amounts else [PENSION_AMOUNTS_PENDING])]
+            )
+            if receipt
+            else "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
+            *([UNEMPLOYMENT_PENDING] if unemployment else []),
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
@@ -2831,6 +4795,10 @@ def documents():
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
     check_correction_nodes(graph, released, bindings, closure)
+    check_jobs_nodes(graph, jobs, receipts)
+    check_pension_nodes(graph, receipt, amounts, parked)
+    check_pension_reads(graph)
+    check_unemployment_nodes(graph, unemployment)
     check_comparison_ancestry(graph, compared)
     check_calibration_reads(
         [read(resource) for resource in CALIBRATION_REFERENCES],
@@ -2839,12 +4807,13 @@ def documents():
     )
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
-    validate_other_bindings(graph, bindings, closure)
-    check_money_inputs(graph, bindings, closure, mapping, money)
+    validate_other_bindings(graph, bindings, closure, runs)
+    check_money_inputs(graph, bindings, closure, mapping, money, runs)
     check_rule_dates(bindings)
     return {
         "transport_graph.json": graph,
         "concept_mapping.json": mapping,
+        **merged,
     }
 
 
