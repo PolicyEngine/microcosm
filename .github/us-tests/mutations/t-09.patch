@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_social_security.py packages/microcosm-build/tests/engine_free/us/test_us_puf_support.py packages/microcosm-build/tests/engine_free/us/test_us_return_total_holders.py packages/microcosm-build/tests/engine_free/us/test_us_pension_source.py
+# rule: t-09
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -2680,7 +2680,6 @@
+         filers=filers,
+         tax_unit_ids=tax_unit_ids,
+         requested_components=person_outputs,
+-        person_weights=person_weights,
+     )
+     person_puf_mask = puf_tax_detail_clone_mask(
+         tables["person"],

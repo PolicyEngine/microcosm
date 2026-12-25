@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_social_security.py packages/microcosm-build/tests/engine_free/us/test_us_puf_support.py packages/microcosm-build/tests/engine_free/us/test_us_return_total_holders.py packages/microcosm-build/tests/engine_free/us/test_us_pension_source.py
+# rule: t-08
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -6197,9 +6197,7 @@
+     shares, has_basis = _tax_unit_component_shares(
+         reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
+     )
+-    shares[~has_basis] = _aggregate_component_shares(
+-        reported, _filer_weights(person, filers, person_weights)
+-    )
++    shares[~has_basis] = 1.0 / len(components)
+ 
+     total = (
+         predictions.loc[:, list(components)]

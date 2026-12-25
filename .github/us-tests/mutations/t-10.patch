@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_social_security.py packages/microcosm-build/tests/engine_free/us/test_us_puf_support.py packages/microcosm-build/tests/engine_free/us/test_us_return_total_holders.py packages/microcosm-build/tests/engine_free/us/test_us_pension_source.py
+# rule: t-10
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py
+@@ -6018,7 +6018,6 @@
+             "source components covering SS_VAL; "
+             f"{int((~valid).sum())} PUF reporter row(s) violate the source contract."
+         )
+-    person.loc[reporters, list(components)] = source_components
+ 
+ 
+ def _reported_component_amounts(
