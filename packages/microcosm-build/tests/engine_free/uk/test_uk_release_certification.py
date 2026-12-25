@@ -1500,9 +1500,14 @@ def test_the_national_release_part_is_left_out_like_the_local_parts():
         | set(uk_part_ids("local_promotion"))
     )
     assert set(uk_part_ids("national_promotion")) == {
-        "uk_national_current_build_comparison"
+        "uk_national_build_commit_on_main",
+        "uk_national_reference_is_current_build",
+        "uk_national_current_build_comparison",
     }
-    assert set(uk_part_ids("local_promotion")) == {"uk_local_current_build_comparison"}
+    assert set(uk_part_ids("local_promotion")) == {
+        "uk_local_build_commit_on_main",
+        "uk_local_current_build_comparison",
+    }
     assert len(uk_part_ids("national_release")) == 5
     certified_parts = {
         str(spec["part"])
@@ -1523,7 +1528,10 @@ def test_the_promotion_parts_are_left_out_like_the_local_parts(
         uk_part_ids("local_promotion")
     )
     assert promotion_ids == {
+        "uk_national_build_commit_on_main",
+        "uk_national_reference_is_current_build",
         "uk_national_current_build_comparison",
+        "uk_local_build_commit_on_main",
         "uk_local_current_build_comparison",
     }
     assert promotion_ids <= set(
@@ -1533,8 +1541,7 @@ def test_the_promotion_parts_are_left_out_like_the_local_parts(
     assert promotion_ids <= set(
         certification["uk"]["spec"]["certification_excluded_gate_ids"]
     )
-    for part in ("national_promotion", "local_promotion"):
-        (entry_id,) = uk_part_ids(part)
+    for entry_id in sorted(promotion_ids):
         monkeypatch.setattr(
             release_certification,
             "UK_CERTIFICATION_EXCLUDED_GATE_IDS",

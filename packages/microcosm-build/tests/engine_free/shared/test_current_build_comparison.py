@@ -365,6 +365,8 @@ class TestThroughTheRunner:
                 artifacts={
                     "candidate_build_folder": tmp_path / "candidate",
                     "current_build_folder": tmp_path / "current",
+                    "current_build_absent_reason": None,
+                    "build_check_results": None,
                 }
             ),
             registry=check_bindings("us", checks=["us_current_build_comparison"]),
@@ -405,6 +407,8 @@ class TestThroughTheRunner:
                 artifacts={
                     "candidate_build_folder": tmp_path / "candidate",
                     "current_build_folder": tmp_path / "current",
+                    "current_build_absent_reason": None,
+                    "build_check_results": None,
                 }
             ),
             registry=check_bindings(
@@ -450,6 +454,8 @@ class TestThroughTheRunner:
                 artifacts={
                     "candidate_build_folder": tmp_path / "candidate",
                     "current_build_folder": tmp_path / "current",
+                    "current_build_absent_reason": None,
+                    "build_check_results": None,
                 }
             ),
             registry=check_bindings(
@@ -484,6 +490,8 @@ class TestThroughTheRunner:
                 artifacts={
                     "candidate_build_folder": tmp_path / "candidate",
                     "current_build_folder": tmp_path / "current",
+                    "current_build_absent_reason": None,
+                    "build_check_results": None,
                 }
             ),
             registry=check_bindings("us", checks=["us_current_build_comparison"]),
@@ -503,6 +511,8 @@ class TestThroughTheRunner:
                 artifacts={
                     "candidate_build_folder": tmp_path / "candidate",
                     "current_build_folder": tmp_path / "current",
+                    "current_build_absent_reason": None,
+                    "build_check_results": None,
                 }
             ),
             registry=check_bindings("uk", checks=["uk_current_build_comparison"]),
@@ -609,8 +619,10 @@ class TestTheCheckFiles:
                 "national_promotion",
                 "local_promotion",
             }
-            assert gates.phases[-2:] == (
+            assert gates.phases[-4:] == (
+                "national_promotion.provenance",
                 "national_promotion.current_build",
+                "local_promotion.provenance",
                 "local_promotion.current_build",
             )
 
