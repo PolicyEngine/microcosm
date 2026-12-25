@@ -174,8 +174,12 @@ def _git_state(plan: plan_lib.Plan) -> dict[str, object]:
     head = _git("rev-parse", "HEAD")
     clean = _git("status", "--porcelain") == ""
     # Files of the pinned tree the tool reads by path (the base's district
-    # crosswalk), hashed against the registration.
-    tree_files = plan_lib.tree_file_rows(plan.tool, plan_lib.IMAGE_REPO_ROOT)
+    # crosswalk), hashed against the registration, and the inputs whose digest
+    # the tree pins (the base's facts file), compared with the plan.
+    tree_files = [
+        *plan_lib.tree_file_rows(plan.tool, plan_lib.IMAGE_REPO_ROOT),
+        *plan_lib.tree_pin_rows(plan, plan_lib.IMAGE_REPO_ROOT),
+    ]
     return {
         "head": head,
         "head_matches_plan": head == plan.commit,
@@ -1280,6 +1284,22 @@ def run_stage_light_nonpreemptible(plan_data: dict) -> dict:
     return _run_stage(plan_data)
 
 
+# The local-area release's materialize. There is no runner without
+# nonpreemptible: parse_plan refuses such a plan (see plan_lib.LONG).
+@app.function(
+    image=image,
+    volumes=VOLUMES,
+    secrets=_secrets(),
+    cpu=plan_lib.LONG.modal_cpu,
+    memory=plan_lib.LONG.memory_mib,
+    timeout=plan_lib.LONG.timeout_s,
+    retries=0,
+    nonpreemptible=True,
+)
+def run_stage_long_nonpreemptible(plan_data: dict) -> dict:
+    return _run_stage(plan_data)
+
+
 @app.function(
     image=image,
     volumes=VOLUMES,
@@ -1362,6 +1382,7 @@ RUNNERS = {
     ("heavy", True): run_stage_heavy_nonpreemptible,
     ("light", False): run_stage_light,
     ("light", True): run_stage_light_nonpreemptible,
+    ("long", True): run_stage_long_nonpreemptible,
     ("check", False): run_stage_small,
     ("base", False): run_stage_base,
     ("base", True): run_stage_base_nonpreemptible,

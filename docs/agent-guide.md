@@ -523,9 +523,10 @@ changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
 the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
-`sources.yaml` pins. Its `dense-spine` command builds only the dense line's
-15-clone spine, with its memory profile, and prints the upload that hands the
-spine to a dense build elsewhere.
+`sources.yaml` pins. Its `dense-spine` command builds only the local-area
+build's spine, three FRS years at 5 copies of each household, records each
+step's memory and CPU figures, and prints the upload that hands the spine to
+a local-area build elsewhere.
 It needs no signing key, and its `--publish` publishes the build through the
 emitter (`microcosm-publish-release-build`) without making it current. It does
 not complete a cut today: the national step refuses until the degenerate-surface
@@ -808,14 +809,15 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its materialize also reads the donor's `us_snap_state_take_up.json`
-(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
-stage, so materialize runs locally.
+(`--donor-snap-take-up`, microcosm#1712), which a Modal plan must give as
+`donor_snap_take_up`. Modal plans take the settings of a county or district
+build; see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;
 `us/chronicle_county_facts.json`, microcosm#922) beside the main feed, and
-matching county boundaries. County materialize runs are local: the Modal stage
-runner cannot pass `--county-facts`. Full runs require all 3,144
+matching county boundaries. On Modal the county facts are the plan's
+`county_facts` input. Full runs require all 3,144
 county-equivalents and write `county_reliability.json`; the base year is 2024.
 County solves use a run-level loss cap of 10 and a per-record weight cap of 5,
 configurable with `--county-target-loss-cap` and `--county-max-weight-ratio`

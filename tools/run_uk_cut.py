@@ -19,8 +19,11 @@ release candidate at the local doctrine's geographic clones and FRS years
 (microcosm#1765), on the same pinned inputs, in ``<cut>/dense-spine/``. The
 spine's build record holds each step's memory and CPU figures
 (``stage_resource_use``), and its checkpoint folder keeps them as each step
-ends. It needs no reference, emitter or publication access, and it fetches
-every input but the Chronicle artifact. Once the spine is done it links the
+ends. Its staged run files stay on this machine (``--staging-local-only``); it
+sends its telemetry to the collector when ``microcosm-emitter`` is installed,
+and builds without it otherwise, unless ``MICROCOSM_TELEMETRY_REQUIRED=1``. It
+needs no reference or publication access, and it fetches every input but the
+Chronicle artifact. Once the spine is done it links the
 files a dense build binds, and the step figures, into
 ``<cut>/dense-spine-handoff/`` and prints the command that uploads them to
 the build-inputs repository; like publication, that upload is a separate,
@@ -974,9 +977,11 @@ def dense_spine_argv(
 ) -> list[str]:
     """The dense line's spine (microcosm#931): a release candidate at the
     local doctrine's geographic clones and FRS years (microcosm#1765), the
-    local recipe. Its telemetry stays local. ``min_memory_gib`` is the memory floor this
-    command was given, which the spine build holds too (microcosm#1815);
-    without it the spine build holds its own default."""
+    local recipe. ``--staging-local-only`` keeps its staged run files on this
+    machine; its telemetry still goes to the collector when the emitter is
+    installed. ``min_memory_gib`` is the memory floor this command was given,
+    which the spine build holds too (microcosm#1815); without it the spine
+    build holds its own default."""
 
     from microcosm.build.uk_runtime.local_doctrine import (
         UK_LOCAL_CLONE_COUNT,
@@ -2460,7 +2465,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--spine-telemetry",
         action="store_true",
-        help="send the spine's telemetry to the staging repo (default: local only)",
+        help=(
+            "upload the spine's staged run files to the staging repository "
+            "(default: keep them on this machine)"
+        ),
     )
     parser.add_argument(
         "--publish",
@@ -2541,8 +2549,9 @@ def dense_spine_preflight(args: argparse.Namespace, paths: CutPaths) -> list[Che
     built from it, unexpired registers, the host, and physical memory at or
     above a floor (``DENSE_SPINE_MIN_MEMORY_GIB``, above the spine's
     measured peak, unless ``--min-memory-gib`` sets another). It
-    reads no reference and starts no emitter: its telemetry stays local and
-    it publishes nothing."""
+    reads no reference and publishes nothing. It doesn't look for the
+    emitter: the spine build starts it, and refuses to run without it only
+    where ``MICROCOSM_TELEMETRY_REQUIRED=1``."""
 
     checks = git_checks(allow_off_main=args.allow_off_main)
     checks += environment_checks()

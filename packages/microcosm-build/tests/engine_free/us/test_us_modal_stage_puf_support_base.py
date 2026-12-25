@@ -51,6 +51,7 @@ from test_support.microcosm_build.us_modal_stage_plan_tool import (
     base_plan_data,
     load_app,
     plan_lib,
+    registered_plan_data,
 )
 
 BASE = plan_lib.US_PUF_SUPPORT_BASE
@@ -1323,6 +1324,35 @@ def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
         app._run_stage(base_plan_data())
     # Refused before an attempt was recorded: nothing charged, nothing staged.
     assert not (tmp_path / "runs").exists()
+
+
+def test_the_clone_is_unverified_when_its_commit_pins_another_facts_file(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The check and the run both read _git_state, so each refuses such a plan
+    # before it stages an input.
+    path = ROOT / "docs" / "us-modal-stage-route-a-rerun-base-plan.json"
+    data = json.loads(path.read_text())
+    data["source"]["commit"] = _committed_plan().commit
+    plan = plan_lib.parse_plan(data)
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (tmp_path / crosswalk).parent.mkdir(parents=True)
+    shutil.copy(ROOT / crosswalk, tmp_path / crosswalk)
+    (pinned,) = plan.tool.tree_pins
+    (tmp_path / pinned.path).parent.mkdir(parents=True)
+    monkeypatch.setattr(plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
+    monkeypatch.setattr(app, "_git", lambda *_parts: "")
+    monkeypatch.setattr(app, "_verify_branch", lambda _plan: {"branch_verified": True})
+
+    planned = plan.inputs["base_ledger_facts"].sha256
+    for digest, verified in ((planned, True), ("a" * 64, False)):
+        (tmp_path / pinned.path).write_text(json.dumps({pinned.key: digest}))
+        state = app._git_state(plan)
+        rows = {row["name"]: row.get("problem") for row in state["tree_files"]}
+        assert set(rows) == {"cd_vintage_crosswalk", "base_ledger_facts"}
+        assert rows["cd_vintage_crosswalk"] is None
+        assert (rows["base_ledger_facts"] is None) is verified
+        assert state["tree_files_verified"] is verified
 
 
 def test_run_stage_refuses_a_small_disk_before_staging(
@@ -2715,6 +2745,18 @@ def test_a_hand_off_guard_checks_its_paths_whatever_the_caller_declared(
         assert proc.stdout == "REACHED\n"
         assert "never overwrite a base" not in proc.stderr
     assert _entries(run) == before
+
+
+@pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
+@pytest.mark.parametrize("option", ["location_rule", "location_seed"])
+def test_no_base_plan_can_choose_its_location_rule(name: str, option: str) -> None:
+    # The tool a plan names fixes the rule, so its receipt and its command
+    # cannot disagree about which base it made.
+    tool = plan_lib.TOOLS[name]
+    assert plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS <= tool.owned_flags
+    data = registered_plan_data(name, "all", options={option: 0})
+    with pytest.raises(plan_lib.PlanError, match=f"option.*{option}"):
+        plan_lib.parse_plan(data)
 
 
 def test_the_runbook_names_every_registered_tool() -> None:

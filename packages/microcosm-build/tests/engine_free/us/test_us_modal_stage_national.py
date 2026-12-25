@@ -529,6 +529,8 @@ def test_a_plan_cannot_pass_a_flag_that_route_a_refuses(
     result = run_driver_settings(
         tmp_path,
         {"DENSE_RELEASE_D122": "1"},
+        # The driver's own fail also writes to its log.
+        "fail() { exit 1; }\n"
         "for flag in " + " ".join(flags) + "; do\n"
         "  (RELEASE_EXTRA_ARGS=$flag; refuse_bad_release_args) >/dev/null 2>&1 "
         '|| echo "$flag"\ndone\n',

@@ -477,7 +477,7 @@ def _validate_bindings(graph, bindings, closure, receipts):
     builder.validate_other_bindings(graph, bindings, closure)
 
 
-def test_packaged_bindings_are_family_benefits_and_three_income_rules(
+def test_packaged_bindings_are_family_benefits_and_four_income_rules(
     packaged_documents,
 ):
     _, bindings, _, _ = packaged_documents
@@ -486,8 +486,9 @@ def test_packaged_bindings_are_family_benefits_and_three_income_rules(
         "worker_contributions",
         "self_employed_contributions",
         "individual_income_tax",
+        "low_income_credit",
     ]
-    assert len(bindings["bindings"]) == 14
+    assert len(bindings["bindings"]) == 15
     _validate_bindings(*packaged_documents)
 
 
@@ -2526,7 +2527,7 @@ def test_composes_through_export_with_test_receipt():
     settings = _read("calibration_settings")
     assert calibrate.params == {name: settings[name] for name in settings["reasons"]}
     income = {row["id"] for row in bindings if "views" not in row}
-    assert (len(income), len(bindings)) == (3, 14)
+    assert (len(income), len(bindings)) == (4, 15)
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"
