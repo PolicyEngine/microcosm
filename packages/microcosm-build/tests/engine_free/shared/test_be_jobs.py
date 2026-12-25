@@ -30,6 +30,7 @@ from microcosm.build.transport.compose import (
     load_transport_spec,
 )
 from microcosm.build.transport.ordered_take_up import cell_rate
+from microcosm.build.transport.receipt_contract import receipt_draw_key
 from microcosm.build.transport.registry import register_transport_population_kernels
 from microcosm.build.transport.target_kernels import (
     TARGET_SURFACE_TYPE,
@@ -38,6 +39,7 @@ from microcosm.build.transport.target_kernels import (
     parse_reference_document,
 )
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from microcosm.frame.concepts import derive_take_up_draws
 from microcosm.frame.transport import derive_transport_seed
 from microcosm.graph import KernelRegistry, Owned, Population, compile_graph
 from microcosm.graph.canonical import canonical_json
@@ -418,6 +420,22 @@ def _count_households(facts):
     _first(facts, _statbel)["entity"]["name"] = "household"
 
 
+def _count_euros(facts):
+    _first(facts, _place)["observed_measure"]["unit"] = "eur"
+
+
+def _average_a_year(facts):
+    _first(facts, _place)["period"]["type"] = "calendar_year"
+
+
+def _count_jobs_not_people(facts):
+    _first(facts, _place)["entity"]["name"] = "job"
+
+
+def _count_another_country(facts):
+    _first(facts, _place)["geography"]["id"] = "FR"
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -433,6 +451,10 @@ def _count_households(facts):
         (_project_a_cell, "isn't an observed quarterly count of employees"),
         (_count_posts, "isn't an observed quarterly count of employees"),
         (_count_households, "aren't an observed count of persons"),
+        (_count_euros, "isn't an observed quarterly count of employees"),
+        (_average_a_year, "isn't an observed quarterly count of employees"),
+        (_count_jobs_not_people, "isn't an observed quarterly count of employees"),
+        (_count_another_country, "read Belgian facts only; got country 'FR'"),
     ],
 )
 def test_a_feed_with_a_missing_or_moved_cell_is_refused(change, message):
@@ -440,6 +462,29 @@ def test_a_feed_with_a_missing_or_moved_cell_is_refused(change, message):
     assert len(_rows(facts)) == 360
     change(facts)
     with pytest.raises(ValueError, match=message):
+        _rows(facts)
+
+
+def test_table_17s_unknown_pay_counts_towards_its_total():
+    """The places of table 6 hold employees whose pay class nobody knows, too."""
+    facts = job_facts()
+    counts = {
+        (
+            fact["period"]["value"],
+            fact["dimensions"]["rsz.sex"],
+            fact["dimensions"]["rsz.age_class"],
+            fact["dimensions"]["rsz.daily_wage_class"],
+        ): fact
+        for fact in facts
+        if _table_17(fact)
+    }
+    for cell, fact in counts.items():
+        if cell[-1] == "<100":
+            unknown = counts[*cell[:-1], "Onbekend-Inconnu"]
+            fact["value"], unknown["value"] = 5, fact["value"] - 5
+    assert _rows(facts) == _rows(job_facts())
+    counts["2025-Q2", "Man-Homme", "20-24", "Onbekend-Inconnu"]["value"] += 1
+    with pytest.raises(ValueError, match="In 2025-Q2, .*'Man-Homme', '20-24'"):
         _rows(facts)
 
 
@@ -582,6 +627,17 @@ def test_each_rate_reads_employees_of_its_own_cell(name, change, field):
         builder.check_job_rows(references)
 
 
+@pytest.mark.parametrize("name", [Q1, "job_age__be3__male__20_24"])
+def test_a_row_may_not_ask_for_more_than_its_cell(name):
+    """A field too many would read fewer facts, and operands would replace them all."""
+    for field, wrong in (("label", "ledger_selector"), ("value_operands", None)):
+        rows = activate(_rows(job_facts()))
+        (row,) = (row for row in rows if row["name"].endswith(name))
+        (row[wrong] if wrong else row)[field] = "another"
+        with pytest.raises(ValueError, match=f"{name} doesn't read .*'{field}'"):
+            builder.check_job_rows({"target_references": rows})
+
+
 def test_men_and_women_cannot_trade_rows():
     rows = activate(_rows(job_facts()))
     men, women = (
@@ -695,6 +751,20 @@ def test_some_job_rows_never_release_the_step(change):
     assert builder.jobs_step_released(references, selection) is True
     change(rows, exempt)
     with pytest.raises(ValueError, match="360 job rows switch together"):
+        builder.jobs_step_released(references, selection)
+
+
+@pytest.mark.parametrize("label", ["precal_use", "contract_target_id"])
+def test_either_label_makes_a_job_row(label):
+    """The switch finds a row by its use or by its contract."""
+    rows = activate(_rows(job_facts()))
+    selection = {"schema_version": 1, "resources": {}}
+    for row in rows:
+        row["metadata"][label] = "another"
+    references = {"target_references": rows}
+    assert builder.jobs_step_released(references, selection) is True
+    del rows[1:]
+    with pytest.raises(ValueError, match="Found 1 rows"):
         builder.jobs_step_released(references, selection)
 
 
@@ -1348,6 +1418,24 @@ def test_the_class_of_each_person(composed, table):
     assert set(codes) == set(range(1, 10))
 
 
+def test_each_flag_says_whether_its_own_amount_is_above_zero(composed):
+    """A loss, a zero and one cent of each kind of income."""
+    person = _people(
+        age=[40] * 5,
+        employment_income=[0.01, 0, 0, 0, 0],
+        nonfarm_self_employment_income=[0, 0.01, 0, -500, 0],
+        farm_self_employment_income=[0, 0, 0.01, 0, -500],
+    )
+    person, _ = _run(composed.node("be.jobs.flags"), person, np.ones(5))
+    for name, only in (
+        ("has_us_pay", 0),
+        ("has_us_nonfarm_profit", 1),
+        ("has_us_farm_profit", 2),
+    ):
+        assert person[name].dtype == "bool"
+        assert np.flatnonzero(person[name]).tolist() == [only]
+
+
 @pytest.mark.parametrize("run", ["merged_classes", "random_in_cell"])
 def test_each_control_pool_gives_its_codes(composed, table, switched_on, run):
     control = _compose(
@@ -1529,6 +1617,11 @@ def test_both_copies_of_a_person_get_one_number(chosen):
     assert (draws.size() == 2).all() and (draws.nunique() == 1).all()
     assert draws.first().nunique() == len(person) // 2
     assert person["belgian_job_draw"].between(0, 1, inclusive="left").all()
+    # The number comes from the surveyed person, the step's own stream and seed 0.
+    expected = derive_take_up_draws(
+        person["take_up_seed"].to_numpy(), receipt_draw_key("be:jobs:v0", "0")
+    )
+    assert (person["belgian_job_draw"].to_numpy() == expected).all()
 
 
 def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):

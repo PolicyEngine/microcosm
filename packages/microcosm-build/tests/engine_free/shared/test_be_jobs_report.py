@@ -330,6 +330,15 @@ def test_mark_d_limits_the_last_resort_at_both_weights(
     assert len(lines) == 4
 
 
+@pytest.mark.parametrize("code", [4, 5, 6, 7, 8])
+def test_the_last_resort_is_codes_5_to_8(code):
+    people = [{"pay": 20_000, "calibrated": 970}]
+    people += [{"pay": 20_000, "calibrated": 30, "code": code}]
+    line = _lines(_report(people), "D")["overall, calibrated weights"]
+    assert line["model"] == pytest.approx(3 if code > 4 else 0)
+    assert line["verdict"] == ("miss" if code > 4 else "pass")
+
+
 def test_marks_that_no_table_can_show_say_so():
     result = _report(_country())
     for mark in "EF":
@@ -689,6 +698,12 @@ def test_the_report_counts_the_cells_that_the_first_class_fills():
         {"starting": 501, "sex": "female", "code": 3},
     ]
     result = _report(people)
+    alone = [
+        {"starting": 500, "pay": 20_000, "code": 2},
+        {"starting": 500, "code": 3},
+    ]
+    # Class 2 fills this cell, so class 1 alone doesn't.
+    assert _report(alone)["first_class"].startswith("In 71 of 72 cells")
     # The other 70 cells hold nobody and want nobody.
     assert result["first_class"] == (
         "In 71 of 72 cells the first class alone fills the cell. There the US answers "
@@ -717,26 +732,28 @@ def test_the_report_counts_the_cells_that_the_first_class_fills():
 
 def test_the_groups_that_no_mark_shows():
     people = [
-        # US pay and no job: three people, one of them with a profit.
+        # US pay and no job: four people, two of them with a profit.
         {"calibrated": 2},
+        {"calibrated": 23, "farm": 1},
         {"calibrated": 3, "nonfarm": 900, "owed": 500},
         {"calibrated": 5, "farm": -20},
         # Contributions above all they earn: 700 of 600, and not 700 of 700.
         {"calibrated": 7, "pay": 500, "nonfarm": 100, "owed": 700, "region": "BE1"},
         {"calibrated": 11, "pay": 500, "farm": 200, "owed": 700, "region": "BE1"},
-        # A loss and no US pay: only the first wasn't barred.
+        # A loss and no US pay: the second is barred, and the last isn't.
         {"calibrated": 13, "us_pay": False, "nonfarm": -1, "code": 6, "pay": 1_000},
         {"calibrated": 17, "us_pay": False, "farm": -1, "code": 9},
         {"calibrated": 19, "us_pay": False, "code": 5},
+        {"calibrated": 29, "us_pay": False, "farm": -1, "code": 6},
     ]
     groups = _report(people)["groups"]
     lost = groups["us_pay_without_a_belgian_job"]
-    assert (lost["people"], lost["with_self_employment_profit"]) == (10, 3)
+    assert (lost["people"], lost["with_self_employment_profit"]) == (33, 26)
     assert "treat that profit as their main activity" in lost["note"]
     above = groups["contributions_above_earnings"]
     assert (above["people"], above["contributions"]) == (7, 7 * 700)
     assert "can't be read without this" in above["note"]
-    assert groups["loss_and_not_barred"]["people"] == 13
+    assert groups["loss_and_not_barred"]["people"] == 13 + 29
     pay = groups["pay"]
     assert pay["label"] == "compared, never fitted"
     assert pay["mean_by_region"] == {"BE1": 500, "BE2": 1_000, "BE3": None}
