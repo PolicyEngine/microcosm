@@ -59,7 +59,7 @@
       "hmrc_label": "Change Class 1 employee main rate by 1 percentage point",
       "description": "Raises the Class 1 employee main rate of National Insurance from 8% to 9%.",
       "parameter_changes": {
-        "gov.hmrc.national_insurance.class_1.rates.employee.main": 0.01
+        "gov.hmrc.national_insurance.class_1.employee_scale[1].rate": 0.01
       },
       "measure": "national_insurance",
       "effect_direction": "reform_minus_baseline",

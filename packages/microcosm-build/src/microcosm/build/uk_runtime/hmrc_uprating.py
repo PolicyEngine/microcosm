@@ -94,7 +94,7 @@ UK_ENGINE_INDEX_PARAMETERS: tuple[str, ...] = (
     "gov.economic_assumptions.indices.obr.private_pension_index",
     "gov.economic_assumptions.indices.ons.household_interest_income",
     "gov.dwp.state_pension.new_state_pension.amount",
-    "gov.hmrc.national_insurance.class_1.rates.employer",
+    "gov.hmrc.national_insurance.class_1.employer_scale[1].rate",
 )
 UK_ENGINE_INDEX_CONCEPTS: tuple[str, ...] = tuple(
     f"{UK_ENGINE_PARAMETER_INDEX_PREFIX}{path}" for path in UK_ENGINE_INDEX_PARAMETERS
@@ -409,14 +409,13 @@ def live_engine_parameter_value(path: str, instant: str) -> float:
     """The installed engine's value of ``path`` at ``instant`` (``YYYY-MM-DD``).
 
     Only the pin tool and its lockstep test read the engine; the compile reads
-    the vendored pins. Cached per (path, instant): the engine materialises a
-    whole parameter snapshot per instant, which is seconds of work.
+    the vendored pins. ``path`` may name a bracket of a scale by its position,
+    as in ``employer_scale[1].rate``.
     """
 
-    node = _engine_system().parameters(instant)
-    for part in path.split("."):
-        node = getattr(node, part)
-    return float(node)
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+
+    return float(get_parameter(_engine_system().parameters, path)(instant))
 
 
 @cache

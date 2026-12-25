@@ -153,7 +153,7 @@ BONUS_SACRIFICE_BASE_YEAR = 2027
 #: The weekly upper earnings limit for Class 1 employee NICs, read where the
 #: engine reads a year's parameters (30 April) in the data year.
 BONUS_SACRIFICE_UEL_PARAMETER = (
-    "gov.hmrc.national_insurance.class_1.thresholds.upper_earnings_limit"
+    "gov.hmrc.national_insurance.class_1.employee_scale[2].threshold"
 )
 BONUS_SACRIFICE_UEL_INSTANT = f"{BONUS_SACRIFICE_DATA_YEAR}-04-30"
 #: The annual threshold the OBR's bonus-sacrifice base lies above (OBR,
