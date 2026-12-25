@@ -1,0 +1,68 @@
+"""Solve the test states with the release tool's own calibrate_surface, one loss limit after another, and measure each end.
+
+usage: solve.py <surface> <sealed> <start> <mass> <limit> [<limit> ...]   the first limit is the one the others are compared with
+start: dec (rebuilt December start), n1, n2 (dec with 5% random noise a home, two draws), don (dec with the donor file's homes 5% heavier), end (the file's final weights)
+mass:  rest (one home stands for the other states, so that the nation's total is what's kept, as in the build), own (the test states' own total is kept)
+"""
+import json, sys, time
+from pathlib import Path
+import numpy as np, pandas as pd
+from scipy import sparse
+from common import *
+import build_us_acs_local_release as T
+from microcosm.calibrate import Target, TargetSet
+from microcosm.build.target_holdouts import csr_row_measure
+from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+
+src, clear, start, mass, caps = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], [float(x) for x in sys.argv[5:]]
+clear.mkdir(parents=True, exist_ok=True); doc = json.loads((src / "rows.json").read_text()); rows = doc["rows"]; h = pd.read_parquet(src / "homes.parquet"); M = sparse.csr_array(sparse.load_npz(src / "matrix.npz").tocsr()); n = len(h); A = M.astype(np.float64)
+w0, w_end = h.w0.to_numpy(float), h.w_end.to_numpy(float); nation, epochs = float(doc["nation"]), int(os.environ.get("EPOCHS", 1500)); spine = h.household_spine.astype(str).to_numpy()
+if start in ("n1", "n2"): z = w0 * np.exp(.05 * np.random.default_rng(int(start[1])).standard_normal(n)); w0 = z * (w0.sum() / z.sum())
+elif start == "don": z = w0 * np.where(spine == "asec_puf", 1.05, 1.0); w0 = z * (w0.sum() / z.sum())
+elif start == "end": w0 = np.maximum(w_end, 1e-6)
+else: assert start == "dec"
+name, value, lw, loss_weight = [r["name"] for r in rows], np.array([r["target"] for r in rows]), np.array([r["loss_weight"] for r in rows]), doc["loss_weight_sum"]
+# The other states: one home no target reads. Their share of the loss: one row beyond every limit, so it pulls nothing but keeps the loss divided by the whole build's weights.
+extra = 1 if mass == "rest" else 0; begin = np.append(w0, nation - w0.sum()) if extra else w0; N = n + extra
+top = sparse.csr_array((M.data, M.indices, M.indptr), shape=(len(rows), N)); X = sparse.csr_array(sparse.vstack([top, sparse.csr_array(np.ones((1, N), np.float32))], format="csr"))
+target = lambda i, nm, v: Target(name=nm, entity="household", measure=csr_row_measure(X, i, N), value=float(v), period=2024, source="published county build of 19 December 2026")
+targets = TargetSet([*(target(i, nm, v) for i, (nm, v) in enumerate(zip(name, value))), target(len(rows), "other_states_share_of_loss", 1.0)]); weights = np.append(lw, loss_weight - lw.sum()); assert weights[-1] >= 0
+ids = np.arange(N, dtype=np.int64); frame = Frame({"household": pd.DataFrame({"household_id": ids}), "person": pd.DataFrame({"person_id": ids, "person_household_id": ids})}, EntitySchema(group_entities=("household",)), {"household": Weights(begin, WeightKind.CALIBRATED)})
+
+meta = [r["metadata"] for r in rows]; fam, lev, st = np.array([r["family"] for r in rows]), np.array([level(m) for m in meta]), np.array([state_of(m) for m in meta]); unit = np.array([m.get("ledger_measure_unit", "") for m in meta]); pub = np.array([r["end"] for r in rows])
+off = lambda e: np.abs(e - value) / np.maximum(np.abs(value), 1); is_rent = np.array(["rental_royalty_income_amount" in x and ".state_broad." in x and not x.startswith("county_") for x in name]); agi_county = np.array([x.startswith("county_") and x.endswith("adjusted_gross_income") for x in name]); amounts = (fam == "irs_soi") & (lev == "state") & (unit == "usd")
+hs = h.state_fips.to_numpy(int); hc = h.county_fips_2023.astype(int).to_numpy(); V = {s: A[[int(np.flatnonzero(is_rent & (st == s))[0])]].toarray()[0] for s in sorted(set(st)) if (is_rent & (st == s)).any()}; rental = sum(V.values()); net = (h.rent_gain + h.rent_loss).to_numpy()
+# A home's gains and losses by tax unit when all its units file; else its filers' net amount.
+whole = np.abs(rental - net) <= 1e-6 * np.maximum(1, np.abs(net)) + .51; gain, loss = np.where(whole, h.rent_gain, np.maximum(rental, 0)), np.where(whole, h.rent_loss, np.minimum(rental, 0))
+kish = lambda w: float(w.sum() ** 2 / (w ** 2).sum()) if len(w) and w.sum() > 0 else None
+
+def measure(w, base=None):
+    e = A @ w; o = off(e); out = {"rental": {}, "states": {}, "rental_split_exact_share": float(np.abs(rental[whole]).dot(w[whole]) / np.abs(rental).dot(w))}
+    for s in V:
+        k = hs == s; q = int(np.flatnonzero(is_rent & (st == s))[0]); big = np.sort(w[k])[::-1]; r = k & (rental != 0)
+        out["rental"][s] = {"target": value[q], "end": e[q], "off": e[q] - value[q], "gains": float(gain[k] @ w[k]), "losses": float(loss[k] @ w[k])}
+        out["states"][s] = {"weight": float(w[k].sum()), "effective_homes": kish(w[k]), "homes": int(k.sum()), "effective_homes_with_rental": kish(w[r]), "homes_with_rental": int(r.sum()), "weight_with_rental": float(w[r].sum()), "weight_with_gain": float(w[k & (rental > 0)].sum()), "weight_with_loss": float(w[k & (rental < 0)].sum()),
+                            "largest_weight": float(big[0]), "top5_share": float(big[:5].sum() / big.sum()), "top1pct_share": float(big[:max(1, len(big) // 100)].sum() / big.sum()), "homes_at_5x": int((w[k] / w0[k] > 4.99).sum()), "weight_at_5x": float(w[k][w[k] / w0[k] > 4.99].sum()), "homes_under_1pct_of_start": int((w[k] / w0[k] < .01).sum()),
+                            "farm_rent": float(h.farm_rent_income.to_numpy()[k] @ w[k]), "farm_operating": float(h.farm_operations_income.to_numpy()[k] @ w[k]), "donor_share": float(w[k & (spine == "asec_puf")].sum() / w[k].sum())}
+    out["counties_over_5pct_on_total_income"] = {"n": int((o[agi_county] > .05).sum()), "of": int(agi_county.sum()), "largest": float(o[agi_county].max()), "which": [name[i][7:12] for i in np.flatnonzero(agi_county & (o > .05))]}
+    out["state_amounts_over_10pct"] = {name[i]: float((e[i] - value[i]) / max(abs(value[i]), 1)) for i in np.flatnonzero(amounts & (o > .10))}
+    out["rows_within"] = {str(c): int((o <= c).sum()) for c in (.001, .01, .05, .1)}; out["loss_uncapped"] = float(lw @ o / loss_weight); out["median_off"] = float(np.median(o))
+    for tag, b in (("published", pub), *((("first_limit", base["e"]),) if base else ())):
+        ob = off(b); g = np.abs(np.log(np.maximum(e, 1) / np.maximum(b, 1))); out[f"against_{tag}"] = {**{f"left_{int(c * 100)}pct": {name[i]: [float(ob[i]), float(o[i])] for i in np.flatnonzero((ob <= c) & (o > c))} for c in (.01, .05, .1)}, "came_within_1pct": int(((ob > .01) & (o <= .01)).sum()), "was_within_1pct_now_over_5pct": [name[i] for i in np.flatnonzero((ob <= .01) & (o > .05))], "median_abs_log_gap": float(np.median(g)), "max_abs_log_gap_other_rows": float(g[~is_rent].max()), "worst_other_rows": {name[i]: float(g[i]) for i in np.argsort(-np.where(is_rent, 0, g))[:12]}}
+    if base:
+        dw = w - base["w"]; out["change_in_rental"] = {}
+        for s in V:
+            k = hs == s; d = rental[k] * dw[k]; tot = d.sum(); by = pd.Series(d).groupby(hc[k]).sum(); at0 = pd.Series(rental[k] * base["w"][k]).groupby(hc[k]).sum(); now = pd.Series(rental[k] * w[k]).groupby(hc[k]).sum(); ho = np.sort(d)[:: -1 if tot > 0 else 1]; b2 = by.sort_values(ascending=tot < 0)
+            pe = pd.Series(np.ones(k.sum())).groupby(hc[k]); wt = pd.Series(w[k]).groupby(hc[k]).sum()
+            out["change_in_rental"][s] = {"total": float(tot), "from_gains": float(gain[k] @ dw[k]), "from_losses": float(loss[k] @ dw[k]), "largest_county": int(b2.index[0]), "largest_county_share": float(b2.iloc[0] / tot), "largest_county_share_of_weight": float(wt[b2.index[0]] / wt.sum()), "top3_counties_share": float(b2.iloc[:3].sum() / tot), "counties_for_half": int((b2.cumsum() / tot < .5).sum() + 1), "counties": int(len(by)), "top1_home_share": float(ho[0] / tot), "top10_homes_share": float(ho[:10].sum() / tot), "top100_homes_share": float(ho[:100].sum() / tot), "homes_moving_it_that_way": int((np.sign(d) == np.sign(tot)).sum()), "by_county": {int(c): [float(at0[c]), float(now[c]), float(wt[c])] for c in by.index}}
+    return e, out
+
+base, table = None, [name, value, A @ w0, pub]; res = {"start": start, "mass": mass, "homes": n, "rows": len(rows), "nonzeros": int(M.nnz), "own_mass_start": float(w0.sum()), "own_mass_published_end": float(w_end.sum()), "limits": {}}
+res["at_start"], res["published_file"] = measure(w0)[1], measure(w_end)[1]; o0 = off(A @ w0); res["rows_starting_beyond_10x"] = {name[i]: float(o0[i]) for i in np.flatnonzero(o0 > 10)}
+for cap in caps:
+    t0 = time.time(); H = T.HISTORICAL_PENALTY
+    r, done = T.calibrate_surface(frame, targets, epochs=epochs, epoch_batch=400, max_weight_ratio=5.0, target_loss_cap=cap, l2_lambda=0.0, l2_basis=H["l2_basis"], mass_parametrization=H["mass_parametrization"], seed=0, target_loss_weights=weights)
+    assert done == epochs and not r.problem.skipped; w = np.asarray(r.weights, float)[:n]; e, m = measure(w, base); m["seconds"] = time.time() - t0; m["own_mass"] = float(w.sum())
+    m["correlation_with_published_weights"] = float(np.corrcoef(np.log(np.maximum(w, 1e-3) / w0), np.log(np.maximum(w_end, 1e-3) / w0))[0, 1]); res["limits"][f"{cap:g}"] = m; table.append(e)
+    base = base or {"w": w, "e": e}; np.savez_compressed(clear / f"w-{cap:g}.npz", w=w.astype(np.float32)) if (clear / "keep").exists() else None
+    json.dump(res, open(clear / "result.json", "w"), indent=1, default=float); pd.DataFrame(dict(zip(["name", "target", "start", "published", *(f"end_{c:g}" for c in caps[:len(table) - 4])], table))).to_csv(clear / "rows.tsv", sep="\t", index=False); print(f"limit {cap:g} done, {m['seconds']:.0f} s", flush=True)
