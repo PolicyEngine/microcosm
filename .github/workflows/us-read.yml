@@ -1,0 +1,151 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  STATES: ""
+
+jobs:
+  toy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - run: bash .github/us-read/run.sh toy
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-toy
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
+  cut:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - run: bash .github/us-read/run.sh cut 12500
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blocks
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/handed/blocks/
+          compression-level: 1
+          retention-days: 4
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-cut
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
+  matrix:
+    needs: [cut, toy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        part: [{"name": "n00", "of": "0 16"}, {"name": "n01", "of": "1 16"}, {"name": "n02", "of": "2 16"}, {"name": "n03", "of": "3 16"}, {"name": "n04", "of": "4 16"}, {"name": "n05", "of": "5 16"}, {"name": "n06", "of": "6 16"}, {"name": "n07", "of": "7 16"}, {"name": "n08", "of": "8 16"}, {"name": "n09", "of": "9 16"}, {"name": "n10", "of": "10 16"}, {"name": "n11", "of": "11 16"}, {"name": "n12", "of": "12 16"}, {"name": "n13", "of": "13 16"}, {"name": "n14", "of": "14 16"}, {"name": "n15", "of": "15 16"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: blocks
+          path: ${{ runner.temp }}/given/blocks
+      - run: bash .github/us-read/run.sh blocks ${{ matrix.part.of }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: parts-${{ matrix.part.name }}
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/handed/parts/
+          compression-level: 1
+          retention-days: 4
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-matrix-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
+  prove:
+    needs: [cut, matrix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: blocks
+          path: ${{ runner.temp }}/given/blocks
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: parts-*
+          path: ${{ runner.temp }}/given/parts
+          merge-multiple: true
+      - run: bash .github/us-read/run.sh prove
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: surface
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/handed/surface/
+          compression-level: 1
+          retention-days: 4
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-prove
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
