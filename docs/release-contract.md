@@ -570,7 +570,10 @@ A build that ships them needs none of the older check reports they replace:
 three check reports, and the check reports a certification record names.
 The verdict readers of those files are skipped, as is the US source
 coverage's stored verdict; the checks that recompute from the data files run
-either way. `release_certification.json` stays required where it is today,
+either way. A US national build still needs `us_source_coverage.json` and,
+with data checks, `stored_inputs.json`: they are not among the older check
+reports, the checks that recompute from the data read them, and
+`_check_us_stored_input_evidence` still runs. `release_certification.json` stays required where it is today,
 with its tier, its UK part digests and spec pins, its reform validation, its
 comparison and its overrides still checked, and so does the UK dense
 `uk_local_gates.json`; release candidacy is required through those files,

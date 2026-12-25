@@ -36,10 +36,11 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from types import MappingProxyType
+from typing import TypeVar
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -74,6 +75,7 @@ from microcosm.diagnostics import (
     UK_WITHHELD_PUBLISHED_ITERATE_FIELDS,
     UK_WITHHELD_PUBLISHED_OPTIONS,
     CheckResultsV1,
+    PartResultV1,
     VerificationReportV1,
     least_strict_check_group_mode,
     parse_calibration_diagnostics,
@@ -4985,14 +4987,18 @@ def _ships_check_results_and_report(
     return len(listed) == 2
 
 
-def _load_new_check_file(
+#: microcosm-data supports Python 3.11, which has no type-parameter syntax.
+_NewCheckFile = TypeVar("_NewCheckFile", CheckResultsV1, VerificationReportV1)
+
+
+def _load_new_check_file(  # noqa: UP047
     release_dir: Path,
     release_manifest: Mapping,
     name: str,
-    model: type,
+    model: type[_NewCheckFile],
     description: str,
     failures: list[str],
-) -> tuple[object, bytes] | None:
+) -> tuple[_NewCheckFile, bytes] | None:
     """One of the two new files, listed under its key with kind
     ``diagnostics``, parsed with its model, and its bytes; None, with the
     failure recorded, when it cannot be."""
@@ -5058,9 +5064,14 @@ def _check_check_results_and_report(
     build_manifest: Mapping | None,
     release_manifest: Mapping,
     failures: list[str],
+    commit_checked: bool = False,
 ) -> None:
     """Check ``check_results.json`` and ``verification_report.json`` against
     the build they ship with.
+
+    ``commit_checked`` says the caller has already required the build
+    manifest's full ``code.git_commit`` (the national contract's
+    :func:`_check_build_manifest`), so a missing one is not reported twice.
 
     Both parse with their models (``CheckResultsV1``, ``VerificationReportV1``)
     and are listed under their roles with kind ``diagnostics``. The report
@@ -5134,11 +5145,12 @@ def _check_check_results_and_report(
         )
         git_commit = code.get("git_commit") if isinstance(code, Mapping) else None
         if not isinstance(git_commit, str) or not _GIT_COMMIT_RE.fullmatch(git_commit):
-            failures.append(
-                "build_manifest.json code.git_commit must be the build's "
-                f"40-character commit, which {report_file} build_commit names; got "
-                f"{git_commit!r}."
-            )
+            if not commit_checked:
+                failures.append(
+                    "build_manifest.json code.git_commit must be the build's "
+                    f"40-character commit, which {report_file} build_commit "
+                    f"names; got {git_commit!r}."
+                )
         elif report.build_commit != git_commit:
             failures.append(
                 f"{report_file} build_commit {report.build_commit!r} is not "
@@ -5207,7 +5219,7 @@ def _check_check_results_and_report(
 def _check_build_manifest_check_parts(
     release_id: str,
     build_manifest: Mapping | None,
-    parts: list,
+    parts: Sequence[PartResultV1],
     failures: list[str],
 ) -> None:
     """``code.check_parts`` names exactly the release's parts, each with the
@@ -5245,7 +5257,7 @@ def _check_build_manifest_check_parts(
 
 
 def _check_report_data_files(
-    report, release_manifest: Mapping, failures: list[str]
+    report: VerificationReportV1, release_manifest: Mapping, failures: list[str]
 ) -> None:
     """Each data file the report covers is one the release manifest lists,
     with the same SHA-256, and the report covers every microdata file and,
@@ -5335,19 +5347,9 @@ def _check_release_certification(
             f"{file} release {record['release']!r} is not the release under "
             f"validation ({release_id!r})."
         )
-    if publishes_to_build_folder(release_id):
-        named_builds = sorted(
-            {
-                manifest["build"]
-                for manifest in (build_manifest, release_manifest)
-                if isinstance(manifest, Mapping)
-                and isinstance(manifest.get("build"), str)
-            }
-        )
-    else:
-        # A release in the tagged layout is named after its build.
-        named_builds = [release_id]
-    for named_build in named_builds:
+    for named_build in _builds_the_manifests_name(
+        release_id, build_manifest, release_manifest
+    ):
         if record["build"] != named_build:
             failures.append(
                 f"{file} build {record['build']!r} is not the build the "
@@ -6514,7 +6516,11 @@ def _validate_local_area_release_dir(
     bound to its built-with engine and its microdata bytes (microcosm#1034).
     Without ``data_checks`` the check results in ``gate_summary.json`` (that
     each passed, and the US stored-input and SPM measurement checks) are left
-    to the build, which ran them when it finished.
+    to the build, which ran them when it finished. A build whose release
+    manifest lists ``check_results.json`` and ``verification_report.json``
+    needs no ``gate_summary.json``: the report's build verdict replaces the
+    three checks of its results (:func:`_check_check_results_and_report`,
+    tracker task 2.1 · 6).
     """
 
     failures: list[str] = []
@@ -8818,6 +8824,15 @@ def validate_release_dir(
     content checks. An annual build carries its base build's record, which
     the national release's contract checked.
 
+    A build whose release manifest lists both ``check_results.json`` and
+    ``verification_report.json`` is checked against them
+    (:func:`_check_check_results_and_report`, tracker task 2.1 · 6). It then
+    needs none of the check reports its certification record names, nor the
+    UK national build's three check reports, and the record is checked
+    without what the new files replace. The US source coverage's stored
+    verdict is not read; ``us_source_coverage.json`` and ``stored_inputs.json``
+    stay required, since the checks that recompute from the data read them.
+
     ``data_checks`` false leaves the checks of what the data shows to the
     build, which ran them when it finished and recorded that it did
     (:mod:`microcosm.data.build_checks`): the US critical-target set, the US
@@ -9111,6 +9126,7 @@ def validate_release_dir(
             build_manifest=build_manifest,
             release_manifest=release_manifest,
             failures=failures,
+            commit_checked=True,
         )
 
     if publishes_to_build_folder(release_id):
