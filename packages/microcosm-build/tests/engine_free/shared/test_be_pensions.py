@@ -517,6 +517,27 @@ def _all_but_one_active(documents):
     row["metadata"]["activation_status"] = "parked"
 
 
+def _one_active_and_exempt(documents):
+    rows = documents["precal_references"]["target_references"]
+    row = next(row for row in rows if row["name"].startswith(RESIDENTS))
+    selection = documents["reference_selection"]["resources"]["precal_references"]
+    selection["exempt"].append(
+        {"name": row["name"], "activation_status": "active", "reason": "test"}
+    )
+
+
+def _one_without_a_status(documents):
+    rows = documents["precal_references"]["target_references"]
+    row = next(row for row in rows if row["name"].startswith(PENSIONERS))
+    del row["metadata"]["activation_status"]
+
+
+def _an_empty_constant(documents):
+    parked = json.loads(builder.LEGAL_PENSIONS.read_text())
+    parked["constants"]["tail_exponent"]["value"] = None
+    builder.LEGAL_PENSIONS.write_text(json.dumps(parked))
+
+
 def _version_four(documents):
     documents["donor_profile"]["version"] = 4
 
@@ -543,6 +564,9 @@ def _receipt_off(documents):
     ("change", "message"),
     [
         (_all_but_one_active, "72 pension rate rows switch together"),
+        (_one_active_and_exempt, "72 pension rate rows switch together"),
+        (_one_without_a_status, "must state activation_status"),
+        (_an_empty_constant, r"wait for .*json: \['tail_exponent'\]"),
         (_version_four, "no donor profile below version 5 writes.*is version 4"),
         (_jobs_off, "needs the pay step and the job step"),
         (_receipt_off, "72 rate rows must be active too"),
@@ -681,13 +705,22 @@ def test_men_and_women_cannot_trade_rows(facts, generated):
         builder.check_pension_rows(references, inventory)
 
 
-@pytest.mark.parametrize("fault", ["another sex", "a member short", "abroad"])
+@pytest.mark.parametrize("fault", list(_FAULTS))
 def test_the_builder_checks_what_each_rate_row_reads(monkeypatch, tmp_path, fault):
     documents = on.turn_pensions_on(monkeypatch, tmp_path)
     name, change = _FAULTS[fault]
     rows = documents["precal_references"]["target_references"]
     change(next(row for row in rows if row["name"] == name))
     with pytest.raises(ValueError, match=f"{name} doesn't read its own cell"):
+        builder.documents()
+
+
+def test_the_builder_refuses_men_and_women_who_trade_rows(monkeypatch, tmp_path):
+    documents = on.turn_pensions_on(monkeypatch, tmp_path)
+    rows = documents["precal_references"]["target_references"]
+    names = [row["name"] for row in rows]
+    _swap(rows, names.index(_WOMEN_BE1), names.index(_MEN_BE1))
+    with pytest.raises(ValueError, match="doesn't read its own cell"):
         builder.documents()
 
 
