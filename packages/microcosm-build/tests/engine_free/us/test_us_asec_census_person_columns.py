@@ -80,6 +80,12 @@ _ISSUE_454_ADDED = frozenset(
 #: unmarried-partner flag. It was never part of the #720 offline fix.
 _ISSUE_38_ADDED = frozenset({"PERRP"})
 
+#: Survivor income by source and financial assistance, for the
+#: ``eligibility_inputs`` stage. No pinned H5 carries them either.
+_SURVIVOR_AND_ASSISTANCE_ADDED = frozenset(
+    {"FIN_VAL", "SRVS_VAL", "SUR_SC1", "SUR_SC2", "SUR_VAL1", "SUR_VAL2"}
+)
+
 #: H5 row order differs from the member's, so a positional copy would fail.
 _H5_ORDER = [3, 0, 7, 5, 1, 6, 2, 4]
 
@@ -393,6 +399,13 @@ def test_the_review_places_every_offline_fix_column_exactly_once():
     assert beyond <= restored
     assert beyond.isdisjoint(_RECEIPT_720_ADDED)
     assert (restored - beyond) | not_restored == (
+        _RECEIPT_720_ADDED
+        | _ISSUE_454_ADDED
+        | _ISSUE_38_ADDED
+        | _SURVIVOR_AND_ASSISTANCE_ADDED
+    )
+    assert _SURVIVOR_AND_ASSISTANCE_ADDED <= restored
+    assert _SURVIVOR_AND_ASSISTANCE_ADDED.isdisjoint(
         _RECEIPT_720_ADDED | _ISSUE_454_ADDED | _ISSUE_38_ADDED
     )
     assert _ISSUE_454_ADDED <= restored

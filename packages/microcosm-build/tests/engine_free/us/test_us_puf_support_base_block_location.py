@@ -625,6 +625,7 @@ def test_staged_export_records_rule_and_seed_in_summary_and_attrs(
             "weights_audit": {"passed": True},
             "puf_tax_detail_tail_bounds": [],
             "survey_rental_map": {},
+            "survivor_income_by_source": {},
         },
         builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: {},
         "household_location_assignment": {

@@ -1360,7 +1360,8 @@ class TestBaseStageSourceClosure:
     #: (microcosm #454): the meps_esi_premiums stage's coverage, employment
     #: and employer-size fields; and PERRP (microcosm #38), the
     #: relationship_inputs stage's expanded relationship to the reference
-    #: person.
+    #: person; and survivor income by source with financial assistance, which
+    #: the eligibility_inputs stage reads.
     CENSUS_PERSON_RESTORED_COLUMNS = frozenset(
         {
             "NOW_OWNGRP",
@@ -1370,6 +1371,12 @@ class TestBaseStageSourceClosure:
             "PEMLR",
             "NOEMP",
             "PERRP",
+            "FIN_VAL",
+            "SRVS_VAL",
+            "SUR_SC1",
+            "SUR_SC2",
+            "SUR_VAL1",
+            "SUR_VAL2",
         }
     )
 

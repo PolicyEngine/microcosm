@@ -58,7 +58,6 @@ If an NZ resource starts failing here, ask the NZ hub before exempting it.
 
 from __future__ import annotations
 
-import ast
 import importlib
 import inspect
 import json
@@ -230,10 +229,7 @@ def test_every_dotted_microcosm_symbol_resolves(country: str) -> None:
         ),
         (
             "us",
-            {
-                "microcosm.build.us_runtime.asec_pool.load_asec_h5_tables",
-                "microcosm.build.us_runtime.asec_pool._prepare_year_input",
-            },
+            {"microcosm.build.us_runtime.asec_pool.load_asec_h5_tables"},
         ),
     ],
 )
@@ -3720,23 +3716,28 @@ def _known_gaps() -> dict[str, dict[str, object]]:
     return package_payloads("us")["ecps_parity_known_gaps.json"]["known_gaps"]
 
 
-#: Each US known gap whose build contract names Census person columns that
-#: the reviewed restore leaves out.
-_UNRESTORED_GAP_COLUMNS = {
-    "financial_assistance": ("FIN_VAL", "FIN_YN", "I_FINVAL"),
-    "survivor_benefits": ("SRVS_VAL",),
-}
-
-
-@pytest.mark.parametrize(("gap", "columns"), sorted(_UNRESTORED_GAP_COLUMNS.items()))
-def test_a_known_gap_names_columns_the_census_restore_leaves_out(
-    gap: str, columns: tuple[str, ...]
-) -> None:
-    contract = _known_gaps()[gap]["evidence"]["hermetic_build_contract"]
-    assert "microcosm.build.us_runtime.asec_pool._prepare_year_input" in contract
-    for column in columns:
-        assert column in contract
-        assert column not in ASEC_CENSUS_PERSON_COLUMN_NAMES
+def test_survivor_income_and_outside_help_read_restored_columns() -> None:
+    # Both were known gaps while the pinned H5 files alone fed the build. The
+    # Census person files carry the columns, and the restore appends them.
+    (stage,) = [
+        item
+        for item in package_payloads("us")["source_stages.json"]["stages"]
+        if item["stage"] == "eligibility_inputs"
+    ]
+    (artifact,) = stage["artifacts"]
+    for gap, columns in (
+        ("financial_assistance", ("FIN_VAL",)),
+        (
+            "survivor_benefits",
+            ("SRVS_VAL", "SUR_SC1", "SUR_SC2", "SUR_VAL1", "SUR_VAL2"),
+        ),
+    ):
+        assert gap not in _known_gaps()
+        assert gap in stage["outputs"]
+        assert gap in stage["nonnegative_outputs"]
+        for column in columns:
+            assert column in ASEC_CENSUS_PERSON_COLUMN_NAMES
+            assert column in artifact["locator"]
 
 
 def test_the_unmarried_partner_flag_reads_restored_perrp() -> None:
@@ -3814,20 +3815,3 @@ def test_the_relationship_fallback_never_emits_code_13(
     kept, kept_source = asec_pool._with_relationship_recode(with_source)
     assert kept is with_source
     assert kept_source == "source:A_EXPRRP"
-
-
-def test_the_known_gaps_name_functions_the_puf_support_tool_defines() -> None:
-    tool = REPOSITORY_ROOT / "tools/build_us_puf_support_base.py"
-    module = ast.parse(tool.read_text(encoding="utf-8"))
-    defined = {
-        node.name: node for node in module.body if isinstance(node, ast.FunctionDef)
-    }
-    named = ("_parse_args", "_pooled_asec_sources_from_args", "_asec_sources_from_args")
-    contract = _known_gaps()["financial_assistance"]["evidence"][
-        "hermetic_build_contract"
-    ]
-    assert all(name in contract for name in named)
-    assert set(named) <= set(defined)
-    assert '"--asec-h5"' in ast.get_source_segment(
-        tool.read_text(encoding="utf-8"), defined["_parse_args"]
-    )

@@ -1106,14 +1106,57 @@ def test_default_baseline_level_specs_concatenates(monkeypatch, tmp_path):
     monkeypatch.setattr(rv, "_federal_eitc_by_state_config_path", lambda: fed)
     monkeypatch.setattr(rv, "_state_spm_poverty_levels_config_path", lambda: spm)
     specs = rv.default_baseline_level_specs()
-    assert [s.id for s in specs] == ["soi_x", "state_y", "fed_eitc_z", "spm_w"]
+    assert [s.id for s in specs] == [
+        "soi_x",
+        "cps_financial_assistance",
+        "state_y",
+        "fed_eitc_z",
+        "spm_w",
+    ]
     assert specs[0].category == "IRS SOI actual"
-    assert specs[1].category == "State program actual"
-    assert specs[2].category == "Federal EITC by state"
-    assert specs[2].state == "VA"
-    assert specs[3].category == "Census state SPM"
-    assert specs[3].statistic == "rate"
-    assert specs[3].mask_variable == "is_child"
+    assert specs[1].category == "Census CPS published total"
+    assert specs[2].category == "State program actual"
+    assert specs[3].category == "Federal EITC by state"
+    assert specs[3].state == "VA"
+    assert specs[4].category == "Census state SPM"
+    assert specs[4].statistic == "rate"
+    assert specs[4].mask_variable == "is_child"
+
+
+@pytest.mark.parametrize("carried", [44.0e9, 0.0])
+def test_outside_help_is_reported_against_census_published_total(carried):
+    """The row reports and stops nothing: a file far off, or one built before
+    the item was fetched, gets its number beside Census's."""
+
+    from microcosm.build.us_runtime.reform_validation import cps_income_level_specs
+
+    (level,) = cps_income_level_specs()
+    # PINC-08 for 2024: 3,514 thousand people at a mean of $11,370.
+    assert level.benchmark_value == pytest.approx(39.954e9, rel=1e-4)
+    assert level.variable == "financial_assistance"
+    payload = reform_validation_payload(
+        (),
+        period=2024,
+        simulate=lambda reform: _FakeSim({"financial_assistance": carried}),
+        baseline_levels=(level,),
+    )
+    (row,) = payload["reforms"]
+    assert row["microcosm"]["baseline_total"] == carried
+    assert row["jct"]["score"] == level.benchmark_value
+    assert row["jct"]["score_type"] == "approximation"
+    assert row["in_sample"] is False
+
+
+def test_no_calibration_target_reads_outside_help():
+    from importlib.resources import files
+
+    package = files("microcosm.build.us")
+    for name in (
+        "fiscal_target_references.json",
+        "fiscal_target_registers.json",
+        "local_target_construction.json",
+    ):
+        assert "financial_assistance" not in package.joinpath(name).read_text()
 
 
 def test_shipped_state_program_configs_are_well_formed():

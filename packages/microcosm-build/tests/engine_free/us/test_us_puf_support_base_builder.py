@@ -563,6 +563,66 @@ class TestBaseBuildWeightsAudit:
             record
         ]
 
+    def test_survivor_pensions_reach_the_survey_half_after_finalization(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ) -> None:
+        """The copies' pension lines start from the survey half's, so the chain
+        must finalize before a survivor's pension is added there."""
+
+        builder = _load_support_builder_module()
+        lines = (
+            "taxable_private_pension_income",
+            "tax_exempt_private_pension_income",
+            "taxable_public_pension_income",
+            "tax_exempt_public_pension_income",
+            "taxable_federal_pension_income",
+            "estate_income",
+        )
+        finalized: list[Frame] = []
+
+        def fake_finalize(frame, _directory, *, tail_bound_diagnostics, **_records):
+            assert (frame.table("person")[list(lines)] == 1 / 3).all(axis=None)
+            finalized.append(frame)
+            return frame, "design"
+
+        monkeypatch.setattr(builder, "finalize_primary_puf_qrf_chain", fake_finalize)
+        expanded = clone_us_frame_for_puf_support(
+            _minimal_us_puf_support_frame().with_columns(
+                "person",
+                RNT_VAL=[1, 2, 3],
+                rental_income=[1.0, 2.0, 3.0],
+                taxable_interest_income=[0.0] * 3,
+                short_term_capital_gains=[0.0] * 3,
+                **{line: [1 / 3] * 3 for line in lines},
+                FIN_VAL=[0, 0, 500],
+                SRVS_VAL=[10_000, 4_000, 0],
+                SUR_SC1=[2, 8, 0],
+                SUR_SC2=[0, 0, 0],
+                SUR_VAL1=[10_000, 4_000, 0],
+                SUR_VAL2=[0, 0, 0],
+            )
+        )
+        with _stage_check_run(builder, tmp_path):
+            result, metadata = builder._qrf_finalization_stage(
+                SimpleNamespace(checkpoint_dir=tmp_path), expanded
+            )
+
+        assert len(finalized) == 1
+        person = result.table("person").set_index("person_id").sort_index()
+        copy = person["person_support_clone_index"].eq(1)
+        for line, added in {
+            "taxable_public_pension_income": [5_900.0, 0, 0],
+            "tax_exempt_public_pension_income": [4_100.0, 0, 0],
+            "taxable_federal_pension_income": [5_900.0, 0, 0],
+            "estate_income": [0, 4_000.0, 0],
+        }.items():
+            np.testing.assert_allclose(person.loc[~copy, line] - 1 / 3, added)
+        assert (person.loc[copy, list(lines)] == 1 / 3).all(axis=None)
+        assert metadata["survivor_income_by_source"]["applied"] is True
+        json.dumps(metadata)
+
     @pytest.mark.parametrize("staged", [False, True])
     def test_capital_gains_tail_stage_writes_and_binds_manifest(
         self,
@@ -951,7 +1011,12 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
     assert set(mappings) == {
-        "A_LFSR", "ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"
+        "A_LFSR",
+        "ED_VAL",
+        "LKWEEKS",
+        "PAW_TYP",
+        "PEN_VAL1",
+        "PEN_VAL2",
     }
     assert all(
         mapping["operation"] == "exact_source_join"
@@ -2735,6 +2800,7 @@ def test_staged_export_serializes_e01000_reconciliation(
             "weights_audit": {"passed": True},
             "puf_tax_detail_tail_bounds": [],
             "survey_rental_map": {},
+            "survivor_income_by_source": {"applied": False},
         },
         builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: tail,
         "congressional_district_assignment": {"congressional_district_assignment": {}},
@@ -2745,6 +2811,7 @@ def test_staged_export_serializes_e01000_reconciliation(
 
     summary = json.loads(Path(result["summary_path"]).read_text())
     assert summary["puf_e01000_reconciliation"] == receipt
+    assert summary["survivor_income_by_source"] == {"applied": False}
     assert captured["basis"] is basis
     assert captured["tail"] is tail
     assert captured["frame_columns"] == {
@@ -3465,6 +3532,11 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         "with_us_survey_rental_on_line_26",
         lambda frame, *, diagnostics: "rental-mapped",
     )
+    monkeypatch.setattr(
+        builder,
+        "with_us_survivor_income_by_source",
+        lambda frame, *, diagnostics: {"rental-mapped": "survivors-routed"}[frame],
+    )
 
     def fake_capital_gains_tail(args, frame, *, donor=None):
         capital_gains_tail_calls.append((frame, donor))
@@ -3765,7 +3837,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     with pytest.raises(SystemExit, match=failure_message):
         builder.main()
 
-    assert capital_gains_tail_calls == [("rental-mapped", None)]
+    assert capital_gains_tail_calls == [("survivors-routed", None)]
     assert capital_gain_distributions_calls == ["capital-gains-tail"]
     assert qbi_reconciliation_calls == ["capital-gain-distributions"]
     if failing_gate == "wic_claim":

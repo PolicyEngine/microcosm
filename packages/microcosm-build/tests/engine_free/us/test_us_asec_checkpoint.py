@@ -181,6 +181,12 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["PEN_SC2"] = np.asarray([0, 0], dtype=np.int64)
     tables["person"]["PEN_VAL1"] = [0.0, 12_000.0]
     tables["person"]["PEN_VAL2"] = [0.0, 0.0]
+    tables["person"]["FIN_VAL"] = np.asarray([3_000, 0], dtype=np.int64)
+    tables["person"]["SRVS_VAL"] = np.asarray([0, 7_000], dtype=np.int64)
+    tables["person"]["SUR_SC1"] = np.asarray([0, 6], dtype=np.int64)
+    tables["person"]["SUR_SC2"] = np.asarray([0, 0], dtype=np.int64)
+    tables["person"]["SUR_VAL1"] = np.asarray([0, 7_000], dtype=np.int64)
+    tables["person"]["SUR_VAL2"] = np.asarray([0, 0], dtype=np.int64)
     return Frame(
         tables,
         source.schema,
@@ -275,6 +281,12 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
         "PERIDNUM",
         "PERRP",
         "source_year",
+        "FIN_VAL",
+        "SRVS_VAL",
+        "SUR_SC1",
+        "SUR_SC2",
+        "SUR_VAL1",
+        "SUR_VAL2",
     ),
 )
 def test_raw_loader_rejects_missing_input_complete_source_column(
@@ -314,6 +326,8 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("PNSN_VAL", [0.0, 12_001.0], "PEN_VAL1 \\+ PEN_VAL2 must equal PNSN_VAL"),
         ("PERRP", [40, 39], "PERRP must be complete integers"),
         ("PERRP", [40.0, np.nan], "PERRP must be complete integers"),
+        ("FIN_VAL", [3_000.0, np.nan], "FIN_VAL must be complete integers"),
+        ("SUR_VAL1", [0, 0.5], "SUR_VAL1 must be complete integers"),
     ),
 )
 def test_raw_loader_rejects_invalid_input_complete_source_values(

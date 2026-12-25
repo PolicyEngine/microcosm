@@ -40,7 +40,10 @@ from microcosm.build.gate_battery import (
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import battery_bindings
 from microcosm.build.us_runtime.battery_bindings import (
+    FRAME,
     US_CHECK_SPECS,
+    USCheckBinding,
+    USGateSpec,
     declared_value,
     resolve_reference,
     us_declared_thresholds,
@@ -811,6 +814,41 @@ def test_the_infant_support_binding_passes_every_argument(tmp_path, period) -> N
         90.0 if period == 2023 else 100.0
     )
     assert outcome.result.details["starting_age_0_effective_sample_size"] == 2.0
+
+
+def _known_gap_names(frame: Frame) -> tuple[str, ...]:
+    return tuple(frame.table("person").columns)
+
+
+def test_a_frame_argument_is_read_from_the_file_the_check_grades() -> None:
+    spec = USGateSpec(
+        check="us_stand_in",
+        legacy_name="stand_in",
+        gate="tool:gate",
+        positional=(FRAME,),
+        frame_arguments={"known_gaps": f"{__name__}:_known_gap_names"},
+    )
+    assert spec.references == ("tool:gate", f"{__name__}:_known_gap_names")
+    seen = []
+
+    def gate(frame, *, known_gaps):
+        seen.append((frame, known_gaps))
+        return GateResult(name="stand_in", passed=True)
+
+    binding = USCheckBinding(spec, tool={"gate": gate})
+    frame = _infant_frame([1.0], infants=1)
+    assert binding.requires_frame({})
+    assert binding.evaluate(EvidenceContext(frame=frame), {}).name == "us_stand_in"
+    assert seen == [(frame, _known_gap_names(frame))]
+    with pytest.raises(ValueError, match="two sources"):
+        replace(spec, arguments={"known_gaps": FRAME})
+    with pytest.raises(ValueError, match="both evidence and thresholds"):
+        replace(spec, parameters=frozenset({"known_gaps"}))
+    with pytest.raises(ValueError, match="unresolved references"):
+        USCheckBinding(
+            replace(spec, frame_arguments={"known_gaps": f"{__name__}:_misspelt"}),
+            tool={"gate": gate},
+        )
 
 
 def test_only_a_mapping_gate_takes_a_failure_line_maker() -> None:
