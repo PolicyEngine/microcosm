@@ -171,7 +171,7 @@ OFF_DOMAIN_BASE_RATE = 0.06
 # - One rate serves every age and State.
 # - They are not on one curve with the engine's price response, which decides
 #   while some credit is left. A small cut in the credit doesn't remove a unit
-#   that these rates keep, but a cut that leaves a small credit can: such a
+#   that these rates keep, but a large cut that leaves some credit can: such a
 #   policy can keep fewer units than no credit at all. This holds over 400%,
 #   and at 300% to 400%, where the larger of 0.52 and the price response
 #   applies and the gap can be wider still.
@@ -1645,8 +1645,8 @@ def derive_us_aca_price_response_inputs(
     # can stay, so takes_up_sub keeps out every unit that refused one. The draw
     # is the one the engine compares with p_ref * exp(-dq) when a credit
     # shrinks, so both rules keep the front of one queue, and a small cut doesn't
-    # remove a unit that this rule keeps. A cut that leaves a small credit can
-    # (see the limits above the rates).
+    # remove a unit that this rule keeps. A large cut that leaves some credit
+    # can (see the limits above the rates).
     full_share = np.clip(
         slcsp_f32 / magi_floor_f32, np.float32(0.0), np.float32(1.0)
     ).astype(np.float32)

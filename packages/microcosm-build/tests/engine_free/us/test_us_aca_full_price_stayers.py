@@ -249,8 +249,8 @@ def test_units_that_report_the_coverage_stay_first() -> None:
 def test_every_stayer_also_survives_a_small_cut_in_the_engine() -> None:
     """``effective_takes_up_aca`` keeps the takers with a draw below
     ``p_ref * exp(-dq)`` when a credit shrinks. Nobody who leaves on a small
-    cut is among those who stay without any credit. A cut that leaves only a
-    small credit can send more away than this rule does."""
+    cut is among those who stay without any credit. A large cut that
+    leaves some credit can send more away than this rule does."""
 
     out = derive_us_aca_price_response_inputs(_units(**AT_400_500))
 
