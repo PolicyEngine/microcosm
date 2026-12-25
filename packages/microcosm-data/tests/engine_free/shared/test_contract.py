@@ -8360,6 +8360,46 @@ def test_us_table_1_4_dollar_rows_have_exactly_one_bound() -> None:
         assert requirement.max_abs_relative_error > blanket.max_abs_relative_error
 
 
+def test_us_contract_holds_the_national_rental_income_row() -> None:
+    """microcosm#2254: a release at 3.1 times its rental income target fails,
+    and one near it passes. The tax year 2022 row of earlier releases isn't
+    held, and neither is a release without the row."""
+    from microcosm.data.us_critical_targets import US_CRITICAL_TARGET_FIT_REQUIREMENTS
+
+    (requirement,) = [
+        item
+        for item in US_CRITICAL_TARGET_FIT_REQUIREMENTS
+        if item.requirement_id == "rental_royalty_income_amount"
+    ]
+    (name,) = requirement.names
+
+    def failures_for(*rows: tuple[str, float, float]) -> list[str]:
+        failures: list[str] = []
+        contract._check_us_critical_target_fit(
+            {
+                "targets": [
+                    {
+                        "name": row_name,
+                        "target": target,
+                        "final_estimate": final_estimate,
+                        "relative_error": (final_estimate - target) / target,
+                    }
+                    for row_name, target, final_estimate in rows
+                ]
+            },
+            failures,
+        )
+        return [line for line in failures if "rental_royalty_income" in line]
+
+    target = 84_957_000_000.0
+    (failure,) = failures_for((name, target, 264_848_000_000.0))
+    assert "exceeding 0.25" in failure
+    assert failures_for((name, target, 100_000_000_000.0)) == []
+    assert failures_for() == []
+    earlier = name.replace("ty2023", "ty2022")
+    assert failures_for((earlier, 95_950_000_000.0, 275_819_000_000.0)) == []
+
+
 def test_us_contract_holds_the_partnership_loss_row_to_its_interim_bound() -> None:
     """Ruling of 15 December 2026 (microcosm#2088). Fixed examples: the 5%
     sample of the build at d005d5cfe (-44.9%) passes, the current release's

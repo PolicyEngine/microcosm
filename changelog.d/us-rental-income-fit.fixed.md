@@ -1,0 +1,1 @@
+A full US national build now stops when its rental and royalty income misses the IRS total for 2023 by more than 25%. Three national files since 27 November passed every check with 2.6 to 3.1 times the IRS total (microcosm#2254). When the publication contract checks a release's data, it applies the same limit to a release that has the 2023 row.
