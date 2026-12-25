@@ -123,28 +123,63 @@ OFF_DOMAIN_BASE_RATE = 0.06
 # Full-price stayers (microcosm#2373). Some tax units buy a Marketplace plan
 # with a premium tax credit in 2024 and have no credit in a later year. The
 # two rates below are the shares of them that stay in the Marketplace at full
-# price, by 2024 income. Each is
+# price, by 2024 income. No source publishes them. They are worked out from a
+# fall between 2025 and 2026 and a share for 2022. Each is
 #
 #     1 - (fall in plan selections, 2025 to 2026) / (share who had a credit).
 #
 # The falls come from CMS's open enrollment state-level public use files, plan
 # selections by income, 2025 and 2026
 # (https://www.cms.gov/files/zip/2025-oep-state-level-public-use-file.zip, and
-# the same address with 2026). They cover the 45 States and D.C. that report
-# these incomes in both years; Colorado, Connecticut, Kentucky, Minnesota and
-# New York are left out. The shares who had a credit come from the Treasury's
+# the same address with 2026). They cover 45 States and D.C. Connecticut,
+# Minnesota and New York are left out because they report these incomes as
+# "other" in 2026 (CMS's 2026 open enrollment report, note 11), and Colorado
+# and Kentucky because their counts, down 97%, look the same. CMS suppresses
+# the 2026 count at 400% to 500% for D.C. and Rhode Island (660 and 2,041 in
+# 2025), and the sums take it as zero. Without those two the fall is 38.6%,
+# and the rate still rounds to 0.52. The shares who had a credit come from the Treasury's
 # Office of Tax Analysis, "Characteristics of Individuals with Marketplace
 # Coverage in Households with Incomes Over 400% of the Federal Poverty Level
 # (FPL) in 2022", 7 January 2025, tables 1 to 3
 # (https://home.treasury.gov/system/files/131/Marketplace-Coverage-over-400pct-of-Poverty-2022-01072025.pdf),
 # worked out from its rounded percentages.
 #
-# Limits. The rates assume that nobody without a credit left, though premiums
-# rose, so they lean low. One rate serves every age and State. They count
-# sign-ups, not paid coverage. They can lie above the engine's price response
-# to losing almost all of a credit, so a policy that leaves such a unit a very
-# small credit can keep fewer units than these rates keep with none. The
-# long-run home for this rule is policyengine-us, which knows each year's
+# The base. These are the rates at which people who had a credit stay. The
+# build has too many such people over 400% of the poverty line, because it
+# gives credit takers the income mix that CMS reports for all sign-ups
+# (us_aca_fpl_fill_propensity): 7.28% of 19,743,689, or 1.44 million, where
+# CMS counts 1.50 million sign-ups of every kind. By that design, not
+# measured on a file, the rates take out about 619,000 people over 400%, and
+# CMS's falls on its own 2024 counts are about 423,000. So a file will show
+# too large a fall in 2026 until the income mix is mended. CMS's falls alone,
+# as if everybody over 400% had a credit, would give 0.61 at 400% to 500% and
+# 0.80 above 500%. Those are rates for the whole group, not for the people who
+# lose a credit, so they aren't used here.
+#
+# A check. Covered California followed the same members ("Many Californians Go
+# Uninsured after Expiration of Federal Enhanced Tax Credits", August 2026,
+# figure 2,
+# https://hbex.coveredca.com/data-research/library/Renewal%20Terminations%20Brief.pdf).
+# Of its renewing members, 12% dropped out in 2025 and 27% in 2026 at 400% to
+# 600% of the poverty line, and 11% and 19% at 600% and over. So 0.73 and 0.81
+# stayed, the usual turnover included. That is one State, not a national rate.
+#
+# Limits.
+# - As a measure of sign-ups the rates probably lean low: they assume that
+#   nobody without a credit left, though premiums rose. As a measure of paid
+#   coverage the direction isn't known.
+# - One rate serves every age and State.
+# - They are not on one curve with the engine's price response, which decides
+#   while some credit is left. A small cut in the credit doesn't remove a unit
+#   that these rates keep, but a cut that leaves a small credit can: such a
+#   policy can keep fewer units than no credit at all. This holds over 400%,
+#   and at 300% to 400%, where the larger of 0.52 and the price response
+#   applies and the gap can be wider still.
+# - A unit's place in the queue is the middle of its weight in its State and
+#   band. The only taker in a cell is therefore at 0.50: it always stays at
+#   0.52 and 0.61, and always leaves where the rate is under 0.50. This
+#   matters for small samples and small areas.
+# The long-run home for this rule is policyengine-us, which knows each year's
 # income: when it moves there, retire the yes that this module gives to units
 # with a 2024 credit.
 
@@ -157,16 +192,18 @@ FULL_PRICE_STAY_RATE_400_500 = 0.52
 #: 0.57 x 2,144,000 / (0.68 x 3,563,600) = 0.504 had a credit.
 FULL_PRICE_STAY_RATE_GT_500 = 0.61
 #: The engine's price response of subsidized take-up (effective_takes_up_aca),
-#: which gives the stay rate where nothing was measured. The three values are
-#: policyengine-us's, in gov.simulation.aca_take_up_price_response.
-#: net_premium_share_semi_elasticity: Finkelstein, Hendren and Shepard,
-#: American Economic Review 109(4), 2019.
+#: which gives the stay rate where CMS and Treasury counts give none. The three
+#: values are policyengine-us's calibration, in
+#: gov.simulation.aca_take_up_price_response. The papers named here are the
+#: ones it cites, not the source of the exact values.
+#: net_premium_share_semi_elasticity: policyengine-us cites Finkelstein,
+#: Hendren and Shepard, American Economic Review 109(4), 2019.
 PRICE_RESPONSE_NET_PREMIUM_SHARE = 3.5
-#: coshare_semi_elasticity, in the same folder: Tebaldi, Review of Economic
-#: Studies 92(1), 2025.
+#: coshare_semi_elasticity, in the same folder: policyengine-us cites Tebaldi,
+#: Review of Economic Studies 92(1), 2025.
 PRICE_RESPONSE_COSHARE = 1.5
-#: zero_premium_retention_bonus, in the same folder: Drake and Anderson,
-#: Health Affairs 39(1), 2020.
+#: zero_premium_retention_bonus, in the same folder: policyengine-us cites
+#: Drake and Anderson, Health Affairs 39(1), 2020.
 PRICE_RESPONSE_ZERO_PREMIUM = 0.18
 #: Minimum on-domain tax-unit row count per (state_fips, aca_fpl_band) cell
 #: before falling back to the achieved national FPL-band rate.
@@ -1167,16 +1204,16 @@ def us_aca_full_price_stay_rate(
     ``unknown``), ``full_share`` the full benchmark premium as a share of MAGI,
     and ``s_ref`` and ``f_ref`` the 2024 net premium share and co-share.
 
-    - Above 500% and at 400% to 500% of the poverty line, the rates measured
-      from CMS and Treasury data (:data:`FULL_PRICE_STAY_RATE_GT_500`,
+    - Above 500% and at 400% to 500% of the poverty line, the rates worked out
+      from CMS and Treasury counts (:data:`FULL_PRICE_STAY_RATE_GT_500`,
       :data:`FULL_PRICE_STAY_RATE_400_500`).
     - Under 300%, or where the band is unknown, the engine's price response to
       losing the whole credit: the net premium share rises to ``full_share``,
       the co-share to 1, and a zero-dollar premium becomes a positive one.
     - At 300% to 400%, the larger of the 400% to 500% rate and that price
-      response. This is inferred, not measured: a family there that loses a
-      little mostly stays, and one that loses a lot has usually crossed 400%,
-      where the rate was measured.
+      response. This is inferred, not worked out from counts: a family there
+      that loses a little mostly stays, and one that loses a lot has usually
+      crossed 400%, where the 0.52 comes from.
     """
     bands = np.asarray(bands, dtype=object)
     full_share = np.asarray(full_share, dtype=np.float64)
@@ -1190,7 +1227,7 @@ def us_aca_full_price_stay_rate(
     price_response = np.exp(-dq)
     rate = np.where(
         bands == "300_400",
-        # INFERRED, not measured (see above).
+        # INFERRED, not worked out from counts (see above).
         np.maximum(FULL_PRICE_STAY_RATE_400_500, price_response),
         price_response,
     )
@@ -1607,9 +1644,9 @@ def derive_us_aca_price_response_inputs(
     # Full-price stayers (microcosm#2373). Only units that take a 2024 credit
     # can stay, so takes_up_sub keeps out every unit that refused one. The draw
     # is the one the engine compares with p_ref * exp(-dq) when a credit
-    # shrinks, so both rules keep the front of one queue. With a draw of its
-    # own here, a unit that leaves on a small cut could come back on a large
-    # one.
+    # shrinks, so both rules keep the front of one queue, and a small cut doesn't
+    # remove a unit that this rule keeps. A cut that leaves a small credit can
+    # (see the limits above the rates).
     full_share = np.clip(
         slcsp_f32 / magi_floor_f32, np.float32(0.0), np.float32(1.0)
     ).astype(np.float32)

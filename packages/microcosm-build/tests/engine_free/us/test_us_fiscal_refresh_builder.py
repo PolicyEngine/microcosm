@@ -10744,6 +10744,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_with_aca_outputs,
     )
     monkeypatch.setattr(
+        builder,
+        "us_aca_full_price_stayers",
+        lambda tax_unit: np.zeros(len(tax_unit), dtype=bool),
+    )
+    monkeypatch.setattr(
         builder, "_with_aca_2024_unchanged", lambda frame, **_options: (frame, {})
     )
     monkeypatch.setattr(

@@ -349,22 +349,24 @@ def _release_frame(
 
 
 def test_the_release_comparison_sets_back_a_stayer_without_a_2024_credit() -> None:
-    """Units 10 and 20 hold a yes. Since the ACA stage, a later stage has left
-    unit 20 with an income far above any credit."""
+    """Units 10, 20 and 40 hold a yes. Since the ACA stage, a later stage has
+    left unit 20 with an income far above any credit. Unit 40 is the adult of
+    60 in Florida at 450% of the poverty line, with a credit in 2024 and none
+    in 2026: it would lose its yes if the comparison read 2026."""
 
     builder = _load_builder_module()
     frame = _release_frame(
-        person_tax_unit=[10, 20, 30],
-        age=[60.0, 60.0, 40.0],
-        income=[40_000.0, 400_000.0, 30_000.0],
-        yes=[True, True, False],
+        person_tax_unit=[10, 20, 30, 40],
+        age=[60.0, 60.0, 40.0, 60.0],
+        income=[40_000.0, 400_000.0, 30_000.0, 65_610.0],
+        yes=[True, True, False, True],
     )
     stayers = us_aca_full_price_stayers(frame.table("tax_unit"))
-    assert stayers.tolist() == [True, True, False]
+    assert stayers.tolist() == [True, True, False, True]
 
     changes = builder._aca_2024_changes(frame, maximum_microsim_batch_size=1)
 
-    # Unit 10 has its credit, so its yes moves nothing. Unit 20 would be in
+    # Units 10 and 40 have a credit, so their yes moves nothing. Unit 20 would be in
     # the Marketplace with the yes and out without it.
     assert changes.index.tolist() == [20]
     row = changes.loc[20]
@@ -378,10 +380,10 @@ def test_the_release_comparison_sets_back_a_stayer_without_a_2024_credit() -> No
         frame, maximum_microsim_batch_size=None
     )
 
-    assert result.table("tax_unit")[YES].tolist() == [True, False, False]
+    assert result.table("tax_unit")[YES].tolist() == [True, False, False, True]
     assert record == {
-        "tax_units_given_a_yes": 2,
-        "weighted_tax_units_given_a_yes": 1.0 + 2.0,
+        "tax_units_given_a_yes": 3,
+        "weighted_tax_units_given_a_yes": 1.0 + 2.0 + 8.0,
         "tax_units_set_back_to_no": 1,
         "weighted_tax_units_set_back_to_no": 2.0,
     }

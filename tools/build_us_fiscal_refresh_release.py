@@ -6358,6 +6358,32 @@ def _with_full_price_yes_set_to_no(frame: Frame, tax_units: np.ndarray) -> Frame
     return frame.with_columns("tax_unit", takes_up_unsubsidized_aca_marketplace=values)
 
 
+def _with_other_health_insurance_without_stayers(frame: Frame, **options) -> Frame:
+    """``with_us_other_health_insurance_inputs`` on ``frame``, with the
+    full-price stayers' yes hidden from the stage (microcosm#2373).
+
+    The stage subtracts each unit's 2024 Marketplace premium from what its
+    people report, and fits one forest on the result for the PUF support. A
+    stayer that has lost its credit since the ACA stage would be billed the
+    full premium because of its yes, and that would move the premiums of
+    people in other units too, where the 2024 comparison can't see it. So the
+    stage gets the stayers' yes as no, and its result gets every yes back.
+    """
+    tax_unit = frame.table("tax_unit")
+    stayers = us_aca_full_price_stayers(tax_unit)
+    if not stayers.any():
+        return with_us_other_health_insurance_inputs(frame, **options)
+    result = with_us_other_health_insurance_inputs(
+        _with_full_price_yes_set_to_no(frame, stayers), **options
+    )
+    return result.with_columns(
+        "tax_unit",
+        takes_up_unsubsidized_aca_marketplace=tax_unit[
+            "takes_up_unsubsidized_aca_marketplace"
+        ].to_numpy(copy=True),
+    )
+
+
 def _aca_2024_changes(
     frame: Frame, *, maximum_microsim_batch_size: int | None
 ) -> pd.DataFrame:
@@ -23902,7 +23928,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "CHIP, and Medicaid premiums, then imputing the PUF support."
             ),
         )
-    base_frame = with_us_other_health_insurance_inputs(
+    # Without the ACA full-price stayers' yes, which may move no premium
+    # (microcosm#2373).
+    base_frame = _with_other_health_insurance_without_stayers(
         base_frame,
         seed=args.seed,
         time_period=PERIOD,

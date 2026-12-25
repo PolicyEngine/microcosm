@@ -5,7 +5,8 @@ credit, for the years after the credit is gone. Stages after the ACA stage can
 take that credit away, so just before the weights are fitted
 ``_with_aca_2024_unchanged`` compares 2024 with the yes and without it and sets
 the yes back to no where 2024 would move. ``_main`` compares again on the
-export frame. Here a stand-in answers for policyengine-us, and all units are
+export frame. The other-health-insurance stage, which runs before the first
+comparison, never sees a stayer's yes. Here a stand-in answers for policyengine-us, and all units are
 made up; ``engine_scenario/us/test_us_aca_full_price_stayers_engine.py`` runs
 the comparison on the engine.
 """
@@ -340,6 +341,45 @@ def test_a_frame_without_stayers_comes_back_and_runs_no_engine(
 
 
 # ---------------------------------------------------------------------------
+# The other-health-insurance stage
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stayers", [True, False])
+def test_the_premium_stage_never_sees_a_stayers_yes(
+    builder, monkeypatch, stayers: bool
+) -> None:
+    """A stayer that has lost its credit would be billed the full premium for
+    its yes, and the stage's forest would carry that to people in other units.
+    So the stage gets only the buyer's yes, and every yes comes back after."""
+
+    given: list[tuple[set[int], dict[str, object]]] = []
+
+    def stage(frame: Frame, **options: object) -> Frame:
+        given.append((_yes_ids(frame), options))
+        premiums = np.arange(7, dtype=np.float64)
+        return frame.with_columns("person", other_health_insurance_premiums=premiums)
+
+    monkeypatch.setattr(builder, "with_us_other_health_insurance_inputs", stage)
+    frame = _frame(stayers=stayers)
+    options = {"seed": 3, "time_period": 2024}
+
+    result = builder._with_other_health_insurance_without_stayers(frame, **options)
+
+    assert given == [({BUYER}, options)]
+    pd.testing.assert_frame_equal(result.table("tax_unit"), frame.table("tax_unit"))
+    # What the stage wrote is there, and the input frame is as it was.
+    person = result.table("person")
+    assert person["other_health_insurance_premiums"].tolist() == list(range(7))
+    pd.testing.assert_frame_equal(
+        person.drop(columns="other_health_insurance_premiums"), frame.table("person")
+    )
+    pd.testing.assert_frame_equal(
+        frame.table("tax_unit"), _frame(stayers=stayers).table("tax_unit")
+    )
+
+
+# ---------------------------------------------------------------------------
 # 13. Where _main compares
 # ---------------------------------------------------------------------------
 
@@ -383,11 +423,18 @@ def test_main_compares_before_the_fit(builder) -> None:
         _place(statements, "_with_aca_marketplace_source_outputs", "base_frame")
         < _place(statements, "_with_medicaid_take_up_outputs", "base_frame")
         < _place(statements, "_with_snap_state_take_up_outputs", "base_frame")
-        < _place(statements, "with_us_other_health_insurance_inputs", "base_frame")
+        < _place(
+            statements, "_with_other_health_insurance_without_stayers", "base_frame"
+        )
         < _place(statements, "_national_check", "'national.other_health_insurance'")
         < place
         < _place(statements, "_national_check", "'national.esi_premiums'")
         < _place(statements, "_staged_frame_sha256", "base_frame")
+    )
+    # _main never calls the premium stage itself: it would see the stayers' yes.
+    assert not any(
+        _calls(statement, "with_us_other_health_insurance_inputs")
+        for statement in statements
     )
     # The frame the fit gets is the compared one, and the counts reach the
     # release's ACA take-up file.

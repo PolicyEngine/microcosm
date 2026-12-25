@@ -125,6 +125,9 @@ def _yes_ids(units: pd.DataFrame) -> set[int]:
         ("100_150", 20_000.0, 6_000.0, 6_000.0, 0.065, 5e-4, 7),
         # The premium is above income, so its share is clipped at 1.
         ("lt_100", 10_000.0, 20_000.0, 20_000.0, 0.0056, 5e-5, 1),
+        # The premium is below the poverty line, and its share is taken of that
+        # line, as in the engine. As a share of income alone, one would stay.
+        ("lt_100", 8_000.0, 6_000.0, 6_000.0, 0.0462, 5e-5, 5),
     ],
 )
 def test_each_band_keeps_its_share_of_the_queue(
@@ -243,10 +246,11 @@ def test_units_that_report_the_coverage_stay_first() -> None:
     assert _yes_ids(out) == set(range(1, 23)) | set(range(71, 101))
 
 
-def test_every_stayer_also_survives_a_smaller_cut_in_the_engine() -> None:
+def test_every_stayer_also_survives_a_small_cut_in_the_engine() -> None:
     """``effective_takes_up_aca`` keeps the takers with a draw below
-    ``p_ref * exp(-dq)`` when a credit shrinks. Nobody who leaves then is
-    among those who stay without any credit."""
+    ``p_ref * exp(-dq)`` when a credit shrinks. Nobody who leaves on a small
+    cut is among those who stay without any credit. A cut that leaves only a
+    small credit can send more away than this rule does."""
 
     out = derive_us_aca_price_response_inputs(_units(**AT_400_500))
 
@@ -321,6 +325,13 @@ def test_buyers_without_a_credit_are_as_they_were_and_are_not_stayers() -> None:
     found = us_aca_full_price_stayers(without_a_draw)
     assert set(without_a_draw.loc[found, ID]) == set(range(2, 53))
 
+    # A draw of exactly 0 is a draw: the derivation gives it to a unit without
+    # weight that reports the coverage.
+    a_zero_draw = out.copy()
+    a_zero_draw.loc[0, DRAW] = 0.0
+    found = us_aca_full_price_stayers(a_zero_draw)
+    assert set(a_zero_draw.loc[found, ID]) == set(range(1, 53))
+
 
 def test_a_credit_too_small_to_lower_the_coshare_gives_no_yes() -> None:
     """Its co-share rounds to 1, the mark of a unit without a credit, so a yes
@@ -356,7 +367,7 @@ def test_the_order_of_rows_does_not_matter() -> None:
     assert _yes_ids(out) == set(range(1, 53))
 
 
-def test_the_rates_are_the_published_ones() -> None:
+def test_the_rates_follow_from_the_published_counts() -> None:
     assert FULL_PRICE_STAY_RATE_400_500 == 0.52
     assert FULL_PRICE_STAY_RATE_GT_500 == 0.61
     assert PRICE_RESPONSE_NET_PREMIUM_SHARE == 3.5
