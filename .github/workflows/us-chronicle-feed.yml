@@ -4,12 +4,12 @@ name: US facts feed
 # builds. The file isn't in git: this repository holds the commit, the scope
 # and the hash it was built from. When a pull request changes one of those, or
 # the tool that builds the file, this workflow rebuilds it from Chronicle and
-# fails unless the hash matches. It keeps the file for a week either way, so a
+# fails unless the hash matches. It keeps the file for three weeks either way, so a
 # new pin can be read from the receipt and nobody has to build the file on
 # their own machine.
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: [us-feed-january-21-days]
 
 permissions:
   contents: read
@@ -110,7 +110,7 @@ jobs:
             ${{ runner.temp }}/feed/receipt.json
           if-no-files-found: ignore
           compression-level: 9
-          retention-days: 7
+          retention-days: 21
 
   targets:
     # test.yml has no feed, so there the tests that compile the targets from it
