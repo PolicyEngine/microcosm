@@ -263,15 +263,15 @@ telemetry emitter runs in a session of its own and ends by itself once the
 build has. The launch it prints has the option the step left unfinished needs
 (`--retry-spine`, `--retry-national` or `--re-resolve-reference`), or none for
 a step that starts again by itself. A step an earlier launch left marked
-running counts only when this launch was given its option and never reached
-it: then that option is passed on. A stop while the certify step assembles
+running counts only when this launch was given its option and did not run
+the step: then that option is passed on. A stop while the certify step assembles
 the release prints first what it had assembled: the release folder
 `releases/microcosm-uk-2024-25-national` and the calibration weights in
 `artifacts/`, as they exist, each as a path on the volume. Certification
 refuses to write over them. The volume is a version 1 volume, on which
-`modal volume cp -r` fails, so keep a copy of each on the Mac, in a new folder,
-and delete it from the volume only once the copy has succeeded. Then launch
-as printed:
+`modal volume cp -r` fails, so copy each to a new folder on the Mac, and
+delete it from the volume only once the copy has succeeded. Then launch as
+printed:
 
 ```bash
 mkdir <local folder>
@@ -285,16 +285,19 @@ certified, and uploaded if you passed `--publish`:
 
 1. Copy back what upload reads, the release folder and `artifacts/`, and the
    build's record: `build/`, with the checks' results and the certification
-   record, `logs/`, `state.json`, `build_record.json` and `cut_receipt.json`.
-   The rest of the build folder, the spine's checkpoints (about 13 GB) and the
-   attempts set aside, stays behind. `modal volume get` names each file after
-   the path below the build folder, and writes into the destination only when
-   it is a folder that exists; it refuses to write over a file already there:
+   record, `diagnostics/`, with the stage-1 comparison, `logs/`, `state.json`,
+   `build_record.json`, `assemble_summary.json` and `cut_receipt.json`. The
+   rest of the build folder stays behind: the comparison build in
+   `reference/`, the spine with its checkpoints (about 13 GB), and the
+   attempts set aside. `modal volume get` names each file after the path
+   below the build folder, and writes into the destination only when it is a
+   folder that exists; it refuses to write over a file already there, and
+   says so for an item the build did not write:
 
    ```bash
    build=cuts/<label>-<sha9>
    mkdir -p ~/microcosm-uk-work/$build
-   for item in releases artifacts build logs state.json build_record.json cut_receipt.json; do
+   for item in releases artifacts build diagnostics logs state.json build_record.json assemble_summary.json cut_receipt.json; do
      modal volume get --env microcosm-uk microcosm-uk-cuts $build/$item ~/microcosm-uk-work/$build
    done
    ```
@@ -304,10 +307,14 @@ certified, and uploaded if you passed `--publish`:
    records, then run the upload preflight on the copy (step 2).
 3. Only then delete the build folder from the volume:
    `modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>`.
-   The verified inputs in `inputs/` and the survey archives in `cache/` can
-   stay there for the next build. When none is planned, delete both the same
-   way (`modal volume rm --env microcosm-uk -r microcosm-uk-cuts inputs`, then
-   `cache`), so no licensed file is left on Modal.
+   Each launch at another commit or with another label made a build folder of
+   its own beside it, with its own spine and comparison build: list them with
+   `modal volume ls --env microcosm-uk microcosm-uk-cuts cuts`, and delete
+   each one no longer needed the same way. The verified inputs in `inputs/`
+   and the survey archives in `cache/` can stay there for the next build.
+   When none is planned, delete `cuts`, `inputs` and `cache` the same way
+   (`modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts`, then
+   `inputs` and `cache`), so no licensed file is left on Modal.
 
 Read a run's receipt:
 

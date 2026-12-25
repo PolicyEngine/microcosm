@@ -546,10 +546,12 @@ def _restart_options(
 
     The option ``step``, this launch's unfinished step, needs; then each
     option this launch was given for a step an earlier launch left marked
-    running and this launch never reached, since that step is still
-    unfinished. An option nobody gave is never added for such a step: the
-    step may be finished (``_unfinished_step``), and ``--re-resolve-reference``
-    would set a finished reference aside.
+    running and this launch did not run: either it never reached the step,
+    which is still unfinished, or it found the step finished and skipped it,
+    and then ``--retry-spine`` and ``--retry-national`` do nothing. An option
+    nobody gave is never added for such a step: the step may be finished
+    (``_unfinished_step``), and ``--re-resolve-reference`` would set a
+    finished reference aside.
     """
 
     options = [RESTART_OPTIONS[step]] if step in RESTART_OPTIONS else []
@@ -603,8 +605,8 @@ def how_to_go_on(
     The launch that goes on, with the options it needs (``_restart_options``):
     only a step started at or after ``container_started_at`` counts as this
     launch's unfinished step (``_unfinished_step``), and of ``given_options``,
-    the options this launch was given, those for steps it never reached are
-    passed on. After a stop in the certification's assembly, first the files
+    the options this launch was given, those for such steps it did not run
+    are passed on. After a stop in the certification's assembly, first the files
     certification refuses to write over, which a person moves aside.
     """
 
@@ -635,8 +637,9 @@ def how_to_go_on(
             listing = "\n".join(f"  {path.relative_to(work)}" for path in assembled)
             return (
                 f"{stopped} Certification had begun to assemble the release, and "
-                "refuses to write over what it assembled, so keep a copy of each "
-                "of these paths on the volume and delete it there "
+                "refuses to write over what it assembled, so copy each of these "
+                "paths from the volume to your machine, then delete it from the "
+                "volume "
                 '(docs/national-build-runbook.md, "Running the UK build on '
                 'Modal"):\n' + listing + "\nThen launch again:\n  " + launch
             )

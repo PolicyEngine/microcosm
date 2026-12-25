@@ -687,11 +687,13 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     assert not _still_running(helper), "the build's process group still runs"
     assert module.volume.commit.called
     printed = capfd.readouterr().out
-    assert (
+    # The whole launch: the reference its stand-in leaves marked running from
+    # before brings no --re-resolve-reference.
+    assert _the_launch_line(printed).strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
         f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish "
         "--retry-spine"
-    ) in printed
+    )
 
 
 def test_the_builds_processes_get_their_grace_period_after_sigterm(
