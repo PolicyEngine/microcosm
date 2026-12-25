@@ -94,7 +94,7 @@ PENSION_TYPES = (NONE, "retirement", "survivor", "retirement_and_survivor", NOT_
 #: A stand-in pension exists only from this age.
 MINIMUM_AGE = 60
 #: How far a numerator may pass its denominator by rounding alone.
-PART_TOLERANCE = 1e-9
+PART_TOLERANCE = 1 / 10**9
 
 _DTYPES = {
     FLAG: {"bool"},
