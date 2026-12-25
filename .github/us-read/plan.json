@@ -1,0 +1,12 @@
+{
+ "pc1": {"count": ["jul1", "jul28", "S", "nov15"], "survey": [2023, 2024]},
+ "pc2": {"count": ["nov27", "N", "F"]},
+ "pc3": {"count": ["L819"]},
+ "pc4": {"count": ["L923"]},
+ "pc5": {"count": ["L1017"]},
+ "pc6": {"count": ["L1205"]},
+ "pc7": {"count": ["L1219"]},
+ "pt1": {"f": "S", "y": 2024, "cuts": 1, "one in": 25, "runs": ["", "own", "own+level+flag+beds"]},
+ "pt2": {"f": "S", "y": 2026, "cuts": 1, "one in": 25, "runs": ["", "own"]},
+ "pt3": {"f": "S", "y": 2026, "cuts": 1, "one in": 25, "runs": ["", "own"]}
+}
