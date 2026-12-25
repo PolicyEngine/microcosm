@@ -1,7 +1,7 @@
 """Income after a death and help from outside the household, from the CPS.
 
-The CPS ASEC asks every adult about two kinds of money that no pinned ASEC H5
-carries: survivor income (``SRVS_VAL``, with up to two sources in ``SUR_SC1``
+The CPS ASEC asks everyone 15 and over about two kinds of money that no pinned
+ASEC H5 carries: survivor income (``SRVS_VAL``, with up to two sources in ``SUR_SC1``
 and ``SUR_SC2`` and their amounts in ``SUR_VAL1`` and ``SUR_VAL2``) and
 financial assistance from people outside the household (``FIN_VAL``).
 :data:`.asec_census_person_columns.ASEC_CENSUS_PERSON_COLUMNS` restores all six
