@@ -8,6 +8,7 @@ no emitter.
 from __future__ import annotations
 
 import http.client
+import json
 from collections.abc import Iterator
 
 import pytest
@@ -78,3 +79,31 @@ def test_answered_requests_are_not_reported(stand_in_hub: StandInHub) -> None:
 
     assert status == 200
     assert stand_in_hub.stray_requests() == []
+
+
+def test_whoami_lists_each_repositorys_owner_with_the_write_role(
+    stand_in_hub: StandInHub,
+) -> None:
+    """The emitter's write-access check (from microcosm-emitter 0.25.0) reads
+    the account's role in the organisation that owns the repository, as the
+    Hub reports it for an organisation member with the write role. A
+    read-only token is refused by its own role, so the organisations' roles
+    stay ``write`` after ``refuse_writes``."""
+    stand_in_hub.create_repository("other-owner/staged-bundles")
+
+    answers = []
+    for _ in range(2):
+        status, body = _send(stand_in_hub, "GET", "/api/whoami-v2")
+        assert status == 200
+        answers.append(json.loads(body))
+        stand_in_hub.refuse_writes()
+
+    for answer in answers:
+        assert sorted(answer["orgs"], key=lambda org: org["name"]) == [
+            {"type": "org", "name": "microcosm-tests", "roleInOrg": "write"},
+            {"type": "org", "name": "other-owner", "roleInOrg": "write"},
+        ]
+    assert [answer["auth"]["accessToken"]["role"] for answer in answers] == [
+        "write",
+        "read",
+    ]

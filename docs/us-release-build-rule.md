@@ -55,9 +55,12 @@ The release tool builds into `<out>/build/` and stops; the certification step
 below places the build in `<out>/releases/microcosm-us-2024-national/` (or, at
 the evidence tier, `microcosm-us-2024-evidence/`), writes the manifests and
 prints two commands: `microcosm-publish-release-build` publishes the build
-into its own folder of that release without making it current, and the same
-command with `--promote` makes it the release's current build. Only that
-promotion, in the national release, makes a build the certified default.
+into its own folder of that release, and makes it the release's current build
+in the same commit when its verification report allows it
+([automatic promotion](automatic-promotion.md)); otherwise the same command
+with `--promote`, given `--forced-reason "<why>"` where the report does not
+allow it, makes it current. Only a build made current in the national release
+is the certified default.
 
 The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
 5% of their targets. The dense arm (`--dense-default-dataset`) fences both bands

@@ -649,6 +649,18 @@ local-area build of about 10 GB, and five minutes for a promotion.
 `--preflight-only` checks and simulates the build and lists what would be
 published, reads nothing from the Hub, and starts no emitter.
 
+For the four releases whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`), the build's verification report decides instead
+([automatic promotion](docs/automatic-promotion.md)). Upload refuses a folder
+whose report is missing, no longer matches the folder's files, is not a
+release candidate's or failed its build checks. It makes the build current in
+the same change when the report passed, lists no waived outcome, and
+compared the build with the release's current build, which `releases.json`
+still names; otherwise it uploads the build only and says why
+(`not_current_reason`). A promotion names the build's report and makes
+current only such a build, unless `--forced-reason "<why>"` is given, which
+never passes failed or skipped build checks or a comparison with a pinned
+build.
+
 Before an upload or a promotion is handed over, the command runs a baseline
 of each of the build's dataset files (each projected year's file for an
 annual build) on a sample of 2,000 households chosen with a seed fixed in
@@ -734,7 +746,8 @@ The command hands the withdrawal to the emitter's release writer, which sets
 the build's `withdrawn` flag in `releases.json` and leaves its folder as
 published. The writer refuses the release's current build (make another
 build current first: `microcosm-promote-release-build <repository> <release>
-<that build>`) and a
+<that build>`, with `--forced-reason "<why>"` when that build's verification
+report does not allow it) and a
 build `releases.json` does not list, and never makes a withdrawn build
 current: `--promote` is refused, and publishing it again with
 `--make-current` reports it published but not current. The command refuses

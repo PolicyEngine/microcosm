@@ -10,9 +10,9 @@ as its own release, never the default one: a constant release id,
 `dataset_role: non_default_local_area` (the role `local_area` in
 `releases.json`) and an empty `default_datasets` map. Each build is published
 once into its own folder, `releases/microcosm-uk-2024-25-dense/<build>/`,
-through the emitter, and becomes the dense release's current build, by a
-promotion after it is published or by publishing it with `--make-current`
-(see [§5](#5-publish-human-step)); `releases.json`
+through the emitter, and becomes the dense release's current build when its
+verification report allows it, at upload or by a later promotion
+(see [§5](#5-publish-human-step) and [automatic promotion](automatic-promotion.md)); `releases.json`
 keeps the national release as the repository's default. It is registered as `("uk", 2025, "dense")` in the private repo
 `policyengine/populace-uk-private`. Publication is a separate human step.
 Since microcosm#1124 (ruling of 2026-10-13, amended for microcosm#1301) the
@@ -739,8 +739,11 @@ the receipt is `published` and names this build as `current`; a change to the
 dense release's current build requested after this one can land first and
 leave another build current.
 
-A new dense build can instead be published as current in one commit by
-adding `--make-current` to `publish_command`.
+A dense build is verified, so its verification report decides whether
+upload also makes it current, in one commit, without `--make-current`
+([automatic promotion](automatic-promotion.md)); when the report keeps it
+from becoming current, promote it with `--forced-reason "<why>"`, and adding
+`--make-current` to `publish_command` is refused.
 
 A contract warning reaches the command's stderr, and `--preflight-only` adds
 it to its verdict under `contract_warnings`. Neither refuses on one. No dense

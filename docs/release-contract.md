@@ -347,8 +347,8 @@ says so and advises repeating it.
 
 ### Promotion
 
-Publication lists a build without making it current. A build becomes
-current in one of three ways:
+Publication of a release whose builds are not verified lists a build without
+making it current. Such a build becomes current in one of three ways:
 
 - `microcosm-promote-release-build <repository> <release> <build>`
   (`promote_main`, `promote_build`);
@@ -356,6 +356,17 @@ current in one of three ways:
   (`promote_release_build`), which reads only the repository, release and
   build names from the folder's manifest and then calls `promote_build`;
 - `--make-current` at publication.
+
+For a release whose builds are verified (`release_is_verified`), the build's
+verification report decides both instead
+([automatic promotion](automatic-promotion.md)): upload refuses a folder
+whose report is missing, no longer matches its files, is not a release
+candidate's or failed its build group, and makes the build current without
+`--make-current` exactly when the report passed, lists no waived outcome and
+compared the build with the current build `releases.json` names; a
+`--make-current` the report does not allow is refused. A promotion names the
+report's SHA-256 and, without `--forced-reason`, makes current only such a
+build.
 
 `promote_build` refuses a release `publishes_to_build_folder` rejects, any
 `latest*.json` file, and a build `releases.json` does not list or lists as
@@ -374,7 +385,8 @@ what to do (make the previous current build current again), and undoes
 nothing. Making an older build current again is the same promotion.
 
 `--make-current` gets the upload's checks only: it neither downloads the
-build again nor runs `_check_promotion`.
+build again nor runs `_check_promotion`. An upload that makes a verified
+build current runs `_check_promotion` once the Hub's SHA-256 values match.
 
 `microcosm-withdraw-release-build <repository> <release> <build>`
 (`withdraw_release_build`) sets a build's `withdrawn` flag. The emitter

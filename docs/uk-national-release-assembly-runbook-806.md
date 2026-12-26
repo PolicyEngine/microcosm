@@ -320,8 +320,14 @@ local-area checks, so a UK national build gets its whole contract), starts
 the emitter, and hands nothing over unless the emitter's write-access check
 finds a credential that can write the repository. It then hands every
 file to the emitter with its role and SHA-256. The emitter writes the build's
-folder and `releases.json` in one commit, listing the build without making
-it current. The command waits for the emitter's answer and prints its
+folder and `releases.json` in one commit, listing the build. The build's
+verification report decides whether that commit also makes it current
+([automatic promotion](automatic-promotion.md)): it does when the report
+passed, lists no waived outcome and compared the build with the release's
+current build, which `releases.json` still names; otherwise the build is
+listed without becoming current, and the printed `not_current_reason` says
+why. Upload refuses a folder without a report, one whose files changed since
+the verification, and one whose build checks failed. The command waits for the emitter's answer and prints its
 receipt: `status` is `published`, `pending` (the emitter is still trying, and
 keeps the change queued for an hour), `refused` with an `error_code`, or
 `unavailable` (no emitter answered).
@@ -331,8 +337,9 @@ different manifest is refused (`BUILD_FOLDER_EXISTS`), since a build is never
 changed after publishing. `--preflight-only` runs the checks and starts no
 emitter.
 
-The assembler also prints this `promote_command`; keep it for §6 and run it
-only after the build passes the review in §5:
+The assembler also prints this `promote_command`; keep it for §6 and run it,
+for a build that upload did not make current, only after the build passes the
+review in §5:
 
 ```bash
 uv run microcosm-publish-release-build \
@@ -358,8 +365,13 @@ The dashboard shows a build published into its own folder only once it reads
 
 ## 6. Make the reviewed build current
 
-After completing the review in §5, run the assembler's `promote_command` shown
-in §4. The emitter sets the national release's `current` in `releases.json`
+A build that upload made current (§4) needs no promotion. For one it did not,
+after completing the review in §5, run the assembler's `promote_command`
+shown in §4. Its verification report decides again: the promotion is refused
+unless the report passed, lists no waived outcome and compared the build with
+the release's current build, or `--forced-reason "<why>"` is added, which
+never passes failed build checks
+([automatic promotion](automatic-promotion.md#forced-promotion)). The emitter sets the national release's `current` in `releases.json`
 to this build. The command succeeds only when the receipt is `published` and
 names this build as `current`.
 
