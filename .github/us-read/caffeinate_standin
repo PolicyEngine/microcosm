@@ -1,0 +1,9 @@
+#!/bin/sh
+# The laptop's caffeinate for Linux: drops its own options and runs the command. If the run folder holds logs/extra, finalize and package get its words too (only for a check that this small sample fails).
+# If it holds logs/stop-second, the next solve with the old settings is killed outright, as by a power cut, 5 seconds after it has saved its first weights.
+while [ "${1#-}" != "$1" ]; do shift; done
+if [ -s "$RUN/logs/extra" ]; then case "$*" in *"--stage finalize"*|*"--stage package"*) exec "$@" $(cat "$RUN/logs/extra") ;; esac; fi
+if [ -e "$RUN/logs/stop-second" ]; then case "$*" in *"--stage calibrate"*"--county-target-loss-cap 10 "*)
+  rm "$RUN/logs/stop-second"; setsid "$@" & it=$!
+  while [ ! -s "$RUN/checkpoints/weights_latest.npz" ] && kill -0 $it 2>/dev/null; do sleep 1; done; sleep 5; echo "stand-in: killing the solve now"; kill -s KILL -- "-$it"; wait $it; exit $? ;; esac; fi
+exec "$@"
