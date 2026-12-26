@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-26
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
+@@ -1303,7 +1303,7 @@
+         name="us_release_input_coverage",
+     )
+     details = dict(gate.details)
+-    if built_before:
++    if False:
+         details["built_before"] = built_before
+     outside_help = us_financial_assistance_report(frame)
+     if outside_help is not None:

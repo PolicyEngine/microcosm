@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py packages/microcosm-build/tests/engine_free/us/test_us_eligibility_inputs.py
+# rule: s-22
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/eligibility_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/eligibility_inputs.py
+@@ -470,8 +470,6 @@
+     result["veterans_benefits"] = np.maximum(
+         _numeric("VET_VAL").fillna(0.0).to_numpy(dtype=np.float64), 0.0
+     )
+-    for column, values in derive_us_survivor_and_assistance_inputs(frame).items():
+-        result[column] = values
+     return result
+ 
+ 

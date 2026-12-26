@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_battery_bindings.py packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-28
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/battery_bindings.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/battery_bindings.py
+@@ -1344,7 +1344,7 @@
+             frame_arguments={
+                 "known_gaps": (
+                     "microcosm.build.us_runtime.release_input_coverage:"
+-                    "us_ecps_parity_known_gaps_for"
++                    "load_ecps_parity_known_gaps_for"
+                 )
+             },
+         ),

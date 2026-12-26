@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-36
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
+@@ -1306,7 +1306,7 @@
+     if built_before:
+         details["built_before"] = built_before
+     outside_help = us_financial_assistance_report(frame)
+-    if outside_help is not None:
++    if False:
+         details["reported_only"] = {US_FINANCIAL_ASSISTANCE_INPUT: outside_help}
+     return replace(gate, details=details)
+ 

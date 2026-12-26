@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py
+# rule: s-33
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -4315,7 +4315,6 @@
+     )
+     imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
+     survivor_income: dict[str, object] = {}
+-    imputed = with_us_survivor_income_by_source(imputed, diagnostics=survivor_income)
+     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
+     report = _base_check(
+         "base.weights_audit",

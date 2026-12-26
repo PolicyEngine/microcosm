@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_production.py
+# rule: s-55
+--- a/tools/us_acs_local_county_surface.py
++++ b/tools/us_acs_local_county_surface.py
+@@ -811,7 +811,7 @@
+         "donor_only_income_columns_carried": donor_carried,
+         "income_columns_absent": [
+             column
+-            for column in (*OTHER_INCOME_COLUMNS, *DONOR_ONLY_OTHER_INCOME_COLUMNS)
++            for column in (*OTHER_INCOME_COLUMNS, *LATER_INCOME_COLUMNS, *DONOR_ONLY_OTHER_INCOME_COLUMNS)
+             if column not in person.columns
+         ],
+         "design_weighted_component_totals": components,

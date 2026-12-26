@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_snap_fill_asset_propensity.py
+# rule: s-44
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/snap_fill_asset_propensity.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/snap_fill_asset_propensity.py
+@@ -1172,7 +1172,8 @@
+ _SNAP_FILL_OLDER_BASE_GROUPS = (
+     ("taxable_public_pension_income", "tax_exempt_public_pension_income"),
+     ("strike_benefits",),
+-    ("financial_assistance", "survivor_benefits"),
++    ("financial_assistance",),
++    ("survivor_benefits",),
+ )
+ 
+ 

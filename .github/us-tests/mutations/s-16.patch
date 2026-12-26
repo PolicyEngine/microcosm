@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-16
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -212,7 +212,7 @@
+         for column in US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS
+         if column in present
+     ]
+-    if carried and len(carried) != len(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS):
++    if False:
+         absent = sorted(set(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS) - present)
+         raise ValueError(
+             f"The person table carries {carried} but not {absent}. The Census "

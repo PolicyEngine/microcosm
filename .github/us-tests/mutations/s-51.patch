@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py packages/microcosm-build/tests/engine_free/us/test_us_eligibility_inputs.py
+# rule: s-51
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/eligibility_inputs.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/eligibility_inputs.py
+@@ -1050,7 +1050,7 @@
+     for column, count in summary["unique_counts"].items():
+         if column not in required:
+             continue
+-        if count < 2 and column not in us_inputs_nobody_reported(frame):
++        if count < 2:
+             failures.append(
+                 f"{column}: constant column (one observed value) — the "
+                 "eligibility surface carries no signal."

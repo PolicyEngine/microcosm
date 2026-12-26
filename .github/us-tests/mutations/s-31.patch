@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_asec_checkpoint.py
+# rule: s-31
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/asec_checkpoint.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/asec_checkpoint.py
+@@ -551,7 +551,7 @@
+         values = pd.to_numeric(person[column], errors="coerce").to_numpy(
+             dtype=np.float64
+         )
+-        if not (np.isfinite(values) & np.equal(values, np.floor(values))).all():
++        if False:
+             raise ValueError(
+                 f"ASEC raw-stage checkpoint {path} {column} must be complete integers."
+             )

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-03
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -150,7 +150,7 @@
+         9: UsSurvivorIncomeSource(
+             "regular payments from annuities or paid-up life insurance", _PRIVATE
+         ),
+-        10: UsSurvivorIncomeSource("Other or don't know", _BENEFITS),
++        10: UsSurvivorIncomeSource("Other or don't know", None),
+     }
+ )
+ #: The code that pays from the federal civil service, as ``PEN_SC`` code 3 does.

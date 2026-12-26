@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_asec_checkpoint.py
+# rule: s-30
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/asec_checkpoint.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/asec_checkpoint.py
+@@ -105,7 +105,6 @@
+         "PERIDNUM",
+         "PERRP",
+         "source_year",
+-        *US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
+     }
+ )
+ _RAW_SOURCE_MAPPING_KEYS = frozenset(

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_county_production.py
+# rule: s-47
+--- a/tools/us_acs_local_county_surface.py
++++ b/tools/us_acs_local_county_surface.py
+@@ -435,7 +435,7 @@
+ #: Income inputs that joined after the pilot. The ACS counts both, inside RETP
+ #: and OIP. A file built before them lacks nothing, so its receipt doesn't list
+ #: them as absent. On ACS records they are blank and count as zero.
+-LATER_INCOME_COLUMNS = ("survivor_benefits", "financial_assistance")
++LATER_INCOME_COLUMNS = ("survivor_benefits",)
+ #: Partnership and S-corporation income from donor tax detail. ACS SEMP
+ #: already counts partnership income, so on ACS records these donor leaves
+ #: are zeroed in the income approximation (the pilot's rule).

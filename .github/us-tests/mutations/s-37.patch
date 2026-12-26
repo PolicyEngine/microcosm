@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-37
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -384,7 +384,7 @@
+     amount = _dollars(person, US_FINANCIAL_ASSISTANCE_INPUT)
+     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
+     published = _PUBLISHED_ASSISTANCE_PEOPLE * _PUBLISHED_ASSISTANCE_MEAN
+-    total = float((amount * weights).sum())
++    total = float(amount.sum())
+     return {
+         "people": float(weights[amount > 0].sum()),
+         "dollars": total,

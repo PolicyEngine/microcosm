@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-08
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -286,7 +286,6 @@
+     scale = np.where(over, total / np.where(over, told, 1.0), 1.0)
+     parts = {kind: np.zeros(len(person)) for kind in (*_KINDS, _FEDERAL)}
+     for code, amount in zip(codes, amounts, strict=True):
+-        amount = amount * scale
+         # An amount without a code is "other or don't know".
+         source = np.where((code == 0) & (amount > 0), _UNKNOWN_CODE, code)
+         for value, meaning in US_SURVIVOR_INCOME_SOURCES.items():

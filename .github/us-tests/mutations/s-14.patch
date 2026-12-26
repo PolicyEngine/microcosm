@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-14
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -444,8 +444,8 @@
+     split = split_us_survivor_income(answers)
+     taxable = TAXABLE_PENSION_FRACTION
+     added = {
+-        "taxable_private_pension_income": split[_PRIVATE] * taxable,
+-        "tax_exempt_private_pension_income": split[_PRIVATE] * (1.0 - taxable),
++        "taxable_private_pension_income": split[_PRIVATE],
++        "tax_exempt_private_pension_income": split[_PRIVATE] * 0.0,
+         "taxable_public_pension_income": split[_PUBLIC] * taxable,
+         "tax_exempt_public_pension_income": split[_PUBLIC] * (1.0 - taxable),
+         "taxable_federal_pension_income": split[_FEDERAL] * taxable,

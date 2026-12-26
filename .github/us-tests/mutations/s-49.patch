@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-49
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -461,7 +461,7 @@
+             )
+         amount = added[column].to_numpy(dtype=np.float64)
+         rows = np.flatnonzero(survey)[amount > 0]
+-        if blanks := int(np.isnan(values[rows]).sum()):
++        if blanks := 0:
+             raise ValueError(
+                 f"{column} is blank for {blanks} people with survivor income to "
+                 "add to it, and a blank would swallow the amount."

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-35
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -176,7 +176,7 @@
+ #: assistance from outside the household, and their mean. The table prints no
+ #: total, so the product approximates it.
+ _PUBLISHED_ASSISTANCE_PEOPLE = 3_514_000
+-_PUBLISHED_ASSISTANCE_MEAN = 11_370
++_PUBLISHED_ASSISTANCE_MEAN = 21_000
+ 
+ #: Why a release gate reports each input as absent from an older file instead
+ #: of refusing it.

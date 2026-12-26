@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_snap_fill_asset_propensity.py
+# rule: s-41
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/snap_fill_asset_propensity.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/snap_fill_asset_propensity.py
+@@ -1102,7 +1102,6 @@
+     "disability_benefits",
+     # The other survivor income is in the pension and estate lines above.
+     "survivor_benefits",
+-    "financial_assistance",
+ )
+ 
+ 

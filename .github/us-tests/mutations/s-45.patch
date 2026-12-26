@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: s-45
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -649,7 +649,6 @@
+     "workers_compensation",
+     "disability_benefits",
+     "survivor_benefits",
+-    "financial_assistance",
+ )
+ _RECIPIENT_INTEREST_DIVIDEND_COLUMNS = (
+     "taxable_interest_income",

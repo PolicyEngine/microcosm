@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-13
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -460,6 +460,7 @@
+                 f"{values.dtype}."
+             )
+         amount = added[column].to_numpy(dtype=np.float64)
++        values = np.nextafter(values, np.inf)
+         rows = np.flatnonzero(survey)[amount > 0]
+         if blanks := int(np.isnan(values[rows]).sum()):
+             raise ValueError(

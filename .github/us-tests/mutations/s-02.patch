@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-02
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -148,7 +148,7 @@
+         7: UsSurvivorIncomeSource("black lung", _BENEFITS),
+         8: UsSurvivorIncomeSource("Regular payments from estates or trusts", _ESTATE),
+         9: UsSurvivorIncomeSource(
+-            "regular payments from annuities or paid-up life insurance", _PRIVATE
++            "regular payments from annuities or paid-up life insurance", _PUBLIC
+         ),
+         10: UsSurvivorIncomeSource("Other or don't know", _BENEFITS),
+     }
