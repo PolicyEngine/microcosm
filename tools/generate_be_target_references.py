@@ -1151,9 +1151,11 @@ def _check_direct_fpb_level(fact):
 def _check_onss_contributions(fact):
     """Refuse ONSS's 2025 contributions unless they hold the reviewed value in euros."""
 
+    measure = fact["observed_measure"]
     if (
-        _token(fact["value"]) != ONSS_CONTRIBUTIONS
-        or fact["observed_measure"]["unit"] != ONSS_CONTRIBUTIONS_UNIT
+        measure["source_name"] != "onss_contributions"
+        or measure["unit"] != ONSS_CONTRIBUTIONS_UNIT
+        or _token(fact["value"]) != ONSS_CONTRIBUTIONS
     ):
         raise ValueError(f"Reviewed ONSS contributions {POLICY_YEAR} changed")
 
@@ -1174,10 +1176,10 @@ def _observed(reference, fact):
         or fact.get("assertion") != "observation"
     ):
         raise ValueError(f"{reference['name']} is not a {POLICY_YEAR} observation")
-    if fact["observed_measure"]["source_name"] == "fpb_economic_outlook":
-        _check_direct_fpb_level(fact)
-    elif fact["observed_measure"]["source_name"] == "onss_contributions":
+    if reference["name"] == "onss_worker_personal_contributions":
         _check_onss_contributions(fact)
+    elif fact["observed_measure"]["source_name"] == "fpb_economic_outlook":
+        _check_direct_fpb_level(fact)
     reference["period_match_policy"] = "exact"
     reference["metadata"].update(
         ageing="none: observation for the target year",

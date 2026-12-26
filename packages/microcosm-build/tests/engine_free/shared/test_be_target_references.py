@@ -3391,8 +3391,9 @@ def _spec_id(record_set_id):
 def _synthetic_feed():
     """One fact per cell the calibration, holdout and diagnostic rows read.
 
-    FPB facts carry their reviewed levels. Every other value is a placeholder. With
-    ONEM's 2025 total come its other 2025 facts: the generator reads all or none.
+    The feed keeps FPB's reviewed levels and ONSS's reviewed 2025 total.
+    The RSZ diagnostics use their own fixtures. With ONEM's 2025 total come its
+    other 2025 facts. The generator reads all or none. Other values are placeholders.
     """
 
     reviewed = {
@@ -3525,7 +3526,10 @@ def test_an_income_tax_fact_that_is_no_observation_refuses_generation(assertion)
 
 def test_the_onss_row_rebuilds_from_its_2025_total():
     name = "onss_worker_personal_contributions"
-    (committed,) = (row for row in _rows("holdout") if row["name"] == name)
+    holdouts = _document(SETS["holdout"])
+    labels = holdouts["hierarchy"]["target_labels"]
+    assert labels[name] == "ONSS/RSZ worker-borne personal contributions, 2025"
+    (committed,) = (row for row in holdouts["target_references"] if row["name"] == name)
     (made,) = (
         row for row in _rebuilt(_synthetic_feed().values()) if row["name"] == name
     )
@@ -3538,14 +3542,15 @@ def test_the_onss_row_rebuilds_from_its_2025_total():
     ("changes", "message"),
     [
         ({"value": 21_567_379_042}, "Reviewed ONSS contributions 2025 changed"),
+        ({"source_name": "other"}, "Reviewed ONSS contributions 2025 changed"),
         ({"unit": "EUR_thousands"}, "Reviewed ONSS contributions 2025 changed"),
         ({"assertion": "source_projection"}, "is not a 2025 observation"),
         ({"assertion": None}, "is not a 2025 observation"),
     ],
-    ids=["value", "unit", "projection", "unlabelled"],
+    ids=["value", "publisher", "unit", "projection", "unlabelled"],
 )
 def test_a_changed_onss_total_refuses_generation(changes, message):
-    if "unit" in changes:
+    if "source_name" in changes or "unit" in changes:
         (measure,) = (
             fact["observed_measure"]
             for fact in _synthetic_feed().values()

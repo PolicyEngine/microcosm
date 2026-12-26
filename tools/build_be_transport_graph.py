@@ -3088,7 +3088,7 @@ def unemployment_step_released(precal, targets, selection):
 
 
 def check_unemployment_nodes(graph, released):
-    """The graph holds the step's five nodes, each on its own columns, or none.
+    """The graph holds exactly the step's five nodes, or none while it is off.
 
     check_jobs_nodes already compares the streams of all draws.
     """
@@ -3142,6 +3142,8 @@ def check_unemployment_nodes(graph, released):
                 f"{row['id']} reads {sorted(reads)}. Outside the unemployment step, "
                 "only be.targets.problem may."
             )
+    if found != unemployment_nodes(released, pensions=bool(pension)):
+        raise ValueError("The unemployment nodes must match the step's declarations.")
 
 
 def pay_row_facts(references):
@@ -3237,11 +3239,13 @@ def person_columns_node(id_, columns, outputs, *, population=FAMILY_BENEFITS):
     )
 
 
-def work_flags_node(year, receipt="all_past_pension_age", tax=False):
+def work_flags_node(year, receipt="all_past_pension_age", tax=False, *, pensions=False):
     """Pension age, who has a pension, a second activity, pay and the credit.
 
     With the pension step on, ``boundary`` is the main case: a pension is the step's
-    own flag. ``tax`` adds the two flags that the tax on pensions reads.
+    own flag. In the comparison runs, ``pensions`` keeps that flag for the credit
+    even when the contribution rules use a different assumption about receipt.
+    ``tax`` adds the two flags that the tax on pensions reads.
 
     One flag says who can get the credit for low self-employment income. The
     activity must be the main one: article 289ter leaves out a secondary activity.
@@ -3255,7 +3259,7 @@ def work_flags_node(year, receipt="all_past_pension_age", tax=False):
     # The kernel subtracts but doesn't add.
     income = ["subtract", ["column", NONFARM[1]], ["subtract", 0, ["column", FARM[1]]]]
     nothing = ["and", *(["eq", ["column", name], 0] for _, name in (NONFARM, FARM))]
-    boundary = receipt == "boundary"
+    pensions = pensions or receipt == "boundary"
     return person_columns_node(
         "work.flags",
         (
@@ -3263,7 +3267,7 @@ def work_flags_node(year, receipt="all_past_pension_age", tax=False):
             PAY[1],
             NONFARM[1],
             FARM[1],
-            *([RECEIVES_PENSION] if boundary else []),
+            *([RECEIVES_PENSION] if pensions else []),
         ),
         [
             (
@@ -3301,7 +3305,7 @@ def work_flags_node(year, receipt="all_past_pension_age", tax=False):
                         reached,
                         ["le", ["column", "age"], 17],
                         ["column", SECONDARY],
-                        *([["column", RECEIVES_PENSION]] if boundary else []),
+                        *([["column", RECEIVES_PENSION]] if pensions else []),
                     ],
                     False,
                     True,
@@ -3853,14 +3857,17 @@ def run_documents(name):
     bands = read("earnings_bands")
     ids = {row["id"] for row in graph["nodes"]}
     tax = SHARE_NODE in ids
+    pensions = "be.pensions.receipt" in ids
     needs = {"receipt_by_age": "be.pensions.receipt", "pension_credits_off": SHARE_NODE}
     if name in needs and needs[name] not in ids:
         raise ValueError(f"Run {name!r} is refused while {needs[name]} is off.")
     replaced = {
         "no_ageing": lambda: money_node(read(MONEY_HOLD_FIXED), MONEY_HOLD_FIXED),
-        "no_pension_receipt": lambda: work_flags_node(policy_year(), "none", tax),
+        "no_pension_receipt": lambda: work_flags_node(
+            policy_year(), "none", tax, pensions=pensions
+        ),
         "receipt_by_age": lambda: work_flags_node(
-            policy_year(), "all_past_pension_age", tax
+            policy_year(), "all_past_pension_age", tax, pensions=pensions
         ),
         "pension_credits_off": lambda: pension_share_node(credits=False),
     }
@@ -3905,8 +3912,9 @@ def job_run_documents(name):
 
     Only be.jobs.pool differs, so both runs keep the main run's stream, cells and
     numbers. They change who has a job, which no run of run_documents does, so they
-    aren't among those. Calibration reads none of the step's columns, so the weights
-    stay the main run's.
+    aren't among those. While the unemployment step is off, both controls keep the
+    main run's weights. With it on, who has a job affects who can get unemployment
+    benefit. Calibration fits the recipient count, so the weights can change.
     """
     if not jobs_step_released(read("precal_references"), read("reference_selection")):
         raise ValueError(f"Job run {name!r} is refused while the job step is off.")

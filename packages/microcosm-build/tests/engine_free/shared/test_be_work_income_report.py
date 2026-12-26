@@ -742,6 +742,7 @@ def test_each_comparator_names_its_accounts_and_its_people():
     assert "special social security contribution is in neither figure" in contributions
     assert "we don't expect it" not in contributions
     row = report.ROWS["onss_worker_personal_contributions"]
+    assert row["label"] == "worker contributions before the work bonus"
     assert row["published_as"] == "ONSS declared contributions, 2025"
     assert "pinned" not in contributions
     mixed = text("fpb_net_mixed_income")

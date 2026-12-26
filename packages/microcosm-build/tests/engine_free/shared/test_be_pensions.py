@@ -1540,8 +1540,9 @@ def test_a_loss_counts_as_self_employment(composed):
 
 @pytest.mark.parametrize("amounts", [False, True])
 def test_the_runs_that_change_who_has_a_pension(monkeypatch, tmp_path, amounts):
-    on.turn_pensions_on(monkeypatch, tmp_path, amounts)
-    main = _nodes(builder.documents()["transport_graph.json"])
+    changed = on.turn_pensions_on(monkeypatch, tmp_path, amounts)
+    made = builder.documents()
+    main = _nodes(made["transport_graph.json"])
     receipts = {}
     for run in ("no_pension_receipt", "receipt_by_age"):
         documents = builder.run_documents(run)
@@ -1554,6 +1555,11 @@ def test_the_runs_that_change_who_has_a_pension(monkeypatch, tmp_path, amounts):
         receipts[run] = {row["column"]: row["expression"] for row in columns}[
             builder.RECEIPT
         ]
+        # The contribution assumption doesn't change who can get the credit.
+        node = on.compose(changed, {**made, **documents}).node("be.work.flags")
+        people = [(63, True, 0, 5_000, 0), (63, False, 0, 5_000, 0)]
+        person = _flags(node, people)
+        assert person[builder.CREDIT_CONDITIONS].tolist() == [False, True]
     assert receipts == {
         "no_pension_receipt": False,
         "receipt_by_age": ["column", builder.PENSION_AGE],
