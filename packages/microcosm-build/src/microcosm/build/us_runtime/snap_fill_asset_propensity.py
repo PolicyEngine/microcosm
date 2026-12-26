@@ -1100,6 +1100,9 @@ SNAP_FILL_INCOME_COLUMNS = (
     "veterans_benefits",
     "workers_compensation",
     "disability_benefits",
+    # The other survivor income is in the pension and estate lines above.
+    "survivor_benefits",
+    "financial_assistance",
 )
 
 
@@ -1161,12 +1164,15 @@ _INCOME_PAST_FLOAT_RANGE = (
     "to poverty can't be read."
 )
 
-#: Income inputs an older base can lack, as a whole group, with its total still
-#: right. Before the public pension split (#1068) the private leaves held every
-#: pension. ASEC strike benefits are zero on every row for 2022-2024.
+#: Income inputs an older base can lack, as a whole group, without a refusal.
+#: Before the public pension split (#1068) the private leaves held every
+#: pension. ASEC strike benefits are zero on every row for 2022-2024. A base
+#: built before the CPS answers on outside help and survivor income were fetched
+#: carries neither, so its total is the one it had when it was built.
 _SNAP_FILL_OLDER_BASE_GROUPS = (
     ("taxable_public_pension_income", "tax_exempt_public_pension_income"),
     ("strike_benefits",),
+    ("financial_assistance", "survivor_benefits"),
 )
 
 

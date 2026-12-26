@@ -405,7 +405,9 @@ EARNINGS_COLUMNS = (
 DONOR_PARTNERSHIP_EARNINGS_COLUMNS = ("partnership_self_employment_net_earnings",)
 #: The pilot's other person-level income inputs, carried when staging stores
 #: them, so the household-income concept of ACS B19025/B19001 can be
-#: approximated. Absent ones are listed in the receipt.
+#: approximated. Absent ones are listed in the receipt. The last two, which the
+#: ACS counts inside RETP and OIP, joined after the pilot: a file built before
+#: them has neither, and on ACS records they are blank and count as zero.
 OTHER_INCOME_COLUMNS = (
     "taxable_interest_income",
     "tax_exempt_interest_income",
@@ -431,6 +433,8 @@ OTHER_INCOME_COLUMNS = (
     "alimony_income",
     "child_support_received",
     "miscellaneous_income",
+    "survivor_benefits",
+    "financial_assistance",
 )
 #: Partnership and S-corporation income from donor tax detail. ACS SEMP
 #: already counts partnership income, so on ACS records these donor leaves
