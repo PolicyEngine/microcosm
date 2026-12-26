@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_stage_refuses_a_manifest_without_the_fits_by_attainment
+# rule: the stage check looks at two fits instead of four
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index 31a7016151..1cfd82ee3d 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2426,7 +2426,7 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
+             SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
+         ),
+     }
+-    for donor, (predictors, targets) in expected_fits.items():
++    for donor, (predictors, targets) in list(expected_fits.items())[:2]:
+         fits = [
+             operation
+             for operation in spec.operations
