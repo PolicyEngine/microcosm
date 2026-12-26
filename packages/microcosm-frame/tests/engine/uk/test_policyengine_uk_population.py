@@ -271,10 +271,10 @@ RESPONSE_NEEDS = {
     },
     # A change in employers' costs.
     "employer_ni_response_capital_incidence": {
-        "gov.hmrc.national_insurance.class_1.rates.employer": 0.2
+        "gov.hmrc.national_insurance.class_1.employer_scale[1].rate": 0.2
     },
     "employer_ni_response_consumer_incidence": {
-        "gov.hmrc.national_insurance.class_1.rates.employer": 0.2
+        "gov.hmrc.national_insurance.class_1.employer_scale[1].rate": 0.2
     },
 }
 

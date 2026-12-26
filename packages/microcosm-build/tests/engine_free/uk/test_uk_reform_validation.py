@@ -69,7 +69,7 @@ HMRC_2026_27 = {
     ),
     "uk_ni_class_1_employee_main_rate_plus_1pp": (
         "Change Class 1 employee main rate by 1 percentage point",
-        {"gov.hmrc.national_insurance.class_1.rates.employee.main": 0.01},
+        {"gov.hmrc.national_insurance.class_1.employee_scale[1].rate": 0.01},
         "national_insurance",
         5.35e9,
     ),
