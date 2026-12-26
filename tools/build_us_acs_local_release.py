@@ -195,6 +195,7 @@ from microcosm.build.check_run import (
     StageResult,
     current_check_run,
     open_check_run,
+    recorded_part_policy,
     run_stage,
 )
 from microcosm.build.gate_battery import EvidenceContext, ReducedBuild
@@ -14901,7 +14902,13 @@ def do_package(
         # artifact was.
         "build_dirty": bool(code["dirty"]) or writer_dirty,
         "created_at": datetime.now(UTC).isoformat(),
-        "code": {"branch": code["branch"], "repo": "microcosm"},
+        # The build's full commit, which the verification report's
+        # build_commit names (tracker task 2.1 · 6).
+        "code": {
+            "branch": code["branch"],
+            "repo": "microcosm",
+            "git_commit": code["commit"],
+        },
         "runtime": {
             "policyengine_core": _version("policyengine-core"),
             "policyengine_us": _version("policyengine-us"),
@@ -15025,6 +15032,13 @@ def do_package(
     # the checkpoint, before the release is written: a release it stops
     # leaves no directory behind.
     checks_not_passed = _finish_check_run()
+    # The local part's policy digest, as its own file records it: the
+    # release contract compares the build's check_results.json with it
+    # (tracker task 2.1 · 6).
+    _, local_policy_sha256 = recorded_part_policy(
+        _local_check_results_path(args), part=US_LOCAL_PART
+    )
+    build_manifest["code"]["check_parts"] = {US_LOCAL_PART: local_policy_sha256}
     if checks_not_passed:
         contract_files["gate_summary.json"] = _with_every_failed_check(
             contract_files["gate_summary.json"]

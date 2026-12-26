@@ -299,6 +299,99 @@
           ]
         }
       ]
+    },
+    {
+      "part": "national_release",
+      "checks_file": {
+        "path": "packages/microcosm-build/src/microcosm/build/uk/checks.json",
+        "sha256": "4147e174c9221acc5b2a8c3664d9acd0ad3d64932d3ce015333b9e14e07e7d04",
+        "version": 1
+      },
+      "run": {
+        "release_candidate": true,
+        "reduced_build": null,
+        "synthetic_smoke": false,
+        "mode": "enforce",
+        "conditions": {},
+        "waivers": {},
+        "policy_sha256": "4b684e13fed0ef56298dfd6b25f3a15b0cc74f362b3d7b124a77ebe4aceb7ea7"
+      },
+      "finished": true,
+      "stopped_at": null,
+      "stages": [
+        {
+          "stage": "national_release.final",
+          "status": "passed",
+          "decided_at": null,
+          "outcomes": [
+            {
+              "entry": "uk_national_household_base_geography",
+              "check": "uk_household_base_geography",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_national_household_base_package",
+              "check": "uk_household_base_package",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_national_reform_validation_complete",
+              "check": "uk_reform_validation_complete",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_national_no_clone_index",
+              "check": "uk_no_clone_index",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            },
+            {
+              "entry": "uk_national_score_receipt",
+              "check": "uk_score_receipt",
+              "criticality": "release_blocking",
+              "status": "passed",
+              "blocking": false,
+              "waived": false,
+              "reduced_build_record": null,
+              "reason": null,
+              "failures": [],
+              "details": {},
+              "evidence_sha256": null
+            }
+          ]
+        }
+      ]
     }
   ]
 }

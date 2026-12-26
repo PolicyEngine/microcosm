@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shlex
@@ -29,6 +30,7 @@ from microcosm.build.uk_runtime.weight_year import (
 from microcosm.data.contract import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_local_candidate import part_file_document
 from test_support.microcosm_build.uk_reform_validation import (
     write_complete_uk_reform_validation,
 )
@@ -523,6 +525,87 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
         "policyengine/populace-uk-private",
         "--promote",
     ]
+
+
+#: The UK national release's parts whose own files the assembler reads.
+_UK_NATIONAL_BUILD_MANIFEST_PARTS = (
+    "calibration",
+    "national_feed",
+    "national",
+    "national_release",
+)
+
+
+def test_uk_national_assembly_records_each_part_s_own_digest(
+    assembler_inputs, tmp_path: Path, capsys
+) -> None:
+    """Tracker task 2.1 · 6: the build manifest's ``code`` names, beside the
+    build's commit, each part's policy digest as the file ``--check-results``
+    names records it; without the option it names none, as before."""
+    digests = {
+        part: hashlib.sha256(f"the build's {part} policy".encode()).hexdigest()
+        for part in _UK_NATIONAL_BUILD_MANIFEST_PARTS
+    }
+    argv = list(assembler_inputs["argv"])
+    for part, digest in digests.items():
+        part_path = tmp_path / f"microcosm_uk_2024_25.{part}.check_results.json"
+        part_path.write_text(
+            json.dumps(part_file_document(part, policy_sha256=digest)),
+            encoding="utf-8",
+        )
+        argv += ["--check-results", str(part_path)]
+    without = list(assembler_inputs["argv"])
+    without[without.index("--out-dir") + 1] = str(tmp_path / "without")
+    driver = _load_driver_module()
+
+    assert driver.main(argv) == 0
+    # The weights file each assembly writes beside the candidate.
+    assembler_inputs["candidate"].with_name(
+        "microcosm_uk_2024_25_calibration.npz"
+    ).unlink()
+    assert driver.main(without) == 0
+    capsys.readouterr()
+
+    def manifest_code(out_dir: Path) -> dict:
+        manifest_path = out_dir / UK_NATIONAL_RELEASE_ID / "build_manifest.json"
+        return json.loads(manifest_path.read_text())["code"]
+
+    code = manifest_code(assembler_inputs["out_dir"])
+    assert code["git_commit"] == _CODE_PIN
+    assert code["check_parts"] == digests
+    assert "check_parts" not in manifest_code(tmp_path / "without")
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        pytest.param(
+            lambda document: document["parts"][0].update(finished=False),
+            "is not finished",
+            id="unfinished",
+        ),
+        pytest.param(
+            lambda document: document["parts"].append(
+                {**document["parts"][0], "part": "spine"}
+            ),
+            "holds 2 parts",
+            id="two_parts",
+        ),
+    ],
+)
+def test_uk_national_assembly_refuses_a_part_file_that_is_not_one_finished_part(
+    assembler_inputs, tmp_path: Path, change, message: str
+) -> None:
+    document = part_file_document("national")
+    change(document)
+    part_path = tmp_path / "microcosm_uk_2024_25.national.check_results.json"
+    part_path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises((SystemExit, ValueError), match=message):
+        _load_driver_module().main(
+            [*assembler_inputs["argv"], "--check-results", str(part_path)]
+        )
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
 
 
 def test_an_assembled_national_build_publishes_through_the_emitter(

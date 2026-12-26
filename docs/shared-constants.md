@@ -135,7 +135,13 @@ with a tuple in order and a `frozenset` derived from it beside it:
   check file parser reads
 - the three modes a group of checks can run in (`CHECK_GROUP_MODES`), from the
   strictest to the least strict, which the check results and verification report
-  models read
+  models read. `least_strict_check_group_mode` gives a group's mode from its
+  parts' modes, the one that comes last in that order; the release contract
+  calls it
+- the part whose run decides whether each release's build is a release
+  candidate (`RELEASE_CANDIDACY_PARTS`), and `report_release_candidate`, which
+  gives a verification report's `release_candidate` from the release and its
+  check results' parts
 - the four detail keys the runner writes only when a check could not measure
   (`CHECK_FAIL_CLOSED_DETAIL_KEYS`), which the runner and the release contract
   read to tell a measured failure from one the runner failed closed
