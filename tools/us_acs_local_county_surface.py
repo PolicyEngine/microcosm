@@ -405,9 +405,7 @@ EARNINGS_COLUMNS = (
 DONOR_PARTNERSHIP_EARNINGS_COLUMNS = ("partnership_self_employment_net_earnings",)
 #: The pilot's other person-level income inputs, carried when staging stores
 #: them, so the household-income concept of ACS B19025/B19001 can be
-#: approximated. Absent ones are listed in the receipt. The last two, which the
-#: ACS counts inside RETP and OIP, joined after the pilot: a file built before
-#: them has neither, and on ACS records they are blank and count as zero.
+#: approximated. Absent ones are listed in the receipt.
 OTHER_INCOME_COLUMNS = (
     "taxable_interest_income",
     "tax_exempt_interest_income",
@@ -433,9 +431,11 @@ OTHER_INCOME_COLUMNS = (
     "alimony_income",
     "child_support_received",
     "miscellaneous_income",
-    "survivor_benefits",
-    "financial_assistance",
 )
+#: Income inputs that joined after the pilot. The ACS counts both, inside RETP
+#: and OIP. A file built before them lacks nothing, so its receipt doesn't list
+#: them as absent. On ACS records they are blank and count as zero.
+LATER_INCOME_COLUMNS = ("survivor_benefits", "financial_assistance")
 #: Partnership and S-corporation income from donor tax detail. ACS SEMP
 #: already counts partnership income, so on ACS records these donor leaves
 #: are zeroed in the income approximation (the pilot's rule).
@@ -448,6 +448,7 @@ VALIDATION_PERSON_COLUMNS = (
     *EARNINGS_COLUMNS,
     *DONOR_PARTNERSHIP_EARNINGS_COLUMNS,
     *OTHER_INCOME_COLUMNS,
+    *LATER_INCOME_COLUMNS,
     *DONOR_ONLY_OTHER_INCOME_COLUMNS,
 )
 #: ACS B19001 household income brackets: estimate id, its income_range
@@ -729,7 +730,7 @@ def household_validation_measures(frame):
     ``earnings`` (the four :data:`EARNINGS_COLUMNS` leaves, plus donor
     partnership self-employment earnings, summed over the household's people)
     and ``household_income_approx`` (the four leaves plus carried
-    :data:`OTHER_INCOME_COLUMNS` on all records, and
+    :data:`OTHER_INCOME_COLUMNS` and :data:`LATER_INCOME_COLUMNS` on all records, and
     :data:`DONOR_ONLY_OTHER_INCOME_COLUMNS` on donor records). Income includes donor partnership earnings through
     partnership income, once. Missing person values count as zero, as in the pilot.
     """
@@ -780,7 +781,11 @@ def household_validation_measures(frame):
         part = summed(column, donor_only=True)
         earnings += part
         components[column] = float((weights * part).sum())
-    carried = [column for column in OTHER_INCOME_COLUMNS if column in person.columns]
+    carried = [
+        column
+        for column in (*OTHER_INCOME_COLUMNS, *LATER_INCOME_COLUMNS)
+        if column in person.columns
+    ]
     donor_carried = [
         column for column in DONOR_ONLY_OTHER_INCOME_COLUMNS if column in person.columns
     ]

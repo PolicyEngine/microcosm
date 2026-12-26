@@ -1656,10 +1656,12 @@ def test_household_validation_measures_count_semp_once_and_exclude_gq() -> None:
     ]
     np.testing.assert_array_equal(arrays["in_household_universe"], [1.0, 0.0, 1.0])
     assert report["group_quarters_households"] == 1
-    # A file built before outside help and survivor income has neither. In one
-    # that has them they are income, not earnings, and blank on ACS records.
+    # A file built before outside help and survivor income lacks nothing, and its
+    # receipt stays as it was. In one that has them they are income, not
+    # earnings, and blank on ACS records.
     both = {"financial_assistance", "survivor_benefits"}
-    assert both <= set(report["income_columns_absent"])
+    assert "veterans_benefits" in report["income_columns_absent"]
+    assert not any(column in json.dumps(report) for column in both)
     with_both = person.assign(
         financial_assistance=[np.nan, np.nan, np.nan, 300.0],
         survivor_benefits=[np.nan, np.nan, np.nan, 40.0],
@@ -1676,7 +1678,7 @@ def test_household_validation_measures_count_semp_once_and_exclude_gq() -> None:
         more["household_income_approx"], [181.0, 10.0, 1385.0]
     )
     assert both <= set(newer["other_income_columns_carried"])
-    assert both.isdisjoint(newer["income_columns_absent"])
+    assert newer["income_columns_absent"] == report["income_columns_absent"]
     with pytest.raises(ValueError, match="earnings inputs"):
         county.household_validation_measures(
             Frame(
