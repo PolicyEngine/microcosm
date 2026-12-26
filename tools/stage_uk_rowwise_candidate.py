@@ -1,4 +1,4 @@
-"""Stage a finished UK rowwise candidate run in the repository its release names.
+"""Stage a finished UK rowwise candidate run, by default where its release names.
 
 The build driver stages its bundle at the end of every run; this command
 covers the other cases: a run whose upload failed or was still queued
@@ -72,7 +72,11 @@ the one ``staged_manifest.json`` records, else the same build ID; so
 ``--local-only`` stops on those rows too. The release is the manifest's
 ``release_id``. The bundle goes to the repository the dataset registry names
 for that release (``DatasetSpec.staged_bundle_repo``), unless ``--repo-id``
-names another. A manifest with no ``release_id``, or one whose ``release_id``
+names another, or the manifest records a staging of this run ID that the
+command reuses: a landed staged record, or the build's hand-over record. A
+run staged in the UK release repository before UK bundles moved to the UK
+staging repository is then recorded or resumed there, not uploaded again. A
+manifest with no ``release_id``, or one whose ``release_id``
 names no UK release in the registry, stops the command before it starts an
 emitter unless ``--repo-id`` is given, so a UK bundle never goes to another
 country's repository by default.
@@ -181,7 +185,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Hugging Face dataset repository that receives the bundle (default: "
             "the staged_bundle_repo the dataset registry names for the "
-            "manifest's release_id, which must be a UK release)."
+            "manifest's release_id, which must be a UK release, or the "
+            "repository of a landed staged record or hand-over record of this "
+            "run ID in the manifest)."
         ),
     )
     parser.add_argument(
@@ -428,14 +434,19 @@ def _rewrite_manifest(path: Path, manifest: dict) -> None:
     temporary.replace(path)
 
 
-def _destination(repo_id: str | None, manifest: Mapping[str, Any]) -> str:
-    """The repository a remote re-stage hands the bundle to.
+def _destination(repo_id: str | None, manifest: Mapping[str, Any], run_id: str) -> str:
+    """The repository a remote re-stage of ``run_id`` hands the bundle to.
 
-    ``--repo-id`` when given (an empty value is refused), else the
-    ``staged_bundle_repo`` the dataset registry names for the manifest's
-    ``release_id``. A manifest that names no release, a release with no
-    registry entry, or another country's release stops the command: a UK
-    bundle is licensed data, and only ``--repo-id`` sends it elsewhere.
+    ``--repo-id`` when given (an empty value is refused). Otherwise the
+    repository of a record of ``run_id`` the command reuses
+    (:func:`_reused_repository`): a run handed over before UK bundles moved to
+    the UK staging repository is recorded against the repository it went to,
+    and staging it elsewhere would upload it again beside the build's own
+    hand-over. Else the ``staged_bundle_repo`` the dataset registry names for
+    the manifest's ``release_id``. A manifest
+    that names no release, a release with no registry entry, or another
+    country's release stops the command: a UK bundle is licensed data, and
+    only ``--repo-id`` sends it elsewhere.
     """
 
     if repo_id is not None:
@@ -459,10 +470,44 @@ def _destination(repo_id: str | None, manifest: Mapping[str, Any]) -> str:
     if spec.country != "uk":
         raise SystemExit(
             f"error: release_id {release!r} is a {spec.country.upper()} release, "
-            "and a UK bundle is staged only in a UK release's repository; pass "
-            "--repo-id"
+            "and a UK bundle is staged only where a UK release's registry entry "
+            "names; pass --repo-id"
         )
-    return spec.staged_bundle_repo
+    recorded = _reused_repository(manifest, run_id)
+    if recorded is None:
+        return spec.staged_bundle_repo
+    if recorded != spec.staged_bundle_repo:
+        print(
+            f"note: {MANIFEST_FILENAME} records the bundle's staging in "
+            f"{recorded}, so it is staged there; the dataset registry names "
+            f"{spec.staged_bundle_repo} for release {release!r} now (pass "
+            "--repo-id to stage it there instead).",
+            file=sys.stderr,
+            flush=True,
+        )
+    return recorded
+
+
+def _reused_repository(manifest: Mapping[str, Any], run_id: str) -> str | None:
+    """The repository of a record of ``run_id`` that a re-stage there reuses.
+
+    A valid staged record of ``run_id`` that landed (the command keeps it),
+    else a valid hand-over record of ``run_id`` (the command records or
+    resumes that hand-over). None otherwise: a failed record, or one of
+    another run ID, saves no upload, so the bundle goes where the registry
+    names.
+    """
+
+    staged = _valid_record(manifest.get("staged_dataset"))
+    if _landed(staged) and staged["run_id"] == run_id and staged["repository"]:
+        return staged["repository"]
+    handover = manifest.get(HANDOVER_RECORD_KEY)
+    if isinstance(handover, Mapping) and isinstance(handover.get("repository"), str):
+        if recorded_handover(
+            manifest, repository=handover["repository"], run_id=run_id
+        ):
+            return handover["repository"]
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -482,7 +527,9 @@ def main(argv: list[str] | None = None) -> int:
     run_id = args.run_id or _default_run_id(
         run_dir, manifest, args.build_id, name=folder.name
     )
-    repository = None if args.local_only else _destination(args.repo_id, manifest)
+    repository = (
+        None if args.local_only else _destination(args.repo_id, manifest, run_id)
+    )
     copied_back = (
         None
         if args.modal_receipt is None

@@ -1,9 +1,11 @@
-"""``microcosm-stage-release-build``: one staged bundle for any build folder.
+"""``microcosm-stage-release-build``: one staged bundle for any verified build folder.
 
 These tests hand build folders to the in-memory emitter
 (``test_support.microcosm_build.emitter``), which commits each bundle to a
-small fake Hub that holds several repositories. They never start an emitter
-or reach the Hub.
+small fake Hub that holds several repositories; staging reads what is already
+staged from the same fake Hub. They never start an emitter or reach the Hub.
+Each folder is verified as ``microcosm-verify-release-build`` leaves it
+(``test_support.microcosm_build.verified_folders``).
 """
 
 from __future__ import annotations
@@ -14,7 +16,9 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
 from microcosm.build import build_folder_staging
 from microcosm.build.staging_dataset import (
@@ -27,6 +31,10 @@ from microcosm.build.staging_dataset import (
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
 from microcosm.data.registry import spec_for_release
 from test_support.microcosm_build.emitter import FakeEmitterClient
+from test_support.microcosm_build.verified_folders import (
+    verified_run_id,
+    verify_build_folder,
+)
 from test_support.microcosm_data.release import (
     RELEASE_ID,
     _as_us_national_build_folder_release,
@@ -39,6 +47,8 @@ US_STAGING_REPOSITORY = "policyengine/populace-us-staging"
 #: The US national dataset and weights, by the names new US builds declare.
 US_NATIONAL_DATASET = "microcosm_us_2024.h5"
 US_NATIONAL_WEIGHTS = "microcosm_us_2024_calibration.npz"
+#: The run ID a verified fixture build is staged under by default.
+RUN_ID = verified_run_id(RELEASE_ID)
 
 
 class MultiRepositoryHub:
@@ -100,11 +110,45 @@ class MultiRepositoryHub:
 
     def hf_hub_download(self, *, repo_id, filename, repo_type, **_options):
         if (repo_id, filename) not in self.files:
-            raise FileNotFoundError(filename)
+            raise _not_found(repo_id, filename)
         destination = self.cache / repo_id / filename
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(self.files[(repo_id, filename)])
         return str(destination)
+
+
+def _not_found(repo_id: str, filename: str) -> RemoteEntryNotFoundError:
+    """The error huggingface_hub raises when the Hub answers 404 for a file."""
+    url = f"https://huggingface.co/datasets/{repo_id}/resolve/main/{filename}"
+    response = httpx.Response(404, request=httpx.Request("HEAD", url))
+    return RemoteEntryNotFoundError(
+        f"{filename} is not in {repo_id}", response=response
+    )
+
+
+class UnreachableHub:
+    """A Hub that cannot be reached, read as ``hf_hub_download`` reads one.
+
+    Without ``force_download`` it returns the copy an earlier download left
+    in ``cache``, or raises ``LocalEntryNotFoundError`` when there is none;
+    with it, it raises the ``ValueError`` huggingface_hub raises then.
+    """
+
+    def __init__(self, cache: Path):
+        self.cache = cache
+
+    def hf_hub_download(
+        self, *, repo_id, filename, repo_type, force_download=False, **_options
+    ):
+        if force_download:
+            raise ValueError("Force download failed due to the above error.")
+        cached = self.cache / repo_id / filename
+        if cached.is_file():
+            return str(cached)
+        raise LocalEntryNotFoundError(
+            "An error happened while trying to locate the file on the Hub and we "
+            "cannot find the requested files in the local cache."
+        )
 
 
 def _sha(data: bytes) -> str:
@@ -128,18 +172,43 @@ def _us_national_build_folder(folder: Path, root: Path) -> Path:
     return national
 
 
+#: Each test's fake Hub, by the test's temporary folder.
+_HUBS: dict[Path, MultiRepositoryHub] = {}
+
+
+def _hub(tmp_path: Path) -> MultiRepositoryHub:
+    """The test's one fake Hub: emitters commit to it, and staging reads it."""
+    return _HUBS.setdefault(tmp_path, MultiRepositoryHub(tmp_path / "hub-cache"))
+
+
+@pytest.fixture(autouse=True)
+def _staging_reads_the_fake_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Staging reads ``staged/<run ID>/`` from the test's fake Hub, never the Hub."""
+    monkeypatch.setattr(build_folder_staging, "_hub_api", lambda: _hub(tmp_path))
+    yield
+    _HUBS.pop(tmp_path, None)
+
+
 def _emitter(tmp_path: Path, **options) -> tuple[FakeEmitterClient, MultiRepositoryHub]:
-    hub = MultiRepositoryHub(tmp_path / "hub-cache")
+    hub = _hub(tmp_path)
     return FakeEmitterClient(hub_files=hub.files, hub_api=hub, **options), hub
 
 
 @pytest.fixture
-def us_national(
+def unverified_us_national(
     release_dir: Path,  # noqa: F811
     artifact_root: Path,  # noqa: F811
 ) -> tuple[Path, Path]:
-    """A US national build folder and the artifact root holding its H5."""
+    """A US national build folder no verification has run on, and its artifact root."""
     return _us_national_build_folder(release_dir, artifact_root), artifact_root
+
+
+@pytest.fixture
+def us_national(unverified_us_national: tuple[Path, Path]) -> tuple[Path, Path]:
+    """A verified US national build folder and the artifact root holding its H5."""
+    folder, root = unverified_us_national
+    verify_build_folder(folder)
+    return folder, root
 
 
 def test_a_us_national_build_folder_is_one_bundle_in_the_us_staging_repository(
@@ -161,9 +230,9 @@ def test_a_us_national_build_folder_is_one_bundle_in_the_us_staging_repository(
     destination = spec_for_release("microcosm-us-2024-national").staged_bundle_repo
     assert destination == US_STAGING_REPOSITORY
     assert request.repository == destination
-    assert request.run_id == RELEASE_ID
+    assert request.run_id == RUN_ID
     assert request.prefix == "staged"
-    sidecars = tmp_path / "staged" / RELEASE_ID
+    sidecars = tmp_path / "staged" / RUN_ID
     manifest = json.loads((folder / "release_manifest.json").read_text())
     declared = {
         entry["path"]: entry["role"] for entry in manifest["artifacts"].values()
@@ -192,11 +261,11 @@ def test_a_us_national_build_folder_is_one_bundle_in_the_us_staging_repository(
     # The emitter committed the bundle once, to the US staging repository.
     assert [commit["repo_id"] for commit in hub.commits] == [destination]
     assert hub.paths(destination) == sorted(
-        f"staged/{RELEASE_ID}/{name}" for name in handed_over
+        f"staged/{RUN_ID}/{name}" for name in handed_over
     )
     assert delivery["status"] == "uploaded"
     assert delivery["repository"] == destination
-    assert delivery["prefix"] == f"staged/{RELEASE_ID}"
+    assert delivery["prefix"] == f"staged/{RUN_ID}"
     assert validate_staged_dataset_delivery(delivery) == delivery
     # The build folder is unchanged; the sidecars and the delivery record
     # are in the sidecar folder.
@@ -214,7 +283,7 @@ def test_the_bundles_sidecars_verify_every_file_it_hands_over(us_national, tmp_p
 
     build_folder_staging.stage_build_folder(folder, emitter=emitter, artifact_root=root)
 
-    sidecars = tmp_path / "staged" / RELEASE_ID
+    sidecars = tmp_path / "staged" / RUN_ID
     (request,) = emitter.bundle_requests
     sums = dict(
         (name, sha)
@@ -235,7 +304,7 @@ def test_the_bundles_sidecars_verify_every_file_it_hands_over(us_national, tmp_p
 
 def test_the_bundle_goes_where_the_caller_names(us_national, tmp_path):
     """``repository``, ``run_id`` and ``sidecar_dir`` override the registry,
-    the build's name and ``<out>/staged/<run ID>/``."""
+    the run ID that names the verification and ``<out>/staged/<run ID>/``."""
     folder, root = us_national
     emitter, hub = _emitter(tmp_path)
     sidecars = tmp_path / "elsewhere"
@@ -258,13 +327,380 @@ def test_the_bundle_goes_where_the_caller_names(us_national, tmp_path):
     assert (sidecars / build_folder_staging.DELIVERY_RECORD_FILENAME).is_file()
 
 
+@pytest.mark.parametrize("local_only", [False, True], ids=["to the Hub", "local only"])
+def test_an_unverified_folder_is_refused(
+    unverified_us_national, tmp_path, local_only, monkeypatch, capsys
+):
+    """A folder whose release manifest lists no verification report is not
+    staged, nor are its sidecars written: the message names the command that
+    verifies it."""
+    folder, root = unverified_us_national
+    before = _snapshot(folder)
+    emitter, hub = _emitter(tmp_path)
+
+    with pytest.raises(ValueError, match="microcosm-verify-release-build"):
+        build_folder_staging.stage_build_folder(
+            folder, emitter=emitter, artifact_root=root, local_only=local_only
+        )
+
+    assert emitter.bundle_requests == []
+    assert hub.commits == []
+    assert not (tmp_path / "staged").exists()
+    assert _snapshot(folder) == before
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+    exit_code = build_folder_staging.main([str(folder), "--artifact-root", str(root)])
+    assert exit_code == 1
+    assert "microcosm-verify-release-build" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "report",
+    [{}, {"verified_at": "2026-12-24 10:11:12"}, {"verified_at": None}],
+    ids=["no verified_at", "a time of another form", "a null verified_at"],
+)
+def test_a_report_without_its_verification_time_is_refused(
+    us_national, tmp_path, report
+):
+    folder, root = us_national
+    (folder / "verification_report.json").write_text(json.dumps(report))
+    _rewrite_release_manifest(
+        folder,
+        lambda manifest: manifest["artifacts"]["verification_report"].update(
+            sha256=_sha((folder / "verification_report.json").read_bytes())
+        ),
+    )
+    emitter, _hub = _emitter(tmp_path)
+
+    with pytest.raises(ValueError, match="verified_at"):
+        build_folder_staging.stage_build_folder(
+            folder, emitter=emitter, artifact_root=root
+        )
+
+    assert emitter.bundle_requests == []
+
+
+def test_the_run_id_names_the_verification(us_national, tmp_path):
+    """Without ``run_id`` the bundle's run ID is the build's name, ``-v`` and
+    the report's ``verified_at`` as ``YYYYMMDDTHHMMSSZ``, so a build verified
+    again is staged as a second bundle beside the first."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+
+    first = build_folder_staging.stage_build_folder(
+        folder, emitter=emitter, artifact_root=root
+    )
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    second = build_folder_staging.stage_build_folder(
+        folder, emitter=emitter, artifact_root=root
+    )
+
+    assert [request.run_id for request in emitter.bundle_requests] == [
+        f"{RELEASE_ID}-v20261224T101112Z",
+        f"{RELEASE_ID}-v20261225T080000Z",
+    ]
+    assert (first["status"], second["status"]) == ("uploaded", "uploaded")
+    assert second["prefix"] == f"staged/{RELEASE_ID}-v20261225T080000Z"
+    assert (
+        tmp_path
+        / "staged"
+        / f"{RELEASE_ID}-v20261225T080000Z"
+        / STAGED_MANIFEST_FILENAME
+    ).is_file()
+
+
+def test_the_default_run_id_names_the_verification(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """``default_staged_run_id`` is ``<build>-v<verified_at>``, read from the
+    folder's listed verification report, and the command stages under it when
+    no ``--run-id`` is given, as the UK driver will."""
+    folder, root = us_national
+    expected = f"{RELEASE_ID}-v20261224T101112Z"
+    assert build_folder_staging.default_staged_run_id(folder) == expected
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+
+    exit_code = build_folder_staging.main([str(folder), "--artifact-root", str(root)])
+
+    assert exit_code == 0
+    (emitter,) = emitters
+    (request,) = emitter.bundle_requests
+    assert request.run_id == build_folder_staging.default_staged_run_id(folder)
+    assert json.loads(capsys.readouterr().out)["prefix"] == f"staged/{expected}"
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    assert (
+        build_folder_staging.default_staged_run_id(folder)
+        == f"{RELEASE_ID}-v20261225T080000Z"
+    )
+
+
+def test_the_report_and_check_results_are_in_the_bundle(us_national, tmp_path):
+    """The verification report and the check results go over from the build
+    folder with their roles, and the staged manifest lists their digests, as
+    the collector reads the report's."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+
+    build_folder_staging.stage_build_folder(folder, emitter=emitter, artifact_root=root)
+
+    (request,) = emitter.bundle_requests
+    handed_over = {item.name: item for item in request.files}
+    for name, role in (
+        ("verification_report.json", "verification_report"),
+        ("check_results.json", "check_results"),
+    ):
+        assert handed_over[name].role == role
+        assert Path(handed_over[name].local_path) == folder / name
+        assert handed_over[name].sha256 == _sha((folder / name).read_bytes())
+    staged_manifest = json.loads(
+        hub.files[
+            (US_STAGING_REPOSITORY, f"staged/{RUN_ID}/{STAGED_MANIFEST_FILENAME}")
+        ]
+    )
+    assert staged_manifest["files"]["verification_report.json"]["sha256"] == _sha(
+        (folder / "verification_report.json").read_bytes()
+    )
+    assert staged_manifest["files"]["check_results.json"]["sha256"] == _sha(
+        (folder / "check_results.json").read_bytes()
+    )
+    assert (
+        hub.files[(US_STAGING_REPOSITORY, f"staged/{RUN_ID}/verification_report.json")]
+        == (folder / "verification_report.json").read_bytes()
+    )
+
+
+def test_a_bundle_staged_with_this_report_is_not_handed_over_again(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """Staged again under the same run ID with the same report, the folder is
+    not handed over when its delivery record covers the bundle, and the
+    command exits 0 with that record. Without the record (another machine),
+    it is handed over again, the emitter finds the bundle already staged, and
+    the local staged manifest keeps the staged bundle's expiry."""
+    folder, root = us_national
+    assert build_folder_staging.staged_report_state(folder, run_id=RUN_ID) == "absent"
+    emitter, hub = _emitter(tmp_path)
+    first = build_folder_staging.stage_build_folder(
+        folder, emitter=emitter, artifact_root=root
+    )
+    assert first["status"] == "uploaded"
+    assert (
+        build_folder_staging.staged_report_state(folder, run_id=RUN_ID) == "same_report"
+    )
+    commits = list(hub.commits)
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+
+    exit_code = build_folder_staging.main([str(folder), "--artifact-root", str(root)])
+
+    assert exit_code == 0
+    (again,) = emitters
+    assert again.bundle_requests == []
+    assert json.loads(capsys.readouterr().out) == first
+    assert hub.commits == commits
+
+    sidecars = tmp_path / "staged" / RUN_ID
+    remote = json.loads(
+        hub.files[
+            (US_STAGING_REPOSITORY, f"staged/{RUN_ID}/{STAGED_MANIFEST_FILENAME}")
+        ]
+    )
+    (sidecars / build_folder_staging.DELIVERY_RECORD_FILENAME).unlink()
+    (sidecars / STAGED_MANIFEST_FILENAME).unlink()
+    elsewhere, _hub = _emitter(tmp_path)
+
+    delivery = build_folder_staging.stage_build_folder(
+        folder, emitter=elsewhere, artifact_root=root
+    )
+
+    assert len(elsewhere.bundle_requests) == 1
+    assert delivery["status"] == "already_staged"
+    assert hub.commits == commits
+    local = json.loads((sidecars / STAGED_MANIFEST_FILENAME).read_text())
+    assert local["expires_at"] == remote["expires_at"]
+
+
+def test_a_bundle_staged_with_another_report_is_refused(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """A build verified again and staged under the run ID that already holds
+    it with the earlier report is refused before anything is handed over;
+    the message names a command that stages the folder under the run ID that
+    names the new verification, and that command stages it."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(
+        folder, emitter=emitter, artifact_root=root, run_id="route-a-run-7"
+    )
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    assert (
+        build_folder_staging.staged_report_state(folder, run_id="route-a-run-7")
+        == "other_report"
+    )
+    commits = list(hub.commits)
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+
+    exit_code = build_folder_staging.main(
+        [str(folder), "--artifact-root", str(root), "--run-id", "route-a-run-7"]
+    )
+
+    assert exit_code == 1
+    (again,) = emitters
+    assert again.bundle_requests == []
+    assert hub.commits == commits
+    message = capsys.readouterr().err
+    assert "staged/route-a-run-7/" in message
+    assert "verified again" in message
+    assert f"microcosm-stage-release-build {folder} --artifact-root {root}" in message
+    named = re.search(r"--run-id (\S+)$", message.strip())
+    assert named is not None
+    assert named.group(1) == f"{RELEASE_ID}-v20261225T080000Z"
+
+    delivery = build_folder_staging.stage_build_folder(
+        folder, emitter=emitter, artifact_root=root, run_id=named.group(1)
+    )
+
+    assert delivery["status"] == "uploaded"
+
+
+def test_a_build_verified_again_names_the_repository_it_was_staged_in(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """Refused in a repository named with ``--repo-id``, the suggested command
+    names that repository too, and stages the folder there."""
+    folder, root = us_national
+    repository = "policyengine/populace-us-staging-trial"
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(
+        folder,
+        emitter=emitter,
+        artifact_root=root,
+        run_id="route-a-run-7",
+        repository=repository,
+    )
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    emitters: list[FakeEmitterClient] = []
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
+    )
+
+    exit_code = build_folder_staging.main(
+        [
+            str(folder),
+            "--artifact-root",
+            str(root),
+            "--run-id",
+            "route-a-run-7",
+            "--repo-id",
+            repository,
+        ]
+    )
+
+    assert exit_code == 1
+    message = capsys.readouterr().err
+    assert f"staged/route-a-run-7/ in {repository}" in message
+    suggested = re.search(r"microcosm-stage-release-build (.+)$", message.strip())
+    assert suggested is not None
+    arguments = suggested.group(1).split()
+    assert arguments[arguments.index("--repo-id") + 1] == repository
+    named = arguments[arguments.index("--run-id") + 1]
+    assert named == f"{RELEASE_ID}-v20261225T080000Z"
+
+    delivery = build_folder_staging.stage_build_folder(
+        folder,
+        emitter=emitter,
+        artifact_root=root,
+        run_id=named,
+        repository=repository,
+    )
+
+    assert (delivery["status"], delivery["repository"]) == ("uploaded", repository)
+    assert (repository, f"staged/{named}/{STAGED_MANIFEST_FILENAME}") in hub.files
+
+
+@pytest.mark.parametrize("cached", [True, False], ids=["cached copy", "no copy"])
+def test_a_staged_manifest_the_hub_cannot_confirm_is_warned_about_and_not_used(
+    us_national, tmp_path, monkeypatch, capsys, cached
+):
+    """When the Hub cannot be reached, ``staged/<run ID>/`` reads as
+    ``absent`` with a warning: never as a missing file without one, and
+    never from a copy an earlier read left in the cache, which may name a
+    bundle deleted since."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(folder, emitter=emitter, artifact_root=root)
+    assert (
+        build_folder_staging.staged_report_state(folder, run_id=RUN_ID) == "same_report"
+    )
+    if not cached:
+        for copy in hub.cache.rglob(STAGED_MANIFEST_FILENAME):
+            copy.unlink()
+    monkeypatch.setattr(
+        build_folder_staging, "_hub_api", lambda: UnreachableHub(hub.cache)
+    )
+    capsys.readouterr()
+
+    state = build_folder_staging.staged_report_state(folder, run_id=RUN_ID)
+
+    assert state == "absent"
+    assert (
+        f"warning: could not read staged/{RUN_ID}/{STAGED_MANIFEST_FILENAME} in "
+        f"{US_STAGING_REPOSITORY}"
+    ) in capsys.readouterr().err
+
+
+class OnceUnreachableHub:
+    """A Hub whose first download fails as an unreachable Hub's does."""
+
+    def __init__(self, hub: MultiRepositoryHub):
+        self.hub = hub
+        self.failed = False
+
+    def hf_hub_download(self, **options):
+        if not self.failed:
+            self.failed = True
+            raise ValueError("Force download failed due to the above error.")
+        return self.hub.hf_hub_download(**options)
+
+
+def test_a_staged_manifest_read_that_fails_once_is_read_again(
+    us_national, tmp_path, monkeypatch, capsys
+):
+    """One failed read of ``staged/<run ID>/`` (a timeout, a 5xx) is tried
+    again before it reads as ``absent``, as huggingface_hub retries a cached
+    read once."""
+    folder, root = us_national
+    emitter, hub = _emitter(tmp_path)
+    build_folder_staging.stage_build_folder(folder, emitter=emitter, artifact_root=root)
+    flaky = OnceUnreachableHub(hub)
+    monkeypatch.setattr(build_folder_staging, "_hub_api", lambda: flaky)
+    capsys.readouterr()
+
+    state = build_folder_staging.staged_report_state(folder, run_id=RUN_ID)
+
+    assert (state, flaky.failed) == ("same_report", True)
+    assert "warning" not in capsys.readouterr().err
+
+
 def _us_local_build_folder(tmp_path: Path) -> tuple[Path, Path]:
     pytest.importorskip("tables")
     from test_support.microcosm_data.local_annual import local_build_folder
 
     out = tmp_path / "out"
     out.mkdir()
-    return local_build_folder(out), out
+    folder = local_build_folder(out)
+    verify_build_folder(folder)
+    return folder, out
 
 
 def test_a_us_local_area_build_folder_stages_its_h5_from_the_artifact_root(
@@ -291,7 +727,7 @@ def test_a_us_local_area_build_folder_stages_its_h5_from_the_artifact_root(
         out / "microcosm_us_2024_acs_local.h5"
     )
     assert paths[SHA256SUMS_FILENAME] == (
-        out / "staged" / LOCAL_BUILD / SHA256SUMS_FILENAME
+        out / "staged" / verified_run_id(LOCAL_BUILD) / SHA256SUMS_FILENAME
     )
     assert [item.role for item in request.files].count("checksums") == 1
     assert delivery["status"] == "uploaded"
@@ -322,7 +758,7 @@ def test_local_only_writes_the_sidecars_and_starts_no_hand_over(us_national, tmp
         folder, emitter=None, artifact_root=root, local_only=True
     )
 
-    sidecars = tmp_path / "staged" / RELEASE_ID
+    sidecars = tmp_path / "staged" / RUN_ID
     assert delivery["mode"] == "local_only"
     assert delivery["repository"] is None
     assert (sidecars / SHA256SUMS_FILENAME).is_file()
@@ -594,7 +1030,7 @@ def test_a_folder_that_only_holds_a_release_manifest_is_not_a_build_folder(
     sidecars = None
     if layout == "a stray release manifest above the output folder":
         (tmp_path / "release_manifest.json").write_text("{}")
-        expected = tmp_path / "staged" / RELEASE_ID
+        expected = tmp_path / "staged" / RUN_ID
     elif layout == "a named sidecar folder below a stray release manifest":
         donor = tmp_path / "donor"
         donor.mkdir()
@@ -602,7 +1038,7 @@ def test_a_folder_that_only_holds_a_release_manifest_is_not_a_build_folder(
         sidecars = donor / "checks" / "sidecars"
         expected = sidecars
     else:
-        expected = tmp_path / "staged" / RELEASE_ID
+        expected = tmp_path / "staged" / RUN_ID
         expected.mkdir(parents=True)
         for name in ("release_manifest.json", "build_manifest.json"):
             (expected / name).write_bytes((folder / name).read_bytes())

@@ -105,11 +105,12 @@ downstream loading/simulation footprint.
 Every run stages by default (see [UK staging operations](uk-staging-operations.md)):
 telemetry to `runs/<run_id>/` in `policyengine/populace-uk-staging` while it
 runs, and at the end the bundle the manifest registers, under
-`staged/<run_id>/` in `policyengine/populace-uk-private`, keyed by the same
+`staged/<run_id>/` in the UK staging repository (the UK release repository
+before December 2026), keyed by the same
 run id (the Logbook build id unless `--staging-run-id` is given). A size run
 stays `releasable=false`; staging does not change that, it makes the
-candidate inspectable. The run needs an ambient `HF_TOKEN` that can see the
-private repository, or `--staging-local-only` to keep everything on disk
+candidate inspectable. The run needs an ambient `HF_TOKEN` that can write
+the UK staging repository, or `--staging-local-only` to keep everything on disk
 (`--no-staging` records a deliberate opt-out, `--no-staged-dataset` runs the
 telemetry alone). The command ends with a `staged dataset:` line naming the
 repository, prefix and revision, and the manifest carries `staging_delivery`

@@ -4,15 +4,19 @@ Staging run files (``runs/<run_id>/...``) go to the build's local emitter,
 which commits them to the dataset repository with the build's own Hugging
 Face credential (:class:`RunFileHandOver`); so do staged dataset bundles
 (:mod:`microcosm.build.staging_dataset`). :class:`HuggingFaceDatasetStorage`
-only reads the repository, for the tools that fetch a staged bundle.
+only reads the repository: for the tools that fetch a staged bundle, for the
+staging command's check of what a run ID already holds, and for the cleanup
+command that lists staged bundles and their expiry.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -35,8 +39,13 @@ __all__ = [
     "HuggingFaceDatasetStorage",
     "RunFileEmitter",
     "RunFileHandOver",
+    "STAGED_BUNDLE_INVENTORY",
+    "STAGED_BUNDLE_PREFIX",
+    "StagedBundleListing",
     "StagingRepositoryConfig",
+    "UTC_TIME_FORMAT",
     "confirm_and_report_final_commit",
+    "parse_utc_time",
     "report_final_commit",
     "warn_final_commit_unconfirmed",
     "warn_hand_over_failure",
@@ -62,6 +71,50 @@ FINAL_COMMIT_CHECK = "staging_final_commit"
 _PERMANENT_COMMIT_ERRORS = frozenset({"CREDENTIAL_MISSING"})
 #: The pause between two receipt queries.
 _RECEIPT_POLL_SECONDS = 0.5
+#: The folder under which staged bundles sit, one ``<run ID>/`` each.
+STAGED_BUNDLE_PREFIX = "staged"
+#: The inventory every staged bundle holds, which records its expiry.
+STAGED_BUNDLE_INVENTORY = "staged_manifest.json"
+#: How many times :meth:`HuggingFaceDatasetStorage.fetch_file` asks the Hub.
+_FETCH_ATTEMPTS = 2
+#: The one form of a UTC time in a staged manifest, to the second, such as
+#: ``2027-01-23T10:11:12Z``; the collector reads ``expires_at`` in this form.
+UTC_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def parse_utc_time(value: object) -> datetime | None:
+    """``value`` as an aware UTC time, or None unless it is ``YYYY-MM-DDTHH:MM:SSZ``."""
+
+    if not isinstance(value, str) or len(value) != len("2027-01-23T10:11:12Z"):
+        return None
+    try:
+        parsed = datetime.strptime(value, UTC_TIME_FORMAT)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class StagedBundleListing:
+    """One folder under ``staged/`` and what its staged manifest says.
+
+    ``expires_at`` is the manifest's ``expires_at`` when it is a UTC time of
+    the form ``YYYY-MM-DDTHH:MM:SSZ``, and None otherwise: when the manifest
+    has none (bundles staged before bundles carried an expiry), holds
+    another value, is missing, or could not be read (``manifest_read`` is
+    then False). ``read_error`` says why a manifest that is there could not
+    be read: the Hub kept failing to send it, or it is not a JSON object.
+    """
+
+    run_id: str
+    expires_at: str | None
+    manifest_read: bool
+    read_error: str | None = None
+
+    @property
+    def expiry(self) -> datetime | None:
+        """``expires_at`` as an aware UTC time, or None."""
+        return parse_utc_time(self.expires_at)
 
 
 @dataclass(frozen=True)
@@ -111,11 +164,19 @@ class HuggingFaceDatasetStorage:
             self.api = HfApi()
         return self.api
 
-    def download_file(self, path_in_repo: str, *, revision: str | None = None) -> Path:
+    def download_file(
+        self,
+        path_in_repo: str,
+        *,
+        revision: str | None = None,
+        force_download: bool = False,
+    ) -> Path:
         """Fetch one file through the Hub cache and return its local path.
 
         The bytes are never read into memory, so it serves population files
-        as well as small documents.
+        as well as small documents. With ``force_download`` the file is
+        fetched from the Hub even when cached, and a Hub that cannot be
+        reached raises instead of answering with the cached copy.
         """
 
         api = self._api()
@@ -123,13 +184,100 @@ class HuggingFaceDatasetStorage:
         if download is None:
             from huggingface_hub import hf_hub_download as download
 
+        options: dict[str, Any] = {"force_download": True} if force_download else {}
         local = download(
             repo_id=self.repo_id,
             filename=path_in_repo,
             repo_type="dataset",
             revision=revision,
+            **options,
         )
         return Path(local)
+
+    def fetch_file(self, path_in_repo: str) -> Path:
+        """Fetch one file from the Hub, never from a copy left in the cache.
+
+        Uses ``download_file`` with ``force_download``: a cached copy may be
+        older than the Hub's file, such as the staged manifest of a bundle
+        deleted and staged again since. A fetch that fails for another
+        reason than the Hub's answer that the file is absent is tried once
+        more (``force_download`` skips huggingface_hub's own retry); the last
+        failure is raised.
+        """
+
+        from microcosm.data.release import missing_on_hub
+
+        for _ in range(_FETCH_ATTEMPTS - 1):
+            try:
+                return self.download_file(path_in_repo, force_download=True)
+            except Exception as error:  # tried again unless the file is absent
+                if missing_on_hub(error):
+                    raise
+        return self.download_file(path_in_repo, force_download=True)
+
+    def list_staged_bundles(
+        self, prefix: str = STAGED_BUNDLE_PREFIX
+    ) -> list[StagedBundleListing]:
+        """Every folder under ``<prefix>/``, by run ID, with its expiry.
+
+        A repository with no ``<prefix>/`` folder holds no bundles. Each
+        folder's ``staged_manifest.json`` is fetched from the Hub
+        (:meth:`fetch_file`) and read; a folder whose manifest is missing or
+        cannot be read is listed with ``manifest_read`` False and no expiry,
+        and one that cannot be read also with its ``read_error``. Any other
+        failure to list the repository raises.
+        """
+
+        from huggingface_hub.hf_api import RepoFolder
+
+        from microcosm.data.release import missing_on_hub
+
+        api = self._api()
+        try:
+            entries = list(
+                api.list_repo_tree(
+                    self.repo_id, path_in_repo=prefix, repo_type="dataset"
+                )
+            )
+        except Exception as error:
+            if missing_on_hub(error):
+                return []
+            raise
+        run_ids = sorted(
+            entry.path.rsplit("/", 1)[-1]
+            for entry in entries
+            if isinstance(entry, RepoFolder)
+        )
+        return [self._staged_bundle(prefix, run_id) for run_id in run_ids]
+
+    def _staged_bundle(self, prefix: str, run_id: str) -> StagedBundleListing:
+        from microcosm.data.release import missing_on_hub
+
+        try:
+            local = self.fetch_file(f"{prefix}/{run_id}/{STAGED_BUNDLE_INVENTORY}")
+            manifest = json.loads(local.read_text(encoding="utf-8"))
+        except Exception as error:  # absent, or kept with the reason
+            if missing_on_hub(error):
+                return StagedBundleListing(run_id, expires_at=None, manifest_read=False)
+            return StagedBundleListing(
+                run_id,
+                expires_at=None,
+                manifest_read=False,
+                read_error=f"{type(error).__name__}: {error}",
+            )
+        if not isinstance(manifest, Mapping):
+            return StagedBundleListing(
+                run_id,
+                expires_at=None,
+                manifest_read=False,
+                read_error=f"it holds a JSON {type(manifest).__name__}, not an object",
+            )
+        expires_at = manifest.get("expires_at")
+        return StagedBundleListing(
+            run_id,
+            expires_at=expires_at if parse_utc_time(expires_at) is not None else None,
+            manifest_read=True,
+        )
 
 
 class RunFileEmitter(Protocol):

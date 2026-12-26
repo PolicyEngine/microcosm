@@ -1,0 +1,65 @@
+name: Staged bundle cleanup
+
+# Every day, deletes the staged bundles (staged/<run ID>/) in the US and UK
+# staging repositories whose staged_manifest.json expires_at has passed, with
+# microcosm-delete-expired-bundles. A bundle without an expiry is listed and
+# kept. The emitter deletes each bundle in one commit, which a revert undoes;
+# `gh workflow disable staged-bundle-cleanup.yml` stops the job.
+#
+# The cleanup token can write only the staging repositories. It is a secret of
+# the staging-cleanup environment, which admits runs from main only, and only
+# the step that runs the command receives it; the emitter that step starts
+# inherits it.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time; a run never cancels another mid-deletion.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  # As in test.yml: uv takes a managed Python, never the runner image's.
+  UV_MANAGED_PYTHON: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  delete-expired-bundles:
+    environment: staging-cleanup
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    # The command waits up to 30 minutes for deletions to settle; the sync and
+    # the emitter's install take a few more.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Sync workspace without country engines
+        run: uv sync --all-packages --locked
+      - name: Install the microcosm-emitter release tools/installed-emitter pins
+        run: |
+          release=$(uv run --no-sync python -c 'import sys; sys.path.insert(0, "tools"); from installed_emitter_releases import PIN_FILE, pinned_release; print(pinned_release(PIN_FILE.read_text()))')
+          tool_directory="$RUNNER_TEMP/microcosm-emitter"
+          UV_TOOL_DIR="$tool_directory/tools" UV_TOOL_BIN_DIR="$tool_directory/bin" \
+            uv tool install "microcosm-emitter==$release" \
+            --constraints tools/installed-emitter/constraints.txt
+          echo "MICROCOSM_EMITTER_COMMAND=$tool_directory/bin/microcosm-emitter" >> "$GITHUB_ENV"
+      - name: Delete expired staged bundles
+        env:
+          HF_TOKEN: ${{ secrets.HF_STAGING_CLEANUP_TOKEN }}
+        run: uv run --no-sync microcosm-delete-expired-bundles

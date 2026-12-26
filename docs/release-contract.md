@@ -987,8 +987,9 @@ writes one.
   `(country, year, variant)` to a `DatasetSpec` naming the repository, the
   dataset file, the engine class, the `release` and the
   `staged_bundle_repo`, the repository that receives staged bundles of the
-  release's builds under `staged/<run ID>/` (the US staging repository for
-  US releases, each UK release's own repository for UK ones).
+  release's builds under `staged/<run ID>/` (the country's staging
+  repository, for the US and the UK releases alike; see
+  [staged bundles](staged-bundles.md)).
   `spec_for_release` finds the one entry that names a release. It holds five
   entries:
   - `("uk", 2023, "compact")`: release `populace-uk-2023`, the June 2023
