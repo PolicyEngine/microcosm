@@ -18,6 +18,9 @@ from microcosm.build.source_runtime import SourceRuntimeError
 from microcosm.build.us_runtime import (
     US_ELIGIBILITY_INPUTS_NONCONSTANT_PERSON_COLUMNS,
     US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+    puf_support,
+    scf_education_debt,
+    snap_fill_asset_propensity,
     with_us_eligibility_inputs,
 )
 from microcosm.build.us_runtime.asec_census_person_columns import (
@@ -416,6 +419,22 @@ def test_a_frame_the_stage_never_ran_on_is_incomplete_and_not_older() -> None:
     )
 
 
+def test_every_sum_of_money_income_counts_both_inputs() -> None:
+    """The county surface's sum has its own test, beside the tool's others."""
+
+    for summed in (
+        snap_fill_asset_propensity.SNAP_FILL_INCOME_COLUMNS,
+        scf_education_debt._RECIPIENT_HOUSEHOLD_INCOME_COLUMNS,
+    ):
+        for column in US_SURVIVOR_AND_ASSISTANCE_INPUTS:
+            assert summed.count(column) == 1
+        # The Census answers behind them are not income a second time.
+        assert set(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS).isdisjoint(summed)
+    assert set(US_SURVIVOR_AND_ASSISTANCE_INPUTS) in [
+        set(group) for group in snap_fill_asset_propensity._SNAP_FILL_OLDER_BASE_GROUPS
+    ]
+
+
 # ---------------------------------------------------------------------------
 # The survey half's pensions and estate income
 # ---------------------------------------------------------------------------
@@ -541,6 +560,40 @@ def test_whole_dollar_lines_are_refused_rather_than_truncated() -> None:
         with_us_survivor_income_by_source(
             frame.with_columns("person", estate_income=whole), diagnostics={}
         )
+
+
+@pytest.mark.parametrize("column", US_SURVIVOR_INCOME_ROUTED_COLUMNS)
+def test_a_blank_line_is_refused_where_it_would_swallow_money(column) -> None:
+    frame = _finalized()
+    person = frame.table("person")
+    after = with_us_survivor_income_by_source(frame, diagnostics={}).table("person")
+    gets = (after[column] != person[column]).to_numpy()
+    assert 0 < gets.sum() < len(person)
+
+    def blanked(rows: np.ndarray) -> Frame:
+        values = np.where(rows, np.nan, person[column])
+        return frame.with_columns("person", **{column: values})
+
+    with pytest.raises(ValueError, match=rf"^{column} is blank for {gets.sum()} "):
+        with_us_survivor_income_by_source(blanked(gets), diagnostics={})
+    # A blank where nothing is added loses nothing, and stays a blank.
+    kept = with_us_survivor_income_by_source(blanked(~gets), diagnostics={})
+    values = kept.table("person")[column].to_numpy()
+    assert np.isnan(values[~gets]).all()
+    np.testing.assert_array_equal(values[gets], after[column].to_numpy()[gets])
+
+
+def test_a_copied_dependents_survivor_pension_is_in_no_line_of_the_copy() -> None:
+    """The limit that the module docstring names: a dependent on a copy keeps
+    their own survey pension, and no estate income."""
+
+    lines = set(US_SURVIVOR_INCOME_ROUTED_COLUMNS)
+    held = puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+    assert lines & held == {
+        "taxable_private_pension_income",
+        "taxable_public_pension_income",
+    }
+    assert "estate_income" in puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
 
 
 # ---------------------------------------------------------------------------

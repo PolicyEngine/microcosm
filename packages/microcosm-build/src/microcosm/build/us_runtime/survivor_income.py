@@ -24,9 +24,14 @@ Census codebooks for survey years 2024, 2025 and 2026, which agree):
 - code 8 (regular payments from estates or trusts) is ``estate_income``.
 
 :func:`with_us_survivor_income_by_source` writes the last two groups, on the
-survey half only and after the tax-file copies are final. A copy's pension and
-estate lines are tax-return amounts, which hold a survivor's pension already,
-and they are left as they are to the last bit.
+survey half only and after the tax-file copies are final. Every line of a copy is
+left as it is, to the last bit. The filers' pension and estate lines there are
+tax-return amounts, which hold a survivor's pension already.
+
+**A limit: copied dependents.** A dependent on a copy keeps the pensions of their
+own survey record (:data:`.puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS`),
+not a tax return's, and holds no estate income. So a dependent's survivor pension
+or estate payment is in the survey half's lines and in no line of the copy.
 
 **Answers that don't fit** (:func:`split_us_survivor_income`). The parts always
 add up to ``SRVS_VAL``, the Census total, never below zero:
@@ -85,6 +90,7 @@ __all__ = [
     "has_us_survivor_and_assistance_sources",
     "split_us_survivor_income",
     "us_financial_assistance_report",
+    "us_inputs_nobody_reported",
     "us_inputs_older_files_lack",
     "us_survivor_income_receipt",
     "with_us_survivor_income_by_source",
@@ -312,6 +318,29 @@ def derive_us_survivor_and_assistance_inputs(
     }
 
 
+def us_inputs_nobody_reported(frame: Frame) -> frozenset[str]:
+    """The inputs that are zero for everybody because nobody reported the money.
+
+    A small sample can hold nobody with survivor income of codes 6, 7 and 10, a
+    rare income, and its all-zero input is right. An input is named only if the
+    frame carries the Census columns, they hold no money for it, and it is zero on
+    every row. Without the columns the zeros prove nothing.
+    """
+
+    person = frame.table("person")
+    if not set(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS) <= set(person.columns):
+        return frozenset()
+    nobody = set()
+    for column, reported in derive_us_survivor_and_assistance_inputs(person).items():
+        if column in person.columns and not reported.any():
+            values = pd.to_numeric(person[column], errors="coerce").to_numpy(
+                dtype=np.float64, na_value=np.nan
+            )
+            if (values == 0.0).all():
+                nobody.add(column)
+    return frozenset(nobody)
+
+
 def us_survivor_income_receipt(person: pd.DataFrame) -> dict[str, object]:
     """How many people each rule for an answer that doesn't fit meets."""
 
@@ -392,8 +421,9 @@ def with_us_survivor_income_by_source(
     built before them and is returned as it is.
 
     Raises:
-        ValueError: If the frame carries some of the Census columns, or lacks a
-            line the money goes to.
+        ValueError: If the frame carries some of the Census columns, lacks a
+            line the money goes to, or holds a blank in such a line for a
+            person who gets some.
     """
 
     person = frame.table("person")
@@ -431,6 +461,11 @@ def with_us_survivor_income_by_source(
             )
         amount = added[column].to_numpy(dtype=np.float64)
         rows = np.flatnonzero(survey)[amount > 0]
+        if blanks := int(np.isnan(values[rows]).sum()):
+            raise ValueError(
+                f"{column} is blank for {blanks} people with survivor income to "
+                "add to it, and a blank would swallow the amount."
+            )
         values[rows] += amount[amount > 0]
         columns[column] = values
     diagnostics.update(

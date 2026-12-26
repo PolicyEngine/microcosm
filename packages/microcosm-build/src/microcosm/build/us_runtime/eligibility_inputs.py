@@ -138,6 +138,7 @@ from microcosm.build.source_runtime import (
 from microcosm.build.us_runtime.survivor_income import (
     US_SURVIVOR_AND_ASSISTANCE_INPUTS,
     derive_us_survivor_and_assistance_inputs,
+    us_inputs_nobody_reported,
     us_inputs_older_files_lack,
 )
 from microcosm.frame import (
@@ -1009,9 +1010,11 @@ def us_eligibility_inputs_signal_gate(
     on a stale or donated id rather than on an unusual population. The
     parent ids themselves may be all zero ("unknown").
 
-    ``financial_assistance`` and ``survivor_benefits`` must be there and vary on
-    a frame built with them. A frame built before them carries neither, nor
-    their Census columns, and passes without
+    ``financial_assistance`` and ``survivor_benefits`` must be there on a frame
+    built with them, and vary unless the Census columns show that nobody in it
+    reported such money (:func:`.survivor_income.us_inputs_nobody_reported`): a
+    small sample can lack the rarer one. A frame built before them carries
+    neither, nor their Census columns, and passes without
     (:func:`.survivor_income.us_inputs_older_files_lack`).
     """
 
@@ -1047,7 +1050,7 @@ def us_eligibility_inputs_signal_gate(
     for column, count in summary["unique_counts"].items():
         if column not in required:
             continue
-        if count < 2:
+        if count < 2 and column not in us_inputs_nobody_reported(frame):
             failures.append(
                 f"{column}: constant column (one observed value) — the "
                 "eligibility surface carries no signal."

@@ -337,10 +337,22 @@ their hashes, and a test holds the build's list to them.
 **Two halves.** The `eligibility_inputs` stage writes `financial_assistance` and
 `survivor_benefits` before the support clone, so a record's tax-file copy
 inherits both. The pensions and estate income go to the survey half alone,
-after the copies are final (`with_us_survivor_income_by_source`). A copy's
-pension and estate lines are amounts from tax returns, which hold a survivor's
-pension already. Pensions are split into their taxable and tax-exempt leaves by
-the same fixed share as every other CPS pension. Nothing is drawn.
+after the copies are final (`with_us_survivor_income_by_source`). No line of a
+copy changes. The filers' pension and estate lines there are amounts from tax
+returns, which hold a survivor's pension already. Pensions are split into their
+taxable and tax-exempt leaves by the same fixed share as every other CPS pension.
+Nothing is drawn.
+
+One limit remains. A dependent on a copy keeps the pensions of their own survey
+record, not a tax return's, and holds no estate income
+(`PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS` in `puf_support.py`). So a
+dependent's survivor pension or estate payment is on the survey half and in no
+line of the copy.
+
+**Sums of money income.** The steps that add up a household's money income count
+both inputs: the SNAP fill's income ratio, the household income behind the
+education-debt draw, and the county surface's income approximation. A file built
+before the change keeps the sums it had.
 
 **Answers that don't fit.** The parts always add up to `SRVS_VAL`:
 
@@ -369,6 +381,7 @@ and none of the six columns. Nothing refuses it for that:
 
 - the eligibility stage and the survey-half step leave it as it is, and their
   gate asks for neither input;
+- the SNAP fill reads it without the pair, and refuses a file with one of the two;
 - the release's input-coverage and eCPS-parity checks grade it without the two
   inputs and record the reason. A file with either input, or any of the six
   columns, must carry both inputs with signal. A frame that the eligibility
