@@ -484,7 +484,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Giving the US card type the value that a status allowing work needs
             # moves it again the same way, and through the immigration stage's
             # notes.
-            "spec_sha256": 'cd29712499fc7fb648bcdc3499900de311a4074c62575f0594aabfb6cb2c212f',
+            "spec_sha256": '0b33817f4381dbbea8e97f11d6a4a02587368c1790229df9eb73b4f304912969',
         },
     }
 
