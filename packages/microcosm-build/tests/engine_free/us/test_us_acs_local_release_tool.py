@@ -1801,11 +1801,11 @@ def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosu
 ) -> None:
     """The disclosure is fail-safe: it leaves the register only for a donor
     added to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE after checking, so far
-    only the national built at 12693b9db."""
+    the nationals built at 12693b9db and 36d85b031."""
 
     module = _load_tool_module()
     assert module.DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE == frozenset(
-        {_PUBLISHED_NATIONAL_12693B9DB}
+        {_PUBLISHED_NATIONAL_12693B9DB, _NATIONAL_36D85B031}
     )
     staging_summary = {
         "base": {"donor_release": {"release_id": "populace-us-2024-after-1186"}},
@@ -1943,6 +1943,9 @@ def test_a_build_o_lineage_donor_keeps_every_inherited_limitation() -> None:
 #: folder: the County Files donor (microcosm#1661).
 _PUBLISHED_NATIONAL_12693B9DB = "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"
 
+#: The national built at 36d85b031, reviewed on 17 Dec 2026 (microcosm#1661).
+_NATIONAL_36D85B031 = "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z"
+
 
 def test_the_published_national_keeps_only_what_its_review_found_to_hold() -> None:
     """Its review kept the miscellaneous-income loss side and the tip-return
@@ -1964,6 +1967,40 @@ def test_the_published_national_keeps_only_what_its_review_found_to_hold() -> No
                 "repo_id": "policyengine/populace-us",
                 "release": "microcosm-us-2024-national",
                 "build": _PUBLISHED_NATIONAL_12693B9DB,
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    module._require_reviewed_donor_lineage(staging_summary)
+    by_id = {
+        item["id"]: item
+        for item in module.finalize_reviewed_limitations(
+            staging_summary, {"effective_sample_size": 1.0, "ess_fraction": 0.5}, {}
+        )
+    }
+    assert set(by_id) & set(module.BUILD_O_LINEAGE_LIMITATIONS) == set(reviewed)
+    for limitation_id, reason in reviewed.items():
+        assert by_id[limitation_id]["reason"] == reason
+        assert "Build O" not in by_id[limitation_id]["reason"]
+
+
+def test_the_national_built_at_36d85b031_keeps_what_its_review_found() -> None:
+    """Its review, on 17 Dec 2026, kept the miscellaneous-income loss side and the
+    tip-return count and dropped the aged SSI band, the sparse selection and the
+    Social Security erasure (microcosm#1661)."""
+
+    module = _load_tool_module()
+    reviewed = module.REVIEWED_DONOR_LINEAGES[_NATIONAL_36D85B031]
+    assert set(reviewed) == {
+        "miscellaneous_income_loss_side_donor_defect",
+        "tips_return_count_carrier_deficit_inherited",
+    }
+    staging_summary = {
+        "base": {
+            "donor_release": {
+                "repo_id": "policyengine/populace-us",
+                "release": "microcosm-us-2024-national",
+                "build": _NATIONAL_36D85B031,
             }
         },
         "reviewed_limitations": [],
@@ -10944,6 +10981,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     # unsubsidized Marketplace take-up and the four price-response inputs,
     # are no reviewed fill: the ACS ACA stage assigns them at materialize
     # (NEVER_DEFAULT_FILLED).
+    # microcosm#2052: staging keeps the ACS bedroom count (BDSP) on housing
+    # units, so the engine's 0 on group-quarters and donor-spine households is
+    # a reviewed fill.
+    ("household", "bedrooms"),
 }
 #: Reviewed fills of release 767312d60 whose column the reviewed engine no longer
 #: defines, so their entries left the register: policyengine-us 2.145.3 removed

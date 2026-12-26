@@ -1015,6 +1015,158 @@ entries:
           (social_security_cola_means_test_withheld), which is False unless
           gov.contrib.ssa.benefit_levers.cola.means_test.enabled; inert.
   - entity: household
+    column: bedrooms
+    fill_value: "0"
+    spines: [acs_2024_1yr, asec_puf]
+    rows: >-
+      ACS group-quarters households (TYPEHUGQ 2/3), which have no BDSP, and every
+      donor-spine household, which reaches staging without a count (the CPS asks none)
+    summary: >-
+      Bedrooms in the home. Staging maps ACS BDSP natively on housing units
+      (microcosm#2052) and leaves group quarters blank; before microcosm#2052 no stage
+      wrote the column and every household read the engine's 0. policyengine-us
+      2.180.7 reads it for HUD's payment standard (pha_payment_standard: a PHA's
+      ZIP-level standard, the metro Small Area FMR, the Los Angeles County schedule or
+      the county FMR, each by bedroom count) and utility allowance
+      (hud_utility_allowance, encoded for Los Angeles County, the Texas TDHCA area and
+      four Kansas PHAs), from which hud_hap computes HUD's housing assistance; 0 reads
+      a studio's values. Its other readers (the Montana, New Hampshire, Vermont and
+      Wisconsin LIHEAP heating costs, and the Alabama and Louisiana LIHEAP amounts
+      through the utility allowance) reach no program here: the liheap program's root
+      is the spm_unit_energy_subsidy input.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [housing_assistance]
+        verdict: known_bias
+        direction: understates
+        note: >-
+          On donor-spine households. hud_hap is the smaller of the payment standard less
+          the total tenant payment (hud_max_subsidy) and the gross rent
+          (pre_subsidy_rent plus the utility allowance) less that payment; at 0 bedrooms
+          both read a studio's values, so an eligible household with more bedrooms that
+          takes up gets too small a payment wherever the payment standard binds, and too
+          small a utility allowance where one is encoded. Group-quarters rows do not
+          move: housing_assistance is hud_hap times
+          takes_up_housing_assistance_if_eligible, which staging sets False on every
+          group-quarters SPM unit (microcosm#975, acs_local_group_quarters_housing).
+      - programs: [snap]
+        verdict: known_bias
+        direction: mixed
+        note: >-
+          rent is pre_subsidy_rent less housing_assistance, so where the payment is too
+          small the rent is too high and SNAP's excess shelter deduction (through
+          housing_cost) too large: SNAP is overstated for those donor-spine households.
+          The direction reverses for a recipient of an income SNAP counts whose
+          allowance reads the rent or housing costs: Riverside County general relief
+          (ca_riv_general_relief_needs_standards), the Connecticut SSP shelter allowance
+          and the Nebraska and Illinois AABD payments. Their allowance rises with the
+          rent, which raises SNAP net income by the extra allowance and half of it again
+          through the shelter deduction's half-of-income offset, more than the extra
+          rent lowers it, so where the rent is within the allowance SNAP is understated.
+          Los Angeles and Marin County general relief do not move (see the general
+          assistance note), and California CARE and FERA pay nothing (see the state
+          benefits note).
+      - programs: [general_assistance]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          Riverside County general relief's housing allowance
+          (ca_riv_general_relief_needs_standards, through housing_cost) reads the rent,
+          which is too high where the payment is too small. Los Angeles General Relief
+          reads rent only for its housing subsidy, which needs
+          la_general_relief_housing_subsidy_program_eligible, an input no stage writes,
+          so its cash grant does not move. Marin County general relief is reached only
+          through the Indiana renter's deduction (see the CTC note), which no California
+          household claims.
+      - programs: [state_benefits]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          The rent, too high where the payment is too small, raises the Vermont renter
+          credit (a share of the rent paid for a subsidized renter, or of the fair
+          market rent for a household the studio standard leaves without a payment), the
+          North Dakota renter's refund, the Pennsylvania property tax or rent rebate, the
+          Utah renter's credit and homeowner and renter relief, New Jersey's ANCHOR
+          benefit (through rents), the Connecticut SSP shelter allowance and the
+          Nebraska AABD standard of need (through housing_cost). California CARE and
+          FERA test an income that counts housing assistance (ca_cpuc_countable_income)
+          but pay nothing on these files: their discount is a share of
+          pre_subsidy_electricity_expense, an input no stage writes.
+      - programs: [school_meals]
+        verdict: known_bias
+        direction: mixed
+        via: [snap, state_benefits]
+        note: >-
+          Through SNAP categorical eligibility, in either of SNAP's directions above; and
+          through the Connecticut SSP, Nebraska AABD and Illinois AABD payments that
+          school meals count as income (Illinois AABD directly, since it is outside state
+          benefits), whose allowances read the rent (ct_ssp_shelter_allowance,
+          il_aabd_shelter_allowance, ne_aabd_standard_of_need), so a recipient's
+          school-meal income is too high. Both only for an assisted donor-spine household
+          that holds a K-12 student.
+      - programs: [head_start, lifeline, wic]
+        verdict: known_bias
+        direction: mixed
+        via: [snap]
+        note: >-
+          Only through SNAP categorical or adjunctive eligibility, in either of SNAP's
+          directions above. Head Start's own housing-cost adjustment
+          (head_start_countable_income) applies only when
+          head_start_applies_housing_cost_adjustment is set, an input no stage writes.
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: mixed
+        via: [snap]
+        note: >-
+          No effect for 2024. Medicaid reads SNAP only through the community-engagement
+          pass-through, and policyengine-us applies Medicaid work requirements from 2027
+          (gov.hhs.medicaid.eligibility.work_requirements.applies). From then, an adult
+          whose overstated SNAP becomes positive gains that pass-through, and one whose
+          understated SNAP falls to zero loses it and must meet the work requirement.
+          The Indiana renter's deduction (see the CTC note) also reaches the filing
+          status Medicaid's income rules read; negligible.
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: mixed
+        via: [medicaid]
+        note: >-
+          No effect for 2024, and none in practice from 2027: the Medicaid path above
+          moves only adults whose Medicaid turns on the work requirement, which bars
+          the Marketplace too (is_medicaid_ineligible_due_to_work_requirement in
+          gov.aca.ineligible_coverage), so their credit is 0 either way. Kept known_bias
+          because REVIEWED_FILL_COUPLINGS requires it wherever Medicaid is.
+      - programs: [chip, ctc]
+        verdict: harmless
+        note: >-
+          CHIP reads Medicaid eligibility only for children and pregnant people, whom
+          the Medicaid work requirement exempts. The CTC, and CHIP's income test through
+          filing status, see only the Indiana renter's deduction (in_renters_deduction),
+          which reaches federal tax only through the state and local tax deduction (the
+          Indiana county income tax it lowers); negligible.
+      - programs: [eitc, tanf]
+        verdict: harmless
+        note: >-
+          Reached only through the 2020-only charitable deduction for non-itemizers
+          (charitable_contributions_ald), which is 0 before it reads anything in any
+          other year, and the behavioral responses (labor_supply_behavioral_response and
+          capital_gains_behavioral_response, which read household_net_income, and the
+          labor-supply elasticities they gate), which return 0 before reading anything
+          in an engine pass without a reform; inert.
+      - programs: [ssi]
+        verdict: harmless
+        note: >-
+          Reached only through the 2020-only charitable deduction for non-itemizers
+          (charitable_contributions_ald), which is 0 before it reads anything in any
+          other year, and/or the contributed COLA means test
+          (social_security_cola_means_test_withheld), which is False unless
+          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
+          responses (labor_supply_behavioral_response and
+          capital_gains_behavioral_response, which read household_net_income, and the
+          labor-supply elasticities they gate), which return 0 before reading anything
+          in an engine pass without a reform; inert.
+  - entity: household
     column: block_geoid
     fill_value: "''"
     spines: [acs_2024_1yr]
