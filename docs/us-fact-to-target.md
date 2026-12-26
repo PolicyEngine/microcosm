@@ -351,11 +351,13 @@ borrower is a person whose federal balance is positive.
   partner pointers from the Census person files. The processed CPS inputs of
   income years 2022 and 2023 lack them, so without the option an unmarried
   couple of those years reads as a single person. No build may use the option
-  until its effect on the fit to these targets has been checked. Both fit files
-  say which draw made them (`drawn_by_attainment`) and count the pointers of
-  each income year (`partner_pointers_by_income_year`, where 0 is a blank
-  year). With the option they also have the loans by education
-  (`by_educational_attainment`).
+  yet. Held out against the survey, its draw missed three of nine main limits
+  (`experiments/check_1073_loans_by_attainment.py`): it still gives people
+  without college too many loans. Its effect on the fit to these targets
+  hasn't been checked either. Both fit files say which draw made them
+  (`drawn_by_attainment`) and count the pointers of each income year
+  (`partner_pointers_by_income_year`, where 0 is a blank year). With the option
+  they also have the loans by education (`by_educational_attainment`).
 - **Known limits, measured.** The receipt
   (`experiments/1074-fsa-calibration-receipts.md`) refits the published
   default with and without the family. The stage gives balances to reference
