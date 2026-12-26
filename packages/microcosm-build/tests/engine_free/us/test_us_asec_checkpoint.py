@@ -378,6 +378,9 @@ def test_raw_loader_rejects_large_scale_one_dollar_pension_mismatch(
     (
         ("artifact_kind", _OUTER_STAGE_ARTIFACT_KIND, "not a dedicated raw-stage"),
         ("schema_version", 999, "unsupported raw-stage schema version"),
+        # The version before survivor income and outside help were fetched: a base
+        # resumed from it would read as a file built before them.
+        ("schema_version", 6, "unsupported raw-stage schema version"),
         ("stage", "pre_clone_enrichment", "must be bound to stage"),
         ("operator_status", "operator_enriched", "must declare operator_status"),
         ("pipeline_sha256", "not-a-digest", "lowercase SHA-256 digest"),
@@ -396,20 +399,6 @@ def test_raw_loader_rejects_wrong_artifact_binding(
     _write_checkpoint(path, frame, metadata=metadata)
 
     with pytest.raises(ValueError, match=message):
-        load_asec_raw_stage_checkpoint(path)
-
-
-def test_raw_loader_rejects_a_checkpoint_from_before_the_survivor_columns(
-    tmp_path: Path,
-) -> None:
-    """Version 6 came before survivor income and outside help were fetched. A
-    base resumed from one would read as a file built before them."""
-
-    frame = _raw_us_frame()
-    metadata = {**_raw_binding(frame), "schema_version": 6}
-    path = _write_checkpoint(tmp_path, frame, metadata)
-
-    with pytest.raises(ValueError, match="unsupported raw-stage schema version"):
         load_asec_raw_stage_checkpoint(path)
 
 
