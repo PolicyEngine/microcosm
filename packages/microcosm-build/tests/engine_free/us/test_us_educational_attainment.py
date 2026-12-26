@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import hashlib
+import inspect
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -407,6 +409,68 @@ def test_the_stage_never_overwrites_a_differing_column(tmp_path):
     carried.loc[0, "A_HGA"] = 39
     with pytest.raises(ea.EducationalAttainmentError, match="never overwritten"):
         ea.with_us_cps_educational_attainment(_frame(carried), sources=sources)
+
+
+def _pointer_sources(tmp_path, pointers=(2, 1, -1)) -> pd.DataFrame:
+    """The 2023 member, read with the partner pointer."""
+
+    member = _member(2023).assign(PECOHAB=pointers)
+    path, pin = _write_member(tmp_path, 2023, member)
+    return ea.load_asec_attainment_sources(
+        [2023], {2023: path}, pins={2023: pin}, partner_pointer=True
+    )
+
+
+def _staged(person: pd.DataFrame, sources: pd.DataFrame):
+    frame, record = ea.with_us_cps_educational_attainment(
+        _frame(person), sources=sources
+    )
+    return frame.table("person"), record
+
+
+def test_the_stage_fills_blank_partner_pointers(tmp_path):
+    sources = _pointer_sources(tmp_path)
+    assert sources["PECOHAB"].tolist() == [2, 1, -1]
+    # Three people and a clone of the first; one value is there already.
+    person = _person(2023).assign(PECOHAB=[np.nan, 1.0, np.nan, np.nan])
+    out, record = _staged(person, sources)
+    assert out["PECOHAB"].tolist() == [2, 1, -1, 2]
+    assert record["partner_pointer"] == {"2023": {"rows_filled": 3, "rows_compared": 1}}
+    assert "PECOHAB" not in record["columns_added"]
+
+    # A table without the column gets it.
+    out, record = _staged(_person(2023), sources)
+    assert out["PECOHAB"].tolist() == [2, 1, -1, 2]
+    assert record["partner_pointer"] == {"2023": {"rows_filled": 4, "rows_compared": 0}}
+    assert "PECOHAB" in record["columns_added"]
+
+
+def test_the_stage_refuses_a_partner_pointer_that_differs(tmp_path):
+    sources = _pointer_sources(tmp_path)
+    equal = _person(2023).assign(PECOHAB=[2.0, 1.0, -1.0, 2.0])
+    out, record = _staged(equal, sources)
+    pd.testing.assert_series_equal(out["PECOHAB"], equal["PECOHAB"])
+    assert record["partner_pointer"] == {"2023": {"rows_filled": 0, "rows_compared": 4}}
+
+    # The table says nobody, the Census line 2.
+    nobody = _person(2023).assign(PECOHAB=[0.0, 1.0, -1.0, 2.0])
+    with pytest.raises(ea.EducationalAttainmentError, match=r"PECOHAB.*\{'2023': 1\}"):
+        _staged(nobody, sources)
+
+
+def test_sources_without_the_pointer_leave_the_column_alone(tmp_path):
+    blank = _person(2023).assign(PECOHAB=np.nan)
+    out, record = _staged(blank, _sources(tmp_path, (2023,)))
+    assert out["PECOHAB"].isna().all()
+    assert "partner_pointer" not in record
+    out, _ = _staged(_person(2023), _sources(tmp_path, (2023,)))
+    assert "PECOHAB" not in out
+
+
+def test_the_loader_refuses_a_broken_partner_pointer(tmp_path):
+    for broken in ([2, None, -1], [2, "x", -1], [2, 1.5, -1]):
+        with pytest.raises(ea.EducationalAttainmentError, match="PECOHAB"):
+            _pointer_sources(tmp_path, broken)
 
 
 def test_the_gate_refuses_an_implausible_mix(tmp_path):
@@ -916,6 +980,114 @@ def test_the_tool_parses_attainment_sources(builder):
     )
     assert args.cps_educational_attainment
     assert args.attainment_asec_source == ["2024=a.zip"]
+
+
+_BY_ATTAINMENT = "--scf-education-debt-by-attainment"
+
+
+def _parsed(builder, *flags: str):
+    return builder._parse_args(
+        ["--ledger-facts", "facts.jsonl", "--out", "release", *flags]
+    )
+
+
+def test_loans_by_attainment_need_both_other_options(builder, capsys):
+    assert _parsed(builder).scf_education_debt_by_attainment is False
+    both = ("--scf-education-debt", "--cps-educational-attainment")
+    assert _parsed(builder, *both).scf_education_debt_by_attainment is False
+    assert _parsed(builder, *both, _BY_ATTAINMENT).scf_education_debt_by_attainment
+    for given in ((), both[:1], both[1:]):
+        with pytest.raises(SystemExit):
+            _parsed(builder, *given, _BY_ATTAINMENT)
+        message = capsys.readouterr().err.splitlines()[-1]
+        assert all(option in message for option in both)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_the_attainment_stage_asks_for_the_pointer_with_the_option(
+    builder, monkeypatch, option
+):
+    asked = []
+
+    def load(years, paths, **options):
+        asked.append(options)
+        return "sources"
+
+    monkeypatch.setattr(builder, "load_asec_attainment_sources", load)
+    monkeypatch.setattr(
+        builder,
+        "with_us_cps_educational_attainment",
+        lambda frame, *, sources: (frame, {}),
+    )
+    monkeypatch.setattr(builder, "_national_check", lambda *args, **options: None)
+    builder._with_cps_educational_attainment_stage(
+        _frame(_person(2023)),
+        args=SimpleNamespace(
+            attainment_asec_source=[], scf_education_debt_by_attainment=option
+        ),
+        telemetry=None,
+        receipt_path=None,
+    )
+    assert asked == [{"partner_pointer": option}]
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_the_loan_stage_draws_and_writes_by_the_option(
+    builder, monkeypatch, tmp_path, option
+):
+    asked, messages = [], []
+    monkeypatch.setattr(
+        builder, "load_scf_2025_education_debt_donor", lambda *paths: "donor"
+    )
+    monkeypatch.setattr(
+        builder,
+        "with_us_scf_education_debt_inputs",
+        lambda frame, **options: asked.append(options["by_attainment"]) or frame,
+    )
+    monkeypatch.setattr(builder, "_national_check", lambda *args, **options: None)
+    monkeypatch.setattr(
+        builder,
+        "us_scf_education_debt_fit_table",
+        lambda frame, **options: {"asked": options},
+    )
+    path = tmp_path / "fit.json"
+    builder._with_scf_education_debt_stage(
+        object(),
+        args=SimpleNamespace(
+            seed=0,
+            scf_2025_summary_extract="summary",
+            scf_2025_full_extract="full",
+            scf_education_debt_by_attainment=option,
+        ),
+        telemetry=SimpleNamespace(
+            stage=lambda name, *, message: messages.append(message)
+        ),
+        fit_path=path,
+    )
+    assert asked == [option]
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "schema_version": 1,
+        "weights": "pre_calibration_household_weights",
+        "drawn_by_attainment": option,
+        "fit": {"asked": {"by_attainment": True} if option else {}},
+    }
+    assert ("education" in messages[0]) is option
+    # The other fit file, at the calibrated weights, is written by _main.
+    (call,) = [
+        node
+        for node in ast.walk(ast.parse(inspect.getsource(builder._main)))
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "_write_us_scf_education_debt_fit"
+    ]
+    assert {kw.arg: ast.unparse(kw.value) for kw in call.keywords}[
+        "by_attainment"
+    ] == "args.scf_education_debt_by_attainment"
+
+
+def test_main_joins_education_before_it_draws_the_loans(builder):
+    source = inspect.getsource(builder._main)
+    education = source.index("_cps_educational_attainment_stage_if_requested(")
+    assert education < source.index("_with_scf_education_debt_stage(")
 
 
 def test_main_s_asec_abbreviation_still_resolves(builder):

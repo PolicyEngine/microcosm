@@ -344,6 +344,18 @@ borrower is a person whose federal balance is positive.
   publishes them into the build's folder, `releases/<release>/<build>/`,
   without `--extra-file`. A build without the flag writes neither and lists
   neither.
+- **Drawing the loans with education.** `--scf-education-debt-by-attainment`,
+  off by default, gives the draw the highest education of the reference person
+  and of the spouse or partner (microcosm#1073). It needs
+  `--cps-educational-attainment`, whose stage then also fills blank `PECOHAB`
+  partner pointers from the Census person files. The processed CPS inputs of
+  income years 2022 and 2023 lack them, so without the option an unmarried
+  couple of those years reads as a single person. No build may use the option
+  until its effect on the fit to these targets has been checked. Both fit files
+  say which draw made them (`drawn_by_attainment`) and count the pointers of
+  each income year (`partner_pointers_by_income_year`, where 0 is a blank
+  year). With the option they also have the loans by education
+  (`by_educational_attainment`).
 - **Known limits, measured.** The receipt
   (`experiments/1074-fsa-calibration-receipts.md`) refits the published
   default with and without the family. The stage gives balances to reference

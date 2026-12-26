@@ -1895,6 +1895,20 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--scf-education-debt-by-attainment",
+        action="store_true",
+        help=(
+            "Draw --scf-education-debt's student loans with the highest "
+            "education of the reference person and of the spouse or partner as "
+            "two more predictors, and fill blank PECOHAB partner pointers from "
+            "the Census person files, so unmarried couples are found in every "
+            "income year. Needs --scf-education-debt and "
+            "--cps-educational-attainment. No build may use it until its "
+            "effect on the fit to the federal student loan totals has been "
+            "checked."
+        ),
+    )
+    parser.add_argument(
         "--scf-2025-summary-extract",
         type=Path,
         help=(
@@ -2254,6 +2268,13 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--staging-repo-id is empty and no --staging-dir is set, so staging "
             "run files would have no destination. Pass --no-staging to skip "
             "staging deliberately, or --staging-dir for a local-only run."
+        )
+    if args.scf_education_debt_by_attainment and not (
+        args.scf_education_debt and args.cps_educational_attainment
+    ):
+        parser.error(
+            "--scf-education-debt-by-attainment requires --scf-education-debt "
+            "and --cps-educational-attainment."
         )
     if args.evidence_failure_owners is not None and not args.evidence_release:
         parser.error("--evidence-failure-owners requires --evidence-release.")
@@ -21504,6 +21525,11 @@ def _with_scf_education_debt_stage(
             message=(
                 "Imputing federal student loan balances, Parent PLUS balances, "
                 "IBR new-borrower status and graduate shares from the 2025 SCF."
+                + (
+                    " The draw reads the two adults' education."
+                    if args.scf_education_debt_by_attainment
+                    else ""
+                )
             ),
         )
     summary_path = (
@@ -21522,6 +21548,7 @@ def _with_scf_education_debt_stage(
         seed=args.seed,
         time_period=PERIOD,
         scf_education_debt_donor=donor,
+        by_attainment=args.scf_education_debt_by_attainment,
     )
     _national_check(
         "national.scf_education_debt",
@@ -21535,16 +21562,24 @@ def _with_scf_education_debt_stage(
         # writes the same table at its calibrated weights after the solve
         # (US_SCF_EDUCATION_DEBT_CALIBRATED_FIT_FILENAME, microcosm#1074).
         _write_us_scf_education_debt_fit(
-            fit_path, base_frame, weights="pre_calibration_household_weights"
+            fit_path,
+            base_frame,
+            weights="pre_calibration_household_weights",
+            by_attainment=args.scf_education_debt_by_attainment,
         )
     return base_frame
 
 
-def _write_us_scf_education_debt_fit(path: Path, frame: Frame, *, weights: str) -> None:
+def _write_us_scf_education_debt_fit(
+    path: Path, frame: Frame, *, weights: str, by_attainment: bool
+) -> None:
     """Write the microcosm#1073 fit table of ``frame`` at its household weights.
 
     ``weights`` names those weights in the payload: the staged frame's
     pre-calibration weights, or the release's calibrated weights.
+    ``by_attainment`` says whether the draw read the adults' education
+    (``--scf-education-debt-by-attainment``); the table then has a section by
+    education.
     """
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -21553,7 +21588,12 @@ def _write_us_scf_education_debt_fit(path: Path, frame: Frame, *, weights: str) 
             {
                 "schema_version": 1,
                 "weights": weights,
-                "fit": us_scf_education_debt_fit_table(frame),
+                "drawn_by_attainment": by_attainment,
+                "fit": (
+                    us_scf_education_debt_fit_table(frame, by_attainment=True)
+                    if by_attainment
+                    else us_scf_education_debt_fit_table(frame)
+                ),
             },
             indent=2,
             sort_keys=True,
@@ -21711,6 +21751,7 @@ def _with_cps_educational_attainment_stage(
     sources = load_asec_attainment_sources(
         pd.to_numeric(person["source_year"], errors="raise").astype(int).unique(),
         _asec_attainment_source_paths(args.attainment_asec_source),
+        partner_pointer=args.scf_education_debt_by_attainment,
     )
     base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
     gate = _national_check(
@@ -24037,6 +24078,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             release_dir / US_SCF_EDUCATION_DEBT_CALIBRATED_FIT_FILENAME,
             export_frame,
             weights="calibrated_household_weights",
+            by_attainment=args.scf_education_debt_by_attainment,
         )
     compilation = dict(compilation)
     final_uncapped_ssi = _reuse_household_pass(

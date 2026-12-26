@@ -8,19 +8,25 @@ stage writes four person inputs that policyengine-us#9721 and #9724 add.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import json
+import sys
 import zipfile
+from collections.abc import Sequence
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime.scf_education_debt as education_debt
+from microcosm.build.us_runtime import educational_attainment as ea
 from microcosm.build.us_runtime.scf_education_debt import (
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
     SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR,
+    SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS,
     SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
     SCF_EDUCATION_DEBT_HOLDER_SHARE_TARGETS,
     SCF_EDUCATION_DEBT_PREDICTORS,
@@ -38,6 +44,7 @@ from microcosm.build.us_runtime.scf_education_debt import (
     ScfPublicFile,
     derive_scf_education_debt_targets,
     draw_scf_education_debt_households,
+    education_debt_attainment_table,
     education_debt_fit_table,
     fetch_scf_public_file,
     impute_us_scf_education_debt,
@@ -529,7 +536,14 @@ def _summary_and_full(n_families: int = 6) -> tuple[pd.DataFrame, pd.DataFrame]:
         loans = [_loan(1_000.0 * family, whose=1 + family % 3)] if family % 2 else []
         for implicate in range(1, 6):
             y1 = family * 10 + implicate
-            full = {"y1": float(y1), "yy1": float(family), "x19": 40.0 + family}
+            full = {
+                "y1": float(y1),
+                "yy1": float(family),
+                "x19": 40.0 + family,
+                # The reference person's and the partner's highest education.
+                "x5931": 12.0,
+                "x6111": 9.0 if family % 2 else 0.0,
+            }
             full.update(_family(*loans))
             full_rows.append(full)
             debt = sum(loan["balance"] for loan in loans)
@@ -610,6 +624,63 @@ def test_loader_refuses_an_unmatched_implicate(tmp_path) -> None:
         load_scf_2025_education_debt_donor(
             *_write(tmp_path, summary, full), expected_rows=None, **_UNPINNED
         )
+
+
+#: X5931 and X6111 codes of the 2025 codebook -> class number.
+_SURVEY_CLASSES = {
+    **dict.fromkeys((-1, 1, 2, 3, 4, 5, 6, 7), 0),
+    8: 1,
+    9: 2,
+    10: 3,
+    11: 3,
+    12: 4,
+    13: 5,
+    14: 5,
+    15: 5,
+}
+
+
+def _loaded_with_codes(tmp_path, reference, partner) -> pd.DataFrame:
+    """The donor of families with these X5931 and X6111 codes, one each."""
+
+    summary, full = _summary_and_full(len(reference))
+    family = full["yy1"].astype(int) - 1
+    full["x5931"] = np.asarray(reference, dtype=np.float64)[family]
+    full["x6111"] = np.asarray(partner, dtype=np.float64)[family]
+    return load_scf_2025_education_debt_donor(
+        *_write(tmp_path, summary, full), expected_rows=None, **_UNPINNED
+    )
+
+
+def test_loader_maps_every_education_code_to_its_class(tmp_path) -> None:
+    codes = list(_SURVEY_CLASSES)
+    donor = _loaded_with_codes(tmp_path, [*codes, 12], [*codes, 0])
+    by_family = donor.groupby("yy1")[list(SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS)]
+    assert (by_family.nunique() == 1).all(axis=None)
+    classes = by_family.first()
+    # -1, "less than first grade", is the lowest class; 0 in X6111 is nobody.
+    assert classes["reference_person_education"].tolist() == [
+        *_SURVEY_CLASSES.values(),
+        4,
+    ]
+    assert classes["partner_education"].tolist() == [*_SURVEY_CLASSES.values(), -1]
+
+
+@pytest.mark.parametrize(
+    ("column", "code", "named"),
+    [
+        ("X5931", 0, "0"),
+        ("X5931", 16, "16"),
+        ("X5931", np.nan, "missing"),
+        ("X6111", 16, "16"),
+        ("X6111", np.nan, "missing"),
+    ],
+)
+def test_loader_refuses_any_other_education_code(tmp_path, column, code, named) -> None:
+    codes = {"X5931": [12, 8], "X6111": [9, 0]}
+    codes[column][0] = code
+    with pytest.raises(ValueError, match=rf"{column} .*: {named}\."):
+        _loaded_with_codes(tmp_path, codes["X5931"], codes["X6111"])
 
 
 def _pin_of(path, public_file: ScfPublicFile) -> ScfPublicFile:
@@ -893,6 +964,78 @@ def _us_frame(person: pd.DataFrame) -> Frame:
                 kind=WeightKind.DESIGN,
             )
         },
+    )
+
+
+#: One ``cps_educational_attainment`` value for each class number, 0 to 5.
+_CLASS_VALUES = (
+    ea.GRADE_9_TO_12_NO_DIPLOMA,
+    ea.HIGH_SCHOOL_GRADUATE,
+    ea.SOME_COLLEGE_NO_DEGREE,
+    ea.ASSOCIATES_DEGREE,
+    ea.BACHELORS_DEGREE,
+    ea.GRADUATE_OR_PROFESSIONAL_DEGREE,
+)
+
+
+def _with_education(
+    person: pd.DataFrame, classes: int | Sequence[int], *, source_year=2024
+) -> pd.DataFrame:
+    """The columns a by-attainment draw reads beside today's.
+
+    ``classes`` is each person's class number. Married couples also point to
+    each other in ``PECOHAB``, since each income year needs a pointer above 0;
+    that finds nobody whom ``A_SPOUSE`` doesn't.
+    """
+
+    person = person.copy()
+    numbers = np.broadcast_to(classes, len(person))
+    person["source_year"] = source_year
+    person["cps_educational_attainment"] = [_CLASS_VALUES[n] for n in numbers]
+    pointer = person["PECOHAB"] if "PECOHAB" in person.columns else 0
+    person["PECOHAB"] = np.where(pointer > 0, pointer, person["A_SPOUSE"])
+    return person
+
+
+def _donor_with_education(n: int = 600, **shares: float) -> pd.DataFrame:
+    """``_ready_donor`` with families of five rows and the two adults' education.
+
+    Given ``shares``, every family owes, and the loan is held in these shares.
+    """
+
+    donor = _ready_donor(n)
+    rng = np.random.default_rng(297)
+    donor["yy1"] = np.arange(n) // 5
+    donor["reference_person_education"] = rng.integers(0, 6, n).astype(np.float64)
+    donor["partner_education"] = np.where(
+        donor["is_married"] > 0, rng.integers(0, 6, n), -1
+    ).astype(np.float64)
+    if shares:
+        donor[SCF_EDUCATION_DEBT_TOTAL_TARGET] = np.maximum(
+            donor[SCF_EDUCATION_DEBT_TOTAL_TARGET], 1_000.0
+        )
+        for column in SCF_EDUCATION_DEBT_HOLDER_SHARE_TARGETS:
+            donor[column] = shares.get(column, 0.0)
+    return donor
+
+
+def _couple(*children: dict[str, object], **both) -> list[dict[str, object]]:
+    """A married couple, the man on line 1, and their children."""
+
+    return [
+        {"age": 50.0, "A_SPOUSE": 2, "A_MARITL": 1, **both},
+        {"age": 48.0, "A_SPOUSE": 1, "A_MARITL": 1, "is_female": True, **both},
+        *({"PEPAR1": 1, **child} for child in children),
+    ]
+
+
+def _homes(*homes: list[dict[str, object]]) -> pd.DataFrame:
+    return pd.DataFrame.from_records(
+        [
+            row
+            for number, home in enumerate(homes, 1)
+            for row in _household(home, number)
+        ]
     )
 
 
@@ -1215,6 +1358,453 @@ def test_gate_refuses_missing_negative_and_incoherent_columns() -> None:
     assert "without a federal balance" in failures
 
 
+def test_every_census_attainment_code_gets_the_surveys_class() -> None:
+    expected = {
+        **dict.fromkeys(range(31, 39), 0),
+        39: 1,
+        40: 2,
+        41: 3,
+        42: 3,
+        43: 4,
+        44: 5,
+        45: 5,
+        46: 5,
+    }
+    codes = [code for code in ea.ASEC_A_HGA_ATTAINMENT_CLASSES if code != 0]
+    person = pd.DataFrame(
+        {"cps_educational_attainment": ea.attainment_from_a_hga(codes)}
+    )
+    everybody = np.arange(len(codes))
+    classes, columns = education_debt._recipient_education(
+        person, everybody, np.full(len(codes), -1)
+    )
+    assert dict(zip(codes, classes.tolist(), strict=True)) == expected
+    assert columns["reference_person_education"].tolist() == classes.tolist()
+    assert (columns["partner_education"] == -1).all()
+
+
+def _two_years_of_unmarried_couples() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """A home in each of two income years, and the Census rows behind them.
+
+    Each home has an unmarried couple and a third adult. The Census identity
+    of the three is the same in both years, but in 2024 the couple are lines 1
+    and 3, and in 2023 lines 1 and 2. Only the 2024 rows carry the pointer.
+    """
+
+    pointers = {2024: [3, 0, 1], 2023: [2, 1, 0]}
+    person = _homes(
+        *(
+            [
+                {"age": 40.0, "PECOHAB": pointers[year][0]},
+                {"age": 38.0, "is_female": True, "PECOHAB": pointers[year][1]},
+                {"age": 36.0, "is_female": True, "PECOHAB": pointers[year][2]},
+            ]
+            for year in pointers
+        )
+    )
+    person["source_year"] = np.repeat(list(pointers), 3)
+    person["PERIDNUM"] = [f"{line:022d}" for line in (1, 2, 3)] * 2
+    person["P_SEQ"] = person["A_LINENO"]
+    person["A_AGE"] = person["age"].astype(int)
+    person["source_household_id"] = 7
+    sources = person.loc[
+        :, ["source_year", "PERIDNUM", "P_SEQ", "A_LINENO", "A_AGE", "PECOHAB"]
+    ].assign(PH_SEQ=7, A_HGA=43)
+    person["PECOHAB"] = person["PECOHAB"].where(person["source_year"] == 2024)
+    return person, sources
+
+
+def test_blank_partner_pointers_are_filled_before_the_loans_are_drawn() -> None:
+    person, sources = _two_years_of_unmarried_couples()
+    donor = _donor_with_education(spouse_own_share=1.0)
+
+    def own_loans(sources: pd.DataFrame, **option) -> list[bool]:
+        staged, _ = ea.with_us_cps_educational_attainment(
+            _us_frame(person), sources=sources
+        )
+        out = with_us_scf_education_debt_inputs(
+            staged,
+            seed=3,
+            time_period=TIME_PERIOD,
+            scf_education_debt_donor=donor,
+            n_estimators=10,
+            **option,
+        )
+        return (out.table("person")["federal_student_loan_balance"] > 0).tolist()
+
+    # The loan is always the partner's: line 3 in 2024 and line 2 in 2023.
+    assert own_loans(sources, by_attainment=True) == [
+        *(False, False, True),
+        *(False, True, False),
+    ]
+    # Without the option the 2023 couple reads as a single man, who holds it.
+    assert own_loans(sources.drop(columns="PECOHAB")) == [
+        *(False, False, True),
+        *(True, False, False),
+    ]
+
+
+def test_a_draw_by_attainment_refuses_an_income_year_without_pointers() -> None:
+    person = _with_education(_person_rows(40), 2)
+    person["source_year"] = np.where(person["person_household_id"] <= 20, 2023, 2024)
+    person["PECOHAB"] = person["PECOHAB"].where(person["source_year"] == 2024)
+    donor = _donor_with_education(head_own_share=0.5, spouse_own_share=0.5)
+    pointers = int((person["PECOHAB"] > 0).sum())
+    assert pointers > 0
+
+    def drawn(person: pd.DataFrame, **option) -> pd.DataFrame:
+        return impute_us_scf_education_debt(
+            _us_frame(person), donor, seed=5, n_estimators=5, **option
+        )
+
+    def counted(person: pd.DataFrame) -> object:
+        loans = drawn(person)
+        table = us_scf_education_debt_fit_table(
+            _us_frame(person.assign(**{c: loans[c].to_numpy() for c in loans}))
+        )
+        return table["partner_pointers_by_income_year"]
+
+    with pytest.raises(ValueError, match=r"\['2023'\]"):
+        drawn(person, by_attainment=True)
+    assert counted(person) == {"2023": 0, "2024": pointers}
+
+    with pytest.raises(ValueError, match="source_year"):
+        drawn(person.drop(columns="source_year"), by_attainment=True)
+    assert counted(person.drop(columns="source_year")) is None
+
+    # One person of a pointing couple has no income year. A build without the
+    # option goes on and shows it; the option stops there too.
+    filled = person.assign(PECOHAB=person["A_SPOUSE"])
+    every = int((filled["PECOHAB"] > 0).sum())
+    filled["source_year"] = filled["source_year"].astype(np.float64)
+    filled.loc[filled.index[0], "source_year"] = np.nan
+    assert filled["PECOHAB"].iloc[0] > 0
+    counts = counted(filled)
+    assert counts.pop("unknown") == 1
+    assert sum(counts.values()) == every - 1
+    with pytest.raises(ValueError, match=r"\['unknown'\]"):
+        drawn(filled, by_attainment=True)
+    drawn(filled.assign(source_year=2024), by_attainment=True)
+
+
+def _record_features(monkeypatch) -> list[pd.DataFrame]:
+    """Keep the household features that each draw is given."""
+
+    seen: list[pd.DataFrame] = []
+    draw = education_debt.draw_scf_education_debt_households
+
+    def recorded(features, *args, **kwargs):
+        seen.append(features)
+        return draw(features, *args, **kwargs)
+
+    monkeypatch.setattr(education_debt, "draw_scf_education_debt_households", recorded)
+    return seen
+
+
+def test_each_education_predictor_is_the_class_of_its_own_adult(monkeypatch) -> None:
+    person = _homes(
+        # A woman on line 1: the reference person is her partner, the man.
+        [
+            {"age": 40.0, "is_female": True, "PECOHAB": 2},
+            {"age": 38.0, "PECOHAB": 1},
+        ],
+        # Two men: the older one, on line 2, is the reference person.
+        [
+            {"age": 35.0, "A_SPOUSE": 2, "A_MARITL": 1},
+            {"age": 45.0, "A_SPOUSE": 1, "A_MARITL": 1},
+        ],
+        [{"age": 30.0}],
+    )
+    seen = _record_features(monkeypatch)
+    impute_us_scf_education_debt(
+        _us_frame(_with_education(person, [0, 1, 2, 3, 4])),
+        _donor_with_education(head_own_share=1.0),
+        seed=1,
+        n_estimators=5,
+        by_attainment=True,
+    )
+    (features,) = seen
+    assert features["reference_person_education"].tolist() == [1, 3, 4]
+    assert features["partner_education"].tolist() == [0, 2, -1]
+
+
+def test_the_loan_follows_the_adult_with_the_degree() -> None:
+    rng = np.random.default_rng(12)
+    donor = _donor_with_education(1_500, head_own_share=1.0)
+    head_studied = rng.random(len(donor)) < 0.5
+    below = rng.integers(0, 4, len(donor))
+    donor["is_married"] = 1.0
+    donor["reference_person_education"] = np.where(head_studied, 4, below).astype(float)
+    donor["partner_education"] = np.where(head_studied, below, 4).astype(float)
+    donor["head_own_share"] = head_studied.astype(float)
+    donor["spouse_own_share"] = (~head_studied).astype(float)
+
+    couples = 200
+    person = _homes(*(_couple() for _ in range(couples)))
+    ours = rng.random(couples) < 0.5
+    lower = rng.integers(0, 4, couples)
+    classes = np.column_stack([np.where(ours, 4, lower), np.where(ours, lower, 4)])
+    imputed = impute_us_scf_education_debt(
+        _us_frame(_with_education(person, classes.ravel())),
+        donor,
+        seed=2,
+        n_estimators=15,
+        by_attainment=True,
+    )
+    holds = imputed["federal_student_loan_balance"].to_numpy() > 0
+    with_degree = classes.ravel() == 4
+    assert holds.sum() >= couples
+    share = (holds & with_degree).sum() / holds.sum()
+    assert share >= 0.95, f"{share:.3f} of the loans follow the degree"
+
+
+def test_both_forests_read_education_and_keep_families_together(monkeypatch) -> None:
+    import microcosm.fit
+
+    fits: list[dict[str, object]] = []
+
+    class Recorder(microcosm.fit.QRF):
+        def fit(self, table, predictors, targets, **options):
+            fits.append({"predictors": tuple(predictors), "rows": table, **options})
+            return super().fit(table, predictors, targets, **options)
+
+    monkeypatch.setattr(microcosm.fit, "QRF", Recorder)
+    donor = _donor_with_education()
+    donor["yy1"] = 900 - donor["yy1"]
+    impute_us_scf_education_debt(
+        _us_frame(_with_education(_person_rows(60), 3)),
+        donor,
+        seed=1,
+        n_estimators=5,
+        by_attainment=True,
+    )
+    first, second = fits
+    nine = (*SCF_EDUCATION_DEBT_PREDICTORS, *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS)
+    assert first["predictors"] == nine
+    assert second["predictors"] == (
+        *nine,
+        SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR,
+        SCF_EDUCATION_DEBT_TOTAL_TARGET,
+    )
+    borrowers = donor[SCF_EDUCATION_DEBT_TOTAL_TARGET] > 0
+    assert 0 < borrowers.sum() < len(donor)
+    for fit, rows in ((first, donor), (second, donor.loc[borrowers])):
+        assert fit["rows"].index.equals(rows.index)
+        assert np.asarray(fit["groups"]).tolist() == rows["yy1"].tolist()
+
+
+def test_a_loan_drawn_for_nobody_goes_to_the_higher_class() -> None:
+    # Every family owes and holds none of the four shares.
+    donor = _donor_with_education(head_own_share=0.0)
+    features = _features(donor).iloc[:4].copy()
+    # The partner's class is higher; a tie; the head's is higher; no partner.
+    features["reference_person_education"] = [2.0, 4.0, 5.0, 3.0]
+    features["partner_education"] = [4.0, 4.0, 1.0, -1.0]
+    options = {"seed": 4, "n_estimators": 5, "attainment_rules": True}
+    drawn = draw_scf_education_debt_households(features, donor, **options)
+    total = drawn[SCF_EDUCATION_DEBT_TOTAL_TARGET]
+    partner = pd.Series([True, False, False, False], index=features.index)
+    assert (total > 0).all()
+    assert drawn["holder_by_fallback"].tolist() == [True] * 4
+    pd.testing.assert_series_equal(
+        drawn["spouse_federal_student_loan_balance"],
+        total.where(partner, 0.0),
+        check_names=False,
+    )
+    pd.testing.assert_series_equal(
+        drawn["head_federal_student_loan_balance"],
+        total.where(~partner, 0.0),
+        check_names=False,
+    )
+
+    # A loan drawn with a share, and a home without a loan, aren't marked.
+    some_owe = _donor_with_education()
+    for column in SCF_EDUCATION_DEBT_HOLDER_SHARE_TARGETS:
+        some_owe[column] = 0.0
+    some_owe["head_own_share"] = (some_owe[SCF_EDUCATION_DEBT_TOTAL_TARGET] > 0).astype(
+        float
+    )
+    shared = draw_scf_education_debt_households(
+        some_owe.loc[
+            :,
+            [*_features(some_owe).columns, *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS],
+        ],
+        some_owe,
+        **options,
+    )
+    owes = shared[SCF_EDUCATION_DEBT_TOTAL_TARGET] > 0
+    assert owes.any() and (~owes).any()
+    assert not shared["holder_by_fallback"].any()
+
+    with pytest.raises(ValueError, match="partner_education"):
+        draw_scf_education_debt_households(
+            features.drop(columns="partner_education"), donor, **options
+        )
+
+
+def _drawn_graduate_shares(person: pd.DataFrame, classes, **shares) -> list[float]:
+    """Each person's graduate share, nan without an own loan, if all were drawn 1."""
+
+    donor = _donor_with_education(**shares)
+    for holder in ("head", "spouse", "child"):
+        donor[f"{holder}_graduate_share"] = 1.0
+    donor[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR] = 1.0
+    imputed = impute_us_scf_education_debt(
+        _us_frame(_with_education(person, classes)),
+        donor,
+        seed=6,
+        n_estimators=5,
+        by_attainment=True,
+    )
+    holds = imputed["federal_student_loan_balance"] > 0
+    return imputed["federal_student_loan_graduate_share"].where(holds).tolist()
+
+
+def test_nobody_below_a_bachelors_degree_keeps_a_graduate_share() -> None:
+    # Reference person, partner and adult child, all with a graduate loan.
+    family = _couple({"age": 20.0})
+    assert _drawn_graduate_shares(
+        _homes(family, family),
+        [3, 3, 3, 4, 5, 4],
+        head_own_share=0.3,
+        spouse_own_share=0.3,
+        child_own_share=0.3,
+    ) == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+
+
+def test_an_absent_partners_graduate_share_follows_the_reference_person() -> None:
+    # The absent partner's graduate loan becomes the reference person's, who
+    # keeps the share with a graduate degree and loses it without a bachelor's.
+    singles = _homes(_couple(), [{"age": 30.0}], [{"age": 30.0}])
+    shares = _drawn_graduate_shares(singles, [5, 5, 5, 1], spouse_own_share=1.0)
+    assert shares[2:] == [1.0, 0.0]
+
+
+def test_the_draw_itself_drops_a_moved_childs_graduate_share() -> None:
+    donor = _donor_with_education(child_own_share=1.0)
+    donor["child_graduate_share"] = 1.0
+    donor[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR] = 1.0
+    features = _features(donor).iloc[:2].copy()
+    # No adult child here, so the child's graduate loan is the head's own.
+    features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR] = 0.0
+    features["reference_person_education"] = [1.0, 5.0]
+    features["partner_education"] = -1.0
+    drawn = draw_scf_education_debt_households(
+        features, donor, seed=6, n_estimators=5, attainment_rules=True
+    )
+    assert (drawn["head_federal_student_loan_balance"] > 0).all()
+    assert (drawn["child_graduate_balance_moved_to_head"] > 0).all()
+    assert drawn["head_graduate_share"].tolist() == [0.0, 1.0]
+
+
+def test_a_childs_loan_goes_to_the_youngest_with_some_college(monkeypatch) -> None:
+    family = _couple({"age": 19.0}, {"age": 24.0})
+    donor = _donor_with_education(child_own_share=1.0)
+    donor[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR] = 1.0
+    seen = _record_features(monkeypatch)
+    imputed = impute_us_scf_education_debt(
+        _us_frame(_with_education(_homes(family, family), [4, 4, 1, 4, *(4, 4, 1, 1)])),
+        donor,
+        seed=6,
+        n_estimators=5,
+        by_attainment=True,
+    )
+    assert (imputed["federal_student_loan_balance"] > 0).tolist() == [
+        # The 24-year-old has a bachelor's degree, the 19-year-old no college.
+        *(False, False, False, True),
+        # Neither has any college: the youngest, as without the option.
+        *(False, False, True, False),
+    ]
+    (features,) = seen
+    assert features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR].tolist() == [2, 2]
+
+
+def test_a_draw_by_attainment_refuses_adults_without_a_class() -> None:
+    person = _with_education(_person_rows(30), 3)
+    donor = _donor_with_education()
+
+    def draw(person: pd.DataFrame) -> pd.DataFrame:
+        return impute_us_scf_education_debt(
+            _us_frame(person), donor, seed=1, n_estimators=5, by_attainment=True
+        )
+
+    with pytest.raises(ValueError, match="cps_educational_attainment"):
+        draw(person.drop(columns="cps_educational_attainment"))
+    partner = person.index[person["A_SPOUSE"].eq(1)][0]
+    child = person.index[person["PEPAR1"].eq(1)][0]
+    outside = person.copy()
+    outside.loc[child, "cps_educational_attainment"] = ea.NOT_IN_UNIVERSE
+    draw(outside)
+    for value in (ea.NOT_IN_UNIVERSE, "phd"):
+        outside.loc[partner, "cps_educational_attainment"] = value
+        with pytest.raises(ValueError, match=f"1 reference person.*{value}"):
+            draw(outside)
+
+
+def test_a_draw_by_attainment_replaces_loans_that_are_there() -> None:
+    frame = _us_frame(_with_education(_person_rows(), 3))
+    donor = _donor_with_education()
+
+    def stage(frame: Frame, seed: int, **option) -> Frame:
+        return with_us_scf_education_debt_inputs(
+            frame,
+            seed=seed,
+            time_period=TIME_PERIOD,
+            scf_education_debt_donor=donor,
+            n_estimators=15,
+            **option,
+        )
+
+    earlier = stage(frame, 1)
+    assert stage(earlier, 2) is earlier
+    fresh = stage(frame, 2, by_attainment=True)
+    assert not fresh.table("person").equals(earlier.table("person"))
+    pd.testing.assert_frame_equal(
+        stage(earlier, 2, by_attainment=True).table("person"), fresh.table("person")
+    )
+
+
+def test_without_the_option_the_draw_reads_no_education(monkeypatch) -> None:
+    rng = np.random.default_rng(5)
+    person = _with_education(_person_rows(), 0)
+    person["cps_educational_attainment"] = rng.choice(_CLASS_VALUES, len(person))
+    shuffled = person.assign(
+        cps_educational_attainment=rng.permutation(
+            person["cps_educational_attainment"].to_numpy()
+        )
+    )
+    donor = _donor_with_education()
+    drawn: list[pd.DataFrame] = []
+    draw = education_debt.draw_scf_education_debt_households
+
+    def recorded(*args, **kwargs):
+        drawn.append(draw(*args, **kwargs))
+        return drawn[-1]
+
+    monkeypatch.setattr(education_debt, "draw_scf_education_debt_households", recorded)
+    missing, right, other = (
+        impute_us_scf_education_debt(_us_frame(table), donor, seed=5, n_estimators=10)
+        for table in (
+            person.drop(columns="cps_educational_attainment"),
+            person,
+            shuffled,
+        )
+    )
+    pd.testing.assert_frame_equal(missing, right)
+    pd.testing.assert_frame_equal(missing, other)
+    pd.testing.assert_frame_equal(drawn[0], drawn[1])
+    assert set(drawn[1].columns) == {
+        SCF_EDUCATION_DEBT_TOTAL_TARGET,
+        *SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
+        "head_federal_student_loan_balance",
+        "spouse_federal_student_loan_balance",
+        "child_federal_student_loan_balance",
+        "federal_parent_plus_loan_balance",
+        "child_graduate_balance_moved_to_head",
+        "child_undergraduate_balance_moved_to_parent_plus",
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Fit table                                                                     #
 # --------------------------------------------------------------------------- #
@@ -1300,6 +1890,343 @@ def test_donor_fit_table_tabulates_observed_and_imputed_rows_alike() -> None:
     assert observed["borrowers"]["borrower_weight"] == pytest.approx(
         float(np.dot(head_or_spouse, donor[_DONOR_WEIGHT_COLUMN]))
     )
+
+
+def test_attainment_table_matches_hand_computed_figures() -> None:
+    # Four reference persons and partners, and an adult child.
+    table = education_debt_attainment_table(
+        adult_class=np.array([0, 1, 1, 4]),
+        adult_own_balance=np.array([8_000.0, 20_000.0, 0.0, 30_000.0]),
+        adult_weight=np.array([2.0, 1.0, 1.0, 3.0]),
+        other_class=np.array([2]),
+        other_own_balance=np.array([5_000.0]),
+        other_weight=np.array([4.0]),
+    )
+    adults = table["reference_persons_and_partners"]
+    assert list(adults) == list(education_debt.SCF_EDUCATION_DEBT_ATTAINMENT_GROUPS)
+    # Without college: weights 2 + 1 + 1, of which 2 + 1 borrow $36,000 in all
+    # of the $126,000 that everybody owes.
+    assert adults["no_college"] == pytest.approx(
+        {
+            "person_weight": 4.0,
+            "share_with_own_loan": 0.75,
+            "mean_own_balance_among_borrowers": 12_000.0,
+            "share_of_own_dollars": 36 / 126,
+        }
+    )
+    assert adults["bachelors"] == pytest.approx(
+        {
+            "person_weight": 3.0,
+            "share_with_own_loan": 1.0,
+            "mean_own_balance_among_borrowers": 30_000.0,
+            "share_of_own_dollars": 90 / 126,
+        }
+    )
+    empty = adults["graduate_or_professional"]
+    assert empty["person_weight"] == empty["share_of_own_dollars"] == 0.0
+    assert np.isnan(empty["share_with_own_loan"])
+    assert np.isnan(empty["mean_own_balance_among_borrowers"])
+    assert table["other_borrower_weight"] == {
+        "no_college": 0.0,
+        "some_college_or_associates": 4.0,
+        "bachelors": 0.0,
+        "graduate_or_professional": 0.0,
+    }
+
+
+def test_fit_table_tabulates_education_only_when_asked() -> None:
+    person = _with_education(_person_rows(60, adult_children=True), 0)
+    person["cps_educational_attainment"] = np.random.default_rng(8).choice(
+        _CLASS_VALUES, len(person)
+    )
+    frame = with_us_scf_education_debt_inputs(
+        _us_frame(person),
+        seed=1,
+        time_period=TIME_PERIOD,
+        scf_education_debt_donor=_donor_with_education(
+            head_own_share=0.4, spouse_own_share=0.4, child_own_share=0.2
+        ),
+        n_estimators=5,
+        by_attainment=True,
+    )
+    without = us_scf_education_debt_fit_table(frame)
+    assert set(without) == {
+        "households",
+        "household_balance_bands",
+        "by_head_age_band",
+        "by_race",
+        "by_income_quintile",
+        "borrowers",
+        "partner_pointers_by_income_year",
+    }
+    table = us_scf_education_debt_fit_table(frame, by_attainment=True)
+    section = table.pop("by_educational_attainment")
+    assert json.dumps(table) == json.dumps(without)
+
+    adults = section["reference_persons_and_partners"]
+    out = frame.table("person")
+    own = out["federal_student_loan_balance"].to_numpy()
+    # Every home weighs 1,000. Lines 1 and 2 are the couple, or line 1 alone.
+    adult = (out["PEPAR1"] < 0).to_numpy()
+    assert sum(row["person_weight"] for row in adults.values()) == 1_000 * adult.sum()
+    assert sum(row["share_of_own_dollars"] for row in adults.values()) == (
+        pytest.approx(1.0)
+    )
+    bachelors = out["cps_educational_attainment"].eq(ea.BACHELORS_DEGREE).to_numpy()
+    assert adults["bachelors"]["share_with_own_loan"] == pytest.approx(
+        (own[adult & bachelors] > 0).mean()
+    )
+    assert (own[~adult] > 0).any()
+    assert section["other_borrower_weight"]["bachelors"] == (
+        1_000 * (own[~adult & bachelors] > 0).sum()
+    )
+
+
+# --------------------------------------------------------------------------- #
+# The check of the draw by attainment                                           #
+# --------------------------------------------------------------------------- #
+@pytest.fixture(scope="module")
+def check():
+    """``experiments/check_1073_loans_by_attainment.py`` as a module."""
+
+    path = (
+        Path(__file__)
+        .resolve()
+        .parents[5]
+        .joinpath("experiments", "check_1073_loans_by_attainment.py")
+    )
+    spec = importlib.util.spec_from_file_location("check_1073", path)
+    module = importlib.util.module_from_spec(spec)
+    # Its dataclasses look their module up by name.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, spec.name, module)
+        spec.loader.exec_module(module)
+        yield module
+
+
+def _survey_rows() -> pd.DataFrame:
+    """Five made-up families for the main measures, worked out by hand."""
+
+    columns = (
+        "scf_weight",
+        "reference_person_education",
+        "partner_education",
+        "head_federal_student_loan_balance",
+        "spouse_federal_student_loan_balance",
+    )
+    rows = [
+        # No partner is there, so the partner's loan is the reference person's.
+        (1.0, 0, -1, 0.0, 6_000.0),
+        # Two couples where one of the two has no college: she doesn't owe
+        # in the first, he does in the second.
+        (2.0, 4, 1, 10_000.0, 0.0),
+        (1.0, 0, 5, 4_000.0, 20_000.0),
+        # Both with some college; and a mixed couple where nobody owes.
+        (4.0, 2, 3, 0.0, 0.0),
+        (1.0, 1, 4, 0.0, 0.0),
+    ]
+    table = pd.DataFrame(rows, columns=columns).astype(np.float64)
+    table["yy1"] = np.arange(len(rows))
+    table["head_graduate_share"] = [0.0, 0.5, 1.0, 0.0, 0.0]
+    table["spouse_graduate_share"] = [1.0, 0.0, 1.0, 0.0, 0.0]
+    return table.assign(employment_income=100.0, age=45.0, spouse_age=35.0)
+
+
+def test_the_checks_main_measures_match_hand_computed_shares(check) -> None:
+    rows = _survey_rows()
+    survey = check.survey_homes(rows, rows)
+    values = check.values(survey)
+    # 5 people without college, of whom the 1 alone and the 1 beside a
+    # graduate degree owe; 3 with a bachelor's, of whom 2 owe.
+    assert values["1 no_college"] == pytest.approx(2 / 5)
+    assert values["1 some_college_or_associates"] == 0.0
+    assert values["1 bachelors"] == pytest.approx(2 / 3)
+    assert values["1 graduate_or_professional"] == 1.0
+    # Mixed couples that owe weigh 2 and 1; only in the second does the one
+    # without college owe.
+    assert values["2"] == pytest.approx(1 / 3)
+    assert values["2 where it's the reference person"] == 1.0
+    assert values["2 where it's the partner"] == 0.0
+    # $6,000 + 2 x $10,000 + $4,000 + $20,000 = $50,000.
+    assert values["3 no_college"] == pytest.approx(10 / 50)
+    assert values["3 some_college_or_associates"] == 0.0
+    assert values["3 bachelors"] == pytest.approx(20 / 50)
+    assert values["3 graduate_or_professional"] == pytest.approx(20 / 50)
+    # Graduate dollars: 6,000 + 2 x 5,000 + 4,000 + 20,000 of 50,000; after
+    # the rule only the graduate degree's 20,000 and the bachelor's 10,000.
+    share = "graduate share of own dollars"
+    assert values[share] == pytest.approx(40 / 50)
+    after = check.survey_homes(rows, rows, graduate_rule=True)
+    assert check.values(after)[share] == pytest.approx(30 / 50)
+    # The planted fault: after the swap the one without college owes in both.
+    assert check.planted_fault(survey) == pytest.approx(0.85 / 3 + 0.15)
+    # The host's mix: rates times people are 10, 5, 5 and 0 in 20.
+    mix = check.expected_mix(np.array([0.1, 0.1, 0.4, 0.5]), np.array([8, 4, 1, 0]))
+    assert mix.tolist() == pytest.approx([0.5, 0.25, 0.25, 0.0])
+
+
+def test_the_family_draws_keep_a_familys_rows_together(check) -> None:
+    rows = _survey_rows()
+    alone = check.family_draws(check.survey_homes(rows, rows))
+    assert list(alone.columns) == list(check.values(check.survey_homes(rows, rows)))
+    assert len(alone) == 1_000
+    assert 0 < alone["1 no_college"].std() < 1
+    # Five equal rows of each family carry no more information than one.
+    fivefold = pd.concat([rows] * 5, ignore_index=True)
+    pd.testing.assert_frame_equal(
+        check.family_draws(check.survey_homes(fivefold, fivefold)), alone
+    )
+
+
+def test_the_check_decides_by_its_written_limits(check) -> None:
+    labels = check.main_measures()
+    assert len(labels) == 8
+    near = {**dict.fromkeys(labels, 0.0), "2": 0.0}
+    far = {**near, "2": 9.0}
+
+    def verdict(new=near, today=far, planted=5.0) -> str:
+        return check.holdout_verdict(new, today, planted)[0]
+
+    assert verdict() == "PASS"
+    assert verdict(today=near) == verdict(planted=1.9) == "BROKEN"
+    assert verdict({**near, "2": 2.1}) == "FAIL"
+    assert verdict({**near, "2": -9.0}) == "PASS"
+    one = {**near, labels[0]: -2.5}
+    assert check.holdout_verdict(one, far, 5.0) == (
+        "PASS",
+        [f"flag: {labels[0]} is -2.50 SE away"],
+    )
+    assert verdict({**one, labels[5]: 2.1}) == "FAIL"
+    assert verdict({**near, labels[0]: 3.1}) == "FAIL"
+
+    passes = {
+        "adults_not_in_universe": 0,
+        "mix_distances": {"no_college": 2.5, "bachelors": -1.0},
+        "measure_2_distance": 1.0,
+        "graduate_share_below_bachelors": 0,
+        "gate_passed": True,
+        "gate_failures": [],
+        "pointer_partners_with_own_loan": {"2023": 1, "2024": 2},
+    }
+    misses = {"measure_2_distance": 5.0}
+    assert check.host_verdict(passes, misses)[0] == "PASS"
+    assert check.host_verdict(passes, misses)[1] == [
+        "flag: check 2: no_college is +2.50 SE away"
+    ]
+    assert check.host_verdict(passes, {"measure_2_distance": 1.0})[0] == "BROKEN"
+    for change in (
+        {"adults_not_in_universe": 1},
+        {"mix_distances": {"no_college": -4.1}},
+        {"measure_2_distance": 2.1},
+        {"graduate_share_below_bachelors": 1},
+        {"gate_passed": False},
+        {"pointer_partners_with_own_loan": {"2023": 0, "2024": 2}},
+    ):
+        assert check.host_verdict({**passes, **change}, misses)[0] == "FAIL", change
+
+    # A side row is flagged when new errs by more than today plus 2 spreads.
+    errors = {
+        "today": [{"a": 1.0, "b": -1.0}, {"a": -2.0, "b": 2.0}],
+        "new": [{"a": 2.9, "b": 3.0}, {"a": -2.9, "b": -3.0}],
+    }
+    assert check.side_flags(errors) == ["b"]
+
+
+def _full_survey(n: int = 600) -> pd.DataFrame:
+    """A made-up donor with every column that the check reads."""
+
+    donor = _donor_with_education(n)
+    total = donor[SCF_EDUCATION_DEBT_TOTAL_TARGET]
+    for holder, share in (
+        ("head_federal_student_loan", "head_own_share"),
+        ("spouse_federal_student_loan", "spouse_own_share"),
+        ("child_federal_student_loan", "child_own_share"),
+        ("federal_parent_plus_loan", "parent_plus_share"),
+    ):
+        donor[f"{holder}_balance"] = total * donor[share]
+    donor["racecl4"] = np.arange(n) % 4 + 1.0
+    donor["spouse_age"] = donor["age"]
+    donor["child_borrower_age_code"] = np.where(donor["child_own_share"] > 0, 25.0, 0)
+    donor["youngest_adult_child_age_code"] = 25.0
+    return donor
+
+
+def test_the_holdout_check_runs_to_its_verdict(check, capsys) -> None:
+    verdict, table = check.holdout(
+        _full_survey(), seeds=(1, 2), folds=2, n_estimators=3
+    )
+    log = capsys.readouterr().out
+    assert log.splitlines()[-1] == f"VERDICT holdout: {verdict}"
+    assert verdict in {"PASS", "FAIL", "BROKEN"}
+    assert set(table["side_errors"]) == {"today", "families", "new"}
+    json.dumps(table, default=float)
+
+
+def _published_file(tmp_path) -> tuple[Path, pd.DataFrame]:
+    """A made-up release file with a blank pointer year, and its Census rows."""
+
+    person = _with_education(_person_rows(600), 0)
+    n = len(person)
+    unmarried = person["person_household_id"] % 2 == 0
+    person["A_SPOUSE"] = person["A_SPOUSE"].where(~unmarried, 0)
+    person["source_year"] = np.where(person["person_household_id"] <= 300, 2023, 2024)
+    person["PERIDNUM"] = [f"{row:022d}" for row in range(n)]
+    person["P_SEQ"] = person["A_LINENO"]
+    person["A_AGE"] = person["age"].astype(int)
+    person["source_household_id"] = person["PH_SEQ"]
+    person["person_support_channel"] = "asec"
+    rng = np.random.default_rng(4)
+    sources = person.loc[
+        :,
+        [
+            *("source_year", "PERIDNUM", "PH_SEQ", "P_SEQ", "A_LINENO", "A_AGE"),
+            "PECOHAB",
+        ],
+    ].assign(A_HGA=rng.choice([37, 39, 40, 41, 43, 44], n))
+    person["PECOHAB"] = person["PECOHAB"].where(person["source_year"] == 2024)
+    frame = _us_frame(person.drop(columns="cps_educational_attainment"))
+    path = tmp_path / "release.h5"
+    with pd.HDFStore(path, "w") as store:
+        for entity in frame.entities:
+            table = frame.table(entity)
+            if entity == "household":
+                table = table.assign(household_weight=1_000.0)
+            store.put(entity, table, format="table", data_columns=True)
+    return path, sources
+
+
+def test_the_host_and_unchanged_checks_run_on_a_release_file(
+    check, tmp_path, capsys
+) -> None:
+    pytest.importorskip("tables")
+    path, sources = _published_file(tmp_path)
+    base = check.read_host(path)
+    assert check.income_years(base) == [2023, 2024]
+    without_pointer = sources.drop(columns="PECOHAB")
+    donor = _full_survey()
+    verdict, table = check.host(
+        base, donor, {True: sources, False: without_pointer}, n_estimators=3
+    )
+    log = capsys.readouterr().out
+    assert log.splitlines()[0] == "with the option: adults not in universe: 0"
+    assert "income years without a pointer in the published file: ['2023']" in log
+    assert log.splitlines()[-1] == f"VERDICT host: {verdict}"
+    option, without = table["with_the_option"], table["without_the_option"]
+    assert option["graduate_share_below_bachelors"] == 0
+    assert option["pointer_partners_with_own_loan"]["2023"] > 0
+    assert without["pointer_partners_with_own_loan"]["2023"] == 0
+    assert set(option["adult_borrowers_by_support_channel"]) == {"asec"}
+    json.dumps(table, default=float)
+
+    hashes = check.unchanged(base, donor, without_pointer, n_estimators=3)
+    assert len(hashes) == 10
+    assert hashes == check.unchanged(base, donor, without_pointer, n_estimators=3)
+    # A changed code within one class moves the one hash that holds it.
+    other = without_pointer.assign(
+        A_HGA=without_pointer["A_HGA"].replace({44: 46}).to_numpy()
+    )
+    moved = check.unchanged(base, donor, other, n_estimators=3)
+    assert {name for name in hashes if hashes[name] != moved[name]} == {"A_HGA"}
 
 
 # --------------------------------------------------------------------------- #
