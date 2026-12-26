@@ -1044,6 +1044,11 @@ class TestUsSources:
             # repository the licensed copies were vendored from. Identity
             # strings only — nothing is imported or fetched from it.
             "packages/microcosm-build/src/microcosm/build/uk_runtime/hmrc_source_contract.py",
+            # The FRS occupation join (microcosm #325) must cite the exact
+            # upstream single-year person-ID assignment it rebuilds: a
+            # provenance citation of the upstream data build, never an
+            # import.
+            "packages/microcosm-build/src/microcosm/build/uk_runtime/frs_occupation.py",
             "packages/microcosm-build/tests/engine/uk/test_uk_parity_reference.py",
             # The publication contract's June-grandfather test keeps the
             # three semantic-real JSON artifacts from the frozen df82567
