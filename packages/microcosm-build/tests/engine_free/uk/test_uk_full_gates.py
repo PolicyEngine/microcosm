@@ -52,7 +52,9 @@ def test_default_full_gate_scope_owns_every_gate_the_build_runs():
     promoted (2.1 · 5)."""
     declared = load_country_spec("uk").gates
     assert set(declared.promotion_phases) == {
+        "national_promotion.provenance",
         "national_promotion.current_build",
+        "local_promotion.provenance",
         "local_promotion.current_build",
     }
     outside = {

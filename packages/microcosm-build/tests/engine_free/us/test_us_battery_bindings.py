@@ -191,28 +191,30 @@ PART_PINS: dict[str, dict[str, str]] = {
         # exact-k frozen-register fit (2.1 · 5); the exact-k entry's notes
         # name the reader's weighting and the rows it checks (review rounds 1
         # and 2); the comparison's minimum share of the current build's
-        # targets (Vahid's review, Anthony's answer of 2026-12-24).
+        # targets (Vahid's review, Anthony's answer of 2026-12-24); then the
+        # provenance stage's build commit and reference entries (3.1 · 1).
         "gates_manifest_sha256": (
-            "a951a7fdc5ce310600c41636b53e48ab52ed57461f100e1cfdb219050fc881c1"
+            "6c5ac7c9d9693c8e54537562f0068c9b9f5787fadb8b193b040c9bd360f6af06"
         ),
         "policy_sha256": (
-            "f722d0f11883c392652a17b1f8a5e650fd4b46bf115d348f941ca5f360b58735"
+            "7e4a3789af54655899b1de6947741ed94dc7a428daae3f2bf627b85db9f61450"
         ),
         "spec_fingerprint": (
-            "ba669ddbcc000a8f671472de637d71fe81f7290cc55baaa108eabf48e9f4460d"
+            "27c6a22a9b5644d7cac44ba55250129806fe78a85e66fa15b2c86b33f6d2404a"
         ),
     },
     "local_promotion": {
         # The comparison with the local-area release's current build (2.1 · 5),
-        # with its minimum share of the current build's targets.
+        # with its minimum share of the current build's targets; then the
+        # provenance stage's build commit entry (3.1 · 1).
         "gates_manifest_sha256": (
-            "d8544841c25965d902d441b8c5fd17e0b78aec521dc0da9a11d2ff43f743b873"
+            "035a28d69dd9d2c11b99b6ccc9e43a401df7eba5f84b4ec2ae0fa2e3b1f3d3ee"
         ),
         "policy_sha256": (
-            "7883e92f498479948b10d47b2aa56e702fa33e6af0a1e0e8eaf283c288aa6361"
+            "bca825633042726b5b2a812e2f87a0d1cdb3d24e0db4cf794eb63ab148a178d2"
         ),
         "spec_fingerprint": (
-            "670a45c45f9398979ffdadc358d2dfeaa676faee2838d7cd4cb13ea2a64bfeb4"
+            "7beaf2250433905f32514847b3f1829f9bbc753cf6e3453e4ebf3ddf3a1e6b73"
         ),
     },
     "local": {

@@ -1752,12 +1752,17 @@ class TestUKGatesManifest:
             "local.end",
             "local_diagnostic.end",
             "local_release.final",
-            # 2.1 · 5: the promotion parts, run when a build is promoted.
+            # 2.1 · 5: the promotion parts, run when a build is verified;
+            # 3.1 · 1: each checks the build's provenance first.
+            "national_promotion.provenance",
             "national_promotion.current_build",
+            "local_promotion.provenance",
             "local_promotion.current_build",
         )
         assert manifest.promotion_phases == (
+            "national_promotion.provenance",
             "national_promotion.current_build",
+            "local_promotion.provenance",
             "local_promotion.current_build",
         )
 
@@ -1895,8 +1900,12 @@ class TestUKGatesManifest:
             "uk_local_measure_exclusions_in_force",
             # 2.1 · 2: the candidate's household-base geography.
             "uk_local_household_base_geography",
-            # 2.1 · 5: each release's comparison with its current build.
+            # 2.1 · 5: each release's comparison with its current build,
+            # after 3.1 · 1's provenance entries.
+            "uk_national_build_commit_on_main",
+            "uk_national_reference_is_current_build",
             "uk_national_current_build_comparison",
+            "uk_local_build_commit_on_main",
             "uk_local_current_build_comparison",
         ]
         # PR #870 review: the four local fit/weight gates are release-blocking
@@ -2025,8 +2034,12 @@ class TestUKGatesManifest:
             # is refused, whatever the build.
             "uk_household_base_spine_checks_passed",
             # 2.1 · 5: a build with no target row to compare with the
-            # release's current build is not promoted.
+            # release's current build is not promoted; 3.1 · 1: nor one
+            # whose provenance can't be read.
+            "uk_national_build_commit_on_main",
+            "uk_national_reference_is_current_build",
             "uk_national_current_build_comparison",
+            "uk_local_build_commit_on_main",
             "uk_local_current_build_comparison",
         ]
         assert all(g.not_applicable is None for g in manifest.gates)

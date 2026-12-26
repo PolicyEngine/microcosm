@@ -30,6 +30,11 @@ VERIFICATION_REPORT_KIND: Final[Literal["microcosm_verification_report"]] = (
     "microcosm_verification_report"
 )
 
+#: The largest ``verification_report.json``, in bytes, that the build
+#: verification command writes: the most the telemetry collector accepts for
+#: a submission's ``verification_report`` file (4 MiB).
+VERIFICATION_REPORT_MAX_BYTES: Final[int] = 4 * 1024 * 1024
+
 #: A full 40-character lowercase git commit.
 GitCommit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 
@@ -191,6 +196,7 @@ class VerificationReportV1(DiagnosticsModel):
 
 __all__ = [
     "VERIFICATION_REPORT_KIND",
+    "VERIFICATION_REPORT_MAX_BYTES",
     "VERIFICATION_REPORT_SCHEMA_VERSION",
     "ReportFileV1",
     "ReportGroupV1",

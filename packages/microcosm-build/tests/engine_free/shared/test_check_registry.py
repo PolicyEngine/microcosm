@@ -119,8 +119,9 @@ class TestUniqueness:
         # 2.1 · 1 binds ten checks: the household-base stage's five and the
         # certifier's five; 2.1 · 2 the candidate pre-flight's six and the
         # local-area release candidate's household-base check; 2.1 · 4 the
-        # national build's feed pin check; 2.1 · 5 uk_current_build_comparison.
-        assert len(UK_CHECK_BINDINGS) == 96
+        # national build's feed pin check; 2.1 · 5 uk_current_build_comparison;
+        # 3.1 · 1 uk_build_commit_on_main and uk_reference_is_current_build.
+        assert len(UK_CHECK_BINDINGS) == 98
         assert len(US_CHECK_SPECS) == len(check_bindings("us"))
         assert all(name.startswith("us_") for name in US_CHECK_SPECS)
 

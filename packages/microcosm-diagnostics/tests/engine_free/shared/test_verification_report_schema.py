@@ -643,3 +643,10 @@ def test_committed_schema_lives_at_its_documented_path() -> None:
     )
     assert committed.name == diagnostics.VERIFICATION_REPORT_V1_JSON_SCHEMA_ID
     assert f"`{PUBLISHED_SCHEMA_PATH}`" in package_readme
+
+
+def test_the_largest_report_is_the_collectors_limit() -> None:
+    """The collector takes a ``verification_report`` of at most 4 MiB, and
+    the build verification command writes none larger (3.1 · 1)."""
+
+    assert diagnostics.VERIFICATION_REPORT_MAX_BYTES == 4 * 1024 * 1024 == 4_194_304

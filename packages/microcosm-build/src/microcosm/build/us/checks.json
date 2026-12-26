@@ -469,7 +469,15 @@
       "name": "local.reviewed_fill_consumers_package"
     },
     {
+      "name": "national_promotion.provenance",
+      "group": "promotion"
+    },
+    {
       "name": "national_promotion.current_build",
+      "group": "promotion"
+    },
+    {
+      "name": "local_promotion.provenance",
       "group": "promotion"
     },
     {
@@ -3372,6 +3380,24 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
     },
     {
+      "id": "us_national_build_commit_on_main",
+      "check": "us_build_commit_on_main",
+      "stage": "national_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion: the commit the build was made at (code.git_commit in build_manifest.json) is in the history of origin/main, as the verifying checkout fetches it. A commit that is not, or that the checkout does not hold, fails the entry; a fetch that fails records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "us_national_reference_is_current_build",
+      "check": "us_reference_is_current_build",
+      "stage": "national_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion: the build's certification compared it with the release's current build, not with a build named by --reference-build. release_certification.json records the comparison's selection (comparison.reference.selection): pinned fails the entry, so such a build is never promoted, automatically or by force; current passes; a folder without the record, or a record without a selection, records evidence_absent, which blocks the promotion."
+    },
+    {
       "id": "us_national_current_build_comparison",
       "check": "us_current_build_comparison",
       "stage": "national_promotion.current_build",
@@ -3401,6 +3427,15 @@
       },
       "evidence_absent_blocks": true,
       "notes": "US national release promotion, exact-k arm only: the exact-k candidate's total capped loss on the release's declared target set is strictly lower than the current build's, and the two builds store the same target rows: a row that only one build stores, or that the comparison leaves out, fails the entry, inside the declared set or not. Both builds are read from their stored files by the release's reader, which weighs them by the national rule with no family multipliers and caps each row's loss at the national tool's cap, so this is not the measure the build's own frozen-register comparison used (the build's own weights, with multipliers, over the whole register). Until this check moved to promotion, the national build ran that comparison against the file that --incumbent-diagnostics named; that option is gone."
+    },
+    {
+      "id": "us_local_build_commit_on_main",
+      "check": "us_build_commit_on_main",
+      "stage": "local_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "US ACS local-area release promotion: the commit the build was made at (code.git_commit in build_manifest.json) is in the history of origin/main, as the verifying checkout fetches it. A commit that is not, or that the checkout does not hold, fails the entry; a fetch that fails records evidence_absent, which blocks the promotion."
     },
     {
       "id": "us_local_current_build_comparison",
