@@ -984,6 +984,80 @@ def test_the_report_must_agree_with_the_check_results(
     assert any(expected in failure for failure in failures), failures
 
 
+def _with_a_changed_record(
+    new_files_folder: Callable[..., Path],
+    release: str,
+    change: Callable[[dict], None],
+) -> Path:
+    """A national folder ready for :func:`_ship_new_files`, whose
+    certification record is changed by ``change``."""
+
+    if release == "uk_national":
+        return new_files_folder(release, change_record=change)
+    folder = new_files_folder(release)
+
+    def emptied_and_changed(record: dict) -> None:
+        record.update(checks={})
+        change(record)
+
+    write_us_release_certification(folder, emptied_and_changed)
+    return folder
+
+
+@pytest.mark.parametrize(
+    ("release", "change", "expected"),
+    [
+        pytest.param(
+            "us_national",
+            _set("dataset", "sha256", value="0" * 64),
+            "dataset.sha256 must equal the release manifest's national dataset",
+            id="us_national_dataset_digest",
+        ),
+        pytest.param(
+            "us_national",
+            _set("dataset", "filename", value="another.h5"),
+            "dataset.filename must name",
+            id="us_national_dataset_file_name",
+        ),
+        pytest.param(
+            "uk_national",
+            _set("dataset", "sha256", value="0" * 64),
+            "dataset.sha256 must equal the release manifest's national dataset",
+            id="uk_national_dataset_digest",
+        ),
+        pytest.param(
+            "uk_national",
+            _set("dataset", "filename", value="another.h5"),
+            "dataset.filename must name",
+            id="uk_national_dataset_file_name",
+        ),
+        pytest.param(
+            "uk_national",
+            _set("uk", "diagnostics_sha256", value="0" * 64),
+            "uk.diagnostics_sha256 does not match the release's "
+            "calibration_diagnostics.json bytes",
+            id="uk_national_diagnostics_digest",
+        ),
+    ],
+)
+def test_the_record_must_still_describe_the_shipped_files(
+    new_files_folder: Callable[..., Path],
+    release: str,
+    change: Callable[[dict], None],
+    expected: str,
+) -> None:
+    """With the new files, the certification record still supplies the tier,
+    the overrides and the comparison, so its dataset digest and file name,
+    and the UK diagnostics digest, must still describe the files the folder
+    ships (Vahid's review of PolicyEngine/microcosm#2394)."""
+
+    folder = _with_a_changed_record(new_files_folder, release, change)
+    _ship_new_files(folder, release)
+
+    failures = _contract_failures(folder)
+    assert any(expected in failure for failure in failures), failures
+
+
 def _change_the_copied_check_results(annual: Path) -> None:
     """Give the annual folder's ``check_results.json`` other bytes, listed with
     their own SHA-256, so it is no longer the file the copied report covers."""
