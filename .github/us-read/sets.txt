@@ -1,0 +1,9 @@
+xa n1 own 200 counties=2
+xb n2 own 200 counties=2
+xc don own 200 counties=2
+xd mix own 200 counties=2
+xe dec own 200 counties=2
+xf n2 own 200 counties=3
+xg mix own 200 counties=3
+xh dec own 200 counties=3
+xi mix own 10
