@@ -1,0 +1,56 @@
+name: US tests (test copy)
+
+# Test-only branches named us-tests-*: run the named tests, and the release checks
+# on one public file. Never merged.
+on:
+  push:
+    branches: ["us-tests-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        share: ["base 0 10", "base 1 10", "base 2 10", "base 3 10", "base 4 10", "base 5 10", "base 6 10", "base 7 10", "base 8 10", "base 9 10"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: uv run --no-sync python -u .github/us-tests/run_tests.py ${{ matrix.share }}
+      - if: ${{ always() }}
+        run: echo "name=us-tests-$(echo '${{ matrix.share }}' | tr ' ' '-')" >> "$GITHUB_OUTPUT"
+        id: out
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.out.outputs.name }}
+          path: us-tests-out/
+          retention-days: 7
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - run: bash .github/us-read/trial2.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-trial
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
