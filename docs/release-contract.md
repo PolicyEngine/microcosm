@@ -585,8 +585,10 @@ copied `check_results.json`, and record that the base's build group passed,
 since an annual build may be assembled from a base folder that was never
 uploaded. The rest of the report, which describes the base build, is not
 checked against the annual build. `release_certification.json` stays required where it is today,
-with its tier, its UK part digests and spec pins, its reform validation, its
-comparison and its overrides still checked, and so does the UK dense
+with its tier, its dataset digest and file name, its UK part digests, spec
+pins and diagnostics digest, its reform validation, its comparison and its
+overrides still checked (the record still supplies the tier, the overrides
+and the comparison, so it must describe the files the folder ships), and so does the UK dense
 `uk_local_gates.json`; release candidacy is required through those files,
 and the report's `release_candidate` is compared with nothing. A US
 local-area build ships neither file: its package step refuses a sample

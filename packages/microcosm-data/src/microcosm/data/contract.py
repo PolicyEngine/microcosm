@@ -4744,10 +4744,12 @@ def _check_uk_part_of_release_certification(
 
     Without ``check_reports`` (a release that ships ``check_results.json``
     and ``verification_report.json``) the record's check reports, the
-    mirrored scopes, the diagnostics digest and the ``certified`` verdict
-    are left to those files; the part digests and spec pins are compared
-    with the contract's fixed values as before, because they refuse a folder
-    uploaded by code whose UK check file changed after certification.
+    mirrored scopes and the ``certified`` verdict are left to those files;
+    the part digests and spec pins are compared with the contract's fixed
+    values as before, because they refuse a folder uploaded by code whose UK
+    check file changed after certification, and the diagnostics digest with
+    the shipped ``calibration_diagnostics.json``, because the record must
+    describe the files the folder ships.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
@@ -4799,6 +4801,13 @@ def _check_uk_part_of_release_certification(
         if all_passed is not None:
             _check_uk_certification_spec(
                 uk_part["spec"], field="uk.spec", file=file, failures=failures
+            )
+            _check_uk_certification_diagnostics(
+                uk_part["diagnostics_sha256"],
+                calibration_diagnostics_sha256,
+                field="uk.diagnostics_sha256",
+                file=file,
+                failures=failures,
             )
         return
     checks = record["checks"]
@@ -5458,10 +5467,12 @@ def _check_release_certification(
     With ``new_check_files`` (the release ships ``check_results.json`` and
     ``verification_report.json``, :func:`_check_check_results_and_report`)
     the checks those files replace are left out: the check reports the record
-    names, its dataset's digest and file name, and the UK check reports'
-    content and verdict. The tier, the UK part digests and spec pins, the
-    reform validation, the comparison and the overrides are checked as
-    without them.
+    names, and the UK check reports' content and verdict. The tier, the
+    dataset's digest and file name, the UK part digests, spec pins and
+    diagnostics digest, the reform validation, the comparison and the
+    overrides are checked as without them: the record still supplies the
+    tier, the overrides and the comparison, so it must describe the files
+    the folder ships.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
@@ -5530,17 +5541,18 @@ def _check_release_certification(
             ],
             failures,
         )
-        if not new_check_files:
-            # The report's data_files cover the dataset in their place.
-            _check_certification_dataset(
-                record["dataset"]["sha256"],
-                release_manifest,
-                field="dataset.sha256",
-                failures=failures,
-            )
-            _check_certified_dataset_filename(
-                record["dataset"]["filename"], release_manifest, failures
-            )
+        # With the new files too: the record still supplies the tier, the
+        # overrides and the comparison, so it must describe the shipped H5
+        # (Vahid's review of PolicyEngine/microcosm#2394).
+        _check_certification_dataset(
+            record["dataset"]["sha256"],
+            release_manifest,
+            field="dataset.sha256",
+            failures=failures,
+        )
+        _check_certified_dataset_filename(
+            record["dataset"]["filename"], release_manifest, failures
+        )
     _check_build_checks_list_the_record_s_overrides(record, build_manifest, failures)
     if record["country"] != release_country:
         return
