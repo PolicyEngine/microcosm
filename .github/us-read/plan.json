@@ -1,0 +1,32 @@
+{
+ "p0": {
+  "file": "releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-5e8944bfa-20261205T213746Z/microcosm_us_2024_acs_local.h5",
+  "commit": "931efd6c30",
+  "size": 13291470838
+ },
+ "p1": {
+  "file": "releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/microcosm_us_2024.h5",
+  "commit": "2155df16b8",
+  "size": null
+ },
+ "p2": {
+  "file": "releases/microcosm-us-2024-national/populace-us-2024-spm-20260915/populace_us_2024.h5",
+  "commit": "0ff35303e4",
+  "size": 826917837
+ },
+ "p3": {
+  "file": "releases/microcosm-us-2024-national/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/microcosm_us_2024.h5",
+  "commit": "03f4411581",
+  "size": null
+ },
+ "p4": {
+  "file": "releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5",
+  "commit": "main",
+  "size": null
+ },
+ "p5": {
+  "file": "releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-15dab735d-20261219T042828Z/microcosm_us_2024_acs_local.h5",
+  "commit": "5d986da457",
+  "size": null
+ }
+}
