@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: an income year that is no whole number counts as known
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -1867,7 +1867,7 @@
+     else:
+         pointer = np.zeros(len(person), dtype=np.float64)
+     points = pointer > 0
+-    known = np.isfinite(years) & (years == np.floor(years))
++    known = np.isfinite(years)
+     counts = {
+         str(int(year)): int((points & (years == year)).sum())
+         for year in np.unique(years[known])

@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: a reference person without a class is not refused
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -1823,7 +1823,7 @@
+         .to_numpy(dtype=np.int64)
+     )
+     has_spouse = spouse_position >= 0
+-    adults = np.concatenate([head_position, spouse_position[has_spouse]])
++    adults = spouse_position[has_spouse]
+     without = adults[classes[adults] == _NO_ATTAINMENT_CLASS]
+     if len(without):
+         named = sorted({str(value) for value in values.iloc[without]})

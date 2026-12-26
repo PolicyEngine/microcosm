@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: every fold's forests get the same seed
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+index 49f7c3aab5..8332d0d205 100644
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -421,7 +421,7 @@ def draw_arm(
+                 fold == k, [*predictors, SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR]
+             ],
+             donor.loc[fold != k],
+-            seed=seed + k,
++            seed=seed,
+             predictors=predictors,
+             n_estimators=n_estimators,
+             **options,

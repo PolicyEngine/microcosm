@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: the hold-out's new arm draws without education
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -421,7 +421,7 @@
+             ],
+             donor.loc[fold != k],
+             seed=seed + k,
+-            predictors=predictors,
++            predictors=SCF_EDUCATION_DEBT_PREDICTORS,
+             n_estimators=n_estimators,
+             **options,
+         )

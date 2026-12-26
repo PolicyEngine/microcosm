@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: the stage doesn't hand the attainment rules to the draw
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2234,7 +2234,7 @@
+         predictors=predictors,
+         n_estimators=n_estimators,
+         family_groups=_SCF_FAMILY_COLUMN if by_attainment else None,
+-        attainment_rules=by_attainment,
++        attainment_rules=False,
+     )
+     n_person = len(person)
+     own = np.zeros(n_person, dtype=np.float64)

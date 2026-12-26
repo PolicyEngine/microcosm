@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: the draws come back in the folds' order
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+index 49f7c3aab5..90554fd5b9 100644
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -428,7 +428,7 @@ def draw_arm(
+         )
+         for k in range(folds)
+     ]
+-    return pd.concat(parts).reindex(donor.index)
++    return pd.concat(parts).set_axis(donor.index)
+ 
+ 
+ def side_errors(

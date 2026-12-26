@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_the_checks_main_measures_match_hand_computed_shares
+# rule: measure 2 takes the reference person for the partner
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+index 8a2ebc2f03..1d20ff1519 100644
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -291,7 +291,7 @@ def ratios(homes: Homes) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+     mixed = (homes.partner_class >= 0) & (reference_without != partner_without)
+     couples = mixed & ((homes.reference_own > 0) | (homes.partner_own > 0))
+     without_holds = np.where(
+-        reference_without, homes.reference_own > 0, homes.partner_own > 0
++        reference_without, homes.partner_own > 0, homes.reference_own > 0
+     )
+     for name, among in (
+         ("2", couples),

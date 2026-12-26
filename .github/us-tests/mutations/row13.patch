@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_draw_by_attainment_refuses_adults_without_a_class
+# rule: without the column the draw falls back to today's predictors
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..03a248e0ad 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2211,6 +2211,9 @@ def impute_us_scf_education_debt(
+     """
+ 
+     person = frame.table("person")
++    by_attainment = (
++        by_attainment and US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN in person.columns
++    )
+     if by_attainment:
+         _require_partner_pointers(person)
+     recipients = _recipients(frame, definition)

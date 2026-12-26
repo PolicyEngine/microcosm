@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: the arm 'families' doesn't keep families together
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+index 49f7c3aab5..36f4349707 100644
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -409,7 +409,7 @@ def draw_arm(
+ 
+     predictors = list(SCF_EDUCATION_DEBT_PREDICTORS)
+     options: dict[str, object] = {}
+-    if arm != "today":
++    if arm == "new":
+         options["family_groups"] = "yy1"
+     if arm == "new":
+         predictors += SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS
