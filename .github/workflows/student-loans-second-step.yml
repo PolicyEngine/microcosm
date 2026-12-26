@@ -1,0 +1,34 @@
+name: Student loans, the second step alone (test copy)
+
+# Test-only: give the second step of the loan draw of microcosm#1073 the debts of
+# the survey, and split measure 3 into holders and dollars. Never merged.
+on:
+  push:
+    branches: ["us-tests-student-loans-second-step-*"]
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  UV_MANAGED_PYTHON: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  second-step:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked --python 3.13
+      - run: uv run --no-sync python -u .github/us-tests/second_step.py
