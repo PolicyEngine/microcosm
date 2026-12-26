@@ -169,3 +169,27 @@ class TestPackagedApsAgeCsv:
         # Published values are rounded to the nearest hundred; six bands can
         # drift from the roll-up by at most half that per band.
         assert abs(residual) <= 6 * 50
+
+    def test_the_six_band_values_and_how_each_was_made(self):
+        # Nomis NM_170_1, January to December 2025, United Kingdom, employed.
+        build = aps_age_band_employment_targets(
+            packaged_occupation_csv_path(PACKAGED_APS_AGE_CSV)
+        )
+        values = {
+            target.measure.removeprefix("employment/age/"): target.value
+            for target in build.target_set
+        }
+        assert values == {
+            "16_24": 3_582_100,
+            "25_34": 3_255_900 + 4_368_600,
+            "35_44": 3_688_700 + 3_704_600,
+            "45_54": 3_647_200 + 3_788_100,
+            "55_64": 3_280_900 + 2_414_900,
+            "65plus": 1_590_500,
+        }
+        published = {
+            target.measure.removeprefix("employment/age/")
+            for target in build.target_set
+            if "published total" in target.source
+        }
+        assert published == {"16_24", "65plus"}

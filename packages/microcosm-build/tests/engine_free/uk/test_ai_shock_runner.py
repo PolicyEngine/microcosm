@@ -34,7 +34,7 @@ from microcosm.build.uk_runtime.ai_shock_runner import (
 # ----------------------------------------------------------------------
 
 
-def test_grid_is_the_jr16_robustness_grid():
+def test_default_grid_is_the_whole_point_subset_of_the_jr16_plots():
     grid = build_scenario_grid()
     assert len(grid) == 50  # 10 displacement x 5 wage points
     rates = sorted({scenario.displacement_rate for scenario in grid})
@@ -59,6 +59,18 @@ def test_grid_custom_margins_and_seed():
         "grid_emp2pct_wage3pct",
     ]
     assert all(s.seed == 7 and s.n_draws == 3 for s in grid)
+
+
+def test_grid_can_be_the_121_points_jr16_plots():
+    grid = build_scenario_grid(
+        displacement_rates=[d / 100 for d in range(11)],
+        wage_uplifts=[w / 200 for w in range(11)],
+    )
+    plotted = {(s.displacement_rate, s.wage_uplift) for s in grid}
+    assert len(plotted) == 121
+    assert {
+        (s.displacement_rate, s.wage_uplift) for s in build_scenario_grid()
+    } < plotted
 
 
 # ----------------------------------------------------------------------
@@ -107,6 +119,19 @@ def test_decile_ids_respects_weights():
     assert deciles[0] == 1 and deciles[2] == 10
 
 
+@pytest.mark.parametrize("factor", [1.0, 0.33, 0.1, 0.7, 3.3, 1e-6, 1234.567])
+@pytest.mark.parametrize("n_records", [10, 1_000])
+def test_decile_ids_do_not_change_when_weights_are_rescaled(factor, n_records):
+    deciles = decile_ids(np.arange(float(n_records)), np.full(n_records, factor))
+    assert deciles.tolist() == np.repeat(np.arange(1, 11), n_records // 10).tolist()
+
+
+def test_decile_ids_keep_a_rank_that_is_really_below_the_boundary():
+    # The second record starts at 0.0999 of the weight: decile 1, not 2.
+    deciles = decile_ids([1.0, 2.0], [0.0999, 0.9001])
+    assert deciles.tolist() == [1, 1]
+
+
 def test_decile_deltas_fixed_at_baseline():
     baseline = np.arange(1.0, 101.0)
     shocked = baseline.copy()
@@ -140,7 +165,7 @@ def test_age_band_deltas():
 # ----------------------------------------------------------------------
 
 
-def _result(name: str = "central") -> ScenarioResult:
+def _result(name: str = "central", draw_index: int | None = None) -> ScenarioResult:
     baseline = PopulationMetrics(
         gov_balance=100.0,
         poverty_rate_bhc=0.15,
@@ -171,6 +196,8 @@ def _result(name: str = "central") -> ScenarioResult:
         by_age_band=(AgeBandDelta("16-24", 15.0, 12.0, -3.0, 50.0),),
         employment_status_applied=True,
         shock_summary={"scenario": name, "employment": {"displaced_count": 3.0}},
+        draw_index=draw_index,
+        n_draws_simulated=50 if draw_index is None else 1,
     )
 
 
@@ -180,8 +207,16 @@ def test_scenario_result_json_round_trip():
     assert scenario_result_from_dict(payload) == result
 
 
+def test_payload_without_a_draw_label_is_read_as_its_single_draw():
+    payload = _result().to_dict()
+    del payload["draw_index"], payload["n_draws_simulated"]
+    payload["shock_summary"] = {"employment": {"returned_draw": 4}}
+    result = scenario_result_from_dict(payload)
+    assert (result.draw_index, result.n_draws_simulated) == (4, 1)
+
+
 def test_write_grid_json_and_csv(tmp_path):
-    results = [_result("central"), _result("low")]
+    results = [_result("central"), _result("low", draw_index=0)]
     json_path = tmp_path / "out" / "results.json"
     write_grid_json(results, json_path)
     loaded = json.loads(json_path.read_text())
@@ -197,6 +232,10 @@ def test_write_grid_json_and_csv(tmp_path):
     by_decile = pd.read_csv(paths["by_decile"])
     assert len(by_decile) == 4  # 2 scenarios x 2 deciles
     by_age = pd.read_csv(paths["by_age_band"])
+    assert overall["draw"].tolist() == ["average", "0"]
+    assert overall["n_draws_simulated"].tolist() == [50, 1]
+    assert by_decile["draw"].tolist() == ["average", "average", "0", "0"]
+    assert by_age["draw"].tolist() == ["average", "0"]
     assert by_age["age_band"].tolist() == ["16-24", "16-24"]
 
 
@@ -327,3 +366,176 @@ def test_status_after_a_lost_job_follows_the_work_that_is_left():
         "FT_SELF_EMPLOYED",
         "PT_EMPLOYED",
     ]
+
+
+# ----------------------------------------------------------------------
+# The runner over a stand-in engine: draws, groups and error handling
+# ----------------------------------------------------------------------
+
+
+class _StandInSimulation:
+    """Single-person households taxed at 100% on their wage.
+
+    Poverty is having no wage, so every outcome is known by hand.
+    """
+
+    def __init__(self, inputs, missing=(), failing=()):
+        from types import SimpleNamespace
+
+        self.inputs = dict(inputs)
+        self.failing = failing
+        names = {
+            "in_poverty_bhc",
+            "in_poverty_ahc",
+            "employment_status",
+            "gov_balance",
+        }
+        self.tax_benefit_system = SimpleNamespace(
+            variables=dict.fromkeys(names - set(missing))
+        )
+
+    def calculate(self, variable, period=None, map_to=None):
+        if variable in self.failing:
+            raise RuntimeError(f"{variable} broke")
+        wage = self.inputs["employment_income"]
+        if variable in ("gov_balance", "equiv_household_net_income"):
+            return wage
+        if variable in ("in_poverty_bhc", "in_poverty_ahc"):
+            return wage == 0.0
+        if variable in ("person_weight", "household_weight"):
+            return np.ones(len(wage))
+        if variable == "employment_status":
+            return np.full(len(wage), "FT_EMPLOYED", dtype=object)
+        return self.inputs.get(variable, np.zeros(len(wage)))
+
+    def set_input(self, variable, period, values):
+        if variable in self.failing:
+            raise RuntimeError(f"{variable} broke")
+        self.inputs[variable] = np.asarray(values)
+
+    def get_holder(self, variable):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(get_known_periods=list)
+
+
+def _run_stand_in(scenario, *, wages=(100.0, 1_000.0), missing=(), failing=(), **kw):
+    from microcosm.build.uk_runtime.ai_shock_runner import run_ai_shock_analysis
+
+    inputs = {
+        "employment_income": np.asarray(wages, dtype=float),
+        "age": np.full(len(wages), 30.0),
+    }
+    simulations = []
+
+    def factory(_dataset):
+        # Only the shocked simulations break, so the baseline can be built.
+        broken = failing if simulations else ()
+        simulations.append(_StandInSimulation(inputs, missing, broken))
+        return simulations[-1]
+
+    kw = {"exposure": np.ones(len(wages))} | kw
+    result = run_ai_shock_analysis(
+        object(), scenario, period=2025, simulation_factory=factory, **kw
+    )
+    return result, simulations
+
+
+def _scenario(rate=0.5, **kw):
+    from microcosm.build.uk_runtime.ai_shock_scenarios import ShockScenario
+
+    kw = {"wage_uplift": 0.0, "capital_return_increase": 0.0} | kw
+    return ShockScenario("test", displacement_rate=rate, **kw)
+
+
+def test_outcomes_are_averaged_over_every_draw():
+    average, simulations = _run_stand_in(_scenario())
+    singles = [_run_stand_in(_scenario(), draw_index=d)[0] for d in range(50)]
+
+    assert len(simulations) == 51  # the baseline and 50 draws
+    costs = [single.exchequer_cost for single in singles]
+    # One of the two jobs goes in each draw, and which one varies.
+    assert set(costs) == {100.0, 1_000.0}
+    assert average.exchequer_cost == pytest.approx(np.mean(costs))
+    assert average.gini_change == pytest.approx(
+        np.mean([single.gini_change for single in singles])
+    )
+    assert average.poverty_rate_change_bhc == pytest.approx(0.5)
+    for position, row in enumerate(average.by_age_band):
+        assert row.mean_income_change == pytest.approx(
+            np.mean([s.by_age_band[position].mean_income_change for s in singles])
+        )
+    for position, row in enumerate(average.by_decile):
+        assert row.mean_income_change == pytest.approx(
+            np.mean([s.by_decile[position].mean_income_change for s in singles])
+        )
+    assert (average.draw_index, average.n_draws_simulated) == (None, 50)
+    assert average.shock_summary["employment"]["returned_draw"] is None
+    assert (singles[3].draw_index, singles[3].n_draws_simulated) == (3, 1)
+
+
+def test_wage_summary_is_averaged_over_draws():
+    scenario = _scenario(wage_uplift=0.1)
+    average, _ = _run_stand_in(scenario, complementarity=[1.0, 1.0])
+    singles = [
+        _run_stand_in(scenario, complementarity=[1.0, 1.0], draw_index=d)[0]
+        for d in range(50)
+    ]
+    wage = average.shock_summary["wage"]
+    assert wage["weighted_wage_bill_change"] == pytest.approx(
+        np.mean([s.shock_summary["wage"]["weighted_wage_bill_change"] for s in singles])
+    )
+    assert wage["uniform_fallback"] is False
+
+
+def test_a_scenario_without_job_losses_is_simulated_once():
+    result, simulations = _run_stand_in(_scenario(rate=0.0))
+    assert len(simulations) == 2
+    assert (result.draw_index, result.n_draws_simulated) == (None, 1)
+
+
+def test_nine_major_groups_are_not_pooled():
+    result, _ = _run_stand_in(
+        _scenario(rate=0.07),
+        wages=np.full(900, 100.0),
+        exposure=None,
+        soc_major_group=np.repeat(np.arange(1, 10) * 1000, 100),
+        draw_index=0,
+    )
+    groups = result.shock_summary["employment"]["by_occupation_group"]
+    assert set(groups) == set("123456789")
+
+
+def test_two_digit_groups_allocate_losses_apart_from_the_score_lookup():
+    result, _ = _run_stand_in(
+        _scenario(rate=0.1),
+        wages=np.full(40, 100.0),
+        exposure=None,
+        soc_major_group=np.repeat([4000, 9000], 20),
+        occupation_group=np.repeat([41, 42, 91, 92], 10),
+        draw_index=0,
+    )
+    groups = result.shock_summary["employment"]["by_occupation_group"]
+    assert {label: row["job_loss_quota_weighted"] for label, row in groups.items()} == (
+        pytest.approx({"41": 2.0, "42": 2.0, "91": 0.0, "92": 0.0})
+    )
+
+
+def test_an_employee_without_an_occupation_group_is_refused():
+    with pytest.raises(ValueError, match="occupation_group"):
+        _run_stand_in(_scenario(), occupation_group=["11", None])
+
+
+def test_absent_poverty_flag_and_status_are_reported_as_absent():
+    result, _ = _run_stand_in(
+        _scenario(n_draws=2), missing=("in_poverty_ahc", "employment_status")
+    )
+    assert result.poverty_rate_change_ahc is None
+    assert result.poverty_rate_change_bhc == pytest.approx(0.5)
+    assert result.employment_status_applied is False
+
+
+@pytest.mark.parametrize("variable", ["in_poverty_bhc", "employment_status"])
+def test_unexpected_errors_reach_the_caller(variable):
+    with pytest.raises(RuntimeError, match=f"{variable} broke"):
+        _run_stand_in(_scenario(n_draws=1), failing=(variable,))

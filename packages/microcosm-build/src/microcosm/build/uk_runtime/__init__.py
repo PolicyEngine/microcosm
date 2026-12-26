@@ -48,6 +48,7 @@ from microcosm.build.uk_runtime.ai_shock_scenarios import (
     apply_employment_shock,
     apply_wage_shock,
     run_scenario,
+    run_scenario_draws,
 )
 from microcosm.build.uk_runtime.ai_shock_scenarios import (
     PRESETS as AI_SHOCK_PRESETS,
@@ -694,6 +695,7 @@ __all__ = [
     "apply_employment_shock",
     "apply_wage_shock",
     "run_scenario",
+    "run_scenario_draws",
     "AI_SHOCK_PRESETS",
     "DEFAULT_EXPOSURE_COLUMN",
     "DEFAULT_PREDICTORS",
