@@ -758,6 +758,34 @@ def test_stage_declares_the_person_outputs_and_pinned_2025_files() -> None:
     assert SCF_EDUCATION_DEBT_COMPOSITION_TARGETS[0] == "parent_plus_share"
 
 
+def test_stage_refuses_a_manifest_without_the_fits_by_attainment(
+    tmp_path, monkeypatch
+) -> None:
+    packaged = Path(education_debt.__file__).parents[1] / "us" / "source_stages.json"
+    donor = "scf_2025_education_debt_borrowers_by_attainment"
+
+    def check(change=None) -> None:
+        manifest = json.loads(packaged.read_text(encoding="utf-8"))
+        stage = next(s for s in manifest["stages"] if s["stage"] == "scf_wealth")
+        (fit,) = [o for o in stage["operations"] if o.get("donor") == donor]
+        if change is not None:
+            change(stage["operations"], fit)
+        (tmp_path / "source_stages.json").write_text(json.dumps(manifest))
+        us_scf_education_debt_stage_spec()
+
+    monkeypatch.setattr(education_debt, "files", lambda package: tmp_path)
+    check()
+
+    def swap(operations, fit) -> None:
+        first, second = SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS
+        at = fit["predictors"].index(first)
+        fit["predictors"][at : at + 2] = [second, first]
+
+    for change in (lambda operations, fit: operations.remove(fit), swap):
+        with pytest.raises(ValueError, match=donor):
+            check(change)
+
+
 def test_production_predictors_drop_only_the_reviewed_exclusions() -> None:
     candidates = education_debt.SCF_EDUCATION_DEBT_CANDIDATE_PREDICTORS
     excluded = education_debt.SCF_EDUCATION_DEBT_EXCLUDED_PREDICTORS

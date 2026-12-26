@@ -2405,6 +2405,10 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
                 f"{_SCF_STAGE_NAME!r} SCF {SCF_EDUCATION_DEBT_VINTAGE} artifact pin "
                 f"drift for {public_file.member}: {drift}."
             )
+    by_attainment = (
+        *SCF_EDUCATION_DEBT_PREDICTORS,
+        *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS,
+    )
     expected_fits = {
         "scf_2025_education_debt": (
             SCF_EDUCATION_DEBT_PREDICTORS,
@@ -2412,6 +2416,14 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
         ),
         "scf_2025_education_debt_borrowers": (
             scf_education_debt_composition_predictors(),
+            SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
+        ),
+        "scf_2025_education_debt_by_attainment": (
+            by_attainment,
+            (SCF_EDUCATION_DEBT_TOTAL_TARGET,),
+        ),
+        "scf_2025_education_debt_borrowers_by_attainment": (
+            scf_education_debt_composition_predictors(by_attainment),
             SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
         ),
     }
