@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_loan_drawn_for_nobody_goes_to_the_higher_class
+# rule: holder_by_fallback is always true
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..4c0de5c682 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2090,7 +2090,7 @@ def draw_scf_education_debt_households(
+         partner_holds = drawn_to_nobody & (partner_class > reference_class)
+         shares[partner_holds, head] = 0.0
+         shares[partner_holds, spouse] = 1.0
+-        result["holder_by_fallback"] = drawn_to_nobody
++        result["holder_by_fallback"] = True
+     no_adult_child = (
+         pd.to_numeric(
+             features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR], errors="coerce"

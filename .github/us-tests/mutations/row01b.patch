@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py::test_the_attainment_stage_asks_for_the_pointer_with_the_option
+# rule: the education stage always hands over False
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index b8c5b8a5e8..391390fb63 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -21751,7 +21751,7 @@ def _with_cps_educational_attainment_stage(
+     sources = load_asec_attainment_sources(
+         pd.to_numeric(person["source_year"], errors="raise").astype(int).unique(),
+         _asec_attainment_source_paths(args.attainment_asec_source),
+-        partner_pointer=args.scf_education_debt_by_attainment,
++        partner_pointer=False,
+     )
+     base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
+     gate = _national_check(

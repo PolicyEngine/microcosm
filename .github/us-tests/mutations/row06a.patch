@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_draw_by_attainment_refuses_an_income_year_without_pointers
+# rule: all income years are counted together
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..7cf99b0095 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -1870,7 +1870,7 @@ def partner_pointers_by_income_year(person: pd.DataFrame) -> dict[str, int] | No
+     points = pointer > 0
+     known = np.isfinite(years) & (years == np.floor(years))
+     counts = {
+-        str(int(year)): int((points & (years == year)).sum())
++        str(int(year)): int(points.sum())
+         for year in np.unique(years[known])
+     }
+     if not known.all():

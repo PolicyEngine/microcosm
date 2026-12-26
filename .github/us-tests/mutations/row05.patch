@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py::test_the_stage_refuses_a_partner_pointer_that_differs
+# rule: pointers are compared only where both are above 0
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py b/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
+index 09d123ae68..b63f496ff2 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
+@@ -597,6 +597,7 @@ def _filled_partner_pointer(
+         _integer_codes(carried[~blank], label=f"person {_PARTNER_POINTER_COLUMN}")
+         != census[~blank]
+     )
++    differs &= (carried.fillna(0).to_numpy() > 0) & (census > 0)
+     by_year = {
+         str(year): match.income_year == year
+         for year in np.unique(match.income_year).tolist()

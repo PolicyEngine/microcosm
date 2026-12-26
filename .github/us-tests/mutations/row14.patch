@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_draw_by_attainment_replaces_loans_that_are_there
+# rule: the shortcut keeps loans that are there
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..42dde7f153 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2343,7 +2343,7 @@ def with_us_scf_education_debt_inputs(
+         raise ValueError("US SCF education-debt inputs require the US schema.")
+     us_scf_education_debt_stage_spec()
+     person = frame.table("person")
+-    if not by_attainment and _surface_has_signal(person):
++    if _surface_has_signal(person):
+         return frame
+     imputed = impute_us_scf_education_debt(
+         frame,

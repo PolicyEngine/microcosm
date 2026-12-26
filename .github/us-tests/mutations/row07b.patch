@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_each_education_predictor_is_the_class_of_its_own_adult
+# rule: the two education columns change places
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..2549d750da 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2220,6 +2220,9 @@ def impute_us_scf_education_debt(
+         classes, education = _recipient_education(
+             person, recipients.head_position, recipients.spouse_position
+         )
++        education = dict(
++            zip(education, reversed(list(education.values())), strict=True)
++        )
+         features = features.assign(**education)
+         predictors = (*predictors, *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS)
+         _, child = _adult_children(

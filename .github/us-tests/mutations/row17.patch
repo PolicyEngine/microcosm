@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_attainment_table_matches_hand_computed_figures
+# rule: the mean balance forgets the weights
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..1fcbfbcb6a 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2754,7 +2754,7 @@ def education_debt_attainment_table(
+             "person_weight": people,
+             "share_with_own_loan": borrowers / people if people > 0 else float("nan"),
+             "mean_own_balance_among_borrowers": (
+-                group_dollars / borrowers if borrowers > 0 else float("nan")
++                float(own[holds].mean()) if borrowers > 0 else float("nan")
+             ),
+             "share_of_own_dollars": (
+                 group_dollars / dollars if dollars > 0 else float("nan")

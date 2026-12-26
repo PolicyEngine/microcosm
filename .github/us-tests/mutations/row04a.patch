@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_blank_partner_pointers_are_filled_before_the_loans_are_drawn
+# rule: blank pointers stay blank
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py b/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
+index 09d123ae68..9eaaeceaf2 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
+@@ -620,7 +620,7 @@ def _filled_partner_pointer(
+     }
+     if not blank.any():
+         return None, record
+-    return carried.mask(blank, census).to_numpy(), record
++    return carried.to_numpy(), record
+ 
+ 
+ def with_us_cps_educational_attainment(

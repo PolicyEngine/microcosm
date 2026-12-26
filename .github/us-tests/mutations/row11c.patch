@@ -1,0 +1,25 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_the_draw_itself_drops_a_moved_childs_graduate_share
+# rule: the draw applies the graduate rule before the child's loan moves
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..9940cbbe68 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2099,6 +2099,10 @@ def draw_scf_education_debt_households(
+         .to_numpy()
+         <= 0
+     )
++    if attainment_rules:
++        result["head_graduate_share"] = np.where(
++            reference_class < _BACHELORS_CLASS, 0.0, result["head_graduate_share"]
++        )
+     child_new = result["child_is_ibr_new_borrower"].to_numpy() >= 0.5
+     head_new = result["head_is_ibr_new_borrower"].to_numpy() >= 0.5
+     # A child's share drawn for a household without an adult child is a loan
+@@ -2169,7 +2173,6 @@ def draw_scf_education_debt_households(
+         # spouse or partner is present the spouse's share stays as drawn: the
+         # reference person takes that loan over, and is checked then.
+         for column, below in (
+-            ("head_graduate_share", reference_class < _BACHELORS_CLASS),
+             (
+                 "spouse_graduate_share",
+                 (partner_class != _NO_ATTAINMENT_CLASS)

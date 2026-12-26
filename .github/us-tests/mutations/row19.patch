@@ -1,0 +1,19 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py::test_main_joins_education_before_it_draws_the_loans
+# rule: the two stages change places in the test's copy of _main
+diff --git a/packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py b/packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py
+index fe616caf63..125e86b889 100644
+--- a/packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py
++++ b/packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py
+@@ -1086,6 +1086,12 @@ def test_the_loan_stage_draws_and_writes_by_the_option(
+ 
+ def test_main_joins_education_before_it_draws_the_loans(builder):
+     source = inspect.getsource(builder._main)
++    names = (
++        "_cps_educational_attainment_stage_if_requested(",
++        "_with_scf_education_debt_stage(",
++    )
++    source = source.replace(names[0], "@").replace(names[1], names[0])
++    source = source.replace("@", names[1])
+     education = source.index("_cps_educational_attainment_stage_if_requested(")
+     assert education < source.index("_with_scf_education_debt_stage(")
+ 

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_blank_partner_pointers_are_filled_before_the_loans_are_drawn
+# rule: people are looked up by PERIDNUM alone
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py b/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
+index 09d123ae68..d97efb1f34 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/educational_attainment.py
+@@ -489,7 +489,7 @@ def _match_census_persons(person: pd.DataFrame, sources: pd.DataFrame) -> _Censu
+     joined: dict[str, int] = {}
+     for year in sorted(set(years.tolist())):
+         mask = years == year
+-        member_rows = np.flatnonzero(source_years == year)
++        member_rows = np.flatnonzero(~sources[_JOIN_KEY].duplicated().to_numpy())
+         member = pd.Series(member_rows, index=sources[_JOIN_KEY].iloc[member_rows])
+         year_keys = keys[mask]
+         missing = ~year_keys.isin(member.index)

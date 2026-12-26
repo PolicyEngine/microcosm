@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_loader_maps_every_education_code_to_its_class packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_loader_refuses_any_other_education_code
+# rule: survey codes go through _replace_sentinels
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..2435e08e32 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -1244,7 +1244,7 @@ def _scf_education_class(
+     classes = dict(_SCF_EDUCATION_CODE_CLASSES)
+     if partner:
+         classes[_SCF_NO_PARTNER_CODE] = _NO_ATTAINMENT_CLASS
+-    codes = pd.to_numeric(full[column], errors="coerce").to_numpy(dtype=np.float64)
++    codes = _replace_sentinels(full[column]).to_numpy(dtype=np.float64)
+     refused = ~np.isin(codes, list(classes))
+     if refused.any():
+         named = [

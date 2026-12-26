@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_the_checks_main_measures_match_hand_computed_shares
+# rule: the check forgets to move an absent partner's loan
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+index 8a2ebc2f03..5e1a55d24e 100644
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -186,7 +186,7 @@ def survey_homes(
+     spouse_own = column(loans, "spouse_federal_student_loan_balance")
+     spouse_graduate = column(loans, "spouse_graduate_share")
+     absent = partner < 0
+-    own = head_own + np.where(absent, spouse_own, 0.0)
++    own = head_own
+     graduate = np.where(
+         absent & (spouse_own > 0),
+         np.divide(

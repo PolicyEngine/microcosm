@@ -1,0 +1,21 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_the_loan_follows_the_adult_with_the_degree
+# rule: the second forest doesn't read education
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..96940b5f3d 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2044,7 +2044,13 @@ def draw_scf_education_debt_households(
+     borrowers = drawn_total > 0
+     if borrowers.any():
+         composition_predictors = list(
+-            scf_education_debt_composition_predictors(predictors)
++            scf_education_debt_composition_predictors(
++                [
++                    p
++                    for p in predictors
++                    if p not in SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS
++                ]
++            )
+         )
+         borrower_donor = donor.loc[
+             pd.to_numeric(donor[SCF_EDUCATION_DEBT_TOTAL_TARGET], errors="coerce") > 0

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_loan_drawn_for_nobody_goes_to_the_higher_class
+# rule: a loan for nobody always goes to the reference person
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..3f1b9a8371 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2087,7 +2087,7 @@ def draw_scf_education_debt_households(
+     drawn_to_nobody = borrowers & (shares.sum(axis=1) <= 0)
+     shares[drawn_to_nobody, head] = 1.0
+     if attainment_rules:
+-        partner_holds = drawn_to_nobody & (partner_class > reference_class)
++        partner_holds = np.zeros_like(drawn_to_nobody)
+         shares[partner_holds, head] = 0.0
+         shares[partner_holds, spouse] = 1.0
+         result["holder_by_fallback"] = drawn_to_nobody

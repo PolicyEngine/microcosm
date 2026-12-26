@@ -1,0 +1,17 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_draw_by_attainment_refuses_an_income_year_without_pointers
+# rule: every income year is made a whole number without a look for blanks
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..8917b036d5 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -1858,9 +1858,7 @@ def partner_pointers_by_income_year(person: pd.DataFrame) -> dict[str, int] | No
+ 
+     if "source_year" not in person.columns:
+         return None
+-    years = pd.to_numeric(person["source_year"], errors="coerce").to_numpy(
+-        dtype=np.float64, na_value=np.nan
+-    )
++    years = person["source_year"].astype(int).to_numpy(dtype=np.float64)
+     if _OPTIONAL_PARTNER_COLUMN in person.columns:
+         pointer = pd.to_numeric(
+             person[_OPTIONAL_PARTNER_COLUMN], errors="coerce"

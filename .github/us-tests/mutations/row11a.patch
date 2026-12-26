@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_nobody_below_a_bachelors_degree_keeps_a_graduate_share
+# rule: the graduate rule covers the two adults only
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..6a8ebd4a94 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2301,7 +2301,8 @@ def impute_us_scf_education_debt(
+     if by_attainment:
+         # Once more for everybody: the reference person may have taken over an
+         # absent partner's graduate loan, and the draw has no class for a child.
+-        graduate[classes < _BACHELORS_CLASS] = 0.0
++        adults = np.concatenate([head, spouse_rows])
++        graduate[adults[classes[adults] < _BACHELORS_CLASS]] = 0.0
+ 
+     holds_any = (own + parent_plus) > 0
+     result = pd.DataFrame(index=person.index)

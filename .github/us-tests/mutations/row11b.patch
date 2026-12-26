@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_an_absent_partners_graduate_share_follows_the_reference_person
+# rule: no partner counts as below a bachelor's
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..13895610e7 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2172,8 +2172,7 @@ def draw_scf_education_debt_households(
+             ("head_graduate_share", reference_class < _BACHELORS_CLASS),
+             (
+                 "spouse_graduate_share",
+-                (partner_class != _NO_ATTAINMENT_CLASS)
+-                & (partner_class < _BACHELORS_CLASS),
++                partner_class < _BACHELORS_CLASS,
+             ),
+         ):
+             result[column] = np.where(below, 0.0, result[column].to_numpy())

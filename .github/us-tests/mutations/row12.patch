@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_a_childs_loan_goes_to_the_youngest_with_some_college
+# rule: the adult child is chosen without the mask
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..45162b29ea 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2226,7 +2226,7 @@ def impute_us_scf_education_debt(
+             person,
+             recipients.head_position,
+             recipients.spouse_position,
+-            preferred=classes >= _SOME_COLLEGE_CLASS,
++            preferred=None,
+         )
+     drawn = draw_scf_education_debt_households(
+         features,

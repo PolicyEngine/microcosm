@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_each_education_predictor_is_the_class_of_its_own_adult
+# rule: education is read at the lowest line number
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..4e3cd95ba1 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2220,6 +2220,8 @@ def impute_us_scf_education_debt(
+         classes, education = _recipient_education(
+             person, recipients.head_position, recipients.spouse_position
+         )
++        first = np.flatnonzero(person["A_LINENO"].to_numpy() == 1)
++        education["reference_person_education"] = classes[first].astype(np.float64)
+         features = features.assign(**education)
+         predictors = (*predictors, *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS)
+         _, child = _adult_children(

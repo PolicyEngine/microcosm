@@ -1,0 +1,19 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_both_forests_read_education_and_keep_families_together
+# rule: only the first fit keeps families together
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..813664ebec 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2064,11 +2064,7 @@ def draw_scf_education_debt_households(
+             predictors=composition_predictors,
+             targets=list(SCF_EDUCATION_DEBT_COMPOSITION_TARGETS),
+             weights=_DONOR_WEIGHT_COLUMN,
+-            groups=(
+-                None
+-                if family_groups is None
+-                else borrower_donor[family_groups].to_numpy()
+-            ),
++            groups=None,
+         )
+         recipients = features.loc[borrowers, composition_predictors[:-1]].copy()
+         recipients[SCF_EDUCATION_DEBT_TOTAL_TARGET] = drawn_total[borrowers]

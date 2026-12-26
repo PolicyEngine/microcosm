@@ -1,0 +1,18 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py::test_every_census_attainment_code_gets_the_surveys_class
+# rule: two classes change places
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+index f30e1d65d6..b7db4e9dd3 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -606,6 +606,11 @@ _CPS_ATTAINMENT_CLASS_NUMBERS: Mapping[str, int] = {
+     label: _ATTAINMENT_SIX_CLASSES.index(US_EDUCATIONAL_ATTAINMENT_SIX_CLASSES[label])
+     for label in US_EDUCATIONAL_ATTAINMENT_CLASSES
+ }
++_CPS_ATTAINMENT_CLASS_NUMBERS = {
++    **_CPS_ATTAINMENT_CLASS_NUMBERS,
++    "some_college_no_degree": 3,
++    "associates_degree": 2,
++}
+ _SOME_COLLEGE_CLASS = _CPS_ATTAINMENT_CLASS_NUMBERS[SOME_COLLEGE_NO_DEGREE]
+ _BACHELORS_CLASS = _CPS_ATTAINMENT_CLASS_NUMBERS[BACHELORS_DEGREE]
+ #: The class number of nobody: ``partner_education`` where no spouse or

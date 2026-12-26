@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py::test_loans_by_attainment_need_both_other_options
+# rule: the option drops one of its two conditions
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index b8c5b8a5e8..88fe851a25 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -2270,7 +2270,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+             "staging deliberately, or --staging-dir for a local-only run."
+         )
+     if args.scf_education_debt_by_attainment and not (
+-        args.scf_education_debt and args.cps_educational_attainment
++        args.scf_education_debt
+     ):
+         parser.error(
+             "--scf-education-debt-by-attainment requires --scf-education-debt "

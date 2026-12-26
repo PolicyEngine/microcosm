@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_educational_attainment.py::test_the_loan_stage_draws_and_writes_by_the_option packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_scf_education_debt_fit_is_written_at_calibrated_weights_before_scoring
+# rule: _main writes its fit file as if the option were off
+diff --git a/tools/build_us_fiscal_refresh_release.py b/tools/build_us_fiscal_refresh_release.py
+index b8c5b8a5e8..0185f581ee 100644
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -24078,7 +24078,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
+             release_dir / US_SCF_EDUCATION_DEBT_CALIBRATED_FIT_FILENAME,
+             export_frame,
+             weights="calibrated_household_weights",
+-            by_attainment=args.scf_education_debt_by_attainment,
++            by_attainment=False,
+         )
+     compilation = dict(compilation)
+     final_uncapped_ssi = _reuse_household_pass(
