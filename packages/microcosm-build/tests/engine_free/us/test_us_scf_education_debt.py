@@ -1515,6 +1515,20 @@ def test_a_draw_by_attainment_refuses_an_income_year_without_pointers() -> None:
     drawn(filled.assign(source_year=2024), by_attainment=True)
 
 
+def test_pointers_are_counted_by_whole_income_year() -> None:
+    person = pd.DataFrame(
+        {
+            "source_year": [2023, 2023, 2023.5, None, 2024, 2024],
+            "PECOHAB": [2, "none", 1, 3, 0, None],
+        }
+    )
+    assert education_debt.partner_pointers_by_income_year(person) == {
+        "2023": 1,
+        "2024": 0,
+        "unknown": 2,
+    }
+
+
 def _record_features(monkeypatch) -> list[pd.DataFrame]:
     """Keep the household features that each draw is given."""
 
@@ -1670,6 +1684,19 @@ def test_a_loan_drawn_for_nobody_goes_to_the_higher_class() -> None:
         )
 
 
+def test_the_stage_gives_a_loan_for_nobody_to_the_higher_class() -> None:
+    # Every family owes and holds none of the four shares, as above.
+    imputed = impute_us_scf_education_debt(
+        _us_frame(_with_education(_homes(_couple(), _couple()), [1, 4, 4, 1])),
+        _donor_with_education(head_own_share=0.0),
+        seed=4,
+        n_estimators=5,
+        by_attainment=True,
+    )
+    holds = imputed["federal_student_loan_balance"] > 0
+    assert holds.tolist() == [False, True, True, False]
+
+
 def _drawn_graduate_shares(person: pd.DataFrame, classes, **shares) -> list[float]:
     """Each person's graduate share, nan without an own loan, if all were drawn 1."""
 
@@ -1725,13 +1752,28 @@ def test_the_draw_itself_drops_a_moved_childs_graduate_share() -> None:
     assert drawn["head_graduate_share"].tolist() == [0.0, 1.0]
 
 
+def test_the_draw_itself_drops_a_partners_graduate_share() -> None:
+    donor = _donor_with_education(spouse_own_share=1.0)
+    donor["spouse_graduate_share"] = 1.0
+    features = _features(donor).iloc[:3].copy()
+    features["reference_person_education"] = 5.0
+    # Below a bachelor's degree, with one, and nobody there.
+    features["partner_education"] = [3.0, 4.0, -1.0]
+    drawn = draw_scf_education_debt_households(
+        features, donor, seed=6, n_estimators=5, attainment_rules=True
+    )
+    assert (drawn["spouse_federal_student_loan_balance"] > 0).all()
+    assert drawn["spouse_graduate_share"].tolist() == [0.0, 1.0, 1.0]
+
+
 def test_a_childs_loan_goes_to_the_youngest_with_some_college(monkeypatch) -> None:
     family = _couple({"age": 19.0}, {"age": 24.0})
     donor = _donor_with_education(child_own_share=1.0)
     donor[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR] = 1.0
     seen = _record_features(monkeypatch)
+    classes = [*(4, 4, 1, 4), *(4, 4, 1, 2), *(4, 4, 1, 1)]
     imputed = impute_us_scf_education_debt(
-        _us_frame(_with_education(_homes(family, family), [4, 4, 1, 4, *(4, 4, 1, 1)])),
+        _us_frame(_with_education(_homes(family, family, family), classes)),
         donor,
         seed=6,
         n_estimators=5,
@@ -1740,11 +1782,13 @@ def test_a_childs_loan_goes_to_the_youngest_with_some_college(monkeypatch) -> No
     assert (imputed["federal_student_loan_balance"] > 0).tolist() == [
         # The 24-year-old has a bachelor's degree, the 19-year-old no college.
         *(False, False, False, True),
+        # Some college without a degree is enough.
+        *(False, False, False, True),
         # Neither has any college: the youngest, as without the option.
         *(False, False, True, False),
     ]
     (features,) = seen
-    assert features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR].tolist() == [2, 2]
+    assert features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR].tolist() == [2, 2, 2]
 
 
 def test_a_draw_by_attainment_refuses_adults_without_a_class() -> None:
@@ -1758,15 +1802,20 @@ def test_a_draw_by_attainment_refuses_adults_without_a_class() -> None:
 
     with pytest.raises(ValueError, match="cps_educational_attainment"):
         draw(person.drop(columns="cps_educational_attainment"))
-    partner = person.index[person["A_SPOUSE"].eq(1)][0]
     child = person.index[person["PEPAR1"].eq(1)][0]
     outside = person.copy()
     outside.loc[child, "cps_educational_attainment"] = ea.NOT_IN_UNIVERSE
     draw(outside)
-    for value in (ea.NOT_IN_UNIVERSE, "phd"):
-        outside.loc[partner, "cps_educational_attainment"] = value
-        with pytest.raises(ValueError, match=f"1 reference person.*{value}"):
-            draw(outside)
+    householder = person["A_LINENO"].eq(1)
+    alone = person.index[householder & person["A_SPOUSE"].eq(0)][0]
+    reference = person.index[householder & person["A_SPOUSE"].eq(2)][0]
+    partner = person.index[person["A_SPOUSE"].eq(1)][0]
+    for adult in (alone, reference, partner):
+        for value in (ea.NOT_IN_UNIVERSE, "phd"):
+            changed = outside.copy()
+            changed.loc[adult, "cps_educational_attainment"] = value
+            with pytest.raises(ValueError, match=f"1 reference person.*{value}"):
+                draw(changed)
 
 
 def test_a_draw_by_attainment_replaces_loans_that_are_there() -> None:
@@ -2177,6 +2226,87 @@ def _full_survey(n: int = 600) -> pd.DataFrame:
     donor["child_borrower_age_code"] = np.where(donor["child_own_share"] > 0, 25.0, 0)
     donor["youngest_adult_child_age_code"] = 25.0
     return donor
+
+
+def test_the_holdout_never_trains_on_a_family_that_it_draws(check, monkeypatch) -> None:
+    donor = _full_survey(100)
+    calls: list[dict[str, object]] = []
+
+    def recorded(features, others, **options) -> pd.DataFrame:
+        calls.append({"rows": features, "others": others, **options})
+        return pd.DataFrame({"row": features.index}, index=features.index)
+
+    monkeypatch.setattr(check, "draw_scf_education_debt_households", recorded)
+    seven = SCF_EDUCATION_DEBT_PREDICTORS
+    nine = (*seven, *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS)
+    arms = {
+        "today": (seven, {}),
+        "families": (seven, {"family_groups": "yy1"}),
+        "new": (nine, {"family_groups": "yy1", "attainment_rules": True}),
+    }
+    assert set(arms) == set(check.ARMS)
+    dealt = []
+    for arm, (predictors, options) in arms.items():
+        calls.clear()
+        drawn = check.draw_arm(donor, arm, seed=2601, folds=5, n_estimators=7)
+        # Every row is drawn once and comes back in its place.
+        assert drawn["row"].tolist() == donor.index.tolist()
+        assert [call.pop("seed") for call in calls] == [2601 + k for k in range(5)]
+        dealt.append([call["rows"].index.tolist() for call in calls])
+        for call in calls:
+            rows, others = call.pop("rows"), call.pop("others")
+            families = set(donor.loc[rows.index, "yy1"])
+            assert families
+            assert not families & set(others["yy1"])
+            assert len(rows) + len(others) == len(donor)
+            assert set(predictors) <= set(rows.columns)
+            assert tuple(call.pop("predictors")) == predictors
+            assert call == {"n_estimators": 7, **options}
+    # The same folds in every arm.
+    assert dealt[0] == dealt[1] == dealt[2]
+
+
+def test_the_checks_distances_are_value_minus_survey_in_se(check) -> None:
+    names = (*check.main_measures(), "2")
+    survey, se = dict.fromkeys(names, 0.3), dict.fromkeys(names, 0.04)
+    away = check.distances({**survey, "1 no_college": 0.4, "2": 0.2}, survey, se)
+    assert away == pytest.approx(
+        {**dict.fromkeys(names, 0.0), "1 no_college": 2.5, "2": -2.5}
+    )
+
+
+def _holdout_of_two_seeds(check, monkeypatch) -> tuple[pd.DataFrame, dict]:
+    """The hold-out where seed 1 draws the survey itself and seed 2 other loans.
+
+    Returns the other loans and every figure of the hold-out.
+    """
+
+    donor = _full_survey()
+    order = np.random.default_rng(8).permutation(len(donor))
+    other = donor.iloc[order].set_axis(donor.index)
+
+    def draw_arm(donor, arm, *, seed, folds, n_estimators) -> pd.DataFrame:
+        return {1: donor, 2: other}[seed].assign(holder_by_fallback=False)
+
+    monkeypatch.setattr(check, "draw_arm", draw_arm)
+    _, table = check.holdout(donor, seeds=(1, 2))
+    return check.survey_homes(donor, other), table
+
+
+def test_the_holdout_judges_the_mean_of_its_seeds(check, monkeypatch) -> None:
+    homes, table = _holdout_of_two_seeds(check, monkeypatch)
+    survey, se, other = table["survey"], table["standard_error"], check.values(homes)
+    for name in (*check.main_measures(), "2"):
+        second = (other[name] - survey[name]) / se[name]
+        assert abs(second) > 0.01, name
+        # The first seed is no distance away, so the mean is half the second's.
+        for arm in check.ARMS:
+            away = table["distance_in_standard_errors"][arm][name]
+            assert away == pytest.approx(second / 2), (arm, name)
+    judged = (table["distance_in_standard_errors"][arm] for arm in ("new", "today"))
+    assert (table["verdict"], table["reasons"]) == check.holdout_verdict(
+        *judged, table["planted_fault_distance"]
+    )
 
 
 def test_the_holdout_check_runs_to_its_verdict(check, capsys) -> None:
