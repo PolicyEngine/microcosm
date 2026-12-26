@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: ff8afa6dd8a0d33234280ea8715a73a854d4abdd7fd9379200891e338d94a710
+  sha256: aa71ea661db36ae3e3f24524f6d3c30719c2ff2c282ade9a3e10e5869f38d68b
 stage_manifest:
   version: 1
   country: us
@@ -1267,6 +1267,8 @@ stages:
     - spouse_is_ibr_new_borrower
     - child_is_ibr_new_borrower
     - adult_children_in_household
+    - reference_person_education
+    - partner_education
     method: scf_federal_education_loans_by_holder
     inputs:
     - x7824
@@ -1327,6 +1329,8 @@ stages:
     - x216
     - x222
     - x228
+    - x5931
+    - x6111
     allocation: x7179_in_proportion_to_loans_1_6
     source: scf_2025_full_extract
   - kind: fit_weighted_qrf
@@ -1371,6 +1375,52 @@ stages:
     response_filter: federal_education_debt > 0
     n_estimators: 100
     seed_from_build_config: true
+  - kind: fit_weighted_qrf
+    donor: scf_2025_education_debt_by_attainment
+    predictors:
+    - age
+    - is_female
+    - cps_race
+    - is_married
+    - own_children_in_household
+    - employment_income
+    - household_income
+    - reference_person_education
+    - partner_education
+    targets:
+    - federal_education_debt
+    weight: wgt
+    n_estimators: 100
+    seed_from_build_config: true
+  - kind: fit_weighted_qrf
+    donor: scf_2025_education_debt_borrowers_by_attainment
+    predictors:
+    - age
+    - is_female
+    - cps_race
+    - is_married
+    - own_children_in_household
+    - employment_income
+    - household_income
+    - reference_person_education
+    - partner_education
+    - adult_children_in_household
+    - federal_education_debt
+    targets:
+    - parent_plus_share
+    - child_own_share
+    - head_own_share
+    - spouse_own_share
+    - head_graduate_share
+    - spouse_graduate_share
+    - child_graduate_share
+    - head_is_ibr_new_borrower
+    - spouse_is_ibr_new_borrower
+    - child_is_ibr_new_borrower
+    weight: wgt
+    response_filter: federal_education_debt > 0
+    n_estimators: 100
+    seed_from_build_config: true
   - kind: derive
     outputs:
     - federal_student_loan_balance
@@ -1395,6 +1445,7 @@ stages:
     - PEPAR1
     - PEPAR2
     - age
+    - cps_educational_attainment
   - kind: support_clip
     range: donor_realized
   outputs:
@@ -1518,7 +1569,10 @@ stages:
     dollars; the FSA calibration (microcosm#1074) pins totals. The SCF financial-asset QRF adds one income
     predictor to the shared eight (microcosm#1712): business_farm_rental_income, SCF bussefarminc (X5704
     + X5714; CPS Schedule C, E and F leaves: self-employment including SSTB, farm operations, rent, partnership
-    and S-corp, estate and trust, and farm rent). The net-worth QRF keeps the shared eight.'
+    and S-corp, estate and trust, and farm rent). The net-worth QRF keeps the shared eight. The two fits
+    named scf_2025_education_debt_by_attainment and scf_2025_education_debt_borrowers_by_attainment also
+    read the highest education of the reference person (X5931; cps_educational_attainment on the CPS side)
+    and of the spouse or partner (X6111). They run in place of the two shorter fits, and only with --scf-education-debt-by-attainment.'
 - stage: ssi_disability_criteria
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
