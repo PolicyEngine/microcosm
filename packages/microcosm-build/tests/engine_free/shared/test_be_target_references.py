@@ -76,6 +76,11 @@ from test_support.microcosm_build.be_comparisons import (
     permitted_comparisons,
     switched_on_spec,
 )
+from test_support.microcosm_build.be_self_employment_facts import reviewed_weight
+from test_support.microcosm_build.be_self_employment_on import (
+    add_rows,
+    generated_rows,
+)
 from test_support.microcosm_build.be_unemployment_on import (
     unemployment_facts,
     unemployment_on_documents,
@@ -583,7 +588,11 @@ def _pin_violations(documents, factors, listed):
 
 
 def _weight_violations(documents):
-    """Linear combinations whose measures or weights aren't the reviewed ones."""
+    """Linear combinations whose measures or weights aren't the reviewed ones.
+
+    The self-employment step's weights are reviewed to six places, and one of them may
+    be the product of two. check_self_rows holds them to the last digit.
+    """
 
     violations = []
     for document in documents.values():
@@ -591,6 +600,9 @@ def _weight_violations(documents):
             reviewed = COMBINATIONS.get(row["name"])
             if row["name"] in RATE_WEIGHTS:
                 reviewed = {"people": RATE_WEIGHTS[row["name"]]}
+            rounded = reviewed_weight(row["name"])
+            if rounded is not None:
+                reviewed = dict([rounded])
             if not _combined(row):
                 if reviewed is not None:
                     violations.append(("weight", row["name"]))
@@ -601,6 +613,11 @@ def _weight_violations(documents):
                     row["value_operands"], _selectors(row), strict=True
                 )
             }
+            if rounded is not None:
+                weights = {
+                    (measure, rounded[1] if abs(weight - rounded[1]) < 2e-6 else weight)
+                    for measure, weight in weights
+                }
             if weights != set((reviewed or {}).items()):
                 violations.append(("weight", row["name"]))
     return violations
@@ -800,6 +817,8 @@ def _label(name):
         return "pending_d4553"
     if name == "fpb_grapa_expenditure":
         return "pending_d4553"
+    if name.startswith(f"{generator.SELF_INCOME_CONTRACT}__"):
+        return "pending_d4718"
     return "pending_session_decision"
 
 
@@ -1529,6 +1548,69 @@ def test_a_changed_rate_weight_is_caught(name, weight):
     row["value_operands"][0]["weight"] = RATE_WEIGHTS[name]
     row["value_operation"] = "identity"
     assert _weight_violations(documents) == [("weight", name)]
+
+
+@functools.cache
+def _self_employment_parked():
+    documents = add_rows(unemployment_on_documents(), generated_rows())
+    return json.dumps(documents)
+
+
+def _with_self_employment():
+    """The four reference files with the self-employment step's rows, and their reads.
+
+    The rows are parked, as the package will hold them once the facts are pinned.
+    """
+
+    changed = json.loads(_self_employment_parked())
+    documents = {
+        reference_set: changed.get(name.removesuffix(".json")) or _document(name)
+        for reference_set, name in SETS.items()
+    }
+    return documents, changed["reference_inventory"]["resolved_reads"]
+
+
+def test_the_self_employment_rows_pass_every_check():
+    documents, reads = _with_self_employment()
+    rows = documents["precal"]["target_references"][-320:]
+    contracts = {row["metadata"]["contract_target_id"] for row in rows}
+    assert contracts == set(generator.SELF_LABELS)
+    assert sum(reviewed_weight(row["name"]) is not None for row in rows) == 204
+    factors = _document("reference_aging.json")
+    assert _separation_violations(documents) == []
+    assert _weight_violations(documents) == []
+    assert _fitted_diagnostic_columns(documents) == []
+    assert _read_violations(documents, factors, reads) == []
+    assert not [row["name"] for row in rows if _unpinned(row)]
+    listed = {entry["name"]: entry for entry in reads}
+    assert not [row["name"] for row in rows if _miscounted(row, listed[row["name"]])]
+    assert _vintage_violations(rows, json.loads(_typed_layers())) == []
+    assert all(_belgian_selector(item) for row in rows for item in _selectors(row))
+    for row in rows:
+        metadata = row["metadata"]
+        assert metadata["activation_status"] == "requires_self_employment_step"
+        assert metadata["method_card_status"] == _label(row["name"]), row["name"]
+        assert metadata["parking_reason"] == row["notes"], row["name"]
+
+
+@pytest.mark.parametrize(
+    ("ending", "weight"),
+    [
+        ("employees_by_residence_region_women_group_age__be2__lone_mothers", 1),
+        ("main_work_by_region_group_age__be1__men__25_29", 1.134384),
+        ("main_work_by_region_group_age__be3__lone_mothers__25_49", 0.822429),
+        ("by_income_class__side__band_3", 0.767577),
+    ],
+)
+def test_a_changed_self_employment_weight_is_caught(ending, weight):
+    documents, _ = _with_self_employment()
+    row = next(
+        row
+        for row in documents["precal"]["target_references"]
+        if ending in row["name"] and _combined(row)
+    )
+    row["value_operands"][0]["weight"] = weight
+    assert _weight_violations(documents) == [("weight", row["name"])]
 
 
 def test_a_combination_without_a_review_is_caught():
@@ -4241,16 +4323,24 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
                 if name == SETS["diagnostic"]:
                     continue  # The next test compiles these.
                 cells = [_matched(item, by_record_set) for item in _selectors(row)]
-                assert {len(cell) for cell in cells} == {1}, row["name"]
+                # An operand reads one fact, or the roster that it counts.
+                counts = [
+                    operand.get("expected_member_count", 1)
+                    for operand in row["value_operands"]
+                ]
+                assert [len(cell) for cell in cells] == counts, row["name"]
                 (reference,) = _parsed([_executable(row)], document["hierarchy"])
                 (spec,) = compile_ledger_target_references(
-                    [fact for (fact,) in cells], [reference], country="be"
+                    [fact for cell in cells for fact in cell],
+                    [reference],
+                    country="be",
                 ).specs
                 weights = [operand["weight"] for operand in row["value_operands"]]
                 assert spec.value == pytest.approx(
                     math.fsum(
                         weight * float(fact["value"])
-                        for weight, (fact,) in zip(weights, cells, strict=True)
+                        for weight, cell in zip(weights, cells, strict=True)
+                        for fact in cell
                     ),
                     rel=1e-12,
                 )

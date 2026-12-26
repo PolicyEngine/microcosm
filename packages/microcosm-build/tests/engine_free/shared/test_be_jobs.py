@@ -45,6 +45,7 @@ from microcosm.graph import KernelRegistry, Owned, Population, compile_graph
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.executor import _project_context
 from microcosm.graph.kernel import ArtifactValue, NumericScope
+from test_support.microcosm_build import be_self_employment_on as self_on
 from test_support.microcosm_build.be_jobs_on import (
     activate,
     job_facts,
@@ -1791,3 +1792,87 @@ def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):
     )
     assert 0 < alone < 72 and f"In {alone} of 72 cells" in found["first_class"]
     assert json.loads(json.dumps(found)) == found
+
+
+# ---------------------------------------------------------------------------
+# Two job draws, while the step of main self-employment is on
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def two_draws(tmp_path_factory):
+    """The graph with a first job draw. No test here changes it."""
+    with pytest.MonkeyPatch.context() as patch:
+        path = tmp_path_factory.mktemp("two")
+        self_on.turn_self_employment_on(patch, path, unemployment=False)
+        return builder.documents()["transport_graph.json"]
+
+
+def test_the_first_draw_and_the_order_of_the_second(two_draws):
+    first, second = (
+        json.loads(_node(two_draws, name)["params"]["assignment"])
+        for name in ("be.jobs.choose_women", "be.jobs.choose")
+    )
+    assert first["stream"] == "be:jobs:women:v0" and first["mode"] == "ordered"
+    assert (first["class_column"], first["barred_class"]) == ("us_work_class", 9)
+    assert first["classes"] == list(range(1, 9)) and len(first["cells"]) == 18
+    assert first["outputs"] == {
+        "flag": "wins_first_job_draw",
+        "class": "first_job_draw_class",
+    }
+    # Only the classes of the second draw change, not its cells, rates or stream.
+    assert second == builder.job_assignment() | {
+        "class_column": "second_job_draw_class",
+        "classes": list(range(1, 10)),
+        "barred_class": 10,
+    }
+    receipts = READ("receipt_contract")["receipts"]
+    builder.check_jobs_nodes(two_draws, True, receipts, "who")
+    with pytest.raises(ValueError, match="must be exactly the step's own"):
+        builder.check_jobs_nodes(two_draws, True, receipts)
+
+
+def test_first_draw_winners_keep_their_jobs(two_draws):
+    made = self_on.country()
+    receipts = self_on.who_works(two_draws, made)
+    person = made["person"]
+    group, order = person["women_household_group"], person["second_job_draw_class"]
+    winner, job = person["wins_first_job_draw"], person["has_belgian_job"]
+    lone_or_childless = group.isin([1, 2])
+    assert winner.any() and job[winner].all()
+    builder.check_first_draw_jobs(person)
+
+    # The winners come first, and nobody else of their two groups gets a job.
+    assert (order[winner] == 1).all()
+    assert (order[lone_or_childless & ~winner] == 10).all()
+    assert not job[lone_or_childless & ~winner].any()
+    others = ~lone_or_childless
+    assert (order[others] == person.loc[others, "us_work_class"] + 1).all()
+    assert (order[person["us_work_class"] == 9] == 10).all()
+    assert not winner[others].any()
+
+    # Lone mothers are one cell in each region, and childless women one for each age.
+    for cell in receipts["be.jobs.choose_women"]["cells"]:
+        region, kind, _ = cell["cell"].split("__")
+        size = 100 if kind == "lone_mothers" else 20
+        assert (cell["people"], cell["got"]) == (size, 0.4 * size)
+    # Each cell of the second draw still gets its own number of jobs.
+    for cell in receipts["be.jobs.choose"]["cells"]:
+        assert abs(cell["got"] - cell["wanted"]) <= 0.5
+    women = (person["sex"] == "female") & person["age"].between(25, 29)
+    assert women.sum() == 180 and job[women].sum() == 3 * 27
+    assert job[women & (group == 3)].sum() == 81 - winner[women].sum()
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered")
+def test_a_winner_who_loses_the_job_is_refused(two_draws):
+    """Too few jobs in a cell for its winners. The kernel says nothing about it."""
+    rates = {"be2__female__25_29": 0.1}
+    made = self_on.country()
+    self_on.who_works(two_draws, made, rates, stop="be.self.pool")
+    person = made["person"]
+    assert (person["wins_first_job_draw"] & ~person["has_belgian_job"]).any()
+    with pytest.raises(ValueError, match="won the first job draw and has no Belgian"):
+        builder.check_first_draw_jobs(person)
+    with pytest.raises(ValueError, match="non-finite person.main_work_class"):
+        self_on.who_works(two_draws, self_on.country(), rates)

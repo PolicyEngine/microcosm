@@ -46,14 +46,19 @@ from microcosm.frame.concepts import (
 from microcosm.graph.canonical import canonical_json
 from tools.build_be_additional_tax_rates import communal_rates, regional_rate
 from tools.generate_be_target_references import (
+    ALL_WOMEN_AGES,
     JOB_AGES,
     JOB_CONTRACT,
-    JOB_DISTRICTS,
     JOB_EMPLOYEES_USE,
     JOB_QUARTERS,
     JOB_RESIDENTS_CONTRACT,
     JOB_RESIDENTS_USE,
     JOB_SEXES,
+    MAIN_WORK_AGES,
+    MAIN_WORK_CONTRACT,
+    MAIN_WORK_RESIDENTS_CONTRACT,
+    MAIN_WORK_RESIDENTS_USE,
+    MAIN_WORK_USE,
     ONEM_AREAS,
     PENSION_AGES,
     PENSION_BAND_CONTRACT,
@@ -74,18 +79,35 @@ from tools.generate_be_target_references import (
     PENSIONER_SEXES,
     PENSIONERS_CONTRACT,
     POLICY_YEAR,
+    SELF_INCOME_BANDS,
+    SELF_INCOME_CONTRACT,
+    SELF_INCOME_USE,
     SEXES,
     UNEMPLOYMENT_LABELS,
     UNEMPLOYMENT_TARGET,
     UNEMPLOYMENT_USE,
+    WOMEN_AGES,
+    WOMEN_EMPLOYEES_CONTRACT,
+    WOMEN_EMPLOYEES_USE,
+    WOMEN_FIRST_AGE,
+    WOMEN_LAST_AGE,
+    WOMEN_RESIDENTS_CONTRACT,
+    WOMEN_RESIDENTS_USE,
+    check_self_rows,
     job_employees_name,
     job_residents_name,
+    job_row_selectors,
+    main_work_name,
+    main_work_residents_name,
     pension_band_constants,
     pension_band_name,
     pension_map_bands,
     pension_residents_name,
     pensioners_name,
     selector_digest,
+    self_income_name,
+    women_employees_name,
+    women_residents_name,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1030,6 +1052,99 @@ JOBS_PENDING = (
     "Employees living in Belgium only: people who work across the border, staff of international bodies and students with a student contract have no Belgian job here.",
 )
 
+# Who is self-employed as main work. The step draws them before calibration, after a
+# first job draw that gives lone mothers and childless women their own job rates.
+# "who" is the only built state. "income" would map what they earn, and is refused.
+SELF_OFF, SELF_WHO, SELF_INCOME = "off", "who", "income"
+# Reference rows switch the step on: 150 for the first job draw and 156 for main work.
+# The generator names them, and its check_self_rows holds each to its own cell. The
+# package holds none of them until Chronicle's facts are pinned.
+
+# The household counts, and each woman's group. The parent pointers decide nothing here.
+COUNTS_AS_ADULT, COUNTS_AS_CHILD = "counts_as_adult", "counts_as_child"
+HOME_ADULTS, HOME_CHILDREN = "household_adults", "household_children"
+WOMEN_GROUP = "women_household_group"
+NO_GROUP, LONE_MOTHER, CHILDLESS, OTHER_MOTHER = 0, 1, 2, 3
+WOMEN_GROUPS = [NO_GROUP, LONE_MOTHER, CHILDLESS, OTHER_MOTHER]
+FIRST_ADULT_AGE = 18
+# The first job draw. Its winners are class 1 of the second draw, and class 10 is barred.
+FIRST_JOB_FLAG, FIRST_JOB_CLASS = "wins_first_job_draw", "first_job_draw_class"
+FIRST_JOB_STREAM, JOB_ORDER = "be:jobs:women:v0", "second_job_draw_class"
+JOB_ORDER_CLASS_COUNT, JOB_ORDER_BARRED = 9, 10
+# The draw of main self-employment.
+MAIN_WORK_POOL, MAIN_WORK_STREAM = "main_work_class", "be:self:v0"
+MAIN_WORK_FLAG = "self_employed_main_work"
+MAIN_WORK_CLASS = "self_employed_main_work_class"
+MAIN_WORK_CLASSES, MAIN_WORK_BARRED, MAIN_WORK_FIRST_AGE = [1, 2, 3, 4], 5, 15
+# Each column of the step, and the only nodes that may read or rewrite it. No income
+# node is among them.
+SELF_READERS = {
+    COUNTS_AS_ADULT: set(),
+    COUNTS_AS_CHILD: set(),
+    HOME_ADULTS: set(),
+    HOME_CHILDREN: set(),
+    WOMEN_GROUP: {"be.jobs.choose_women", "be.jobs.order", "be.self.choose"},
+    FIRST_JOB_FLAG: {"be.jobs.order", "be.self.pool"},
+    FIRST_JOB_CLASS: set(),
+    JOB_ORDER: {"be.jobs.choose"},
+    MAIN_WORK_POOL: {"be.self.choose"},
+    MAIN_WORK_FLAG: {UNEMPLOYMENT_POOL_NODE},
+    MAIN_WORK_CLASS: set(),
+}
+# The rules' one input for self-employment income. Both files that read it are closed
+# together: from US profit while the step is off, and at zero while it says who.
+GROSS_INCOME = "belgium_self_employed_gross_professional_income"
+GROSS_PATHS = (
+    "be/regulations/social_security/self_employed/contributions.yaml",
+    WORK_TAX_FILE,
+)
+GROSS_ENTRIES = {
+    SELF_OFF: {"class": "encoded", "encoded_by": "concept_binding"},
+    SELF_WHO: {
+        "class": "defaulted",
+        "value": 0.0,
+        "reason": (
+            "A Belgian draw says who is self-employed, and nothing says yet what they "
+            "earn. So the income rules get no self-employment from anybody, and US "
+            "profits no longer reach them."
+        ),
+        "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
+        "new_default": True,
+    },
+}
+GROSS_UNMAPPED = {
+    "fact:person.farm_self_employment_income": (
+        "While Belgium's own draw says who is self-employed, no rule reads US farm "
+        f"profit. {GROSS_INCOME} takes a default of zero in both files that read it. "
+        "Whether this profit is above zero still orders people in the draw."
+    ),
+    "fact:person.nonfarm_self_employment_income": (
+        "While Belgium's own draw says who is self-employed, no rule reads US business "
+        f"profit. {GROSS_INCOME} takes a default of zero in both files that read it. "
+        "Whether this profit is above zero still orders people in the draw."
+    ),
+}
+# The closure's own texts count its defaults: off, and with the two above.
+GROSS_TEXTS = (
+    (
+        "description",
+        "89 entries, 66 of them defaults",
+        "89 entries, 68 of them defaults",
+    ),
+    ("status", "This closure holds 211 defaults", "This closure holds 213 defaults"),
+    (
+        "status",
+        "set the 66 defaults of the four income modules",
+        "set the 68 defaults of the four income modules",
+    ),
+)
+MAIN_WORK_PENDING = (
+    "Who is self-employed as main work is a Belgian draw, for test builds. It serves "
+    "work and the pool of unemployment benefit only. The income rules get no "
+    "self-employment: gross income is zero for everybody. So totals of contributions "
+    "and income tax mean nothing here."
+)
+
 # The unemployment step decides who receives unemployment benefit, after the jobs step
 # and before calibration. Everybody in the pool has the same chance.
 UNEMPLOYMENT_AGES = (18, 64)
@@ -1130,12 +1245,14 @@ def cells_read(row):
     return list(dict.fromkeys([*listed, *rewritten]))
 
 
-def check_money_reads(graph, declaration, money_columns):
+def check_money_reads(graph, declaration, money_columns, state=SELF_OFF):
     """Refuse any reader of money that isn't named, wherever it sits.
 
     be.jobs.flags runs before calibration and every other reader after it. So that
     one must be exactly its declared node, which writes no amount. The shared
     composition check exempts its kernel by name, so no other node may use it.
+    While Belgium's draw says who is self-employed (``state``), no other node reads
+    US profit after the normalizer.
     """
     suffix = declaration["cents_suffix"]
     readers = {
@@ -1143,6 +1260,11 @@ def check_money_reads(graph, declaration, money_columns):
         JOB_FLAGS_NODE: set(JOB_FLAGS.values()),
         **MONEY_READERS,
     }
+    if state != SELF_OFF:
+        readers |= {
+            name: readers[name] - {NONFARM, FARM}
+            for name in ("be.work.flags", "be.encode.work")
+        }
     barred = {
         (entity, column + end)
         for entity, column in BARRED_MONEY
@@ -1770,14 +1892,20 @@ def job_cells():
     ]
 
 
-def job_assignment():
+def job_assignment(state=SELF_OFF):
+    """The job draw. After a first draw, its classes are be.jobs.order's own."""
+    column, count, barred = (
+        (JOB_POOL, JOB_CLASS_COUNT, JOB_BARRED)
+        if state == SELF_OFF
+        else (JOB_ORDER, JOB_ORDER_CLASS_COUNT, JOB_ORDER_BARRED)
+    )
     return {
         "seed_column": "take_up_seed",
         "seed": 0,
         "stream": JOB_STREAM,
-        "class_column": JOB_POOL,
-        "classes": list(range(1, JOB_CLASS_COUNT + 1)),
-        "barred_class": JOB_BARRED,
+        "class_column": column,
+        "classes": list(range(1, count + 1)),
+        "barred_class": barred,
         "input_domains": {
             "age": {"kind": "nonnegative_integer"},
             "region_nuts1": {"values": list(REGIONS)},
@@ -1790,15 +1918,25 @@ def job_assignment():
     }
 
 
-def job_choice_node():
+def job_choice_node(state=SELF_OFF):
     """Who has a Belgian job: each cell's rate times its people, in class order."""
-    assignment = canonical_json(job_assignment())
+    declared = job_assignment(state)
+    assignment = canonical_json(declared)
     return node(
         "jobs.choose",
         "takeup.assign_ordered@1",
         population="be.central",
         inputs=[
-            slice_("person", ("take_up_seed", "age", "sex", "region_nuts1", JOB_POOL))
+            slice_(
+                "person",
+                (
+                    "take_up_seed",
+                    "age",
+                    "sex",
+                    "region_nuts1",
+                    declared["class_column"],
+                ),
+            )
         ],
         outputs=[
             owned("person", JOB_FLAG, "bool"),
@@ -1813,9 +1951,549 @@ def job_choice_node():
     )
 
 
-def jobs_nodes(jobs):
-    """The three nodes of the job step, or nothing while it is off."""
-    return [job_flags_node(), job_pool_node(), job_choice_node()] if jobs else []
+def jobs_nodes(jobs, state=SELF_OFF, run="main"):
+    """The three nodes of the job step, or nothing while it is off.
+
+    ``state`` adds the three nodes of the first draw, between the pool and the choice.
+    ``run`` is a control run's pool.
+    """
+    if not jobs:
+        return []
+    first = [] if state == SELF_OFF else first_job_nodes()
+    return [job_flags_node(), job_pool_node(run), *first, job_choice_node(state)]
+
+
+def household_groups_node():
+    """Each household's adults and children, and each woman's group.
+
+    A child is anyone under 18 in the home, and an adult anyone else. A mother here is
+    a woman of 25 to 49 who lives with a child, whoever its parents are. She is a lone
+    mother if she is the only adult.
+    """
+    age = ["column", "age"]
+    adult = ["ge", age, FIRST_ADULT_AGE]
+    woman = [
+        "and",
+        ["eq", ["column", "sex"], "female"],
+        ["ge", age, WOMEN_FIRST_AGE],
+        ["le", age, WOMEN_LAST_AGE],
+    ]
+    childless = ["eq", ["broadcast", HOME_CHILDREN], 0]
+    alone = ["eq", ["broadcast", HOME_ADULTS], 1]
+    group = ["where", childless, CHILDLESS, ["where", alone, LONE_MOTHER, OTHER_MOTHER]]
+    columns = [
+        ("person", COUNTS_AS_ADULT, ["where", adult, 1, 0]),
+        ("person", COUNTS_AS_CHILD, ["where", adult, 0, 1]),
+        ("household", HOME_ADULTS, ["sum", COUNTS_AS_ADULT]),
+        ("household", HOME_CHILDREN, ["sum", COUNTS_AS_CHILD]),
+        ("person", WOMEN_GROUP, ["where", woman, group, NO_GROUP]),
+    ]
+    declaration = {
+        "columns": [
+            {"entity": entity, "column": name, "expression": expression}
+            for entity, name, expression in columns
+        ]
+    }
+    return node(
+        "jobs.family",
+        "transport.group_columns@1",
+        population="be.central",
+        inputs=[
+            slice_("person", ("age", "sex")),
+            slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
+        ],
+        outputs=[owned(entity, name, "int64") for entity, name, _ in columns],
+        params={
+            "group": "household",
+            "declaration": canonical_json(declaration).decode(),
+        },
+    )
+
+
+def women_job_cells():
+    """The first draw's 18 cells: lone mothers pooled by region, the others by age.
+
+    The kernel divides the mean of the rows above the line by the mean of those below.
+    With four quarters for each age, that is the sum of the yearly counts over the sum
+    of the residents.
+    """
+
+    def cell(region, group, code, ages, *more):
+        name = ages[0] if len(ages) == 1 else ALL_WOMEN_AGES
+        return {
+            "name": f"{region.lower()}__{group}__{name}",
+            "predicates": [
+                predicate("region_nuts1", "eq", region),
+                predicate(WOMEN_GROUP, "eq", code),
+                *more,
+            ],
+            "numerator": [
+                women_employees_name(region, group, age, quarter)
+                for age in ages
+                for quarter in JOB_QUARTERS
+            ],
+            "denominator": [women_residents_name(region, group, age) for age in ages],
+        }
+
+    every_age = [age for age, _, _ in WOMEN_AGES]
+    return [
+        made
+        for region in REGIONS
+        for made in (
+            cell(region, "lone_mothers", LONE_MOTHER, every_age),
+            *(
+                cell(
+                    region,
+                    "women_without_children",
+                    CHILDLESS,
+                    [age],
+                    predicate("age", "ge", lower),
+                    predicate("age", "lt", upper),
+                )
+                for age, lower, upper in WOMEN_AGES
+            ),
+        )
+    ]
+
+
+def first_job_assignment():
+    """The first job draw: lone mothers and childless women of 25 to 49."""
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        "stream": FIRST_JOB_STREAM,
+        "class_column": JOB_POOL,
+        "classes": list(range(1, JOB_CLASS_COUNT + 1)),
+        "barred_class": JOB_BARRED,
+        "input_domains": {
+            "age": {"kind": "nonnegative_integer"},
+            "region_nuts1": {"values": list(REGIONS)},
+            WOMEN_GROUP: {"values": WOMEN_GROUPS},
+        },
+        "eligible": [predicate(WOMEN_GROUP, "in", [LONE_MOTHER, CHILDLESS])],
+        "cells": women_job_cells(),
+        "mode": "ordered",
+        "outputs": {"flag": FIRST_JOB_FLAG, "class": FIRST_JOB_CLASS},
+    }
+
+
+def ordered_draw_node(id_, declared):
+    """One draw before calibration that writes a flag and a class."""
+    assignment = canonical_json(declared)
+    reads = [
+        declared["seed_column"],
+        *declared["input_domains"],
+        declared["class_column"],
+    ]
+    return node(
+        id_,
+        "takeup.assign_ordered@1",
+        population="be.central",
+        inputs=[slice_("person", sorted(reads))],
+        outputs=[
+            owned("person", declared["outputs"]["flag"], "bool"),
+            owned("person", declared["outputs"]["class"], "int64"),
+        ],
+        params={
+            "assignment": assignment.decode(),
+            "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
+        },
+        artifact_inputs=[edge("surface", "facts.precal")],
+    )
+
+
+def job_order_expression():
+    """The second draw's classes: first the winners, then everybody in the old order.
+
+    The other women of the first draw's groups are barred, so the jobs left in a cell
+    of women of 25 to 49 go to the other mothers. The old barred class 9 becomes 10.
+    """
+    group = ["column", WOMEN_GROUP]
+    drawn_before = ["or", ["eq", group, LONE_MOTHER], ["eq", group, CHILDLESS]]
+    # The kernel subtracts but doesn't add.
+    later = ["subtract", ["column", JOB_POOL], -1]
+    return [
+        "where",
+        ["column", FIRST_JOB_FLAG],
+        1,
+        ["where", drawn_before, JOB_ORDER_BARRED, later],
+    ]
+
+
+def first_job_nodes():
+    """The first job draw: the household groups, the draw and the second draw's order."""
+    return [
+        household_groups_node(),
+        ordered_draw_node("jobs.choose_women", first_job_assignment()),
+        person_columns_node(
+            "jobs.order",
+            (FIRST_JOB_FLAG, WOMEN_GROUP, JOB_POOL),
+            [(JOB_ORDER, "int64", job_order_expression())],
+            population="be.central",
+        ),
+    ]
+
+
+def main_work_pool_expression():
+    """Each person's class in the draw of main self-employment. The first test decides.
+
+    1 has a US farm or business profit above zero, whatever the other one is. 2 has US
+    pay, was employed at the interview and doesn't study full-time. 3 has other US
+    pay. 4 has no US pay but one of the original work classes 5 to 8. A Belgian job or
+    an age under 18 bars someone first. A loss alone doesn't put anybody in class 1.
+
+    Every winner of the first job draw must keep that job. The kernel can't refuse by
+    name, but it refuses an infinite result, so a winner without a job stops the build.
+    """
+    pay, nonfarm, farm = (["column", flag] for flag in JOB_FLAGS)
+    job, us_class = ["column", JOB_FLAG], ["column", JOB_POOL]
+    employed = ["eq", ["column", "labour_force_status"], "employed"]
+    tests = [
+        (["or", job, ["le", ["column", "age"], FIRST_ADULT_AGE - 1]], MAIN_WORK_BARRED),
+        (["or", nonfarm, farm], 1),
+        (["and", pay, employed, ["eq", ["column", "enrolled_full_time"], False]], 2),
+        (pay, 3),
+        (["and", ["ge", us_class, 5], ["le", us_class, 8]], 4),
+    ]
+    expression = MAIN_WORK_BARRED
+    for test, code in reversed(tests):
+        expression = ["where", test, code, expression]
+    lost = ["and", ["column", FIRST_JOB_FLAG], ["eq", job, False]]
+    stop = ["subtract", *(["where", lost, x, 0.0] for x in (-1.7e308, 1.7e308))]
+    return ["where", lost, stop, expression]
+
+
+def main_work_cells():
+    """The 78 cells: men by age, women by age, and by group from 25 to 49."""
+
+    def cell(region, group, age, *predicates):
+        return {
+            "name": f"{region.lower()}__{group}__{age}",
+            "predicates": [predicate("region_nuts1", "eq", region), *predicates],
+            "numerator": [main_work_name(region, group, age)],
+            "denominator": [main_work_residents_name(region, group, age)],
+        }
+
+    def between(lower, upper):
+        first = predicate("age", "ge", lower)
+        return [first] if upper is None else [first, predicate("age", "lt", upper)]
+
+    grouped = {age for age, _, _ in WOMEN_AGES}
+    cells = []
+    for region in REGIONS:
+        for group, sex in (("men", "male"), ("women", "female")):
+            cells += [
+                cell(region, group, age, predicate("sex", "eq", sex), *between(*ages))
+                for age, *ages in MAIN_WORK_AGES
+                if sex == "male" or age not in grouped
+            ]
+        for group, code in (
+            ("women_without_children", CHILDLESS),
+            ("other_mothers", OTHER_MOTHER),
+        ):
+            cells += [
+                cell(
+                    region,
+                    group,
+                    age,
+                    predicate(WOMEN_GROUP, "eq", code),
+                    *between(*ages),
+                )
+                for age, *ages in WOMEN_AGES
+            ]
+        cells.append(
+            cell(
+                region,
+                "lone_mothers",
+                ALL_WOMEN_AGES,
+                predicate(WOMEN_GROUP, "eq", LONE_MOTHER),
+            )
+        )
+    return cells
+
+
+def main_work_assignment():
+    """The draw of main self-employment.
+
+    A cell from 15 to 24 holds everybody of that age, because its rate does. The class
+    bars those under 18.
+    """
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        "stream": MAIN_WORK_STREAM,
+        "class_column": MAIN_WORK_POOL,
+        "classes": MAIN_WORK_CLASSES,
+        "barred_class": MAIN_WORK_BARRED,
+        "input_domains": {
+            "age": {"kind": "nonnegative_integer"},
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": ["female", "male"]},
+            WOMEN_GROUP: {"values": WOMEN_GROUPS},
+        },
+        "eligible": [predicate("age", "ge", MAIN_WORK_FIRST_AGE)],
+        "cells": main_work_cells(),
+        "mode": "ordered",
+        "outputs": {"flag": MAIN_WORK_FLAG, "class": MAIN_WORK_CLASS},
+    }
+
+
+def self_nodes(state):
+    """The two nodes that say who is self-employed as main work, or none."""
+    if state == SELF_OFF:
+        return []
+    return [
+        person_columns_node(
+            "self.pool",
+            (
+                "age",
+                "enrolled_full_time",
+                "labour_force_status",
+                *JOB_FLAGS,
+                JOB_POOL,
+                JOB_FLAG,
+                FIRST_JOB_FLAG,
+            ),
+            [(MAIN_WORK_POOL, "int64", main_work_pool_expression())],
+            population="be.central",
+        ),
+        ordered_draw_node("self.choose", main_work_assignment()),
+    ]
+
+
+def check_first_draw_jobs(person):
+    """Refuse a person table where a winner of the first job draw has no job.
+
+    be.self.pool stops a build for the same reason. This is for a table made without
+    that node, such as a trial on the starting weights before a build.
+    """
+    missing = [name for name in (FIRST_JOB_FLAG, JOB_FLAG) if name not in person]
+    if missing:
+        raise ValueError(f"The table doesn't hold {missing}.")
+    if any(person[name].dtype.kind != "b" for name in (FIRST_JOB_FLAG, JOB_FLAG)):
+        raise ValueError(f"{FIRST_JOB_FLAG} and {JOB_FLAG} must be true or false.")
+    if (person[FIRST_JOB_FLAG] & ~person[JOB_FLAG]).any():
+        raise ValueError(
+            "Someone won the first job draw and has no Belgian job. The second draw "
+            "must give every winner a job, so this is a fault: stop."
+        )
+
+
+def _step_rows(references, selection, uses, contracts, expected, what):
+    """The rows of one switch: None without any, else whether all of them are on."""
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"].get("precal_use") in uses
+        or row["metadata"].get("contract_target_id") in contracts
+    ]
+    if not rows:
+        return None
+    if unstated := [
+        row["name"] for row in rows if not row["metadata"].get("activation_status")
+    ]:
+        raise ValueError(
+            f"Self-employment rows must state activation_status: {unstated}."
+        )
+    exempt = {
+        row["name"]
+        for row in selection_resources(selection).get(
+            "precal_references", {"exempt": []}
+        )["exempt"]
+    }
+    names = [row["name"] for row in rows]
+    states = {
+        (row["metadata"]["activation_status"], row["name"] in exempt) for row in rows
+    }
+    released = states == {("active", False)}
+    parked = len(states) == 1 and all(
+        status != "active" and held for status, held in states
+    )
+    if sorted(names) != sorted(expected) or not (released or parked):
+        raise ValueError(
+            f"The {len(expected)} {what} rows switch together: all active and "
+            "selected, or all parked under one status and exempt. Found "
+            f"{len(rows)} rows, with (status, exempt) {sorted(states)}. Names on one "
+            f"side only: {sorted(set(names).symmetric_difference(expected))[:3]}."
+        )
+    return released
+
+
+def main_work_rows(references, selection):
+    """None while the package holds no work row, else whether all 306 are on."""
+    return _step_rows(
+        references,
+        selection,
+        (
+            WOMEN_EMPLOYEES_USE,
+            WOMEN_RESIDENTS_USE,
+            MAIN_WORK_USE,
+            MAIN_WORK_RESIDENTS_USE,
+        ),
+        (
+            WOMEN_EMPLOYEES_CONTRACT,
+            WOMEN_RESIDENTS_CONTRACT,
+            MAIN_WORK_CONTRACT,
+            MAIN_WORK_RESIDENTS_CONTRACT,
+        ),
+        [
+            name
+            for cell in (*women_job_cells(), *main_work_cells())
+            for name in (*cell["numerator"], *cell["denominator"])
+        ],
+        "main-work",
+    )
+
+
+def self_employment_state(references, selection):
+    """What the selected rows switch on: nothing, or who is self-employed.
+
+    The rows are the switch, so there is no flag to forget. Rows that the package
+    doesn't hold are parked. The income classes would be a third state, which isn't
+    built, so they may not be active.
+    """
+    who = main_work_rows(references, selection)
+    income = _step_rows(
+        references,
+        selection,
+        (SELF_INCOME_USE,),
+        (SELF_INCOME_CONTRACT,),
+        [
+            self_income_name(activity, band)
+            for activity, bands in SELF_INCOME_BANDS.items()
+            for band in range(1, bands + 1)
+        ],
+        "self-employment income",
+    )
+    if income:
+        raise ValueError(
+            "The self-employment income rows are active, but the state "
+            f"{SELF_INCOME!r} isn't built: no node maps what self-employed people "
+            f"earn. Park the rows. Only {SELF_WHO!r} can be on."
+        )
+    return SELF_WHO if who else SELF_OFF
+
+
+def set_gross_income(state, closure, mapping):
+    """The closure and the mapping with self-employment income as ``state`` wants it.
+
+    Both files that read gross income change together, whatever state they were in, so
+    switching the step off gives the first bytes back. The mapping always starts from
+    the shared file, which holds both bindings. While the step is on, they move to
+    ``unmapped`` in this copy only.
+    """
+    if state not in GROSS_ENTRIES:
+        raise ValueError(f"No closure is declared for self-employment state {state!r}.")
+    closure, mapping = deepcopy((closure, mapping))
+    entries = [row for row in closure["entries"] if row["input"] == GROSS_INCOME]
+    if state != SELF_OFF and sorted(row["rulespec_path"] for row in entries) != sorted(
+        GROSS_PATHS
+    ):
+        raise ValueError(f"{CLOSURE}.json must close {GROSS_INCOME} once in each file.")
+    for entry in entries:
+        kept = {key: entry[key] for key in ("rulespec_path", "entity", "input")}
+        entry.clear()
+        entry.update(kept | GROSS_ENTRIES[state])
+    for field, off, who in GROSS_TEXTS:
+        before, after = (who, off) if state == SELF_OFF else (off, who)
+        closure[field] = closure[field].replace(before, after)
+    if state != SELF_OFF:
+        mapping["bindings"] = [
+            row for row in mapping["bindings"] if row["engine_input"] != GROSS_INCOME
+        ]
+        mapping["unmapped"] = dict(
+            sorted({**mapping["unmapped"], **GROSS_UNMAPPED}.items())
+        )
+    return closure, mapping
+
+
+def check_self_employment_state(
+    graph, bindings, closure, mapping, references, selection
+):
+    """Refuse a graph that mixes two states of the self-employment step.
+
+    The selected rows say which state is right. The job and self-employment nodes, the
+    work flags, the encoder, the closure and the mapping must all be that state's own.
+    A sensitivity run or a control run replaces nodes, so each checks its graph again.
+    """
+    state = self_employment_state(references, selection)
+    rows = graph["nodes"]
+    ids = {row["id"] for row in rows}
+
+    def refuse(what):
+        raise ValueError(f"The self-employment step's state is {state!r}, but {what}.")
+
+    found = [
+        row
+        for row in rows
+        if row["id"].startswith(("be.jobs.", "be.self."))
+        or any(item["column"] in SELF_READERS for item in row.get("outputs", ()))
+    ]
+    # With the step on, a graph without a job choice is refused here.
+    jobs = state != SELF_OFF or "be.jobs.choose" in ids
+    if found not in [
+        [*jobs_nodes(jobs, state, run), *self_nodes(state)]
+        for run in ("main", *JOB_RUNS)
+    ]:
+        refuse(
+            f"the job and self-employment nodes are {[row['id'] for row in found]}, "
+            "or one of them isn't that state's own"
+        )
+    for row in rows:
+        for _, column in cells_read(row):
+            if column in SELF_READERS and row["id"] not in SELF_READERS[column]:
+                refuse(f"{row['id']} reads {column}")
+    if UNEMPLOYMENT_POOL_NODE in ids:
+        (pool,) = (row for row in rows if row["id"] == UNEMPLOYMENT_POOL_NODE)
+        if (("person", MAIN_WORK_FLAG) in cells_read(pool)) != (state != SELF_OFF):
+            refuse(f"{UNEMPLOYMENT_POOL_NODE} belongs to another state")
+
+    if set_gross_income(state, closure, mapping) != (closure, mapping):
+        refuse(f"the closure or the mapping of {GROSS_INCOME} belongs to another state")
+    bound_in = sorted(
+        row["module"]
+        for row in mapping["bindings"]
+        if row["engine_input"] == GROSS_INCOME
+    )
+    if bound_in != (sorted(GROSS_PATHS) if state == SELF_OFF else []):
+        refuse(f"the mapping binds {GROSS_INCOME} in {bound_in}")
+
+    flags = [row for row in rows if row["id"] == "be.work.flags"]
+    encoders = [row for row in rows if row["id"] == "be.encode.work"]
+    if state == SELF_OFF and not flags and not encoders:
+        return  # Pay is off, so no income rule runs.
+    pensions, tax = "be.pensions.receipt" in ids, TOTAL_NODE in ids
+    receipts = ["all_past_pension_age", "none", *(["boundary"] if pensions else [])]
+    if flags not in [
+        [work_flags_node(policy_year(), receipt, tax, pensions=pensions, state=state)]
+        for receipt in receipts
+    ]:
+        refuse("be.work.flags isn't that state's own")
+    if encoders != [encode_work_node(bindings, closure, mapping)]:
+        refuse("be.encode.work isn't that state's own")
+    writers = [
+        row["id"]
+        for row in rows
+        for item in row.get("outputs", ())
+        if item["column"] == GROSS_INCOME
+    ]
+    if writers != ["be.encode.work"]:
+        refuse(f"{GROSS_INCOME} comes from {writers}")
+    if state == SELF_OFF:
+        return
+    # No other node may take US profit, map an income or draw an order of incomes.
+    suffix = read(MONEY)["cents_suffix"]
+    profits = {name + end for _, name in (NONFARM, FARM) for end in ("", suffix)}
+    maps, draws = ("be.earnings.map", "be.pensions.map"), ("be.pensions.draw",)
+    for row in rows:
+        name, kernel = row["id"], row["kernel"]
+        held = sorted(profits.intersection(column for _, column in cells_read(row)))
+        if held and name not in (MONEY_NORMALIZER, JOB_FLAGS_NODE):
+            refuse(f"{name} reads {held}")
+        if kernel.startswith("transport.quantile_map@") and name not in maps:
+            refuse(f"{name} maps another income")
+        if kernel == "takeup.draw@1" and name not in draws:
+            refuse(f"{name} draws another number")
 
 
 def jobs_step_released(references, selection):
@@ -1880,63 +2558,6 @@ def check_job_profile(profile):
         )
 
 
-def job_row_selectors():
-    """What each of the 360 rows must read, by name.
-
-    Record sets and fact keys are left out. They come from the feed, and a fact must
-    match every other field too.
-    """
-
-    def roster(values):
-        return list(values) if len(values) > 1 else values[0]
-
-    selectors = {}
-    for region, (sex, label), (age, age_class, _, _, bands) in product(
-        REGIONS, JOB_SEXES.items(), JOB_AGES
-    ):
-        for quarter in JOB_QUARTERS:
-            selectors[job_employees_name(region, sex, age, quarter)] = {
-                "source_name": "rsz_employment_by_residence",
-                "source_measure_id": "employed_workers",
-                "source_concept": "rsz.employed_workers",
-                "entity_name": "person",
-                "period_type": "quarter",
-                "period_value": quarter,
-                "geography_level": "country",
-                "geography_id": "BE",
-                "geography_vintage": "current",
-                "dimensions": [
-                    "rsz.age_class",
-                    "rsz.residence_district",
-                    "rsz.residence_region",
-                    "rsz.sex",
-                ],
-                "dimension_values": {
-                    "rsz.age_class": age_class,
-                    "rsz.residence_district": roster(JOB_DISTRICTS[region]),
-                    "rsz.residence_region": region,
-                    "rsz.sex": label,
-                },
-            }
-        selectors[job_residents_name(region, sex, age)] = {
-            "source_name": "statbel_population_structure",
-            "source_measure_id": "people",
-            "source_concept": "statbel.population_structure.population",
-            "entity_name": "person",
-            "period_type": "calendar_year",
-            "period_value": POLICY_YEAR,
-            "geography_level": "nuts1",
-            "geography_id": region,
-            "geography_vintage": "NUTS_2024",
-            "dimensions": ["person.age_band", "person.sex"],
-            "dimension_values": {
-                "person.age_band": roster(bands),
-                "person.sex": sex,
-            },
-        }
-    return selectors
-
-
 def check_job_rows(references):
     """Refuse a job row that doesn't read its own cell, whole and once.
 
@@ -1973,24 +2594,25 @@ def check_job_rows(references):
             )
 
 
-def check_jobs_nodes(graph, jobs, receipts):
+def check_jobs_nodes(graph, jobs, receipts, state=SELF_OFF):
     """The graph holds the three job nodes when the step is on, else none.
 
-    The pay map follows the same switch. And every draw needs a stream of its own:
+    ``state`` adds the first draw's three nodes and the two of main self-employment.
+    The pay map follows the job switch. And every draw needs a stream of its own:
     two draws on one stream use the same numbers, and shared code doesn't stop it.
     """
-    columns = {*JOB_FLAGS, JOB_POOL, JOB_FLAG, JOB_CLASS, JOB_DRAW}
+    columns = {*JOB_FLAGS, JOB_POOL, JOB_FLAG, JOB_CLASS, JOB_DRAW, *SELF_READERS}
     found = [
         row
         for row in graph["nodes"]
-        if row["id"].startswith("be.jobs.")
+        if row["id"].startswith(("be.jobs.", "be.self."))
         or any(item["column"] in columns for item in row.get("outputs", ()))
     ]
-    expected = jobs_nodes(jobs)
+    expected = [*jobs_nodes(jobs, state), *self_nodes(state)]
     if found != expected:
         raise ValueError(
-            f"The nodes named be.jobs. or writing the job step's columns are "
-            f"{[row['id'] for row in found]}. They must be exactly the step's own: "
+            f"The nodes named be.jobs. or be.self., or writing the job step's columns, "
+            f"are {[row['id'] for row in found]}. They must be exactly the step's own: "
             f"{[row['id'] for row in expected]}."
         )
     version = f"transport.quantile_map@{3 if jobs else 2}"
@@ -2839,12 +3461,12 @@ def merge_legal_pensions(parked, bindings, closure, mapping, checks, holdouts):
     return bindings, closure, mapping, checks, holdouts
 
 
-def unemployment_pool_expression(pensions=False):
+def unemployment_pool_expression(pensions=False, main_work=False):
     """Who can be chosen, from answers about work. Code 4 is barred.
 
     1 worked and looked for work, 2 has no work and is 25 or over, 3 has no work, is
     under 25 and was looking at the interview. Weeks looking are 0 for "none" and for
-    "not asked".
+    "not asked". ``pensions`` and ``main_work`` bar the people that those steps chose.
     """
     age, status = ["column", "age"], ["column", "labour_force_status"]
     hours, weeks = (
@@ -2862,6 +3484,9 @@ def unemployment_pool_expression(pensions=False):
     if pensions:
         # Belgium doesn't pay both benefits to one person.
         may_be_chosen.append(["eq", ["column", RECEIVES_PENSION], False])
+    if main_work:
+        # Someone who mainly works for themselves is at work here.
+        may_be_chosen.append(["eq", ["column", MAIN_WORK_FLAG], False])
     no_work, adult = ["eq", hours, 0], ["ge", age, 25]
     # The kernel has no "not".
     not_retired = ["where", ["eq", status, "retired"], False, True]
@@ -2952,27 +3577,10 @@ def unemployment_assignment(program):
 
 
 def unemployment_draw_node(id_, program):
-    declared = unemployment_assignment(program)
-    reads = [declared["seed_column"], *declared["input_domains"]]
-    assignment = canonical_json(declared)
-    return node(
-        id_,
-        "takeup.assign_ordered@1",
-        population="be.central",
-        inputs=[slice_("person", sorted([*reads, declared["class_column"]]))],
-        outputs=[
-            owned("person", declared["outputs"]["flag"], "bool"),
-            owned("person", declared["outputs"]["class"], "int64"),
-        ],
-        params={
-            "assignment": assignment.decode(),
-            "assignment_sha256": hashlib.sha256(assignment).hexdigest(),
-        },
-        artifact_inputs=[edge("surface", "facts.precal")],
-    )
+    return ordered_draw_node(id_, unemployment_assignment(program))
 
 
-def unemployment_nodes(released, pensions=False):
+def unemployment_nodes(released, pensions=False, main_work=False):
     """The five nodes of the unemployment step, or nothing while it is off."""
     if not released:
         return []
@@ -2992,8 +3600,11 @@ def unemployment_nodes(released, pensions=False):
             "unemployment.pool",
             UNEMPLOYMENT_POOL,
             "int64",
-            unemployment_pool_expression(pensions),
-            [RECEIVES_PENSION] if pensions else [],
+            unemployment_pool_expression(pensions, main_work),
+            [
+                *([RECEIVES_PENSION] if pensions else []),
+                *([MAIN_WORK_FLAG] if main_work else []),
+            ],
         ),
         unemployment_draw_node("unemployment.jobseekers", "jobseekers"),
         columns(
@@ -3087,9 +3698,11 @@ def unemployment_step_released(precal, targets, selection):
     )
 
 
-def check_unemployment_nodes(graph, released):
+def check_unemployment_nodes(graph, released, state=SELF_OFF):
     """The graph holds exactly the step's five nodes, or none while it is off.
 
+    While ``state`` says who is self-employed, the pool must bar those people. So it
+    reads that flag, runs after the draw and holds exactly the declared expression.
     check_jobs_nodes already compares the streams of all draws.
     """
     found = [row for row in graph["nodes"] if row["id"].startswith("be.unemployment.")]
@@ -3102,12 +3715,16 @@ def check_unemployment_nodes(graph, released):
         )
     before = calibration_ancestors(graph)
     order = [row["id"] for row in graph["nodes"]]
-    pension = [
-        row["id"]
-        for row in graph["nodes"]
-        if row.get("population") == "be.central"
-        and any(item["column"] == RECEIVES_PENSION for item in row.get("outputs", ()))
-    ]
+
+    def writers(column):
+        return [
+            row["id"]
+            for row in graph["nodes"]
+            if row.get("population") == "be.central"
+            and any(item["column"] == column for item in row.get("outputs", ()))
+        ]
+
+    pension, main_work = writers(RECEIVES_PENSION), state != SELF_OFF
     for row in found:
         name = row["id"]
         if row.get("population") != "be.central" or name not in before:
@@ -3118,6 +3735,14 @@ def check_unemployment_nodes(graph, released):
             if any(order.index(writer) > order.index(name) for writer in pension):
                 raise ValueError(f"{name} must run after {pension}.")
             wanted = {*wanted, RECEIVES_PENSION}
+        if name == "be.unemployment.pool" and main_work:
+            draw = writers(MAIN_WORK_FLAG)
+            if len(draw) != 1 or order.index(draw[0]) > order.index(name):
+                raise ValueError(
+                    f"{name} must run after the one draw of main self-employment. "
+                    f"Found {draw}."
+                )
+            wanted = {*wanted, MAIN_WORK_FLAG}
         if reads != wanted:
             raise ValueError(
                 f"{name} must read exactly {sorted(wanted)}. It differs in "
@@ -3142,7 +3767,9 @@ def check_unemployment_nodes(graph, released):
                 f"{row['id']} reads {sorted(reads)}. Outside the unemployment step, "
                 "only be.targets.problem may."
             )
-    if found != unemployment_nodes(released, pensions=bool(pension)):
+    if found != unemployment_nodes(
+        released, pensions=bool(pension), main_work=main_work
+    ):
         raise ValueError("The unemployment nodes must match the step's declarations.")
 
 
@@ -3239,7 +3866,43 @@ def person_columns_node(id_, columns, outputs, *, population=FAMILY_BENEFITS):
     )
 
 
-def work_flags_node(year, receipt="all_past_pension_age", tax=False, *, pensions=False):
+def inactive_flags_node(year, receipt, tax):
+    """be.work.flags while the rules get no self-employment from anybody.
+
+    It writes what work_flags_node writes for someone whose two US profits are zero,
+    and reads neither profit. The contribution rule has no tariff for people without
+    an activity. Its flag for a second activity also leads to no contribution, so the
+    flag is true here for everybody but pensioners past pension age, whose own tariff
+    asks nothing either. It doesn't say that someone has a second activity.
+    """
+    reached, pay = ["column", PENSION_AGE], ["column", PAY[1]]
+    receipts = {
+        "all_past_pension_age": reached,
+        "none": False,
+        "boundary": ["column", RECEIVES_PENSION],
+    }
+    pensioner = ["and", reached, ["column", RECEIPT]]
+    outputs = [
+        (PENSION_AGE, "bool", ["ge", ["column", "age"], pension_age_threshold(year)]),
+        (RECEIPT, "bool", receipts[receipt]),
+        (SECONDARY, "bool", ["where", pensioner, False, True]),
+        ("people_with_pay", "int64", ["where", ["gt", pay, 0], 1, 0]),
+        (CREDIT_CONDITIONS, "bool", False),
+    ]
+    if tax:
+        outputs += [(PENSIONER_AGE, "bool", reached), (HAS_PROFIT, "bool", False)]
+    reads = ["age", PAY[1], *([RECEIVES_PENSION] if receipt == "boundary" else [])]
+    return person_columns_node("work.flags", reads, outputs)
+
+
+def work_flags_node(
+    year,
+    receipt="all_past_pension_age",
+    tax=False,
+    *,
+    pensions=False,
+    state=SELF_OFF,
+):
     """Pension age, who has a pension, a second activity, pay and the credit.
 
     With the pension step on, ``boundary`` is the main case: a pension is the step's
@@ -3253,7 +3916,12 @@ def work_flags_node(year, receipt="all_past_pension_age", tax=False, *, pensions
     out. So nobody past pension age gets it, and nobody younger whom the pension
     step gives a pension. The donor puts profits on some children, and Belgium
     requires self-employed people to be adults.
+
+    While Belgium's own draw says who is self-employed (``state``), the rules get no
+    self-employment, and inactive_flags_node takes the place of all this.
     """
+    if state != SELF_OFF:
+        return inactive_flags_node(year, receipt, tax)
     reached = ["column", PENSION_AGE]
     pay = ["column", PAY[1]]
     # The kernel subtracts but doesn't add.
@@ -3695,6 +4363,36 @@ def binding_runs(binding, runs):
     ]
 
 
+def encode_work_node(bindings, closure, mapping):
+    """Write every input of the income modules that no graph node supplies."""
+    paths = [row["rulespec_path"] for row in other_bindings(bindings)]
+    entries = [row for row in closure["entries"] if row["rulespec_path"] in paths]
+    types, raw_inputs = closure_dtypes_and_inputs(entries, mapping)
+    encoded = {
+        (entry["entity"].lower(), entry["input"])
+        for entry in entries
+        if entry.get("encoded_by") != "graph_node"
+    }
+    return node(
+        "encode.work",
+        "concepts.encode@1",
+        population=FAMILY_BENEFITS,
+        inputs=[
+            slice_("person", sorted(raw_inputs["person"])),
+            slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
+        ],
+        outputs=[
+            owned(entity, name, types[name])
+            for entity, name in sorted(encoded, key=lambda item: item[::-1])
+        ],
+        params={
+            **document("mapping", "concept_mapping"),
+            **document("closure", CLOSURE),
+            "rulespec_paths": paths,
+        },
+    )
+
+
 def work_rule_nodes(bindings, closure, mapping, runs=None):
     """Encode every input no graph node supplies, then run each income module.
 
@@ -3705,37 +4403,12 @@ def work_rule_nodes(bindings, closure, mapping, runs=None):
     it doesn't name has one node.
     """
     others = other_bindings(bindings)
-    paths = [row["rulespec_path"] for row in others]
-    entries = [row for row in closure["entries"] if row["rulespec_path"] in paths]
-    types, raw_inputs = closure_dtypes_and_inputs(entries, mapping)
-    encoded = {
-        (entry["entity"].lower(), entry["input"])
-        for entry in entries
-        if entry.get("encoded_by") != "graph_node"
-    }
     before = {
         CREDIT_RULE: [credit_income_node(closure)],
         TAX_RULE: [credit_input_node()],
     }
     nodes = [
-        node(
-            "encode.work",
-            "concepts.encode@1",
-            population=FAMILY_BENEFITS,
-            inputs=[
-                slice_("person", sorted(raw_inputs["person"])),
-                slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,)),
-            ],
-            outputs=[
-                owned(entity, name, types[name])
-                for entity, name in sorted(encoded, key=lambda item: item[::-1])
-            ],
-            params={
-                **document("mapping", "concept_mapping"),
-                **document("closure", CLOSURE),
-                "rulespec_paths": paths,
-            },
-        ),
+        encode_work_node(bindings, closure, mapping),
         contribution_costs_node(closure),
     ]
     for row in sorted(others, key=lambda row: row["id"] == TAX_RULE):
@@ -3833,6 +4506,33 @@ def run_references(name, references, change):
     return references
 
 
+def check_run_state(made, changed, selection):
+    """A run's changed documents, after a check of the whole self-employment state.
+
+    ``made`` are the main run's documents. What neither holds is the package's.
+    """
+    held = {**made, **changed}
+
+    def current(resource):
+        name = f"{resource}.json"
+        return held[name] if name in held else read(resource)
+
+    check_self_employment_state(
+        *(
+            current(name)
+            for name in (
+                "transport_graph",
+                RULES_BINDINGS,
+                CLOSURE,
+                "concept_mapping",
+                "precal_references",
+            )
+        ),
+        selection,
+    )
+    return changed
+
+
 def run_documents(name):
     """The documents one sensitivity run changes, as copies. The package keeps none.
 
@@ -3848,6 +4548,8 @@ def run_documents(name):
     Two runs need the pension step. receipt_by_age gives everyone past pension age a
     pension for the contribution rules, as the main run does while the step is off.
     pension_credits_off takes the tax reductions of pensions away.
+
+    Every run keeps the state of the self-employment step, and checks that it did.
     """
     references, selection = read("precal_references"), read("reference_selection")
     if not pay_step_released(references, selection):
@@ -3861,13 +4563,14 @@ def run_documents(name):
     needs = {"receipt_by_age": "be.pensions.receipt", "pension_credits_off": SHARE_NODE}
     if name in needs and needs[name] not in ids:
         raise ValueError(f"Run {name!r} is refused while {needs[name]} is off.")
+    state = self_employment_state(references, selection)
     replaced = {
         "no_ageing": lambda: money_node(read(MONEY_HOLD_FIXED), MONEY_HOLD_FIXED),
         "no_pension_receipt": lambda: work_flags_node(
-            policy_year(), "none", tax, pensions=pensions
+            policy_year(), "none", tax, pensions=pensions, state=state
         ),
         "receipt_by_age": lambda: work_flags_node(
-            policy_year(), "all_past_pension_age", tax, pensions=pensions
+            policy_year(), "all_past_pension_age", tax, pensions=pensions, state=state
         ),
         "pension_credits_off": lambda: pension_share_node(credits=False),
     }
@@ -3880,10 +4583,10 @@ def run_documents(name):
             graph["pending_outputs"] = unaged_pending(
                 graph["pending_outputs"], policy_year()
             )
-        return {"transport_graph.json": graph}
+        return check_run_state(made, {"transport_graph.json": graph}, selection)
     if name == "reference_pay_251":
         mapping = run_reference_pay(name, mapping, bands["annual_factor"], 251)
-        return {"concept_mapping.json": mapping}
+        return check_run_state(made, {"concept_mapping.json": mapping}, selection)
     scenarios = json.loads(PAY_SCENARIOS.read_text())
     references, shape = apply_pay_run(name, references, selection, scenarios)
     run = scenarios["runs"][name]
@@ -3904,7 +4607,7 @@ def run_documents(name):
         (cents,) = (row for row in graph["nodes"] if row["id"] == "be.earnings.cents")
         cents["params"]["measurement_id"] = "rsz_daily_wage_class_2025q4_v1"
         result["transport_graph.json"] = graph
-    return result
+    return check_run_state(made, result, selection)
 
 
 def job_run_documents(name):
@@ -3916,15 +4619,17 @@ def job_run_documents(name):
     main run's weights. With it on, who has a job affects who can get unemployment
     benefit. Calibration fits the recipient count, so the weights can change.
     """
-    if not jobs_step_released(read("precal_references"), read("reference_selection")):
+    selection = read("reference_selection")
+    if not jobs_step_released(read("precal_references"), selection):
         raise ValueError(f"Job run {name!r} is refused while the job step is off.")
     if name not in JOB_RUNS:
         raise ValueError(f"Unknown job run {name!r}.")
-    graph, pool = documents()["transport_graph.json"], job_pool_node(name)
+    made, pool = documents(), job_pool_node(name)
+    graph = made["transport_graph.json"]
     graph["nodes"] = [
         pool if row["id"] == pool["id"] else row for row in graph["nodes"]
     ]
-    return {"transport_graph.json": graph}
+    return check_run_state(made, {"transport_graph.json": graph}, selection)
 
 
 def active_rows(references):
@@ -4013,13 +4718,13 @@ def validate_work_income(bindings, mapping, annual_factor, year):
         )
 
 
-def validate_rules(graph, assignment, money):
+def validate_rules(graph, assignment, money, state=SELF_OFF):
     create = next(row for row in graph["nodes"] if row["id"] == "be.create")
     if create["params"].get("weight_initialization") != "uniform_source_household":
         raise ValueError("be.create must initialize uniform source-household weights.")
 
     declaration = validate_money_normalization(money)
-    check_money_reads(graph, declaration, money_cells(declaration))
+    check_money_reads(graph, declaration, money_cells(declaration), state)
     for row in graph["nodes"]:
         if "reference_resolution" in row.get("params", {}):
             raise ValueError(f"{row['id']} declares a reference_resolution parameter.")
@@ -4634,8 +5339,22 @@ def documents():
                 "is chosen."
             )
         check_job_profile(read("donor_profile"))
+    state = self_employment_state(precal, selection)
+    # Parked rows too: turning them on must not be the first time that anyone looks.
+    check_self_rows(precal)
+    if state != SELF_OFF and not jobs:
+        raise ValueError(
+            "The self-employment step needs the job step: it first draws who has a "
+            "Belgian job."
+        )
     compared = {resource: read(resource) for resource in COMPARISON_NODES}
     parked, merged, runs = legal_pensions(), {}, {}
+    packaged = closure
+    closure, mapping = set_gross_income(state, closure, mapping)
+    # main() writes over the closure that it reads. So the closure is returned as long
+    # as the work rows are there, on or parked, and whenever this changed it.
+    if main_work_rows(precal, selection) is not None or closure != packaged:
+        merged[f"{CLOSURE}.json"] = closure
     receipt = pension_receipt_released(precal, selection)
     amounts = pension_amounts_released(precal, selection, receipt, parked)
     if receipt:
@@ -4682,7 +5401,10 @@ def documents():
         work = [
             *after,
             work_flags_node(
-                year, "boundary" if receipt else "all_past_pension_age", amounts
+                year,
+                "boundary" if receipt else "all_past_pension_age",
+                amounts,
+                state=state,
             ),
             *rate_nodes(read(RATES), year, amounts),
             *rules,
@@ -4752,11 +5474,15 @@ def documents():
             ),
             *geography_nodes(assignment, assigned, derived),
             boundary("central", "open"),
-            *jobs_nodes(jobs),
+            *jobs_nodes(jobs, state),
+            *self_nodes(state),
             # Jobs, then pensions, then unemployment: nobody with a Belgian job or a
-            # state pension may be chosen for unemployment benefit.
+            # state pension, or who mainly works for themselves, may be chosen for
+            # unemployment benefit.
             *(row for row in pensions if row["population"] == "be.central"),
-            *unemployment_nodes(unemployment, pensions=receipt),
+            *unemployment_nodes(
+                unemployment, pensions=receipt, main_work=state != SELF_OFF
+            ),
             *calibration_nodes(unemployment=unemployment),
             boundary("family_benefits", "calibrate"),
             *family_benefit_geography_nodes(year),
@@ -4793,19 +5519,20 @@ def documents():
             if receipt
             else "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
             *([UNEMPLOYMENT_PENDING] if unemployment else []),
+            *([] if state == SELF_OFF else [MAIN_WORK_PENDING]),
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
     index = graph["nodes"].index(battery)
     graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
-    validate_rules(graph, assignment, money)
+    validate_rules(graph, assignment, money, state)
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
     check_correction_nodes(graph, released, bindings, closure)
-    check_jobs_nodes(graph, jobs, receipts)
+    check_jobs_nodes(graph, jobs, receipts, state)
     check_pension_nodes(graph, receipt, amounts, parked)
     check_pension_reads(graph)
-    check_unemployment_nodes(graph, unemployment)
+    check_unemployment_nodes(graph, unemployment, state)
     check_comparison_ancestry(graph, compared)
     check_calibration_reads(
         [read(resource) for resource in CALIBRATION_REFERENCES],
@@ -4817,6 +5544,7 @@ def documents():
     validate_other_bindings(graph, bindings, closure, runs)
     check_money_inputs(graph, bindings, closure, mapping, money, runs)
     check_rule_dates(bindings)
+    check_self_employment_state(graph, bindings, closure, mapping, precal, selection)
     return {
         "transport_graph.json": graph,
         "concept_mapping.json": mapping,

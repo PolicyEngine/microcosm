@@ -8,7 +8,9 @@ quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.js
 holds the donor money declaration, with a no-ageing copy beside it.
 earnings_bands.json holds the annual pay bands, which be.earnings.map reads. The
 pay runs go to tools/be_pay_scenarios.json, outside the package. The job step's rows
-come only with a feed that holds ONSS's table 6. The pinned one does.
+come only with a feed that holds ONSS's table 6. The pinned one does. The
+self-employment step's rows, and self_employment_bands.json, come only with a feed that
+holds ten more packages. The pinned one doesn't yet.
 
 The policy year is 2025. The Belgium session decided it on Max's delegation
 (d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
@@ -37,6 +39,7 @@ import copy
 import hashlib
 import itertools
 import json
+import math
 import os
 import re
 from collections import Counter
@@ -689,6 +692,187 @@ UNEMPLOYMENT_LABELS = {
         f"{POLICY_YEAR} (below the line of the national rate of the other payments)"
     ),
 }
+# The self-employment step's rows. 306 say who works: 150 for a first job draw, which
+# gives lone mothers and childless women their own job rates, and 156 for the draw of
+# main self-employment. 14 more hold what self-employed people earn, by class. All come
+# from ten Chronicle packages that reach the feed together, from lfst_hhindws and from
+# the job step's own facts. Without the ten there are no rows. The builder reads the
+# same names, weights and cells.
+SELF_PARKED = "requires_self_employment_step"
+# Each switch on its own: "active" turns on the 306 rows, or the 14.
+SELF_STATUS = SELF_PARKED
+SELF_INCOME_STATUS = SELF_PARKED
+SELF_DECISION, SELF_INCOME_DECISION = SESSION_DECISION, "pending_d4718"
+WOMEN_EMPLOYEES_CONTRACT = "rsz_employees_by_residence_region_women_group_age"
+WOMEN_RESIDENTS_CONTRACT = "statbel_residents_by_region_women_group_age"
+MAIN_WORK_CONTRACT = "eurostat_self_employed_main_work_by_region_group_age"
+MAIN_WORK_RESIDENTS_CONTRACT = "eurostat_residents_by_region_group_age"
+SELF_INCOME_CONTRACT = "inasti_self_employed_by_income_class"
+WOMEN_EMPLOYEES_USE = "women_job_rate:employees"
+WOMEN_RESIDENTS_USE = "women_job_rate:residents"
+MAIN_WORK_USE = "main_work_rate:self_employed"
+MAIN_WORK_RESIDENTS_USE = "main_work_rate:residents"
+SELF_INCOME_USE = "quantile_surface:self_employment"
+SELF_LABELS = {
+    WOMEN_EMPLOYEES_CONTRACT: (
+        "RSZ/ONSS women employees living in Belgium at each quarter end of 2025, by "
+        "region and age, times their household group's factor (first job draw, above "
+        "the line)"
+    ),
+    WOMEN_RESIDENTS_CONTRACT: (
+        "Statbel women residents on 1 January 2025 by region and age (first job draw, "
+        "below the line)"
+    ),
+    MAIN_WORK_CONTRACT: (
+        "Eurostat self-employed people in Belgium by their main work, by sex and age, "
+        "times the factors of a region and of a household group, 2025 (main work, "
+        "above the line)"
+    ),
+    MAIN_WORK_RESIDENTS_CONTRACT: (
+        "Eurostat population of Belgium by sex and age, 2025 (main work, below the "
+        "line)"
+    ),
+    SELF_INCOME_CONTRACT: (
+        "INASTI self-employed people by class of income of 2022, main and side "
+        "activity (self-employment quantile surface)"
+    ),
+}
+SELF_REASON = (
+    "The self-employment step is off. be.jobs.choose_women and be.self.choose read "
+    "this row only when all 306 rows of the step are active and none is exempt. "
+    "Turning them on needs an independent review of the rows."
+)
+SELF_NOTE = (
+    "be.jobs.choose_women or be.self.choose reads this row before calibration, to say "
+    "who works. It is never fitted."
+)
+SELF_INCOME_REASON = (
+    "Nothing maps what self-employed people earn yet. The builder refuses these 14 "
+    "rows while they are active, because the state that reads them isn't built and "
+    "waits for a decision (d4718)."
+)
+SELF_INCOME_NOTE = (
+    "The map of self-employment income reads this class after calibration."
+)
+# What the rows add to the description of precal_references.json.
+SELF_SENTENCE = (
+    " The self-employment step's 306 rows say who works: RSZ/ONSS women employees over "
+    "Statbel's residents, and Eurostat's self-employed people over its population. 14 "
+    "rows hold INASTI's classes of self-employment income. The weights come from other "
+    "pinned facts, and reference_inventory.json shows how."
+)
+# The women who get rates of their own, and Eurostat's code for their households.
+WOMEN_FIRST_AGE, WOMEN_LAST_AGE = 25, 49
+WOMEN_AGES = tuple(
+    (age, lower, upper)
+    for age, _, lower, upper, _ in JOB_AGES
+    if WOMEN_FIRST_AGE <= lower <= WOMEN_LAST_AGE
+)
+ALL_WOMEN_AGES = f"{WOMEN_FIRST_AGE}_{WOMEN_LAST_AGE}"
+WOMEN_HOMES = {"lone_mothers": "A1_CH", "women_without_children": "A_NCH"}
+OTHER_MOTHERS = "other_mothers"
+MAIN_WORK_AGES = (
+    ("15_24", 15, 25),
+    *((f"{age}_{age + 4}", age, age + 5) for age in range(25, 65, 5)),
+    ("65_plus", 65, None),
+)
+# Eurostat's labour force survey: its sexes and ages.
+SURVEY_SEXES = {"both_sexes": "T", "male": "M", "female": "F"}
+SURVEY_AGES = {
+    age: "Y_GE65" if upper is None else f"Y{lower}-{upper - 1}"
+    for age, lower, upper in MAIN_WORK_AGES
+}
+SURVEY_ALL_AGES = "Y_GE15"
+# The published figures that the weights and the class edges come from. Each asserts the
+# feed: generation refuses any other figure, and the builder works the weights out again
+# from these. By sex and area: self-employed people and everybody, of 15 to 64.
+SELF_REGIONS = {
+    ("male", "BE"): ("452800", "3750300"),
+    ("male", "BE1"): ("49400", "428900"),
+    ("male", "BE2"): ("294400", "2149500"),
+    ("male", "BE3"): ("108900", "1171900"),
+    ("female", "BE"): ("242300", "3730100"),
+    ("female", "BE1"): ("20400", "433900"),
+    ("female", "BE2"): ("159400", "2126400"),
+    ("female", "BE3"): ("62500", "1169900"),
+}
+# Women of 25 to 49 by household: all, those in work, and the percentage of the latter
+# who are self-employed.
+SELF_HOMES = {
+    "TOTAL": ("1901500", "1485600", "10"),
+    "A1_CH": ("152800", "102300", "8.2"),
+    "A_NCH": ("741500", "594200", "8.2"),
+}
+# The study's edges and its mean incomes within a class, in euros of 2021.
+SELF_STUDY_EDGES = {"1553": "1553", "14042": "14042", "60638": "60638"}
+SELF_STUDY_MEANS = {
+    ("main", "14042", "60638"): "31106",
+    ("side", "1553", "14042"): "5805",
+    ("side", "14042", "60638"): "25155",
+}
+# INASTI's yearly incomes at which contributions of 2022 change, and what brings an
+# income of 2022 to 2025.
+SELF_THRESHOLDS = {
+    "side_activity_threshold": "1621.72",
+    "main_activity_minimum": "14658.44",
+    "intermediate_ceiling": "63297.86",
+    "maximum_ceiling": "93281.02",
+}
+SELF_COEFFICIENT = "1.09233053"
+SELF_INCOME_YEAR, SELF_STUDY_YEAR, SELF_STUDY_INDEX_YEAR = 2022, 2019, 2021
+# INASTI's classes: lower edge, whether it is in the class, upper edge, and the same.
+SELF_CLASSES = {
+    "zero_or_less": (None, None, "zero", "yes"),
+    "positive_below_main_minimum": ("one_cent", "yes", "main_minimum", "no"),
+    "positive_below_side_threshold": ("zero", "no", "side_threshold", "no"),
+    "side_threshold_to_main_minimum": ("side_threshold", "yes", "main_minimum", "no"),
+    "main_minimum_to_intermediate": (
+        "main_minimum",
+        "yes",
+        "intermediate_threshold",
+        "yes",
+    ),
+    "intermediate_to_maximum": ("intermediate_threshold", "no", "main_maximum", "yes"),
+    "above_maximum": ("main_maximum", "no", None, None),
+}
+# The line of the schedule that gives each edge its amount.
+SELF_EDGES = {
+    "side_threshold": "side_activity_threshold",
+    "main_minimum": "main_activity_minimum",
+    "intermediate_threshold": "intermediate_ceiling",
+    "main_maximum": "maximum_ceiling",
+}
+# The bands of each activity: a class, and which part of it if the class is cut in two.
+SELF_BANDS = {
+    "main": (
+        ("zero_or_less", None),
+        ("positive_below_main_minimum", None),
+        ("main_minimum_to_intermediate", "lower"),
+        ("main_minimum_to_intermediate", "upper"),
+        ("intermediate_to_maximum", None),
+        ("above_maximum", None),
+    ),
+    "side": (
+        ("zero_or_less", None),
+        ("positive_below_side_threshold", None),
+        ("side_threshold_to_main_minimum", "lower"),
+        ("side_threshold_to_main_minimum", "upper"),
+        ("main_minimum_to_intermediate", "lower"),
+        ("main_minimum_to_intermediate", "upper"),
+        ("intermediate_to_maximum", None),
+        ("above_maximum", None),
+    ),
+}
+SELF_INCOME_BANDS = {activity: len(bands) for activity, bands in SELF_BANDS.items()}
+# Where each class is cut, as a share of its width, and the study's class like it.
+SELF_CUTS = {
+    ("main", "main_minimum_to_intermediate"): (Fraction(1, 2), "14042", "60638"),
+    ("side", "side_threshold_to_main_minimum"): (Fraction(1, 2), "1553", "14042"),
+    ("side", "main_minimum_to_intermediate"): (Fraction(1, 3), "14042", "60638"),
+}
+# A recorded zero is a band up to this many euros, because the map needs positive amounts.
+SELF_ZERO_TOP = "0.004"
+SELF_BANDS_RESOURCE = "self_employment_bands.json"
 IDENTITY_SENTENCE = "Identity and sums only; no observation is carried."
 UNEMPLOYMENT_SENTENCE = (
     "No observation is carried. 21 rows give the unemployment step its rates: ONEM's "
@@ -866,6 +1050,7 @@ PROVIDERS = {
     "eurostat": "Eurostat",
     "nbb": "National Bank of Belgium",
     "sfpd": "Federal Pension Service",
+    "inasti": "National Institute for the Social Security of the Self-Employed",
 }
 CATEGORIES = {
     "statbel.demography": ("statbel", "Demography"),
@@ -884,6 +1069,8 @@ CATEGORIES = {
     "fpb.household_account": ("fpb", "Household account"),
     "eurostat.income_tax": ("eurostat", "Income tax revenue"),
     "eurostat.household_accounts": ("eurostat", "Household accounts"),
+    "eurostat.labour_force": ("eurostat", "Labour force survey"),
+    "inasti.self_employment": ("inasti", "Self-employed people by income"),
     "nbb.national_accounts": ("nbb", "National accounts"),
 }
 DEFERRED_JRC = (
@@ -3532,6 +3719,1297 @@ def add_unemployment_references(precal, labels, description, operations, invento
     )
 
 
+def women_employees_name(region, group, age, quarter):
+    """The row with one group's employees at one quarter end."""
+
+    ending = quarter.replace("-", "").lower()
+    return f"{WOMEN_EMPLOYEES_CONTRACT}__{region.lower()}__{group}__{age}__{ending}"
+
+
+def women_residents_name(region, group, age):
+    """The row with the residents that those employees are divided by."""
+
+    return f"{WOMEN_RESIDENTS_CONTRACT}__{region.lower()}__{group}__{age}"
+
+
+def main_work_name(region, group, age):
+    """The row with one cell's self-employed people."""
+
+    return f"{MAIN_WORK_CONTRACT}__{region.lower()}__{group}__{age}"
+
+
+def main_work_residents_name(region, group, age):
+    """The row with the people that they are divided by."""
+
+    return f"{MAIN_WORK_RESIDENTS_CONTRACT}__{region.lower()}__{group}__{age}"
+
+
+def self_income_name(activity, band):
+    """The row with one income class's self-employed people."""
+
+    return f"{SELF_INCOME_CONTRACT}__{activity}__band_{band}"
+
+
+def main_work_groups():
+    """Each group and age of the draw of main work, with its sex and Eurostat's ages.
+
+    Women of 25 to 49 are split by household. Lone mothers are one cell for all ages.
+    """
+
+    grouped = [age for age, _, _ in WOMEN_AGES]
+    alone = [age for age in SURVEY_AGES if age not in grouped]
+    return [
+        *(("men", age, "male", (age,)) for age in SURVEY_AGES),
+        *(("women", age, "female", (age,)) for age in alone),
+        *(
+            (group, age, "female", (age,))
+            for group in ("women_without_children", OTHER_MOTHERS)
+            for age in grouped
+        ),
+        ("lone_mothers", ALL_WOMEN_AGES, "female", tuple(grouped)),
+    ]
+
+
+def _survey_set(table, who, what, by, measure, code, name, values, **shared):
+    """One record set of Eurostat's labour force survey: its id and its cells."""
+
+    shared = {
+        "freq": "A",
+        "geo": "BE",
+        "sex": SURVEY_SEXES[who],
+        "time": POLICY_YEAR,
+        "unit": "THS_PER",
+        **shared,
+    }
+    return f"eurostat.{table}.cy{POLICY_YEAR}.{who}.{what}.{by}", {
+        "source": ("eurostat", measure, f"eurostat.{table}.{code}"),
+        "unit": ("percent", "rate") if measure.endswith("share") else ("count", "sum"),
+        "period": POLICY_YEAR,
+        "cells": {
+            value: dict(sorted({**shared, name: value}.items())) for value in values
+        },
+    }
+
+
+def _survey_packages():
+    """Eurostat's packages: seven tables, each record set with every one of its cells."""
+
+    ages = (*SURVEY_AGES.values(), SURVEY_ALL_AGES)
+    homes = {
+        "male": ("TOTAL", "A_CPL_CH", "A_CH", "A_NCH"),
+        "female": ("TOTAL", "A1_CH", "A_CPL_CH", "A_CH", "A_NCH"),
+    }
+    all_homes = ("TOTAL", "A1_CH", "A_CPL_CH", "A_OTH_CH", "A_CH", "A_NCH")
+    youngest = ("TOTAL", "Y_LT6", "Y6-11", "Y_GE12", "NAP")
+    working = "self_employed", "self_employed_people", "SELF"
+    in_work = "employed", "people_in_work", "EMP"
+    residents = "residents", "people", "POP"
+    of_15_to_64 = {"age": "Y15-64"}
+    of_25_to_49 = {"age": "Y25-49"}
+    return {
+        f"eurostat-{table.replace('_', '-')}-{POLICY_YEAR}": dict(sets)
+        for table, sets in {
+            "lfsa_egaps": [
+                _survey_set(
+                    "lfsa_egaps",
+                    who,
+                    working[0],
+                    "by_age",
+                    *working[1:],
+                    "age",
+                    ages,
+                    wstatus="SELF",
+                )
+                for who in SURVEY_SEXES
+            ],
+            "lfsa_pganws": [
+                _survey_set(
+                    "lfsa_pganws",
+                    who,
+                    residents[0],
+                    "by_age",
+                    *residents[1:],
+                    "age",
+                    ages,
+                    wstatus="POP",
+                    citizen="TOTAL",
+                )
+                for who in SURVEY_SEXES
+            ],
+            "lfst_r_lfe2estat": [
+                _survey_set(
+                    "lfst_r_lfe2estat",
+                    who,
+                    working[0],
+                    "by_region",
+                    *working[1:],
+                    "geo",
+                    ("BE", *REGIONS),
+                    wstatus="SELF",
+                    **of_15_to_64,
+                )
+                for who in SEXES
+            ],
+            "lfst_r_lfsd2pop": [
+                _survey_set(
+                    "lfst_r_lfsd2pop",
+                    who,
+                    "residents",
+                    "by_region",
+                    "people",
+                    "THS_PER",
+                    "geo",
+                    ("BE", *REGIONS),
+                    isced11="TOTAL",
+                    **of_15_to_64,
+                )
+                for who in SEXES
+            ],
+            "lfst_hhsety": [
+                _survey_set(
+                    "lfst_hhsety",
+                    who,
+                    "self_employed_share",
+                    "by_household_composition",
+                    "self_employed_share",
+                    "PC",
+                    "phhcomp",
+                    values,
+                    unit="PC",
+                    **of_25_to_49,
+                )
+                for who, values in homes.items()
+            ],
+            "lfst_hhacwnc": [
+                _survey_set(
+                    "lfst_hhacwnc",
+                    "female",
+                    what,
+                    "by_age_of_youngest_child",
+                    measure,
+                    code,
+                    "agechild",
+                    youngest,
+                    wstatus=code,
+                    n_child="TOTAL",
+                    **of_25_to_49,
+                )
+                for what, measure, code in (residents, in_work)
+            ],
+            "lfst_hhindws": [
+                _survey_set(
+                    "lfst_hhindws",
+                    who,
+                    what,
+                    "by_household_composition",
+                    measure,
+                    code,
+                    "phhcomp",
+                    all_homes,
+                    wstatus=code,
+                    **of_25_to_49,
+                )
+                for who in SEXES
+                for what, measure, code in (residents, in_work)
+            ],
+        }.items()
+    }
+
+
+def _income_set(record_set, source, unit, period, cells):
+    """One record set on self-employed people's incomes: its id and its cells."""
+
+    return record_set, {
+        "source": source,
+        "unit": unit,
+        "period": period,
+        "cells": {cell: dict(sorted(pins.items())) for cell, pins in cells.items()},
+    }
+
+
+def _income_packages():
+    """INASTI's three packages and the actuarial study of FPS Social Security."""
+
+    inasti, study = "inasti.", "fps_social_security."
+    counted, euros = ("count", "sum"), ("eur", "mean")
+    edges = "lower_edge", "lower_edge_included", "upper_edge", "upper_edge_included"
+    people = (
+        "inasti_self_employed",
+        "people",
+        "inasti.statistics_service.assujettis",
+    )
+    classes = []
+    for activity, bands in SELF_BANDS.items():
+        name = (
+            f"inasti.self_employed_income_classes.cy{SELF_INCOME_YEAR}."
+            f"{activity}_activity.income_"
+        )
+        known = {
+            f"{inasti}activity": activity,
+            f"{inasti}income_status": "known",
+        }
+        cells = {
+            income: {
+                **known,
+                f"{inasti}income_class": income,
+                **{
+                    f"{inasti}{edge}": pin
+                    for edge, pin in zip(
+                        edges, SELF_CLASSES.get(income, (None,) * 4), strict=True
+                    )
+                    if pin is not None
+                },
+            }
+            for income in (*dict(bands), "all")
+        }
+        classes.append(
+            _income_set(f"{name}known", people, counted, SELF_INCOME_YEAR, cells)
+        )
+        unknown = {**known, f"{inasti}income_status": "unknown"}
+        classes.append(
+            _income_set(
+                f"{name}unknown",
+                people,
+                counted,
+                SELF_INCOME_YEAR,
+                {"unknown": unknown},
+            )
+        )
+
+    years = {
+        f"{study}income_year": SELF_STUDY_YEAR,
+        f"{study}index_year": SELF_STUDY_INDEX_YEAR,
+    }
+
+    def studied(name, measure, concept, unit, cells):
+        return _income_set(
+            f"fps_social_security.actuarial_study_2022.cy{SELF_STUDY_YEAR}.{name}",
+            (
+                "fps_social_security_self_employed",
+                measure,
+                f"fps_social_security.actuarial_study_2022.{concept}",
+            ),
+            unit,
+            SELF_STUDY_YEAR,
+            {cell: {**years, **pins} for cell, pins in cells.items()},
+        )
+
+    def by_sex(income):
+        return {
+            sex: {
+                f"{study}activity": "main",
+                f"{study}income_class": income,
+                f"{study}sex": sex,
+            }
+            for sex in ("men", "women")
+        }
+
+    means = {
+        activity: {
+            (lower, upper): {
+                f"{study}activity": activity,
+                f"{study}income_class": f"from_{lower}_to_{upper}",
+                f"{study}sex": "men_and_women",
+            }
+            for owner, lower, upper in SELF_STUDY_MEANS
+            if owner == activity
+        }
+        for activity in SELF_BANDS
+    }
+    mean = "mean_income", "revenu_moyen", euros
+    number = "people", "nombre_independants", counted
+    return {
+        "inasti-self-employed-income-classes-2022": dict(classes),
+        "inasti-self-employed-contribution-schedule-2022": dict(
+            [
+                _income_set(
+                    "inasti.self_employed_contribution_schedule."
+                    f"cy{SELF_INCOME_YEAR}.income_thresholds",
+                    (
+                        "inasti_self_employed",
+                        "income_threshold",
+                        "inasti.bijdragen_2022.beroepsinkomsten",
+                    ),
+                    euros,
+                    SELF_INCOME_YEAR,
+                    {
+                        item: {f"{inasti}schedule_item": item}
+                        for item in SELF_THRESHOLDS
+                    },
+                )
+            ]
+        ),
+        "inasti-income-revaluation-coefficient-2025": dict(
+            [
+                _income_set(
+                    f"inasti.income_revaluation_coefficient.cy{POLICY_YEAR}."
+                    f"reference_year_{SELF_INCOME_YEAR}",
+                    (
+                        "inasti_self_employed",
+                        "revaluation_coefficient",
+                        "inasti.herwaarderingscoefficient",
+                    ),
+                    ("ratio", "ratio"),
+                    POLICY_YEAR,
+                    {
+                        SELF_INCOME_YEAR: {
+                            f"{inasti}income_reference_year": SELF_INCOME_YEAR
+                        }
+                    },
+                )
+            ]
+        ),
+        "fps-social-security-actuarial-study-self-employed-2019": dict(
+            [
+                studied(
+                    "class_edges",
+                    "income_class_edge",
+                    "categorie_de_revenus",
+                    euros,
+                    {
+                        edge: {f"{study}class_edge": f"edge_{edge}"}
+                        for edge in SELF_STUDY_EDGES
+                    },
+                ),
+                *(
+                    studied(f"{activity}_activity.mean_income_by_class", *mean, cells)
+                    for activity, cells in means.items()
+                ),
+                studied("main_activity.mean_income_by_sex", *mean, by_sex("all")),
+                studied(
+                    "main_activity.people_below_14042_by_sex",
+                    *number,
+                    by_sex("below_14042"),
+                ),
+                studied("main_activity.people_by_sex", *number, by_sex("all")),
+            ]
+        ),
+    }
+
+
+def self_employment_packages():
+    """The ten packages that reach the feed together, and lfst_hhindws apart."""
+
+    packages = {**_survey_packages(), **_income_packages()}
+    homes = f"eurostat-lfst-hhindws-{POLICY_YEAR}"
+    return packages, {homes: packages.pop(homes)}
+
+
+def _set_selector(record_set, declared, pins):
+    """All that a fact of a record set must be, but for its key. ``pins`` may list."""
+
+    name, measure, concept = declared["source"]
+    area = pins.get("geo", "BE")
+    level, vintage = (
+        ("country", "current")
+        if area == "BE"
+        else ("nuts1", GEOGRAPHY_VINTAGES["nuts1"][0])
+    )
+    return {
+        "source_name": name,
+        "source_measure_id": measure,
+        "source_concept": concept,
+        "entity_name": "person",
+        "period_type": "calendar_year",
+        "period_value": declared["period"],
+        "geography_level": level,
+        "geography_id": area,
+        "geography_vintage": vintage,
+        "record_set_id": record_set,
+        "dimensions": list(pins),
+        "dimension_values": dict(pins),
+    }
+
+
+def self_employment_facts(inventory):
+    """The facts of the step's packages, by record set and cell, or None without any.
+
+    The ten packages come in one Chronicle change, so a feed that holds some of them is
+    refused, and so is one without lfst_hhindws. Each record set must hold exactly its
+    published cells, each an observation from the named source in the named unit.
+    """
+
+    ten, homes = self_employment_packages()
+    if not any(inventory.cells(name) for sets in ten.values() for name in sets):
+        return None
+    short = sorted(
+        package
+        for package, sets in {**ten, **homes}.items()
+        if not all(inventory.cells(name) for name in sets)
+    )
+    if short:
+        raise ValueError(
+            "The feed holds a part of the self-employment packages. Missing, or not "
+            f"whole: {short}."
+        )
+    facts = {}
+    for sets in ({**ten, **homes}).values():
+        for record_set, declared in sets.items():
+            cells = facts[record_set] = {
+                cell: inventory.one(record_set, dimensions=pins)
+                for cell, pins in declared["cells"].items()
+            }
+            if len(inventory.cells(record_set)) != len(cells):
+                raise ValueError(
+                    f"{record_set} holds more than its {len(cells)} cells."
+                )
+            for cell, fact in cells.items():
+                expected = _set_selector(record_set, declared, declared["cells"][cell])
+                if (
+                    _selector(fact, pin_key=False) != expected
+                    or fact["assertion"] != "observation"
+                    or (fact["observed_measure"]["unit"], fact["aggregation"]["method"])
+                    != declared["unit"]
+                ):
+                    raise ValueError(
+                        f"{record_set}'s cell {cell} isn't the reviewed observation."
+                    )
+    return facts
+
+
+def _survey_id(table, who, what, by):
+    return f"eurostat.{table}.cy{POLICY_YEAR}.{who}.{what}.{by}"
+
+
+def _survey_ages(who, what):
+    """The record set that counts self-employed people, or residents, by age."""
+
+    table = {"self_employed": "lfsa_egaps", "residents": "lfsa_pganws"}[what]
+    return _survey_id(table, who, what, "by_age")
+
+
+def _income_classes(activity, status="known"):
+    return (
+        f"inasti.self_employed_income_classes.cy{SELF_INCOME_YEAR}."
+        f"{activity}_activity.income_{status}"
+    )
+
+
+def reviewed_self_figures():
+    """The reviewed figures as exact fractions, by where the feed must hold them."""
+
+    figures = {}
+    for (sex, area), (working, everybody) in SELF_REGIONS.items():
+        employed = _survey_id("lfst_r_lfe2estat", sex, "self_employed", "by_region")
+        people = _survey_id("lfst_r_lfsd2pop", sex, "residents", "by_region")
+        figures |= {(employed, area): working, (people, area): everybody}
+    for home, (everybody, in_work, share) in SELF_HOMES.items():
+        for table, what, figure in (
+            ("lfst_hhindws", "residents", everybody),
+            ("lfst_hhindws", "employed", in_work),
+            ("lfst_hhsety", "self_employed_share", share),
+        ):
+            place = _survey_id(table, "female", what, "by_household_composition")
+            figures[place, home] = figure
+    study = f"fps_social_security.actuarial_study_2022.cy{SELF_STUDY_YEAR}."
+    for edge, amount in SELF_STUDY_EDGES.items():
+        figures[f"{study}class_edges", edge] = amount
+    for (activity, *edges), amount in SELF_STUDY_MEANS.items():
+        place = f"{study}{activity}_activity.mean_income_by_class"
+        figures[place, tuple(edges)] = amount
+    schedule = "inasti.self_employed_contribution_schedule."
+    for item, amount in SELF_THRESHOLDS.items():
+        place = f"{schedule}cy{SELF_INCOME_YEAR}.income_thresholds"
+        figures[place, item] = amount
+    coefficient = (
+        f"inasti.income_revaluation_coefficient.cy{POLICY_YEAR}."
+        f"reference_year_{SELF_INCOME_YEAR}"
+    )
+    figures[coefficient, SELF_INCOME_YEAR] = SELF_COEFFICIENT
+    return {place: Fraction(figure) for place, figure in figures.items()}
+
+
+def check_self_figures(facts):
+    """Refuse a feed with another figure than the reviewed ones, or sums that don't fit.
+
+    Eurostat rounds each count to 100 people, so a sum may miss its total by 50 for each
+    figure. INASTI's classes must add up exactly.
+    """
+
+    for (record_set, cell), figure in reviewed_self_figures().items():
+        found = _value(facts[record_set][cell])
+        if found != figure:
+            raise ValueError(
+                f"Reviewed figure {record_set} {cell} changed: {float(found)} instead "
+                f"of {float(figure)}."
+            )
+
+    def add_up(parts, total, slack, what):
+        if abs(sum(parts) - total) > slack * (len(parts) + 1):
+            raise ValueError(
+                f"{what} must add up to {float(total)}, not {float(sum(parts))}."
+            )
+
+    for column, what in enumerate(("self_employed", "residents")):
+        by_age = {
+            who: {
+                cell: _value(fact)
+                for cell, fact in facts[_survey_ages(who, what)].items()
+            }
+            for who in SURVEY_SEXES
+        }
+        for who, cells in by_age.items():
+            ages = [cells[code] for code in SURVEY_AGES.values()]
+            name = f"Eurostat's {what} by age, {who},"
+            add_up(ages, cells[SURVEY_ALL_AGES], 50, name)
+            if who in SEXES:
+                # The same people of 15 to 64, from the table by region.
+                total = Fraction(SELF_REGIONS[who, "BE"][column])
+                add_up(ages[:-1], total, 50, name)
+        for code, total in by_age["both_sexes"].items():
+            parts = [by_age[sex][code] for sex in SEXES]
+            add_up(parts, total, 50, f"Eurostat's {what} of both sexes, {code},")
+    for activity in SELF_BANDS:
+        cells = {
+            cell: _value(fact)
+            for cell, fact in facts[_income_classes(activity)].items()
+        }
+        total = cells.pop("all")
+        name = f"INASTI's classes of the {activity} activity"
+        add_up(list(cells.values()), total, 0, name)
+
+
+def region_factor(region, sex):
+    """A region's share of self-employed people over Belgium's, for one sex."""
+
+    def rate(area):
+        working, everybody = map(Fraction, SELF_REGIONS[sex, area])
+        return working / everybody
+
+    return rate(region) / rate("BE")
+
+
+def women_group_factors():
+    """Each group's job factor and main-work factor, among women of 25 to 49.
+
+    Eurostat prints people in work and the percentage of them who are self-employed.
+    The rest are counted as employees. Other mothers are all women less the two groups
+    that Eurostat prints, count by count. A factor is the group's rate over the rate of
+    all women.
+    """
+
+    def counts(home):
+        everybody, in_work, share = map(Fraction, SELF_HOMES[home])
+        working = in_work * share / 100
+        return everybody, in_work - working, working
+
+    total = counts("TOTAL")
+    groups = {group: counts(home) for group, home in WOMEN_HOMES.items()}
+    groups[OTHER_MOTHERS] = tuple(
+        whole - sum(parts)
+        for whole, *parts in zip(total, *groups.values(), strict=True)
+    )
+    return {
+        group: tuple(
+            (count / everybody) / (whole / total[0])
+            for count, whole in zip(others, total[1:], strict=True)
+        )
+        for group, (everybody, *others) in groups.items()
+    }
+
+
+def main_work_weight(region, group):
+    """What a national count of self-employed people is multiplied by in one cell."""
+
+    if group == "men":
+        return region_factor(region, "male")
+    factor = region_factor(region, "female")
+    if group == "women":
+        return factor
+    return factor * women_group_factors()[group][1]
+
+
+def class_split(activity, income):
+    """The share of a class's people below its cut.
+
+    People are spread evenly on each side of the cut. Then the class has the study's
+    mean, at the same relative place between its edges.
+    """
+
+    cut, lower, upper = SELF_CUTS[activity, income]
+    start, end = (Fraction(SELF_STUDY_EDGES[edge]) for edge in (lower, upper))
+    mean = Fraction(SELF_STUDY_MEANS[activity, lower, upper])
+    share = 1 + cut - 2 * (mean - start) / (end - start)
+    if not 0 < share < 1:
+        raise ValueError(f"The class {activity} {income} can't be split: {share}.")
+    return share
+
+
+def band_weight(activity, income, part):
+    """The share of a class's people that one band takes, or None for the whole class."""
+
+    if part is None:
+        return None
+    share = class_split(activity, income)
+    return share if part == "lower" else 1 - share
+
+
+def self_income_edges(activity, *, revalued=True):
+    """Each band's lower and upper edge: euros of 2025, or of 2022 as INASTI has them."""
+
+    factor = Fraction(SELF_COEFFICIENT) if revalued else 1
+    amounts = {
+        edge: Fraction(SELF_THRESHOLDS[item]) * factor
+        for edge, item in SELF_EDGES.items()
+    }
+    # The zero band's top is ours, so nothing brings it from one year to another.
+    amounts |= dict.fromkeys(("zero", "one_cent"), Fraction(SELF_ZERO_TOP))
+    edges = []
+    for income, part in SELF_BANDS[activity]:
+        lower, _, upper, _ = SELF_CLASSES[income]
+        start = Fraction() if lower is None else amounts[lower]
+        end = None if upper is None else amounts[upper]
+        if part is not None:
+            middle = start + (end - start) * SELF_CUTS[activity, income][0]
+            start, end = (start, middle) if part == "lower" else (middle, end)
+        edges.append((start, end))
+    return edges
+
+
+def job_row_selectors():
+    """What each of the 360 rows must read, by name.
+
+    Record sets and fact keys are left out. They come from the feed, and a fact must
+    match every other field too.
+    """
+
+    def roster(values):
+        return list(values) if len(values) > 1 else values[0]
+
+    selectors = {}
+    for region, (sex, label), (age, age_class, _, _, bands) in itertools.product(
+        REGIONS, JOB_SEXES.items(), JOB_AGES
+    ):
+        for quarter in JOB_QUARTERS:
+            selectors[job_employees_name(region, sex, age, quarter)] = {
+                "source_name": "rsz_employment_by_residence",
+                "source_measure_id": "employed_workers",
+                "source_concept": "rsz.employed_workers",
+                "entity_name": "person",
+                "period_type": "quarter",
+                "period_value": quarter,
+                "geography_level": "country",
+                "geography_id": "BE",
+                "geography_vintage": "current",
+                "dimensions": [
+                    "rsz.age_class",
+                    "rsz.residence_district",
+                    "rsz.residence_region",
+                    "rsz.sex",
+                ],
+                "dimension_values": {
+                    "rsz.age_class": age_class,
+                    "rsz.residence_district": roster(JOB_DISTRICTS[region]),
+                    "rsz.residence_region": region,
+                    "rsz.sex": label,
+                },
+            }
+        selectors[job_residents_name(region, sex, age)] = {
+            "source_name": "statbel_population_structure",
+            "source_measure_id": "people",
+            "source_concept": "statbel.population_structure.population",
+            "entity_name": "person",
+            "period_type": "calendar_year",
+            "period_value": POLICY_YEAR,
+            "geography_level": "nuts1",
+            "geography_id": region,
+            "geography_vintage": "NUTS_2024",
+            "dimensions": ["person.age_band", "person.sex"],
+            "dimension_values": {
+                "person.age_band": roster(bands),
+                "person.sex": sex,
+            },
+        }
+    return selectors
+
+
+def self_row_cells():
+    """What each of the 320 rows must read, by name: a selector, its facts and a weight.
+
+    ``members`` counts the facts. ``weight`` is exact, or None for a plain count. The
+    record sets of RSZ and Statbel are left out, as in job_row_selectors.
+    """
+
+    def cell(selector, weight=None):
+        rosters = [
+            value
+            for value in selector["dimension_values"].values()
+            if isinstance(value, list)
+        ]
+        members = math.prod(map(len, rosters))
+        return {"selector": selector, "members": members, "weight": weight}
+
+    jobs, cells = job_row_selectors(), {}
+    factors = women_group_factors()
+    for region, group, (age, *_) in itertools.product(REGIONS, WOMEN_HOMES, WOMEN_AGES):
+        for quarter in JOB_QUARTERS:
+            cells[women_employees_name(region, group, age, quarter)] = cell(
+                jobs[job_employees_name(region, "female", age, quarter)],
+                factors[group][0],
+            )
+        cells[women_residents_name(region, group, age)] = cell(
+            jobs[job_residents_name(region, "female", age)]
+        )
+    packages = {
+        record_set: declared
+        for sets in self_employment_packages()[0].values()
+        for record_set, declared in sets.items()
+    }
+
+    def survey(sex, what, ages):
+        record_set = _survey_ages(sex, what)
+        declared = packages[record_set]
+        codes = [SURVEY_AGES[age] for age in ages]
+        pins = {
+            **declared["cells"][codes[0]],
+            "age": sorted(codes) if len(codes) > 1 else codes[0],
+        }
+        return _set_selector(record_set, declared, pins)
+
+    for region, (group, age, sex, ages) in itertools.product(
+        REGIONS, main_work_groups()
+    ):
+        cells[main_work_name(region, group, age)] = cell(
+            survey(sex, "self_employed", ages), main_work_weight(region, group)
+        )
+        cells[main_work_residents_name(region, group, age)] = cell(
+            survey(sex, "residents", ages)
+        )
+    for activity, bands in SELF_BANDS.items():
+        record_set = _income_classes(activity)
+        declared = packages[record_set]
+        for band, (income, part) in enumerate(bands, start=1):
+            cells[self_income_name(activity, band)] = cell(
+                _set_selector(record_set, declared, declared["cells"][income]),
+                band_weight(activity, income, part),
+            )
+    return cells
+
+
+def _self_reads(row):
+    """What a row reads, in the terms of self_row_cells, and how it adds it up."""
+
+    operands = row.get("value_operands") or []
+    combined = row.get("value_operation") == "linear_combination"
+    selector, counted = dict(row["ledger_selector"]), row
+    if combined and len(operands) == 1:
+        (counted,) = operands
+        selector = _operand_selector(row, counted)
+    selector.pop("aggregate_fact_key", None)
+    if isinstance(record_sets := selector.get("record_set_id"), list):
+        if len(record_sets) == 1:
+            (selector["record_set_id"],) = record_sets
+    return {
+        **selector,
+        "value_operation": row.get("value_operation"),
+        "value_operands": len(operands),
+        "expected_member_count": counted.get("expected_member_count"),
+        "weight": counted.get("weight"),
+        "period": row.get("period"),
+        "period_match_policy": row.get("period_match_policy"),
+        "filter": row.get("filter"),
+        "observation_period": row.get("observation_period"),
+        "assertion_policy": row.get("assertion_policy"),
+    }
+
+
+def check_self_rows(references):
+    """Refuse a self-employment row that doesn't read its own cell, whole and once.
+
+    The kernels compare only units. A row could read another sex or age, a quarter
+    twice, residents for self-employed people, or carry another region's or group's
+    weight, and nothing else would stop it. The 306 rows come together, and so do the
+    14: a part of them is refused.
+    """
+
+    income = {SELF_INCOME_CONTRACT}
+    cells = self_row_cells()
+    for contracts in (SELF_LABELS.keys() - income, income):
+        rows = [
+            row
+            for row in references["target_references"]
+            if row["metadata"].get("contract_target_id") in contracts
+        ]
+        if not rows:
+            continue
+        expected = {
+            name: cell
+            for name, cell in cells.items()
+            if name.partition("__")[0] in contracts
+        }
+        names = Counter(row["name"] for row in rows)
+        wanted_names = Counter(list(expected))
+        if names != wanted_names:
+            one_side = sorted((names - wanted_names) + (wanted_names - names))
+            raise ValueError(
+                f"There must be exactly {len(expected)} rows of {sorted(contracts)}, "
+                f"not {len(rows)}. On one side only: {one_side[:3]}."
+            )
+        for row in rows:
+            cell = expected[row["name"]]
+            weight, members = cell["weight"], cell["members"]
+            operation = "sum" if members > 1 else None
+            wanted = {
+                **cell["selector"],
+                "value_operation": operation
+                if weight is None
+                else "linear_combination",
+                "value_operands": 0 if weight is None else 1,
+                "expected_member_count": members if members > 1 else None,
+                "weight": None if weight is None else float(weight),
+                "period": cell["selector"]["period_value"],
+                "period_match_policy": "exact",
+                "filter": None,
+                "observation_period": None,
+                "assertion_policy": "observed_only",
+            }
+            reads = _self_reads(row)
+            if "record_set_id" not in wanted:
+                # Only the feed can say it for RSZ and Statbel. Their facts must match
+                # every other field too.
+                reads.pop("record_set_id", None)
+            wrong = sorted(
+                field
+                for field in {*wanted, *reads}
+                if reads.get(field) != wanted.get(field)
+            )
+            if wrong:
+                raise ValueError(
+                    f"{row['name']} doesn't read its own cell. It differs in {wrong}."
+                )
+
+
+def _self_row(inventory, facts, weight=None, **fields):
+    """One row over these facts: their plain sum, or their sum times ``weight``."""
+
+    row = _job_row(facts, **fields)
+    if weight is not None:
+        selector = row.pop("ledger_selector")
+        row.pop("value_operation", None)
+        operand = {
+            # The nearest double to an exact fraction. Nothing else is rounded.
+            "weight": float(weight),
+            "label": ", ".join(row["name"].split("__")[1:]).replace("_", " "),
+            "dimension_values": selector.pop("dimension_values"),
+        }
+        if len(facts) > 1:
+            (selector["record_set_id"],) = selector["record_set_id"]
+            operand["expected_member_count"] = row.pop("expected_member_count")
+        else:
+            operand["aggregate_fact_key"] = selector.pop("aggregate_fact_key")
+        _combine(row, selector, [operand])
+    selector = (
+        row["ledger_selector"] if weight is None else _operand_selector(row, operand)
+    )
+    matched = sorted(f["aggregate_fact_key"] for f in _matching(inventory, selector))
+    if matched != sorted(fact["aggregate_fact_key"] for fact in facts):
+        raise ValueError(
+            f"{row['name']}'s selector matches {len(matched)} facts, not exactly its "
+            f"{len(facts)}."
+        )
+    return row
+
+
+def self_work_references(inventory, facts):
+    """The 306 rows that say who works: 150 for the first job draw, 156 for main work.
+
+    An employees row is RSZ's count of one region, age and quarter times the group's job
+    factor. A self-employed row is Eurostat's national count of one sex and age times
+    the region's factor and, for women of 25 to 49, the group's. The rows below the line
+    have no factor.
+    """
+
+    employees, residents = _job_employees(inventory), _job_residents(inventory)
+    active = SELF_STATUS == "active"
+    shared = {
+        "entity": "person",
+        "measure": "people",
+        "reference_set": "precal",
+        "status": SELF_STATUS,
+        "method_card": "BE-MC3",
+        "method_card_status": SELF_DECISION,
+        "measure_kind": "prepared_column",
+        **({"note": SELF_NOTE} if active else {"reason": SELF_REASON}),
+    }
+    jobs = {**shared, "family": "women_employee_rates"}
+    main = {**shared, "family": "main_work_rates", "category": "eurostat.labour_force"}
+    ages = {age: (age_class, bands) for age, age_class, _, _, bands in JOB_AGES}
+    factors = women_group_factors()
+    groups = list(itertools.product(REGIONS, WOMEN_HOMES, WOMEN_AGES))
+    rows = []
+
+    def add(members, weight=None, *, use, ageing, snapshot, **fields):
+        row = _self_row(inventory, members, weight, **fields)
+        row["metadata"].update(
+            {"precal_use": use, "ageing": ageing, "source_snapshot": snapshot}
+        )
+        rows.append(row)
+
+    for (region, group, (age, *_)), quarter in itertools.product(groups, JOB_QUARTERS):
+        add(
+            [
+                employees[quarter, JOB_SEXES["female"], ages[age][0], district]
+                for district in JOB_DISTRICTS[region]
+            ],
+            factors[group][0],
+            name=women_employees_name(region, group, age, quarter),
+            contract=WOMEN_EMPLOYEES_CONTRACT,
+            category="onss.employment",
+            use=WOMEN_EMPLOYEES_USE,
+            ageing=f"none: quarter-end stock, {quarter}",
+            snapshot=f"RSZ/ONSS women employees living in the region at the end of {quarter}",
+            **jobs,
+        )
+    for region, group, (age, *_) in groups:
+        add(
+            [residents[region, "female", band] for band in ages[age][1]],
+            name=women_residents_name(region, group, age),
+            contract=WOMEN_RESIDENTS_CONTRACT,
+            category="statbel.demography",
+            use=WOMEN_RESIDENTS_USE,
+            ageing=f"none: residents on 1 January {POLICY_YEAR}",
+            snapshot=f"Statbel women residents of the region on 1 January {POLICY_YEAR}",
+            **jobs,
+        )
+    survey = f"none: Eurostat's labour force survey of {POLICY_YEAR}"
+    cells = list(itertools.product(REGIONS, main_work_groups()))
+    for region, (group, age, sex, bands) in cells:
+        counted = facts[_survey_ages(sex, "self_employed")]
+        add(
+            [counted[SURVEY_AGES[band]] for band in bands],
+            main_work_weight(region, group),
+            name=main_work_name(region, group, age),
+            contract=MAIN_WORK_CONTRACT,
+            use=MAIN_WORK_USE,
+            ageing=survey,
+            snapshot="Eurostat's self-employed people in Belgium, by their main work",
+            **main,
+        )
+    for region, (group, age, sex, bands) in cells:
+        counted = facts[_survey_ages(sex, "residents")]
+        add(
+            [counted[SURVEY_AGES[band]] for band in bands],
+            name=main_work_residents_name(region, group, age),
+            contract=MAIN_WORK_RESIDENTS_CONTRACT,
+            use=MAIN_WORK_RESIDENTS_USE,
+            ageing=survey,
+            snapshot="Eurostat's population of Belgium in private households",
+            **main,
+        )
+    return rows
+
+
+def self_income_references(inventory, facts):
+    """The 14 income rows: INASTI's classes, three of them split in two.
+
+    People whose income INASTI doesn't know are in no row, so the known incomes stand
+    for them too.
+    """
+
+    active = SELF_INCOME_STATUS == "active"
+    texts = {"note": SELF_INCOME_NOTE} if active else {"reason": SELF_INCOME_REASON}
+    rows = []
+    for activity, bands in SELF_BANDS.items():
+        edges = self_income_edges(activity)
+        for band, ((income, part), (lower, upper)) in enumerate(
+            zip(bands, edges, strict=True), start=1
+        ):
+            row = _self_row(
+                inventory,
+                [facts[_income_classes(activity)][income]],
+                band_weight(activity, income, part),
+                name=self_income_name(activity, band),
+                contract=SELF_INCOME_CONTRACT,
+                category="inasti.self_employment",
+                entity="person",
+                measure="people",
+                family="self_employment_distribution",
+                reference_set="precal",
+                status=SELF_INCOME_STATUS,
+                method_card="BE-MC3",
+                method_card_status=SELF_INCOME_DECISION,
+                measure_kind="prepared_column",
+                **texts,
+            )
+            row["metadata"].update(
+                {
+                    "precal_use": SELF_INCOME_USE,
+                    "quantile_surface_resource": SURFACE_RESOURCE,
+                    "income_class": income,
+                    "class_part": part or "whole",
+                    "band_lower_eur": str(float(lower)),
+                    "band_upper_eur": "open" if upper is None else str(float(upper)),
+                    "ageing": (
+                        f"none: people counted on 31 December {SELF_INCOME_YEAR}. The "
+                        f"band's edges are in euros of {POLICY_YEAR}"
+                    ),
+                    "source_snapshot": (
+                        "INASTI's insured people with a known income on 31 December "
+                        f"{SELF_INCOME_YEAR}"
+                    ),
+                }
+            )
+            rows.append(row)
+    return rows
+
+
+def self_employment_references(inventory):
+    """The step's 320 rows and the facts behind them, or none and None without them."""
+
+    facts = self_employment_facts(inventory)
+    if facts is None:
+        return [], None
+    check_self_figures(facts)
+    rows = [
+        *self_work_references(inventory, facts),
+        *self_income_references(inventory, facts),
+    ]
+    check_self_rows({"target_references": rows})
+    return rows, facts
+
+
+def add_self_references(precal, labels, description, operations, rows):
+    """The pre-calibration parts, with the self-employment step's rows at the end.
+
+    All four come back unchanged when the step has no rows.
+    """
+
+    if not rows:
+        return precal, labels, description, operations
+    return (
+        [*precal, *rows],
+        {**labels, **SELF_LABELS},
+        # Without the unemployment step the text still says "identity and sums only".
+        description.replace(IDENTITY_SENTENCE, "No observation is carried.")
+        + SELF_SENTENCE,
+        list(dict.fromkeys([*operations, "linear_combination"])),
+    )
+
+
+def _self_tail(activity):
+    """The open band's tail, fitted to INASTI's last two classes, as for pay."""
+
+    last = SELF_INCOME_BANDS[activity]
+    tail = pay_tail()
+    tail["estimator"]["anchor_references"] = [
+        self_income_name(activity, band) for band in (last - 1, last)
+    ]
+    return tail
+
+
+def self_employment_bands_document():
+    """The yearly bands that a map of self-employment income would read."""
+
+    def bands(activity):
+        return [
+            {
+                "lower": float(lower),
+                "upper": None if upper is None else float(upper),
+                "reference": self_income_name(activity, band),
+            }
+            for band, (lower, upper) in enumerate(self_income_edges(activity), start=1)
+        ]
+
+    return {
+        "schema_version": 1,
+        "country": "be",
+        "generator": "tools/generate_be_target_references.py",
+        "status": SELF_INCOME_DECISION,
+        "description": (
+            "Yearly bands of self-employment income in euros of "
+            f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. No node reads "
+            "them yet: the step that maps what self-employed people earn isn't built "
+            "and waits for a decision (d4718). The income is after costs and social "
+            "contributions and before income tax. Counts stay in Chronicle."
+        ),
+        "surface_resource": SURFACE_RESOURCE,
+        "source_period": str(SELF_INCOME_YEAR),
+        "revaluation_coefficient": SELF_COEFFICIENT,
+        "revaluation_basis": (
+            f"INASTI's own coefficient for incomes of {SELF_INCOME_YEAR} in the "
+            f"provisional contributions of {POLICY_YEAR}. It follows prices, not the "
+            "real growth of incomes. It multiplies the four legal edges before a class "
+            "is cut."
+        ),
+        "zero_band": {
+            "upper_eur": SELF_ZERO_TOP,
+            "meaning": (
+                "INASTI counts a loss as zero. The map needs positive amounts, so the "
+                "first band stands for a recorded zero: every mapped amount up to its "
+                "top must be turned into zero."
+            ),
+        },
+        "unknown_income": (
+            "People whose income INASTI doesn't know are in no class. The classes of "
+            "the others stand for them."
+        ),
+        "activities": {
+            activity: {
+                "map_bands": {"bands": bands(activity)},
+                "tail": _self_tail(activity),
+            }
+            for activity in SELF_BANDS
+        },
+    }
+
+
+def _self_surface():
+    """What quantile_surfaces.json says of the 14 rows, with INASTI's own edges."""
+
+    def provenance(activity):
+        named = zip(
+            SELF_BANDS[activity],
+            self_income_edges(activity, revalued=False),
+            strict=True,
+        )
+        return [
+            {
+                "reference": self_income_name(activity, band),
+                "income_class": income,
+                "class_part": part or "whole",
+                "lower_edge": SELF_CLASSES[income][0],
+                "upper_edge": SELF_CLASSES[income][2],
+                "lower_eur": float(lower),
+                "upper_eur": None if upper is None else float(upper),
+            }
+            for band, ((income, part), (lower, upper)) in enumerate(named, start=1)
+        ]
+
+    return {
+        "status": SELF_INCOME_DECISION,
+        "activation": (
+            f"Parked: its references carry activation_status {SELF_PARKED}. The builder "
+            "refuses them while they are active, because no node maps these incomes."
+        ),
+        "ranked_entity": "person",
+        "unit": "eur_per_year",
+        "source_period": str(SELF_INCOME_YEAR),
+        "source": (
+            "INASTI's Statistics Service, final income of people insured as "
+            f"self-employed on 31 December {SELF_INCOME_YEAR}, and INASTI's schedule of "
+            "contributions for the same year, which gives the edges their amounts"
+        ),
+        "band_resource": SELF_BANDS_RESOURCE,
+        "splits": (
+            "Two classes of the side activity and one of the main activity are cut in "
+            "two, so that each has the relative mean of the same class in the actuarial "
+            "study of FPS Social Security. reference_inventory.json shows the shares."
+        ),
+        "band_provenance": {activity: provenance(activity) for activity in SELF_BANDS},
+    }
+
+
+def _self_evidence(facts):
+    """How the step's weights follow from the pinned facts, for the inventory."""
+
+    def read(record_set, *cells):
+        return [facts[record_set][cell] for cell in cells]
+
+    def keyed(*groups):
+        return _keyed(list(itertools.chain(*groups)), "aggregate_fact_key")
+
+    ten, homes = self_employment_packages()
+    regions = []
+    for sex, region in itertools.product(SEXES, REGIONS):
+        above = _survey_id("lfst_r_lfe2estat", sex, "self_employed", "by_region")
+        below = _survey_id("lfst_r_lfsd2pop", sex, "residents", "by_region")
+        regions.append(
+            {
+                "region": region,
+                "sex": sex,
+                "factor": float(region_factor(region, sex)),
+                "facts": keyed(read(above, "BE", region), read(below, "BE", region)),
+            }
+        )
+    by_home = "by_household_composition"
+    of_women = [
+        fact
+        for table, what in (
+            ("lfst_hhindws", "residents"),
+            ("lfst_hhindws", "employed"),
+            ("lfst_hhsety", "self_employed_share"),
+        )
+        for fact in read(_survey_id(table, "female", what, by_home), *SELF_HOMES)
+    ]
+    study = f"fps_social_security.actuarial_study_2022.cy{SELF_STUDY_YEAR}."
+    splits = []
+    for (activity, income), (cut, *edges) in SELF_CUTS.items():
+        means = f"{study}{activity}_activity.mean_income_by_class"
+        splits.append(
+            {
+                "activity": activity,
+                "income_class": income,
+                "cut": f"{cut.numerator}/{cut.denominator} of the class's width",
+                "share_below_cut": float(class_split(activity, income)),
+                "facts": keyed(
+                    read(f"{study}class_edges", *edges), read(means, tuple(edges))
+                ),
+            }
+        )
+    classes = {}
+    for activity, bands in SELF_BANDS.items():
+        known = {
+            cell: _value(fact)
+            for cell, fact in facts[_income_classes(activity)].items()
+        }
+        (unknown,) = facts[_income_classes(activity, "unknown")].values()
+        (before, _), (last, _) = bands[-2:]
+        lower, upper = (
+            float(SELF_THRESHOLDS[SELF_EDGES[SELF_CLASSES[income][0]]])
+            for income in (before, last)
+        )
+        classes[activity] = {
+            "known_incomes": float(known["all"]),
+            "unknown_incomes": float(_value(unknown)),
+            "tail_exponent": round(
+                math.log(float((known[before] + known[last]) / known[last]))
+                / math.log(upper / lower),
+                6,
+            ),
+        }
+    return {
+        "packages": {
+            package: sum(len(declared["cells"]) for declared in sets.values())
+            for package, sets in {**ten, **homes}.items()
+        },
+        "rounding": (
+            "Every factor and share is worked out as an exact fraction. A row's weight "
+            "is the nearest double to it. Nothing else is rounded."
+        ),
+        "formulas": {
+            "region_factor": (
+                "self-employed people over everybody of 15 to 64 in the region, over "
+                "the same rate in Belgium, for one sex. It applies at every age"
+            ),
+            "group_factors": (
+                "women of 25 to 49. Self-employed people are those in work times the "
+                "published percentage, and employees are the rest of those in work. "
+                "Other mothers are all women less the two printed groups, count by "
+                "count. A factor is the group's rate over that of all women"
+            ),
+            "class_split": (
+                "1 + cut - 2 x (mean - lower edge) / (upper edge - lower edge), with "
+                "the study's mean and edges"
+            ),
+        },
+        "region_factors": regions,
+        "group_factors": {
+            "groups": {
+                group: {"job_factor": float(job), "main_work_factor": float(main)}
+                for group, (job, main) in women_group_factors().items()
+            },
+            "facts": keyed(of_women),
+        },
+        "class_splits": splits,
+        "income_classes": classes,
+        "read_by_no_row": (
+            "The packages also hold men's percentages by household, women by the age of "
+            "their youngest child, the study's figures by sex, and people whose income "
+            "INASTI doesn't know. No row and no weight reads them."
+        ),
+    }
+
+
 def _people_with_pay_operands(inventory):
     """T7's cells at the wage surface's quarter: what they share, then operands.
 
@@ -4663,6 +6141,16 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             inventory,
         )
     )
+    self_rows, self_facts = self_employment_references(inventory)
+    precal, precal_labels, description["precal"], precal_operations = (
+        add_self_references(
+            precal,
+            precal_labels,
+            description["precal"],
+            precal_operations,
+            self_rows,
+        )
+    )
     for reference_set, rows, labels, operations in (
         (
             "calibration",
@@ -4708,10 +6196,17 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
     )
     documents[SURFACE_RESOURCE] = _surface_document(wage_rows, pension_rows, pensions)
     documents[EARNINGS_RESOURCE] = earnings_bands_document()
+    if self_rows:
+        documents[SURFACE_RESOURCE]["self_employment"] = _self_surface()
+        documents[SELF_BANDS_RESOURCE] = self_employment_bands_document()
     surfaces = _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions)
     documents["reference_inventory.json"] = _inventory(
         inventory, pairs, documents, feed_pin, members, communes, surfaces
     )
+    if self_rows:
+        documents["reference_inventory.json"]["self_employment"] = _self_evidence(
+            self_facts
+        )
     return documents
 
 

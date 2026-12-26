@@ -741,3 +741,438 @@ def test_the_command_writes_one_new_file(tmp_path, capsys):
     help_text = capsys.readouterr().out
     assert "isn't an output of the graph" in help_text
     assert "people on be.family_benefits" in help_text
+
+
+# ---------------------------------------------------------------------------
+# While the build says who is self-employed as main work
+# ---------------------------------------------------------------------------
+
+MAIN = "self_employed_main_work"
+GAP = "under_25_wallonia_less_brussels"
+BLIND = "V_women"
+SUPPLY = [f"supply_{name.removeprefix('cell_')}" for name in MARKS if "cell_" in name]
+
+
+def _who(person):
+    """The same people in such a build. Nobody mainly works for themselves yet."""
+    count = np.arange(len(person))
+    return person.assign(
+        **{MAIN: False},
+        take_up_seed=count / len(person),
+        source_household_id=person["person_household_id"].astype(str),
+    )
+
+
+def test_every_mark_says_what_it_is():
+    found = report.unemployment_report(
+        *_arguments(_who(_people())), internal=True, state="who"
+    )
+    marks = found["marks"]
+    more = ["main_work_and_flag", "job_and_main_work", "pool_as_declared"]
+    assert sorted(marks) == sorted([*MARKS, *SUPPLY, *more, GAP, BLIND])
+    kinds = {kind: set() for kind in ("aim", "test", "check")}
+    for name, mark in marks.items():
+        kinds[mark["kind"]].add(name)
+    assert kinds["test"] == {*MARKS[4:8], BLIND}
+    # The draws or the fit read these, so a pass is no evidence for the rule.
+    assert kinds["aim"] == {*MARKS[:4], *(name for name in MARKS if "cell_" in name)}
+    assert {GAP, *SUPPLY, *more, *MARKS[8:11]} == kinds["check"]
+    assert found["state"] == "who" and found["blind_test"].startswith(BLIND)
+    assert "case V" in found["case_v"]
+    # Nothing of this is in the report of a build without that step.
+    plain = _report(_people())
+    more = {"state", "case_v", "blind_test", "least_supply_over_demand"}
+    assert more <= found.keys() and not more & plain.keys()
+    assert not any("kind" in mark for mark in plain["marks"].values())
+
+
+def _arguments(person):
+    return person, person["weight_before"], person["weight_after"]
+
+
+def test_main_worker_payment_is_refused():
+    person = _who(_people())
+    marks = _report(person)["marks"]
+    for name in ("main_work_and_flag", "job_and_main_work", "pool_as_declared"):
+        assert (marks[name]["model"], marks[name]["passed"]) == (0, True)
+    for flag in (SEEKER, OTHER):
+        for group in (2, 4):
+            paid = person.copy()
+            row = _first(paid, flag)
+            paid.loc[row, MAIN] = True
+            paid.loc[row, "unemployment_pool_group"] = group
+            for internal in (True, False):
+                with pytest.raises(ValueError, match="main work .* is paid unemploy"):
+                    _report(paid, internal)
+    # Somebody with a Belgian job doesn't mainly work for themselves.
+    both = person.copy()
+    both.loc[_first(both, "has_belgian_job"), MAIN] = True
+    mark = _report(both)["marks"]["job_and_main_work"]
+    assert (mark["model"], mark["passed"]) == (1, False)
+    assert mark["then"] == "Stop: a code fault."
+
+
+@pytest.mark.parametrize(
+    ("changes", "group"),
+    [
+        ({"has_belgian_job": False, "usual_weekly_hours": 0.0}, 2),
+        ({"has_belgian_job": False, "weeks_looking_for_work": 3}, 1),
+        ({"has_belgian_job": False}, 4),
+        ({"has_belgian_job": False, "usual_weekly_hours": 0.0, "age": 24}, 4),
+        ({"has_belgian_job": False, "usual_weekly_hours": 0.0, MAIN: True}, 4),
+        ({"usual_weekly_hours": 0.0}, 4),
+        (
+            {
+                "has_belgian_job": False,
+                "usual_weekly_hours": 0.0,
+                "enrolled_full_time": True,
+            },
+            4,
+        ),
+        (
+            {
+                "has_belgian_job": False,
+                "usual_weekly_hours": 0.0,
+                "labour_force_status": "retired",
+            },
+            4,
+        ),
+        (
+            {
+                "has_belgian_job": False,
+                "usual_weekly_hours": 0.0,
+                "labour_force_status": "unemployed",
+                "age": 24,
+            },
+            3,
+        ),
+    ],
+)
+def test_the_pool_is_worked_out_again(changes, group):
+    """A worker of 40 with other answers. Another group than theirs is a fault."""
+    person = _who(_people(workers=100))
+    row = _first(person, "has_belgian_job")
+    for column, value in changes.items():
+        person.loc[row, column] = value
+    for stated in (1, 2, 3, 4):
+        person.loc[row, "unemployment_pool_group"] = stated
+        mark = _report(person)["marks"]["pool_as_declared"]
+        assert mark["model"] == (stated != group) and mark["passed"] is (
+            stated == group
+        )
+
+
+def _young_shares(person, shares):
+    """Move weight after the fit, so that these shares of jobseekers are under 25."""
+    after = person["weight_after"].copy()
+    homes = person["person_household_id"]
+    for region, share in shares.items():
+        here = person[SEEKER] & (person["region_nuts1"] == region)
+        young = here & (person["age"] < 25)
+        whole = after[here].sum()
+        for group, part in ((young, share), (here & ~young, 1 - share)):
+            factor = part * whole / after[group].sum()
+            after = after.where(~homes.isin(homes[group]), after * factor)
+    return person.assign(weight_after=after)
+
+
+def test_wallonia_brussels_under_25_gap():
+    """ONEM's two shares, both parts of Wallonia together, and half of their gap."""
+    wallonia = (11_539.25 + 89) / (119_536.08 + 1_320.83)
+    brussels = 2_156.42 / 61_303
+    gap = wallonia - brussels
+    assert 100 * gap == pytest.approx(6.103860112, abs=1e-9)
+    person = _who(_people())
+
+    def mark(low, high, people=person, internal=True):
+        found = _report(_young_shares(people, {"BE1": low, "BE3": high}), internal)
+        return found["marks"][GAP]
+
+    exact = mark(brussels, wallonia)
+    assert exact["published"] == pytest.approx(100 * gap)
+    assert exact["limit"] == pytest.approx(3.051930056, abs=1e-9)
+    assert exact["distance"] == pytest.approx(0, abs=1e-9)
+    # Exactly on the limit passes, on both sides, and a little more misses.
+    for sign in (1, -1):
+        on = mark(brussels, brussels + gap * (1 + sign / 2))
+        assert on["distance"] == pytest.approx(on["limit"]) and on["passed"] is True
+        beyond = mark(brussels, brussels + gap * (1 + sign * 0.501))
+        assert beyond["passed"] is False
+    # A flat gap and a reversed one miss.
+    assert mark(0.05, 0.05)["passed"] is mark(0.08, 0.05)["passed"] is False
+    # The German-speaking Community counts as Wallonia.
+    german = person[SEEKER] & (person["community_code"] == "german")
+    fewer = person.copy()
+    fewer.loc[german & (fewer["age"] == 20), "age"] = 30
+    fewer.loc[german, "unemployment_pool_group"] = 2
+    before, after = (_report(table)["marks"][GAP]["model"] for table in (person, fewer))
+    lost = 100 * (GERMAN / JOBSEEKERS["BE3"]) * AGES[20]
+    assert before == pytest.approx(0, abs=1e-9)
+    assert after == pytest.approx(-lost)
+
+    # Without jobseekers in one of the two there is no verdict.
+    empty = person.copy()
+    empty.loc[empty["region_nuts1"] == "BE1", SEEKER] = False
+    empty[FINAL] = empty[SEEKER] | empty[OTHER]
+    none = _report(empty)["marks"][GAP]
+    assert (none["model"], none["passed"]) == ("not measured", None)
+
+    # It is a known miss and says so. The old test of living alone stays beside it.
+    assert exact["kind"] == "check"
+    assert exact["known"].startswith("A known miss, not a blind test")
+    assert _report(person)["marks"]["living_alone"]["limit"] == 5
+    public = mark(0.05, 0.05, internal=False)
+    assert public["model"] == public["distance"] == "withheld"
+    assert public["passed"] is False
+
+
+#: ONEM's shares living alone among women: 50 and over, and 25 to 49.
+OLDER, YOUNGER = 11_694 / 38_039, 13_852 / 75_995
+
+
+def _living_alone(person):
+    return ~person["person_household_id"].duplicated(keep=False)
+
+
+def _women(person, old):
+    """Women among jobseekers, of 50 to 64 or of 25 to 49."""
+    ages = person["age"].between(*((50, 64) if old else (25, 49)))
+    return person[SEEKER] & (person["sex"] == "female") & ages
+
+
+def _alone_shares(person, older, younger):
+    """Move weight after the fit, so that these shares of the two groups live alone."""
+    after, homes = person["weight_after"].copy(), person["person_household_id"]
+    single = _living_alone(person)
+    for old, share in ((True, older), (False, younger)):
+        group = _women(person, old)
+        whole = after[group].sum()
+        for part, wanted in ((group & single, share), (group & ~single, 1 - share)):
+            factor = wanted * whole / after[part].sum()
+            after = after.where(~homes.isin(homes[part]), after * factor)
+    return person.assign(weight_after=after)
+
+
+def test_women_living_alone_by_age_verdict():
+    """The limit is half of ONEM's gap. The verdict stands though the gap is withheld."""
+    gap = OLDER - YOUNGER
+    person = _who(_people())
+
+    def mark(older, younger=YOUNGER, internal=True):
+        found = _report(_alone_shares(person, older, younger), internal)["marks"][BLIND]
+        # A few rows stand behind each age group, so no kind of report gives the gap.
+        assert found["model"] == found["distance"] == "withheld"
+        return found
+
+    # The other payments' only woman is 45 and lives alone. If she counted, this missed.
+    exact = mark(OLDER)
+    assert exact["passed"] is True and "then" not in exact
+    assert exact["published"] == pytest.approx(12.514618, abs=5e-7)
+    assert exact["limit"] == pytest.approx(6.257309, abs=5e-7)
+    # Exactly on the limit passes, on both sides, and a little more misses.
+    for sign in (1, -1):
+        assert mark(YOUNGER + gap * (1 + sign / 2))["passed"] is True
+        assert mark(YOUNGER + gap * (1 + sign * 0.501))["passed"] is False
+    for internal in (True, False):
+        flat, reversed_gap = mark(0.2, 0.2, internal), mark(0.2, 0.3, internal)
+        assert flat["passed"] is reversed_gap["passed"] is False
+        assert "case V" in flat["then"] and "no breakdown" in flat["then"]
+
+
+@pytest.mark.parametrize("old", [True, False])
+@pytest.mark.parametrize("internal", [True, False])
+def test_the_blind_test_without_a_group_has_no_verdict(old, internal):
+    """With nobody in an age group, or with nobody who has a weight after the fit."""
+    person = _who(_people())
+    group = _women(person, old)
+    nobody = person.copy()
+    nobody.loc[group, SEEKER] = False
+    nobody[FINAL] = nobody[SEEKER] | nobody[OTHER]
+    homes = person["person_household_id"]
+    weightless = person.copy()
+    weightless.loc[homes.isin(homes[group]), "weight_after"] = 0.0
+    for table in (nobody, weightless):
+        mark = _report(table, internal)["marks"][BLIND]
+        assert (mark["model"], mark["distance"]) == ("not measured", None)
+        assert mark["passed"] is None and "then" not in mark
+
+
+def _at_the_edges(person):
+    """Women at the first or the last age of each group, and the youngest at 24.
+
+    Those at the last age live in Flanders, where more jobseekers are alone here. So
+    the shares move if one of the four ages is left out, or if 24 is counted.
+    """
+    person = person.copy()
+    flanders = person["region_nuts1"] == "BE2"
+    for old, (first, last) in ((True, (50, 64)), (False, (25, 49))):
+        group = _women(person, old)
+        person.loc[group & ~flanders, "age"] = first
+        person.loc[group & flanders, "age"] = last
+    person.loc[person[SEEKER] & (person["age"] == 20), "age"] = 24
+    more = person[SEEKER] & flanders & _living_alone(person)
+    person.loc[more, "weight_after"] *= 3
+    return person
+
+
+def test_the_blind_tests_gap_needs_1000_people_in_each_group(large_who):
+    table = _at_the_edges(large_who)
+    mark = _report(_alone_shares(table, OLDER + 0.01, YOUNGER))["marks"][BLIND]
+    assert mark["model"] == pytest.approx(100 * (OLDER + 0.01 - YOUNGER))
+    assert mark["distance"] == pytest.approx(1) and mark["passed"] is True
+    for old in (True, False):
+        for together, withheld in ((499, True), (500, False)):
+            few = table
+            for single, keep in ((True, 500), (False, together)):
+                group = _women(few, old) & (_living_alone(few) == single)
+                few = _small(few, group, keep)
+            assert _women(few, old).sum() == 500 + together
+            mark = _report(_alone_shares(few, OLDER, YOUNGER))["marks"][BLIND]
+            assert mark["passed"] is True
+            assert (mark["model"] == "withheld") is withheld
+            assert (mark["distance"] == "withheld") is withheld
+
+
+def test_no_output_holds_the_parts_of_the_blind_test(large_who, tmp_path, capsys):
+    """No share, and no number of women or of people alone by age, in either file."""
+    person = large_who.copy()
+    young = person[SEEKER] & (person["age"] < 25) & _living_alone(person)
+    person.loc[young, "weight_after"] *= 2
+    person = _alone_shares(person, 0.3012, 0.1789)
+    seekers, single = person[SEEKER], _living_alone(person)
+    women = seekers & (person["sex"] == "female")
+    secret = []
+    for first, last in ((18, 24), (25, 49), (50, 64)):
+        band = person["age"].between(first, last)
+        groups = (women & band, women & band & single, seekers & band & single)
+        secret += [float(group.sum()) for group in groups]
+        for name in ("weight_before", "weight_after"):
+            sums = [person.loc[group, name].sum() for group in groups]
+            everybody = person.loc[seekers & band, name].sum()
+            shares = [sums[1] / sums[0], sums[2] / everybody]
+            secret += [*sums, *(100 * share for share in shares)]
+            # Before the fit all shares are ONEM's own, which the report prints.
+            if name == "weight_before":
+                del secret[-2:]
+    assert 30.12 in np.round(secret, 9) and 17.89 in np.round(secret, 9)
+
+    path = tmp_path / "people.parquet"
+    person.to_parquet(path)
+    for kind in ("--internal", None):
+        out = tmp_path / f"{kind}.json"
+        report.main([str(path), "--out", str(out), *([kind] if kind else [])])
+        assert tuple(capsys.readouterr()) == ("", "")
+        found = json.loads(out.read_text())
+        numbers = [
+            value
+            for value in _numbers(found).values()
+            if isinstance(value, float | int) and not isinstance(value, bool)
+        ]
+        assert len(numbers) > 50
+        for value in secret:
+            assert not np.isclose(numbers, value, rtol=1e-9, atol=0).any(), value
+            # As a fraction, or as the share of those who don't live alone.
+            for other in (value / 100, 100 - value):
+                assert not np.isclose(numbers, other, rtol=1e-9, atol=0).any(), other
+        mark = found["marks"][BLIND]
+        names = {"label", "model", "published", "distance", "limit", "unit", "passed"}
+        assert mark.keys() == {*names, "source", "note", "kind"}
+        assert mark["passed"] is True
+        if kind:
+            assert mark["model"] == pytest.approx(12.23)
+
+
+def test_seventh_pool_is_the_remainder():
+    """The first six draws take their winners out of it before it is measured."""
+    person = _who(_people(workers=100))
+    found = _report(person)
+    # Everybody in this country's pool is paid. The woman with the other payment also
+    # stands in the pool of her own region and sex, whose draw doesn't take her.
+    women = JOBSEEKERS["BE2"] * (1 - MEN)
+    supply = {"supply_be2_female": (women + OTHERS) / women}
+    for name in SUPPLY:
+        assert found["marks"][name]["model"] == pytest.approx(supply.get(name, 1))
+        assert found["marks"][name]["passed"] is True
+    # Counting the first winners again would give more than eight times the demand.
+    row = person.index[person[OTHER]][0]
+    person.loc[row, "weight_before"] = OTHERS / 2
+    found = _report(person)
+    mark = found["marks"]["supply_others"]
+    wanted = found["cells"]["others"]["before"]["wanted"]
+    assert mark["model"] == pytest.approx(OTHERS / 2 / wanted) and mark["model"] < 0.51
+    assert mark["passed"] is False and mark["then"].startswith("Stop: too few people")
+    least = found["least_supply_over_demand"]
+    assert (least["cell"], least["ratio"]) == ("others", mark["model"])
+    # The other six keep their supply.
+    assert all(found["marks"][name]["passed"] for name in SUPPLY[:6])
+
+
+def test_half_weight_in_every_cell():
+    person = _who(_people(workers=100))
+    marks = _report(person)["marks"]
+    grown = person["age"].between(18, 64)
+    for region, sex in RESIDENTS:
+        inside = _grown_in(person, region, sex)
+        mark = marks[f"cell_{region.lower()}_{sex}"]
+        assert mark["limit"] == person.loc[inside, "weight_before"].max() / 2
+        assert (mark["kind"], mark["passed"]) == ("aim", True)
+    assert marks["cell_others"]["limit"] == person.loc[grown, "weight_before"].max() / 2
+
+
+@pytest.fixture(scope="module")
+def large_who(large):
+    return _who(large)
+
+
+def test_a_public_report_has_no_breakdown_of_recipients(large_who):
+    """An old miss (case V) stays in force. The verdicts and the aims stay too."""
+    full, public = _report(large_who), _report(large_who, internal=False)
+    for name, mark in full["marks"].items():
+        assert public["marks"][name]["passed"] is mark["passed"]
+        assert public["marks"][name]["kind"] == mark["kind"]
+    for name in (*MARKS[4:8], GAP, BLIND):
+        assert full["marks"][name]["model"] != "withheld"
+        assert public["marks"][name]["model"] == "withheld"
+        assert public["marks"][name]["distance"] == "withheld"
+        assert public["marks"][name]["published"] == full["marks"][name]["published"]
+    for name in MARKS[:4]:
+        assert public["marks"][name]["model"] == full["marks"][name]["model"]
+    printed = public["without_a_mark"]
+    whole = printed.pop("everybody_paid_before_calibration")
+    assert whole["people"] == pytest.approx(326_794)
+    figures = {
+        path: value
+        for path, value in _numbers(printed).items()
+        if path[-1] in ("people", "percent")
+    }
+    assert len(figures) > 20 and set(figures.values()) == {"withheld"}
+    # Without the step the same table still shows them.
+    plain = _report(large_who.drop(columns=MAIN), internal=False)
+    assert plain["marks"]["under_25"]["model"] != "withheld"
+
+
+def test_copies_of_one_person_are_one_surveyed_person(large_who):
+    """A thousand copies of each household are few people, whatever the rows say."""
+    homes = (large_who["person_household_id"] - 1) // 1_000
+    place = large_who.groupby("person_household_id").cumcount()
+    copies = large_who.assign(
+        source_household_id=homes.astype(str), take_up_seed=place / 10
+    )
+    found = _report(copies, internal=False)
+    assert found["marks"]["everybody_paid"]["model"] == "withheld"
+    shown = _report(large_who, internal=False)
+    assert shown["marks"]["everybody_paid"]["model"] != "withheld"
+    # The blind test's gap counts them the same way, in the internal report too.
+    gaps = [_report(table)["marks"][BLIND]["model"] for table in (large_who, copies)]
+    assert gaps[0] != "withheld" and gaps[1] == "withheld"
+
+
+def test_that_state_needs_its_columns():
+    person = _who(_people())
+    for column in ("take_up_seed", "source_household_id"):
+        with pytest.raises(ValueError, match=f"has no .'{column}'"):
+            _report(person.drop(columns=column))
+    with pytest.raises(ValueError, match="The state should be 'who'"):
+        report.unemployment_report(*_arguments(_people()), state="who")
+    with pytest.raises(ValueError, match="The state should be 'off'"):
+        report.unemployment_report(*_arguments(person), state="off")

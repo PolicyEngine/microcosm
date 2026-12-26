@@ -28,6 +28,7 @@ from microcosm.frame.transport import derive_transport_seed
 from microcosm.graph import compile_graph
 from microcosm.graph.kernel import ArtifactValue, NumericScope
 from test_support.microcosm_build import be_pensions_on as on
+from test_support.microcosm_build import be_self_employment_on as self_on
 from test_support.microcosm_build.be_unemployment_on import (
     turn_unemployment_on,
     unemployment_facts,
@@ -349,3 +350,170 @@ def test_the_support_roster_goes_on_to_the_us_pension_record(made):
         "nonfarm_self_employment_income",
         "us_pension_record",
     }
+
+
+# ---------------------------------------------------------------------------
+# With the draw of main self-employment on top
+# ---------------------------------------------------------------------------
+
+#: The pension step off, then who has a pension, then their amounts and tax.
+PENSION_STATES = {"off": {}, "receipt": {"pensions": True}}
+PENSION_STATES["tax"] = {"pensions": True, "amounts": True}
+
+
+@pytest.fixture(scope="module", params=PENSION_STATES)
+def with_self(request, tmp_path_factory):
+    """The documents read and made with that draw on, for one state of pensions."""
+    with pytest.MonkeyPatch.context() as patch:
+        path = tmp_path_factory.mktemp("self")
+        options = PENSION_STATES[request.param]
+        changed = self_on.turn_self_employment_on(patch, path, **options)
+        return request.param, deepcopy(changed), builder.documents()
+
+
+def test_self_employment_all_pension_states(with_self):
+    state, changed, made = with_self
+    graph = made["transport_graph.json"]
+    ids = [row["id"] for row in graph["nodes"]]
+    start = ids.index(self_on.JOB_NODES[0])
+    steps = [*self_on.JOB_NODES, *self_on.SELF_NODES]
+    steps += [*([] if state == "off" else PENSIONS), *UNEMPLOYMENT]
+    assert ids[start : start + len(steps) + 1] == [*steps, "be.targets.prepare"]
+    assert builder.calibration_ancestors(graph).issuperset(steps)
+    assert "self_employed_main_work" in _reads(graph, POOL)
+    assert (PENSION in _reads(graph, POOL)) == (state != "off")
+
+    # Who works for themselves serves the pool only. No income node reads it.
+    readers = {
+        row["id"]
+        for row in graph["nodes"]
+        if ("person", "self_employed_main_work") in builder.cells_read(row)
+    }
+    assert readers == {POOL}
+    # US profit goes into the job step's flags and the normalizer, and nowhere else.
+    profit = {column for _, column in (builder.NONFARM, builder.FARM)}
+    profit |= {f"{column}_cents" for column in profit}
+    readers = {
+        row["id"]
+        for row in graph["nodes"]
+        if profit.intersection(column for _, column in builder.cells_read(row))
+    }
+    assert readers == {"be.jobs.flags", "be.money.normalize"}
+
+    flags = _node(graph, "be.work.flags")
+    declared = json.loads(flags["params"]["declaration"])["columns"]
+    written = {row["column"]: row["expression"] for row in declared}
+    assert written[builder.CREDIT_CONDITIONS] is False
+    assert (builder.HAS_PROFIT in written) == (state == "tax")
+    assert written.get(builder.HAS_PROFIT, False) is False
+
+
+def test_the_whole_graph_compiles_with_every_step(with_self):
+    state, changed, made = with_self
+    if state == "off":
+        pytest.skip("test_be_unemployment compiles this one.")
+    order = list(compile_graph(on.compose(changed, made)).order)
+    places = [
+        order.index(name)
+        for name in (
+            "be.jobs.choose_women",
+            "be.jobs.choose",
+            "be.self.choose",
+            *UNEMPLOYMENT,
+            "be.calibrate",
+            "be.work.flags",
+        )
+    ]
+    assert places == sorted(places)
+
+
+SELF_RUNS = {
+    "off": ["no_ageing", "no_pension_receipt", "reference_pay_251", "q4_classes"],
+    "receipt": ["no_ageing", "no_pension_receipt", "receipt_by_age"],
+    "tax": ["no_pension_receipt", "receipt_by_age", "pension_credits_off"],
+}
+
+
+@pytest.mark.parametrize("state", PENSION_STATES)
+def test_every_run_keeps_the_draw_and_no_profit(monkeypatch, tmp_path, state):
+    self_on.turn_self_employment_on(monkeypatch, tmp_path, **PENSION_STATES[state])
+    main = builder.documents()
+    made = {run: builder.run_documents(run) for run in SELF_RUNS[state]}
+    made |= {run: builder.job_run_documents(run) for run in builder.JOB_RUNS}
+    for run, documents in made.items():
+        graph = {**main, **documents}["transport_graph.json"]
+        flags = _node(graph, "be.work.flags")
+        reads = _reads(graph, "be.work.flags")
+        assert not reads & {"farm_self_employment_income", builder.NONFARM[1]}, run
+        declared = flags["params"]["declaration"]
+        assert '"age"' in declared
+        assert '"farm_self_employment_income"' not in declared
+        assert _node(graph, "be.encode.work") == _node(
+            main["transport_graph.json"], "be.encode.work"
+        )
+
+
+def test_a_run_that_restores_an_old_node_is_refused(monkeypatch, tmp_path):
+    """The check after a run's replacement is its own, not the main run's."""
+    old_choice = builder.job_choice_node()
+    old_flags = builder.work_flags_node(2025, "none", pensions=True)
+    self_on.turn_self_employment_on(monkeypatch, tmp_path, pensions=True)
+    builder.documents()
+    money, pool = builder.money_node, builder.job_pool_node
+    monkeypatch.setattr(
+        builder,
+        "money_node",
+        lambda declared, resource=builder.MONEY: (
+            old_flags
+            if resource == builder.MONEY_HOLD_FIXED
+            else money(declared, resource)
+        ),
+    )
+    with pytest.raises(ValueError, match="be.work.flags isn't that state's own"):
+        builder.run_documents("no_ageing")
+    monkeypatch.setattr(
+        builder,
+        "job_pool_node",
+        lambda run="main": pool(run) if run == "main" else old_choice,
+    )
+    with pytest.raises(ValueError, match="the job and self-employment nodes are"):
+        builder.job_run_documents("merged_classes")
+
+
+def _bytes(document):
+    return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+def test_off_restores_the_old_graph(monkeypatch, tmp_path):
+    """Off, who, off gives the first bytes back, from the files that main() wrote."""
+    name = "axiom_input_closure.json"
+    packaged = (builder.BE / name).read_text()
+    served = turn_unemployment_on(monkeypatch, tmp_path)
+    first = builder.documents()
+    assert set(first) == {"transport_graph.json", "concept_mapping.json"}
+
+    self_on.add_work_rows(served)
+    who = builder.documents()
+    assert set(who) == {*first, name}
+    assert all(_bytes(who[other]) != _bytes(first[other]) for other in first)
+    assert _bytes(who[name]) != packaged
+
+    # main() writes over the closure that the next run reads.
+    served["axiom_input_closure"] = json.loads(_bytes(who[name]))
+    assert _bytes(builder.documents()[name]) == _bytes(who[name])
+    self_on.park(served)
+    off = builder.documents()
+    assert set(off) == {*first, name}
+    assert _bytes(off[name]) == packaged
+    assert {other: _bytes(off[other]) for other in first} == {
+        other: _bytes(first[other]) for other in first
+    }
+
+    # A package that loses the rows altogether gets its closure back, too.
+    rows = served["precal_references"]["target_references"]
+    kept = [row for row in rows if not self_on.is_work_row(row)]
+    assert len(rows) - len(kept) == 306
+    served["precal_references"]["target_references"] = kept
+    assert _bytes(builder.documents()[name]) == packaged
+    served["axiom_input_closure"] = json.loads(packaged)
+    assert set(builder.documents()) == set(first)

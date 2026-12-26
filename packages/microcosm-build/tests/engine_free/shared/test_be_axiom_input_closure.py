@@ -35,10 +35,14 @@ from microcosm.build.transport.evidence_contract import (
 )
 from microcosm.frame.adapters.axiom import BE_SCHEMA, axiom_concept_mapping
 from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surface
-from microcosm.frame.concept_mapping import GroupRule, Predicate
+from microcosm.frame.concept_mapping import ConceptMapping, GroupRule, Predicate
 from microcosm.frame.concepts import AlignmentRelation, ContentBasis
 from microcosm.frame.input_closure import ClosureClass, EncodedBy, InputClosure
 from test_support.microcosm_build.be_pensions_on import turn_pensions_on
+from test_support.microcosm_build.be_self_employment_on import (
+    park,
+    turn_self_employment_on,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -213,7 +217,7 @@ def _family_rows(bindings_payload: dict) -> list:
     ]
 
 
-def _partition(closure_payload: dict, bindings_payload: dict) -> dict:
+def _partition(closure_payload: dict, bindings_payload: dict, mapping=MAPPING) -> dict:
     """The closure kernel's partition, fed from the surface and the bindings.
 
     The closure, the mapping, the binding rows and ``mapped_entities`` (the
@@ -230,7 +234,7 @@ def _partition(closure_payload: dict, bindings_payload: dict) -> dict:
     modules = {row["id"]: SURFACE.modules[row["rulespec_path"]] for row in rows}
     return closure_partition(
         InputClosure.from_dict(closure_payload),
-        MAPPING,
+        mapping,
         rows,
         {binding: dict(module.inputs) for binding, module in modules.items()},
         module_sha256={binding: module.sha256 for binding, module in modules.items()},
@@ -736,3 +740,120 @@ def test_the_pension_step_leaves_the_packaged_closure_alone(monkeypatch, tmp_pat
     assert set(closure["rulespec_paths"]) - set(packaged["rulespec_paths"]) == {
         builder.PENSIONER_FILE
     }
+
+
+#: Defaults, and encoded inputs by what writes them, while the draw of main
+#: self-employment is off and while it says who is self-employed.
+STATES = {"off": (211, 33, 15), "who": (213, 31, 15)}
+GROSS = "belgium_self_employed_gross_professional_income"
+GROSS_MODULES = [
+    "be/regulations/social_security/self_employed/contributions.yaml",
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+]
+
+
+@pytest.fixture(scope="module")
+def made_states(tmp_path_factory):
+    """The closure and the mapping that documents() returns in each state.
+
+    The shared mapping keeps both bindings of gross income. While the draw is on, only
+    the returned copy is right, so the closure is compared with that one.
+    """
+    found = {}
+    for state in STATES:
+        with pytest.MonkeyPatch.context() as patch:
+            served = turn_self_employment_on(patch, tmp_path_factory.mktemp(state))
+            if state == "off":
+                park(served)
+            made = builder.documents()
+            found[state] = (
+                made["axiom_input_closure.json"],
+                made["concept_mapping.json"],
+            )
+    return found
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_closure_fits_the_returned_mapping_in_each_state(made_states, state):
+    closure, mapping = made_states[state]
+    result = _partition(closure, _bindings_payload(), ConceptMapping.from_dict(mapping))
+    assert result["check"] == []
+    for row in result["modules"]:
+        for name in ("gap", "unexpected", "unmapped_entity"):
+            assert row[name] == [], (row["binding"], name)
+    kinds = Counter(row.get("encoded_by", "default") for row in closure["entries"])
+    assert (kinds["default"], kinds["concept_binding"], kinds["graph_node"]) == (
+        STATES[state]
+    )
+    assert sum(kinds.values()) == ALL_ENTRIES
+    # The texts count the defaults, so they follow.
+    income = STATES[state][0] - DEFAULTED
+    assert f"This closure holds {STATES[state][0]} defaults" in closure["status"]
+    assert f"set the {income} defaults of the four income modules" in closure["status"]
+    assert f"89 entries, {income} of them defaults" in closure["description"]
+
+
+def test_both_gross_suppliers_change_together(made_states):
+    packaged = _closure_payload()
+    assert made_states["off"][0] == packaged
+    closure, mapping = made_states["who"]
+    changed = [
+        (old["rulespec_path"], old["input"])
+        for old, new in zip(packaged["entries"], closure["entries"], strict=True)
+        if old != new
+    ]
+    assert changed == [(path, GROSS) for path in GROSS_MODULES]
+    entries = [row for row in closure["entries"] if row["input"] == GROSS]
+    assert [(row["class"], row["value"]) for row in entries] == [("defaulted", 0.0)] * 2
+    assert all(type(row["value"]) is float for row in entries)
+    assert all(len(row["reason"]) > 40 and len(row["citation"]) > 20 for row in entries)
+    assert {row["reason"] for row in entries} == {entries[0]["reason"]}
+
+    shared = json.loads(builder.MAPPING.read_text())
+    gone = [row for row in shared["bindings"] if row not in mapping["bindings"]]
+    assert [(row["module"], row["engine_input"]) for row in gone] == changed
+    assert set(mapping["unmapped"]) - set(shared["unmapped"]) == {
+        "fact:person.farm_self_employment_income",
+        "fact:person.nonfarm_self_employment_income",
+    }
+    # With the shared mapping the same closure is refused, in both modules.
+    problems = _partition(closure, _bindings_payload())["check"]
+    for path in GROSS_MODULES:
+        assert any(
+            GROSS in problem and path in problem and "bound by the mapping" in problem
+            for problem in problems
+        )
+
+
+def test_the_state_sets_the_closure_from_any_state(made_states):
+    """In every direction, and twice in a row. Off gives the packaged bytes back."""
+    packaged = CLOSURE_PATH.read_text(encoding="utf-8")
+    shared = json.loads(builder.MAPPING.read_text())
+    for before in STATES:
+        for after in STATES:
+            closure, mapping = builder.set_gross_income(
+                after, made_states[before][0], shared
+            )
+            assert (closure, mapping) == made_states[after]
+            again = builder.set_gross_income(after, closure, mapping)
+            assert again == (closure, mapping)
+            rendered = json.dumps(closure, indent=2, ensure_ascii=False) + "\n"
+            assert (rendered == packaged) == (after == "off")
+    with pytest.raises(ValueError, match="No closure is declared .*'income'"):
+        builder.set_gross_income("income", made_states["off"][0], shared)
+    short = copy.deepcopy(made_states["off"][0])
+    short["entries"] = [
+        row
+        for row in short["entries"]
+        if (row["rulespec_path"], row["input"]) != (GROSS_MODULES[0], GROSS)
+    ]
+    with pytest.raises(ValueError, match="must close .* once in each file"):
+        builder.set_gross_income("who", short, shared)
+
+
+def test_one_changed_gross_entry_is_a_conflict(made_states):
+    closure, mapping = copy.deepcopy(made_states["who"])
+    entry = next(row for row in closure["entries"] if row["input"] == GROSS)
+    entry["value"] = 1.0
+    with pytest.raises(ValueError, match=f"Conflicting .* entries for {GROSS}"):
+        builder.closure_dtypes_and_inputs(closure["entries"], mapping)

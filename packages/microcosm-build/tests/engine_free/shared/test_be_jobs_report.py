@@ -15,7 +15,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from test_support.microcosm_build import be_self_employment_on as self_on
 from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
 from tools import report_be_jobs as report
 from tools import report_be_work_income as income
 
@@ -1412,3 +1414,714 @@ def test_the_income_report_knows_when_the_step_is_on():
     assert {**on[0], "caveats": None} == {**off[0], "caveats": None}
     assert on[1] == off[1]
     assert income.ROWS == before
+
+
+# ---------------------------------------------------------------------------
+# While the build says who is self-employed as main work
+# ---------------------------------------------------------------------------
+
+MAIN, FIRST, JOB = "self_employed_main_work", "wins_first_job_draw", "has_belgian_job"
+DRAWS = {
+    "first_receipt": "be.jobs.choose_women",
+    "receipt": "be.jobs.choose",
+    "main_work_receipt": "be.self.choose",
+}
+#: Each run's pool, and so its people with a job.
+RUNS = ("main", "merged_classes", "random_in_cell")
+
+
+@pytest.fixture(scope="module")
+def who_graph(tmp_path_factory):
+    """The graph with the draw of main self-employment on. No test changes it."""
+    with pytest.MonkeyPatch.context() as patch:
+        path = tmp_path_factory.mktemp("who")
+        self_on.turn_self_employment_on(patch, path, unemployment=False)
+        return builder.documents()["transport_graph.json"]
+
+
+def _assignment(graph, name):
+    (row,) = (row for row in graph["nodes"] if row["id"] == name)
+    return json.loads(row["params"]["assignment"])
+
+
+def _who_country():
+    """The made-up country, with young and older children and men of 25 to 49 alone."""
+    return self_on.country(child_ages=(3, 14), men_alone=(27, 32, 37, 42, 47))
+
+
+def _finish(made):
+    """What a finished build adds: Belgian pay, couples and the surveyed households."""
+    person, household = made["person"], made["household"]
+    homes, grown = person["person_household_id"], person["age"] >= 18
+    ids = person["person_id"].where(grown)
+    pair = (grown.groupby(homes).transform("sum") == 2) & grown
+    other = ids.groupby(homes).transform("sum") - ids
+    nobody = pd.array([None] * len(person), "Int64")
+    # One in three people with a job earns EUR 200 a day or more.
+    pay = np.where(person["person_id"] % 3 == 0, HIGH, LOW)
+    made["person"] = person.assign(
+        employment_income=np.where(person[JOB], pay, 0.0),
+        partner_person_id=other.where(pair).astype("Int64"),
+        parent_1_person_id=nobody,
+        parent_2_person_id=nobody,
+    )
+    made["household"] = household.assign(
+        source_household_id=[
+            f'[["int","2024"],["int","{home}"]]' for home in household["household_id"]
+        ]
+    )
+    return made
+
+
+@pytest.fixture(scope="module")
+def who_runs(who_graph):
+    """For each run, the finished tables and the receipts of its three draws."""
+    found = {}
+    for run in RUNS:
+        graph = deepcopy(who_graph)
+        pool = builder.job_pool_node(run)
+        graph["nodes"] = [
+            pool if row["id"] == pool["id"] else row for row in graph["nodes"]
+        ]
+        made = _who_country()
+        receipts = self_on.who_works(graph, made)
+        found[run] = _finish(made), receipts
+    return found
+
+
+@pytest.fixture
+def who(who_graph, who_runs):
+    """The arguments of ``jobs_report``, fresh for each test."""
+    made, receipts = who_runs["main"]
+    rates = {}
+    for name in DRAWS.values():
+        general = self_on.RATES[name]
+        for cell in _assignment(who_graph, name)["cells"]:
+            rate = self_on.RATES.get(cell["name"], general)
+            rates |= dict.fromkeys(cell["numerator"], 1_000 * rate)
+            rates |= dict.fromkeys(cell["denominator"], 1_000)
+    person = made["person"].copy()
+    ones = np.ones(len(person))
+    return {
+        "person": person,
+        "household": made["household"].copy(),
+        "starting": ones,
+        "calibrated": ones.copy(),
+        "rates": rates,
+        "controls": None,
+        "annual_factor": "224.1",
+        "internal": True,
+        **{key: deepcopy(receipts[name]) for key, name in DRAWS.items()},
+    }
+
+
+def _percent(counted, among):
+    return 100 * counted[among].mean()
+
+
+def _by_hand(person):
+    """G, P, Q, T and H as the preview of the rule has them. Everybody weighs one."""
+    table = person.set_index("person_id")
+    homes = table["person_household_id"]
+    child = table["age"] < 18
+    children = child.groupby(homes).transform("sum")
+    adults = (~child).groupby(homes).transform("sum")
+    youngest = table["age"].groupby(homes).transform("min")
+    works = table[JOB] | table[MAIN]
+    prime, female = table["age"].between(25, 49), table["sex"] == "female"
+    mate = table["partner_person_id"]
+    back = mate.map(mate.dropna().to_dict())
+    couple = (back == pd.Series(table.index, table.index)).fillna(False).astype(bool)
+    mother = prime & female & (children > 0)
+    men = prime & ~female
+    alone, paired = mother & (adults == 1), mother & couple & (adults == 2)
+    small, big = mother & (youngest < 6), mother & youngest.between(12, 17)
+    father, childless = men & (children > 0), men & (children == 0)
+    student = table["enrolled_full_time"] & table["age"].between(18, 24)
+    counted = table["age"].between(18, 59) & ~student.groupby(homes).transform("all")
+    idle = ~works.groupby(homes).transform("any")
+    return {
+        "G": _percent(works, alone) - _percent(works, paired),
+        "P": _percent(works, small) - _percent(works, big),
+        "Q": _percent(works, father) - _percent(works, childless),
+        "T": _percent(table[MAIN], father) - _percent(table[MAIN], childless),
+        "H": _percent(idle, counted),
+    }
+
+
+def test_the_report_repeats_the_builds_draws(who):
+    """The made-up country runs through the real kernels, and every mark is there."""
+    found = report.jobs_report(**who, state="who")
+    assert found["state"] == "who" and list(found["marks"]) == list(report.WHO_MARKS)
+    kinds = {name: mark["kind"] for name, mark in found["marks"].items()}
+    assert set(kinds.values()) == {"aim", "test", "check"}
+    assert {name for name, kind in kinds.items() if kind == "test"} == set("PQTIJ") | {
+        "P20"
+    }
+    assert kinds["G"] == kinds["SELF"] == "aim" and kinds["H"] == "check"
+    for mark, cells in (("A", 72), ("A_first_draw", 18), ("A_main_work", 78)):
+        lines = _main(found, mark)["lines"]
+        assert len(lines) == cells
+        # Nobody in this country is 70 or over, so six cells of the job draw are empty.
+        empty = [line["name"] for line in lines if line["model"] is None]
+        assert len(empty) == (6 if mark == "A" else 0)
+        assert all(name.endswith("70_plus") for name in empty)
+        verdicts = {line["verdict"] for line in lines if line["name"] not in empty}
+        assert verdicts == {"pass"}
+    # In each region 40 of 100 lone mothers have a job and 10 work for themselves. Of
+    # the other 100 mothers it is 55 and 10.
+    lines = _lines(found, "G")
+    assert lines["lone"]["model"] == pytest.approx(50)
+    assert lines["partnered"]["model"] == pytest.approx(65)
+    assert _main(found, "G")["verdict"] == "pass"
+    line = _lines(found, "SELF")["18_and_over"]
+    assert line["model"] == who["person"][MAIN].sum() > 0
+    assert (line["published"], line["limit"]) == (740_800, 34_691.5)
+    assert json.loads(json.dumps(found)) == found
+
+
+def test_family_marks_match_preview(who):
+    """The preview's definitions, written again here with pandas alone."""
+    expected = _by_hand(who["person"])
+    found = report.jobs_report(**who)
+    for mark in "GPQT":
+        name = report.GAPS[mark][0]
+        assert _lines(found, mark)[name]["model"] == pytest.approx(expected[mark])
+    assert _lines(found, "H")["18_to_59"]["model"] == pytest.approx(expected["H"])
+    limits = {
+        mark: _main(found, mark)["lines"][0]["limit"] for mark in ("G", *"PQTH", "P20")
+    }
+    assert limits == {"G": 7, "P": 4.5, "Q": 5.4, "T": 2.9, "H": 2.5, "P20": 4.5}
+    published = [_main(found, mark)["lines"][0]["published"] for mark in "GPQTH"]
+    assert published == [-14.5, -9.0, 10.8, 5.7, 10.8]
+
+
+def _who_groups(people):
+    """The groups of G, P, Q, T and H for people written by hand, and their weights."""
+    table = _table(people)
+    count = len(people)
+    table = table.assign(
+        take_up_seed=np.arange(count) / count,
+        labour_force_status="employed",
+        enrolled_full_time=[person.get("student", False) for person in people],
+        women_household_group=[person.get("group", 0) for person in people],
+        first_job_draw_class=0,
+        second_job_draw_class=1,
+        main_work_class=5,
+        self_employed_main_work_class=0,
+        **{
+            FIRST: False,
+            MAIN: [person.get("main", False) for person in people],
+        },
+    )
+    household = _household(people)
+    home = report._homes(table, household)
+    made = report._people(table, "main")
+    report._who_people(made, table, household, home, "main")
+    return made, report._who_groups(made, home, HIGH)
+
+
+def _gap(groups, mark, weights):
+    return report._shares(groups, weights)[mark][report.GAPS[mark][0]]
+
+
+#: The groups of a woman of 25 to 49: a lone mother, childless, or another mother.
+LONE, CHILDLESS, OTHER = {"group": 1}, {"group": 2}, {"group": 3}
+
+
+def test_g_needs_one_adult_or_two_who_name_each_other():
+    woman, child = {"sex": "female", "age": 30}, {"age": 17}
+    paid = {"pay": 20_000}
+    people = [
+        {**woman, **LONE, **paid, "home": 1, "calibrated": 60},
+        {**child, "home": 1},
+        {**woman, **LONE, "home": 2, "calibrated": 40},
+        {**child, "home": 2},
+        # Two couples. In the first the mother works for herself.
+        {**woman, **OTHER, "main": True, "home": 3, "partner": 6, "calibrated": 80},
+        {"home": 3, "partner": 5},
+        {**child, "home": 3},
+        {**woman, **OTHER, "home": 4, "partner": 9, "calibrated": 20},
+        {"home": 4, "partner": 8},
+        {**child, "home": 4},
+        # A third adult at home.
+        {**woman, **OTHER, "home": 5, "partner": 12, "calibrated": 900},
+        {"home": 5, "partner": 11},
+        {"home": 5, "age": 18},
+        {**child, "home": 5},
+        # The partner doesn't name her back.
+        {**woman, **OTHER, "home": 6, "partner": 16, "calibrated": 900},
+        {"home": 6},
+        {**child, "home": 6},
+        # The partner lives elsewhere, and another adult lives here.
+        {**woman, **OTHER, "home": 7, "partner": 21, "calibrated": 900},
+        {"home": 7},
+        {**child, "home": 7},
+        {"home": 8, "partner": 18},
+        # Another survey year, and a woman of 50.
+        {**woman, **LONE, "home": 9, "year": 2023, "calibrated": 900},
+        {**child, "home": 9, "year": 2023},
+        {"sex": "female", "age": 50, "home": 10, "calibrated": 900},
+        {**child, "home": 10},
+    ]
+    _, groups = _who_groups(people)
+    assert _gap(groups, "G", _weights(people, "calibrated")) == pytest.approx(60 - 80)
+
+
+def test_the_youngest_child_at_home_decides_p():
+    woman, paid = {"sex": "female", "age": 49, **LONE}, {"pay": 20_000}
+    people = [
+        # The younger of two children counts.
+        {**woman, **paid, "home": 1, "calibrated": 30},
+        {"home": 1, "age": 5},
+        {"home": 1, "age": 14},
+        {**woman, "home": 2, "calibrated": 70},
+        {"home": 2, "age": 0},
+        {**woman, **paid, "home": 3, "calibrated": 50},
+        {"home": 3, "age": 12},
+        {**woman, "home": 4, "calibrated": 50},
+        {"home": 4, "age": 17},
+        # Neither under 6 nor 12 to 17, or not a mother of 25 to 49.
+        {**woman, "home": 5, "calibrated": 900},
+        {"home": 5, "age": 6},
+        {**woman, "home": 6, "calibrated": 900},
+        {"home": 6, "age": 11},
+        {"sex": "female", "age": 24, "home": 7, "calibrated": 900},
+        {"home": 7, "age": 3},
+        {**woman, **CHILDLESS, "home": 8, "calibrated": 900},
+        # With other adults at home, and in any survey year.
+        {**woman, **OTHER, **paid, "home": 9, "year": 2023, "calibrated": 100},
+        {"home": 9, "age": 70},
+        {"home": 9, "age": 4, "year": 2023},
+    ]
+    _, groups = _who_groups(people)
+    expected = 100 * 130 / 200 - 50
+    assert _gap(groups, "P", _weights(people, "calibrated")) == pytest.approx(expected)
+
+
+def test_q_counts_all_work_and_t_only_self_employment():
+    child, paid, own = {"age": 9}, {"pay": 20_000}, {"main": True}
+    people = [
+        {**paid, "home": 1, "calibrated": 80},
+        {**child, "home": 1},
+        {**own, "home": 2, "calibrated": 10},
+        {**child, "home": 2},
+        {"home": 3, "calibrated": 10},
+        {**child, "home": 3},
+        {**paid, "home": 4, "calibrated": 66, "age": 25},
+        {**own, "home": 5, "calibrated": 4, "age": 49},
+        {"home": 6, "calibrated": 30},
+        {"home": 7, "calibrated": 900, "age": 50},
+        # A US loss is no work.
+        {"home": 8, "calibrated": 0, "nonfarm": -500},
+    ]
+    made, groups = _who_groups(people)
+    weights = _weights(people, "calibrated")
+    assert _gap(groups, "Q", weights) == pytest.approx(90 - 70)
+    assert _gap(groups, "T", weights) == pytest.approx(10 - 4)
+    assert not made.works[-1]
+
+
+def test_h_leaves_out_homes_of_students_only():
+    student = {"student": True, "age": 24, "sex": "male"}
+    people = [
+        {"home": 1, "calibrated": 10, "age": 59},
+        # Only students, but one of them is 25. The next home is left out.
+        {**student, "home": 2, "calibrated": 20},
+        {**student, "home": 2, "calibrated": 20, "age": 25},
+        {**student, "home": 3, "calibrated": 900},
+        {**student, "home": 3, "calibrated": 900, "age": 18},
+        # A student with a child.
+        {**student, "home": 4, "calibrated": 5},
+        {"home": 4, "calibrated": 900, "age": 1},
+        # Somebody of 70 works for themselves, so this home isn't idle.
+        {"home": 5, "calibrated": 45, "age": 30},
+        {"home": 5, "calibrated": 900, "age": 70, "main": True},
+    ]
+    _, groups = _who_groups(people)
+    share = report._shares(groups, _weights(people, "calibrated"))["H"]["18_to_59"]
+    assert share == pytest.approx(55)
+
+
+def test_d_reads_us_pay(who):
+    """Not the codes: a paid student has another code in the second draw."""
+    person = who["person"]
+    job, main, us_pay = (person[name] for name in (JOB, MAIN, "has_us_pay"))
+    student = job & us_pay & person["enrolled_full_time"]
+    # Codes 5 to 8 were the last resort of one draw. Here 5 is a paid student.
+    assert (person.loc[student, "belgian_job_class"] == 5).any()
+    found = report.jobs_report(**who)
+    line = _lines(found, "D")["overall, calibrated weights"]
+    assert line["model"] == pytest.approx(100 * (job & ~us_pay).sum() / job.sum())
+    old = 100 * person.loc[job, "belgian_job_class"].isin([5, 6, 7, 8]).mean()
+    assert line["model"] != pytest.approx(old)
+    assert _main(found, "D")["verdict"] == "miss"
+    # Everybody whose main work is their own had a US profit in this country.
+    profit = person["has_us_nonfarm_profit"] | person["has_us_farm_profit"]
+    assert (profit | us_pay)[main].all()
+    lines = _lines(found, "D_self").values()
+    assert len(lines) == 4 and {line["model"] for line in lines} == {0}
+
+    people = [
+        {"main": True, "us_pay": True},
+        {"main": True, "us_pay": False, "nonfarm": 5},
+        {"main": True, "us_pay": False, "nonfarm": -5, "farm": 1},
+        {"main": True, "us_pay": False, "nonfarm": -5},
+        {"us_pay": False},
+    ]
+    made, _ = _who_groups(people)
+    assert (made.last_self & made.main).tolist() == [False] * 3 + [True, False]
+
+
+def test_work_is_one_of_the_two_flags(who):
+    """A US profit or loss alone is no work, and pay is all that anybody earns."""
+    person = who["person"]
+    made = report._people(person, "main")
+    home = report._homes(person, who["household"])
+    report._who_people(made, person, who["household"], home, "main")
+    assert (made.works == (person[JOB] | person[MAIN])).all()
+    assert (made.earned == person["employment_income"]).all()
+    amounts = person[["nonfarm_self_employment_income", "farm_self_employment_income"]]
+    assert ((amounts != 0).any(axis=1) & ~made.works).any()
+    # The groups by household are the builder's, and so are the cells of all draws.
+    for cell, name, code in (
+        (made.first_cell, "be.jobs.choose_women", made.original),
+        (made.job_cell, "be.jobs.choose", made.job_code),
+        (made.main_cell, "be.self.choose", made.main_code),
+    ):
+        key = next(key for key, node in DRAWS.items() if node == name)
+        for place, row in enumerate(who[key]["cells"]):
+            assert (cell == place).sum() == row["people"]
+            for item in row["classes"]:
+                inside = (cell == place) & (code == item["class"])
+                assert inside.sum() == item["rows_available"]
+
+
+def _distance(person, mark):
+    published = report.WHO_PUBLISHED[mark][report.GAPS[mark][0]][0]
+    return abs(_by_hand(person)[mark] - published)
+
+
+def test_both_random_controls_are_the_kernels(who, who_graph):
+    """The kernel's own random mode gives the same people as the report."""
+    found = report.jobs_report(**who)["against_chance"]
+    (row,) = (row for row in who_graph["nodes"] if row["id"] == "be.self.choose")
+    row = deepcopy(row)
+    assignment = json.loads(row["params"]["assignment"]) | {"mode": "control"}
+    row["params"]["assignment"] = json.dumps(assignment)
+    bare = who["person"].drop(columns=[MAIN, "self_employed_main_work_class"])
+    adults = ~bare[JOB] & (bare["age"] >= 18)
+    anybody = pd.Series(np.where(adults, 1, 5), bare.index, dtype="int64")
+    pools = {
+        "everybody_without_a_job": anybody,
+        "eligible_classes": bare["main_work_class"],
+    }
+    for name, pool in pools.items():
+        made = {"person": bare.assign(main_work_class=pool)}
+        self_on.run_draw(row, made, self_on.RATES)
+        assert (made["person"][MAIN] != who["person"][MAIN]).any()
+        for mark in "PQT":
+            assert found["marks"][mark][name] == pytest.approx(
+                _distance(made["person"], mark)
+            )
+    for mark, line in found["marks"].items():
+        assert line["rule"] == pytest.approx(_distance(who["person"], mark))
+        closer = line["rule"] < line["everybody_without_a_job"]
+        # The first control decides. Equal is a miss.
+        assert line["verdict"] == ("pass" if closer else "miss")
+    # G reads an aim now, so nobody compares it with chance.
+    assert list(found["marks"]) == list("PQT")
+
+
+def test_p20_repeats_all_three_draws(monkeypatch, who, who_graph):
+    """Two sets instead of 20: the same draws through the kernel, on other streams."""
+    assert report.SETS[0] == ":p01" and report.SETS[-1] == ":p20"
+    assert len(set(report.SETS)) == 20
+    monkeypatch.setattr(report, "SETS", (":p01", ":p02"))
+    distances = []
+    for tag in report.SETS:
+        graph = deepcopy(who_graph)
+        for row in graph["nodes"]:
+            if row["id"] in DRAWS.values():
+                assignment = json.loads(row["params"]["assignment"])
+                assignment["stream"] += tag
+                row["params"]["assignment"] = json.dumps(assignment)
+        made = _who_country()
+        self_on.who_works(graph, made)
+        person = _finish(made)["person"]
+        assert (person[MAIN] != who["person"][MAIN]).any()
+        distances.append(_distance(person, "P"))
+    found = report.jobs_report(**who)
+    (line,) = _main(found, "P20")["lines"]
+    assert line["model"] == line["distance"] == pytest.approx(np.mean(distances))
+    assert line["verdict"] == ("pass" if np.mean(distances) <= 4.5 else "miss")
+    twenty = found["against_chance"]["twenty_sets"]
+    assert twenty["cells_that_run_short"] == {}
+    assert twenty["marks"]["P"]["rule"] == line["model"]
+    assert twenty["marks"]["P"]["sets_that_pass"] == sum(d <= 4.5 for d in distances)
+
+
+def test_a_short_cell_leaves_p20_unmeasured(monkeypatch, who):
+    """A set that runs out of people never counts as a pass."""
+    draw_all = report._draw_all
+
+    def short(people, declared, weights, tag=""):
+        found = draw_all(people, declared, weights, tag)
+        if tag == ":p07":
+            found.short.append("main, be1__men__25_29")
+        return found
+
+    monkeypatch.setattr(report, "_draw_all", short)
+    found = report.jobs_report(**who)
+    assert _main(found, "P20")["verdict"] == "not measured"
+    cells = found["against_chance"]["twenty_sets"]["cells_that_run_short"]
+    assert cells == {":p07": ["main, be1__men__25_29"]}
+    declared = report._declared(who["rates"])["main"]
+    cell = np.zeros(4, dtype=int)
+    declared.rates = np.array([0.5])
+    order = np.arange(4)
+    chosen, missing = report._fill(
+        cell, declared, np.ones(4), order, np.array([5, 5, 5, 1]), 5
+    )
+    assert missing == [declared.names[0]] and chosen.tolist() == [False] * 3 + [True]
+
+
+@pytest.fixture
+def with_controls(who, who_runs):
+    controls = {run: who_runs[run][0]["person"].copy() for run in RUNS[1:]}
+    return who | {"controls": controls}
+
+
+def test_controls_read_original_classes(with_controls):
+    """In the second draw code 2 is the old code 1, so it says nothing of a control."""
+    tables = with_controls["controls"]
+    for table in tables.values():
+        assert table["belgian_job_class"].isin([2, 3, 4]).any()
+    found = report.jobs_report(**with_controls)
+    verdicts = {
+        mark: {run: row["verdict"] for run, row in found["marks"][mark]["runs"].items()}
+        for mark in ("A", "D", "P20")
+    }
+    # Six cells of the country are empty, in every run.
+    assert verdicts["A"] == dict.fromkeys(RUNS, "not measured")
+    assert verdicts["D"]["random_in_cell"] == "not measured"
+    assert verdicts["D"]["merged_classes"] != "not measured"
+    assert [verdicts["P20"][run] for run in RUNS[1:]] == ["not measured"] * 2
+    # G is an aim now, so chance is measured on I and J alone.
+    assert list(found["against_random"]["marks"]) == ["I", "J"]
+    assert "on I and J" in found["against_random"]["label"]
+
+    first = tables["merged_classes"].index[0]
+    for run, code, message in (
+        ("merged_classes", 2, "merged_classes table has codes 2 to 4"),
+        ("random_in_cell", 4, "random_in_cell table has codes 2 to 4"),
+        ("random_in_cell", 5, "has codes 5 to 8"),
+    ):
+        table = tables[run].copy()
+        table.loc[first, "us_work_class"] = code
+        changed = with_controls | {"controls": {**tables, run: table}}
+        with pytest.raises(ValueError, match=message):
+            report.jobs_report(**changed)
+
+
+def test_receipt_reads_second_draw(who):
+    """A winner of the first draw is class 1, whatever US class she had."""
+    person = who["person"]
+    promoted = person[FIRST] & (person["us_work_class"] > 1)
+    assert promoted.any() and (person.loc[promoted, "belgian_job_class"] == 1).all()
+    report.jobs_report(**who)
+    changes = {
+        "first_receipt": ("the first job draw", "be1__lone_mothers__25_49"),
+        "receipt": ("the job draw", "be2__female__25_29"),
+        "main_work_receipt": ("the main-work draw", "be3__men__60_64"),
+    }
+    for key, (label, name) in changes.items():
+        for change, message in (
+            (lambda row: row.update(rate=row["rate"] + 0.01), "rate"),
+            (lambda row: row.update(got=row["got"] + 1), "got"),
+            (lambda row: row.update(wanted=row["wanted"] + 1), "wanted"),
+            (
+                lambda row: row["classes"][0].update(available=0),
+                "available of class 1",
+            ),
+            (lambda row: row["classes"][0].update(taken=0), "taken of class 1"),
+        ):
+            receipt = deepcopy(who[key])
+            (row,) = (row for row in receipt["cells"] if row["cell"] == name)
+            change(row)
+            with pytest.raises(ValueError, match=f"of {label}: its {message} doesn't"):
+                report.jobs_report(**who | {key: receipt})
+    with pytest.raises(ValueError, match="of the first job draw is missing"):
+        report.jobs_report(**who | {"first_receipt": None})
+    with pytest.raises(ValueError, match="must hold its 18 cells"):
+        report.jobs_report(**who | {"first_receipt": who["receipt"]})
+    other = who["main_work_receipt"] | {"stream": "be:self:v1"}
+    with pytest.raises(ValueError, match="another stream or mode"):
+        report.jobs_report(**who | {"main_work_receipt": other})
+
+
+def _a_winner_without_a_job(given):
+    person = given["person"]
+    row = person.index[person[FIRST]][0]
+    person.loc[row, JOB] = False
+    person.loc[row, "employment_income"] = 0.0
+
+
+def _another_main_worker(given):
+    """Two people of one cell, class and weight trade places. Every total stays."""
+    person = given["person"]
+    group = person[
+        (person["region_nuts1"] == "BE1")
+        & (person["women_household_group"] == 1)
+        & (person["main_work_class"] == 1)
+    ]
+    for flag in (True, False):
+        row = group.index[group[MAIN] == flag][0]
+        person.loc[row, MAIN] = not flag
+
+
+def _a_child_at_work(given):
+    person = given["person"]
+    person.loc[person.index[person["age"] == 14][0], MAIN] = True
+
+
+def _another_household_group(given):
+    person = given["person"]
+    row = person.index[person["women_household_group"] == 1][0]
+    person.loc[row, "women_household_group"] = 3
+
+
+def _a_contribution(given):
+    person = given["person"]
+    person[CONTRIBUTIONS] = 0.0
+    person.loc[person.index[0], CONTRIBUTIONS] = 0.01
+
+
+def _a_rate_less(given):
+    given["rates"].pop(builder.main_work_name("BE1", "men", "25_29"))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_a_winner_without_a_job, "won the first job draw and has no Belgian job"),
+        (_another_main_worker, "gives another self_employed_main_work than"),
+        (_a_child_at_work, "somebody under 18 has main work"),
+        (_another_household_group, "women_household_group doesn't fit the ages"),
+        (_a_contribution, "isn't zero for everybody"),
+        (_a_rate_less, "The rates lack .*be1__men__25_29"),
+        (
+            lambda given: given["person"].drop(columns="take_up_seed", inplace=True),
+            "The main table has no .'take_up_seed'",
+        ),
+        (lambda given: given.update(state="off"), "The state should be 'off'"),
+    ],
+)
+def test_a_build_that_says_who_is_refused(who, change, message):
+    change(who)
+    with pytest.raises(ValueError, match=message):
+        report.jobs_report(**who)
+
+
+def test_one_draw_takes_no_other_receipt():
+    """While the step is off, nothing of it is read or written."""
+    given = _given(_country())
+    found = report.jobs_report(**given, state="off")
+    assert found == report.jobs_report(**given)
+    assert not {"state", "against_chance", "main_work_cells"} & found.keys()
+    assert not any("kind" in mark for mark in found["marks"].values())
+    for changed in ({"first_receipt": {}}, {"main_work_receipt": {}}):
+        with pytest.raises(ValueError, match="has one job draw"):
+            report.jobs_report(**given, **changed)
+    with pytest.raises(ValueError, match="The state should be 'who'"):
+        report.jobs_report(**given, state="who")
+
+
+def test_the_marks_of_two_things_that_exclude_each_other(who):
+    """Mark E counts rows, also when unemployment runs in the same build."""
+    lines = _lines(report.jobs_report(**who), "E")
+    assert lines["a Belgian job and main self-employment"]["verdict"] == "pass"
+    assert lines["both unemployment benefits"]["verdict"] == "not measured"
+    person = who["person"]
+    person["receives_unemployment_benefit"] = False
+    person["receives_unemployment_benefit_as_jobseeker"] = False
+    person["receives_unemployment_benefit_other"] = False
+    found = report.jobs_report(**who)
+    assert _main(found, "E")["verdict"] == "pass" and len(_lines(found, "E")) == 4
+    row = person.index[person[MAIN]][0]
+    person.loc[row, "receives_unemployment_benefit"] = True
+    found = report.jobs_report(**who)
+    assert _missed(found, "E") == ["main self-employment and an unemployment benefit"]
+
+
+def test_the_public_report_keeps_what_a_miss_forbids(monkeypatch, with_controls):
+    """Figures of families, homes and sexes go after a miss. Every verdict stays."""
+    monkeypatch.setattr(report, "SMALLEST_GROUP", 2)
+    full = report.jobs_report(**with_controls)
+    public = report.jobs_report(**with_controls | {"internal": False})
+    assert _verdicts(public) == _verdicts(full)
+    assert HIDDEN not in json.dumps(full)
+    hidden = {"side_people"}
+    for mark, others in report.HIDDEN_ON_A_MISS.items():
+        if _main(full, mark)["verdict"] == "miss":
+            hidden |= set(others)
+    assert "side_people" in hidden and len(hidden) > 1
+    for mark in hidden:
+        for run in public["marks"][mark]["runs"].values():
+            for line in run["lines"]:
+                assert line["model"] in (HIDDEN, None) and line["distance"] != 0
+    # G passes in this country, so the figures of families stay.
+    assert _main(full, "G")["verdict"] == "pass"
+    assert _lines(public, "G") == _lines(full, "G")
+    for run in RUNS[1:]:
+        lines = public["marks"]["A_main_work"]["runs"][run]["lines"]
+        assert {line["model"] for line in lines} == {HIDDEN}
+
+
+def test_copies_of_one_surveyed_person_count_once(monkeypatch):
+    """Twelve rows of six people are a small group under ten, though no rows say so."""
+    monkeypatch.setattr(report, "SMALLEST_GROUP", 10)
+    group = np.arange(20) < 12
+    surveyed = np.arange(20) // 2
+
+    def shown(numbers):
+        holder = {"people": 12.0}
+        report._withhold([("m", holder, ("people",), [group])], 20, numbers)
+        return holder["people"], len(report._with_small([group], numbers))
+
+    assert shown(None) == (12.0, 1)
+    assert shown(surveyed) == (HIDDEN, 2)
+    person = pd.DataFrame({"take_up_seed": [0.1, 0.1, 0.2, 0.1]})
+    homes = ["a", "a", "a", "b"]
+    assert income.surveyed_people(person, homes).tolist() == [0, 0, 1, 2]
+
+
+def test_the_command_reads_the_three_receipts(who, tmp_path):
+    frames = {
+        "person": who["person"],
+        "household": who["household"],
+        "weights": pd.DataFrame(
+            {
+                "person_id": who["person"]["person_id"],
+                "starting": who["starting"],
+                "calibrated": who["calibrated"],
+            }
+        ),
+    }
+    documents = {
+        "rates": who["rates"],
+        "receipt": who["receipt"],
+        "first-receipt": who["first_receipt"],
+        "main-work-receipt": who["main_work_receipt"],
+        "earnings-bands": {"annual_factor": who["annual_factor"]},
+    }
+    arguments = ["--internal", "--out", str(tmp_path / "out.json")]
+    for name, table in frames.items():
+        table.to_parquet(tmp_path / f"{name}.parquet")
+        arguments += [f"--{name}", str(tmp_path / f"{name}.parquet")]
+    for name, document in documents.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(document))
+        arguments += [f"--{name}", str(tmp_path / f"{name}.json")]
+    report.main(arguments)
+    made = json.loads((tmp_path / "out.json").read_text())
+    assert made == json.loads(json.dumps(report.jobs_report(**who)))

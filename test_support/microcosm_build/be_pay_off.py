@@ -7,8 +7,9 @@ shows that state. ``turn_pay_off`` undoes the switch in copies.
 Parking the pay rows alone isn't enough: the builder would refuse the active
 compared rows, then the income bindings that no node runs.
 
-``packaged_without_steps`` takes the job and unemployment rows out as well. The tests
-switch a step on by adding its rows, and the package may hold them already.
+``packaged_without_steps`` takes the job, unemployment and self-employment rows out as
+well. The tests switch a step on by adding its rows, and the package may hold them
+already.
 """
 
 from __future__ import annotations
@@ -43,14 +44,18 @@ def _park(references, selection, resource, chosen, status):
 
 
 def packaged_without_steps():
-    """The packaged documents without the job and unemployment rows, as copies.
+    """The packaged documents without the rows of the three later steps, as copies.
 
     The package may hold the rows already, parked or active, or none of them. The
     unemployment target stays as it is in ``target_references``: this is right only
     while it is parked.
     """
 
-    contracts = {*generator.JOB_LABELS, *generator.UNEMPLOYMENT_LABELS}
+    contracts = {
+        *generator.JOB_LABELS,
+        *generator.UNEMPLOYMENT_LABELS,
+        *generator.SELF_LABELS,
+    }
     references = builder.read("precal_references")
     ours = {
         row["name"]
@@ -65,6 +70,7 @@ def packaged_without_steps():
     }
     references |= {
         "description": references["description"]
+        .replace(generator.SELF_SENTENCE, "")
         .replace(generator.JOB_SENTENCE, "")
         .replace(generator.UNEMPLOYMENT_SENTENCE, generator.IDENTITY_SENTENCE),
         "allowed_value_operations": ["identity", "sum"],
@@ -72,6 +78,7 @@ def packaged_without_steps():
         "target_references": rows,
     }
     inventory = builder.read("reference_inventory")
+    inventory.pop("self_employment", None)
     inventory["resolved_reads"] = [
         entry for entry in inventory["resolved_reads"] if entry["name"] not in ours
     ]
