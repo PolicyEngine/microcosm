@@ -60,8 +60,8 @@ constructor itself reads the stored period without enforcing a requested
 period, and an unbounded `Microsimulation` can extend a single-year input.
 Engine callers must select the correct file and bound its projection window
 with `us_dataset_through`. The fixture workflow test checks own-year input
-calculations with that bounded dataset; independent acceptance must also
-check any earlier-year inputs policy formulas read.
+calculations with that bounded dataset. Acceptance also supplies the
+earlier-year inputs that policy formulas read.
 
 The candidate manifest has `layout: "fixed_nullable"`, and these entries:
 
@@ -115,9 +115,9 @@ Static aging changes two things, as on the national line
 
 It imposes no state or county target. State and county totals and shares
 therefore move only through each household's age-sex composition. A county
-with more people in fast-growing cells gains share. No household's weight
-moves above 5 times its 2024 weight (`--max-weight-ratio`). The projection
-does not re-target state or county totals, and it adds no county-level
+with more people in fast-growing cells gains share. By default the builder
+caps each weight at 5 times its 2024 weight (`--max-weight-ratio`). The
+projection does not re-target state or county totals, and it adds no county-level
 re-targeting. County rows still sum to their state by construction, because
 each household keeps its one county and state. The 2024 county calibration's
 fit to public county targets is not re-imposed in later years.
@@ -131,16 +131,17 @@ any value's share.
 Every projected year is a forecast from the 2024 base. That includes 2026,
 and 2027 is three years after the base year.
 
-Static aging changes nothing else. Every column the year's uprating did not
-factor is checked equal to the base's, in value and dtype, before the year is
+Static aging changes nothing else. Apart from the household weights, every
+column the year's uprating did not factor is checked equal to the base's, in value and dtype, before the year is
 written. That covers ids, memberships, every geography column (`state_fips`,
 `county_fips`, `county_fips_2023`, `congressional_district_geoid`, `puma`,
 `block_geoid`, `tract_geoid`, `place_fips`, `sldu`, `sldl`, `cbsa_code`) and
 the person attributes: age, relationships, work indicators, industry and
 occupation. A factor on a geography column, on `age` or `is_female`, on an
 `is_*` flag, on `worked_last_year`, or on a relationship, industry or
-occupation column is refused. A factored
-integer column is stored as float64 in projected years. Record IDs do not
+occupation column is refused. The builder
+stores every factored column as float64 in projected years, including one
+the base stores as an integer or as float32. Record IDs do not
 track individual lives across years.
 
 **Age cells.** The local frame mixes single-year ACS ages with CPS-coded
@@ -181,15 +182,183 @@ step.
      --base-year 2024 --end-year 2027 --years 2026 2027
    ```
 
-3. **Compute each year's household measures** on
-   `$CANDIDATE/microcosm_us_2026_acs_local.h5` and
-   `$CANDIDATE/microcosm_us_2027_acs_local.h5`. This projection builder does
-   not compute or attach those measures.
-4. **Write the acceptance report.** Run the independent acceptance checks on
-   2024, 2026 and 2027. Write a passing schema-1
-   `us_annual_projection_acceptance` report bound to the SHA-256 of
-   `$CANDIDATE/annual_manifest.json`, as in the national guide's step 3.
-   This branch validates that report; it provides no acceptance-runner CLI.
+3. **Compute each year's household measures.** Use
+   [the household measures tool](us-county-files-schema.md) on the 2024
+   base and both projected H5s. Keep the CSVs and receipts together in a
+   separate directory (`$MEASURES`). Reuse the base pair if it already
+   exists for that exact H5. The projection builder and assembler leave
+   these files separate.
+4. **Measure and review acceptance.** Set the limits before reviewing a
+   run. Keep the same limits if a year is rerun with raking. Four numeric
+   limits are required. All numeric limits are inclusive, finite and
+   nonnegative, with no defaults. Use fractions for shares and errors.
+   A zero target requires exactly zero.
+
+   The example enables every optional check. Receipt replays run regardless
+   of the options set. The runner checks demographic cells, geography
+   shares and any reported effective sample size (ESS) ratio against the
+   stored data. It also checks any supplied household measures sidecars.
+   Omitted optional checks show `not_run` in the evidence. Omitting the
+   index factor limit keeps the required total limit in force for factors.
+
+   | County Files criterion | Option or existing check |
+   | --- | --- |
+   | All age-by-sex cells (164 on the full series) and any enabled marital cells | Required `--max-demographic-relative-error` per cell |
+   | Under 18, 18–64, 65 and over, and total population | Optional `--max-age-group-relative-error` on each sum across both sexes |
+   | Household effective sample size relative to 2024 | Optional `--min-effective-sample-size-ratio` |
+   | No skipped or zero-source cells | Optional `--require-no-skipped-cells` requires two empty lists in each projection receipt |
+   | State household shares | `--max-state-share-change` is required even when the criteria set no absolute limit. Pass `1` to make it non-binding. Optional `--max-state-share-relative-change` divides absolute change by that state's 2024 share |
+   | County household shares | Required `--max-county-share-change` bounds absolute change on `county_fips_2023` when present, otherwise `county_fips` |
+   | National totals | Required `--max-total-relative-error` checks each sign against its 2024 weighted total times series growth |
+   | Rate or price indices | Use `--max-index-factor-relative-error 0` for María's “factor = index ratio” criterion. Zero requires each stored factor to equal the ratio of the receipt's index levels exactly as a float, which the builder meets because it divides the same stored levels. A positive value allows that relative error. Omit it to use `--max-total-relative-error` |
+   | Household weight bounds, including raking | The builder's bounds always apply. Optional `--max-weight-ratio-ceiling` also caps the recorded upper bound and actual ratios |
+   | Tables, columns, row counts, carried values and stored year | `schema`, `input_aggregates` and `year` |
+   | Published base and SSA/CBO files | `source_identity` checks the base build and H5 digest. `demographics` checks the candidate's input digests and applicable Chronicle and vintage pins |
+   | Load each year at the declared versions and bound the simulation to that year | `year` and `runtime` |
+   | Finite measures for every household and verified sidecars | `runtime` scores every household. Optional `--require-household-measures` requires a `--household-measures` pair per year. `household_measures.status: passed` means the runner verified the sidecars and recorded the differences. No tolerance applies to those differences |
+
+   ```sh
+   uv run --no-sync python tools/us_annual_projection_acceptance.py \
+     --base-build-dir "$PKG/releases/microcosm-us-2024-local" \
+     --base-artifact-root "$PKG" --candidate-dir "$CANDIDATE" \
+     --chronicle-root "$CHRONICLE" \
+     --require-household-measures \
+     --household-measures 2024 \
+       "$MEASURES/microcosm_us_2024_acs_local.household_measures.csv.gz" \
+       "$MEASURES/microcosm_us_2024_acs_local.household_measures.json" \
+     --household-measures 2026 \
+       "$MEASURES/microcosm_us_2026_acs_local.household_measures.csv.gz" \
+       "$MEASURES/microcosm_us_2026_acs_local.household_measures.json" \
+     --household-measures 2027 \
+       "$MEASURES/microcosm_us_2027_acs_local.household_measures.csv.gz" \
+       "$MEASURES/microcosm_us_2027_acs_local.household_measures.json" \
+     --max-state-share-change "$MAX_STATE_SHARE_CHANGE" \
+     --max-state-share-relative-change "$MAX_STATE_SHARE_RELATIVE_CHANGE" \
+     --max-county-share-change "$MAX_COUNTY_SHARE_CHANGE" \
+     --max-demographic-relative-error "$MAX_DEMOGRAPHIC_RELATIVE_ERROR" \
+     --max-age-group-relative-error "$MAX_AGE_GROUP_RELATIVE_ERROR" \
+     --min-effective-sample-size-ratio "$MIN_EFFECTIVE_SAMPLE_SIZE_RATIO" \
+     --require-no-skipped-cells \
+     --max-weight-ratio-ceiling "$MAX_WEIGHT_RATIO_CEILING" \
+     --max-total-relative-error "$MAX_TOTAL_RELATIVE_ERROR" \
+     --max-index-factor-relative-error "$MAX_INDEX_FACTOR_RELATIVE_ERROR" \
+     --out-evidence "$ACCEPTANCE_EVIDENCE" --out-report "$ACCEPTANCE_REPORT"
+   ```
+
+   Use trusted, stationary copies of the files and the intended US model
+   and Core environment. Omit `--base-artifact-root` when the build folder
+   holds its H5. `--chronicle-root` can relocate the builder's pinned
+   checkout. Otherwise the runner uses the recorded paths. Any explicit
+   population CSVs must still be available at their recorded paths.
+
+   The runner checks every declared year, including 2024. It reuses the
+   builder's helpers for frame anchoring, scaling and geography shares.
+   A pass confirms that the files follow the builder's method and match
+   its receipts. It cannot establish whether the target method is right.
+   The runner checks the H5 and receipt digests, stored and native-loader
+   years, all six fixed tables, column order, dtypes, row counts, metadata and root
+   attributes. It reads from the installed US model which columns scale, by
+   which series, whether each series is a national total or an index, and
+   its levels in 2024 and the projected year. It refuses a receipt that
+   differs on any of these, or whose years aren't integers. A projected
+   year must store each of those columns as float64, which is what the
+   builder's `apply_scale` returns, and every other column in the base's
+   dtype. The evidence lists each scaled column that the base stores in
+   another dtype under `schema.promoted`.
+   The runner counts people at their
+   household weights, derives targets from the pinned population series
+   and checks every original cell against the receipt, including cells
+   pooled by raking. It checks carried columns exactly, applies each year's
+   factors to base amounts (including separate gains and losses) and measures
+   state and county drift. Replayed demographic cells and geography shares
+   must match the receipt exactly.
+
+   For 2024, **demographics and input aggregates compare the base with
+   itself**. Its own weighted counts set the targets, all factors are one
+   and share drift is zero. Structural errors can still fail these checks.
+   A pass says nothing about the base's fit to SSA or CBO. That assessment
+   belongs to base certification.
+
+   When enabled, the age-group check records observed and target counts
+   and relative errors from `demographic_fit` alone. The relative state
+   check records the largest change and its state. The runner always
+   copies both cell lists from the projection receipt. A missing or null
+   list fails the empty-list requirement.
+
+   The runner records Kish's effective sample size, `(sum w)² / sum(w²)`,
+   for both household weight vectors and their projected-to-base ratio.
+   It reuses the calibration library's `_effective_sample_size`, which the
+   builder's `weight_shift` also calls, so ESS agreement provides no
+   independent check of the formula. A reported
+   `weight_shift.effective_sample_size_ratio` must agree to relative
+   tolerance `1e-9` even without a minimum, and a `null` ratio fails. The
+   builder leaves the ratio null only when it can't compute an ESS, and the
+   runner's own calculation then fails first. Any minimum applies to the
+   measured ratio. Only projected years have a receipt, an ESS floor and
+   weight bounds.
+
+   Each projection records the observed weight ratio range and the bounds
+   in force. Fixed bounds use `settings.max_weight_ratio` and any
+   `settings.min_weight_ratio`. A bounded ladder solve uses the receipt's
+   `bounds.lower` and `bounds.upper`. Only a retained unbounded solve gets
+   the builder's margin, from `bounds.box[0] × (1 − 1e-12)` through
+   `bounds.box[1] × (1 + 1e-12)`. The optional ceiling has no margin.
+
+   The runner calculates growth as the projection year's level divided
+   by 2024's level in the receipt's `totals` or `indices`. It also applies
+   `--max-total-relative-error` to every factored row and weighted total
+   against the recorded factors. Offsetting row errors cannot hide a miss.
+   The installed model must give the same levels. The runner compares
+   package versions, so it can't detect an edited model that keeps its
+   version.
+
+   The runtime check constructs policyengine-us's `Microsimulation`
+   directly in whole-household batches and checks the installed country
+   and Core versions. It records policyengine.py's version under
+   `installed_versions.policyengine` when installed (`null` otherwise).
+   It does not run or certify that wrapper.
+
+   **Loader assumption.** Acceptance supplies the current file and all
+   earlier declared files. For the 2024, 2026, 2027 family the engine
+   extends 2024 only through 2025. A County Files loader must reproduce
+   that layout to match the accepted policy lookbacks. A declared 2025
+   file supplies its own inputs. The evidence lists declared and extended
+   years separately. No inputs extend beyond the calculation year.
+
+   Supply `--household-measures YEAR CSV_GZ RECEIPT` once per declared
+   year, including 2024. Without `--require-household-measures` the run
+   can also pass with all pairs omitted. The runner checks each receipt's
+   `engine.policyengine_us` and `engine.policyengine_core` against the
+   candidate's runtime versions. It checks the year, filenames and SHA-256
+   digests of the H5 and CSV, then the sidecar's schema, identities and
+   exact household coverage. It joins by `household_id` and compares
+   earnings, gross income, net income and all five components with the
+   multi-year calculation.
+   The shipped measures use only the year's own file, so policy lookbacks
+   can give different results.
+
+   Each year's `runtime.household_measures` evidence records the largest
+   absolute and relative differences and the household ID for each maximum.
+   Relative differences divide by the absolute multi-year value. Matching
+   zeros give zero. A nonzero difference against zero gives an unbounded
+   relative difference, written as `null`. **Differences have no pass/fail
+   limit.** The full simulation still runs without sidecars. The report and
+   evidence summarize the comparison in `household_measures.status` as
+   `not_run` or `passed`. If a required pair is missing or a comparison
+   fails, the evidence says `failed` and the runner writes no report.
+
+   Review `$ACCEPTANCE_EVIDENCE` for the measurements and any failures.
+   After validating arguments and output paths, the runner clears any
+   previous report at that path. A failed check exits nonzero and leaves
+   no passing report. Only a complete pass
+   writes the schema-1 `us_annual_projection_acceptance` report, including
+   the tolerances and SHA-256 digests of the evidence and candidate
+   manifest. Errors outside an individual check use `runner_error`.
+   The validator does not grade the extra summary fields. The report's
+   `model` must contain exactly `version`, `commit` and
+   `source_tree_sha256`. Keep the evidence separately for review. The
+   assembler takes only the report.
+
 5. **Assemble the build:**
 
    ```sh
@@ -222,11 +391,24 @@ step.
    it when the Hub cannot be asked. Assemble from an unedited copy of the
    published base build.
 
-**Memory.** Let S be the base frame's size in memory. The H5 is about 10 GB
-on disk, and fixed-format numeric blocks load at about their stored size, so
-S is about 10 GB, or more if its text columns expand in memory. The peak
-comes inside the per-year export. It holds about five full copies of the
-tables:
+**Acceptance resources.** Run acceptance alone on the 128 GiB host with
+fast local storage. The file checks hold the base and one year at a time.
+The runtime pass reloads the current year, retains only changed columns
+from earlier files and computes all measures in batches of 5,000 households.
+For 1.6 million households in each of three years, allow for 960 batch
+simulations plus H5 reads and hashing. The runner prints each batch time
+and records it in the evidence. At 30 seconds per batch, for example,
+simulation alone would take about eight hours. The full runtime pass has
+not been timed.
+
+**Builder memory.** Two runs in December 2026, each projecting 1,875,610 households
+to 2026 and 2027 from a 13.7 GB base H5, peaked at 94 GB and 98 GB of memory.
+Run the builder alone on a 128 GiB host.
+
+Before those runs we estimated 55 to 80 GB, for a 10 GB H5. In that estimate,
+S is the base frame's size in memory: about the H5's size on disk, or more if
+its text columns expand in memory. The peak comes inside the per-year export,
+which holds about five full copies of the tables:
 
 - the frame;
 - the export copy;
@@ -236,16 +418,18 @@ tables:
 
 On top of those sit the slim aging frame, a fraction of S, and about 2 GB of
 cell counts and engine objects. That comes to roughly 5.3 × S + 2 GB, or 55
-to 80 GB. Run it alone on the 128 GiB host. The calibration result's frame
+to 80 GB. The calibration result's frame
 shares the calibrated frame's tables instead of copying them, and the result is
 released before the export. The write and the loader check each hold
 about 2.5 × S.
 
-**Wall time.** Roughly 30 to 60 minutes for two years on an otherwise idle
-host. This is an estimate; the builder has not been run at this scale. The
-setup takes about 5 to 10 minutes: loading and hashing the base, building the
-tax-benefit system, and the uprating map. Each year takes about 12 to 25
-minutes:
+**Builder wall time.** On 22 December 2026 the builder projected 1,875,610
+households to 2026 and 2027 in 12.4 minutes on a Modal host with 8 cores and
+128 GiB. The run peaked at 94 GB of memory. Before any run at this scale we
+estimated 30 to 60 minutes for two years on an otherwise idle host. In that
+estimate, the setup takes about 5 to 10 minutes: loading and hashing the
+base, building the tax-benefit system, and the uprating map. Each year takes
+about 12 to 25 minutes:
 
 - calibration, 300 epochs over 1.6 million household weights and 164 cells,
   a few minutes;

@@ -834,6 +834,11 @@ The independent US annual static-aging candidate builder lives in
 and writes local annual H5 files without running the base graph or publishing.
 See [the annual candidate guide](us-annual-static-aging.md). Its completion
 manifest is build evidence, not release certification.
+For the County Files, run `tools/us_annual_projection_acceptance.py` before
+assembly with the four required limits and any additional criteria selected
+before the run. The [local annual guide](us-local-annual-projection.md)
+maps the County Files criteria to the runner's options. It measures the base
+year too and writes a report only after all enabled checks pass.
 Optional annual release metadata invokes additional artifact, identity, and
 acceptance checks alongside the normal release checks. An annual build of the
 tagged layout pins every file to one
