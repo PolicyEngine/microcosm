@@ -1,0 +1,54 @@
+name: Student loans, how far a right draw misses (test copy)
+
+# Test-only: run the hold-out of microcosm#1073 on made-up surveys whose loans
+# are right by construction, to see how far a right draw misses. Never merged.
+on:
+  push:
+    branches: ["us-tests-student-loans-right-draw-*"]
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  UV_MANAGED_PYTHON: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  right-draw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked --python 3.13
+      - name: Without a forest
+        if: matrix.part == 0
+        run: uv run --no-sync python -u .github/us-tests/right_draw.py copy
+      - name: Made-up surveys
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          script=.github/us-tests/right_draw.py
+          jobs=()
+          for k in 0 1 2 3; do
+            uv run --no-sync python -u "$script" worlds "$((4 * PART + k))" 45 |
+              { grep --line-buffered -v -e near-discrete -e '^drawn:' || true; } &
+            jobs+=("$!")
+          done
+          bad=0
+          for job in "${jobs[@]}"; do wait "$job" || bad=1; done
+          exit "$bad"
