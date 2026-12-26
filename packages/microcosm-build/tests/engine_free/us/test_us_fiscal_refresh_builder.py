@@ -2800,9 +2800,12 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
         lambda summary, full: calls.append(f"load:{summary}:{full}") or "donor",
     )
 
-    def fake_with_inputs(base_frame, *, seed, time_period, scf_education_debt_donor):
+    def fake_with_inputs(
+        base_frame, *, seed, time_period, scf_education_debt_donor, by_attainment
+    ):
         assert base_frame is frame
         assert scf_education_debt_donor == "donor"
+        assert by_attainment is False
         calls.append(f"impute:{seed}:{time_period}")
         return base_frame
 
@@ -2823,6 +2826,7 @@ def test_scf_education_debt_stage_runs_its_gate_and_writes_its_fit(
         seed=7,
         scf_2025_summary_extract=Path("rscfp2025.dta"),
         scf_2025_full_extract=Path("p25i6.dta"),
+        scf_education_debt_by_attainment=False,
     )
     fit_path = tmp_path / "release" / "us_scf_education_debt_fit.json"
     with open_national_check_run(
@@ -2889,12 +2893,13 @@ def test_scf_education_debt_fit_is_written_at_calibrated_weights_before_scoring(
     name = builder.US_SCF_EDUCATION_DEBT_CALIBRATED_FIT_FILENAME
     path = tmp_path / "release" / name
     builder._write_us_scf_education_debt_fit(
-        path, frame, weights="calibrated_household_weights"
+        path, frame, weights="calibrated_household_weights", by_attainment=False
     )
     assert seen == [frame]
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "schema_version": 1,
         "weights": "calibrated_household_weights",
+        "drawn_by_attainment": False,
         "fit": fit,
     }
     assert name != builder.US_SCF_EDUCATION_DEBT_FIT_FILENAME
@@ -2930,7 +2935,8 @@ def test_scf_education_debt_fit_is_written_at_calibrated_weights_before_scoring(
         "export_frame",
     ]
     assert {kw.arg: ast.unparse(kw.value) for kw in call.keywords} == {
-        "weights": "'calibrated_household_weights'"
+        "weights": "'calibrated_household_weights'",
+        "by_attainment": "args.scf_education_debt_by_attainment",
     }
     export = position(
         lambda stmt: (
@@ -16616,7 +16622,10 @@ def _write_scf_education_debt_fits(builder, monkeypatch, release_dir, filenames)
     )
     for filename in filenames:
         builder._write_us_scf_education_debt_fit(
-            release_dir / filename, object(), weights="calibrated_household_weights"
+            release_dir / filename,
+            object(),
+            weights="calibrated_household_weights",
+            by_attainment=False,
         )
 
 
@@ -16744,7 +16753,7 @@ def test_build_folder_publisher_publishes_scf_education_debt_fits(
         ),
     ):
         builder._write_us_scf_education_debt_fit(
-            release_dir / filename, object(), weights=weights
+            release_dir / filename, object(), weights=weights, by_attainment=False
         )
     sha256 = {
         filename: hashlib.sha256((release_dir / filename).read_bytes()).hexdigest()

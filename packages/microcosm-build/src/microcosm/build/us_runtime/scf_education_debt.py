@@ -164,6 +164,20 @@ host's borrower share most of any predictor
 total income stay in, because the issue asks for income and they carry the
 income gradient.
 
+**By attainment** (``by_attainment``, off by default). Both QRFs also condition
+on the highest education of the reference person and of the spouse or partner
+(:data:`SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS`), in six ordered classes from
+below a high school diploma (0) to a graduate degree (5), with -1 where no
+spouse or partner is present. The SCF side reads X5931 and X6111, the CPS side
+``cps_educational_attainment`` (:mod:`educational_attainment`), of the same two
+people the balances go to. Each family's five implicates stay together where a
+QRF holds back part of its donors. Three rules come with it. A borrower drawn
+with no share has its loan held by the spouse or partner when their class is
+higher, and otherwise by the reference person. A child's loan goes to the
+youngest adult child with some college or more, if there is one. And nobody
+below a bachelor's degree keeps a graduate share. Without the option the draw
+reads no education and none of this applies.
+
 **Recipients** (:data:`SCF_EDUCATION_DEBT_RECIPIENT_DEFINITION`). The CPS side
 builds each predictor the way the SCF defines it. The reference person is the
 CPS householder or, when a spouse or cohabiting partner is present, the man of
@@ -182,7 +196,12 @@ over the reference person, spouse or partner and their children: the SCF
 primary economic unit, which leaves out a financially independent co-resident
 relative or roommate.
 The spouse is the member whose line number is the reference person's
-``A_SPOUSE``, or else its ``PECOHAB`` partner when that column is present. A
+``A_SPOUSE``, or else its ``PECOHAB`` partner when that column is present. The
+processed CPS inputs of income years 2022 and 2023 lack ``PECOHAB``, so an
+unmarried couple of those years reads as a single person unless the attainment
+stage has filled the pointer from the Census files. A ``by_attainment`` draw
+refuses an income year without one pointer, and the fit table counts them by
+year either way (:func:`partner_pointers_by_income_year`). A
 household drawn with a spouse's balance but no spouse or partner present
 gives that balance to the reference person, whose graduate share becomes the
 balance-weighted mean of the two and whose new-borrower flag requires both.
@@ -202,7 +221,10 @@ someone else's household is missed unless the family reports the loan as one
 for a child's education. No education-loan item names the listed person a
 loan financed, and the public file bands listed ages, so the child rule works
 from age bands, and with two or more adult children the youngest holds the
-loan. The SCF federal flag includes FFEL and Perkins loans that
+loan (with ``by_attainment``, the youngest with some college or more, if there
+is one). The SCF has no education item for listed children either, so even a
+``by_attainment`` draw doesn't know a child's schooling when it draws the
+child's share. The SCF federal flag includes FFEL and Perkins loans that
 ``federal_student_loan_balance`` excludes until consolidated. Balances are
 2025 survey-date dollars. The FSA calibration (microcosm#1074) pins totals.
 """
@@ -219,6 +241,13 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
+from microcosm.build.us_runtime.educational_attainment import (
+    BACHELORS_DEGREE,
+    SOME_COLLEGE_NO_DEGREE,
+    US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+    US_EDUCATIONAL_ATTAINMENT_CLASSES,
+    US_EDUCATIONAL_ATTAINMENT_SIX_CLASSES,
+)
 from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_household
 from microcosm.build.us_runtime.scf_auto_loans import _scf_reference_person_mask
 from microcosm.build.us_runtime.scf_wealth import (
@@ -235,6 +264,8 @@ __all__ = [
     "SCF_2025_FULL_EXTRACT",
     "SCF_2025_SUMMARY_EXTRACT",
     "SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR",
+    "SCF_EDUCATION_DEBT_ATTAINMENT_GROUPS",
+    "SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS",
     "SCF_EDUCATION_DEBT_BALANCE_BANDS",
     "SCF_EDUCATION_DEBT_BORROWER_AGE_BANDS",
     "SCF_EDUCATION_DEBT_CANDIDATE_PREDICTORS",
@@ -264,10 +295,12 @@ __all__ = [
     "ScfPublicFile",
     "derive_scf_education_debt_targets",
     "draw_scf_education_debt_households",
+    "education_debt_attainment_table",
     "education_debt_fit_table",
     "fetch_scf_public_file",
     "impute_us_scf_education_debt",
     "load_scf_2025_education_debt_donor",
+    "partner_pointers_by_income_year",
     "scf_education_debt_composition_predictors",
     "scf_education_debt_donor_fit_table",
     "us_scf_education_debt_fit_table",
@@ -387,6 +420,10 @@ SCF_EDUCATION_LOAN_AMOUNT_BORROWED_COLUMNS: tuple[str, ...] = (
     "x7951",
 )
 _SCF_FULL_EXTRACT_SPOUSE_AGE_COLUMN = "x19"
+#: Highest education of the reference person (X5931) and of the spouse or
+#: partner (X6111). In a reversed record both codes were reversed too.
+_SCF_REFERENCE_EDUCATION_COLUMN = "x5931"
+_SCF_PARTNER_EDUCATION_COLUMN = "x6111"
 #: "Original respondent and spouse/partner variables reversed": 1 = reversed.
 SCF_REVERSED_COLUMN = "x8000"
 _SCF_REVERSED = 1
@@ -515,9 +552,11 @@ SCF_EDUCATION_DEBT_COMPOSITION_TARGETS: tuple[str, ...] = (
     "spouse_is_ibr_new_borrower",
     "child_is_ibr_new_borrower",
 )
-#: Every predictor both sides build: the shared SCF predictors plus income
-#: excluding capital gains. The diagnostics and ablations compare all of them.
-#: Educational attainment joins once microcosm#297 carries it on the CPS side.
+#: Every predictor both sides always build: the shared SCF predictors plus
+#: income excluding capital gains. The diagnostics and ablations compare all of
+#: them. Educational attainment (microcosm#297) isn't among them, because only a
+#: build with ``cps_educational_attainment`` carries it: ``by_attainment`` adds
+#: :data:`SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS` to the predictors below.
 SCF_EDUCATION_DEBT_CANDIDATE_PREDICTORS: tuple[str, ...] = (
     *SCF_WEALTH_PREDICTORS,
     "household_income",
@@ -546,6 +585,57 @@ SCF_EDUCATION_DEBT_PREDICTORS: tuple[str, ...] = tuple(
     for predictor in SCF_EDUCATION_DEBT_CANDIDATE_PREDICTORS
     if predictor not in SCF_EDUCATION_DEBT_EXCLUDED_PREDICTORS
 )
+#: The two predictors ``by_attainment`` adds to both QRFs, after the others:
+#: the highest education of the reference person and of the spouse or partner,
+#: each an ordered class number (:data:`_ATTAINMENT_SIX_CLASSES`).
+SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS: tuple[str, ...] = (
+    "reference_person_education",
+    "partner_education",
+)
+#: The six classes of microcosm#297, lowest to highest. A class's number is
+#: its place here: 0 is below a high school diploma, 5 a graduate degree.
+_ATTAINMENT_SIX_CLASSES: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        US_EDUCATIONAL_ATTAINMENT_SIX_CLASSES[label]
+        for label in US_EDUCATIONAL_ATTAINMENT_CLASSES
+    )
+)
+#: ``cps_educational_attainment`` value -> class number.
+_CPS_ATTAINMENT_CLASS_NUMBERS: Mapping[str, int] = {
+    label: _ATTAINMENT_SIX_CLASSES.index(US_EDUCATIONAL_ATTAINMENT_SIX_CLASSES[label])
+    for label in US_EDUCATIONAL_ATTAINMENT_CLASSES
+}
+_SOME_COLLEGE_CLASS = _CPS_ATTAINMENT_CLASS_NUMBERS[SOME_COLLEGE_NO_DEGREE]
+_BACHELORS_CLASS = _CPS_ATTAINMENT_CLASS_NUMBERS[BACHELORS_DEGREE]
+#: The class number of nobody: ``partner_education`` where no spouse or
+#: partner is present, and any person without a class.
+_NO_ATTAINMENT_CLASS = -1
+#: SCF 2025 codebook X5931 and X6111 -> class number. The public file's -1 is
+#: "less than first grade", the lowest class; it is no missing-data sentinel
+#: here, so these codes never pass through ``_replace_sentinels``.
+_SCF_EDUCATION_CODE_CLASSES: Mapping[int, int] = {
+    # -1 less than 1st grade; 1-7 1st grade to 12th grade, no diploma.
+    **dict.fromkeys((-1, 1, 2, 3, 4, 5, 6, 7), 0),
+    8: 1,  # high school diploma or equivalent
+    9: 2,  # some college, no degree
+    10: 3,  # associate's degree, occupational or vocational
+    11: 3,  # associate's degree, academic
+    12: 4,  # bachelor's degree
+    13: 5,  # master's degree
+    14: 5,  # professional school degree
+    15: 5,  # doctorate (the public file codes it 14)
+}
+#: X6111 = 0: no spouse or partner. X5931 is never 0.
+_SCF_NO_PARTNER_CODE = 0
+#: The four groups that tables and checks show, by class number.
+SCF_EDUCATION_DEBT_ATTAINMENT_GROUPS: Mapping[str, tuple[int, ...]] = {
+    "no_college": (0, 1),
+    "some_college_or_associates": (2, 3),
+    "bachelors": (4,),
+    "graduate_or_professional": (5,),
+}
+#: The donor column naming a family: its five implicates share it.
+_SCF_FAMILY_COLUMN = "yy1"
 
 
 def scf_education_debt_composition_predictors(
@@ -1140,6 +1230,34 @@ def derive_scf_education_debt_targets(full: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+def _scf_education_class(
+    full: pd.DataFrame, column: str, *, partner: bool
+) -> np.ndarray:
+    """The class number of each row's X5931 or X6111 code.
+
+    Read straight from the file's values: a missing code or one the codebook
+    doesn't list for this person stops the loader. For the ``partner``, code 0
+    is a family without one (:data:`_NO_ATTAINMENT_CLASS`).
+    """
+
+    classes = dict(_SCF_EDUCATION_CODE_CLASSES)
+    if partner:
+        classes[_SCF_NO_PARTNER_CODE] = _NO_ATTAINMENT_CLASS
+    codes = pd.to_numeric(full[column], errors="coerce").to_numpy(dtype=np.float64)
+    refused = ~np.isin(codes, list(classes))
+    if refused.any():
+        named = [
+            "missing" if np.isnan(code) else f"{code:g}"
+            for code in np.unique(codes[refused])
+        ]
+        raise ValueError(
+            f"SCF 2025 {column.upper()} (highest education) has "
+            f"{int(refused.sum())} row(s) with a code outside {sorted(classes)}: "
+            f"{', '.join(named)}."
+        )
+    return pd.Series(classes).reindex(codes).to_numpy(dtype=np.float64)
+
+
 def _verify_member_digest(
     path: str | Path, public_file: ScfPublicFile | None, *, label: str
 ) -> None:
@@ -1182,7 +1300,9 @@ def load_scf_2025_education_debt_donor(
     Returns one row per (family, implicate)
     with a positive weight: the predictors, the targets of
     :func:`derive_scf_education_debt_targets` (which include the second QRF's
-    ``adult_children_in_household``), the ``scf_weight`` donor weight and the
+    ``adult_children_in_household``), the two adults' education classes
+    (:data:`SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS`, which only a
+    ``by_attainment`` draw reads), the ``scf_weight`` donor weight and the
     fit-table covariates (``racecl4``, ``income``, ``educ``, ``spouse_age``,
     ``yy1``, ``implicate``).
     """
@@ -1207,6 +1327,8 @@ def load_scf_2025_education_debt_donor(
         "y1",
         "yy1",
         _SCF_FULL_EXTRACT_SPOUSE_AGE_COLUMN,
+        _SCF_REFERENCE_EDUCATION_COLUMN,
+        _SCF_PARTNER_EDUCATION_COLUMN,
         *SCF_EDUCATION_LOAN_BALANCE_COLUMNS,
         SCF_EDUCATION_LOAN_REMAINING_BALANCE_COLUMN,
         *SCF_EDUCATION_LOAN_FEDERAL_COLUMNS,
@@ -1276,6 +1398,12 @@ def load_scf_2025_education_debt_donor(
     donor["spouse_age"] = _replace_sentinels(
         joined[_SCF_FULL_EXTRACT_SPOUSE_AGE_COLUMN]
     ).to_numpy(dtype=np.float64)
+    donor["reference_person_education"] = _scf_education_class(
+        joined, _SCF_REFERENCE_EDUCATION_COLUMN, partner=False
+    )
+    donor["partner_education"] = _scf_education_class(
+        joined, _SCF_PARTNER_EDUCATION_COLUMN, partner=True
+    )
     donor["yy1"] = pd.to_numeric(joined["yy1"], errors="coerce").to_numpy()
     donor["implicate"] = implicate.to_numpy()
     return donor.loc[donor[_DONOR_WEIGHT_COLUMN] > 0].reset_index(drop=True)
@@ -1467,6 +1595,8 @@ def _adult_children(
     person: pd.DataFrame,
     head_position: np.ndarray,
     spouse_position: np.ndarray,
+    *,
+    preferred: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Children of the head or partner aged 18 or over, and the youngest one.
 
@@ -1474,6 +1604,8 @@ def _adult_children(
     the head or the spouse or partner, as SCF listing code 4 counts children of
     the respondent or spouse/partner. Returns the count per household and the
     positional row of the youngest (lowest line number on a tie), or -1.
+    ``preferred`` marks person rows that come first: the youngest of them, or
+    the youngest of all where a household has none. The count ignores it.
     """
 
     household = person[_HOUSEHOLD_ID_COLUMN].to_numpy()
@@ -1490,6 +1622,7 @@ def _adult_children(
         pd.to_numeric(person[column], errors="coerce").fillna(-1).to_numpy()
         for column in ("PEPAR1", "PEPAR2")
     ]
+    behind = np.zeros(len(person), dtype=bool) if preferred is None else ~preferred
     counts = np.zeros(len(head_position), dtype=np.float64)
     youngest = np.full(len(head_position), -1, dtype=np.int64)
     for row in np.flatnonzero(age >= _ADULT_AGE):
@@ -1504,7 +1637,11 @@ def _adult_children(
         owner = next(iter(owners))
         counts[owner] += 1.0
         current = youngest[owner]
-        if current < 0 or (age[row], line[row]) < (age[current], line[current]):
+        if current < 0 or (behind[row], age[row], line[row]) < (
+            behind[current],
+            age[current],
+            line[current],
+        ):
             youngest[owner] = row
     return counts, youngest
 
@@ -1662,6 +1799,106 @@ def _recipients(
     )
 
 
+def _recipient_education(
+    person: pd.DataFrame, head_position: np.ndarray, spouse_position: np.ndarray
+) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Every person's class number, and the two predictors of each household.
+
+    The predictors are the classes of the people at ``head_position`` and
+    ``spouse_position``, whoever is on line 1, and -1 where no spouse or
+    partner is present, as the donor's are. A person without a class
+    (``not_in_universe``) reads -1, which is refused for a reference person,
+    spouse or partner.
+    """
+
+    if US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN not in person.columns:
+        raise ValueError(
+            "US SCF education-debt imputation by attainment requires the person "
+            f"column {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN!r}."
+        )
+    values = person[US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN].astype(object)
+    classes = (
+        values.map(_CPS_ATTAINMENT_CLASS_NUMBERS)
+        .fillna(_NO_ATTAINMENT_CLASS)
+        .to_numpy(dtype=np.int64)
+    )
+    has_spouse = spouse_position >= 0
+    adults = np.concatenate([head_position, spouse_position[has_spouse]])
+    without = adults[classes[adults] == _NO_ATTAINMENT_CLASS]
+    if len(without):
+        named = sorted({str(value) for value in values.iloc[without]})
+        raise ValueError(
+            f"{len(without)} reference person(s), spouse(s) or partner(s) have no "
+            f"education class in {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}: {named}."
+        )
+    partner = np.full(len(head_position), _NO_ATTAINMENT_CLASS, dtype=np.int64)
+    partner[has_spouse] = classes[spouse_position[has_spouse]]
+    return classes, {
+        "reference_person_education": classes[head_position].astype(np.float64),
+        "partner_education": partner.astype(np.float64),
+    }
+
+
+#: The key of :func:`partner_pointers_by_income_year` for people whose
+#: ``source_year`` is blank or no whole number.
+_UNKNOWN_INCOME_YEAR = "unknown"
+
+
+def partner_pointers_by_income_year(person: pd.DataFrame) -> dict[str, int] | None:
+    """How many people of each income year point to an unmarried partner.
+
+    Counts ``PECOHAB`` above 0 for every ``source_year`` that has people. A year
+    with 0 is one whose pointer is blank: its unmarried couples read as single
+    people. A table without ``PECOHAB`` gives 0 for every year, one without
+    ``source_year`` gives ``None``. People whose ``source_year`` is blank or no
+    whole number count under ``"unknown"``. It runs in every loan build, so it
+    refuses nothing: a pointer that isn't a number counts as none.
+    """
+
+    if "source_year" not in person.columns:
+        return None
+    years = pd.to_numeric(person["source_year"], errors="coerce").to_numpy(
+        dtype=np.float64, na_value=np.nan
+    )
+    if _OPTIONAL_PARTNER_COLUMN in person.columns:
+        pointer = pd.to_numeric(
+            person[_OPTIONAL_PARTNER_COLUMN], errors="coerce"
+        ).to_numpy(dtype=np.float64, na_value=np.nan)
+    else:
+        pointer = np.zeros(len(person), dtype=np.float64)
+    points = pointer > 0
+    known = np.isfinite(years) & (years == np.floor(years))
+    counts = {
+        str(int(year)): int((points & (years == year)).sum())
+        for year in np.unique(years[known])
+    }
+    if not known.all():
+        counts[_UNKNOWN_INCOME_YEAR] = int((points & ~known).sum())
+    return counts
+
+
+def _require_partner_pointers(person: pd.DataFrame) -> None:
+    """Refuse a table with an income year whose partner pointer is blank."""
+
+    counts = partner_pointers_by_income_year(person)
+    if counts is None:
+        raise ValueError(
+            "US SCF education-debt imputation by attainment requires the person "
+            "column 'source_year', to check the partner pointer of each income year."
+        )
+    refused = [
+        year
+        for year, count in counts.items()
+        if count == 0 or year == _UNKNOWN_INCOME_YEAR
+    ]
+    if refused:
+        raise ValueError(
+            "US SCF education-debt imputation by attainment requires a partner "
+            f"pointer ({_OPTIONAL_PARTNER_COLUMN}) above 0 in every income year; "
+            f"without one, or without a known income year: {refused}."
+        )
+
+
 # --------------------------------------------------------------------------- #
 # Imputation                                                                    #
 # --------------------------------------------------------------------------- #
@@ -1721,6 +1958,8 @@ def draw_scf_education_debt_households(
     seed: int,
     predictors: Sequence[str] = SCF_EDUCATION_DEBT_PREDICTORS,
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
+    family_groups: str | None = None,
+    attainment_rules: bool = False,
 ) -> pd.DataFrame:
     """Draw household totals and their composition for recipient rows.
 
@@ -1742,10 +1981,39 @@ def draw_scf_education_debt_households(
     PLUS loan. ``child_graduate_balance_moved_to_head`` and
     ``child_undergraduate_balance_moved_to_parent_plus`` record those two
     parts in dollars.
+
+    ``family_groups`` names the donor column whose values keep a family's
+    rows together where each QRF holds back part of its donors.
+
+    ``attainment_rules`` needs both
+    :data:`SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS` in ``features`` and adds
+    two rules. A borrower whose every share is drawn zero has its loan held by
+    the spouse or partner when their class is higher, and otherwise by the
+    head; the added column ``holder_by_fallback`` marks these households.
+    Last, a head below a bachelor's degree keeps no graduate share, nor does a
+    spouse or partner who is present and below one.
     """
 
     from microcosm.fit import QRF
 
+    if attainment_rules:
+        absent = [
+            column
+            for column in SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS
+            if column not in features.columns
+        ]
+        if absent:
+            raise ValueError(
+                f"SCF education-debt attainment rules need feature column(s) {absent}."
+            )
+        reference_class, partner_class = (
+            features[column].to_numpy(dtype=np.float64)
+            for column in SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS
+        )
+    if family_groups is not None and family_groups not in donor.columns:
+        raise ValueError(
+            f"SCF education-debt donor missing the family column {family_groups!r}."
+        )
     predictors = list(predictors)
     total_fit = _fit_frame(
         donor, (*predictors, SCF_EDUCATION_DEBT_TOTAL_TARGET, _DONOR_WEIGHT_COLUMN)
@@ -1755,6 +2023,7 @@ def draw_scf_education_debt_households(
         predictors=predictors,
         targets=[SCF_EDUCATION_DEBT_TOTAL_TARGET],
         weights=_DONOR_WEIGHT_COLUMN,
+        groups=None if family_groups is None else donor[family_groups].to_numpy(),
     )
     drawn_total = np.maximum(
         np.asarray(
@@ -1794,6 +2063,11 @@ def draw_scf_education_debt_households(
             predictors=composition_predictors,
             targets=list(SCF_EDUCATION_DEBT_COMPOSITION_TARGETS),
             weights=_DONOR_WEIGHT_COLUMN,
+            groups=(
+                None
+                if family_groups is None
+                else borrower_donor[family_groups].to_numpy()
+            ),
         )
         recipients = features.loc[borrowers, composition_predictors[:-1]].copy()
         recipients[SCF_EDUCATION_DEBT_TOTAL_TARGET] = drawn_total[borrowers]
@@ -1809,7 +2083,13 @@ def draw_scf_education_debt_households(
     )
     plus, child, head, spouse = range(len(SCF_EDUCATION_DEBT_HOLDER_SHARE_TARGETS))
     shares[~borrowers] = 0.0
-    shares[borrowers & (shares.sum(axis=1) <= 0), head] = 1.0
+    drawn_to_nobody = borrowers & (shares.sum(axis=1) <= 0)
+    shares[drawn_to_nobody, head] = 1.0
+    if attainment_rules:
+        partner_holds = drawn_to_nobody & (partner_class > reference_class)
+        shares[partner_holds, head] = 0.0
+        shares[partner_holds, spouse] = 1.0
+        result["holder_by_fallback"] = drawn_to_nobody
     no_adult_child = (
         pd.to_numeric(
             features[SCF_EDUCATION_DEBT_ADULT_CHILDREN_PREDICTOR], errors="coerce"
@@ -1883,6 +2163,19 @@ def draw_scf_education_debt_households(
     )
     for index, column in enumerate(SCF_EDUCATION_DEBT_HOLDER_SHARE_TARGETS):
         result[column] = shares[:, index]
+    if attainment_rules:
+        # A child's graduate loan may have joined the head's by now. Where no
+        # spouse or partner is present the spouse's share stays as drawn: the
+        # reference person takes that loan over, and is checked then.
+        for column, below in (
+            ("head_graduate_share", reference_class < _BACHELORS_CLASS),
+            (
+                "spouse_graduate_share",
+                (partner_class != _NO_ATTAINMENT_CLASS)
+                & (partner_class < _BACHELORS_CLASS),
+            ),
+        ):
+            result[column] = np.where(below, 0.0, result[column].to_numpy())
     return result
 
 
@@ -1894,6 +2187,7 @@ def impute_us_scf_education_debt(
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
     definition: RecipientDefinition = SCF_EDUCATION_DEBT_RECIPIENT_DEFINITION,
     predictors: Sequence[str] = SCF_EDUCATION_DEBT_PREDICTORS,
+    by_attainment: bool = False,
 ) -> pd.DataFrame:
     """Impute the four person columns onto a US frame.
 
@@ -1903,17 +2197,45 @@ def impute_us_scf_education_debt(
     over can be nonzero. ``definition`` selects the CPS construction of the
     SCF predictors and ``predictors`` the subset the QRFs condition on; the
     receipts pass the first receipt's choices for their before/after table.
+
+    ``by_attainment`` adds the two adults' education to ``predictors``, keeps
+    each SCF family's rows together inside the QRFs and applies the attainment
+    rules of :func:`draw_scf_education_debt_households`. A child's loan then
+    goes to the youngest adult child with some college or more, if there is
+    one: every program the SCF records for a loan follows high school. The SCF
+    has no education item for listed children, so the draw itself still doesn't
+    know a child's schooling. Last, nobody below a bachelor's degree keeps a
+    graduate share. It refuses a table with an income year without partner
+    pointers (:func:`partner_pointers_by_income_year`).
     """
 
+    person = frame.table("person")
+    if by_attainment:
+        _require_partner_pointers(person)
     recipients = _recipients(frame, definition)
+    features = recipients.features
+    child = recipients.child_position
+    if by_attainment:
+        classes, education = _recipient_education(
+            person, recipients.head_position, recipients.spouse_position
+        )
+        features = features.assign(**education)
+        predictors = (*predictors, *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS)
+        _, child = _adult_children(
+            person,
+            recipients.head_position,
+            recipients.spouse_position,
+            preferred=classes >= _SOME_COLLEGE_CLASS,
+        )
     drawn = draw_scf_education_debt_households(
-        recipients.features,
+        features,
         donor,
         seed=seed,
         predictors=predictors,
         n_estimators=n_estimators,
+        family_groups=_SCF_FAMILY_COLUMN if by_attainment else None,
+        attainment_rules=by_attainment,
     )
-    person = frame.table("person")
     n_person = len(person)
     own = np.zeros(n_person, dtype=np.float64)
     parent_plus = np.zeros(n_person, dtype=np.float64)
@@ -1922,7 +2244,6 @@ def impute_us_scf_education_debt(
 
     head = recipients.head_position
     spouse = recipients.spouse_position
-    child = recipients.child_position
     has_spouse = spouse >= 0
     has_child = child >= 0
     head_own = drawn["head_federal_student_loan_balance"].to_numpy()
@@ -1976,6 +2297,10 @@ def impute_us_scf_education_debt(
     own[child_rows] = child_own[has_child]
     graduate[child_rows] = child_graduate[has_child]
     new_borrower[child_rows] = child_new[has_child]
+    if by_attainment:
+        # Once more for everybody: the reference person may have taken over an
+        # absent partner's graduate loan, and the draw has no class for a child.
+        graduate[classes < _BACHELORS_CLASS] = 0.0
 
     holds_any = (own + parent_plus) > 0
     result = pd.DataFrame(index=person.index)
@@ -2004,15 +2329,20 @@ def with_us_scf_education_debt_inputs(
     scf_education_debt_donor: pd.DataFrame,
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
     definition: RecipientDefinition = SCF_EDUCATION_DEBT_RECIPIENT_DEFINITION,
+    by_attainment: bool = False,
 ) -> Frame:
-    """Write the four education-debt person inputs; idempotent on a signal."""
+    """Write the four education-debt person inputs; idempotent on a signal.
+
+    With ``by_attainment`` it always draws, so that loans drawn without the
+    adults' education are never kept in place of its own.
+    """
 
     del time_period  # The draw depends on the seed only; kept for the stage API.
     if frame.schema != US_SCHEMA:
         raise ValueError("US SCF education-debt inputs require the US schema.")
     us_scf_education_debt_stage_spec()
     person = frame.table("person")
-    if _surface_has_signal(person):
+    if not by_attainment and _surface_has_signal(person):
         return frame
     imputed = impute_us_scf_education_debt(
         frame,
@@ -2020,6 +2350,7 @@ def with_us_scf_education_debt_inputs(
         seed=int(seed),
         n_estimators=int(n_estimators),
         definition=definition,
+        by_attainment=by_attainment,
     )
     return frame.with_columns(
         "person",
@@ -2073,6 +2404,10 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
                 f"{_SCF_STAGE_NAME!r} SCF {SCF_EDUCATION_DEBT_VINTAGE} artifact pin "
                 f"drift for {public_file.member}: {drift}."
             )
+    by_attainment = (
+        *SCF_EDUCATION_DEBT_PREDICTORS,
+        *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS,
+    )
     expected_fits = {
         "scf_2025_education_debt": (
             SCF_EDUCATION_DEBT_PREDICTORS,
@@ -2080,6 +2415,14 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
         ),
         "scf_2025_education_debt_borrowers": (
             scf_education_debt_composition_predictors(),
+            SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
+        ),
+        "scf_2025_education_debt_by_attainment": (
+            by_attainment,
+            (SCF_EDUCATION_DEBT_TOTAL_TARGET,),
+        ),
+        "scf_2025_education_debt_borrowers_by_attainment": (
+            scf_education_debt_composition_predictors(by_attainment),
             SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
         ),
     }
@@ -2386,9 +2729,62 @@ def _racecl4_from_cps(person: pd.DataFrame) -> np.ndarray:
     return group
 
 
+def education_debt_attainment_table(
+    *,
+    adult_class: np.ndarray,
+    adult_own_balance: np.ndarray,
+    adult_weight: np.ndarray,
+    other_class: np.ndarray,
+    other_own_balance: np.ndarray,
+    other_weight: np.ndarray,
+) -> dict[str, object]:
+    """Own federal student loans by education, from person arrays.
+
+    ``adult_*`` holds the reference persons, spouses and partners: for each of
+    :data:`SCF_EDUCATION_DEBT_ATTAINMENT_GROUPS`, how many people it has, the
+    share of them with an own loan, the mean own balance of those, and the
+    group's share of all their own dollars. ``other_*`` holds everybody else;
+    only the borrowers among them (adult children) are counted. All figures
+    are weighted; classes are class numbers, 0 to 5.
+    """
+
+    own = np.asarray(adult_own_balance, dtype=np.float64)
+    weight = np.asarray(adult_weight, dtype=np.float64)
+    other_holds = np.asarray(other_own_balance, dtype=np.float64) > 0
+    other_weight = np.asarray(other_weight, dtype=np.float64)
+    dollars = float(np.dot(own, weight))
+    adults: dict[str, dict[str, float]] = {}
+    others: dict[str, float] = {}
+    for label, numbers in SCF_EDUCATION_DEBT_ATTAINMENT_GROUPS.items():
+        inside = np.isin(adult_class, numbers)
+        holds = inside & (own > 0)
+        people = float(weight[inside].sum())
+        borrowers = float(weight[holds].sum())
+        group_dollars = float(np.dot(own[inside], weight[inside]))
+        adults[label] = {
+            "person_weight": people,
+            "share_with_own_loan": borrowers / people if people > 0 else float("nan"),
+            "mean_own_balance_among_borrowers": (
+                group_dollars / borrowers if borrowers > 0 else float("nan")
+            ),
+            "share_of_own_dollars": (
+                group_dollars / dollars if dollars > 0 else float("nan")
+            ),
+        }
+        others[label] = float(
+            other_weight[other_holds & np.isin(other_class, numbers)].sum()
+        )
+    return {
+        "reference_persons_and_partners": adults,
+        "other_borrower_weight": others,
+    }
+
+
 def us_scf_education_debt_fit_table(
     frame: Frame,
     definition: RecipientDefinition = SCF_EDUCATION_DEBT_RECIPIENT_DEFINITION,
+    *,
+    by_attainment: bool = False,
 ) -> dict[str, object]:
     """The microcosm#1073 fit table of an imputed US frame, at its weights.
 
@@ -2396,6 +2792,10 @@ def us_scf_education_debt_fit_table(
     ``racecl4``-equivalent race, and by weighted quintiles of the household
     income the imputation conditions on (income quintiles of the frame's own
     households, like the SCF's), all under ``definition``.
+    ``partner_pointers_by_income_year`` shows an income year whose unmarried
+    couples can't be found (:func:`partner_pointers_by_income_year`), and
+    ``by_attainment`` adds :func:`education_debt_attainment_table` as
+    ``by_educational_attainment``.
     """
 
     person = frame.table("person")
@@ -2439,7 +2839,7 @@ def us_scf_education_debt_fit_table(
     holds = balance > 0
     age = pd.to_numeric(person["age"], errors="coerce").fillna(0.0).to_numpy()
     head = recipients.head_position
-    return education_debt_fit_table(
+    table = education_debt_fit_table(
         household_debt=household_debt,
         household_weight=household_weight,
         head_age=age[head],
@@ -2456,6 +2856,22 @@ def us_scf_education_debt_fit_table(
         graduate_denominator=float(np.dot(own, person_weight)),
         new_borrower_weight=float(person_weight[holds & new_borrower].sum()),
     )
+    table["partner_pointers_by_income_year"] = partner_pointers_by_income_year(person)
+    if by_attainment:
+        spouse = recipients.spouse_position
+        classes, _ = _recipient_education(person, head, spouse)
+        adult = np.zeros(len(person), dtype=bool)
+        adult[head] = True
+        adult[spouse[spouse >= 0]] = True
+        table["by_educational_attainment"] = education_debt_attainment_table(
+            adult_class=classes[adult],
+            adult_own_balance=own[adult],
+            adult_weight=person_weight[adult],
+            other_class=classes[~adult],
+            other_own_balance=own[~adult],
+            other_weight=person_weight[~adult],
+        )
+    return table
 
 
 def us_scf_education_debt_summary(

@@ -55,7 +55,9 @@ The CPS column is filled by an exact join on (income year, ``PERIDNUM``) to
 the pinned member, with the Census ``PH_SEQ`` (the frame's
 ``source_household_id``), ``P_SEQ``, ``A_LINENO`` and ``A_AGE`` checked equal
 wherever the frame carries them, so a support clone takes its source person's
-value. No value is predicted, imputed or defaulted. The ACS
+value. No value is predicted, imputed or defaulted. On request the same join
+fills ``PECOHAB``, the line number of a person's unmarried partner, where the
+person table has it blank, as it is for income years 2022 and 2023. The ACS
 ``SCHL`` map is defined and tested here, but the ACS-local lane does not read
 ``SCHL`` from PUMS yet; ACS-spine rows are refused rather than given a value.
 """
@@ -63,6 +65,7 @@ value. No value is predicted, imputed or defaulted. The ACS
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
@@ -127,9 +130,9 @@ US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN = "cps_educational_attainment"
 #: The raw Census code, carried beside the class (uppercase Census fields pass
 #: the stored-input rule by convention; see microcosm.data.stored_inputs).
 US_ASEC_ATTAINMENT_SOURCE_COLUMN = "A_HGA"
-#: The person columns :func:`with_us_cps_educational_attainment` writes. Only
-#: ASEC rows carry them; a step that adds rows from another source leaves them
-#: out (the ACS local-area pool's ``dropped_base_person_columns``).
+#: The person columns :func:`with_us_cps_educational_attainment` always writes.
+#: Only ASEC rows carry them; a step that adds rows from another source leaves
+#: them out (the ACS local-area pool's ``dropped_base_person_columns``).
 US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS: tuple[str, ...] = (
     US_ASEC_ATTAINMENT_SOURCE_COLUMN,
     US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
@@ -274,6 +277,8 @@ _JOIN_KEY = "PERIDNUM"
 _SOURCE_YEAR = "source_year"
 _IDENTITY_COLUMNS = ("PH_SEQ", "P_SEQ", "A_LINENO", "A_AGE")
 _MEMBER_COLUMNS = (_JOIN_KEY, *_IDENTITY_COLUMNS, US_ASEC_ATTAINMENT_SOURCE_COLUMN)
+#: The Census line number of a person's unmarried partner (0 or less: nobody).
+_PARTNER_POINTER_COLUMN = "PECOHAB"
 _EXAMPLES = 5
 
 
@@ -338,12 +343,13 @@ def attainment_from_schl(codes: object, ages: object) -> np.ndarray:
 
 
 def _load_one_member(
-    path: Path, pin: AsecSpmRoleSource
+    path: Path, pin: AsecSpmRoleSource, *, partner_pointer: bool = False
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     label = f"ASEC {pin.survey_year} Census person member {pin.member}"
+    pointer = (_PARTNER_POINTER_COLUMN,) if partner_pointer else ()
     try:
         source, form = read_pinned_asec_person_columns(
-            path, pin, label, _MEMBER_COLUMNS
+            path, pin, label, (*_MEMBER_COLUMNS, *pointer)
         )
     except ValueError as error:
         raise EducationalAttainmentError(str(error)) from error
@@ -355,7 +361,7 @@ def _load_one_member(
         raise EducationalAttainmentError(str(error)) from error
     if source[_JOIN_KEY].duplicated().any():
         _refuse(f"{label} repeats PERIDNUM; the join must be many-to-one.")
-    for column in (*_IDENTITY_COLUMNS, US_ASEC_ATTAINMENT_SOURCE_COLUMN):
+    for column in (*_IDENTITY_COLUMNS, US_ASEC_ATTAINMENT_SOURCE_COLUMN, *pointer):
         source[column] = _integer_codes(source[column], label=f"{label} {column}")
     codes = source[US_ASEC_ATTAINMENT_SOURCE_COLUMN].to_numpy()
     attainment_from_a_hga(codes)
@@ -389,6 +395,7 @@ def load_asec_attainment_sources(
     paths: Mapping[int, str | Path] | None = None,
     *,
     pins: Mapping[int, AsecSpmRoleSource] | None = None,
+    partner_pointer: bool = False,
 ) -> pd.DataFrame:
     """Read ``A_HGA`` and the identity columns from each pinned person member.
 
@@ -397,7 +404,9 @@ def load_asec_attainment_sources(
     archive and verified (:func:`.education_assistance_source.
     fetch_asec_education_assistance_source`). ``pins`` defaults to
     :data:`.spm_role_source.ASEC_SPM_ROLE_SOURCES`; an explicit mapping is for
-    synthetic tests. The result carries ``source_year`` and one row per
+    synthetic tests. ``partner_pointer`` also reads ``PECOHAB``, which
+    :func:`with_us_cps_educational_attainment` then fills in the person table.
+    The result carries ``source_year`` and one row per
     member person; its ``attrs["provenance"]`` records every member read.
     """
 
@@ -422,7 +431,7 @@ def load_asec_attainment_sources(
             if provided is not None
             else fetch_asec_education_assistance_source(year)
         )
-        source, record = _load_one_member(path, pin)
+        source, record = _load_one_member(path, pin, partner_pointer=partner_pointer)
         source.insert(0, _SOURCE_YEAR, np.int64(year))
         parts.append(source)
         provenance[str(year)] = record
@@ -431,11 +440,18 @@ def load_asec_attainment_sources(
     return result
 
 
-def derive_cps_educational_attainment(
-    person: pd.DataFrame,
-    sources: pd.DataFrame,
-) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
-    """``A_HGA`` and the class for every person, by exact Census identity.
+@dataclass(frozen=True)
+class _CensusMatch:
+    """Each person's row of the Census sources, and what the match checked."""
+
+    source_row: np.ndarray  # positional row of ``sources`` for every person
+    income_year: np.ndarray
+    joined: dict[str, int]
+    identity_checked: dict[str, int]
+
+
+def _match_census_persons(person: pd.DataFrame, sources: pd.DataFrame) -> _CensusMatch:
+    """Find every person in ``sources`` by exact Census identity.
 
     ``person`` is a US person table carrying ``source_year`` (the ASEC income
     year) and ``PERIDNUM``; ``sources`` is
@@ -468,12 +484,13 @@ def derive_cps_educational_attainment(
     if uncovered:
         _refuse(f"Attainment sources do not cover income year(s) {uncovered}.")
 
-    a_hga = np.zeros(len(person), dtype=np.int64)
+    source_row = np.zeros(len(person), dtype=np.int64)
     identity_checked: dict[str, int] = {}
     joined: dict[str, int] = {}
     for year in sorted(set(years.tolist())):
         mask = years == year
-        member = sources.loc[source_years == year].set_index(_JOIN_KEY)
+        member_rows = np.flatnonzero(source_years == year)
+        member = pd.Series(member_rows, index=sources[_JOIN_KEY].iloc[member_rows])
         year_keys = keys[mask]
         missing = ~year_keys.isin(member.index)
         if missing.any():
@@ -482,7 +499,8 @@ def derive_cps_educational_attainment(
                 f"the Census member, e.g. PERIDNUM "
                 f"{year_keys[missing].head(_EXAMPLES).tolist()}."
             )
-        aligned = member.reindex(year_keys.to_numpy())
+        rows = member.reindex(year_keys.to_numpy()).to_numpy(dtype=np.int64)
+        aligned = sources.iloc[rows]
         for member_column in _IDENTITY_COLUMNS:
             frame_column = member_column
             if member_column == "PH_SEQ" and "source_household_id" in person.columns:
@@ -506,9 +524,35 @@ def derive_cps_educational_attainment(
             identity_checked[frame_column] = identity_checked.get(
                 frame_column, 0
             ) + int(mask.sum())
-        a_hga[mask] = aligned[US_ASEC_ATTAINMENT_SOURCE_COLUMN].to_numpy(dtype=np.int64)
+        source_row[mask] = rows
         joined[str(year)] = int(mask.sum())
+    return _CensusMatch(
+        source_row=source_row,
+        income_year=years,
+        joined=joined,
+        identity_checked=identity_checked,
+    )
 
+
+def derive_cps_educational_attainment(
+    person: pd.DataFrame,
+    sources: pd.DataFrame,
+) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
+    """``A_HGA`` and the class for every person, by exact Census identity.
+
+    :func:`_match_census_persons` finds each person's row of ``sources`` and
+    says what it refuses.
+    """
+
+    return _attainment_of_match(_match_census_persons(person, sources), sources)
+
+
+def _attainment_of_match(
+    match: _CensusMatch, sources: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
+    a_hga = sources[US_ASEC_ATTAINMENT_SOURCE_COLUMN].to_numpy(dtype=np.int64)[
+        match.source_row
+    ]
     classes = attainment_from_a_hga(a_hga)
     counts = pd.Series(classes).value_counts()
     return (
@@ -520,8 +564,8 @@ def derive_cps_educational_attainment(
             "column": US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
             "column_role": "auxiliary",
             "source_column": US_ASEC_ATTAINMENT_SOURCE_COLUMN,
-            "joined_persons_by_income_year": joined,
-            "identity_columns_verified": identity_checked,
+            "joined_persons_by_income_year": match.joined,
+            "identity_columns_verified": match.identity_checked,
             "class_rows": {
                 label: int(counts.get(label, 0))
                 for label in US_EDUCATIONAL_ATTAINMENT_VALUES
@@ -529,6 +573,54 @@ def derive_cps_educational_attainment(
             "sources": sources.attrs.get("provenance", {}),
         },
     )
+
+
+def _filled_partner_pointer(
+    person: pd.DataFrame, sources: pd.DataFrame, match: _CensusMatch
+) -> tuple[np.ndarray | None, dict[str, dict[str, int]]]:
+    """``PECOHAB`` with the table's blanks filled from the Census sources.
+
+    Where the table has a value, the Census value must equal it. Returns
+    ``None`` in place of the column when the table has no blank, and, for each
+    income year, how many rows were filled and how many compared.
+    """
+
+    census = sources[_PARTNER_POINTER_COLUMN].to_numpy(dtype=np.int64)[match.source_row]
+    if _PARTNER_POINTER_COLUMN in person.columns:
+        carried = person[_PARTNER_POINTER_COLUMN]
+        blank = carried.isna().to_numpy()
+    else:
+        carried = pd.Series(census, index=person.index)
+        blank = np.ones(len(person), dtype=bool)
+    differs = np.zeros(len(person), dtype=bool)
+    differs[~blank] = (
+        _integer_codes(carried[~blank], label=f"person {_PARTNER_POINTER_COLUMN}")
+        != census[~blank]
+    )
+    by_year = {
+        str(year): match.income_year == year
+        for year in np.unique(match.income_year).tolist()
+    }
+    if differs.any():
+        rows = {
+            year: int((differs & in_year).sum())
+            for year, in_year in by_year.items()
+            if (differs & in_year).any()
+        }
+        _refuse(
+            f"Person {_PARTNER_POINTER_COLUMN} differs from the Census member's, "
+            f"rows by income year: {rows}."
+        )
+    record = {
+        year: {
+            "rows_filled": int((blank & in_year).sum()),
+            "rows_compared": int((~blank & in_year).sum()),
+        }
+        for year, in_year in by_year.items()
+    }
+    if not blank.any():
+        return None, record
+    return carried.mask(blank, census).to_numpy(), record
 
 
 def with_us_cps_educational_attainment(
@@ -539,14 +631,17 @@ def with_us_cps_educational_attainment(
     """Append ``A_HGA`` and :data:`US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN`.
 
     A column the person table already carries is never overwritten: it must
-    equal the derivation, which then leaves it as it is. Returns the frame
+    equal the derivation, which then leaves it as it is. If ``sources`` carry
+    the partner pointer, the table's blank ``PECOHAB`` values take the Census
+    value and every other one must equal it. Returns the frame
     and the derivation's provenance record.
     """
 
     if frame.schema != US_SCHEMA:
         _refuse("US educational attainment requires the US schema.")
     person = frame.table("person")
-    a_hga, classes, record = derive_cps_educational_attainment(person, sources)
+    match = _match_census_persons(person, sources)
+    a_hga, classes, record = _attainment_of_match(match, sources)
     added_columns: dict[str, np.ndarray] = {}
     for column, values in (
         (US_ASEC_ATTAINMENT_SOURCE_COLUMN, a_hga),
@@ -565,6 +660,14 @@ def with_us_cps_educational_attainment(
             continue
         added_columns[column] = values
         record.setdefault("columns_added", []).append(column)
+    if _PARTNER_POINTER_COLUMN in sources.columns:
+        pointer, record["partner_pointer"] = _filled_partner_pointer(
+            person, sources, match
+        )
+        if pointer is not None:
+            added_columns[_PARTNER_POINTER_COLUMN] = pointer
+        if _PARTNER_POINTER_COLUMN not in person.columns:
+            record.setdefault("columns_added", []).append(_PARTNER_POINTER_COLUMN)
     result = frame.with_columns("person", **added_columns)
     return result, record
 
