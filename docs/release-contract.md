@@ -563,7 +563,10 @@ file recorded, which the build's writer copied (US national `national` and
   the same SHA-256, covering every microdata file and
   `calibration_diagnostics.json` when the release ships it
 - the build group passed, in the least strict mode of every part but the
-  promotion parts (`least_strict_check_group_mode`)
+  promotion parts (`least_strict_check_group_mode`), and agrees with those
+  parts' results: each part finished, and the group's `blocking` names
+  exactly the entries whose outcome blocks, the rule the verification
+  command computes the group by
 
 A build that ships them needs none of the older check reports they replace:
 `gate_summary.json` in either local-area release and the UK national build's
@@ -585,7 +588,10 @@ checked against the annual build. `release_certification.json` stays required wh
 with its tier, its UK part digests and spec pins, its reform validation, its
 comparison and its overrides still checked, and so does the UK dense
 `uk_local_gates.json`; release candidacy is required through those files,
-and the report's `release_candidate` is compared with nothing. A build that
+and the report's `release_candidate` is compared with nothing. A US
+local-area build ships neither file: its package step refuses a sample
+build before it writes anything, and the contract has never checked its
+candidacy, with or without the new files. A build that
 lists neither file is checked as before.
 
 A new US build declares exactly one microdata file, its release's

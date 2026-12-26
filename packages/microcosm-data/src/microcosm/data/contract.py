@@ -5089,7 +5089,9 @@ def _check_check_results_and_report(
     lists is a file the release manifest lists, with the same SHA-256; it
     lists every microdata file and, when the release ships it,
     ``calibration_diagnostics.json``. The build group passed, in the least
-    strict mode of the parts other than the promotion parts.
+    strict mode of the parts other than the promotion parts, and agrees with
+    those parts' results: each finished, and the group names exactly their
+    blocking entries (:func:`_check_report_agrees_with_check_results`).
 
     The report's ``release_candidate`` and ``reduced_parts`` are compared
     with nothing: release candidacy is required by the files that require it
@@ -5195,6 +5197,7 @@ def _check_check_results_and_report(
         return
     report, _ = loaded_report
     _check_report_covers_its_check_results(report, results_bytes, failures)
+    _check_report_agrees_with_check_results(report, check_results, failures)
     build_modes = [
         part.run.mode
         for part in check_results.parts
@@ -5244,6 +5247,41 @@ def _check_report_covers_its_check_results(
         failures.append(
             f"{_VERIFICATION_REPORT_FILE} check_results.sha256 is not the SHA-256 "
             f"of {_CHECK_RESULTS_FILE}: the report covers another file's results."
+        )
+
+
+def _check_report_agrees_with_check_results(
+    report: VerificationReportV1, check_results: CheckResultsV1, failures: list[str]
+) -> None:
+    """The report's build group is what the check results record outside
+    the promotion parts: every part finished, and the entries it names as
+    blocking are those whose outcome blocks, the rule the verification
+    command computes the group by. A build group that passed then holds no
+    blocking entry, so a report can't pass a build its results stopped."""
+
+    build_parts = [
+        part for part in check_results.parts if part.part not in _PROMOTION_CHECK_PARTS
+    ]
+    for part in build_parts:
+        if not part.finished:
+            failures.append(
+                f"{_CHECK_RESULTS_FILE} part {part.part!r} is not finished: a "
+                "build ships only the results of parts that ran to their end."
+            )
+    recorded_blocking = sorted(
+        outcome.entry
+        for part in build_parts
+        for stage in part.stages
+        for outcome in stage.outcomes
+        if outcome.blocking
+    )
+    reported_blocking = sorted(report.groups.build.blocking)
+    if reported_blocking != recorded_blocking:
+        failures.append(
+            f"{_VERIFICATION_REPORT_FILE} groups.build.blocking "
+            f"{reported_blocking!r} is not the entries {_CHECK_RESULTS_FILE} "
+            f"records as blocking outside the promotion parts "
+            f"({recorded_blocking!r})."
         )
 
 
@@ -5306,8 +5344,9 @@ def _check_annual_build_s_base_report(
         )
     _check_build_group_passed(report, failures)
     if loaded_results is not None:
-        _, results_bytes = loaded_results
+        check_results, results_bytes = loaded_results
         _check_report_covers_its_check_results(report, results_bytes, failures)
+        _check_report_agrees_with_check_results(report, check_results, failures)
 
 
 def _check_build_manifest_check_parts(
