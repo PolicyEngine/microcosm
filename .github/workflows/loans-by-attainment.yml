@@ -1,0 +1,87 @@
+name: Student loans by attainment (test copy)
+
+# Test-only: check that a build without --scf-education-debt-by-attainment
+# makes what main makes, then hold the option's draw against the survey and the
+# published release (microcosm#1073). It runs once and is never merged.
+on:
+  push:
+    branches: ["us-tests-loans-by-attainment-*"]
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  UV_MANAGED_PYTHON: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unchanged:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: new
+          # git merge-base needs the whole history.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Check out the commit of main that this branch holds
+        run: |
+          base=$(git -C new merge-base HEAD origin/main)
+          git -C new worktree add --detach "$GITHUB_WORKSPACE/old" "$base"
+          echo "new $(git -C new rev-parse HEAD), old $base"
+      - working-directory: old
+        run: uv sync --all-packages --locked --python 3.13
+      - working-directory: new
+        run: uv sync --all-packages --locked --python 3.13
+      - name: Hash what each version makes without the option
+        run: |
+          for version in old new; do
+            "$version/.venv/bin/python" -u new/experiments/check_1073_loans_by_attainment.py unchanged | tee "$version.txt"
+            grep -q "^module $GITHUB_WORKSPACE/$version/packages/" "$version.txt"
+            test "$(grep -c '^sha256 ' "$version.txt")" = 10
+          done
+      - name: Compare
+        run: |
+          if diff <(grep '^sha256 ' old.txt) <(grep '^sha256 ' new.txt); then
+            echo "VERDICT unchanged: PASS"
+          else
+            echo "VERDICT unchanged: FAIL"; exit 1
+          fi
+
+  holdout:
+    needs: unchanged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked --python 3.13
+      - run: uv run --no-sync python -u experiments/check_1073_loans_by_attainment.py holdout
+
+  host:
+    needs: unchanged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked --python 3.13
+      - run: uv run --no-sync python -u experiments/check_1073_loans_by_attainment.py host
