@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""Stand-in for "uv run ... build_us_acs_local_release.py": writes the small files each stage writes, with the limit and the steps in them."""
+import json, os, sys, hashlib, time
+a = sys.argv; get = lambda k: a[len(a) - 1 - a[::-1].index(k) + 1] if k in a else None
+stage, ck, h5, cap, ep, out = get("--stage"), get("--checkpoint-dir"), get("--out-h5"), get("--county-target-loss-cap"), get("--epochs"), get("--out"); R = os.environ["RUN"]
+open(f"{R}/calls.txt", "a").write(f"{stage} limit={cap} steps={ep}\n"); fail = os.environ.get("FAIL", "").split(",")
+os.makedirs(ck, exist_ok=True); J = lambda n: json.load(open(f"{ck}/{n}")) if os.path.exists(f"{ck}/{n}") else None; W = lambda n, o: json.dump(o, open(f"{ck}/{n}", "w")); me = {"limit": cap, "steps": ep}
+CAL = ["calibration_summary.json", "calibration_diagnostics.json", "county_reliability.json", "county_reliability.csv", "consumer_export.json", "consumer_reviewed_null_fills.json", "spine_qa.json", "us_snap_caseload_composition_holdout.json", "us_snap_state_fit.json"]; ORDER = ["materialize", "calibrate", "qa", "finalize", "package"]
+def note(name, late):
+    o = J(name) or []; cut = ORDER[ORDER.index(stage):] if late else [stage]; W(name, [x for x in o if x["stage"] not in cut] + [{"stage": stage, **me}])
+print("stage", stage)
+if f"{stage}@{cap}" in fail: sys.exit(1)
+g = f"{ck}/gate_battery_shadow"; os.makedirs(g, exist_ok=True)
+if stage == "materialize": W("run_identity.json", {"x": 1})
+if stage == "calibrate":
+    for n in CAL:
+        if os.path.exists(f"{ck}/{n}"): os.remove(f"{ck}/{n}")
+    open(h5, "w").write(json.dumps(me)); open(f"{ck}/weights_latest.npz", "w").write(json.dumps(me)); [W(n, me) for n in CAL[:6]]
+sha = lambda: hashlib.sha256(open(h5, "rb").read()).hexdigest()
+if stage in ("qa", "finalize", "package"): assert json.load(open(h5)) == J("consumer_export.json") == J("calibration_summary.json"), "mixture"
+if stage == "qa": [W(n, {"of": sha()}) for n in CAL[6:]]
+if stage == "finalize": assert J("spine_qa.json")["of"] == sha(); W("gate_summary.json", {"of": sha()})
+if stage == "package":
+    assert J("gate_summary.json")["of"] == sha() == J("spine_qa.json")["of"]; d = f"{out}/releases/microcosm-us-2024-local"; os.makedirs(d); json.dump({"summary": J("calibration_summary.json"), "resource_plan": J("resource_plans.json"), "stage_resource_use": J("stage_resource_use.json")}, open(f"{d}/release_manifest.json", "w")); open(f"{out}/microcosm_us_2024_acs_local.h5", "w").write(open(h5).read())
+json.dump(me, open(f"{g}/{stage}.observations.json", "w")); json.dump(me, open(f"{g}/{stage}.waivers.json", "w"))
+note("resource_plans.json", False); note("stage_resource_use.json", True)

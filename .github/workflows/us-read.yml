@@ -1,0 +1,161 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read public files. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  r1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --python 3.14 --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: ladder
+          path: ${{ runner.temp }}/given/ladder
+          run-id: 51865920183
+          github-token: ${{ github.token }}
+      - run: bash .github/us-read/run.sh r1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging
+          path: ${{ runner.temp }}/handed/staging/
+          compression-level: 1
+          retention-days: 4
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-r1
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
+  mat:
+    needs: [r1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --python 3.14 --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: ladder
+          path: ${{ runner.temp }}/given/ladder
+          run-id: 51865920183
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: feed
+          path: ${{ runner.temp }}/given/feed
+          run-id: 51865920183
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging
+          path: ${{ runner.temp }}/given/staging
+      - run: bash .github/us-read/run.sh mat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint
+          path: ${{ runner.temp }}/handed/checkpoint/
+          compression-level: 1
+          retention-days: 4
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-mat
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
+  zsh:
+    needs: [mat]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --python 3.14 --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: ladder
+          path: ${{ runner.temp }}/given/ladder
+          run-id: 51865920183
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: checkpoint
+          path: ${{ runner.temp }}/given/checkpoint
+      - run: bash .github/us-read/run.sh zsh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-zsh
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
+  bash:
+    needs: [mat]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0a49b17e89adfe281b1c4385d8ccfc7d077de5d1
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --python 3.14 --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: ladder
+          path: ${{ runner.temp }}/given/ladder
+          run-id: 51865920183
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: checkpoint
+          path: ${{ runner.temp }}/given/checkpoint
+      - run: bash .github/us-read/run.sh bash
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-bash
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 10
