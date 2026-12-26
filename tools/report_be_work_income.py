@@ -10,24 +10,31 @@ Both withhold the count and amounts of a group with 1 to 999 surveyed people, an
 any figure that would give them back by subtraction. ``internal=True`` writes
 everything and says first that the result is not for publication.
 
-While a Belgian draw says who is self-employed (the state ``who``), the rules get no
-self-employment. Contributions and income tax then mean nothing. Both functions find
-that state in the table, refuse a table where any self-employed amount isn't zero, and
-write no total of contributions or income tax. ``internal`` doesn't change that.
+The caller says whether a Belgian draw says who is self-employed (the ``state``, ``who``
+or ``off``), and the table is checked against that. With ``who`` the rules get no
+self-employment, so contributions and income tax mean nothing. Both functions then
+refuse a table where any self-employed amount isn't zero, and write no total of
+contributions or income tax, ``internal`` or not. Without ``internal`` they give no
+figure from the model at all.
+
+``within``, ``public_copy`` and ``self_employment_step`` serve the other reports too:
+one reading of a limit, one way to make a public report of the state ``who``, and one
+check of the state.
 """
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
-import pandas as pd
 
 from tools.build_be_transport_graph import (
     CREDIT_CONDITIONS,
-    CREDIT_INCOME,
-    CREDIT_INPUT,
     HAS_PROFIT,
     MAIN_WORK_FLAG,
+    SELF_EMPLOYMENT_AMOUNTS,
     SELF_OFF,
+    SELF_READERS,
     SELF_WHO,
 )
 
@@ -137,18 +144,9 @@ CREDIT = "belgium_pit_article_289ter_low_activity_income_credit"
 CONTRIBUTION_BEFORE = "self_employed_contribution_before_corrections"
 TAX_BEFORE = "income_tax_before_corrections"
 TAX_BEFORE_CREDIT = "income_tax_before_low_income_credit"
-#: What the article 289ter credit reads as income from an activity of one's own.
-ACTIVITY = next(iter(CREDIT_INCOME))
-#: Every amount that must be zero for everybody while the state is ``who``.
-SELF_EMPLOYED_AMOUNTS = (
-    SELF_EMPLOYMENT,
-    COSTS,
-    CONTRIBUTION_BEFORE,
-    SELF_EMPLOYED,
-    ACTIVITY,
-    CREDIT,
-    CREDIT_INPUT,
-)
+#: Every amount that must be zero for everybody while the state is ``who``. The build's
+#: own stop reads the same list.
+SELF_EMPLOYED_AMOUNTS = SELF_EMPLOYMENT_AMOUNTS
 #: What stands in the place of a figure while the state is ``who``.
 OFF_MONEY = "off, not measured"
 NOT_SHOWN = "not shown"
@@ -157,6 +155,25 @@ WHO_REASON = (
     "self-employment. So nobody may quote a total of contributions or income tax from "
     "it, the employees' included."
 )
+#: What stands above a public report of the state ``who``.
+VERDICTS_NOTICE = (
+    "Verdicts only: this report gives the marks, their limits and published figures, "
+    "and no figure from the model."
+)
+#: In the shape of a public report: every item, or every field without its own name.
+EACH = "*"
+PUBLIC_ROWS = {
+    EACH: dict.fromkeys(
+        (
+            *("name", "role", "label", "published_as", "published"),
+            *("overlaps", "caveats", "leaves_out"),
+        )
+    )
+}
+PUBLIC_TOTALS = {
+    EACH: dict.fromkeys(("label", "caveats")),
+    "no_self_employment": dict.fromkeys(("value", "kind", "label", "caveats")),
+}
 COUPLES = [
     "US donor, 2024.",
     "Neither couple count sees legal cohabitation. The two counts are not bounds.",
@@ -291,90 +308,106 @@ RUNS = {
 PEOPLE_WITH_JOBS = "RSZ counts people employed in Belgium on 31 March 2025, wherever they live: 4,133,126. With the job step on, ours are residents only, averaged over 2025's four quarter ends: 4,023,740.5. So expect a ratio near 0.97."
 
 
-def small(group, surveyed=None):
+def small(group):
     """Whether a group has surveyed people, but too few to publish.
 
-    ``group`` marks each person in it. It counts rows, or the different numbers of
-    ``surveyed_people`` if they are given.
+    ``group`` marks each person in it.
     """
-    if surveyed is None:
-        return 0 < np.count_nonzero(group) < SMALLEST_GROUP
-    return 0 < len(np.unique(surveyed[np.asarray(group) != 0])) < SMALLEST_GROUP
+    return 0 < np.count_nonzero(group) < SMALLEST_GROUP
 
 
-def surveyed_people(person, source_households=None):
+def within(value, limit):
+    """Whether a value is at most its limit. For "at least", give the limit first.
+
+    Every limit of these reports is read here. A miss is above the limit by more than
+    rounding.
+    """
+    return bool(
+        value <= limit or math.isclose(value, limit, rel_tol=1e-9, abs_tol=1e-12)
+    )
+
+
+def public_copy(value, allowed):
+    """A new document that holds only the fields named in ``allowed``.
+
+    ``allowed`` has the document's shape: each field's name with the shape of what it
+    holds. ``EACH`` stands for every item of a list and every field without a name of
+    its own. None takes a text, a number, a verdict or a list of them, and refuses
+    anything that has fields.
+    """
+    if allowed is None or value is None:
+        items = value if isinstance(value, list) else [value]
+        if any(isinstance(item, dict | list) for item in items):
+            raise ValueError("A public report would hold fields that nobody allowed.")
+        return value
+    if isinstance(value, list):
+        return [public_copy(item, allowed[EACH]) for item in value]
+    return {
+        name: public_copy(item, allowed[name if name in allowed else EACH])
+        for name, item in value.items()
+        if name in allowed or EACH in allowed
+    }
+
+
+def surveyed_people(person):
     """One number for each different surveyed person, in the table's order.
 
     A build holds copies of a household in several places. Its copies have one
-    ``source_household_id``, and a person's copies have one ``take_up_seed``. The
-    household ids may come from another table, already in the persons' order.
+    ``source_household_id``, and a person's copies have one ``take_up_seed``.
     """
-    if source_households is None:
-        if "source_household_id" not in person:
-            raise ValueError("The person table has no source_household_id.")
-        source_households = person["source_household_id"]
-    if "take_up_seed" not in person:
-        raise ValueError("The person table has no take_up_seed.")
-    keys = pd.DataFrame(
-        {
-            "home": np.asarray(source_households, dtype=object),
-            "seed": person["take_up_seed"].to_numpy(),
-        }
-    )
-    if keys.isna().any(axis=None):
+    names = ["source_household_id", "take_up_seed"]
+    if missing := [name for name in names if name not in person]:
+        raise ValueError(f"The person table has no {missing}.")
+    if person[names].isna().any(axis=None):
         raise ValueError("Somebody has no source_household_id or no take_up_seed.")
-    return keys.groupby(["home", "seed"], sort=False).ngroup().to_numpy()
+    return person.groupby(names, sort=False).ngroup().to_numpy()
 
 
-def self_employment_step(person, state=None):
-    """Whether these people come from a build with the state ``who``, or ``off``.
+def self_employment_step(person, state, needed=(), table="person"):
+    """Whether the build says who is self-employed. Refuse a table of another state.
 
-    The table says it: only such a build writes who is self-employed as main work.
-    ``state`` is what the caller believes, and must agree.
+    The caller says the ``state``, ``who`` or ``off``. The table never decides it: a
+    column that is missing, or one too many, stops the report. ``needed`` are more
+    columns that a report reads in the state ``who``.
     """
-    found = SELF_WHO if MAIN_WORK_FLAG in person else SELF_OFF
-    if state not in (None, found):
+    if state not in (SELF_OFF, SELF_WHO):
+        raise ValueError(f"The state must be {SELF_OFF!r} or {SELF_WHO!r}.")
+    if state == SELF_OFF:
+        if held := [name for name in SELF_READERS if name in person]:
+            raise ValueError(
+                f"The state is {SELF_OFF!r}, but the {table} table holds {held}. Only "
+                f"a build with the state {SELF_WHO!r} writes them."
+            )
+        return False
+    names = dict.fromkeys((MAIN_WORK_FLAG, *needed))
+    if missing := [name for name in names if name not in person]:
         raise ValueError(
-            f"The state should be {state!r}, but a table "
-            f"{'with' if found == SELF_WHO else 'without'} {MAIN_WORK_FLAG} is of a "
-            f"build with the state {found!r}."
+            f"The state is {SELF_WHO!r}, but the {table} table has no {missing}."
         )
-    return found
+    return True
+
+
+def check_no_self_employment(person, table="person"):
+    """Refuse a table of the state ``who`` in which the rules got self-employment.
+
+    It looks at each of these columns that the table has.
+    """
+    for name in (*SELF_EMPLOYED_AMOUNTS, CREDIT_CONDITIONS, HAS_PROFIT):
+        if name in person and np.any(
+            one_per_person(name, person[name], len(person), signed=True)
+        ):
+            raise ValueError(
+                f"In the {table} table, {name} isn't zero for everybody, though this "
+                "build gives the rules no self-employment."
+            )
 
 
 def _income_step(person, state):
-    """The same, for a table of incomes. Refuse one that hides or breaks its state."""
-    found = self_employment_step(person, state)
-    if found == SELF_WHO:
+    """The same, for a table of incomes, which must hold each of those amounts."""
+    who = self_employment_step(person, state, SELF_EMPLOYED_AMOUNTS)
+    if who:
         check_no_self_employment(person)
-    elif (
-        SELF_EMPLOYMENT in person
-        and len(person)
-        and not np.count_nonzero(person[SELF_EMPLOYMENT].to_numpy(dtype=float))
-    ):
-        # Somebody could leave the flag out and get the totals that nobody may quote.
-        raise ValueError(
-            f"{SELF_EMPLOYMENT} is zero for everybody, and the table has no "
-            f"{MAIN_WORK_FLAG}. If the build says who is self-employed, keep that "
-            "column."
-        )
-    return found
-
-
-def check_no_self_employment(person):
-    """Refuse a table of the state ``who`` in which the rules got self-employment."""
-    if missing := [name for name in SELF_EMPLOYED_AMOUNTS if name not in person]:
-        raise ValueError(
-            f"The person table has no {missing}, so nobody can check that the rules "
-            "got no self-employment."
-        )
-    conditions = [name for name in (CREDIT_CONDITIONS, HAS_PROFIT) if name in person]
-    for name in (*SELF_EMPLOYED_AMOUNTS, *conditions):
-        if one_per_person(name, person[name], len(person), signed=True).any():
-            raise ValueError(
-                f"{name} isn't zero for everybody, though this build gives the rules "
-                "no self-employment."
-            )
+    return who
 
 
 def withhold_linked(held, links):
@@ -391,18 +424,17 @@ def withhold_linked(held, links):
 
 
 def comparison_rows(
-    holdouts, diagnostics, person, *, internal=False, jobs=False, state=None
+    holdouts, diagnostics, person, *, state, internal=False, jobs=False
 ):
     """Each compared row with its role, label, overlaps and caveats.
 
     ``person`` is the table that was compared. It says how many surveyed people
     are behind each modelled total. ``internal`` withholds nothing.
     ``jobs`` says whether the build ran with the job step on. ``state`` is the
-    self-employment step's, if the caller wants it checked against the table. With
-    ``who``, only the rows of pay hold a modelled figure, ``internal`` or not.
+    self-employment step's. With ``who``, only the rows of pay hold a modelled figure,
+    and those only if the report is ``internal``.
     """
-    who = _income_step(person, state) == SELF_WHO
-    surveyed = surveyed_people(person) if who else None
+    who = _income_step(person, state)
     rows = [{"notice": INTERNAL}] if internal else []
     for role, document in (
         ("holdout", holdouts),
@@ -443,12 +475,12 @@ def comparison_rows(
                     ),
                     caveats=[WHO_REASON],
                 )
-            elif not internal and small(amounts, surveyed):
+            elif not internal and small(amounts):
                 # The published total and either of the others give the modelled one.
                 rows[-1].update(
                     dict.fromkeys(("modelled", "difference", "ratio"), WITHHELD)
                 )
-    return rows
+    return public_copy(rows, PUBLIC_ROWS) if who and not internal else rows
 
 
 def one_per_person(name, values, count, *, signed=False):
@@ -466,12 +498,8 @@ def one_per_person(name, values, count, *, signed=False):
     return values
 
 
-def couple_counts(person, weights, *, internal=False, surveyed=None):
-    """Weighted couples, each counted once, by what the donor says of marriage.
-
-    ``surveyed`` are the numbers of ``surveyed_people``. Without them, each row counts
-    as a person of its own.
-    """
+def couple_counts(person, weights, *, internal=False):
+    """Weighted couples, each counted once, by what the donor says of marriage."""
     partner = person["partner_person_id"]
     paired = partner.notna().to_numpy()
     ids = person["person_id"][paired].astype("int64").tolist()
@@ -482,10 +510,7 @@ def couple_counts(person, weights, *, internal=False, surveyed=None):
     counts = dict.fromkeys(
         ("partner_couples", "married_couples", "one_sided_marriages"), 0.0
     )
-    keys = person["person_id"] if surveyed is None else pd.Series(surveyed)
-    key_of = dict(zip(ids, keys.to_numpy()[paired].tolist(), strict=True))
-    # The surveyed people in each kind of couple. The last kind has no figure.
-    behind = {name: set() for name in (*counts, "neither_married")}
+    couples = dict.fromkeys(counts, 0)
     for one, other in partner_of.items():
         if one == other or partner_of.get(other) != one:
             raise ValueError(f"Person {one}'s partner doesn't name them back.")
@@ -494,22 +519,26 @@ def couple_counts(person, weights, *, internal=False, surveyed=None):
         if weight_of[one] != weight_of[other]:
             raise ValueError(f"Person {one} and their partner have different weights.")
         both = says_married[one] + says_married[other]
-        kind = ("neither_married", "one_sided_marriages", "married_couples")[both]
-        for name in ("partner_couples", kind):
-            if name in counts:
-                counts[name] += weight_of[one]
-            behind[name] |= {key_of[one], key_of[other]}
+        names = ["partner_couples"]
+        if both == 2:
+            names.append("married_couples")
+        elif both == 1:
+            names.append("one_sided_marriages")
+        for name in names:
+            counts[name] += weight_of[one]
+            couples[name] += 1
     if internal:
         return counts
 
-    def few(people):
-        return 0 < len(people) < SMALLEST_GROUP
+    def few(number):
+        # Each couple is two surveyed people.
+        return 0 < 2 * number < SMALLEST_GROUP
 
-    held = {name for name in counts if few(behind[name])}
+    held = {name for name, number in couples.items() if few(number)}
     # All couples less the shown kinds leaves the withheld ones and those where
     # neither partner is married. If they are few, the total goes too.
-    kinds = {"married_couples", "one_sided_marriages"} & held | {"neither_married"}
-    if few(set().union(*(behind[name] for name in kinds))):
+    shown = {"married_couples", "one_sided_marriages"} - held
+    if few(couples["partner_couples"] - sum(couples[name] for name in shown)):
         held.add("partner_couples")
     return {name: WITHHELD if name in held else counts[name] for name in counts}
 
@@ -637,16 +666,18 @@ def corrections(values, person_ids, weights, under_18, *, internal=False):
     }
 
 
-def work_income_totals(person, weights, *, internal=False, state=None):
+def work_income_totals(person, weights, *, state, internal=False):
     """Totals with no published row, each with its label and caveats.
 
     ``person`` has the graph's columns. ``weights`` are each person's household
     weight, in the same order. ``internal`` withholds nothing, and puts a notice
-    first. ``state`` is the self-employment step's, if the caller wants it checked
-    against the table. With ``who``, no figure of contributions or tax is written.
+    first. ``state`` is the self-employment step's. With ``who``, no figure of
+    contributions or tax is written, and no other one unless the report is
+    ``internal``.
     """
-    who = _income_step(person, state) == SELF_WHO
-    surveyed = surveyed_people(person) if who else None
+    who = _income_step(person, state)
+    # With the state "who" a public report leaves every figure out at the end.
+    everything = internal or who
     count = len(person)
     weights = one_per_person("The weights", weights, count)
     under_18 = person["age"].to_numpy() < 18
@@ -664,7 +695,7 @@ def work_income_totals(person, weights, *, internal=False, state=None):
         )
 
     def shown(figure, *groups):
-        few = any(small(group, surveyed) for group in groups)
+        few = any(small(group) for group in groups)
         return WITHHELD if few and not internal else figure
 
     corrected = corrections(
@@ -684,10 +715,10 @@ def work_income_totals(person, weights, *, internal=False, state=None):
         weights,
         under_18,
         # With the state "who" this only checks each person. Nothing of it is written.
-        internal=internal or who,
+        internal=everything,
     )
     payers = held(PAY), held("people_with_pay")
-    couples = couple_counts(person, weights, internal=internal, surveyed=surveyed)
+    couples = couple_counts(person, weights, internal=everything)
     if who:
         if (np.abs(held(TAX_BEFORE) - held(TAX_BEFORE_CREDIT)) > CENT).any():
             raise ValueError(
@@ -704,7 +735,7 @@ def work_income_totals(person, weights, *, internal=False, state=None):
             TAX: NOT_SHOWN,
         }
         mean = "mean_pay_per_person_with_pay"
-        for name, value in {mean: shown(pay / people, *payers), **couples}.items():
+        for name, value in {mean: pay / people, **couples}.items():
             rows[name] = {"value": value, **TOTALS[name]}
         rows["no_self_employment"] = {
             "value": "pass",
@@ -713,7 +744,9 @@ def work_income_totals(person, weights, *, internal=False, state=None):
             "contributions, activity income and the credit are zero for everybody",
             "caveats": [WHO_REASON],
         }
-        return {"notice": INTERNAL, **rows} if internal else rows
+        if not internal:
+            return public_copy(rows, PUBLIC_TOTALS)
+        return {"notice": INTERNAL, **rows}
     values = {
         "work_bonus": shown(total(BONUS), held(BONUS)),
         "self_employed_contributions": corrected["contributions"]["after"],

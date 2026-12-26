@@ -136,8 +136,13 @@ def _people(*, ages=None, alone=0.0, regions=None, others=1.0, copies=1, workers
 
 
 def _report(person, internal=True):
+    """The report, told the state for which the test made its table."""
     return report.unemployment_report(
-        person, person["weight_before"], person["weight_after"], internal=internal
+        person,
+        person["weight_before"],
+        person["weight_after"],
+        state="who" if MAIN in person else "off",
+        internal=internal,
     )
 
 
@@ -265,6 +270,14 @@ def test_a_value_on_a_cells_limit_passes():
     assert mark(104.5)["passed"] is mark(95.5)["passed"] is True
     assert mark(104.51)["passed"] is mark(95.49)["passed"] is False
     assert mark(95.49)["then"] == "stop" and "then" not in mark(95.5)
+
+
+@pytest.mark.parametrize("published", [1.0, 1_000_000.0])
+def test_only_rounding_of_the_limits_own_size_is_forgiven(published):
+    """A large count beside it doesn't widen the limit."""
+    for more, passes in ((2.5e-9, True), (1e-8, False)):
+        mark = report._mark("", 0.0, published, 5, "", "stop", [], distance=5 + more)
+        assert mark["passed"] is passes
 
 
 @pytest.mark.parametrize("cell", list(RESIDENTS))
@@ -715,17 +728,24 @@ def test_the_command_writes_one_new_file(tmp_path, capsys):
     person = _people()
     path, out = tmp_path / "people.parquet", tmp_path / "report.json"
     person.to_parquet(path)
-    report.main([str(path), "--out", str(out)])
+    off = ["--state", "off"]
+    for wrong in ([], ["--state", "income"]):
+        with pytest.raises(SystemExit):
+            report.main([str(path), "--out", str(out), *wrong])
+    with pytest.raises(ValueError, match="The state is 'who', but the person table"):
+        report.main([str(path), "--out", str(out), "--state", "who"])
+    assert not out.exists()
+    report.main([str(path), "--out", str(out), *off])
     public = json.loads(out.read_text())
     assert public == json.loads(json.dumps(_report(person, internal=False)))
     for table in (public, public["marks"], public["marks"]["under_25"]):
         assert list(table) == sorted(table)
     with pytest.raises(SystemExit):
-        report.main([str(path), "--out", str(out)])
+        report.main([str(path), "--out", str(out), *off])
     assert json.loads(out.read_text()) == public
 
     inside = tmp_path / "internal.json"
-    report.main([str(path), "--out", str(inside), "--internal"])
+    report.main([str(path), "--out", str(inside), "--internal", *off])
     text = inside.read_text()
     assert text.startswith('{\n  "_notice": "Internal: not for publication"')
     assert "withheld" not in text
@@ -733,7 +753,7 @@ def test_the_command_writes_one_new_file(tmp_path, capsys):
 
     person.drop(columns="weight_after").to_parquet(path)
     with pytest.raises(ValueError, match="has no .'weight_after'"):
-        report.main([str(path), "--out", str(tmp_path / "none.json")])
+        report.main([str(path), "--out", str(tmp_path / "none.json"), *off])
     assert not (tmp_path / "none.json").exists()
     capsys.readouterr()
     with pytest.raises(SystemExit):
@@ -922,7 +942,7 @@ def test_wallonia_brussels_under_25_gap():
     assert exact["known"].startswith("A known miss, not a blind test")
     assert _report(person)["marks"]["living_alone"]["limit"] == 5
     public = mark(0.05, 0.05, internal=False)
-    assert public["model"] == public["distance"] == "withheld"
+    assert not {"model", "distance"} & public.keys()
     assert public["passed"] is False
 
 
@@ -961,7 +981,8 @@ def test_women_living_alone_by_age_verdict():
     def mark(older, younger=YOUNGER, internal=True):
         found = _report(_alone_shares(person, older, younger), internal)["marks"][BLIND]
         # A few rows stand behind each age group, so no kind of report gives the gap.
-        assert found["model"] == found["distance"] == "withheld"
+        hidden = "withheld" if internal else None
+        assert found.get("model") == found.get("distance") == hidden
         return found
 
     # The other payments' only woman is 45 and lives alone. If she counted, this missed.
@@ -993,7 +1014,8 @@ def test_the_blind_test_without_a_group_has_no_verdict(old, internal):
     weightless.loc[homes.isin(homes[group]), "weight_after"] = 0.0
     for table in (nobody, weightless):
         mark = _report(table, internal)["marks"][BLIND]
-        assert (mark["model"], mark["distance"]) == ("not measured", None)
+        if internal:
+            assert (mark["model"], mark["distance"]) == ("not measured", None)
         assert mark["passed"] is None and "then" not in mark
 
 
@@ -1060,7 +1082,8 @@ def test_no_output_holds_the_parts_of_the_blind_test(large_who, tmp_path, capsys
     person.to_parquet(path)
     for kind in ("--internal", None):
         out = tmp_path / f"{kind}.json"
-        report.main([str(path), "--out", str(out), *([kind] if kind else [])])
+        more = ["--state", "who", *([kind] if kind else [])]
+        report.main([str(path), "--out", str(out), *more])
         assert tuple(capsys.readouterr()) == ("", "")
         found = json.loads(out.read_text())
         numbers = [
@@ -1068,18 +1091,41 @@ def test_no_output_holds_the_parts_of_the_blind_test(large_who, tmp_path, capsys
             for value in _numbers(found).values()
             if isinstance(value, float | int) and not isinstance(value, bool)
         ]
-        assert len(numbers) > 50
+        assert len(numbers) > (50 if kind else 30)
         for value in secret:
             assert not np.isclose(numbers, value, rtol=1e-9, atol=0).any(), value
             # As a fraction, or as the share of those who don't live alone.
             for other in (value / 100, 100 - value):
                 assert not np.isclose(numbers, other, rtol=1e-9, atol=0).any(), other
         mark = found["marks"][BLIND]
-        names = {"label", "model", "published", "distance", "limit", "unit", "passed"}
-        assert mark.keys() == {*names, "source", "note", "kind"}
+        names = {"label", "published", "limit", "unit", "passed", "source", "note"}
+        assert mark.keys() == {*names, "kind", *(("model", "distance") if kind else ())}
         assert mark["passed"] is True
         if kind:
             assert mark["model"] == pytest.approx(12.23)
+
+
+@pytest.mark.parametrize("internal", [True, False])
+def test_that_state_lists_no_group_of_people(monkeypatch, internal):
+    """Women by age, and people alone by age, are groups of the two blind tests.
+
+    A build without the step lists them, to find what a subtraction would give.
+    """
+    made, real = [], report._Figures
+
+    def kept(*given):
+        made.append(real(*given))
+        return made[-1]
+
+    monkeypatch.setattr(report, "_Figures", kept)
+    person = _who(_people())
+    _report(person, internal)
+    _report(person.drop(columns=MAIN), internal)
+    who, off = (found.listed for found in made)
+    assert who == []
+    women = _women(person, old=False).to_numpy()
+    groups = [group for *_, parts in off for group in parts]
+    assert any(np.array_equal(group, women) for group in groups)
 
 
 def test_seventh_pool_is_the_remainder():
@@ -1124,55 +1170,68 @@ def large_who(large):
     return _who(large)
 
 
-def test_a_public_report_has_no_breakdown_of_recipients(large_who):
-    """An old miss (case V) stays in force. The verdicts and the aims stay too."""
+def test_a_public_report_of_that_state_holds_verdicts_only(large_who):
+    """No figure from the model at all, however many people are behind it."""
     full, public = _report(large_who), _report(large_who, internal=False)
+    assert public["_notice"].startswith("Verdicts only")
+    assert public.keys() == {"_notice", "state", "marks", "case_v", "blind_test"}
+    assert public["marks"].keys() == full["marks"].keys()
+    fixed = set()
     for name, mark in full["marks"].items():
-        assert public["marks"][name]["passed"] is mark["passed"]
-        assert public["marks"][name]["kind"] == mark["kind"]
-    for name in (*MARKS[4:8], GAP, BLIND):
-        assert full["marks"][name]["model"] != "withheld"
-        assert public["marks"][name]["model"] == "withheld"
-        assert public["marks"][name]["distance"] == "withheld"
-        assert public["marks"][name]["published"] == full["marks"][name]["published"]
-    for name in MARKS[:4]:
-        assert public["marks"][name]["model"] == full["marks"][name]["model"]
-    printed = public["without_a_mark"]
-    whole = printed.pop("everybody_paid_before_calibration")
-    assert whole["people"] == pytest.approx(326_794)
-    figures = {
-        path: value
-        for path, value in _numbers(printed).items()
-        if path[-1] in ("people", "percent")
+        shown = public["marks"][name]
+        assert not {"model", "distance"} & shown.keys()
+        for key in ("passed", "kind", "label", "unit"):
+            assert shown[key] == mark[key]
+        assert shown.get("then") == mark.get("then")
+        # The number wanted in a cell is the rate times the model's people, and the
+        # limit is half of one person's weight.
+        if name.startswith("cell_"):
+            assert not {"published", "limit"} & shown.keys()
+        else:
+            assert (shown["published"], shown["limit"]) == (
+                mark["published"],
+                mark["limit"],
+            )
+            fixed |= {mark["published"], mark["limit"]}
+    sources = [mark.pop("source") for mark in public["marks"].values()]
+    assert {key for source in sources for row in source for key in row} == {
+        *("figure", "source", "record_set")
     }
-    assert len(figures) > 20 and set(figures.values()) == {"withheld"}
-    # Without the step the same table still shows them.
+    numbers = {
+        value
+        for value in _numbers(public).values()
+        if isinstance(value, float | int) and not isinstance(value, bool)
+    }
+    assert numbers == fixed
+    # Without the step the same people still give their figures.
     plain = _report(large_who.drop(columns=MAIN), internal=False)
     assert plain["marks"]["under_25"]["model"] != "withheld"
 
 
-def test_copies_of_one_person_are_one_surveyed_person(large_who):
+def test_the_blind_gap_counts_copies_of_one_person_once(large_who):
     """A thousand copies of each household are few people, whatever the rows say."""
     homes = (large_who["person_household_id"] - 1) // 1_000
     place = large_who.groupby("person_household_id").cumcount()
     copies = large_who.assign(
         source_household_id=homes.astype(str), take_up_seed=place / 10
     )
-    found = _report(copies, internal=False)
-    assert found["marks"]["everybody_paid"]["model"] == "withheld"
-    shown = _report(large_who, internal=False)
-    assert shown["marks"]["everybody_paid"]["model"] != "withheld"
-    # The blind test's gap counts them the same way, in the internal report too.
     gaps = [_report(table)["marks"][BLIND]["model"] for table in (large_who, copies)]
     assert gaps[0] != "withheld" and gaps[1] == "withheld"
 
 
-def test_that_state_needs_its_columns():
+def test_the_state_is_told_and_never_guessed():
+    """Without its flag, such a build isn't taken for one without the step."""
     person = _who(_people())
-    for column in ("take_up_seed", "source_household_id"):
+    for column in (MAIN, "take_up_seed", "source_household_id"):
         with pytest.raises(ValueError, match=f"has no .'{column}'"):
-            _report(person.drop(columns=column))
-    with pytest.raises(ValueError, match="The state should be 'who'"):
-        report.unemployment_report(*_arguments(_people()), state="who")
-    with pytest.raises(ValueError, match="The state should be 'off'"):
+            report.unemployment_report(
+                *_arguments(person.drop(columns=column)), state="who"
+            )
+    with pytest.raises(ValueError, match="The state is 'off', but the person table"):
         report.unemployment_report(*_arguments(person), state="off")
+    # Another column of the step gives it away too.
+    bare = person.drop(columns=MAIN).assign(main_work_class=5)
+    with pytest.raises(ValueError, match="holds .'main_work_class'"):
+        report.unemployment_report(*_arguments(bare), state="off")
+    with pytest.raises(TypeError):
+        report.unemployment_report(*_arguments(person))

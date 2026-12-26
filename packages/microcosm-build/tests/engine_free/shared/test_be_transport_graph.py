@@ -2722,8 +2722,23 @@ def _without(name):
     return lambda who, off: who["graph"]["nodes"].remove(_node(who["graph"], name))
 
 
+def _stop_that_forgets(name):
+    """The stop without one of its amounts, in what it reads and in its test."""
+
+    def change(who, off):
+        row = _node(who["graph"], builder.NO_SELF_EMPLOYMENT_NODE)
+        row["inputs"][0]["columns"].remove(name)
+        test = f'["eq",["column","{name}"],0]'
+        declared = row["params"]["declaration"]
+        assert test in declared
+        row["params"]["declaration"] = declared.replace(test, '["eq",0,0]')
+
+    return change
+
+
 _JOB_NODES = "the job and self-employment nodes are"
 _CLOSURE_STATE = "the closure or the mapping of belgium_self_employed_gross"
+_STOP = "be.work.no_self_employment belongs to another state"
 MIXED_STATES = {
     "old work flags": (_take("be.work.flags"), "be.work.flags isn't that state's"),
     "old encoder": (_take("be.encode.work"), "be.encode.work isn't that state's"),
@@ -2738,6 +2753,11 @@ MIXED_STATES = {
     "one old binding, tax": (_one_gross_binding(1), _CLOSURE_STATE),
     "no order of the second draw": (_without("be.jobs.order"), _JOB_NODES),
     "no draw": (_without("be.self.choose"), _JOB_NODES),
+    "no stop": (_without(builder.NO_SELF_EMPLOYMENT_NODE), _STOP),
+    "the stop forgets an amount": (
+        _stop_that_forgets(builder.CONTRIBUTION_BEFORE),
+        _STOP,
+    ),
     "the draw twice": (_copy_of("be.self.choose"), _JOB_NODES),
     "a second writer of the draw": (
         _extra(writes=[builder.MAIN_WORK_FLAG], rewrite=True),
@@ -2798,6 +2818,14 @@ def test_a_part_of_the_draw_is_refused_while_it_is_off(self_who, part):
     who, off = self_who
     off[part] = who[part]
     with pytest.raises(ValueError, match="state is 'off', but"):
+        builder.check_self_employment_state(**off)
+
+
+def test_the_stop_is_refused_while_the_draw_is_off(self_who):
+    who, off = self_who
+    stop = _node(who["graph"], builder.NO_SELF_EMPLOYMENT_NODE)
+    off["graph"]["nodes"].append(stop)
+    with pytest.raises(ValueError, match=f"state is 'off', but {_STOP}"):
         builder.check_self_employment_state(**off)
 
 

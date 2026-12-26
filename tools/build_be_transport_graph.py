@@ -190,6 +190,8 @@ PENSION_STREAM = "be:legal_pensions:v1"
 PENSION_ORDER_STREAM = "be:legal_pension_order:v1"
 PENSION_CLASSES, PENSION_BARRED = [1, 2, 3, 11, 12, 13, 14, 15, 16], 99
 PENSION_FIRST_AGE, PENSION_OLD_AGE = 60, 65
+# From this age main self-employment counts as a job in the pension step's queue.
+PENSION_MAIN_WORK_AGE = 62
 # A US record that puts someone in the queue. "none" and "dependent" don't.
 PENSION_RECORDS = ["retirement", "survivor", "no_reason"]
 # The boundary: the only six pension columns that a later step may read. Computed
@@ -230,6 +232,7 @@ SHARE_NODE, TOTAL_NODE = "be.pension_tax.share", "be.income_tax.total"
 CLOSURE_EVIDENCE = "be.evidence.input_closure"
 # The unemployment step's first node. Someone with a pension isn't in its pool.
 UNEMPLOYMENT_POOL_NODE = "be.unemployment.pool"
+PENSION_POOL_NODE = "be.pensions.pool"
 # Each column of the pension step, and the only nodes that may read or rewrite it.
 PENSION_READERS = {
     PENSION_RECORD: {"be.pensions.pool", "be.pensions.order", "be.pensions.receipt"},
@@ -1088,7 +1091,7 @@ SELF_READERS = {
     FIRST_JOB_CLASS: set(),
     JOB_ORDER: {"be.jobs.choose"},
     MAIN_WORK_POOL: {"be.self.choose"},
-    MAIN_WORK_FLAG: {UNEMPLOYMENT_POOL_NODE},
+    MAIN_WORK_FLAG: {PENSION_POOL_NODE, UNEMPLOYMENT_POOL_NODE},
     MAIN_WORK_CLASS: set(),
 }
 # The rules' one input for self-employment income. Both files that read it are closed
@@ -1140,9 +1143,9 @@ GROSS_TEXTS = (
 )
 MAIN_WORK_PENDING = (
     "Who is self-employed as main work is a Belgian draw, for test builds. It serves "
-    "work and the pool of unemployment benefit only. The income rules get no "
-    "self-employment: gross income is zero for everybody. So totals of contributions "
-    "and income tax mean nothing here."
+    "work and the pools of pensions and unemployment benefit only. The income rules get "
+    "no self-employment: gross income is zero for everybody, and the build stops if an "
+    "amount of it isn't. So totals of contributions and income tax mean nothing here."
 )
 
 # The unemployment step decides who receives unemployment benefit, after the jobs step
@@ -2134,6 +2137,14 @@ def first_job_nodes():
     ]
 
 
+def stop_where(test):
+    """Zero, but for someone who passes ``test`` a value that stops the build.
+
+    The kernel can't refuse by name, but it refuses an infinite result.
+    """
+    return ["subtract", *(["where", test, x, 0.0] for x in (-1.7e308, 1.7e308))]
+
+
 def main_work_pool_expression():
     """Each person's class in the draw of main self-employment. The first test decides.
 
@@ -2142,8 +2153,8 @@ def main_work_pool_expression():
     pay. 4 has no US pay but one of the original work classes 5 to 8. A Belgian job or
     an age under 18 bars someone first. A loss alone doesn't put anybody in class 1.
 
-    Every winner of the first job draw must keep that job. The kernel can't refuse by
-    name, but it refuses an infinite result, so a winner without a job stops the build.
+    Every winner of the first job draw must keep that job: one without it stops the
+    build.
     """
     pay, nonfarm, farm = (["column", flag] for flag in JOB_FLAGS)
     job, us_class = ["column", JOB_FLAG], ["column", JOB_POOL]
@@ -2159,8 +2170,7 @@ def main_work_pool_expression():
     for test, code in reversed(tests):
         expression = ["where", test, code, expression]
     lost = ["and", ["column", FIRST_JOB_FLAG], ["eq", job, False]]
-    stop = ["subtract", *(["where", lost, x, 0.0] for x in (-1.7e308, 1.7e308))]
-    return ["where", lost, stop, expression]
+    return ["where", lost, stop_where(lost), expression]
 
 
 def main_work_cells():
@@ -2443,10 +2453,14 @@ def check_self_employment_state(
         for _, column in cells_read(row):
             if column in SELF_READERS and row["id"] not in SELF_READERS[column]:
                 refuse(f"{row['id']} reads {column}")
-    if UNEMPLOYMENT_POOL_NODE in ids:
-        (pool,) = (row for row in rows if row["id"] == UNEMPLOYMENT_POOL_NODE)
-        if (("person", MAIN_WORK_FLAG) in cells_read(pool)) != (state != SELF_OFF):
-            refuse(f"{UNEMPLOYMENT_POOL_NODE} belongs to another state")
+    for pool in rows:
+        if pool["id"] in (PENSION_POOL_NODE, UNEMPLOYMENT_POOL_NODE) and (
+            ("person", MAIN_WORK_FLAG) in cells_read(pool)
+        ) != (state != SELF_OFF):
+            refuse(f"{pool['id']} belongs to another state")
+    stops = [row for row in rows if row["id"] == NO_SELF_EMPLOYMENT_NODE]
+    if stops != no_self_employment_nodes(state):
+        refuse(f"{NO_SELF_EMPLOYMENT_NODE} belongs to another state")
 
     if set_gross_income(state, closure, mapping) != (closure, mapping):
         refuse(f"the closure or the mapping of {GROSS_INCOME} belongs to another state")
@@ -2804,14 +2818,20 @@ def _has_record():
     return ["or", *(["eq", record, value] for value in PENSION_RECORDS)]
 
 
-def pension_pool_expression():
+def pension_pool_expression(main_work=False):
     """Each person's place in the queue. The first test that holds decides.
 
     be.pensions.choose fills a cell in the order of the codes and never takes 99. From
     65 nobody is barred, and class 2 holds everyone without a record, at work or not.
     A record that isn't one of the five gives code 0, which be.pensions.choose refuses.
+    ``main_work`` is on while Belgium's own draw says who is self-employed. That counts
+    as a job here from 62 on.
     """
     age, record = ["column", "age"], ["column", PENSION_RECORD]
+    job = ["column", JOB_FLAG]
+    if main_work:
+        old_enough = ["ge", age, PENSION_MAIN_WORK_AGE]
+        job = ["or", job, ["and", ["column", MAIN_WORK_FLAG], old_enough]]
 
     def says(status):
         return ["eq", ["column", "labour_force_status"], status]
@@ -2846,7 +2866,7 @@ def pension_pool_expression():
                 PENSION_BARRED,
                 [
                     "where",
-                    ["column", JOB_FLAG],
+                    job,
                     where((has_record, 15), (no_record, 16)),
                     [
                         "where",
@@ -2932,20 +2952,25 @@ def pension_boundary_node(id_, declaration, reads, dtypes, *, population):
     )
 
 
-def pension_receipt_nodes(parked):
+def pension_receipt_nodes(parked, main_work=False):
     """Who receives a pension, on be.central. No node here holds an amount."""
     assignment = canonical_json(pension_assignment())
     flag, record = ["column", PENSION_FLAG], ["column", PENSION_RECORD]
     rank, draw = ["column", PENSION_RANK], ["column", PENSION_DRAW]
-    # The kernel can't refuse by name, but it refuses an infinite result. So a rank
-    # outside 0 to 1, which would pass everyone placed by the draw, stops the build.
+    # A rank outside 0 to 1, which would pass everyone placed by the draw, stops the
+    # build.
     outside = ["or", ["gt", rank, 1], ["gt", 0, rank]]
-    stop = ["subtract", *(["where", outside, x, 0.0] for x in (-1.7e308, 1.7e308))]
     return [
         person_columns_node(
             "pensions.pool",
-            ("age", PENSION_RECORD, "labour_force_status", JOB_FLAG),
-            [(PENSION_CLASS, "int64", pension_pool_expression())],
+            (
+                "age",
+                PENSION_RECORD,
+                "labour_force_status",
+                JOB_FLAG,
+                *([MAIN_WORK_FLAG] if main_work else []),
+            ),
+            [(PENSION_CLASS, "int64", pension_pool_expression(main_work))],
             population="be.central",
         ),
         node(
@@ -2998,7 +3023,7 @@ def pension_receipt_nodes(parked):
                     [
                         "where",
                         outside,
-                        stop,
+                        stop_where(outside),
                         [
                             "where",
                             flag,
@@ -3204,13 +3229,13 @@ def income_tax_total_node():
     )
 
 
-def pension_nodes(receipt, amounts, parked=None):
+def pension_nodes(receipt, amounts, parked=None, main_work=False):
     """The step's own nodes, or none. Who comes before calibration, amounts after it."""
     if not receipt:
         return []
     parked = legal_pensions() if parked is None else parked
     return [
-        *pension_receipt_nodes(parked),
+        *pension_receipt_nodes(parked, main_work),
         *(
             [
                 *pension_amount_nodes(parked),
@@ -3223,9 +3248,9 @@ def pension_nodes(receipt, amounts, parked=None):
     ]
 
 
-def check_pension_nodes(graph, receipt, amounts, parked=None):
+def check_pension_nodes(graph, receipt, amounts, parked=None, main_work=False):
     """The graph holds exactly the step's own nodes when it is on, else none."""
-    expected = pension_nodes(receipt, amounts, parked)
+    expected = pension_nodes(receipt, amounts, parked, main_work)
     written = {
         *PENSION_READERS,
         TOTAL_TAX,
@@ -4124,6 +4149,20 @@ CREDIT_INCOME = {
     "belgium_pit_article_289ter_total_net_income": "belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income",
     TAX_BEFORE_CREDIT: FINAL_TAX,
 }
+# While a Belgian draw says who is self-employed and nothing says what they earn, none of
+# these may be anything but zero for anybody: gross income, the costs that stand for the
+# contribution, the contribution after and before that correction, the income that the
+# credit reads, the credit, and the credit that the tax takes off.
+NO_SELF_EMPLOYMENT_NODE = "be.work.no_self_employment"
+SELF_EMPLOYMENT_AMOUNTS = (
+    GROSS_INCOME,
+    COSTS,
+    SELF_EMPLOYED,
+    CONTRIBUTION_BEFORE,
+    next(iter(CREDIT_INCOME)),
+    CREDIT,
+    CREDIT_INPUT,
+)
 # The corrections read pay and profit under the rules' names.
 CORRECTION_MONEY_READERS = {
     COSTS_NODE: "simulate.solve_zero@1",
@@ -4285,6 +4324,32 @@ def before_corrections_node(closure):
     )
 
 
+def no_self_employment_nodes(state):
+    """The node that stops a build with an amount of self-employment, or none.
+
+    It is there only while a Belgian draw says who is self-employed and no step says
+    what they earn. It reads every person, also those who weigh nothing. be.terminal
+    waits for it, so the battery, the export and the package never see such a build.
+    A missing amount stops it, too. Its column holds zeros, and nothing reads it.
+    """
+    if state != SELF_WHO:
+        return []
+    nothing = ["and", *(["eq", ["column", x], 0] for x in SELF_EMPLOYMENT_AMOUNTS)]
+    return [
+        person_columns_node(
+            NO_SELF_EMPLOYMENT_NODE.removeprefix("be."),
+            SELF_EMPLOYMENT_AMOUNTS,
+            [
+                (
+                    "self_employment_amount_is_not_zero",
+                    "int64",
+                    stop_where(["eq", nothing, False]),
+                )
+            ],
+        )
+    ]
+
+
 def check_correction_nodes(graph, released, bindings, closure):
     """Hold both corrections to the rules they were checked against, and to
     themselves.
@@ -4336,6 +4401,9 @@ def check_correction_nodes(graph, released, bindings, closure):
         TAX_BEFORE: set(),
         TAX_BEFORE_CREDIT: set(),
     }
+    # check_self_employment_state says when this node may be there, and holds it whole.
+    for name in readers.keys() & set(SELF_EMPLOYMENT_AMOUNTS):
+        readers[name] |= {NO_SELF_EMPLOYMENT_NODE}
     writers = {CREDIT: f"be.rules.{CREDIT_RULE}"} | {
         output["column"]: row["id"] for row in made for output in row["outputs"]
     }
@@ -5184,8 +5252,9 @@ def validate_other_bindings(graph, bindings, closure, runs=None):
     for row in graph["nodes"]:
         if row["kernel"] in OTHER_VARIABLE_READERS:
             continue
-        # It copies the credit to the tax module's input, and nothing else.
-        if row == credit_input_node():
+        # One copies the credit to the tax module's input, and nothing else. The other
+        # writes zeros or stops the build.
+        if row in (credit_input_node(), *no_self_employment_nodes(SELF_WHO)):
             continue
         forbidden = variables.intersection(name for _, name in cells_read(row))
         if forbidden and forbidden != NAMED_VARIABLE_READERS.get(row["id"]):
@@ -5379,7 +5448,7 @@ def documents():
             "checks.json": checks,
             f"{holdouts}.json": compared[holdouts],
         }
-    pensions = pension_nodes(receipt, amounts, parked)
+    pensions = pension_nodes(receipt, amounts, parked, state != SELF_OFF)
     work = []
     if not released:
         for resource, references in compared.items():
@@ -5408,6 +5477,7 @@ def documents():
             ),
             *rate_nodes(read(RATES), year, amounts),
             *rules,
+            *no_self_employment_nodes(state),
             *comparison_nodes(compared, read("reference_selection")),
         ]
     assigned = list(assignment["outputs"].values())
@@ -5530,7 +5600,7 @@ def documents():
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
     check_correction_nodes(graph, released, bindings, closure)
     check_jobs_nodes(graph, jobs, receipts, state)
-    check_pension_nodes(graph, receipt, amounts, parked)
+    check_pension_nodes(graph, receipt, amounts, parked, state != SELF_OFF)
     check_pension_reads(graph)
     check_unemployment_nodes(graph, unemployment, state)
     check_comparison_ancestry(graph, compared)

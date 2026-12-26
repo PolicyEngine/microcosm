@@ -29,6 +29,7 @@ from microcosm.graph import compile_graph
 from microcosm.graph.kernel import ArtifactValue, NumericScope
 from test_support.microcosm_build import be_pensions_on as on
 from test_support.microcosm_build import be_self_employment_on as self_on
+from test_support.microcosm_build.be_income_engines import run_node
 from test_support.microcosm_build.be_unemployment_on import (
     turn_unemployment_on,
     unemployment_facts,
@@ -282,7 +283,10 @@ def paid_twice(without_pensions, composed, surface, crowd):
 
 def _marks(person):
     weights = np.full(len(person), WEIGHT)
-    return report.unemployment_report(person, weights, weights, internal=True)["marks"]
+    made = report.unemployment_report(
+        person, weights, weights, internal=True, state="off"
+    )
+    return made["marks"]
 
 
 def test_nobody_with_a_pension_gets_unemployment_benefit(paid, paid_twice):
@@ -383,13 +387,13 @@ def test_self_employment_all_pension_states(with_self):
     assert "self_employed_main_work" in _reads(graph, POOL)
     assert (PENSION in _reads(graph, POOL)) == (state != "off")
 
-    # Who works for themselves serves the pool only. No income node reads it.
+    # Who works for themselves serves the two pools only. No income node reads it.
     readers = {
         row["id"]
         for row in graph["nodes"]
         if ("person", "self_employed_main_work") in builder.cells_read(row)
     }
-    assert readers == {POOL}
+    assert readers == {POOL, *([] if state == "off" else [PENSIONS[0]])}
     # US profit goes into the job step's flags and the normalizer, and nowhere else.
     profit = {column for _, column in (builder.NONFARM, builder.FARM)}
     profit |= {f"{column}_cents" for column in profit}
@@ -412,19 +416,104 @@ def test_the_whole_graph_compiles_with_every_step(with_self):
     state, changed, made = with_self
     if state == "off":
         pytest.skip("test_be_unemployment compiles this one.")
-    order = list(compile_graph(on.compose(changed, made)).order)
+    compiled = compile_graph(on.compose(changed, made))
+    order = list(compiled.order)
     places = [
         order.index(name)
         for name in (
             "be.jobs.choose_women",
             "be.jobs.choose",
             "be.self.choose",
+            PENSIONS[0],
+            PENSIONS[-1],
             *UNEMPLOYMENT,
             "be.calibrate",
             "be.work.flags",
+            "be.work.before_corrections",
+            "be.work.no_self_employment",
+            "be.terminal",
+            "be.export.prepare",
         )
     ]
     assert places == sorted(places)
+    # The build can't end without the stop for amounts of self-employment.
+    assert "be.work.no_self_employment" in compiled.predecessors["be.terminal"]
+
+
+#: Age, US record, status, whether they have a job, whether they mainly work for
+#: themselves, and their place in the pension step's queue. From 62 on, main work counts
+#: as a job: 15 or 16.
+QUEUE = [
+    (62, "none", "other_inactive", False, True, 16),
+    (62, "retirement", "other_inactive", False, True, 15),
+    (62, "none", "employed", False, True, 16),
+    (64, "no_reason", "unemployed", False, True, 15),
+    (64, "survivor", "retired", False, True, 15),
+    # Not before 62.
+    (61, "none", "other_inactive", False, True, 12),
+    (61, "none", "employed", False, True, 14),
+    (60, "retirement", "retired", False, True, 11),
+    # A bar comes first, and other ages don't ask about work.
+    (62, "none", "disabled", False, True, 99),
+    (62, "dependent", "employed", False, True, 99),
+    (59, "retirement", "employed", False, True, 0),
+    (65, "none", "employed", False, True, 2),
+    (65, "retirement", "employed", False, True, 1),
+    # A job counts from 60 on, as without the draw.
+    (62, "none", "other_inactive", False, False, 12),
+    (62, "none", "other_inactive", True, False, 16),
+    (61, "none", "other_inactive", True, False, 16),
+]
+
+
+def _queue(row):
+    """The places that one pool node gives to the people of QUEUE."""
+    ages, records, statuses, jobs, main, _ = zip(*QUEUE, strict=True)
+    made = self_on.tables(
+        [
+            [{"age": age, "status": status}]
+            for age, status in zip(ages, statuses, strict=True)
+        ]
+    )
+    made["person"] = made["person"].assign(
+        us_pension_record=pd.array(records, dtype=pd.StringDtype("python")),
+        has_belgian_job=np.array(jobs),
+        self_employed_main_work=np.array(main),
+    )
+    run_node(row, made, {})
+    return made["person"]["pension_standin_class"].tolist()
+
+
+def test_main_work_counts_as_a_job_in_the_pension_queue_from_62(with_self, made):
+    state, _, on_both = with_self
+    if state == "off":
+        pytest.skip("Nobody has a pension.")
+    pool = _node(on_both["transport_graph.json"], PENSIONS[0])
+    assert _queue(pool) == [place for *_, place in QUEUE]
+    # The pension step without that draw keeps its own pool, which knows no main work.
+    plain = _node(made[state == "tax"][1]["transport_graph.json"], PENSIONS[0])
+    assert plain == builder.pension_nodes(True, False)[0]
+    assert "self_employed_main_work" not in json.dumps(plain)
+    assert _queue(plain)[:5] == [12, 11, 14, 11, 11]
+
+
+def test_a_pension_pool_of_another_state_is_refused(monkeypatch, tmp_path):
+    """Both guards see it: the pension step's own and the draw's."""
+    self_on.turn_self_employment_on(monkeypatch, tmp_path, pensions=True)
+    graph = builder.documents()["transport_graph.json"]
+    builder.check_pension_nodes(graph, True, False, main_work=True)
+    with pytest.raises(ValueError, match="exactly the step's own"):
+        builder.check_pension_nodes(graph, True, False)
+    own = builder.pension_nodes
+    monkeypatch.setattr(
+        builder,
+        "pension_nodes",
+        lambda receipt, amounts, parked=None, main_work=None: own(
+            receipt, amounts, parked
+        ),
+    )
+    with pytest.raises(ValueError, match="be.pensions.pool belongs to another state"):
+        builder.documents()
 
 
 SELF_RUNS = {

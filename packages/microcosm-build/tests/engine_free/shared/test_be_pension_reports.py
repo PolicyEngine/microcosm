@@ -827,6 +827,7 @@ def _report(people, *, amounts=True, change=None, **more):
             [float(person.get("calibrated", 1)) for person in people]
         ),
         "rates": _step_rates(),
+        "state": "off",
         "internal": True,
         "household": _households(table),
     } | more
@@ -865,7 +866,8 @@ def test_a_table_that_fits_passes():
     assert next(iter(found)) == "notice"
     assert _failed(found) == ["weights"]
     assert {name: mark["verdict"] for name, mark in found["marks"].items()} == {
-        **dict.fromkeys(("H", "I", "J", "K", "widowed_women"), "passed"),
+        **dict.fromkeys(("H", "I", "J", "K"), "passed"),
+        "widowed_women": None,
         "weights": "failed",
     }
     regions = {line["name"]: line["published"] for line in found["marks"]["I"]["lines"]}
@@ -964,17 +966,8 @@ def test_mark_k_allows_10_percent_with_a_job(with_a_job, verdict):
     assert (beside["model"], beside["verdict"]) == (pytest.approx(30), None)
 
 
-@pytest.mark.parametrize(
-    ("widows", "verdict"),
-    [
-        (0.376, "passed"),
-        (0.425, "passed"),
-        (0.427, "failed"),
-        (0.327, "passed"),
-        (0.325, "failed"),
-    ],
-)
-def test_widowed_women_stay_within_5_points(widows, verdict):
+@pytest.mark.parametrize("widows", [0.376, 0.427, 0.05])
+def test_widowed_women_have_a_distance_and_no_verdict(widows):
     people = _country(widows=widows)
     # Not women pensioners from 65.
     people += [
@@ -984,10 +977,198 @@ def test_widowed_women_stay_within_5_points(widows, verdict):
         | {"calibrated": 9_000},
     ]
     found = _report(people)
-    assert found["marks"]["widowed_women"]["verdict"] == verdict
-    assert _line(found, "widowed_women", "women")["model"] == pytest.approx(
-        100 * widows
-    )
+    mark = found["marks"]["widowed_women"]
+    assert (mark["verdict"], mark["passes_if"], mark["if_it_misses"]) == (None,) * 3
+    line = _line(found, "widowed_women", "women")
+    assert line["model"] == pytest.approx(100 * widows)
+    assert (line["published"], line["limit"], line["verdict"]) == (37.6, None, None)
+    assert line["distance"] == pytest.approx(abs(100 * widows - 37.6), abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("rule", "limit", "inside", "outside"),
+    [
+        ("distance", 5, 5 * (1 + 5e-10), 5 * (1 + 2e-9)),
+        ("at most", 10, 10 * (1 + 5e-10), 10 * (1 + 2e-9)),
+        ("at least", 3_000, 3_000 * (1 - 5e-10), 3_000 * (1 - 2e-9)),
+        ("between", [13, 20], 13 * (1 - 5e-10), 13 * (1 - 2e-9)),
+        ("between", [13, 20], 20 * (1 + 5e-10), 20 * (1 + 2e-9)),
+        # Mark 3 must miss mark 2, so here the two change places.
+        ("outside", [13, 20], 20 * (1 + 2e-9), 20 * (1 + 5e-10)),
+    ],
+)
+def test_rounding_alone_is_never_a_miss(rule, limit, inside, outside):
+    """One reading of a limit, as in the other reports."""
+    for value, verdict in ((inside, "passed"), (outside, "failed")):
+        assert check._verdict(rule, value, value, 0, limit) == verdict
+
+
+# ---------------------------------------------------------------------------
+# After a build that says who is self-employed as main work
+# ---------------------------------------------------------------------------
+
+MAIN = "self_employed_main_work"
+#: Every amount of self-employment that a rule gets or gives, typed here again.
+AMOUNTS = (
+    "belgium_self_employed_gross_professional_income",
+    "belgium_self_employed_professional_expenses",
+    "belgium_self_employed_selected_annual_social_contribution",
+    "self_employed_contribution_before_corrections",
+    "belgium_pit_article_289ter_activity_income",
+    "belgium_pit_article_289ter_low_activity_income_credit",
+    "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+)
+
+
+def _main_work(people, codes=None):
+    """What such a build adds to the table. ``codes`` are each person's place."""
+
+    def change(table):
+        table[MAIN] = [person.get("main", False) for person in people]
+        for name in AMOUNTS:
+            if name not in table:
+                table[name] = 0.0
+        if codes is not None:
+            table["pension_standin_class"] = codes
+
+    return change
+
+
+def test_main_work_counts_as_a_job_from_62_on():
+    """In the step's queue, and in mark K."""
+    people = [
+        {"age": 61, "main": True, "pension": True, "calibrated": 60},
+        {"age": 62, "main": True, "pension": True, "calibrated": 30},
+        {"age": 64, "job": True, "pension": True, "calibrated": 6},
+        {"age": 62, "calibrated": 900},
+        {"age": 70, "main": True, "calibrated": 1},
+        {"age": 63, "main": True, "record": "retirement", "calibrated": 1},
+    ]
+    codes = [12, 16, 16, 12, 2, 15]
+    found = _report(people, change=_main_work(people, codes), state="who")
+    line = _line(found, "K", "with_a_belgian_job_or_main_work")
+    assert line["model"] == pytest.approx(100 * 36 / 96)
+    assert "or, from 62 on, self-employment" in found["marks"]["K"]["label"]
+    assert "from 62 on" in found["marks"]["K"]["note"]
+    more = _by_name(found["without_a_mark"])
+    assert more["pensioners_who_work"]["model"] == 96
+    # At 62 without the main work, or at 61 with it, the place is another one.
+    for place, code in ((1, 12), (0, 16), (5, 11)):
+        wrong = [*codes]
+        wrong[place] = code
+        with pytest.raises(ValueError, match="that the step's rule doesn't give"):
+            _report(people, change=_main_work(people, wrong), state="who")
+    both = [{"age": 64, "job": True, "main": True}]
+    with pytest.raises(ValueError, match="both a Belgian job and self-employment"):
+        _report(both, change=_main_work(both, [16]), state="who")
+
+
+def test_the_state_is_told_and_never_guessed():
+    people = _country()
+    with pytest.raises(ValueError, match="has no .'self_employed_main_work'"):
+        _report(people, state="who")
+    with pytest.raises(ValueError, match="The state is 'off', but the person table"):
+        _report(people, change=_main_work(people))
+    with pytest.raises(ValueError, match="The state must be 'off' or 'who'"):
+        _report(people, state=None)
+    owes = [{**people[0], "owed": 0.01}, *people[1:]]
+    with pytest.raises(ValueError, match="isn't zero for everybody"):
+        _report(owes, change=_main_work(owes), state="who")
+
+
+@pytest.mark.parametrize("name", AMOUNTS)
+def test_both_tables_of_that_state_need_every_amount_at_zero(name):
+    """Without the column nobody can know that the rules got no self-employment."""
+    assert set(AMOUNTS) == set(report.SELF_EMPLOYED_AMOUNTS)
+    people = _taxed()
+    add = _main_work(people)
+    off = _off(people, 3_400)
+    add(off)
+
+    def tables(change, without_credits):
+        """The change goes into one of the two tables. The other one is right."""
+
+        def main(table):
+            add(table)
+            if not without_credits:
+                change(table)
+
+        other = off.copy()
+        if without_credits:
+            change(other)
+        return {"change": main, "credits_off": other, "state": "who"}
+
+    def drop(table):
+        table.drop(columns=name, inplace=True)
+
+    def one_cent(table):
+        table.loc[0, name] = 0.01
+
+    _report(people, **tables(lambda _: None, False))
+    for without_credits, label in ((False, "person"), (True, "pension_credits_off")):
+        with pytest.raises(ValueError, match=f"the {label} table has no .'{name}'"):
+            _report(people, **tables(drop, without_credits))
+        with pytest.raises(ValueError, match=f"the {label} table, {name} isn't zero"):
+            _report(people, **tables(one_cent, without_credits))
+
+
+def test_the_run_without_credits_must_be_of_the_same_state():
+    people = _taxed()
+    off = _off(people, 3_400)
+    message = "the pension_credits_off table"
+    with pytest.raises(ValueError, match=f"'who', but {message} has no"):
+        _report(people, change=_main_work(people), state="who", credits_off=off)
+    _main_work(people)(off)
+    with pytest.raises(ValueError, match=f"'off', but {message} holds"):
+        _report(people, credits_off=off)
+
+
+def test_us_profits_count_for_nothing_in_that_state():
+    """The rules get none, so a pension alone decides which tax file counts."""
+    person = {"pension": True, "nonfarm": 9_000, "calibrated": 1}
+    person |= {"tax_p": 1_000, "tax_s": 2_000, "total": 1_000}
+    found = _report([person], change=_main_work([person]), state="who")
+    more = _by_name(found["without_a_mark"])
+    assert more["pensioners_who_work"]["model"] == 0
+    # In another build the larger of the two taxes counts for this person.
+    with pytest.raises(ValueError, match="isn't what the step's rule gives"):
+        _report([person])
+    # Nobody may quote a tax total of this state, from an internal report neither.
+    assert found["notice"] == "Internal: not for publication"
+    for mark in found["tax"]["marks"].values():
+        for line in mark["lines"]:
+            assert line.keys() == {"name", "published", "limit", "verdict"}
+    assert any("nobody may quote a total" in note for note in found["notes"])
+
+
+def _numbers(item):
+    return {
+        value
+        for _, value in _leaves(item)
+        if isinstance(value, float | int) and not isinstance(value, bool)
+    }
+
+
+def test_the_public_report_of_that_state_holds_verdicts_only():
+    people = _country()
+    given = {"change": _main_work(people), "state": "who", "job_rates": _job_rates()}
+    full, public = _report(people, **given), _report(people, internal=False, **given)
+    assert public["notice"].startswith("Verdicts only")
+    assert public.keys() == {"notice", "state", "notes", "marks", "tax"}
+    assert public["tax"].keys() == full["tax"].keys()
+    fixed = set()
+    for part in (("marks",), ("tax", "marks")):
+        whole, shown = full, public
+        for key in part:
+            whole, shown = whole[key], shown[key]
+        assert shown.keys() == whole.keys()
+        assert list(_verdicts(shown)) == list(_verdicts(whole))
+        for name, mark in shown.items():
+            for line, beside in zip(mark["lines"], whole[name]["lines"], strict=True):
+                assert line.keys() == {"name", "published", "limit", "verdict"}
+                fixed |= _numbers([beside["published"], beside["limit"]])
+    assert _numbers(public) == fixed
+    assert HIDDEN not in json.dumps(public)
 
 
 def _spread(large, count, name="calibrated", **sources):
@@ -1050,8 +1231,10 @@ def test_the_marks_read_calibrated_weights(good, bad, verdict):
         }
     ]
     found = _report(people)
-    for name in ("I", "J", "K", "widowed_women"):
+    for name in ("I", "J", "K"):
         assert found["marks"][name]["verdict"] == verdict
+    distance = _line(found, "widowed_women", "women")["distance"]
+    assert (distance < 1e-9) is (verdict == "passed")
     line = _line(found, "I", "BE2")
     model, other = line["model"], line["at_starting_weights"]
     assert (model, other)[good == "starting"] == pytest.approx(18_000)
@@ -1121,6 +1304,13 @@ def test_what_has_no_mark():
     months = "record_holders_with_us_payments_under_12_months"
     assert model(months) == "not measured"
     assert found["left_out_under_60"]["people"] == 40_049
+    # Separated women are married in Belgium until the divorce. Divorced ones aren't.
+    people[2]["marital"] = "separated"
+    people.append({"sex": "female", "calibrated": 100, "marital": "divorced"})
+    line = _by_name(_report(people)["without_a_mark"])[
+        "married_women_from_65_with_a_pension"
+    ]
+    assert line["model"] == pytest.approx(25)
     text = json.dumps(found)
     assert "never prints pensions by past occupation or education" in text
     assert "Civil servants rank too low" in text
@@ -1917,9 +2107,18 @@ def test_the_report_writes_one_new_file(tmp_path, monkeypatch, capsys):
             tax_rates=TAX_RATES,
             job_rates=FIT,
             alternative=documents["alternative"],
+            state="off",
             internal=internal,
         )
 
+    # Nothing is written before somebody says the state, or with the wrong one.
+    out = tmp_path / "report.out"
+    with pytest.raises(SystemExit):
+        report.main([*arguments, "--out", str(out)])
+    with pytest.raises(ValueError, match="The state is 'who', but the person table"):
+        report.main([*arguments, "--state", "who", "--out", str(out)])
+    assert not out.exists()
+    arguments += ["--state", "off"]
     _writes(
         report, "pensions_report", arguments, tmp_path, expected, monkeypatch, capsys
     )

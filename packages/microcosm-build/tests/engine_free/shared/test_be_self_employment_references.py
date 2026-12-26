@@ -2,9 +2,8 @@
 
 The generator writes 320 rows once the pinned feed holds ten more Chronicle packages:
 306 that say who works and 14 classes of income. ``be_self_employment_facts`` makes up a
-feed of the same shape. Its figures behind the weights are the published ones, and the
-others are made up. ``test_be_self_employment.py`` tests what the builder does with the
-rows.
+feed of the same shape with the published figures, typed there a second time.
+``test_be_self_employment.py`` tests what the builder does with the rows.
 """
 
 from __future__ import annotations
@@ -13,6 +12,7 @@ import ast
 import inspect
 import itertools
 import json
+import re
 import textwrap
 from collections import Counter
 from copy import deepcopy
@@ -378,59 +378,63 @@ def test_another_figure_behind_a_weight_is_refused(change, place):
         _generate(facts)
 
 
-def _ages_traded(facts):
-    for age in by_age("self_employed", "male"):
-        _trade(
-            *(
-                _cell(facts, f"{EGAPS}.{sex}.self_employed.by_age", age=age)
-                for sex in ("male", "female")
-            )
-        )
-    totals = (
-        f"{EGAPS}.male.self_employed.by_age",
-        f"{EGAPS}.female.self_employed.by_age",
-    )
-    _trade(*(_cell(facts, name, age="Y_GE15") for name in totals))
+def test_each_of_the_157_figures_is_compared():
+    """Each one off by one in turn, whether or not a row or a weight reads it."""
+    _, facts = _generate(_feed())
+    places = {(name, cell) for name, cells in facts.items() for cell in cells}
+    assert generator.reviewed_self_figures().keys() == places and len(places) == 157
+    generator.check_self_figures(facts)
+    for name, cell in places:
+        fact = facts[name][cell]
+        other = {**facts[name], cell: {**fact, "value": fact["value"] + 1}}
+        message = re.escape(f"Reviewed figure {name} {cell} changed")
+        with pytest.raises(ValueError, match=message):
+            generator.check_self_figures({**facts, name: other})
 
 
-def _residents_as_workers(facts):
-    for fact in facts:
-        if _record_set(fact).startswith(EGAPS):
-            other = _record_set(fact).replace(EGAPS, POPULATION)
-            other = other.replace("self_employed", "residents")
-            pins = {"age": fact["dimensions"]["age"]}
-            fact["value"] = _cell(facts, other, **pins)["value"]
+HOUSEHOLDS = "by_household_composition"
 
 
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("record_set", "dimension", "cells"),
     [
-        (_ages_traded, "self_employed by age, male, must add up"),
-        (_residents_as_workers, "self_employed by age, male, must add up"),
         (
-            _change(f"{EGAPS}.female.self_employed.by_age", 0, age="Y40-44"),
-            "self_employed by age, female, must add up",
+            f"{INASTI}.main_activity.income_known",
+            "income_class",
+            ("zero_or_less", "positive_below_main_minimum"),
         ),
         (
-            _change(f"{POPULATION}.both_sexes.residents.by_age", 1, age="Y_GE15"),
-            "residents by age, both_sexes, must add up",
+            f"{INASTI}.side_activity.income_known",
+            "income_class",
+            ("intermediate_to_maximum", "above_maximum"),
+        ),
+        (f"{EGAPS}.male.self_employed.by_age", "age", ("Y25-29", "Y30-34")),
+        (f"{POPULATION}.both_sexes.residents.by_age", "age", ("Y15-24", "Y_GE65")),
+        (
+            "eurostat.lfst_hhacwnc.cy2025.female.residents.by_age_of_youngest_child",
+            "agechild",
+            ("Y_LT6", "Y6-11"),
         ),
         (
-            _change(
-                f"{INASTI}.side_activity.income_known",
-                3_001,
-                income_class="intermediate_to_maximum",
-            ),
-            "INASTI's classes of the side activity must add up",
+            f"eurostat.lfst_hhindws.cy2025.male.employed.{HOUSEHOLDS}",
+            "phhcomp",
+            ("A_CPL_CH", "A_OTH_CH"),
         ),
+        (f"{STUDY}.main_activity.people_by_sex", "sex", ("men", "women")),
     ],
-    ids=["sexes traded", "residents", "one age", "a total", "one class"],
 )
-def test_counts_that_do_not_add_up_are_refused(change, message):
-    """No row carries these counts, so sums and the table by region hold them."""
+def test_two_cells_that_trade_their_figures_are_refused(record_set, dimension, cells):
+    """The total stays, so a check of sums alone would let these pass."""
     facts = _feed()
-    change(facts)
-    with pytest.raises(ValueError, match=message):
+    _generate(facts)
+    traded = [_cell(facts, record_set, **{dimension: cell}) for cell in cells]
+    own = [fact for fact in facts if _record_set(fact) == record_set]
+    total = sum(fact["value"] for fact in own)
+    before = [fact["value"] for fact in traded]
+    _trade(*traded)
+    assert [fact["value"] for fact in traded] == before[::-1] != before
+    assert sum(fact["value"] for fact in own) == total
+    with pytest.raises(ValueError, match=f"Reviewed figure {record_set} .* changed"):
         _generate(facts)
 
 
@@ -761,7 +765,7 @@ def test_the_income_rows_keep_every_known_person():
             rel=1e-12,
         )
     first = specs[generator.self_income_name("main", 3)].value
-    assert first == pytest.approx(0.7675766 * 440_000, rel=1e-6)
+    assert first == pytest.approx(0.7675766 * 439_342, rel=1e-6)
 
 
 def test_the_bands_document():
@@ -805,8 +809,8 @@ def test_the_inventory_shows_how_each_weight_is_made():
             assert len(found[region, group]["facts"]) == 4
     assert len(evidence["group_factors"]["facts"]) == 9
     assert [len(split["facts"]) for split in evidence["class_splits"]] == [3, 3, 3]
-    assert evidence["income_classes"]["main"]["known_incomes"] == 700_000
-    assert evidence["income_classes"]["side"]["unknown_incomes"] == 100_000
+    assert evidence["income_classes"]["main"]["known_incomes"] == 701_178
+    assert evidence["income_classes"]["side"]["unknown_incomes"] == 98_532
 
 
 def test_the_documents_change_only_with_the_rows():

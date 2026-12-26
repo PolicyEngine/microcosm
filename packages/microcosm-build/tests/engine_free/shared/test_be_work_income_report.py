@@ -139,7 +139,7 @@ def test_each_role_compares_its_own_rows(references):
         assert {item["name"] for item in document["comparisons"]} == set(names)
         documents.append(document)
     notice, *rows = report.comparison_rows(
-        *documents, pd.DataFrame(people), internal=True
+        *documents, pd.DataFrame(people), internal=True, state="off"
     )
     assert notice == {"notice": "Internal: not for publication"}
     # 1,000 x (10,000 - 500) + 2,000 x 20,000.
@@ -154,7 +154,9 @@ def test_each_role_compares_its_own_rows(references):
     assert [row["role"] for row in rows] == ["holdout"] * 3 + ["dependent diagnostic"]
     assert "reuses our inputs" in rows[-1]["label"]
     with pytest.raises(ValueError, match="has no report entry as a holdout"):
-        report.comparison_rows(documents[1], documents[0], pd.DataFrame(people))
+        report.comparison_rows(
+            documents[1], documents[0], pd.DataFrame(people), state="off"
+        )
 
 
 def test_no_active_row_means_no_node(references):
@@ -237,6 +239,7 @@ def test_the_tax_row_says_what_it_leaves_out():
         {"comparisons": [made]},
         {"comparisons": []},
         pd.DataFrame({report.TAX: [1.0] * 1_000}),
+        state="off",
     )
     assert row["label"] == "income tax on work income, each person assessed alone"
     assert row["leaves_out"] == [
@@ -284,7 +287,9 @@ def person():
 
 
 def test_totals_without_a_published_row(person):
-    rows = report.work_income_totals(person, [2.0, 2.0, 2.0], internal=True)
+    rows = report.work_income_totals(
+        person, [2.0, 2.0, 2.0], internal=True, state="off"
+    )
     assert list(rows) == ["notice", *report.TOTALS]
     assert rows.pop("notice") == "Internal: not for publication"
     assert all(row["label"] and row["caveats"] for row in rows.values())
@@ -311,7 +316,9 @@ def test_totals_without_a_published_row(person):
 
 
 def test_each_person_carries_their_own_weight(person):
-    rows = report.work_income_totals(person, [2.0, 2.0, 7.0], internal=True)
+    rows = report.work_income_totals(
+        person, [2.0, 2.0, 7.0], internal=True, state="off"
+    )
     totals = {name: rows[name]["value"] for name in report.TOTALS}
     assert totals["self_employed_contributions"] == 2 * 100 + 7 * 50
     assert totals["under_18"] == {
@@ -338,7 +345,7 @@ def test_each_person_carries_their_own_weight(person):
 )
 def test_weights_are_one_finite_number_per_person(person, weights, message):
     with pytest.raises(ValueError, match=message):
-        report.work_income_totals(person, weights, internal=True)
+        report.work_income_totals(person, weights, internal=True, state="off")
 
 
 _MULTIPLIED = [
@@ -365,13 +372,13 @@ def test_each_column_is_one_finite_number_per_person(person, column):
     # Two columns of one name come back as a table.
     twice = pd.concat([person, person[[column]]], axis=1)
     with pytest.raises(ValueError, match=rf"{column} must hold .*\(3, 2\)"):
-        report.work_income_totals(twice, weights, internal=True)
+        report.work_income_totals(twice, weights, internal=True, state="off")
     person[column] = person[column].astype(float)
     for value in (np.nan, np.inf):
         broken = person.copy()
         broken.loc[2, column] = value
         with pytest.raises(ValueError, match=f"{column} holds a value that isn't"):
-            report.work_income_totals(broken, weights, internal=True)
+            report.work_income_totals(broken, weights, internal=True, state="off")
 
 
 @pytest.mark.parametrize("column", _MULTIPLIED)
@@ -379,12 +386,16 @@ def test_only_a_loss_and_a_refund_may_be_negative(person, column):
     person[column] = person[column].astype(float)
     person.loc[2, _TAXES if column in _TAXES else column] = -5.0
     if column in (report.SELF_EMPLOYMENT, *_TAXES):
-        rows = report.work_income_totals(person, [2.0, 2.0, 3.0], internal=True)
+        rows = report.work_income_totals(
+            person, [2.0, 2.0, 3.0], internal=True, state="off"
+        )
         counted = report.TAX if column in _TAXES else column
         assert rows["under_18"]["value"][counted] == -15
     else:
         with pytest.raises(ValueError, match=f"{column} holds a negative value"):
-            report.work_income_totals(person, [2.0, 2.0, 3.0], internal=True)
+            report.work_income_totals(
+                person, [2.0, 2.0, 3.0], internal=True, state="off"
+            )
 
 
 @pytest.fixture
@@ -413,7 +424,9 @@ def corrected():
 
 
 def test_the_corrections_show_the_old_and_the_new_totals(corrected):
-    rows = report.work_income_totals(corrected, [2.0, 3.0, 1.0], internal=True)
+    rows = report.work_income_totals(
+        corrected, [2.0, 3.0, 1.0], internal=True, state="off"
+    )
     row = rows["self_employment_corrections"]
     value = row["value"]
     assert value["contributions"] == pytest.approx(
@@ -448,7 +461,9 @@ def test_the_corrections_count_children_and_people_just_above_a_threshold(correc
         report.COSTS: 118.24,
     }.items():
         corrected.loc[1, name] = amount
-    rows = report.work_income_totals(corrected, [2.0, 3.0, 1.0], internal=True)
+    rows = report.work_income_totals(
+        corrected, [2.0, 3.0, 1.0], internal=True, state="off"
+    )
     value = rows["self_employment_corrections"]["value"]
     assert value["just_above_a_threshold"] == {
         "people": 3,
@@ -462,7 +477,9 @@ def _crowd(table, *counts, weight=2.0, internal=False):
     rows = np.repeat(np.arange(len(table)), counts)
     crowd = table.iloc[rows].reset_index(drop=True)
     crowd["person_id"] = np.arange(1, len(crowd) + 1)
-    totals = report.work_income_totals(crowd, [weight] * len(crowd), internal=internal)
+    totals = report.work_income_totals(
+        crowd, [weight] * len(crowd), internal=internal, state="off"
+    )
     return {name: totals[name]["value"] for name in report.TOTALS}
 
 
@@ -532,11 +549,11 @@ def test_a_compared_total_is_withheld_with_its_gap(people, withheld):
     # The other thousand pay no tax, so they aren't behind the figure.
     person = pd.DataFrame({report.TAX: [1.0] * people + [0.0] * 1_000})
     documents = {"comparisons": [made]}, {"comparisons": []}
-    (row,) = report.comparison_rows(*documents, person)
+    (row,) = report.comparison_rows(*documents, person, state="off")
     assert row["published"] == 100
     figures = [row[name] for name in ("modelled", "difference", "ratio")]
     assert figures == (["withheld"] * 3 if withheld else [40, -60, 0.4])
-    notice, row = report.comparison_rows(*documents, person, internal=True)
+    notice, row = report.comparison_rows(*documents, person, internal=True, state="off")
     assert notice == {"notice": "Internal: not for publication"}
     assert [row[name] for name in ("modelled", "difference", "ratio")] == [40, -60, 0.4]
 
@@ -643,13 +660,15 @@ def test_the_internal_report_withholds_nothing_and_says_so_first(corrected):
     _just_above(corrected, 1)
     corrected.loc[1, "age"] = 17
     weights = [2.0, 3.0, 1.0]
-    assert "withheld" in json.dumps(report.work_income_totals(corrected, weights))
-    rows = report.work_income_totals(corrected, weights, internal=True)
+    assert "withheld" in json.dumps(
+        report.work_income_totals(corrected, weights, state="off")
+    )
+    rows = report.work_income_totals(corrected, weights, internal=True, state="off")
     assert "withheld" not in json.dumps(rows)
     assert next(iter(rows.items())) == ("notice", "Internal: not for publication")
-    assert "notice" not in report.work_income_totals(corrected, weights)
+    assert "notice" not in report.work_income_totals(corrected, weights, state="off")
     with pytest.raises(TypeError):
-        report.work_income_totals(corrected, weights, True)
+        report.work_income_totals(corrected, weights, True, state="off")
 
 
 def test_the_report_says_what_happens_just_above_a_threshold():
@@ -683,12 +702,16 @@ def test_the_corrections_refuse_amounts_that_do_not_fit(corrected, changes, mess
     for name, amount in changes.items():
         corrected.loc[1, name] = amount
     with pytest.raises(ValueError, match=message):
-        report.work_income_totals(corrected, [2.0, 3.0, 1.0], internal=True)
+        report.work_income_totals(
+            corrected, [2.0, 3.0, 1.0], internal=True, state="off"
+        )
 
 
 def _couple(person, *statuses):
     person["legal_marital_status"] = [*statuses, "never_married"]
-    rows = report.work_income_totals(person, [2.0, 2.0, 5.0], internal=True)
+    rows = report.work_income_totals(
+        person, [2.0, 2.0, 5.0], internal=True, state="off"
+    )
     return [
         rows[name]["value"]
         for name in ("partner_couples", "married_couples", "one_sided_marriages")
@@ -712,17 +735,21 @@ def test_a_couple_counts_once_and_never_as_half_a_marriage(person, statuses, cou
 
 def test_the_count_of_couples_follows_the_ids_not_the_rows(person):
     person = person.iloc[[2, 1, 0]].reset_index(drop=True)
-    rows = report.work_income_totals(person, [5.0, 2.0, 2.0], internal=True)
+    rows = report.work_income_totals(
+        person, [5.0, 2.0, 2.0], internal=True, state="off"
+    )
     assert rows["married_couples"]["value"] == 2
 
 
 def test_partners_name_each_other_and_share_a_weight(person):
     with pytest.raises(ValueError, match="have different weights"):
-        report.work_income_totals(person, [2.0, 3.0, 2.0], internal=True)
+        report.work_income_totals(person, [2.0, 3.0, 2.0], internal=True, state="off")
     for partners in ([2, None, None], [2, 3, 2], [1, None, None], [9, None, None]):
         person["partner_person_id"] = pd.array(partners, "Int64")
         with pytest.raises(ValueError, match="doesn't name them back"):
-            report.work_income_totals(person, [2.0, 2.0, 2.0], internal=True)
+            report.work_income_totals(
+                person, [2.0, 2.0, 2.0], internal=True, state="off"
+            )
 
 
 def test_each_comparator_names_its_accounts_and_its_people():
@@ -762,7 +789,7 @@ def test_each_comparator_names_its_accounts_and_its_people():
 def test_a_table_without_pay_is_refused(person, column):
     person[column] = 0
     with pytest.raises(ValueError, match="holds no pay"):
-        report.work_income_totals(person, [2.0, 2.0, 2.0], internal=True)
+        report.work_income_totals(person, [2.0, 2.0, 2.0], internal=True, state="off")
 
 
 _RUNS = {
@@ -1115,13 +1142,10 @@ def _numbers(value, path=()):
     return {path: value} if isinstance(value, int | float) else {}
 
 
-@pytest.mark.parametrize("internal", [True, False])
-def test_who_only_prints_no_contribution_or_tax(who_table, internal, capsys):
-    """In neither mode. Pay, the count with pay and the couples stay."""
+def test_who_only_prints_no_contribution_or_tax(who_table, capsys):
+    """Not even in an internal report. Pay, the count with pay and the couples stay."""
     weights = [2.0] * len(who_table)
-    totals = report.work_income_totals(
-        who_table, weights, internal=internal, state="who"
-    )
+    totals = report.work_income_totals(who_table, weights, internal=True, state="who")
     assert _numbers(totals) == {
         ("mean_pay_per_person_with_pay", "value"): WHO_PAY,
         ("partner_couples", "value"): 4_000,
@@ -1145,9 +1169,10 @@ def test_who_only_prints_no_contribution_or_tax(who_table, internal, capsys):
     assert (check["value"], check["kind"]) == ("pass", "check")
 
     documents = _who_documents(who_table)
-    rows = report.comparison_rows(*documents, who_table, internal=internal, jobs=True)
-    if internal:
-        assert rows.pop(0) == {"notice": totals["notice"]}
+    rows = report.comparison_rows(
+        *documents, who_table, internal=True, jobs=True, state="who"
+    )
+    assert rows.pop(0) == {"notice": totals["notice"]}
     by_name = {row["name"]: row for row in rows}
     assert by_name.keys() == report.ROWS.keys()
     for name, word in (
@@ -1171,6 +1196,62 @@ def test_who_only_prints_no_contribution_or_tax(who_table, internal, capsys):
     assert console.out == console.err == ""
 
 
+def test_a_public_report_of_that_state_holds_no_figure_of_the_model(who_table):
+    """Published totals, texts and one verdict. Nothing is withheld: it isn't there."""
+    totals = report.work_income_totals(who_table, [2.0] * len(who_table), state="who")
+    assert _numbers(totals) == {}
+    check = totals.pop("no_self_employment")
+    assert (check["value"], check["kind"]) == ("pass", "check")
+    assert totals.keys() == report.TOTALS.keys()
+    assert {frozenset(row) for row in totals.values()} == {
+        frozenset(("label", "caveats"))
+    }
+    rows = report.comparison_rows(
+        *_who_documents(who_table), who_table, jobs=True, state="who"
+    )
+    assert [row["name"] for row in rows] == [
+        *COMPARED["holdout_references"],
+        *(name for name in report.ROWS if name not in COMPARED["holdout_references"]),
+    ]
+    assert _numbers(rows) == {
+        (place, "published"): 1_000_003.0 for place in range(len(rows))
+    }
+    assert not any({"modelled", "difference", "ratio"} & row.keys() for row in rows)
+
+
+def test_a_public_copy_holds_only_what_is_allowed():
+    """A field that is new, or that holds more than it should, never gets out."""
+    allowed = {
+        "marks": {report.EACH: {"limit": None}, "A": {"verdict": None}},
+        "chance": {"verdict": None},
+        "lines": {report.EACH: {"name": None}},
+    }
+    made = {
+        "marks": {"A": {"limit": 7, "verdict": "pass"}, "B": {"limit": [1, 2]}},
+        "chance": None,
+        "lines": [{"name": "x", "model": 5}],
+        "cells": [1, 2],
+    }
+    assert report.public_copy(made, allowed) == {
+        "marks": {"A": {"verdict": "pass"}, "B": {"limit": [1, 2]}},
+        "chance": None,
+        "lines": [{"name": "x"}],
+    }
+    for hidden in ({"model": 5}, [{"model": 5}], [[5]]):
+        with pytest.raises(ValueError, match="fields that nobody allowed"):
+            report.public_copy({"chance": {"verdict": hidden}}, allowed)
+
+
+@pytest.mark.parametrize("limit", [4.5, 34_691.5, 6.257309])
+def test_a_miss_is_above_the_limit_by_more_than_rounding(limit):
+    """By more than 1e-9 of the limit's own size, whatever the figure's size."""
+    assert report.within(limit, limit) and report.within(-limit, limit)
+    assert report.within(limit * (1 + 0.9e-9), limit)
+    assert not report.within(limit * (1 + 1.1e-9), limit)
+    assert report.within(0.9e-12, 0) and not report.within(1.1e-12, 0)
+    assert not report.within(float("nan"), limit)
+
+
 @pytest.mark.parametrize("internal", [True, False])
 @pytest.mark.parametrize(
     "column",
@@ -1182,12 +1263,16 @@ def test_who_only_refuses_nonzero_activity(who_table, column, internal):
     flag = column in (builder.HAS_PROFIT, builder.CREDIT_CONDITIONS)
     amounts = np.zeros(len(who_table), dtype=bool if flag else float)
     who_table[column] = amounts
-    report.work_income_totals(who_table, weights, internal=internal)
+    report.work_income_totals(who_table, weights, internal=internal, state="who")
     amounts[1] = True if flag else 0.01
     who_table[column] = amounts
     for call in (
-        lambda: report.work_income_totals(who_table, weights, internal=internal),
-        lambda: report.comparison_rows(*documents, who_table, internal=internal),
+        lambda: report.work_income_totals(
+            who_table, weights, internal=internal, state="who"
+        ),
+        lambda: report.comparison_rows(
+            *documents, who_table, internal=internal, state="who"
+        ),
     ):
         with pytest.raises(ValueError, match=f"{column} isn't zero for everybody"):
             call()
@@ -1197,12 +1282,14 @@ def test_who_only_refuses_what_it_cannot_check(who_table):
     weights = [2.0] * len(who_table)
     for column in report.SELF_EMPLOYED_AMOUNTS:
         with pytest.raises(ValueError, match=f"has no .'{column}'"):
-            report.work_income_totals(who_table.drop(columns=column), weights)
+            report.work_income_totals(
+                who_table.drop(columns=column), weights, state="who"
+            )
     # The corrections may change nobody's tax.
     changed = who_table.copy()
     changed[[report.TAX, report.TAX_BEFORE_CREDIT]] += 1.0
     with pytest.raises(ValueError, match="change somebody's tax"):
-        report.work_income_totals(changed, weights)
+        report.work_income_totals(changed, weights, state="who")
     # The comparison has to be of the same build.
     holdouts, diagnostics = _who_documents(who_table)
     (row,) = (
@@ -1212,48 +1299,68 @@ def test_who_only_refuses_what_it_cannot_check(who_table):
     )
     row["model"] = 5.0
     with pytest.raises(ValueError, match="fpb_net_mixed_income holds self-employment"):
-        report.comparison_rows(holdouts, diagnostics, who_table)
+        report.comparison_rows(holdouts, diagnostics, who_table, state="who")
 
 
-def test_leaving_the_flag_out_does_not_give_the_totals(who_table, person):
-    weights = [2.0] * len(who_table)
-    bare = who_table.drop(columns=builder.MAIN_WORK_FLAG)
-    for call in (
-        lambda: report.work_income_totals(bare, weights, internal=True),
-        lambda: report.comparison_rows(*_who_documents(bare), bare),
-    ):
-        with pytest.raises(ValueError, match="zero for everybody, and the table has"):
-            call()
-    with pytest.raises(ValueError, match="The state should be 'off'"):
-        report.work_income_totals(who_table, weights, state="off")
-    with pytest.raises(ValueError, match="The state should be 'who'"):
-        report.work_income_totals(person, [2.0] * 3, state="who")
-    # A build without the step prints what it did before.
-    assert report.work_income_totals(person, [2.0] * 3, state="off") == (
-        report.work_income_totals(person, [2.0] * 3)
-    )
+def test_the_state_is_told_and_never_guessed(who_table, person):
+    """A column that is missing, or one too many, stops both functions."""
 
-
-def test_who_only_counts_different_surveyed_people(who_table):
-    """Two copies of each household: 2,000 employees are 999 or 1,000 people."""
-    weights = [2.0] * len(who_table)
-
-    def values(different):
-        home = np.arange(len(who_table)) // 3 % different
-        copies = who_table.assign(
-            source_household_id=home.astype(str),
-            take_up_seed=np.arange(len(who_table)) % 3 / 10,
-        )
-        totals = report.work_income_totals(copies, weights)
-        rows = report.comparison_rows(*_who_documents(copies), copies)
-        (pay,) = (row for row in rows if row["name"] == "rsz_pay")
+    def calls(table, state):
+        weights = [2.0] * len(table)
         return (
-            totals["mean_pay_per_person_with_pay"]["value"],
-            totals["married_couples"]["value"],
-            pay["modelled"],
+            lambda: report.work_income_totals(
+                table, weights, internal=True, state=state
+            ),
+            lambda: report.comparison_rows(
+                {"comparisons": []}, {"comparisons": []}, table, state=state
+            ),
         )
 
-    assert values(1_000) == (WHO_PAY, 4_000, 4_000 * WHO_PAY)
-    # 999 couples are 1,998 people, so the couples stay.
-    assert values(999) == ("withheld", 4_000, "withheld")
-    assert values(499) == ("withheld", "withheld", "withheld")
+    for call in (*calls(who_table, "who"), *calls(person, "off")):
+        call()
+    bare = who_table.drop(columns=builder.MAIN_WORK_FLAG)
+    for call in calls(bare, "who"):
+        with pytest.raises(ValueError, match="has no .'self_employed_main_work'"):
+            call()
+    for call in calls(person, "who"):
+        with pytest.raises(ValueError, match="The state is 'who', but"):
+            call()
+    # Any column of the step gives it away, not only the flag.
+    for name in builder.SELF_READERS:
+        for call in calls(person.assign(**{name: 0}), "off"):
+            with pytest.raises(ValueError, match=f"state is 'off'.*'{name}'"):
+                call()
+    for state in (None, "income", "Who"):
+        for call in calls(person, state):
+            with pytest.raises(ValueError, match="The state must be 'off' or 'who'"):
+                call()
+    with pytest.raises(TypeError):
+        report.work_income_totals(person, [2.0] * 3)
+    with pytest.raises(TypeError):
+        report.comparison_rows({"comparisons": []}, {"comparisons": []}, person)
+
+
+def test_a_build_without_the_step_may_have_no_self_employment(person):
+    """Zero for everybody is a possible answer, and says nothing about the state."""
+    for name in (
+        report.SELF_EMPLOYMENT,
+        report.SELF_EMPLOYED,
+        report.CONTRIBUTION_BEFORE,
+        report.COSTS,
+    ):
+        person[name] = 0.0
+    totals = report.work_income_totals(person, [2.0] * 3, internal=True, state="off")
+    assert totals["self_employed_contributions"]["value"] == 0
+    assert totals["mean_pay_per_person_with_pay"]["value"] == 40_000
+    made = {
+        "name": "fpb_net_mixed_income",
+        "measure": report.SELF_EMPLOYMENT,
+        "comparator": 100.0,
+        "model": 0.0,
+        "difference": -100.0,
+        "ratio": 0.0,
+    }
+    (row,) = report.comparison_rows(
+        {"comparisons": [made]}, {"comparisons": []}, person, state="off"
+    )
+    assert (row["modelled"], row["ratio"]) == (0, 0)

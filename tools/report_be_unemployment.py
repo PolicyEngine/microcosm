@@ -12,12 +12,12 @@ Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
 The draw aims at ONEM's counts, so hitting them says nothing about the rule. The tests
 are age, living alone and the regions, all after calibration.
 
-A build may also say who is self-employed as main work (the state ``who``). The report
-sees that in the table. Then nobody with that flag may be paid, and the report adds the
-supply of all seven draws, a check of the pool, one more figure by age and the blind
-test of the rule, ``V_women``. Every mark says whether it is an aim, a test or a check.
-The blind test shows a verdict, and at most one gap. Its parts are in no file, with
-``--internal`` neither.
+A build may also say who is self-employed as main work. The caller gives that state,
+``who`` or ``off``, and the table is checked against it. With ``who`` nobody with that
+flag may be paid, and the report adds the supply of all seven draws, a check of the
+pool, one more figure by age and the blind test of the rule, ``V_women``. Every mark
+says whether it is an aim, a test or a check. A public report then holds verdicts only.
+An internal one gives at most the gap of the blind test. Its parts are in no file.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from tools.build_be_transport_graph import (
     OTHER_FLAG,
     RECEIVES_PENSION,
     REGIONS,
+    SELF_OFF,
     SELF_WHO,
     UNEMPLOYMENT_AGES,
     UNEMPLOYMENT_FLAG,
@@ -53,15 +54,19 @@ from tools.report_be_jobs import (
     NOT_MEASURED,
     SMALLEST_GROUP,
     TEST,
+    WITHHELD,
     WITHHELD_NOTICE,
-    _hide,
     _with_small,
     _withhold,
 )
 from tools.report_be_work_income import (
+    EACH,
+    VERDICTS_NOTICE,
     one_per_person,
+    public_copy,
     self_employment_step,
     surveyed_people,
+    within,
 )
 
 #: The first key in the sorted file.
@@ -182,13 +187,12 @@ SHORT = (
     "Stop: too few people may be chosen here. Don't lower a rate and don't try other "
     "random numbers."
 )
-#: The five figures of jobseekers that no public report of that state shows.
 AGE_GAP = "under_25_wallonia_less_brussels"
 CASE_V_MARKS = ("under_25", "60_and_over", "50_and_over", "living_alone", AGE_GAP)
 CASE_V = (
     "An earlier test build missed the test of jobseekers living alone. That stays in "
-    "force (case V): the flag serves calibration only. A public report gives a verdict "
-    "for these marks and no breakdown of recipients."
+    "force (case V): the flag serves calibration only, and there is no breakdown of "
+    "recipients."
 )
 KNOWN_MISS = (
     "A known miss, not a blind test: an earlier test build's report already held the "
@@ -220,8 +224,8 @@ BLIND_MISS = (
 )
 BLIND_NOTE = (
     "A pass lifts nothing that another mark forbids. The gap is withheld if either age "
-    f"group has fewer than {SMALLEST_GROUP:,} different surveyed people, and always in "
-    "a public report while case V is in force. No report gives the parts of the gap."
+    f"group has fewer than {SMALLEST_GROUP:,} different surveyed people. A public "
+    "report never holds it, and no report gives its parts."
 )
 #: The kind of each mark in that state. A cell's mark is an aim, and its supply a check.
 KINDS = {
@@ -245,6 +249,27 @@ KINDS = {
         ),
         CHECK,
     ),
+}
+_MARK = (
+    *("label", "kind", "unit", "passed", "then", "note", "known"),
+    *("published_is", "limit_is"),
+)
+_SOURCE = {EACH: dict.fromkeys(("figure", "source", "record_set"))}
+_CELL_MARK = {**dict.fromkeys(_MARK), "source": _SOURCE}
+#: All that a public report holds in that state. In the marks on the seven cells, the
+#: number wanted and the limit come from the model's people.
+WHO_PUBLIC = {
+    **dict.fromkeys((NOTICE, "state", "case_v", "blind_test")),
+    "marks": {
+        EACH: {**_CELL_MARK, "published": None, "limit": None},
+        **{
+            f"cell_{name}": _CELL_MARK
+            for name in (
+                *(f"{region.lower()}_{sex}" for region in REGIONS for sex in SEXES),
+                "others",
+            )
+        },
+    },
 }
 
 
@@ -296,10 +321,9 @@ def _known(person, name, values):
         raise ValueError(f"{name} holds unknown values: {wrong[:3]}.")
 
 
-def _check(person, weights, who):
+def _check(person, weights):
     """Refuse a table that isn't the whole, finished population."""
-    needed = [*COLUMNS, *(WHO_COLUMNS if who else ())]
-    if missing := [name for name in needed if name not in person]:
+    if missing := [name for name in COLUMNS if name not in person]:
         raise ValueError(f"The person table has no {missing}.")
     if not person["person_id"].is_unique:
         raise ValueError("The person table holds somebody twice.")
@@ -321,31 +345,31 @@ def _check(person, weights, who):
 class _Figures:
     """The report's figures, each with the people behind it.
 
-    ``_withhold`` takes them in this order, so the most useful come first. ``surveyed``
-    gives copies of one surveyed person one number.
+    ``_withhold`` takes them in this order, so the most useful come first. With ``who``
+    nothing is listed: a public report then holds no figure, and among the groups are
+    those of the blind tests.
     """
 
-    def __init__(self, surveyed=None):
-        self.listed, self.surveyed = [], surveyed
+    def __init__(self, who):
+        self.listed, self.who = [], who
 
     def add(self, measure, holder, keys, groups):
-        self.listed.append((measure, holder, keys, groups))
+        if not self.who:
+            self.listed.append((measure, holder, keys, groups))
 
     def parts(self, measure, groups):
         """Groups that a subtraction could give, though no figure shows them."""
-        groups = _with_small(groups, self.surveyed)
-        self.listed.append((measure, None, (), groups))
+        self.add(measure, None, (), _with_small(groups))
 
 
 def _mark(label, model, published, limit, unit, then, source, distance=None, **more):
-    """One mark. A value exactly on its limit passes, up to rounding."""
+    """One mark. A value on its limit passes."""
     if model is None:
         model, passed = NOT_MEASURED, None
         distance = None
     else:
         distance = abs(model - published) if distance is None else distance
-        scale = 1e-9 * max(1.0, abs(published))
-        passed = distance <= limit or math.isclose(distance, limit, abs_tol=scale)
+        passed = within(distance, limit)
     return {
         "label": label,
         "model": model,
@@ -440,7 +464,7 @@ def _cell_marks(cells, before, figures):
     return marks
 
 
-def _supply_marks(cells, before, figures):
+def _supply_marks(cells, before):
     """Whether each of the seven draws had enough people, and the scarcest one.
 
     The seventh takes from those whom the first six left.
@@ -449,7 +473,7 @@ def _supply_marks(cells, before, figures):
     for name, (rate, names) in cell_rates().items():
         members, free, _ = cells[name]
         ratios[name] = float(before[free].sum() / (rate * before[members].sum()))
-        mark = marks[f"supply_{name}"] = _mark(
+        marks[f"supply_{name}"] = _mark(
             f"The people who may be chosen in the cell {name}, over the number wanted, "
             "before calibration",
             ratios[name],
@@ -458,18 +482,14 @@ def _supply_marks(cells, before, figures):
             "a ratio, which must be 1 or more",
             SHORT,
             _source(*names),
-            distance=max(0.0, 1 - ratios[name]),
+            distance=0.0 if within(1, ratios[name]) else 1 - ratios[name],
         )
-        figures.add("before", mark, ("model", "distance"), [free, members])
     scarcest = min(ratios, key=ratios.get)
-    members, free, _ = cells[scarcest]
-    least = {
+    return marks, {
         "label": "The least supply over demand of all seven draws, before calibration",
         "cell": scarcest,
         "ratio": ratios[scarcest],
     }
-    figures.add("before", least, ("ratio",), [free, members])
-    return marks, least
 
 
 def _declared_pool(person):
@@ -495,7 +515,7 @@ def _declared_pool(person):
     )
 
 
-def _main_work_marks(person, any_flag, figures):
+def _main_work_marks(person, any_flag):
     """Nobody mainly works for themselves and has a job or a payment."""
     main, marks = _flag(person, MAIN_WORK_FLAG), {}
     for name, (label, group) in {
@@ -512,21 +532,18 @@ def _main_work_marks(person, any_flag, figures):
             person[UNEMPLOYMENT_POOL].to_numpy() != _declared_pool(person),
         ),
     }.items():
-        mark = marks[name] = _mark(
-            label, int(group.sum()), 0, 0, "surveyed people", STOP, []
-        )
-        figures.add("rows", mark, ("model", "distance"), [group])
+        marks[name] = _mark(label, int(group.sum()), 0, 0, "surveyed people", STOP, [])
     return marks
 
 
-def _age_gap(person, seeker, after, figures):
+def _age_gap(person, seeker, after):
     """The share under 25 among jobseekers of Wallonia, less that of Brussels.
 
     Wallonia includes the German-speaking Community. The draw reads neither count of
     people under 25. The limit is half the published gap, so a flat gap misses.
     """
     young, region = person["age"].to_numpy() < 25, person["region_nuts1"].to_numpy()
-    shares, groups, published, names = [], [], [], []
+    shares, published, names = [], [], []
     for code in ("BE3", "BE1"):
         here = seeker & (region == code)
         _, areas = REGION_AREAS[code]
@@ -534,7 +551,6 @@ def _age_gap(person, seeker, after, figures):
             [f"{kind}_{area}" for area in areas] for kind in ("under_25", "jobseekers")
         )
         shares.append(_share(young, here, after))
-        groups += _split(young, here)
         published.append(100 * _published(*above) / _published(*below))
         names += [*above, *below]
     gap = published[0] - published[1]
@@ -549,16 +565,15 @@ def _age_gap(person, seeker, after, figures):
         _source(*names),
         known=KNOWN_MISS,
     )
-    figures.add("after", mark, ("model", "distance"), groups)
     return {AGE_GAP: mark}
 
 
-def _blind_test(person, seeker, alone, after, figures):
+def _blind_test(person, seeker, alone, after):
     """Women who live alone: their share at 50 and over, less their share at 25 to 49.
 
     Only the verdict and the gap leave this function. The two shares and the people
-    behind them go to the withholding step as groups, and into no figure, message or
-    file. The gap goes too if either age group is small, whatever the kind of report.
+    behind them go into no list, figure, message or file. The gap stays here too if
+    either age group is small, whatever the kind of report.
     The limit is half the published gap, so a flat gap misses.
     """
     women = seeker & (person["sex"] == "female").to_numpy(dtype=bool)
@@ -580,31 +595,11 @@ def _blind_test(person, seeker, alone, after, figures):
         [{"figure": name, "source": BLIND_SOURCE} for name in BLIND_COUNTS],
         note=BLIND_NOTE,
     )
-    if any(
-        len(np.unique(figures.surveyed[group])) < SMALLEST_GROUP for group in groups
-    ):
-        _hide(mark, "model", "distance")
-    figures.parts("after", [part for group in groups for part in _split(alone, group)])
+    surveyed = surveyed_people(person)
+    few = any(len(np.unique(surveyed[group])) < SMALLEST_GROUP for group in groups)
+    if few and mark["passed"] is not None:
+        mark |= {"model": WITHHELD, "distance": WITHHELD}
     return {BLIND_MARK: mark}
-
-
-def _hide_breakdowns(report):
-    """Case V: a public report shows no figure of recipients by age, home or answer."""
-
-    def hide(row):
-        _hide(row, "people", "percent")
-        for value in row.values():
-            if isinstance(value, dict):
-                hide(value)
-
-    for name, row in report["without_a_mark"].items():
-        if name != "everybody_paid_before_calibration":
-            hide(row)
-    for name in (*CASE_V_MARKS, BLIND_MARK):
-        _hide(report["marks"][name], "model", "distance")
-    for name, row in report["cells"].items():
-        if name != "others":
-            _hide(row["after"], "taken", "taken_over_pool")
 
 
 def _fault_marks(person, seeker, other, final, figures):
@@ -854,23 +849,23 @@ def _printed(person, seeker, other, final, alone, weights, figures):
     return printed
 
 
-def unemployment_report(person, before, after, *, internal=False, state=None):
+def unemployment_report(person, before, after, *, state, internal=False):
     """One dictionary: marks, counts and labels. Writes nothing.
 
     ``person`` holds everybody in the finished build. ``before`` and ``after`` are each
     person's household weight before and after calibration, in the table's order.
-    Figures for small groups are withheld, unless the report is ``internal``. The blind
-    test's gap is withheld for a small group in both.
-    ``state`` is the self-employment step's, ``who`` or ``off``, if the caller wants it
-    checked against the table. With ``who`` the table also holds ``WHO_COLUMNS``.
+    Figures for small groups are withheld, unless the report is ``internal``.
+    ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
+    ``who`` the table also holds ``WHO_COLUMNS``, and the report holds no figure from
+    the model, unless it is ``internal``.
     """
     count = len(person)
-    who = self_employment_step(person, state) == SELF_WHO
+    who = self_employment_step(person, state, WHO_COLUMNS)
     weights = {
         "before": one_per_person("The weights before calibration", before, count),
         "after": one_per_person("The weights after calibration", after, count),
     }
-    _check(person, weights, who)
+    _check(person, weights)
     seeker, other, final = (
         _flag(person, name) for name in (JOBSEEKER_FLAG, OTHER_FLAG, UNEMPLOYMENT_FLAG)
     )
@@ -889,17 +884,16 @@ def unemployment_report(person, before, after, *, internal=False, state=None):
     pool = person[UNEMPLOYMENT_POOL].isin(IN_POOL).to_numpy(dtype=bool)
     cells = _seven_cells(person, seeker, other, pool)
     _check_cells(cells, pool, final, weights["before"])
-    surveyed = surveyed_people(person) if who else None
-    figures = _Figures(surveyed)
+    figures = _Figures(who)
     marks = _tests(person, seeker, final, alone, weights["after"], figures)
     if who:
-        marks |= _age_gap(person, seeker, weights["after"], figures)
-        marks |= _blind_test(person, seeker, alone, weights["after"], figures)
+        marks |= _age_gap(person, seeker, weights["after"])
+        marks |= _blind_test(person, seeker, alone, weights["after"])
     marks |= _fault_marks(person, seeker, other, final, figures)
     more = {}
     if who:
-        marks |= _main_work_marks(person, final, figures)
-        supply, least = _supply_marks(cells, weights["before"], figures)
+        marks |= _main_work_marks(person, final)
+        supply, least = _supply_marks(cells, weights["before"])
         marks |= supply
         more = {
             "state": SELF_WHO,
@@ -913,7 +907,11 @@ def unemployment_report(person, before, after, *, internal=False, state=None):
             cell = AIM if name.startswith("cell_") else CHECK
             mark["kind"] = KINDS.get(name, cell)
     report = {
-        NOTICE: INTERNAL_NOTICE if internal else WITHHELD_NOTICE,
+        NOTICE: INTERNAL_NOTICE
+        if internal
+        else f"{VERDICTS_NOTICE} A mark that nobody could measure has passed: null."
+        if who
+        else WITHHELD_NOTICE,
         **more,
         "marks": marks,
         "cells": _cell_table(cells, weights, figures),
@@ -921,10 +919,10 @@ def unemployment_report(person, before, after, *, internal=False, state=None):
             person, seeker, other, final, alone, weights, figures
         ),
     }
+    if who and not internal:
+        return public_copy(report, WHO_PUBLIC)
     if not internal:
-        _withhold(figures.listed, count, surveyed)
-        if who:
-            _hide_breakdowns(report)
+        _withhold(figures.listed, count)
     return report
 
 
@@ -946,6 +944,13 @@ def main(argv=None):
     parser.add_argument("people", type=Path, help="PEOPLE.parquet, described below")
     parser.add_argument("--out", type=Path, required=True, help="JSON: a new file")
     parser.add_argument(
+        "--state",
+        choices=(SELF_OFF, SELF_WHO),
+        required=True,
+        help=f"{SELF_WHO} if the build says who is self-employed, else {SELF_OFF}. The "
+        "table is checked against it",
+    )
+    parser.add_argument(
         "--internal",
         action="store_true",
         help=f"Write every figure, also those for fewer than {SMALLEST_GROUP} surveyed "
@@ -962,6 +967,7 @@ def main(argv=None):
         person,
         person["weight_before"],
         person["weight_after"],
+        state=args.state,
         internal=args.internal,
     )
     text = json.dumps(

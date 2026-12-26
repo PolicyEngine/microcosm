@@ -224,7 +224,7 @@ def test_the_draw_needs_the_job_step(monkeypatch, tmp_path):
         builder.documents()
 
 
-def test_the_graph_holds_five_more_nodes(graph):
+def test_the_draws_hold_five_more_nodes_before_calibration(graph):
     ids = [row["id"] for row in graph["nodes"]]
     start = ids.index("be.central") + 1
     assert ids[start : start + 9] == [*JOB_NODES, *SELF_NODES, "be.targets.prepare"]
@@ -486,7 +486,11 @@ def test_the_first_draw_adds_three_nodes_and_changes_one(graph, monkeypatch, tmp
         row["id"]: row for row in builder.documents()["transport_graph.json"]["nodes"]
     }
     after = {row["id"]: row for row in graph["nodes"]}
-    assert [name for name in after if name not in before] == [*FIRST_DRAW, *SELF_NODES]
+    assert [name for name in after if name not in before] == [
+        *FIRST_DRAW,
+        *SELF_NODES,
+        "be.work.no_self_employment",
+    ]
     assert {name for name in before if before[name] != after[name]} == {
         "be.jobs.choose",
         "be.work.flags",

@@ -11,6 +11,11 @@ without a verdict. A mark whose columns or files are missing is ``not measured``
 Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
 ``--internal`` asks for everything. Every verdict is worked out on the full figures.
 
+The caller says whether the build says who is self-employed as main work (the state
+``who`` or ``off``), and the table is checked against it. With ``who`` that work counts
+as a job from 62 on, as in the step's own queue, and US profits count for nothing. A
+public report then holds verdicts only, and an internal one gives no figure of tax.
+
 ``civil_service_alternative`` tries another reading of civil servants' amounts. It is
 for this report only, and it makes no rows.
 """
@@ -32,10 +37,14 @@ from tools.build_be_transport_graph import (
     COMMUNAL_RATE,
     FARM,
     JOB_FLAG,
+    MAIN_WORK_FLAG,
     NONFARM,
     PAY,
     PENSION_AGE,
+    PENSION_MAIN_WORK_AGE,
     REGIONS,
+    SELF_OFF,
+    SELF_WHO,
 )
 from tools.check_be_pension_counts import (
     BANDS,
@@ -66,7 +75,18 @@ from tools.check_be_pension_counts import (
 )
 from tools.report_be_jobs import _published_counts as published_jobs
 from tools.report_be_jobs import weights_in_order
-from tools.report_be_work_income import SELF_EMPLOYED, one_per_person
+from tools.report_be_work_income import (
+    EACH,
+    SELF_EMPLOYED,
+    SELF_EMPLOYED_AMOUNTS,
+    VERDICTS_NOTICE,
+    WHO_REASON,
+    check_no_self_employment,
+    one_per_person,
+    public_copy,
+    self_employment_step,
+    within,
+)
 from tools.report_be_work_income import TAX as TAX_S
 
 YEAR = 2025
@@ -103,6 +123,15 @@ KNOWN_ERRORS = (
     "The rules use February 2025's contribution thresholds for January too. They were "
     "2% lower then.",
 )
+#: Mark K while the build says who is self-employed: a job as the step's queue counts it.
+WHO_K = {
+    "label": "Pensioners of 60 to 64 with a Belgian job or, from "
+    f"{PENSION_MAIN_WORK_AGE} on, self-employment as main work",
+    "note": f"Self-employment as main work counts as a job from {PENSION_MAIN_WORK_AGE} "
+    "on, as in the step's own queue.",
+}
+#: The name of its line without and with that state.
+K_LINES = {False: "with_a_belgian_job", True: "with_a_belgian_job_or_main_work"}
 MARKS = {
     "H": {
         "label": "Barred people with a pension",
@@ -134,10 +163,11 @@ MARKS = {
     },
     "widowed_women": {
         "label": "The widowed among women pensioners from 65",
-        "unit": "percent, with the distance and the limit in points",
-        "passes_if": "Within 5 points of 37.6%",
-        "if_it_misses": "Women's rates need marital status too",
+        "unit": "percent, with the distance in points",
+        "passes_if": None,
+        "if_it_misses": None,
         "source": PENSIONSTAT,
+        "note": "No limit, so no verdict. Other marks took its place.",
     },
     "weights": {
         "label": "The spread of the weights, added up by surveyed household",
@@ -218,6 +248,22 @@ TAX_MARKS = {
         "note": "The limit comes with the real bands.",
     },
 }
+_PUBLIC_MARKS = {
+    EACH: {
+        **dict.fromkeys(("label", "unit", "passes_if", "if_it_misses")),
+        **dict.fromkeys(("source", "note", "verdict")),
+        "lines": {EACH: dict.fromkeys(("name", "published", "limit", "verdict"))},
+    }
+}
+#: All that a public report holds while the build says who is self-employed.
+WHO_PUBLIC = {
+    **dict.fromkeys(("notice", "state", "notes")),
+    "marks": _PUBLIC_MARKS,
+    "tax": {
+        **dict.fromkeys(("before_reading", "known_errors", "missing_columns")),
+        "marks": _PUBLIC_MARKS,
+    },
+}
 WITHHELD_RANGE = (13, 20)
 ADDED_TAX = (8.0, 11)
 BANK_TOTAL, EUROSTAT_TOTAL = 67_345.3, 75_672.7
@@ -247,7 +293,21 @@ def _yes_or_no(table, name):
     return values.astype(bool)
 
 
-def _people(person):
+def _state(person, credits_off, state):
+    """Whether the build says who is self-employed. Both tables must be of that state.
+
+    With ``who`` each must hold every amount of self-employment, zero for everybody.
+    """
+    tables = {"person": person, "pension_credits_off": credits_off}
+    for name, table in tables.items():
+        if table is None:
+            continue
+        if self_employment_step(table, state, SELF_EMPLOYED_AMOUNTS, name):
+            check_no_self_employment(table, name)
+    return state == SELF_WHO
+
+
+def _people(person, who):
     """What the marks read of the person table. Refuse a table that the step can't give."""
     count = len(person)
 
@@ -269,15 +329,24 @@ def _people(person):
     status = person["labour_force_status"].to_numpy(dtype=object, na_value=None)
     receives, job = _yes_or_no(person, RECEIVES), _yes_or_no(person, JOB_FLAG)
     code = numbers(STANDIN_CLASS).astype(int)
+    main = np.zeros(count, dtype=bool)
+    if who:
+        main = _yes_or_no(person, MAIN_WORK_FLAG)
+        refuse(job & main, "have both a Belgian job and self-employment as main work")
+    # What the step's queue takes for a job.
+    counted = job | (main & (age >= PENSION_MAIN_WORK_AGE))
     refuse(receives & (age < 60), "under 60 have a pension, and no figure covers them")
     refuse(
-        code != pension_class(age, record, status, job),
+        code != pension_class(age, record, status, counted),
         f"have a {STANDIN_CLASS} that the step's rule doesn't give",
     )
     nonfarm, farm = numbers(NONFARM[1], signed=True), numbers(FARM[1], signed=True)
-    own = (nonfarm != 0) | (farm != 0)
+    # With ``who`` the rules get no self-employment, whatever the US answers say.
+    profit = np.zeros(count) if who else nonfarm + farm
+    own = np.zeros(count, dtype=bool) if who else (nonfarm != 0) | (farm != 0)
     marital = person["legal_marital_status"].to_numpy(dtype=object, na_value=None)
     return SimpleNamespace(
+        who=who,
         everyone=np.ones(count, dtype=bool),
         age=age,
         band=age_band(age),
@@ -286,13 +355,14 @@ def _people(person):
         code=code,
         receives=receives,
         employed=status == "employed",
-        job=job,
+        job=counted,
         pay=numbers(PAY[1]),
-        profit=nonfarm + farm,
+        profit=profit,
         own=own,
-        works=job | own,
+        works=job | main | own,
         widowed=marital == "widowed",
-        married=marital == "married",
+        # Belgium counts separated people as married until the divorce.
+        married=np.isin(marital, ("married", "separated")),
     )
 
 
@@ -340,7 +410,7 @@ def _count_lines(book, people, pensioners, residents):
         "J": [],
         "K": [
             book.line(
-                "with_a_belgian_job",
+                K_LINES[people.who],
                 share(people.job, young),
                 rule="at most",
                 limit=10,
@@ -353,8 +423,6 @@ def _count_lines(book, people, pensioners, residents):
                 share(people.widowed, receives & from_65 & women),
                 published=37.6,
                 apart="points",
-                rule="distance",
-                limit=5,
             )
         ],
     }
@@ -711,7 +779,8 @@ def _tax_lines(book, person, people, *, credits_off, tax_rates, employees):
         line["over_published"] = line["model"] / line["published"]
         book.keep(line, ["over_published"], everyone.behind)
     model = lines["1"][0]["model"]
-    lines["1"][0]["warning"] = TOO_HIGH if model > 0.95 * BANK_TOTAL else NOT_TOO_HIGH
+    low = within(model, 0.95 * BANK_TOTAL)
+    lines["1"][0]["warning"] = NOT_TOO_HIGH if low else TOO_HIGH
     # The warning says how high the total is, so it goes with the total.
     book.keep(lines["1"][0], ["warning"], everyone.behind)
     lines["4"] = [
@@ -898,6 +967,7 @@ def pensions_report(
     starting,
     calibrated,
     rates,
+    state,
     credits_off=None,
     tax_rates=None,
     job_rates=None,
@@ -913,18 +983,24 @@ def pensions_report(
     pension_credits_off, ``tax_rates`` is additional_tax_rates.json, and ``alternative``
     holds the arguments of ``civil_service_alternative``. What is None isn't measured.
     Figures for small groups are withheld, unless the report is ``internal``.
+    ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
+    ``who`` the report holds no figure from the model, unless it is ``internal``, and
+    none of tax in any case.
     """
     count = len(person)
+    who = _state(person, credits_off, state)
     weights = {
         "calibrated": one_per_person("The calibrated weights", calibrated, count),
         "starting": one_per_person("The starting weights", starting, count),
     }
     pensioners, residents = published_counts(rates)
-    people = _people(person)
+    people = _people(person, who)
     book = Book(weights, "calibrated", "starting")
     first, lines, mix, more = _count_lines(book, people, pensioners, residents)
     lines["weights"] = _spread(book, person, household, weights)
     marks = {name: mark(text, lines[name]) for name, text in MARKS.items()}
+    if who:
+        marks["K"] |= WHO_K
     couples = _couples(book, person, people)
     both = book.line(
         "people_with_a_pension_and_a_profit_or_loss",
@@ -943,7 +1019,12 @@ def pensions_report(
     )
     tax_marks = {name: mark(text, tax_lines[name]) for name, text in TAX_MARKS.items()}
     report = {
-        "notice": INTERNAL_NOTICE if internal else WITHHELD_NOTICE,
+        "notice": INTERNAL_NOTICE
+        if internal
+        else VERDICTS_NOTICE
+        if who
+        else WITHHELD_NOTICE,
+        **({"state": SELF_WHO} if who else {}),
         "us_records_alone": first,
         "marks": marks,
         "age_mix": {
@@ -998,6 +1079,11 @@ def pensions_report(
             NO_PAST_WORK,
         ],
     }
+    if who:
+        report["notes"].append(WHO_REASON)
+        # So an internal report gives no tax either.
+        report["tax"] = public_copy(report["tax"], WHO_PUBLIC["tax"])
+        return report if internal else public_copy(report, WHO_PUBLIC)
     if not internal:
         withhold(book.entries, count)
     return report
@@ -1020,6 +1106,13 @@ def main(argv=None):
         "--alternative": "JSON: the arguments of civil_service_alternative",
     }.items():
         parser.add_argument(name, type=Path, help=f"{text}. Without it: not measured")
+    parser.add_argument(
+        "--state",
+        choices=(SELF_OFF, SELF_WHO),
+        required=True,
+        help=f"{SELF_WHO} if the build says who is self-employed, else {SELF_OFF}. The "
+        "table is checked against it",
+    )
     add_common_arguments(parser)
     args = parser.parse_args(argv)
     if args.out.exists():
@@ -1036,6 +1129,7 @@ def main(argv=None):
         starting=starting,
         calibrated=calibrated,
         rates=document(args.rates),
+        state=args.state,
         credits_off=None
         if args.credits_off is None
         else pd.read_parquet(args.credits_off),

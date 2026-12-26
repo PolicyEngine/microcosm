@@ -9,7 +9,8 @@ from __future__ import annotations
 import gzip
 import json
 from copy import deepcopy
-from itertools import product
+from itertools import cycle, product
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -170,6 +171,7 @@ def _given(people, controls=False, **changes):
         if controls
         else None,
         "annual_factor": "224.1",
+        "state": "off",
     } | changes
 
 
@@ -1239,11 +1241,17 @@ def _everybody_twice(given):
     ("change", "message"),
     [
         (_drop_the_flag, "The main table has no has_belgian_job"),
-        (_set("main", "employment_income", 0.0), "1 people have a Belgian job without"),
-        (_set("main", "employment_income", 5.0, 1), "1 people have pay without a Bel"),
+        (
+            _set("main", "employment_income", 0.0),
+            "main table, somebody has a Belgian job wi",
+        ),
+        (
+            _set("main", "employment_income", 5.0, 1),
+            "main table, somebody has pay without a Be",
+        ),
         (
             _set("random_in_cell", "employment_income", 0.0),
-            "In the random_in_cell table, 1 people have a Belgian job without pay",
+            "In the random_in_cell table, somebody has a Belgian job without pay",
         ),
         (_set("main", "sex", "x"), "unknown region or sex"),
         (_reorder_a_control, "The merged_classes table holds other people or another"),
@@ -1317,7 +1325,7 @@ def _files(folder, given):
     for name, document in documents.items():
         (folder / f"{name}.json").write_text(json.dumps(document))
         arguments += [f"--{name}", str(folder / f"{name}.json")]
-    return arguments
+    return [*arguments, "--state", given["state"]]
 
 
 def test_the_command_writes_one_new_file(monkeypatch, tmp_path, capsys):
@@ -1382,7 +1390,7 @@ def test_each_person_needs_one_weight():
     with pytest.raises(ValueError, match="name somebody twice"):
         report.weights_in_order(person, weights.assign(person_id=[1, 2, 2]))
     for wrong in (weights.iloc[1:], weights.assign(person_id=[1, 2, 4])):
-        with pytest.raises(ValueError, match="differ in [12] people"):
+        with pytest.raises(ValueError, match="person table hold other people"):
             report.weights_in_order(person, wrong)
 
 
@@ -1398,9 +1406,9 @@ def test_the_income_report_knows_when_the_step_is_on():
     before = deepcopy(income.ROWS)
     documents = {"comparisons": []}, diagnostics
     person = pd.DataFrame({"people_with_pay": [1] * 1_000})
-    off = income.comparison_rows(*documents, person)
-    on = income.comparison_rows(*documents, person, jobs=True)
-    assert off == income.comparison_rows(*documents, person, jobs=False)
+    off = income.comparison_rows(*documents, person, state="off")
+    on = income.comparison_rows(*documents, person, jobs=True, state="off")
+    assert off == income.comparison_rows(*documents, person, jobs=False, state="off")
     assert off[0]["caveats"] == [
         "RSZ counts people employed in Belgium at a quarter end, wherever they live. "
         "Ours counts residents with any pay in the year."
@@ -1510,6 +1518,7 @@ def who(who_graph, who_runs):
         "rates": rates,
         "controls": None,
         "annual_factor": "224.1",
+        "state": "who",
         "internal": True,
         **{key: deepcopy(receipts[name]) for key, name in DRAWS.items()},
     }
@@ -1551,7 +1560,7 @@ def _by_hand(person):
 
 def test_the_report_repeats_the_builds_draws(who):
     """The made-up country runs through the real kernels, and every mark is there."""
-    found = report.jobs_report(**who, state="who")
+    found = report.jobs_report(**who)
     assert found["state"] == "who" and list(found["marks"]) == list(report.WHO_MARKS)
     kinds = {name: mark["kind"] for name, mark in found["marks"].items()}
     assert set(kinds.values()) == {"aim", "test", "check"}
@@ -1856,34 +1865,142 @@ def test_p20_repeats_all_three_draws(monkeypatch, who, who_graph):
     assert line["model"] == line["distance"] == pytest.approx(np.mean(distances))
     assert line["verdict"] == ("pass" if np.mean(distances) <= 4.5 else "miss")
     twenty = found["against_chance"]["twenty_sets"]
-    assert twenty["cells_that_run_short"] == {}
+    assert twenty["sets_that_the_graph_refuses"] == {}
     assert twenty["marks"]["P"]["rule"] == line["model"]
     assert twenty["marks"]["P"]["sets_that_pass"] == sum(d <= 4.5 for d in distances)
 
 
-def test_a_short_cell_leaves_p20_unmeasured(monkeypatch, who):
-    """A set that runs out of people never counts as a pass."""
-    draw_all = report._draw_all
+def test_a_set_that_the_graph_refuses_does_not_count(monkeypatch, who):
+    """One of three sets is refused. The other two alone give no mean."""
+    monkeypatch.setattr(report, "SETS", (":p01", ":p07", ":p08"))
+    whole = report.jobs_report(**who)
+    assert _main(whole, "P20")["verdict"] in ("pass", "miss")
+    draw_all, why = report._draw_all, "jobs: a winner of the first draw has no job"
 
-    def short(people, declared, weights, tag=""):
-        found = draw_all(people, declared, weights, tag)
+    def refused(people, declared, weights, tag=""):
         if tag == ":p07":
-            found.short.append("main, be1__men__25_29")
-        return found
+            return SimpleNamespace(refused=[why])
+        return draw_all(people, declared, weights, tag)
 
-    monkeypatch.setattr(report, "_draw_all", short)
+    monkeypatch.setattr(report, "_draw_all", refused)
     found = report.jobs_report(**who)
     assert _main(found, "P20")["verdict"] == "not measured"
-    cells = found["against_chance"]["twenty_sets"]["cells_that_run_short"]
-    assert cells == {":p07": ["main, be1__men__25_29"]}
-    declared = report._declared(who["rates"])["main"]
-    cell = np.zeros(4, dtype=int)
-    declared.rates = np.array([0.5])
-    order = np.arange(4)
-    chosen, missing = report._fill(
-        cell, declared, np.ones(4), order, np.array([5, 5, 5, 1]), 5
+    twenty = found["against_chance"]["twenty_sets"]
+    assert twenty["sets_that_the_graph_refuses"] == {":p07": [why]}
+    for mark in "PQT":
+        assert set(twenty["marks"][mark].values()) == {"not measured"}
+    # The build's own draws are measured as before, but they may not be refused.
+    assert found["against_chance"]["marks"] == whole["against_chance"]["marks"]
+    monkeypatch.setattr(report, "_draw_all", lambda *_: SimpleNamespace(refused=[why]))
+    with pytest.raises(ValueError, match="would refuse the build's own draws"):
+        report.jobs_report(**who)
+
+
+def _two_job_draws(rates):
+    """Four lone mothers of one first-draw cell, and two other mothers.
+
+    The first draw takes the two with US pay, who are both in the first job cell. The
+    second job cell has the other two and two women who may still get its job.
+    """
+    lone = np.arange(6) < 4
+    young = np.arange(6) < 2
+    people = SimpleNamespace(
+        seeds=(np.arange(6) + 0.5) / 6,
+        ids=np.arange(1, 7),
+        age=np.where(young, 27, 32),
+        group=np.where(lone, builder.LONE_MOTHER, builder.OTHER_MOTHER),
+        original=np.where(young, 1, 5),
+        us_pay=young,
+        us_profit=np.zeros(6, dtype=bool),
+        employed=np.ones(6, dtype=bool),
+        student=np.zeros(6, dtype=bool),
+        first_cell=np.where(lone, 0, -1),
+        job_cell=np.where(young, 0, 1),
+        main_cell=np.zeros(6, dtype=int),
     )
-    assert missing == [declared.names[0]] and chosen.tolist() == [False] * 3 + [True]
+    declared = {
+        "first": SimpleNamespace(names=["lone"], rates=np.array([0.5])),
+        "jobs": SimpleNamespace(names=["young", "older"], rates=np.array(rates)),
+        "main": SimpleNamespace(names=["all"], rates=np.array([1 / 6])),
+    }
+    return report._draw_all(people, declared, np.ones(6))
+
+
+def test_a_winner_without_a_job_ends_a_repeat_before_the_third_draw():
+    """Every cell has people enough, but one employee cell can't hold both winners."""
+    found = _two_job_draws([0.5, 0.25])
+    assert found.first.tolist() == [True, True, False, False, False, False]
+    assert found.job[:2].sum() == 1 and found.job[2:].sum() == 1
+    assert found.refused == ["jobs: a winner of the first draw has no job"]
+    assert not hasattr(found, "rule")
+    # With room for both, all three draws are made.
+    found = _two_job_draws([1.0, 0.25])
+    assert found.refused == [] and found.job[:2].all() and found.rule.sum() == 1
+    # A cell without people enough is refused too, as in the graph.
+    found = _two_job_draws([1.0, 0.75])
+    assert found.refused == ["jobs, older: too few people"]
+    assert not hasattr(found, "rule")
+
+
+def test_a_cell_where_nobody_was_chosen_is_no_perfect_cell():
+    """Two cells hold people, and the second has nobody with a job."""
+    cell, chosen = np.array([0, 0, 1]), np.array([True, True, False])
+    weights = {"calibrated": np.ones(3)}
+
+    def lines(last, chosen=chosen, who=True):
+        last = np.array([last, False, False])
+        return report._mark_d(last, chosen, cell, ["a", "b"], weights, who)
+
+    overall, highest = lines(False)
+    assert (overall["verdict"], highest["verdict"]) == ("pass", "not measured")
+    assert report._verdict([overall, highest]) == "not measured"
+    # A cell that misses is a miss, whatever the empty one holds.
+    assert lines(True)[1]["verdict"] == "miss"
+    full = np.array([True, True, True])
+    assert [line["verdict"] for line in lines(False, full)] == ["pass", "pass"]
+    # The name of the worst cell stands apart, so that a public report can drop it.
+    assert (highest["name"], highest["cell"]) == (
+        "highest cell, calibrated weights",
+        "a",
+    )
+    # A build without the step keeps its old lines.
+    old = lines(False, who=False)[1]
+    assert (old["name"], old["verdict"]) == (
+        "highest cell, a, calibrated weights",
+        "pass",
+    )
+    assert "cell" not in old
+
+
+def test_rounding_alone_is_never_a_miss_nor_closer_than_chance(monkeypatch, who):
+    """Distances that differ from the limit, or from each other, in the tenth digit."""
+    line = report._line("x", 1.0, 0.0, 4.5 * (1 + 5e-10), 4.5)
+    assert line["verdict"] == "pass"
+    line = report._line("x", 1.0, 0.0, 4.5 * (1 + 2e-9), 4.5)
+    assert line["verdict"] == "miss"
+
+    monkeypatch.setattr(report, "SETS", (":p01",))
+    distances = cycle(4.5 * (1 + part) for part in (5e-10, 8e-10, 8e-10))
+    monkeypatch.setattr(report, "_distance", lambda *_: next(distances))
+    found = report.jobs_report(**who)
+    assert _main(found, "P20")["verdict"] == "pass"
+    twenty = found["against_chance"]["twenty_sets"]["marks"]["P"]
+    assert twenty["sets_that_pass"] == 1
+    assert twenty["sets_closer_than_everybody_without_a_job"] == 0
+    assert {row["verdict"] for row in found["against_chance"]["marks"].values()} == {
+        "miss"
+    }
+
+    count = _lines(found, "side_people")["all_ages"]["model"]
+    assert count > 0
+    for edge, verdict in ((5e-10, "pass"), (2e-9, "miss")):
+        for low, high in (
+            (count * (1 + edge), 9 * count),
+            (0, count * (1 - edge)),
+        ):
+            monkeypatch.setattr(report, "SIDE_RANGE", [low, high])
+            found = report.jobs_report(**who)
+            assert _main(found, "side_people")["verdict"] == verdict
 
 
 @pytest.fixture
@@ -1991,12 +2108,6 @@ def _another_household_group(given):
     person.loc[row, "women_household_group"] = 3
 
 
-def _a_contribution(given):
-    person = given["person"]
-    person[CONTRIBUTIONS] = 0.0
-    person.loc[person.index[0], CONTRIBUTIONS] = 0.01
-
-
 def _a_rate_less(given):
     given["rates"].pop(builder.main_work_name("BE1", "men", "25_29"))
 
@@ -2008,13 +2119,17 @@ def _a_rate_less(given):
         (_another_main_worker, "gives another self_employed_main_work than"),
         (_a_child_at_work, "somebody under 18 has main work"),
         (_another_household_group, "women_household_group doesn't fit the ages"),
-        (_a_contribution, "isn't zero for everybody"),
         (_a_rate_less, "The rates lack .*be1__men__25_29"),
         (
             lambda given: given["person"].drop(columns="take_up_seed", inplace=True),
-            "The main table has no .'take_up_seed'",
+            "the main table has no .'take_up_seed'",
         ),
-        (lambda given: given.update(state="off"), "The state should be 'off'"),
+        (
+            lambda given: given["person"].drop(columns=MAIN, inplace=True),
+            "The state is 'who', but the main table has no .'self_employed_main_work'",
+        ),
+        (lambda given: given.update(state="off"), "The state is 'off', but the main"),
+        (lambda given: given.update(state=None), "The state must be 'off' or 'who'"),
     ],
 )
 def test_a_build_that_says_who_is_refused(who, change, message):
@@ -2026,15 +2141,19 @@ def test_a_build_that_says_who_is_refused(who, change, message):
 def test_one_draw_takes_no_other_receipt():
     """While the step is off, nothing of it is read or written."""
     given = _given(_country())
-    found = report.jobs_report(**given, state="off")
-    assert found == report.jobs_report(**given)
+    found = report.jobs_report(**given)
     assert not {"state", "against_chance", "main_work_cells"} & found.keys()
     assert not any("kind" in mark for mark in found["marks"].values())
     for changed in ({"first_receipt": {}}, {"main_work_receipt": {}}):
         with pytest.raises(ValueError, match="has one job draw"):
             report.jobs_report(**given, **changed)
-    with pytest.raises(ValueError, match="The state should be 'who'"):
-        report.jobs_report(**given, state="who")
+    with pytest.raises(ValueError, match="The state is 'who', but the main table"):
+        report.jobs_report(**given | {"state": "who"})
+    # A control of another state is no control.
+    given = _given(_three_runs(), controls=True)
+    given["controls"]["merged_classes"][MAIN] = False
+    with pytest.raises(ValueError, match="but the merged_classes table holds"):
+        report.jobs_report(**given)
 
 
 def test_the_marks_of_two_things_that_exclude_each_other(who):
@@ -2054,46 +2173,62 @@ def test_the_marks_of_two_things_that_exclude_each_other(who):
     assert _missed(found, "E") == ["main self-employment and an unemployment benefit"]
 
 
-def test_the_public_report_keeps_what_a_miss_forbids(monkeypatch, with_controls):
-    """Figures of families, homes and sexes go after a miss. Every verdict stays."""
-    monkeypatch.setattr(report, "SMALLEST_GROUP", 2)
+def _figures(value):
+    """Every number anywhere in a document."""
+    if isinstance(value, dict | list):
+        items = value.values() if isinstance(value, dict) else value
+        return {number for item in items for number in _figures(item)}
+    return {value} if isinstance(value, int | float) else set()
+
+
+def test_the_public_report_of_that_state_holds_verdicts_only(with_controls):
+    """Every verdict stays. Every number in it is a published one or a fixed limit."""
     full = report.jobs_report(**with_controls)
     public = report.jobs_report(**with_controls | {"internal": False})
     assert _verdicts(public) == _verdicts(full)
-    assert HIDDEN not in json.dumps(full)
-    hidden = {"side_people"}
-    for mark, others in report.HIDDEN_ON_A_MISS.items():
-        if _main(full, mark)["verdict"] == "miss":
-            hidden |= set(others)
-    assert "side_people" in hidden and len(hidden) > 1
-    for mark in hidden:
-        for run in public["marks"][mark]["runs"].values():
-            for line in run["lines"]:
-                assert line["model"] in (HIDDEN, None) and line["distance"] != 0
-    # G passes in this country, so the figures of families stay.
-    assert _main(full, "G")["verdict"] == "pass"
-    assert _lines(public, "G") == _lines(full, "G")
-    for run in RUNS[1:]:
-        lines = public["marks"]["A_main_work"]["runs"][run]["lines"]
-        assert {line["model"] for line in lines} == {HIDDEN}
+    assert public["notice"].startswith("Verdicts only")
+    assert set(public) == {
+        *("notice", "state", "marks", "against_chance", "against_random"),
+        *("aimed_at", "limits_of_the_count"),
+    }
+    fixed, cells = set(), ("A", "A_first_draw", "A_main_work")
+    for name, mark in public["marks"].items():
+        assert "at_starting_weights" not in json.dumps(mark)
+        for run, found in mark["runs"].items():
+            wanted = full["marks"][name]["runs"][run]["lines"]
+            assert len(found["lines"]) == len(wanted)
+            for line, whole in zip(found["lines"], wanted, strict=True):
+                # The number wanted in a cell, and its limit, come from the model.
+                if name in cells:
+                    assert line.keys() == {"name", "verdict"}
+                    continue
+                assert line.keys() == {"name", "published", "limit", "verdict"}
+                fixed |= _figures([whole["published"], whole["limit"]])
+    assert _figures(public) == fixed
+    # Not even the name of the worst cell of D.
+    assert [line["name"] for line in _main(public, "D")["lines"]] == [
+        f"{what}, {when} weights"
+        for when in ("starting", "calibrated")
+        for what in ("overall", "highest cell")
+    ]
+    for block in (public["against_chance"], public["against_random"]):
+        assert block.keys() == {"label", "verdict", "marks"}
+        assert all(row.keys() == {"verdict"} for row in block["marks"].values())
 
 
-def test_copies_of_one_surveyed_person_count_once(monkeypatch):
-    """Twelve rows of six people are a small group under ten, though no rows say so."""
-    monkeypatch.setattr(report, "SMALLEST_GROUP", 10)
-    group = np.arange(20) < 12
-    surveyed = np.arange(20) // 2
-
-    def shown(numbers):
-        holder = {"people": 12.0}
-        report._withhold([("m", holder, ("people",), [group])], 20, numbers)
-        return holder["people"], len(report._with_small([group], numbers))
-
-    assert shown(None) == (12.0, 1)
-    assert shown(surveyed) == (HIDDEN, 2)
-    person = pd.DataFrame({"take_up_seed": [0.1, 0.1, 0.2, 0.1]})
-    homes = ["a", "a", "a", "b"]
-    assert income.surveyed_people(person, homes).tolist() == [0, 0, 1, 2]
+def test_copies_of_one_surveyed_person_count_once():
+    person = pd.DataFrame(
+        {
+            "source_household_id": ["a", "a", "a", "b"],
+            "take_up_seed": [0.1, 0.1, 0.2, 0.1],
+        }
+    )
+    assert income.surveyed_people(person).tolist() == [0, 0, 1, 2]
+    for column in person:
+        with pytest.raises(ValueError, match=f"has no .'{column}'"):
+            income.surveyed_people(person.drop(columns=column))
+        with pytest.raises(ValueError, match="Somebody has no"):
+            income.surveyed_people(person.assign(**{column: [None, 1, 1, 1]}))
 
 
 def test_the_command_reads_the_three_receipts(who, tmp_path):
@@ -2122,6 +2257,12 @@ def test_the_command_reads_the_three_receipts(who, tmp_path):
     for name, document in documents.items():
         (tmp_path / f"{name}.json").write_text(json.dumps(document))
         arguments += [f"--{name}", str(tmp_path / f"{name}.json")]
-    report.main(arguments)
+    # Nothing is written before somebody says the state, or with the wrong one.
+    with pytest.raises(SystemExit):
+        report.main(arguments)
+    with pytest.raises(ValueError, match="The state is 'off'"):
+        report.main([*arguments, "--state", "off"])
+    assert not (tmp_path / "out.json").exists()
+    report.main([*arguments, "--state", "who"])
     made = json.loads((tmp_path / "out.json").read_text())
     assert made == json.loads(json.dumps(report.jobs_report(**who)))

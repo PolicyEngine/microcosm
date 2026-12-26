@@ -980,6 +980,8 @@ WHO_PEOPLE = [
     (66, 0, 0, 0, *A),
     (66, 0, 5_000, 0, *A),
     (66, 10_000, 5_000, -1, *A),
+    # Low pay, so the work bonus and the tax credits for it count too.
+    (40, 24_000, 8_000, 0, *A),
 ]
 
 
@@ -1023,31 +1025,109 @@ def test_who_only_flags_are_those_of_two_zero_profits(receipt):
             assert not new[builder.HAS_PROFIT].any()
 
 
-@pytest.mark.parametrize("receipt", ["all_past_pension_age", "none"])
-def test_who_only_equals_pay_alone(merged, who_only, receipt):
-    """Person by person: as if both US profits were zero, on the stand-in engines."""
+#: Every amount of self-employment that must be zero for everybody.
+SELF_AMOUNTS = (
+    PROFIT,
+    builder.COSTS,
+    builder.SELF_EMPLOYED,
+    builder.CONTRIBUTION_BEFORE,
+    ACTIVITY,
+    builder.CREDIT,
+    builder.CREDIT_INPUT,
+)
+STOP = "be.work.no_self_employment"
+
+
+def _worked_out(rows, documents, state, receipt, engines):
+    """Each person after every work node of one state."""
+    tables = _supply(rows, documents, receipt, state)
+    run_rules(tables, documents, engines)
+    profits = [name for _, name in (builder.NONFARM, builder.FARM)]
+    return tables["person"].drop(columns=profits)
+
+
+def _check_that_who_equals_pay_alone(merged, who_only, receipt, engines):
+    """Person by person: as if both US profits were zero. Returns that table."""
     zero = [(age, pay, 0, 0, *place) for age, pay, _, _, *place in WHO_PEOPLE]
-
-    def run(rows, documents, state):
-        tables = _supply(rows, documents, receipt, state)
-        run_rules(tables, documents, stand_ins())
-        profits = [name for _, name in (builder.NONFARM, builder.FARM)]
-        return tables["person"].drop(columns=profits)
-
-    who, pay_alone = run(WHO_PEOPLE, who_only, "who"), run(zero, merged, "off")
+    who = _worked_out(WHO_PEOPLE, who_only, "who", receipt, engines)
+    pay_alone = _worked_out(zero, merged, "off", receipt, engines)
     assert list(who) == list(pay_alone)
-    assert who.equals(pay_alone)
-    for column in (
-        PROFIT,
-        builder.COSTS,
-        builder.SELF_EMPLOYED,
-        builder.CONTRIBUTION_BEFORE,
-        ACTIVITY,
-        builder.CREDIT,
-        builder.CREDIT_INPUT,
-    ):
+    for column in who:
+        assert who[column].equals(pay_alone[column]), column
+    for column in SELF_AMOUNTS:
         assert (who[column] == 0).all(), column
     # The same people with their US profits do pay contributions while the step is off.
-    with_profits = run(WHO_PEOPLE, merged, "off")
+    with_profits = _worked_out(WHO_PEOPLE, merged, "off", receipt, engines)
     assert (with_profits[builder.SELF_EMPLOYED] > 0).any()
     assert not who.equals(with_profits)
+    return who
+
+
+@pytest.mark.parametrize("receipt", ["all_past_pension_age", "none"])
+def test_who_only_equals_pay_alone(merged, who_only, receipt):
+    """On the stand-in engines, which leave out pay."""
+    _check_that_who_equals_pay_alone(merged, who_only, receipt, stand_ins())
+
+
+@pytest.mark.parametrize("receipt", ["all_past_pension_age", "none"])
+def test_real_engine_who_only_equals_pay_alone(merged, who_only, rulespec, receipt):
+    """Local only. On the pinned rules, with employee contributions and the tax."""
+    engines = real_engines(rulespec)
+    who = _check_that_who_equals_pay_alone(merged, who_only, receipt, engines)
+    paid = who["employment_income"] > 0
+    assert paid.any() and not paid.all()
+    # So the comparison isn't one of zeros.
+    ordinary = "belgium_employee_social_security_ordinary_worker_contribution"
+    for column in (ordinary, STATE_TAX, builder.FINAL_TAX, builder.TAX_BEFORE):
+        assert (who.loc[paid, column] != 0).any(), column
+    assert (who.loc[~paid, ordinary] == 0).all()
+    _stop(who, who_only)
+
+
+# ---------------------------------------------------------------------------
+# The stop for an amount of self-employment
+# ---------------------------------------------------------------------------
+
+
+def _stop(person, documents):
+    """Run the graph's own stop on these people. Returns what it writes."""
+    tables = {**people(WHO_PEOPLE), "person": person.copy()}
+    run_node(_nodes(documents)[STOP], tables, documents)
+    return tables["person"]["self_employment_amount_is_not_zero"]
+
+
+@pytest.fixture(scope="module")
+def without_profit(who_only):
+    return _worked_out(WHO_PEOPLE, who_only, "who", "all_past_pension_age", stand_ins())
+
+
+def test_the_stop_passes_a_build_without_self_employment(
+    merged, who_only, without_profit
+):
+    assert (_stop(without_profit, who_only) == 0).all()
+    # Below zero by nothing is still zero.
+    assert (_stop(without_profit.assign(**{ACTIVITY: -0.0}), who_only) == 0).all()
+    assert STOP not in _nodes(merged)
+    # The kernel is given no weight, so someone who weighs nothing counts, too.
+    (reads, table) = _nodes(who_only)[STOP]["inputs"]
+    assert set(reads["columns"]) == set(SELF_AMOUNTS)
+    assert table == builder.slice_("household", ("source_household_id",))
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered")
+@pytest.mark.parametrize("amount", [0.01, -0.01, 1e-9, 5_000.0])
+@pytest.mark.parametrize("column", SELF_AMOUNTS)
+def test_one_amount_of_one_person_stops_the_build(
+    who_only, without_profit, column, amount
+):
+    person = without_profit.copy()
+    person.loc[3, column] = amount
+    with pytest.raises(ValueError, match="non-finite .*amount_is_not_zero"):
+        _stop(person, who_only)
+
+
+def test_a_missing_amount_stops_the_build(who_only, without_profit):
+    person = without_profit.copy()
+    person.loc[3, builder.SELF_EMPLOYED] = np.nan
+    with pytest.raises(ValueError, match="needs complete finite"):
+        _stop(person, who_only)

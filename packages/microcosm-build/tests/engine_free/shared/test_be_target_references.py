@@ -76,7 +76,10 @@ from test_support.microcosm_build.be_comparisons import (
     permitted_comparisons,
     switched_on_spec,
 )
-from test_support.microcosm_build.be_self_employment_facts import reviewed_weight
+from test_support.microcosm_build.be_self_employment_facts import (
+    reviewed_weight,
+    self_facts,
+)
 from test_support.microcosm_build.be_self_employment_on import (
     add_rows,
     generated_rows,
@@ -4313,6 +4316,97 @@ def test_check_mode_passes_and_refuses_a_stale_copy(artifact, tmp_path, monkeypa
     assert str([str(tmp_path / "holdout_references.json")]) in str(error.value)
 
 
+@pytest.fixture
+def pin_run(monkeypatch, tmp_path):
+    """--pin-feed into a folder with an older pin, on an artifact without a file."""
+
+    (tmp_path / "chronicle_feed.json").write_text("the old pin")
+    (tmp_path / "precal_references.json").write_text("the old rows")
+    artifact = SimpleNamespace(
+        facts=(),
+        manifest={},
+        schema_version="made_up.v1",
+        fact_schema_versions=("made_up.v1",),
+        fact_row_count=0,
+        facts_sha256="0" * 64,
+        manifest_sha256="1" * 64,
+    )
+    monkeypatch.setattr(
+        generator, "load_ledger_consumer_artifact", lambda *args, **kwargs: artifact
+    )
+    monkeypatch.setattr(generator, "pay_scenarios_document", lambda inventory: {})
+    arguments = ["--artifact", "unused", "--pin-feed", "f" * 40, "--out", str(tmp_path)]
+    monkeypatch.setattr("sys.argv", ["generate", *arguments])
+    return artifact, tmp_path
+
+
+def _a_part_of_the_new_packages(artifact):
+    """The real refusal, on the made-up feed without one of its packages."""
+    artifact.facts = tuple(
+        fact
+        for fact in self_facts()
+        if "income_classes" not in fact["layout"]["record_set_id"]
+    )
+
+    def build(artifact, **given):
+        generator.self_employment_references(generator.Inventory(artifact.facts))
+
+    return {"build_reference_documents": build}
+
+
+def _no_pay_runs(artifact):
+    def refuse(inventory):
+        raise ValueError("no pay runs")
+
+    return {
+        "build_reference_documents": lambda *args, **given: {"new.json": {}},
+        "pay_scenarios_document": refuse,
+    }
+
+
+def _a_document_that_is_no_json(artifact):
+    documents = {"new.json": {}, "precal_references.json": object()}
+    return {"build_reference_documents": lambda *args, **given: documents}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_a_part_of_the_new_packages, "a part of the self-employment packages"),
+        (_no_pay_runs, "no pay runs"),
+        (_a_document_that_is_no_json, "not JSON serializable"),
+    ],
+)
+def test_a_refused_feed_changes_no_file(monkeypatch, pin_run, change, message):
+    """Not even the pin, which used to be written first."""
+    artifact, folder = pin_run
+    for name, stand_in in change(artifact).items():
+        monkeypatch.setattr(generator, name, stand_in)
+    with pytest.raises((ValueError, TypeError), match=message):
+        generator.main()
+    assert {file.name: file.read_text() for file in folder.iterdir()} == {
+        "chronicle_feed.json": "the old pin",
+        "precal_references.json": "the old rows",
+    }
+
+
+def test_a_new_pin_is_written_with_its_documents(monkeypatch, pin_run):
+    artifact, folder = pin_run
+    pin = generator.pin_feed(artifact, "f" * 40)
+
+    def build(artifact, *, package_dir, feed_pin):
+        assert (folder / "chronicle_feed.json").read_text() == "the old pin"
+        return {"precal_references.json": {"feed": feed_pin}}
+
+    monkeypatch.setattr(generator, "build_reference_documents", build)
+    generator.main()
+    assert {file.name: json.loads(file.read_text()) for file in folder.iterdir()} == {
+        "chronicle_feed.json": pin,
+        "precal_references.json": {"feed": pin},
+        generator.PAY_SCENARIOS.name: {},
+    }
+
+
 def test_every_selector_resolves_to_one_fact_or_its_declared_set(
     artifact, by_record_set
 ):
@@ -4737,6 +4831,12 @@ def test_changed_feed_identity_refuses_authoring(artifact, field, altered, tmp_p
     (tmp_path / "chronicle_feed.json").write_text(json.dumps(pin))
     with pytest.raises(ChronicleFeedPinMismatchError):
         generator.build_reference_documents(artifact, package_dir=tmp_path)
+    # A new pin is held to the artifact in the same way, and no file is read for it.
+    (tmp_path / "chronicle_feed.json").unlink()
+    with pytest.raises(ChronicleFeedPinMismatchError, match=field):
+        generator.build_reference_documents(
+            artifact, package_dir=tmp_path, feed_pin=pin
+        )
 
 
 @pytest.mark.parametrize(

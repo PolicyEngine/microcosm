@@ -43,7 +43,7 @@ from tools.report_be_jobs import (
     WITHHELD,
     WITHHELD_NOTICE,
 )
-from tools.report_be_work_income import one_per_person
+from tools.report_be_work_income import one_per_person, within
 
 PASSED, FAILED, NO_LIMIT = "passed", "failed", "no limit yet"
 #: Below this, a number is zero but for rounding.
@@ -207,12 +207,16 @@ def _verdict(rule, model, distance, published, limit):
         return NOT_MEASURED
     if rule == "no limit yet":
         return NO_LIMIT
+
+    def between():
+        return within(limit[0], model) and within(model, limit[1])
+
     good = {
-        "distance": lambda: distance <= limit,
-        "at most": lambda: model <= limit,
-        "at least": lambda: model >= limit,
-        "between": lambda: limit[0] <= model <= limit[1],
-        "outside": lambda: not limit[0] <= model <= limit[1],
+        "distance": lambda: within(distance, limit),
+        "at most": lambda: within(model, limit),
+        "at least": lambda: within(limit, model),
+        "between": between,
+        "outside": lambda: not between(),
         # The rates are stated to the thousandth of a percent.
         "same to 0.001": lambda: abs(round(model, 3) - published) < 1e-9,
     }[rule]()

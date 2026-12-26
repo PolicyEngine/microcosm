@@ -8,16 +8,19 @@ file. It finds no build by itself.
 
 Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
 ``--internal`` asks for everything. Every verdict is worked out on the full figures.
+While the build says who is self-employed, a public report holds verdicts only.
 
 Employees and residents come in ``rates``, the rows that be.facts.precal compiled, so
 no count of employees is typed here. The published shares are typed, each with its
 source.
 
-A build may also say who is self-employed as main work (the state ``who``). The report
-sees that in the table. Then somebody works who has a Belgian job or that flag, and US
-profits say nothing about work. The marks, their kinds and the exact groups are in
-``WHO_MARKS`` and ``_who_people``. The report repeats all three draws. The build's own
-streams must give the build's own people, and other streams serve P20 and chance.
+A build may also say who is self-employed as main work. The caller gives that state,
+``who`` or ``off``, and the tables are checked against it. With ``who`` somebody works
+who has a Belgian job or that flag, and US profits say nothing about work. The marks,
+their kinds and the exact groups are in ``WHO_MARKS`` and ``_who_people``. The report
+repeats all three draws. The build's own streams must give the build's own people, and
+other streams serve P20 and chance. The amounts of self-employment aren't read here:
+the graph stops at one that isn't zero, and the income report checks them again.
 
 Run it from the repository root: python -m tools.report_be_jobs.
 """
@@ -75,6 +78,7 @@ from tools.build_be_transport_graph import (
     PAY,
     RECEIVES_PENSION,
     REGIONS,
+    SELF_OFF,
     SELF_WHO,
     UNEMPLOYMENT_FLAG,
     WOMEN_FIRST_AGE,
@@ -93,10 +97,13 @@ from tools.generate_be_target_references import (
     job_residents_name,
 )
 from tools.report_be_work_income import (
+    EACH,
     SELF_EMPLOYED,
+    VERDICTS_NOTICE,
     one_per_person,
+    public_copy,
     self_employment_step,
-    surveyed_people,
+    within,
 )
 
 NOT_MEASURED = "not measured"
@@ -453,12 +460,36 @@ WHO_MARKS = {
         "if_it_misses": "Report",
         "source": "Eurostat lfsa_e2gps, 2025: employees with a self-employed second "
         "job. INASTI, end of 2025: people with a side activity",
-        "note": "Only the verdict may be shown. Counts from two versions of the "
-        "job draw would give a small group.",
+        "note": "Only the verdict may leave an internal report. Counts from two "
+        "versions of the job draw would give a small group.",
     },
 }
-#: The marks whose figures stay inside when a mark misses.
-HIDDEN_ON_A_MISS = {"G": ("G", "P", "P20", "Q", "T"), "T": "T", "H": "H", "I": "I"}
+_LINE = ("name", "published", "limit", "verdict")
+_MARK = (
+    *("kind", "label", "weights", "unit", "passes_if", "if_it_misses"),
+    *("source", "note"),
+)
+
+
+def _public_mark(*fields):
+    lines = {"verdict": None, "lines": {EACH: dict.fromkeys(fields)}}
+    return {**dict.fromkeys(_MARK), "runs": {EACH: lines}}
+
+
+_COMPARISON = {"label": None, "verdict": None, "marks": {EACH: {"verdict": None}}}
+#: All that a public report holds while the build says who is self-employed. In the
+#: marks on cells, the number wanted and the limit come from the model's people.
+WHO_PUBLIC = {
+    **dict.fromkeys(("notice", "state", "aimed_at", "limits_of_the_count")),
+    "marks": {
+        EACH: _public_mark(*_LINE),
+        **dict.fromkeys(
+            ("A", "A_first_draw", "A_main_work"), _public_mark("name", "verdict")
+        ),
+    },
+    "against_chance": _COMPARISON,
+    "against_random": _COMPARISON,
+}
 #: Who takes the place of the main workers in the two random controls.
 EVERYBODY, ELIGIBLE = "everybody_without_a_job", "eligible_classes"
 CHANCE_LABEL = (
@@ -478,8 +509,9 @@ WHO_SAME_ORDER = (
 WHO_LIMITS = (
     "Whose main work is self-employment is a Belgian draw. It says nothing about what "
     "they earn, and the rules get no self-employment.",
-    "The figures count different surveyed people: a person's copies in other regions "
-    "count once.",
+    "The twenty sets repeat the three draws of work. A set in which the graph would "
+    "refuse one of them doesn't count, and then P20 isn't measured. The unemployment "
+    "draws aren't repeated.",
 )
 SAME_ORDER = (
     "Merging the first four classes gives the same G, I and J, to 0.1 point. So the "
@@ -500,7 +532,7 @@ def _line(name, model, published, distance, limit):
     elif limit is None:
         verdict = None
     else:
-        verdict = "pass" if distance <= limit else "miss"
+        verdict = "pass" if within(distance, limit) else "miss"
     return {
         "name": name,
         "model": model,
@@ -556,7 +588,7 @@ def _people(person, run):
         (~job & (pay > 0), "pay without a Belgian job"),
     ):
         if wrong.any():
-            raise ValueError(f"In the {run} table, {wrong.sum()} people have {what}.")
+            raise ValueError(f"In the {run} table, somebody has {what}.")
     region = pd.Index(REGIONS).get_indexer(person["region_nuts1"])
     sex = pd.Index(list(JOB_SEXES)).get_indexer(person["sex"])
     if (region < 0).any() or (sex < 0).any():
@@ -599,14 +631,7 @@ def _who_people(people, person, household, home, run):
     The household groups are worked out again here. A child is anybody under 18 at
     home, and an adult is anybody else. Whose child it is doesn't matter.
     """
-    if missing := [name for name in WHO_COLUMNS if name not in person]:
-        raise ValueError(f"The {run} table has no {missing}.")
     check_first_draw_jobs(person)
-    if SELF_EMPLOYED in person and np.count_nonzero(person[SELF_EMPLOYED]):
-        raise ValueError(
-            f"In the {run} table, {SELF_EMPLOYED} isn't zero for everybody, though "
-            "this build gives the rules no self-employment."
-        )
     count, homes, age = len(person), len(household), people.age
     us_pay, nonfarm, farm = (_true(person, flag, run) for flag in JOB_FLAGS)
     main, first = (
@@ -645,7 +670,6 @@ def _who_people(people, person, household, home, run):
         & ~child
         & ~child[mate]
     )
-    source = household["source_household_id"].to_numpy()[home]
     years = [int(json.loads(text)[0][1]) for text in household["source_household_id"]]
     only_students = (
         np.bincount(home, ~(student & (age >= 18) & (age <= 24)), minlength=homes) == 0
@@ -675,7 +699,6 @@ def _who_people(people, person, household, home, run):
         only_students=only_students[home],
         ids=person["person_id"].to_numpy(),
         seeds=person["take_up_seed"].to_numpy(dtype=float),
-        surveyed=surveyed_people(person, source),
     )
     people.job_code = _second_order(people, first)
     people.main_code = _main_order(people, people.job)
@@ -832,14 +855,17 @@ def _draw_all(people, declared, weights, tag=""):
 
     ``tag`` ends the name of each stream. Without it these are the build's streams.
     Both controls use the main-work stream and keep the same people with a job.
+
+    ``refused`` says why the graph would stop. After a refusal of the job draws there
+    is no third draw, as in the graph.
     """
-    found = SimpleNamespace(short=[])
+    found = SimpleNamespace(refused=[])
 
     def fill(draw, cell, order, code, barred, by_class=True):
         chosen, short = _fill(
             cell, declared[draw], weights, order, code, barred, by_class
         )
-        found.short += [f"{draw}, {name}" for name in short]
+        found.refused += [f"{draw}, {name}: too few people" for name in short]
         return chosen
 
     order = _numbers(people, FIRST_JOB_STREAM + tag)
@@ -847,6 +873,10 @@ def _draw_all(people, declared, weights, tag=""):
     order = _numbers(people, JOB_STREAM + tag)
     found.job_code = _second_order(people, found.first)
     found.job = fill("jobs", people.job_cell, order, found.job_code, JOB_ORDER_BARRED)
+    if (found.first & ~found.job).any():
+        found.refused.append("jobs: a winner of the first draw has no job")
+    if found.refused:
+        return found
     order = _numbers(people, MAIN_WORK_STREAM + tag)
     found.main_code = _main_order(people, found.job)
     main = "main", people.main_cell, order
@@ -861,8 +891,10 @@ def _draw_all(people, declared, weights, tag=""):
 
 def _check_draws(person, people, drawn):
     """The build's own streams must give the build's own people, one by one."""
-    if drawn.short:
-        raise ValueError(f"The build's own draws run out of people in {drawn.short}.")
+    if drawn.refused:
+        raise ValueError(
+            f"The graph would refuse the build's own draws: {drawn.refused}."
+        )
     counted = people.age >= JOB_FIRST_AGE
     grouped = np.isin(people.group, (LONE_MOTHER, CHILDLESS))
     for name, values in {
@@ -1121,8 +1153,12 @@ def _mark_c(people, weights, employees):
     )
 
 
-def _mark_d(last_resort, chosen, cell, names, weights_by_name):
-    """The last resort among the people chosen, overall and in the worst cell."""
+def _mark_d(last_resort, chosen, cell, names, weights_by_name, who):
+    """The last resort among the people chosen, overall and in the worst cell.
+
+    With ``who``, a cell in which nobody was chosen has no share. Then the other cells
+    can give a miss, but no pass.
+    """
     lines = []
     for name, weights in weights_by_name.items():
         overall = _share(last_resort, chosen, weights)
@@ -1132,11 +1168,15 @@ def _mark_d(last_resort, chosen, cell, names, weights_by_name):
         shares = 100 * np.divide(last, whole, out=np.zeros(len(names)), where=whole > 0)
         worst = int(shares.argmax())
         share = float(shares[worst])
-        lines.append(
-            _line(
-                f"highest cell, {names[worst]}, {name} weights", share, None, share, 10
-            )
+        line = _line(
+            f"highest cell, {names[worst]}, {name} weights", share, None, share, 10
         )
+        if who:
+            # The worst cell says something of the model, so it isn't in the name.
+            line |= {"name": f"highest cell, {name} weights", "cell": names[worst]}
+            if line["verdict"] == "pass" and not (whole > 0).all():
+                line["verdict"] = NOT_MEASURED
+        lines.append(line)
     return lines
 
 
@@ -1147,6 +1187,9 @@ def _who_lines(people, weights, declared, run):
     working = float(calibrated[people.main].sum())
     side = float(calibrated[people.side].sum())
     low, high = SIDE_RANGE
+    # On an edge of the range, rounding gives no distance.
+    inside = within(low, side) and within(side, high)
+    outside = 0.0 if inside else max(low - side, side - high)
     draw = people.main, people.main_cell, main.names
     return {
         "A_first_draw": _mark_a(
@@ -1159,7 +1202,9 @@ def _who_lines(people, weights, declared, run):
         "A_main_work": _mark_a(
             people.main_cell, people.main, main.names, main.rates, weights["starting"]
         ),
-        "D_self": [] if run == RANDOM else _mark_d(people.last_self, *draw, weights),
+        "D_self": []
+        if run == RANDOM
+        else _mark_d(people.last_self, *draw, weights, who=True),
         "E": [
             _line(name, None, 0, None, 0)
             if group is None
@@ -1177,9 +1222,7 @@ def _who_lines(people, weights, declared, run):
         ],
         # Only the main run has it, from ``_chance``.
         "P20": [],
-        "side_people": [
-            _line("all_ages", side, SIDE_RANGE, max(low - side, side - high, 0.0), 0)
-        ],
+        "side_people": [_line("all_ages", side, SIDE_RANGE, outside, 0)],
     }
 
 
@@ -1201,7 +1244,9 @@ def _marks(people, groups, weights, counts, run, declared=None):
         "B": _mark_b(people, calibrated, employees),
         "C": _mark_c(people, calibrated, employees),
         # Everybody who may have a job has code 1 in this run.
-        "D": [] if run == RANDOM else _mark_d(people.last_resort, *draw, weights),
+        "D": []
+        if run == RANDOM
+        else _mark_d(people.last_resort, *draw, weights, who=declared is not None),
         "E": [],
         "F": [],
         **{
@@ -1246,7 +1291,7 @@ def _against_random(runs, compared=COMPARED):
         if None in (main, chance):
             verdict = NOT_MEASURED
         else:
-            verdict = "pass" if main < chance else "miss"
+            verdict = "miss" if within(chance, main) else "pass"
         lines[mark] = {"main": main, RANDOM: chance, "verdict": verdict}
     return {
         "label": "The largest distance from the published figures, in points. The main "
@@ -1273,34 +1318,33 @@ def _order(runs, compared=COMPARED, same=SAME_ORDER):
         "label": f"The largest difference between the main run and {MERGED} on "
         f"{_named(compared)}, in points",
         "largest_difference": largest,
-        "note": same if largest is not None and largest <= 0.1 else None,
+        "note": same if largest is not None and within(largest, 0.1) else None,
     }
 
 
 def _distance(mark, job, main, among, weights):
-    """P's, Q's or T's distance from the published gap, and the four groups behind it.
+    """P's, Q's or T's distance from the published gap, or None.
 
     ``among`` are the two groups that the gap compares.
     """
     counted = main if mark == "T" else job | main
     one, other = (_share(counted, group, weights) for group in among)
-    groups = [part for g in among for part in (g & counted, g & ~counted)]
     if None in (one, other):
-        return None, groups
-    return abs(one - other - WHO_PUBLISHED[mark][GAPS[mark][0]][0]), groups
+        return None
+    return abs(one - other - WHO_PUBLISHED[mark][GAPS[mark][0]][0])
 
 
 def _chance(people, groups, declared, weights, drawn):
     """The rule beside two random choices, on the build's streams and on 20 others.
 
-    Returns that block, P20's lines and the groups behind each figure of the build's
-    own streams. ``drawn`` are the draws on those streams. Nothing is fitted again.
+    Returns that block and P20's lines. ``drawn`` are the draws on the build's streams.
+    Nothing is fitted again. All 20 sets have to count, or no mean is measured.
     """
     calibrated = weights["calibrated"]
     among = {mark: [groups[mark][name][1] for name in GAPS[mark][1:]] for mark in "PQT"}
 
     def measure(found):
-        """For each mark, the distance and the groups of the rule and both controls."""
+        """For each mark, the distance of the rule and of both controls."""
         chosen = {"rule": found.rule, **found.controls}
         return {
             mark: {
@@ -1310,57 +1354,43 @@ def _chance(people, groups, declared, weights, drawn):
             for mark, pair in among.items()
         }
 
-    def small(group):
-        return 0 < len(np.unique(people.surveyed[group])) < SMALLEST_GROUP
+    def closer(rule, chance):
+        return not within(chance, rule)
 
-    named = measure(drawn)
     marks = {}
-    for mark, found in named.items():
-        distances = {name: distance for name, (distance, _) in found.items()}
+    for mark, distances in measure(drawn).items():
         if None in distances.values():
             verdict = NOT_MEASURED
         else:
-            closer = distances["rule"] < distances[EVERYBODY]
-            verdict = "pass" if closer else "miss"
+            better = closer(distances["rule"], distances[EVERYBODY])
+            verdict = "pass" if better else "miss"
         marks[mark] = {**distances, "verdict": verdict}
 
-    sets, short, few = [], {}, set()
+    sets, refused = [], {}
     for tag in SETS:
         found = _draw_all(people, declared, weights["starting"], tag)
-        if found.short:
-            short[tag] = found.short
-        measured = measure(found)
-        sets.append(
-            {
-                mark: {name: distance for name, (distance, _) in row.items()}
-                for mark, row in measured.items()
-            }
-        )
-        few |= {
-            (mark, name)
-            for mark, row in measured.items()
-            for name, (_, parts) in row.items()
-            if any(map(small, parts))
-        }
-    twenty, hidden = {}, set()
+        if found.refused:
+            refused[tag] = found.refused
+        else:
+            sets.append(measure(found))
+    twenty = {}
     for mark in among:
-        rows = {name: [row[mark][name] for row in sets] for name in sets[0][mark]}
-        limit = WHO_PUBLISHED[mark][GAPS[mark][0]][1]
-        if short or any(None in values for values in rows.values()):
-            twenty[mark] = dict.fromkeys(rows, NOT_MEASURED)
+        names = ("rule", EVERYBODY, ELIGIBLE)
+        rows = {name: [row[mark][name] for row in sets] for name in names}
+        if refused or any(None in values for values in rows.values()):
+            twenty[mark] = dict.fromkeys(names, NOT_MEASURED)
             continue
+        limit = WHO_PUBLISHED[mark][GAPS[mark][0]][1]
         twenty[mark] = {
             **{name: math.fsum(values) / len(SETS) for name, values in rows.items()},
-            "sets_that_pass": sum(value <= limit for value in rows["rule"]),
+            "sets_that_pass": sum(within(value, limit) for value in rows["rule"]),
             **{
                 f"sets_closer_than_{name}": sum(
-                    rule < chance
-                    for rule, chance in zip(rows["rule"], rows[name], strict=True)
+                    map(closer, rows["rule"], rows[name], strict=True)
                 )
                 for name in (EVERYBODY, ELIGIBLE)
             },
         }
-        hidden |= {(mark, name) for name in rows if (mark, name) in few}
     mean = twenty["P"]["rule"]
     mean = None if mean == NOT_MEASURED else mean
     block = {
@@ -1369,17 +1399,13 @@ def _chance(people, groups, declared, weights, drawn):
         "marks": marks,
         "twenty_sets": {
             "label": "The same as a mean over the 20 fixed sets, with how many sets "
-            "pass and in how many the rule is closer",
-            "cells_that_run_short": short,
+            "pass and in how many the rule is closer. If the graph would refuse a set, "
+            "nothing here is measured",
+            "sets_that_the_graph_refuses": refused,
             "marks": twenty,
         },
     }
-    behind = {
-        mark: {name: parts for name, (_, parts) in row.items()}
-        for mark, row in named.items()
-    }
-    p20 = [_line("mean_distance", mean, None, mean, P20_LIMIT)]
-    return block, p20, behind, hidden
+    return block, [_line("mean_distance", mean, None, mean, P20_LIMIT)]
 
 
 def _check_receipt(receipt, rates, people, weights):
@@ -1498,25 +1524,14 @@ def _groups(person, people, members, weights):
     }
 
 
-def _with_small(groups, surveyed=None):
-    """The groups, and the small ones together: a subtraction may give their sum.
-
-    ``surveyed`` gives copies of one surveyed person one number. Without it, each row
-    counts.
-    """
-
-    def size(group):
-        return group.sum() if surveyed is None else len(np.unique(surveyed[group]))
-
-    small = [group for group in groups if 0 < size(group) < SMALLEST_GROUP]
+def _with_small(groups):
+    """The groups, and the small ones together: a subtraction may give their sum."""
+    small = [group for group in groups if 0 < group.sum() < SMALLEST_GROUP]
     return [*groups, np.logical_or.reduce(small)] if small else groups
 
 
-def _figures(report, people, shares, members, weights, behind=None):
+def _figures(report, people, shares, members, weights):
     """Each figure in the report, the most useful first.
-
-    ``behind`` holds the groups of ``_chance``, while the build says who is
-    self-employed.
 
     Gives a measure, the dictionary that holds the figure, its keys there, and the
     people behind it. Only figures of one measure can be subtracted from each other.
@@ -1524,59 +1539,23 @@ def _figures(report, people, shares, members, weights, behind=None):
     could still give them.
     """
 
-    who_works = behind is not None
-    surveyed = people["main"].surveyed if who_works else None
-
-    def with_small(groups):
-        return _with_small(groups, surveyed)
-
     def split(counted, among):
         return [among & counted, among & ~counted]
-
-    def draws(one):
-        """Each draw's mark and list of cells, and everybody's cell, luck and class.
-
-        The other two draws of a control run have no figure in a public report.
-        """
-        yield "A", "cells", one.job_cell, one.job, one.code
-        if who_works and one is people["main"]:
-            yield (
-                "A_first_draw",
-                "first_draw_cells",
-                one.first_cell,
-                one.first,
-                one.original,
-            )
-            yield (
-                "A_main_work",
-                "main_work_cells",
-                one.main_cell,
-                one.main,
-                one.main_code,
-            )
-
-    def last_resorts(one, marks):
-        yield marks["D"], one.last_resort, one.job, one.job_cell, CELLS
-        if who_works:
-            names = [row["cell"] for row in report["main_work_cells"]]
-            yield marks["D_self"], one.last_self, one.main, one.main_cell, names
 
     def percentages(one, run):
         """D, and G to J, at both weights."""
         marks = {name: mark["runs"][run] for name, mark in report["marks"].items()}
-        for found, last, chosen, held, names in last_resorts(one, marks):
-            for line in found["lines"]:
-                *_, cell, name = ["", *line["name"].split(", ")]
-                among = chosen
-                if cell in names:
-                    among = among & (held == names.index(cell))
-                measure = name.removesuffix(" weights")
-                yield measure, line, ("model", "distance"), split(last, among)
+        for line in marks["D"]["lines"]:
+            *_, cell, name = ["", *line["name"].split(", ")]
+            among = one.job
+            if cell in CELLS:
+                among = among & one.in_cell & (one.cell == CELLS.index(cell))
+            measure = name.removesuffix(" weights")
+            yield measure, line, ("model", "distance"), split(one.last_resort, among)
         for mark, pairs in shares[run].items():
             who = {name: split(*pair) for name, pair in pairs.items()}
-            if mark in GAPS:
-                name, one_part, other_part = GAPS[mark]
-                who[name] = [*who[one_part], *who[other_part]]
+            if mark == "G":
+                who["lone_less_partnered"] = [*who["lone"], *who["partnered"]]
             for line in marks[mark]["lines"]:
                 yield "calibrated", line, ("model", "distance"), who[line["name"]]
             before = marks[mark]["at_starting_weights"]
@@ -1589,37 +1568,35 @@ def _figures(report, people, shares, members, weights, behind=None):
 
     def cells(one, run):
         """Mark A, and the count of each cell."""
-        for mark, listed, held, chosen, _ in draws(one):
-            for place, line in enumerate(report["marks"][mark]["runs"][run]["lines"]):
-                cell = held == place
-                if not cell.any():
-                    continue
-                job, rest = split(chosen, cell)
-                heaviest = np.zeros(len(cell), dtype=bool)
-                heaviest[np.where(cell, weights["starting"], -1).argmax()] = True
-                yield "starting", line, ("published",), [cell]
-                yield "starting", line, ("model", "distance"), [job, cell]
-                yield "starting", line, ("limit",), [heaviest]
-                yield "starting", None, (), [rest]
-                if run == "main":
-                    yield "starting", report[listed][place], ("wanted",), [cell]
-                    yield "starting", report[listed][place], ("got",), [job]
+        for place, line in enumerate(report["marks"]["A"]["runs"][run]["lines"]):
+            cell = one.in_cell & (one.cell == place)
+            if not cell.any():
+                continue
+            job, rest = split(one.job, cell)
+            heaviest = np.zeros(len(cell), dtype=bool)
+            heaviest[np.where(cell, weights["starting"], -1).argmax()] = True
+            yield "starting", line, ("published",), [cell]
+            yield "starting", line, ("model", "distance"), [job, cell]
+            yield "starting", line, ("limit",), [heaviest]
+            yield "starting", None, (), [rest]
+            if run == "main":
+                yield "starting", report["cells"][place], ("wanted",), [cell]
+                yield "starting", report["cells"][place], ("got",), [job]
 
     def classes(one):
-        for _, listed, held, chosen, code in draws(one):
-            for place, row in enumerate(report[listed]):
-                cell = held == place
-                if not cell.any():
-                    continue
-                available = [cell & (code == item["class"]) for item in row["classes"]]
-                taken = [group & chosen for group in available]
-                for key, found in (("available", available), ("taken", taken)):
-                    for item, group in zip(row["classes"], found, strict=True):
-                        yield "starting", item, (key,), [group]
-                barred = cell & ~np.logical_or.reduce(available)
-                left = [group & ~chosen for group in available]
-                for parts in ([*available, barred], taken, left):
-                    yield "starting", None, (), with_small(parts)
+        for place, row in enumerate(report["cells"]):
+            cell = one.in_cell & (one.cell == place)
+            if not cell.any():
+                continue
+            available = [cell & (one.code == item["class"]) for item in row["classes"]]
+            taken = [group & one.job for group in available]
+            for key, found in (("available", available), ("taken", taken)):
+                for item, group in zip(row["classes"], found, strict=True):
+                    yield "starting", item, (key,), [group]
+            barred = cell & ~np.logical_or.reduce(available)
+            left = [group & ~one.job for group in available]
+            for parts in ([*available, barred], taken, left):
+                yield "starting", None, (), _with_small(parts)
 
     def employees(one, run):
         """Marks B and C."""
@@ -1636,7 +1613,7 @@ def _figures(report, people, shares, members, weights, behind=None):
             for line, group in zip(lines, who, strict=True):
                 yield "calibrated", line, ("model", "distance"), [group]
         for parts in (regions, sexes, bands):
-            yield "calibrated", None, (), with_small(parts)
+            yield "calibrated", None, (), _with_small(parts)
 
     def others(one):
         """The groups that no mark shows."""
@@ -1656,57 +1633,9 @@ def _figures(report, people, shares, members, weights, behind=None):
         regions = [one.job & (one.region == place) for place in range(len(REGIONS))]
         for name, group in zip(REGIONS, regions, strict=True):
             yield "pay", found["pay"]["mean_by_region"], (name,), [group]
-        yield "pay", None, (), with_small(regions)
-
-    def main_work(one, run):
-        """What only the state ``who`` has: SELF, E, the side count and chance."""
-        marks = {name: mark["runs"][run] for name, mark in report["marks"].items()}
-        (line,) = marks["SELF"]["lines"]
-        yield "calibrated", line, ("model", "distance"), [one.main]
-        (line,) = marks["side_people"]["lines"]
-        yield "calibrated", line, ("model", "distance"), [one.side]
-        for line, group in zip(marks["E"]["lines"], one.overlaps.values(), strict=True):
-            if group is not None:
-                yield "rows", line, ("model", "distance"), [group]
-        if run != "main":
-            return
-        for mark, found in behind.items():
-            line = report["against_chance"]["marks"][mark]
-            for name, groups in found.items():
-                yield "calibrated", line, (name,), groups
-        found = report["groups"]
-        lost = found["us_pay_without_a_belgian_job"]
-        yield "calibrated", lost, ("people",), [members["lost"]]
-        with_work = members["lost_with_main_work"]
-        yield "calibrated", lost, ("with_main_work",), [with_work]
-        yield "calibrated", None, (), [members["lost"] & ~with_work]
-        loss = found["loss_and_not_barred"]
-        yield "calibrated", loss, ("people",), [members["loss"]]
-        yield "pay", found["pay"], ("total",), [one.job]
-        regions = [one.job & (one.region == place) for place in range(len(REGIONS))]
-        for name, group in zip(REGIONS, regions, strict=True):
-            yield "pay", found["pay"]["mean_by_region"], (name,), [group]
-        yield "pay", None, (), with_small(regions)
+        yield "pay", None, (), _with_small(regions)
 
     main = people["main"]
-    if who_works:
-        # The tests are what this build is for, so they come first. Their figures at
-        # starting weights hold people of every cell, and come last: put before the
-        # cells they would make ``_withhold`` very slow.
-        last = []
-        for run, one in people.items():
-            for figure in percentages(one, run):
-                if figure[0] == "starting":
-                    last.append(figure)
-                else:
-                    yield figure
-            yield from main_work(one, run)
-            yield from employees(one, run)
-        for run, one in people.items():
-            yield from cells(one, run)
-        yield from classes(main)
-        yield from last
-        return
     yield from cells(main, "main")
     yield from employees(main, "main")
     yield from others(main)
@@ -1719,10 +1648,8 @@ def _figures(report, people, shares, members, weights, behind=None):
             yield from percentages(people[run], run)
 
 
-def _withhold(figures, count, surveyed=None):
+def _withhold(figures, count):
     """Write ``WITHHELD`` over figures for small groups, and over those that give one.
-
-    A group is small by its rows, or by its different numbers in ``surveyed``.
 
     Take the figures in turn. One is shown if none of its groups is small and if no sum
     or difference of what is shown so far, with it, equals a small group.
@@ -1743,11 +1670,7 @@ def _withhold(figures, count, surveyed=None):
         # all that it explains (a Cholesky step). A group that is wholly explained has
         # nothing left on the diagonal, so what is shown gives it.
         left = (table @ table.T).toarray()
-        if surveyed is None:
-            small = left.diagonal() < SMALLEST_GROUP
-        else:
-            sizes = [len(np.unique(surveyed[group])) for group in groups]
-            small = np.array(sizes) < SMALLEST_GROUP
+        small = left.diagonal() < SMALLEST_GROUP
         nothing = 1e-6
         start = 0
         for holder, keys, who in entries:
@@ -1775,55 +1698,7 @@ def _withhold(figures, count, surveyed=None):
                         holder[key] = WITHHELD
 
 
-def _hide(holder, *keys):
-    """Withhold these figures of one dictionary, if it has them."""
-    for key in keys:
-        if holder.get(key) not in (None, NOT_MEASURED):
-            holder[key] = WITHHELD
-
-
-def _hide_after_misses(report, few):
-    """Withhold what a missed mark says nobody may quote, and the count of side income.
-
-    The cells of a control run's first and last draw go too. No figure needs them.
-    The verdicts stay. ``few`` names the means over 20 sets that rest on small groups.
-    """
-    marks, chance = report["marks"], report["against_chance"]
-    twenty = chance["twenty_sets"]["marks"]
-    hidden = {"side_people"}
-    for mark, others in HIDDEN_ON_A_MISS.items():
-        if marks[mark]["runs"]["main"]["verdict"] == "miss":
-            hidden |= set(others)
-    if ("P", "rule") in few:
-        hidden.add("P20")
-    for mark in hidden:
-        for found in marks[mark]["runs"].values():
-            for line in found["lines"]:
-                _hide(line, "model", "distance")
-            before = found.get("at_starting_weights", {})
-            _hide(before, *before)
-        for table in (chance["marks"], twenty):
-            _hide(table.get(mark, {}), "rule", EVERYBODY, ELIGIBLE)
-    for mark, name in few:
-        _hide(twenty[mark], name)
-    if "P20" in hidden:
-        _hide(twenty["P"], "rule")
-    for mark in ("A_first_draw", "A_main_work"):
-        for run, found in marks[mark]["runs"].items():
-            for line in found["lines"] if run != "main" else ():
-                _hide(line, "model", "published", "distance", "limit")
-    ages = {
-        line["name"]
-        for line in marks["C"]["runs"]["main"]["lines"]
-        if line["verdict"] == "miss"
-    }
-    for found in marks["C"]["runs"].values():
-        for line in found["lines"]:
-            if line["name"] in ages:
-                _hide(line, "model", "distance")
-
-
-def _withhold_comparisons(report, runs, compared=COMPARED):
+def _withhold_comparisons(report, runs):
     """Withhold each comparison of runs that rests on a withheld line."""
 
     def hidden(run, mark):
@@ -1833,7 +1708,7 @@ def _withhold_comparisons(report, runs, compared=COMPARED):
         for run in ("main", RANDOM):
             if hidden(run, mark):
                 line[run] = WITHHELD
-    if any(hidden(run, mark) for run in ("main", MERGED) for mark in compared):
+    if any(hidden(run, mark) for run in ("main", MERGED) for mark in "GIJ"):
         # The note says how near the two runs are, so it goes too.
         report["order"].update(largest_difference=WITHHELD, note=WITHHELD)
 
@@ -1848,10 +1723,10 @@ def jobs_report(
     receipt,
     controls,
     annual_factor,
+    state,
     internal=False,
     first_receipt=None,
     main_work_receipt=None,
-    state=None,
 ):
     """One dictionary: marks, counts and labels. Writes nothing.
 
@@ -1864,14 +1739,14 @@ def jobs_report(
     step is off and can differ when it is on.
     Figures for small groups are withheld, unless the report is ``internal``.
 
-    While the build says who is self-employed, the person tables also hold
-    ``WHO_COLUMNS``, and ``rates`` the 306 rows of the two other draws. Their receipts
-    are ``first_receipt`` (be.jobs.choose_women's) and ``main_work_receipt``
-    (be.self.choose's). ``state`` is ``who`` or ``off``, if the caller wants the state
-    that the table shows checked.
+    ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
+    ``who`` the person tables also hold ``WHO_COLUMNS``, and ``rates`` the 306 rows of
+    the two other draws. Their receipts are ``first_receipt`` (be.jobs.choose_women's)
+    and ``main_work_receipt`` (be.self.choose's). The report then holds no figure from
+    the model, unless it is ``internal``.
     """
     count = len(person)
-    who = self_employment_step(person, state) == SELF_WHO
+    who = self_employment_step(person, state, WHO_COLUMNS, "main")
     if not who and (first_receipt is not None or main_work_receipt is not None):
         raise ValueError(
             "The build doesn't say who is self-employed, so it has one job draw. Leave "
@@ -1886,11 +1761,8 @@ def jobs_report(
             f"The controls must be both {' and '.join(JOB_RUNS)}, or None."
         )
     tables = {"main": person, **(controls or {})}
-    if who:
-        for run, table in tables.items():
-            if MAIN_WORK_FLAG not in table:
-                raise ValueError(f"The {run} table has no {MAIN_WORK_FLAG}.")
     for run, table in tables.items():
+        self_employment_step(table, state, WHO_COLUMNS, run)
         if not np.array_equal(table["person_id"], person["person_id"]):
             raise ValueError(f"The {run} table holds other people or another order.")
     if not person["person_id"].is_unique:
@@ -1971,9 +1843,7 @@ def jobs_report(
         for run in tables
     }
     if who:
-        chance, p20, behind, few = _chance(
-            people["main"], shares["main"], declared, weights, drawn
-        )
+        chance, p20 = _chance(main, shares["main"], declared, weights, drawn)
         runs["main"]["P20"] = {"verdict": _verdict(p20), "lines": p20}
     holds_people = _by_cell(people["main"], weights["starting"]) > 0
     # With two job draws, class 1 holds the first one's winners and class 2 the rest.
@@ -2002,7 +1872,11 @@ def jobs_report(
     members = _who_members(people["main"]) if who else _members(person, people["main"])
     compared = WHO_COMPARED if who else COMPARED
     report = {
-        "notice": INTERNAL_NOTICE if internal else WITHHELD_NOTICE,
+        "notice": INTERNAL_NOTICE
+        if internal
+        else VERDICTS_NOTICE
+        if who
+        else WITHHELD_NOTICE,
         **({"state": SELF_WHO} if who else {}),
         "marks": {
             name: {**mark, "runs": {run: marks[name] for run, marks in runs.items()}}
@@ -2037,13 +1911,9 @@ def jobs_report(
             "both controls. With the unemployment step on, the controls' own "
             "calibrated weights can differ."
         )
-    if not internal and who:
-        figures = _figures(report, people, shares, members, weights, behind)
-        _withhold(figures, count, people["main"].surveyed)
-        _hide_after_misses(report, few)
-        if controls is not None:
-            _withhold_comparisons(report, runs, compared)
-    elif not internal:
+    if who and not internal:
+        return public_copy(report, WHO_PUBLIC)
+    if not internal:
         _withhold(_figures(report, people, shares, members, weights), count)
         if controls is not None:
             _withhold_comparisons(report, runs)
@@ -2055,10 +1925,8 @@ def weights_in_order(person, table):
     ids = pd.Index(table["person_id"])
     if not ids.is_unique:
         raise ValueError("The weights name somebody twice.")
-    if missing := set(person["person_id"]).symmetric_difference(ids):
-        raise ValueError(
-            f"The weights and the person table differ in {len(missing)} people."
-        )
+    if set(person["person_id"]).symmetric_difference(ids):
+        raise ValueError("The weights and the person table hold other people.")
     found = table.iloc[ids.get_indexer(person["person_id"])]
     return found["starting"].to_numpy(), found["calibrated"].to_numpy()
 
@@ -2091,6 +1959,13 @@ def main(argv=None):
             help=f"Parquet: the person table of the {run} run. Give both or neither",
         )
     parser.add_argument(
+        "--state",
+        choices=(SELF_OFF, SELF_WHO),
+        required=True,
+        help=f"{SELF_WHO} if the build says who is self-employed, else {SELF_OFF}. The "
+        "tables are checked against it",
+    )
+    parser.add_argument(
         "--internal",
         action="store_true",
         help=f"Write every figure, also those for fewer than {SMALLEST_GROUP} surveyed "
@@ -2114,6 +1989,7 @@ def main(argv=None):
         receipt=json.loads(args.receipt.read_text()),
         controls={run: pd.read_parquet(path) for run, path in controls.items()} or None,
         annual_factor=json.loads(args.earnings_bands.read_text())["annual_factor"],
+        state=args.state,
         internal=args.internal,
         first_receipt=args.first_receipt and json.loads(args.first_receipt.read_text()),
         main_work_receipt=args.main_work_receipt

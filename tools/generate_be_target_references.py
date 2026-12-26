@@ -27,9 +27,9 @@ may feed a build once active. Holdouts are compared and never fitted, and no
 calibration-side node reads them. A diagnostic is compared too, but may share
 facts with the build's inputs: its ``reuses_inputs`` names what it shares.
 
-``--pin-feed SOURCE_COMMIT`` rewrites ``chronicle_feed.json`` from the loaded
-artifact's verified identity before generating; use it only when Chronicle
-re-pins (for example once PolicyEngine/chronicle#401 merges).
+``--pin-feed SOURCE_COMMIT`` also writes ``chronicle_feed.json``, from the loaded
+artifact's verified identity; use it only when Chronicle re-pins (for example once
+PolicyEngine/chronicle#401 merges). A feed that generation refuses changes no file.
 """
 
 from __future__ import annotations
@@ -783,9 +783,10 @@ SURVEY_AGES = {
     for age, lower, upper in MAIN_WORK_AGES
 }
 SURVEY_ALL_AGES = "Y_GE15"
-# The published figures that the weights and the class edges come from. Each asserts the
-# feed: generation refuses any other figure, and the builder works the weights out again
-# from these. By sex and area: self-employed people and everybody, of 15 to 64.
+# The published figures of the step's packages, every one of them. Generation refuses a
+# feed with another figure in any cell. The weights and the class edges come from the
+# first six tables, and the builder works them out again. No weight reads the others.
+# By sex and area: self-employed people and everybody, of 15 to 64.
 SELF_REGIONS = {
     ("male", "BE"): ("452800", "3750300"),
     ("male", "BE1"): ("49400", "428900"),
@@ -819,6 +820,78 @@ SELF_THRESHOLDS = {
     "maximum_ceiling": "93281.02",
 }
 SELF_COEFFICIENT = "1.09233053"
+# Self-employed people and everybody, by sex and age: SURVEY_AGES in its order, then all
+# from 15. Eurostat rounds each to 100 people, so ages can miss their total.
+SELF_BY_AGE = {
+    "self_employed": {
+        "both_sexes": "19800 48400 81700 93800 99000 98700 88300 92300 73200 45700 740800",
+        "male": "12800 27700 50900 59100 64900 66600 57900 64000 48900 32500 485200",
+        "female": "7000 20700 30800 34700 34100 32000 30400 28300 24300 13200 255600",
+    },
+    "residents": {
+        "both_sexes": (
+            "1388000 726200 770200 775200 765300 752400 759300 772200 771700 2324000 "
+            "9804400"
+        ),
+        "male": (
+            "708300 363200 384000 384800 380100 376000 381800 388600 383500 1062800 "
+            "4813100"
+        ),
+        "female": (
+            "679700 363000 386200 390400 385200 376300 377500 383600 388200 1261200 "
+            "4991300"
+        ),
+    },
+}
+# The other households of people of 25 to 49, as in SELF_HOMES. Three have no percentage
+# in the feed.
+SELF_OTHER_HOMES = {
+    ("female", "A_CPL_CH"): ("781400", "636800", "12"),
+    ("female", "A_OTH_CH"): ("225800", "152300", None),
+    ("female", "A_CH"): ("1160000", "891400", "11.2"),
+    ("male", "TOTAL"): ("1888100", "1607200", "16.8"),
+    ("male", "A1_CH"): ("25200", "21600", None),
+    ("male", "A_CPL_CH"): ("727500", "673300", "18.9"),
+    ("male", "A_OTH_CH"): ("145200", "120500", None),
+    ("male", "A_CH"): ("897900", "815300", "19.1"),
+    ("male", "A_NCH"): ("990200", "791900", "14.5"),
+}
+# Women of 25 to 49 by the age of their youngest child: all, and those in work.
+SELF_YOUNGEST = {
+    "TOTAL": ("1901500", "1485600"),
+    "Y_LT6": ("520100", "378500"),
+    "Y6-11": ("367900", "290400"),
+    "Y_GE12": ("272000", "222400"),
+    "NAP": ("741500", "594200"),
+}
+# INASTI's people by class of income, and those whose income it doesn't know.
+SELF_PEOPLE = {
+    "main": {
+        "zero_or_less": "37104",
+        "positive_below_main_minimum": "168623",
+        "main_minimum_to_intermediate": "439342",
+        "intermediate_to_maximum": "33225",
+        "above_maximum": "22884",
+        "all": "701178",
+        "unknown": "94103",
+    },
+    "side": {
+        "zero_or_less": "73229",
+        "positive_below_side_threshold": "63215",
+        "side_threshold_to_main_minimum": "70463",
+        "main_minimum_to_intermediate": "17181",
+        "intermediate_to_maximum": "545",
+        "above_maximum": "329",
+        "all": "224962",
+        "unknown": "98532",
+    },
+}
+# The study's figures on people in main activity, men and women.
+SELF_STUDY_BY_SEX = {
+    "mean_income_by_sex": ("31051", "24220"),
+    "people_below_14042_by_sex": ("141919", "98401"),
+    "people_by_sex": ("469605", "228068"),
+}
 SELF_INCOME_YEAR, SELF_STUDY_YEAR, SELF_STUDY_INDEX_YEAR = 2022, 2019, 2021
 # INASTI's classes: lower edge, whether it is in the class, upper edge, and the same.
 SELF_CLASSES = {
@@ -4186,27 +4259,48 @@ def _income_classes(activity, status="known"):
 
 
 def reviewed_self_figures():
-    """The reviewed figures as exact fractions, by where the feed must hold them."""
+    """Every figure of the step's packages as an exact fraction, by record set and cell."""
 
     figures = {}
     for (sex, area), (working, everybody) in SELF_REGIONS.items():
         employed = _survey_id("lfst_r_lfe2estat", sex, "self_employed", "by_region")
         people = _survey_id("lfst_r_lfsd2pop", sex, "residents", "by_region")
         figures |= {(employed, area): working, (people, area): everybody}
-    for home, (everybody, in_work, share) in SELF_HOMES.items():
+    for what, by_sex in SELF_BY_AGE.items():
+        for who, counts in by_sex.items():
+            ages = zip(
+                (*SURVEY_AGES.values(), SURVEY_ALL_AGES), counts.split(), strict=True
+            )
+            figures |= {(_survey_ages(who, what), age): count for age, count in ages}
+    homes = {("female", home): figure for home, figure in SELF_HOMES.items()}
+    for (sex, home), (everybody, in_work, share) in (homes | SELF_OTHER_HOMES).items():
         for table, what, figure in (
             ("lfst_hhindws", "residents", everybody),
             ("lfst_hhindws", "employed", in_work),
             ("lfst_hhsety", "self_employed_share", share),
         ):
-            place = _survey_id(table, "female", what, "by_household_composition")
-            figures[place, home] = figure
+            if figure is not None:
+                place = _survey_id(table, sex, what, "by_household_composition")
+                figures[place, home] = figure
+    for age, counts in SELF_YOUNGEST.items():
+        for what, count in zip(("residents", "employed"), counts, strict=True):
+            place = _survey_id(
+                "lfst_hhacwnc", "female", what, "by_age_of_youngest_child"
+            )
+            figures[place, age] = count
+    for activity, people in SELF_PEOPLE.items():
+        for income, count in people.items():
+            status = "unknown" if income == "unknown" else "known"
+            figures[_income_classes(activity, status), income] = count
     study = f"fps_social_security.actuarial_study_2022.cy{SELF_STUDY_YEAR}."
     for edge, amount in SELF_STUDY_EDGES.items():
         figures[f"{study}class_edges", edge] = amount
     for (activity, *edges), amount in SELF_STUDY_MEANS.items():
         place = f"{study}{activity}_activity.mean_income_by_class"
         figures[place, tuple(edges)] = amount
+    for name, by_sex in SELF_STUDY_BY_SEX.items():
+        for sex, figure in zip(("men", "women"), by_sex, strict=True):
+            figures[f"{study}main_activity.{name}", sex] = figure
     schedule = "inasti.self_employed_contribution_schedule."
     for item, amount in SELF_THRESHOLDS.items():
         place = f"{schedule}cy{SELF_INCOME_YEAR}.income_thresholds"
@@ -4220,53 +4314,20 @@ def reviewed_self_figures():
 
 
 def check_self_figures(facts):
-    """Refuse a feed with another figure than the reviewed ones, or sums that don't fit.
+    """Refuse a feed with another figure than the reviewed one in any cell.
 
-    Eurostat rounds each count to 100 people, so a sum may miss its total by 50 for each
-    figure. INASTI's classes must add up exactly.
+    Sums would miss two cells that trade their figures, so each cell is compared.
     """
 
-    for (record_set, cell), figure in reviewed_self_figures().items():
-        found = _value(facts[record_set][cell])
-        if found != figure:
-            raise ValueError(
-                f"Reviewed figure {record_set} {cell} changed: {float(found)} instead "
-                f"of {float(figure)}."
-            )
-
-    def add_up(parts, total, slack, what):
-        if abs(sum(parts) - total) > slack * (len(parts) + 1):
-            raise ValueError(
-                f"{what} must add up to {float(total)}, not {float(sum(parts))}."
-            )
-
-    for column, what in enumerate(("self_employed", "residents")):
-        by_age = {
-            who: {
-                cell: _value(fact)
-                for cell, fact in facts[_survey_ages(who, what)].items()
-            }
-            for who in SURVEY_SEXES
-        }
-        for who, cells in by_age.items():
-            ages = [cells[code] for code in SURVEY_AGES.values()]
-            name = f"Eurostat's {what} by age, {who},"
-            add_up(ages, cells[SURVEY_ALL_AGES], 50, name)
-            if who in SEXES:
-                # The same people of 15 to 64, from the table by region.
-                total = Fraction(SELF_REGIONS[who, "BE"][column])
-                add_up(ages[:-1], total, 50, name)
-        for code, total in by_age["both_sexes"].items():
-            parts = [by_age[sex][code] for sex in SEXES]
-            add_up(parts, total, 50, f"Eurostat's {what} of both sexes, {code},")
-    for activity in SELF_BANDS:
-        cells = {
-            cell: _value(fact)
-            for cell, fact in facts[_income_classes(activity)].items()
-        }
-        total = cells.pop("all")
-        name = f"INASTI's classes of the {activity} activity"
-        add_up(list(cells.values()), total, 0, name)
+    figures = reviewed_self_figures()
+    for record_set, cells in facts.items():
+        for cell, fact in cells.items():
+            found, figure = _value(fact), figures.get((record_set, cell))
+            if found != figure:
+                raise ValueError(
+                    f"Reviewed figure {record_set} {cell} changed: {float(found)} "
+                    f"instead of {None if figure is None else float(figure)}."
+                )
 
 
 def region_factor(region, sex):
@@ -6073,11 +6134,14 @@ def _parked_targets_sentence():
     return "Every other row is parked with a named reason."
 
 
-def build_reference_documents(artifact, *, package_dir=SPEC):
-    """Return generated file-name/document pairs; verify the full feed identity first."""
+def build_reference_documents(artifact, *, package_dir=SPEC, feed_pin=None):
+    """Return generated file-name/document pairs; verify the full feed identity first.
 
-    package_dir = Path(package_dir)
-    feed_pin = json.loads((package_dir / "chronicle_feed.json").read_text())
+    ``feed_pin`` is a new pin that isn't written yet. Without it the package's counts.
+    """
+
+    if feed_pin is None:
+        feed_pin = json.loads((Path(package_dir) / "chronicle_feed.json").read_text())
     validate_chronicle_feed_pin(artifact, feed_pin)
     feed_identity = chronicle_feed_identity(feed_pin)
     inventory = Inventory(artifact.facts)
@@ -6508,20 +6572,23 @@ def main():
     if args.check and args.pin_feed:
         parser.error("--check and --pin-feed are exclusive")
     artifact = load_ledger_consumer_artifact(args.artifact, lexical_floats=True)
-    if args.pin_feed:
-        (args.out / "chronicle_feed.json").write_text(
-            _encode(pin_feed(artifact, args.pin_feed))
-        )
-    documents = build_reference_documents(artifact, package_dir=args.out)
+    feed_pin = pin_feed(artifact, args.pin_feed) if args.pin_feed else None
+    documents = build_reference_documents(
+        artifact, package_dir=args.out, feed_pin=feed_pin
+    )
+    if feed_pin is not None:
+        documents = {"chronicle_feed.json": feed_pin, **documents}
     destinations = {args.out / name: document for name, document in documents.items()}
     # The pay runs live beside this tool, never in the package.
     scenarios = (
         PAY_SCENARIOS if args.out.resolve() == SPEC else args.out / PAY_SCENARIOS.name
     )
     destinations[scenarios] = pay_scenarios_document(Inventory(artifact.facts))
+    # Every text is ready before the first file is written, a new pin's too. So a feed
+    # that the generator refuses leaves the files as they were.
+    texts = {place: _encode(document) for place, document in destinations.items()}
     stale = []
-    for destination, document in destinations.items():
-        encoded = _encode(document)
+    for destination, encoded in texts.items():
         if args.check:
             if not destination.exists() or destination.read_text() != encoded:
                 stale.append(str(destination))

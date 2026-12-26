@@ -5,10 +5,8 @@ The names, dimensions, units and areas are those of PolicyEngine/chronicle's pac
 ``fps_social_security/actuarial_study_self_employed_2019``. They are written by hand
 here, so that the tests don't take them from the generator.
 
-The figures behind the weights are the published ones, because the generator refuses any
-other: 15 to 64 by region, women of 25 to 49 by household, the study's edges and means,
-INASTI's thresholds and its coefficient. Every other figure is made up. The made-up ages
-add up to the published totals, as the generator checks.
+The figures are the published ones, because the generator refuses any other. They are
+typed here a second time, from the sources. Only the keys and labels are made up.
 """
 
 from __future__ import annotations
@@ -45,39 +43,82 @@ RESIDENTS = {
     "male": {"BE": 3_750_300, "BE1": 428_900, "BE2": 2_149_500, "BE3": 1_171_900},
     "female": {"BE": 3_730_100, "BE1": 433_900, "BE2": 2_126_400, "BE3": 1_169_900},
 }
-#: The three published kinds of household of women, and made-up others.
-WOMEN = {"TOTAL": 1_901_500, "A1_CH": 152_800, "A_NCH": 741_500}
-WOMEN_IN_WORK = {"TOTAL": 1_485_600, "A1_CH": 102_300, "A_NCH": 594_200}
-WOMEN_SHARE = {"TOTAL": 10, "A1_CH": 8.2, "A_NCH": 8.2}
-#: Made up: self-employed people and everybody from 65, and the step between two ages.
-OLD = {"self_employed": 30_000, "residents": 1_000_000}
-STEPS = {
-    ("self_employed", "male"): 5_000,
-    ("self_employed", "female"): 3_000,
-    ("residents", "male"): 2_000,
-    ("residents", "female"): 3_000,
+#: Published: AGES in their order, then everybody from 15.
+BY_AGE = {
+    ("self_employed", "both_sexes"): (
+        *(19_800, 48_400, 81_700, 93_800, 99_000, 98_700, 88_300, 92_300, 73_200),
+        *(45_700, 740_800),
+    ),
+    ("self_employed", "male"): (
+        *(12_800, 27_700, 50_900, 59_100, 64_900, 66_600, 57_900, 64_000, 48_900),
+        *(32_500, 485_200),
+    ),
+    ("self_employed", "female"): (
+        *(7_000, 20_700, 30_800, 34_700, 34_100, 32_000, 30_400, 28_300, 24_300),
+        *(13_200, 255_600),
+    ),
+    ("residents", "both_sexes"): (
+        *(1_388_000, 726_200, 770_200, 775_200, 765_300, 752_400, 759_300, 772_200),
+        *(771_700, 2_324_000, 9_804_400),
+    ),
+    ("residents", "male"): (
+        *(708_300, 363_200, 384_000, 384_800, 380_100, 376_000, 381_800, 388_600),
+        *(383_500, 1_062_800, 4_813_100),
+    ),
+    ("residents", "female"): (
+        *(679_700, 363_000, 386_200, 390_400, 385_200, 376_300, 377_500, 383_600),
+        *(388_200, 1_261_200, 4_991_300),
+    ),
 }
-#: Made up: INASTI's classes, and the people whose income it doesn't know.
+#: Published: people of 25 to 49 by household, those in work, and the percentage of the
+#: latter who are self-employed. The package leaves three percentages out.
+HOMES = {
+    "male": {
+        "TOTAL": (1_888_100, 1_607_200, 16.8),
+        "A1_CH": (25_200, 21_600, None),
+        "A_CPL_CH": (727_500, 673_300, 18.9),
+        "A_OTH_CH": (145_200, 120_500, None),
+        "A_CH": (897_900, 815_300, 19.1),
+        "A_NCH": (990_200, 791_900, 14.5),
+    },
+    "female": {
+        "TOTAL": (1_901_500, 1_485_600, 10),
+        "A1_CH": (152_800, 102_300, 8.2),
+        "A_CPL_CH": (781_400, 636_800, 12),
+        "A_OTH_CH": (225_800, 152_300, None),
+        "A_CH": (1_160_000, 891_400, 11.2),
+        "A_NCH": (741_500, 594_200, 8.2),
+    },
+}
+#: Published: women of 25 to 49 by the age of their youngest child, and those in work.
+YOUNGEST = {
+    "TOTAL": (1_901_500, 1_485_600),
+    "Y_LT6": (520_100, 378_500),
+    "Y6-11": (367_900, 290_400),
+    "Y_GE12": (272_000, 222_400),
+    "NAP": (741_500, 594_200),
+}
+#: Published: INASTI's classes, and the people whose income it doesn't know.
 CLASSES = {
     "main": {
-        "zero_or_less": 40_000,
-        "positive_below_main_minimum": 170_000,
-        "main_minimum_to_intermediate": 440_000,
-        "intermediate_to_maximum": 30_000,
-        "above_maximum": 20_000,
-        "all": 700_000,
+        "zero_or_less": 37_104,
+        "positive_below_main_minimum": 168_623,
+        "main_minimum_to_intermediate": 439_342,
+        "intermediate_to_maximum": 33_225,
+        "above_maximum": 22_884,
+        "all": 701_178,
     },
     "side": {
-        "zero_or_less": 70_000,
-        "positive_below_side_threshold": 60_000,
-        "side_threshold_to_main_minimum": 70_000,
-        "main_minimum_to_intermediate": 20_000,
-        "intermediate_to_maximum": 3_000,
-        "above_maximum": 2_000,
-        "all": 225_000,
+        "zero_or_less": 73_229,
+        "positive_below_side_threshold": 63_215,
+        "side_threshold_to_main_minimum": 70_463,
+        "main_minimum_to_intermediate": 17_181,
+        "intermediate_to_maximum": 545,
+        "above_maximum": 329,
+        "all": 224_962,
     },
 }
-UNKNOWN = {"main": 90_000, "side": 100_000}
+UNKNOWN = {"main": 94_103, "side": 98_532}
 #: The edges that INASTI names for each class.
 EDGES = {
     "zero_or_less": {"upper_edge": "zero", "upper_edge_included": "yes"},
@@ -117,13 +158,9 @@ EDGES = {
 
 
 def by_age(what, sex):
-    """Ten made-up ages. The first nine add up to the published total of 15 to 64."""
+    """The ten published ages, and everybody from 15."""
 
-    total = {"self_employed": WORKING, "residents": RESIDENTS}[what][sex]["BE"]
-    middle, step = total // 900 * 100, STEPS[what, sex]
-    first = [middle + (place - 4) * step for place in range(9)]
-    first[-1] += total - sum(first)
-    return dict(zip(AGES, [*first, OLD[what]], strict=True))
+    return dict(zip((*AGES, "Y_GE15"), BY_AGE[what, sex], strict=True))
 
 
 def _one(source, period, record_set, dimensions, value, unit="count", method="sum"):
@@ -185,18 +222,14 @@ def eurostat_facts():
             {"wstatus": "POP", "citizen": "TOTAL"},
         ),
     ):
-        ages = {sex: by_age(what, sex) for sex in ("male", "female")}
-        ages["both_sexes"] = {
-            age: ages["male"][age] + ages["female"][age] for age in AGES
-        }
-        for sex, figures in ages.items():
+        for sex in CODES:
             facts += _survey(
                 table,
                 f"{sex}.{what}.by_age",
                 measure,
                 code,
                 {"sex": CODES[sex], **more},
-                ("age", {**figures, "Y_GE15": sum(figures.values())}),
+                ("age", by_age(what, sex)),
             )
     for sex in ("male", "female"):
         shared = {"sex": CODES[sex], "age": "Y15-64"}
@@ -216,9 +249,9 @@ def eurostat_facts():
             {**shared, "isced11": "TOTAL"},
             ("geo", RESIDENTS[sex]),
         )
-        shares = {"TOTAL": 15, "A_CPL_CH": 17.5, "A_CH": 18.5, "A_NCH": 13.5}
-        if sex == "female":
-            shares = {**WOMEN_SHARE, "A_CPL_CH": 11.5, "A_CH": 12.5}
+        shares = {
+            home: share for home, (*_, share) in HOMES[sex].items() if share is not None
+        }
         facts += _survey(
             "lfst_hhsety",
             f"{sex}.self_employed_share.by_household_composition",
@@ -229,18 +262,16 @@ def eurostat_facts():
             unit="percent",
             method="rate",
         )
-    for name, measure, code, size in (
-        ("residents", "people", "POP", 5_000),
-        ("employed", "people_in_work", "EMP", 4_000),
+    for column, (name, measure, code) in enumerate(
+        (("residents", "people", "POP"), ("employed", "people_in_work", "EMP"))
     ):
-        youngest = ("TOTAL", "Y_LT6", "Y6-11", "Y_GE12", "NAP")
         facts += _survey(
             "lfst_hhacwnc",
             f"female.{name}.by_age_of_youngest_child",
             measure,
             code,
             {"sex": "F", "age": "Y25-49", "n_child": "TOTAL", "wstatus": code},
-            ("agechild", {age: size * (5 - n) for n, age in enumerate(youngest)}),
+            ("agechild", {age: count[column] for age, count in YOUNGEST.items()}),
         )
     return facts
 
@@ -250,21 +281,16 @@ def household_facts():
 
     facts = []
     for sex in ("male", "female"):
-        for name, measure, code, published, size in (
-            ("residents", "people", "POP", WOMEN, 9_000),
-            ("employed", "people_in_work", "EMP", WOMEN_IN_WORK, 7_000),
+        for column, (name, measure, code) in enumerate(
+            (("residents", "people", "POP"), ("employed", "people_in_work", "EMP"))
         ):
-            homes = ("TOTAL", "A1_CH", "A_CPL_CH", "A_OTH_CH", "A_CH", "A_NCH")
-            figures = {home: size * (n + 1) for n, home in enumerate(homes)}
-            if sex == "female":
-                figures |= published
             facts += _survey(
                 "lfst_hhindws",
                 f"{sex}.{name}.by_household_composition",
                 measure,
                 code,
                 {"sex": CODES[sex], "age": "Y25-49", "wstatus": code},
-                ("phhcomp", figures),
+                ("phhcomp", {home: row[column] for home, row in HOMES[sex].items()}),
             )
     return facts
 
@@ -366,17 +392,12 @@ def income_facts():
             ],
             **euros,
         )
-    for name, measure, concept, income, (men, women), kind in (
-        ("mean_income_by_sex", "mean_income", "revenu_moyen", "all", (30, 25), euros),
-        (
-            "people_below_14042_by_sex",
-            "people",
-            "nombre_independants",
-            "below_14042",
-            (140, 100),
-            {},
-        ),
-        ("people_by_sex", "people", "nombre_independants", "all", (470, 230), {}),
+    mean = "mean_income", "revenu_moyen"
+    counted = "people", "nombre_independants"
+    for name, (measure, concept), income, (men, women), kind in (
+        ("mean_income_by_sex", mean, "all", (31_051, 24_220), euros),
+        ("people_below_14042_by_sex", counted, "below_14042", (141_919, 98_401), {}),
+        ("people_by_sex", counted, "all", (469_605, 228_068), {}),
     ):
         shared = {"activity": "main", "income_class": income}
         facts += study(
@@ -384,7 +405,7 @@ def income_facts():
             measure,
             concept,
             [
-                ({**shared, "sex": sex}, 1_000 * figure)
+                ({**shared, "sex": sex}, figure)
                 for sex, figure in (("men", men), ("women", women))
             ],
             **kind,
