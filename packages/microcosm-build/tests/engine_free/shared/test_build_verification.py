@@ -7,17 +7,22 @@ the folder's ``release_manifest.json`` and refreshes its checksum ledger.
 Exit 0 when the report passes, 1 when it fails (both files written), 2 when
 it refuses (nothing written).
 
-Every test verifies a folder from ``verification_folders``: a stored build
-of the release, its part files, a checkout whose bare ``origin`` holds the
-build's commit, and a fake Hub with the release's current build. Nothing
-reaches the network.
+Every test but the release contract's verifies a folder from
+``verification_folders``: a stored build of the release, its part files, a
+checkout whose bare ``origin`` holds the build's commit, and a fake Hub with
+the release's current build. The release contract's test verifies a folder
+the release contract's own tests build. Nothing reaches the network.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
+import sys
+from datetime import date
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -28,6 +33,7 @@ from microcosm.build.build_verification import (
     parse_check_group_modes,
     release_is_verified,
 )
+from microcosm.data import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import spec_for_release
 from microcosm.diagnostics import CheckResultsV1, VerificationReportV1
 from test_support.microcosm_build.verification_folders import (
@@ -36,10 +42,17 @@ from test_support.microcosm_build.verification_folders import (
     FAILING_ERROR,
     RELEASES,
     BuildFolder,
+    FakeHub,
     part_document,
+    releases_record,
+    verifying_checkout,
     write_build_folder,
 )
 from test_support.microcosm_data.hub_errors import hub_unreachable
+from test_support.microcosm_data.release_certification import (
+    write_us_release_certification,
+)
+from test_support.paths import paths_for
 
 CASES = sorted(RELEASES)
 #: The promotion part each release's verification runs.
@@ -812,3 +825,234 @@ def test_the_command_is_installed():
         scripts["microcosm-verify-release-build"]
         == "microcosm.build.build_verification:main"
     )
+
+
+# ---------------------------------------------------------------------------
+# The release contract
+# ---------------------------------------------------------------------------
+
+#: microcosm-data's tests, whose contract tests build a folder of each
+#: release that the release contract accepts.
+_DATA_TESTS = paths_for("microcosm-data").tests
+
+
+def _contract_tests(relative_path: str) -> ModuleType:
+    """One of microcosm-data's contract test modules, for its folder builders.
+
+    The suite runs with ``--import-mode=importlib``, where one test module
+    cannot import another, so the module is loaded by its path under a name
+    of its own; the tests it holds are not collected from here.
+    """
+
+    module_name = "_verified_folder_builders_" + Path(relative_path).stem
+    loaded = sys.modules.get(module_name)
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location(
+        module_name, _DATA_TESTS / relative_path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _validate_on_the_uk_local_area_fixture_s_day(
+    dense_tests: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validate on the day the UK local-area fixture was written for, with its
+    incumbent target inventories, as that module's autouse fixture does."""
+
+    contract = dense_tests.dc
+
+    class FixtureDay(date):
+        @classmethod
+        def today(cls) -> FixtureDay:
+            return cls(2026, 9, 7)
+
+    monkeypatch.setattr(contract, "date", FixtureDay)
+    rows = dense_tests._surface_rows()
+    monkeypatch.setattr(
+        contract,
+        "_UK_DENSE_SURFACE_INVENTORIES",
+        {
+            grain: {
+                "rows": len(rows[key]),
+                "sha256": contract._canonical_sha256(
+                    [
+                        contract._uk_incumbent_row_identity(row, grain)
+                        for row in rows[key]
+                    ]
+                ),
+            }
+            for grain, key in (("national", "national_rows"), ("local", "local_rows"))
+        },
+    )
+
+
+def _refresh_ledger_line(folder: Path, name: str) -> None:
+    """Give ``name`` its file's digest in the folder's ``sha256sums.txt``,
+    where the folder has one and lists it, as the build's writer does."""
+
+    ledger = folder / "sha256sums.txt"
+    if not ledger.is_file():
+        return
+    lines = [
+        f"{_sha256(folder / name)}  {name}" if line.endswith(f"  {name}") else line
+        for line in ledger.read_text().splitlines()
+    ]
+    ledger.write_text("".join(f"{line}\n" for line in lines))
+
+
+def _list_in_the_release_s_repository(folder: Path) -> None:
+    """List every file in the release's own repository, where its build is
+    published: the UK national fixture, adapted from the US one, lists some
+    in the US repository, which verification refuses."""
+
+    manifest_path = folder / "release_manifest.json"
+    manifest = _json(manifest_path)
+    repository = spec_for_release(manifest["release"]).hf_repo
+    for entry in manifest["artifacts"].values():
+        entry["repo_id"] = repository
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    _refresh_ledger_line(folder, "release_manifest.json")
+
+
+def _write_the_files_it_only_lists(folder: Path, artifact_root: Path) -> None:
+    """Write each file a national fixture lists but doesn't write (its
+    dataset and calibration weights, under a digest of no file) into the
+    artifact root, and record each file's real digest wherever its listed
+    one stood, as the build that wrote it does. Verification reads every
+    file the folder lists; the contract reads only their digests."""
+
+    recorded_in = ("build_manifest.json", "release_certification.json")
+    manifest = _json(folder / "release_manifest.json")
+    replaced = {}
+    for entry in manifest["artifacts"].values():
+        name = entry["path"]
+        if (folder / name).is_file() or (artifact_root / name).is_file():
+            continue
+        content = f"{name}, as its build wrote it".encode()
+        (artifact_root / name).write_bytes(content)
+        replaced[entry["sha256"]] = hashlib.sha256(content).hexdigest()
+    for name in (*recorded_in, "release_manifest.json"):
+        record = folder / name
+        recorded = record.read_text()
+        for listed, written in replaced.items():
+            recorded = recorded.replace(listed, written)
+        record.write_text(recorded)
+    manifest_path = folder / "release_manifest.json"
+    manifest = _json(manifest_path)
+    for entry in manifest["artifacts"].values():
+        if entry["path"] in recorded_in:
+            entry["sha256"] = _sha256(folder / entry["path"])
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    for name in (*recorded_in, "release_manifest.json"):
+        _refresh_ledger_line(folder, name)
+
+
+def _contract_valid_folder(
+    case: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """A build folder of ``RELEASES[case]`` that the release contract
+    accepts, as its own tests build it, before verification."""
+
+    national_tests = _contract_tests("engine_free/shared/test_contract.py")
+    if case == "us_national":
+        folder = national_tests._as_us_build_folder_release(
+            national_tests._write_release_dir(root)
+        )
+        write_us_release_certification(folder)
+        _write_the_files_it_only_lists(folder, root)
+        return folder
+    if case == "us_local":
+        local_tests = _contract_tests("engine_free/shared/test_local_area_contract.py")
+        return local_tests._write_local_bundle(root, release_id=RELEASES[case])
+    if case == "uk_national":
+        folder = national_tests._write_uk_national_release_dir(root)
+        national_tests._write_uk_shared_record(folder)
+        _list_in_the_release_s_repository(folder)
+        _write_the_files_it_only_lists(folder, root)
+        return folder
+    dense_tests = _contract_tests("engine_free/uk/test_uk_dense_release_contract.py")
+    _validate_on_the_uk_local_area_fixture_s_day(dense_tests, monkeypatch)
+    return dense_tests.write_dense_bundle(root)
+
+
+def _contract_failures(folder: Path) -> list[str]:
+    try:
+        validate_release_dir(folder)
+    except ReleaseContractError as error:
+        return list(error.failures)
+    return []
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_each_release_s_verified_folder_meets_the_release_contract(
+    tmp_path, monkeypatch, case
+):
+    # The release contract's own fixture of the release, with the part files
+    # its build wrote and the build manifest's record of them. Verification
+    # adds the two files, which the contract then checks against the build.
+    release = RELEASES[case]
+    folder = _contract_valid_folder(case, tmp_path / "release", monkeypatch)
+    checkout = verifying_checkout(tmp_path / "git")
+    part_dir = tmp_path / "parts"
+    part_dir.mkdir()
+    part_files = []
+    check_parts = {}
+    for part in CHECK_PARTS[release]:
+        document = part_document(release, part)
+        part_file = part_dir / f"{part}.check_results.json"
+        part_file.write_text(json.dumps(document, indent=2) + "\n")
+        part_files.append(part_file)
+        check_parts[part] = document["parts"][0]["run"]["policy_sha256"]
+    build_manifest_path = folder / "build_manifest.json"
+    build_manifest = _json(build_manifest_path)
+    code = dict(build_manifest.get("code") or {})
+    # The US local-area fixture's build records no commit before the release
+    # ships the two files.
+    code.setdefault("git_commit", checkout.on_main)
+    code["check_parts"] = check_parts
+    build_manifest_path.write_text(
+        json.dumps({**build_manifest, "code": code}, indent=2) + "\n"
+    )
+    _refresh_ledger_line(folder, "build_manifest.json")
+    hub = FakeHub(tmp_path / "hub")
+    record = tmp_path / "hub" / "releases.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps(releases_record(release, None)))
+    hub.add(spec_for_release(release).hf_repo, "releases.json", record)
+    monkeypatch.setattr(
+        build_verification, "huggingface_download_function", lambda: hub.download
+    )
+    monkeypatch.setattr(build_verification, "default_checkout", lambda: checkout.path)
+
+    exit_code = main(
+        [
+            str(folder),
+            "--artifact-root",
+            str(tmp_path / "release"),
+            *(
+                argument
+                for part_file in part_files
+                for argument in ("--part-results", str(part_file))
+            ),
+        ]
+    )
+
+    # With no current build to compare with, the promotion part fails, which
+    # the contract doesn't read: upload takes a build whose own checks passed.
+    assert exit_code == 1
+    report = _json(folder / "verification_report.json")
+    assert report["groups"]["build"]["verdict"] == "passed"
+    assert report["groups"]["promotion"]["verdict"] == "failed"
+    # Listed, the two files are what the contract checks the build's checks
+    # by, in place of the older files.
+    listed = {
+        entry["path"]
+        for entry in _json(folder / "release_manifest.json")["artifacts"].values()
+    }
+    assert set(WRITTEN) <= listed
+    assert _contract_failures(folder) == []
