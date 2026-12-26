@@ -143,9 +143,13 @@ class VerificationReportV1(DiagnosticsModel):
 
     ``build_commit`` is the commit the build was made at, and
     ``verification_commit`` the commit of the code that verified it.
-    ``release_candidate`` is true exactly when every part of the build's check
-    results is a release candidate. ``reduced_parts`` gives each reduced part's
-    reduction, and is empty when no part is reduced.
+    ``release_candidate`` is true exactly when the release's deciding part ran
+    as a release candidate and no part is reduced:
+    :func:`~microcosm.diagnostics.check_constants.report_release_candidate`
+    gives it, and names each release's deciding part. Parts that never run as
+    a release candidate, such as the US national build's ``pool``, don't
+    decide it. ``reduced_parts`` gives each reduced part's reduction, and is
+    empty when no part is reduced.
     """
 
     schema_version: Literal[1]

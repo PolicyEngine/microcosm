@@ -47,10 +47,12 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import NamedTuple
 
 from pydantic import ValidationError
 
+from microcosm.build.check_run import recorded_part_policy
 from microcosm.build.staging_v2 import (
     StagingContractError,
     disabled_staging_delivery,
@@ -720,6 +722,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             "error: release-candidate pre-flight failed:\n"
             + "\n".join(f"  - {f}" for f in failures)
         )
+    check_parts = _recorded_check_parts(candidate_dir, manifest, preflight)
     diagnostics = _load_json(diagnostics_path, label="calibration diagnostics")
     full_report = _load_json(full_report_path, label="full gate report")
     if full_report.get("kind") != "uk_full_gate_report":
@@ -798,9 +801,44 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
                 ),
             },
             allow_missing_staging=args.allow_missing_staging,
+            check_parts=check_parts,
         )
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
+
+
+def _recorded_check_parts(
+    candidate_dir: Path, manifest: Mapping[str, object], preflight: ModuleType
+) -> dict[str, str]:
+    """Each part's policy digest, as its own part file records it: the four
+    build parts' files the candidate manifest lists, which the build wrote
+    and may have written at an earlier commit, and ``local_release``'s, which
+    the pre-flight just wrote. The build manifest records them as
+    ``code.check_parts`` (tracker task 2.1 · 6); the assembler computes none
+    from its own checkout.
+    """
+
+    outputs = _mapping(manifest.get("outputs"), "manifest.outputs")
+    part_files = []
+    for part in preflight.BUILD_CHECK_PARTS:
+        record = _mapping(
+            outputs.get(f"{part}_check_results"),
+            f"manifest.outputs.{part}_check_results",
+        )
+        part_path = Path(str(record.get("path") or ""))
+        if not part_path.is_absolute():
+            part_path = candidate_dir / part_path
+        part_files.append((part, part_path))
+    part_files.append(
+        (preflight.LOCAL_RELEASE_PART, candidate_dir / preflight.LOCAL_RELEASE_RESULTS)
+    )
+    check_parts: dict[str, str] = {}
+    for part, part_path in part_files:
+        try:
+            _, check_parts[part] = recorded_part_policy(part_path, part=part)
+        except ValueError as error:
+            raise SystemExit(f"error: the {part} part file: {error}") from error
+    return check_parts
 
 
 def _stage_and_finalize(
@@ -821,6 +859,7 @@ def _stage_and_finalize(
     logbook_row: Mapping[str, object],
     source_paths: Mapping[str, Path],
     allow_missing_staging: bool = False,
+    check_parts: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     created_at = datetime.now(UTC).isoformat()
     release_dir = staging_parent / UK_DENSE_RELEASE_ID
@@ -987,6 +1026,7 @@ def _stage_and_finalize(
             "git_commit": code_pin,
             "git_dirty": git_dirty,
             "git_dirty_measured": git_dirty is not None,
+            **({"check_parts": dict(check_parts)} if check_parts is not None else {}),
         },
         "runtime": dict(runtime),
         "dataset": {

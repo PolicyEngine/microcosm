@@ -23438,6 +23438,7 @@ def _build_record_fixture(
     staging_settings=None,
     stage_resource_use=None,
     sample=None,
+    check_parts=None,
 ) -> tuple[Path, dict]:
     """A minimal finished build: the files certification reads, and its record.
 
@@ -23552,6 +23553,7 @@ def _build_record_fixture(
             else {}
         ),
         **({"sample": sample} if sample is not None else {}),
+        **({"check_parts": check_parts} if check_parts is not None else {}),
     )
     path = builder._write_us_build_record(release_root, payload)
     return path, payload
@@ -23671,6 +23673,172 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
         "input_coverage",
         "stored_inputs",
     }
+
+
+def _us_part_file(part_path: Path, part: str, policy_sha256: str) -> None:
+    """A US part file of one finished part that ran no stage."""
+
+    from microcosm.build.check_run import checks_file_record
+
+    part_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "kind": "microcosm_check_results",
+                "country": "us",
+                "parts": [
+                    {
+                        "part": part,
+                        "checks_file": checks_file_record("us"),
+                        "run": {
+                            "release_candidate": True,
+                            "reduced_build": None,
+                            "synthetic_smoke": False,
+                            "mode": "skip",
+                            "conditions": {},
+                            "waivers": {},
+                            "policy_sha256": policy_sha256,
+                        },
+                        "finished": True,
+                        "stopped_at": None,
+                        "stages": [],
+                    }
+                ],
+            }
+        )
+    )
+
+
+def test_us_certification_records_each_part_s_own_digest(tmp_path: Path) -> None:
+    """Tracker task 2.1 · 6: the build record names the ``national`` part's
+    policy digest, as the part's own file records it, and certification adds
+    ``national_release``'s from the file its own part writes, so the build
+    manifest names both; a record from an older build names none, and its
+    manifest names none, as before."""
+    builder = _load_builder_module()
+    national = "a" * 64
+    path, payload = _build_record_fixture(
+        builder, tmp_path / "with", check_parts={"national": national}
+    )
+    older_path, older_payload = _build_record_fixture(builder, tmp_path / "older")
+
+    record = builder._read_us_build_record(path)
+    older = builder._read_us_build_record(older_path)
+    assert payload["check_parts"] == {"national": national}
+    assert record.check_parts == {"national": national}
+    assert "check_parts" not in older_payload
+    assert older.check_parts is None
+
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    _us_part_file(
+        release_dir / "national_release.check_results.json",
+        "national_release",
+        "b" * 64,
+    )
+    assert builder._certified_check_parts(record, release_dir) == {
+        "national": national,
+        "national_release": "b" * 64,
+    }
+    assert builder._certified_check_parts(older, release_dir) is None
+
+    (manifests,) = _calls_named(
+        _builder_function(builder, "_certify_us_build"), "_build_manifests"
+    )
+    assert "check_parts" in {keyword.arg for keyword in manifests.keywords}
+    (record_call,) = _calls_named(
+        _builder_function(builder, "_main"), "_us_build_record"
+    )
+    assert "check_parts" in {keyword.arg for keyword in record_call.keywords}
+
+
+def test_the_build_reads_the_national_part_s_digest_from_its_own_file(
+    tmp_path: Path,
+) -> None:
+    builder = _load_builder_module()
+    args = SimpleNamespace(out=tmp_path)
+    _us_part_file(builder._national_check_results_path(args), "national", "c" * 64)
+
+    assert builder._built_check_parts(args) == {"national": "c" * 64}
+
+
+@pytest.mark.parametrize(
+    "check_parts",
+    [
+        pytest.param({"national": "a" * 64, "national_release": "b" * 64}, id="given"),
+        pytest.param(None, id="older_build"),
+    ],
+)
+def test_build_manifests_writes_the_check_parts_beside_the_commit(
+    monkeypatch, tmp_path: Path, check_parts
+) -> None:
+    builder = _load_builder_module()
+    monkeypatch.setattr(
+        builder,
+        "_runtime_versions",
+        lambda: {
+            "python": "3.14.0",
+            "microcosm-data": "0.1.0",
+            "policyengine-core": "3.26.11",
+            "policyengine-us": "1.729.0",
+        },
+    )
+    monkeypatch.setattr(
+        builder,
+        "_git_output",
+        lambda *args: "d" * 40 if args == ("rev-parse", "HEAD") else "",
+    )
+    for release_check in (
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        monkeypatch.setattr(builder, release_check, lambda *args, **kwargs: [])
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    (artifact_root / builder.DATASET_FILENAME).write_bytes(b"h5")
+    (artifact_root / builder.CALIBRATION_FILENAME).write_bytes(b"npz")
+    for name in (
+        "calibration_diagnostics.json",
+        "us_source_coverage.json",
+        "us_ssi_take_up.json",
+    ):
+        (release_dir / name).write_text(json.dumps({"fixture": name}))
+
+    class Registry:
+        version = "registry-v1"
+
+        def __len__(self) -> int:
+            return 1
+
+    builder._build_manifests(
+        release_id="populace-us-2024-test-build",
+        release_dir=release_dir,
+        artifact_root=artifact_root,
+        result=SimpleNamespace(
+            initial_loss=2.0, final_loss=1.0, fraction_within_10pct=1.0
+        ),
+        target_surface={"sha256": "e" * 64, "n_targets": 1},
+        registry=Registry(),
+        dropped={"dropped_target_names": []},
+        target_profile_gate=builder.GateResult(
+            name="target_profile_coverage",
+            passed=True,
+            details={"requirements_checked": 1},
+        ),
+        staging=builder._staging_manifest_block(None),
+        **({"check_parts": check_parts} if check_parts is not None else {}),
+    )
+
+    code = json.loads((release_dir / "build_manifest.json").read_text())["code"]
+    assert code["git_commit"] == "d" * 40
+    if check_parts is None:
+        assert "check_parts" not in code
+    else:
+        assert code["check_parts"] == check_parts
 
 
 def test_a_moved_build_certifies_in_place(tmp_path: Path) -> None:

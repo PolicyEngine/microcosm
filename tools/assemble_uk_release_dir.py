@@ -41,6 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
+from microcosm.build.check_run import recorded_part_policy
 from microcosm.build.staging_v2 import (
     StagingContractError,
     validate_staging_delivery,
@@ -156,6 +157,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             f"--candidate-h5 was {args.candidate_h5.name}"
         )
     _refuse_non_release_smoke_spine(args.spine_h5)
+    check_parts = _recorded_check_parts(args.check_results)
     certification_bytes = args.certification_json.read_bytes()
     certification = _load_json_bytes(certification_bytes, label="--certification-json")
     _require_equal(
@@ -459,10 +461,37 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             spine_report_path=spine_report_path,
             staging_delivery=staging_delivery,
             spi_marker=spi_marker,
+            check_parts=check_parts,
         )
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
         calibration_path.unlink(missing_ok=True)
+
+
+def _recorded_check_parts(part_files: list[Path]) -> dict[str, str] | None:
+    """Each ``--check-results`` file's one finished part, by name, with the
+    policy digest it records, in the order given; None when none is given,
+    as for a build made before the part files existed.
+
+    The build manifest records them as ``code.check_parts`` (tracker task
+    2.1 · 6), and the release contract compares the build's
+    ``check_results.json`` with them.
+    """
+
+    if not part_files:
+        return None
+    check_parts: dict[str, str] = {}
+    for part_file in part_files:
+        try:
+            part, policy_sha256 = recorded_part_policy(part_file)
+        except ValueError as error:
+            raise SystemExit(f"error: --check-results {error}") from error
+        if part in check_parts:
+            raise SystemExit(
+                f"error: --check-results names two files of part {part!r}."
+            )
+        check_parts[part] = policy_sha256
+    return check_parts
 
 
 def uk_national_release_manifests(
@@ -483,6 +512,7 @@ def uk_national_release_manifests(
     spi_marker: Mapping[str, object],
     created_at: str,
     publisher_labels: Mapping[str, str],
+    check_parts: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Return the national release build's build and release manifests.
 
@@ -490,7 +520,9 @@ def uk_national_release_manifests(
     documents, and ``tools/generate_release_contract_fixtures.py`` writes the
     release-contract golden fixtures (docs/release-contract.md, C1) with this
     same function, so a change to either manifest's shape is a change to those
-    fixtures.
+    fixtures. ``check_parts``, when given, is each part's policy digest as its
+    own part file records it, which the build manifest records beside the
+    build's commit (``code.check_parts``).
     """
 
     # The build is the calibration attempt: both manifests name it, and the
@@ -502,6 +534,7 @@ def uk_national_release_manifests(
             "repository": "PolicyEngine/microcosm",
             "git_commit": code_pin,
             "git_dirty": False,
+            **({"check_parts": dict(check_parts)} if check_parts is not None else {}),
         },
         "build_sha": code_pin[:7],
         "runtime": dict(runtime),
@@ -636,6 +669,7 @@ def _stage_and_finalize(
     spine_report_path: Path,
     staging_delivery: Mapping[str, object],
     spi_marker: Mapping[str, object],
+    check_parts: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     np.savez(
         calibration_path,
@@ -663,6 +697,7 @@ def _stage_and_finalize(
         staging_delivery=staging_delivery,
         spi_marker=spi_marker,
         created_at=created_at,
+        check_parts=check_parts,
         publisher_labels=_uk_publisher_labels(),
     )
     build_manifest_path = release_dir / "build_manifest.json"
@@ -772,6 +807,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--score-receipt", required=True, type=Path)
     parser.add_argument("--reform-validation-json", required=True, type=Path)
     parser.add_argument("--out-dir", type=Path, default=Path("releases"))
+    parser.add_argument(
+        "--check-results",
+        action="append",
+        default=[],
+        type=Path,
+        metavar="PART_FILE",
+        help=(
+            "a part file of the build's check results; give it once for each "
+            "part the build and its certification wrote, and build_manifest.json "
+            "records each part's policy digest (code.check_parts)"
+        ),
+    )
     parser.add_argument(
         "--runtime-version",
         action="append",

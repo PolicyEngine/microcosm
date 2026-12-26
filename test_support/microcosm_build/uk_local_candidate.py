@@ -119,8 +119,10 @@ def part_file_document(
     release_candidate: bool = True,
     mode: str = "enforce",
     stopped_at: str | None = None,
+    policy_sha256: str = "0" * 64,
 ) -> dict:
-    """A finished UK part file whose stages all passed.
+    """A finished UK part file whose stages all passed, run under the policy
+    ``policy_sha256`` names.
 
     ``stopped_at`` names a stage that blocked instead, with one failed
     release-blocking outcome, and leaves the later stages unreached; a
@@ -178,7 +180,7 @@ def part_file_document(
                     "mode": mode,
                     "conditions": uk_conditions_holding(gates) or {},
                     "waivers": {},
-                    "policy_sha256": "0" * 64,
+                    "policy_sha256": policy_sha256,
                 },
                 "finished": True,
                 "stopped_at": stopped_at,
@@ -293,10 +295,16 @@ def part_file_from_outcomes(
     }
 
 
-def write_build_part_files(candidate_dir: Path, *, stem: str) -> dict[str, dict]:
+def write_build_part_files(
+    candidate_dir: Path,
+    *,
+    stem: str,
+    policy_digests: dict[str, str] | None = None,
+) -> dict[str, dict]:
     """Write the build's four passed part files as
-    ``<candidate_dir>/<stem>.<part>.check_results.json`` and return the
-    manifest's ``outputs`` records of them, keyed ``<part>_check_results``."""
+    ``<candidate_dir>/<stem>.<part>.check_results.json``, each part under the
+    policy digest ``policy_digests`` gives it, and return the manifest's
+    ``outputs`` records of them, keyed ``<part>_check_results``."""
 
     import hashlib
     import json
@@ -304,7 +312,10 @@ def write_build_part_files(candidate_dir: Path, *, stem: str) -> dict[str, dict]
     records: dict[str, dict] = {}
     for part in BUILD_CHECK_PARTS:
         part_path = candidate_dir / f"{stem}.{part}.check_results.json"
-        content = json.dumps(part_file_document(part), indent=2).encode("utf-8")
+        document = part_file_document(
+            part, **({"policy_sha256": policy_digests[part]} if policy_digests else {})
+        )
+        content = json.dumps(document, indent=2).encode("utf-8")
         part_path.write_bytes(content)
         records[f"{part}_check_results"] = {
             "path": str(part_path),
