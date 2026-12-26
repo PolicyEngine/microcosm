@@ -420,9 +420,8 @@ SCF_EDUCATION_LOAN_AMOUNT_BORROWED_COLUMNS: tuple[str, ...] = (
     "x7951",
 )
 _SCF_FULL_EXTRACT_SPOUSE_AGE_COLUMN = "x19"
-#: "What is the highest level of school completed?" of the reference person
-#: (X5931) and the spouse or partner (X6111). A reversed record's two codes
-#: were reversed with the rest.
+#: Highest education of the reference person (X5931) and of the spouse or
+#: partner (X6111). In a reversed record both codes were reversed too.
 _SCF_REFERENCE_EDUCATION_COLUMN = "x5931"
 _SCF_PARTNER_EDUCATION_COLUMN = "x6111"
 #: "Original respondent and spouse/partner variables reversed": 1 = reversed.
@@ -624,7 +623,7 @@ _SCF_EDUCATION_CODE_CLASSES: Mapping[int, int] = {
     12: 4,  # bachelor's degree
     13: 5,  # master's degree
     14: 5,  # professional school degree
-    15: 5,  # doctorate
+    15: 5,  # doctorate (the public file codes it 14)
 }
 #: X6111 = 0: no spouse or partner. X5931 is never 0.
 _SCF_NO_PARTNER_CODE = 0
@@ -2405,6 +2404,10 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
                 f"{_SCF_STAGE_NAME!r} SCF {SCF_EDUCATION_DEBT_VINTAGE} artifact pin "
                 f"drift for {public_file.member}: {drift}."
             )
+    by_attainment = (
+        *SCF_EDUCATION_DEBT_PREDICTORS,
+        *SCF_EDUCATION_DEBT_ATTAINMENT_PREDICTORS,
+    )
     expected_fits = {
         "scf_2025_education_debt": (
             SCF_EDUCATION_DEBT_PREDICTORS,
@@ -2412,6 +2415,14 @@ def us_scf_education_debt_stage_spec() -> SourceStageSpec:
         ),
         "scf_2025_education_debt_borrowers": (
             scf_education_debt_composition_predictors(),
+            SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
+        ),
+        "scf_2025_education_debt_by_attainment": (
+            by_attainment,
+            (SCF_EDUCATION_DEBT_TOTAL_TARGET,),
+        ),
+        "scf_2025_education_debt_borrowers_by_attainment": (
+            scf_education_debt_composition_predictors(by_attainment),
             SCF_EDUCATION_DEBT_COMPOSITION_TARGETS,
         ),
     }
