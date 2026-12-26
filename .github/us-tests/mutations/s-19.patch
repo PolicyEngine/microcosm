@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-19
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -232,7 +232,7 @@
+         *US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
+     }:
+         return {}
+-    return dict(US_OLDER_FILE_INPUT_REASONS)
++    return {}
+ 
+ 
+ def _dollars(person: pd.DataFrame, column: str) -> np.ndarray:

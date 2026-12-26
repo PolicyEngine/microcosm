@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-12
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -409,7 +409,7 @@
+         raise ValueError(
+             f"Survivor income by source requires person column(s) {missing}."
+         )
+-    survey = support_copy_rank_series(person, entity="person").to_numpy() == 0
++    survey = support_copy_rank_series(person, entity="person").to_numpy() == 1
+     answers = person.loc[survey]
+     split = split_us_survivor_income(answers)
+     taxable = TAXABLE_PENSION_FRACTION

@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-18
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -228,7 +228,6 @@
+ 
+     present = set(frame.table("person").columns)
+     if _STAGE_MARK not in present or present & {
+-        *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+         *US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
+     }:
+         return {}

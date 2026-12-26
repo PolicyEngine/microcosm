@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-21
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -306,9 +306,7 @@
+         US_FINANCIAL_ASSISTANCE_INPUT: _dollars(
+             person, US_FINANCIAL_ASSISTANCE_SOURCE_COLUMN
+         ),
+-        US_SURVIVOR_BENEFITS_INPUT: split_us_survivor_income(person)[
+-            _BENEFITS
+-        ].to_numpy(dtype=np.float64),
++        US_SURVIVOR_BENEFITS_INPUT: _dollars(person, _TOTAL),
+     }
+ 
+ 

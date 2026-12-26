@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_support_base_builder.py
+# rule: s-34
+--- a/tools/build_us_puf_support_base.py
++++ b/tools/build_us_puf_support_base.py
+@@ -2965,7 +2965,6 @@
+         )
+     imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
+     survivor_income: dict[str, object] = {}
+-    imputed = with_us_survivor_income_by_source(imputed, diagnostics=survivor_income)
+     _observe_frame_boundary(boundary_observer, "qrf_finalization", imputed)
+     imputed, capital_gains_tail_transfer = _capital_gains_tail_transfer_stage(
+         args,

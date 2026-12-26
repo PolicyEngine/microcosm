@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_asec_census_person_columns.py packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-32
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/asec_census_person_columns.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/asec_census_person_columns.py
+@@ -233,7 +233,7 @@
+     "US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS"
+ )
+ #: ``SUR_SC1`` and ``SUR_SC2``: 0 = none or not in universe, 1--10 the source.
+-_SURVIVOR_SOURCE_CODES = frozenset(range(11))
++_SURVIVOR_SOURCE_CODES = frozenset(range(10))
+ 
+ _HEALTH_COVERAGE_READER = (
+     "microcosm.build.us_runtime.cps_carried._fill_health_coverage_inputs"

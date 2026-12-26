@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_battery_bindings.py packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-40
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/battery_bindings.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/battery_bindings.py
+@@ -437,7 +437,7 @@
+                 **{
+                     argument: given
+                     for argument, reference in spec.frame_arguments.items()
+-                    if (given := self._resolve(reference)(context.frame)) is not None
++                    if (given := self._resolve(reference)(context.frame)) is not Ellipsis
+                 },
+                 **{
+                     key: _routed(declared[key])

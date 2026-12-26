@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-05
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -148,7 +148,7 @@
+     }
+ )
+ #: The code that pays from the federal civil service, as ``PEN_SC`` code 3 does.
+-_FEDERAL_CODE = 2
++_FEDERAL_CODE = 3
+ #: The code an amount without one counts as: "Other or don't know".
+ _UNKNOWN_CODE = 10
+ 

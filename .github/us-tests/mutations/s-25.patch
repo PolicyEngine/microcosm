@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-25
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/release_input_coverage.py
+@@ -1290,7 +1290,7 @@
+         for column, reason in us_inputs_older_files_lack(frame).items()
+         if column in manifest.required_columns
+     }
+-    required = manifest.required_columns - built_before.keys()
++    required = manifest.required_columns
+     reviewed = {**manifest.reviewed_exclusions, **built_before}
+     present_values = _coverage_present_values(frame, required | set(reviewed))
+     degenerate, no_observed = _degenerate_columns(present_values, engine)

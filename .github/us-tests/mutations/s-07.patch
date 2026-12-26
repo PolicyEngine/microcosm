@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py
+# rule: s-07
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -288,7 +288,6 @@
+                 parts[meaning.kind] += np.where(source == value, amount, 0.0)
+         parts[_FEDERAL] += np.where(source == _FEDERAL_CODE, amount, 0.0)
+     # Money the two sources don't account for is of an unknown source too.
+-    parts[_BENEFITS] += np.maximum(total - told, 0.0)
+     return pd.DataFrame(parts, index=person.index)
+ 
+ 
