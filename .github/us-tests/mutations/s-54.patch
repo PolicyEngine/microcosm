@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py packages/microcosm-build/tests/engine_free/us/test_us_eligibility_inputs.py
+# rule: s-54
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -332,7 +332,7 @@
+         return frozenset()
+     nobody = set()
+     for column, reported in derive_us_survivor_and_assistance_inputs(person).items():
+-        if column in person.columns and not reported.any():
++        if column in person.columns:
+             values = pd.to_numeric(person[column], errors="coerce").to_numpy(
+                 dtype=np.float64, na_value=np.nan
+             )

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py packages/microcosm-build/tests/engine_free/us/test_us_eligibility_inputs.py
+# rule: s-53
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -336,7 +336,7 @@
+             values = pd.to_numeric(person[column], errors="coerce").to_numpy(
+                 dtype=np.float64, na_value=np.nan
+             )
+-            if (values == 0.0).all():
++            if True:
+                 nobody.add(column)
+     return frozenset(nobody)
+ 

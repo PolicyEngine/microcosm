@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_income.py packages/microcosm-build/tests/engine_free/us/test_us_eligibility_inputs.py
+# rule: s-52
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/survivor_income.py
+@@ -328,8 +328,6 @@
+     """
+ 
+     person = frame.table("person")
+-    if not set(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS) <= set(person.columns):
+-        return frozenset()
+     nobody = set()
+     for column, reported in derive_us_survivor_and_assistance_inputs(person).items():
+         if column in person.columns and not reported.any():
