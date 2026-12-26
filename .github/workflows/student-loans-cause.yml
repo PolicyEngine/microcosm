@@ -1,0 +1,34 @@
+name: Student loans, the cause (test copy)
+
+# Test-only: draw the student loans of microcosm#1073 once more with the same
+# seeds and split the excess without college into its two parts. Never merged.
+on:
+  push:
+    branches: ["us-tests-student-loans-cause-*"]
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  UV_MANAGED_PYTHON: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cause:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked --python 3.13
+      - run: uv run --no-sync python -u .github/us-tests/split_excess.py
