@@ -24,7 +24,8 @@ were written before anybody had seen a result, and they stay as they are.
 few families. So it prints verdicts, hashes, errors against the survey and
 distances in the survey's standard errors (SE), and no share or dollar by
 education. For the arms without education it prints only whether they miss a
-limit of the main measures. ``--private-table PATH`` writes every figure, the
+limit of the main measures, and for a few side rows only whether they are
+flagged (``flag_only_rows``). ``--private-table PATH`` writes every figure, the
 shares included, to a file.
 
 **People** are reference persons, and spouses or partners who are there, at the
@@ -477,6 +478,25 @@ def side_flags(errors: Mapping[str, Sequence[Mapping[str, float]]]) -> list[str]
     return flagged
 
 
+def flag_only_rows() -> tuple[str, ...]:
+    """Side rows whose errors stay in the private table.
+
+    A reader could work a share by education out of them, so the log says only
+    whether they are flagged.
+    """
+
+    groups = _attainment_groups()
+    (bachelors,) = groups["bachelors"]
+    return (
+        "graduate share of own dollars, survey as it is (pp)",
+        *(
+            f"has a graduate share, {label} (pp)"
+            for label, numbers in groups.items()
+            if max(numbers) < bachelors
+        ),
+    )
+
+
 def holdout(
     donor: pd.DataFrame,
     *,
@@ -533,6 +553,8 @@ def holdout(
         row = "  ".join(
             f"{arm} {np.mean([e[name] for e in errors[arm]]):+.3f}" for arm in ARMS
         )
+        if name in flag_only_rows():
+            row = "errors in the private table"
         print(f"  {name}: {row}{'  FLAG' if name in flagged else ''}")
     print("\nFor information, new against the survey, in standard errors:")
     main = set(away["new"])

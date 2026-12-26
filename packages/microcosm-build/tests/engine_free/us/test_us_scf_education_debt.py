@@ -2309,6 +2309,29 @@ def test_the_holdout_judges_the_mean_of_its_seeds(check, monkeypatch) -> None:
     )
 
 
+def test_the_log_keeps_shares_by_education_out(check, monkeypatch, capsys) -> None:
+    _, table = _holdout_of_two_seeds(check, monkeypatch)
+    log = capsys.readouterr().out
+    side = log.partition("\nSide measures")[2].partition("\nFor information")[0]
+    rows = dict(line.strip().rsplit(": ", 1) for line in side.splitlines()[1:] if line)
+    assert set(rows) == set(table["side_errors"]["new"][0])
+    without_errors = {name for name, row in rows.items() if "today" not in row}
+    share = "has a graduate share"
+    assert without_errors == {
+        "graduate share of own dollars, survey as it is (pp)",
+        f"{share}, no_college (pp)",
+        f"{share}, some_college_or_associates (pp)",
+    }
+    assert not any(c.isdigit() for name in without_errors for c in rows[name])
+    flagged = {name for name, row in rows.items() if row.endswith("  FLAG")}
+    assert flagged == set(table["side_flags"])
+    # The observed shares themselves are nowhere in the log.
+    for label in ("no_college", "some_college_or_associates"):
+        observed = 100 * table["survey"][f"{share}, {label}"]
+        assert observed > 1
+        assert f"{-observed:+.3f}" not in log
+
+
 def test_the_holdout_check_runs_to_its_verdict(check, capsys) -> None:
     verdict, table = check.holdout(_full_survey(), seeds=(1,), folds=2, n_estimators=3)
     log = capsys.readouterr().out
