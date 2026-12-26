@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: an adult child with some college and no degree is not preferred
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/scf_education_debt.py
+@@ -2225,7 +2225,7 @@
+             person,
+             recipients.head_position,
+             recipients.spouse_position,
+-            preferred=classes >= _SOME_COLLEGE_CLASS,
++            preferred=classes > _SOME_COLLEGE_CLASS,
+         )
+     drawn = draw_scf_education_debt_households(
+         features,

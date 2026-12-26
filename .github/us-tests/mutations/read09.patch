@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_scf_education_debt.py
+# rule: the hold-out judges the first seed instead of the mean
+diff --git a/experiments/check_1073_loans_by_attainment.py b/experiments/check_1073_loans_by_attainment.py
+--- a/experiments/check_1073_loans_by_attainment.py
++++ b/experiments/check_1073_loans_by_attainment.py
+@@ -510,7 +510,7 @@
+                 loans += int((drawn[SCF_EDUCATION_DEBT_TOTAL_TARGET] > 0).sum())
+             print(f"drawn: seed {seed}, {arm}", flush=True)
+     means = {
+-        arm: {name: float(np.mean([row[name] for row in rows])) for name in survey}
++        arm: {name: float(rows[0][name]) for name in survey}
+         for arm, rows in by_seed.items()
+     }
+     away = {arm: distances(means[arm], survey, se) for arm in ARMS}
