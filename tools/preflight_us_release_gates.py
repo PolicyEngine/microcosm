@@ -34,10 +34,16 @@ batched pre-export gate report — but only after a full calibration, because it
 grades the calibrated export frame. This is the same verdict on the pool, in
 seconds, before the solve.
 
+``--checks`` sets how the run treats its checks. ``enforce``, the default,
+grades every check and refuses a base pool whose own checks failed (status
+``gate_failed``); ``report`` grades every check and reads such a pool, showing
+its red verdict; ``skip`` loads nothing, grades every check SKIPPED and exits 0.
+
 Exit code: 1 on any static-check FAIL, 2 on static AT-RISK only, 0 clean. A
 carried red base-pool battery is human-review evidence and does not by itself
 change that exit code. When ``--release-manifest`` is supplied, its base-pool
-receipt must exactly match the pool authenticated by this preflight.
+receipt must exactly match the pool authenticated by this preflight (a run
+that skips its checks authenticates nothing and compares nothing).
 """
 
 from __future__ import annotations
@@ -61,8 +67,11 @@ from microcosm.build.us_runtime.release_gate_preflight import (  # noqa: E402
     MAX_REPORTED_SPM_UNITS_HARD_CAP,
     run_preflight,
 )
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES  # noqa: E402
 
-_ALLOW_GATE_FAILED_BASE_POOL_FLAG = "--allow-gate-failed-base-pool"
+#: The receipt key a release manifest made before 2.1 · 4 carries: the
+#: build's --allow-gate-failed-base-pool opt-in, which went with the option.
+_RECEIPT_KEY_OF_THE_REMOVED_OPT_IN = "allow_gate_failed_base_pool"
 _CARRIED_BATTERY_PAYLOAD_KEY = "carried_base_pool_agreement_battery"
 _NEW_LINEAGE_FLAG = "--new-lineage"
 _SELECTION_SOURCE_MANIFEST_FLAG = "--selection-source-manifest"
@@ -115,13 +124,19 @@ def _carried_base_pool_battery(
     *,
     path: Path,
 ) -> dict[str, object] | None:
-    """Validate the non-blocking red verdict carried by one pool receipt."""
+    """Validate the non-blocking red verdict carried by one pool receipt.
+
+    A release built on a pool whose own checks failed carries the pool's red
+    verdict in its receipt. A receipt made before 2.1 · 4 also records the
+    build's opt-in (``allow_gate_failed_base_pool: true``); one made since
+    records none, because the build's ``--checks`` mode decides it.
+    """
 
     if base_pool is None:
         return None
     agreement_gate_reference = base_pool.get("agreement_gate_reference")
     carries_gate_failed_override = (
-        base_pool.get("allow_gate_failed_base_pool") is True
+        base_pool.get(_RECEIPT_KEY_OF_THE_REMOVED_OPT_IN) is True
         or base_pool.get("status") == "gate_failed"
         or (
             isinstance(agreement_gate_reference, dict)
@@ -134,7 +149,7 @@ def _carried_base_pool_battery(
         base_pool.get("artifact_kind") != US_MULTISPINE_POOL_H5_ARTIFACT_KIND
         or base_pool.get("status") != "gate_failed"
         or base_pool.get("simulation_ready") is not False
-        or base_pool.get("allow_gate_failed_base_pool") is not True
+        or base_pool.get(_RECEIPT_KEY_OF_THE_REMOVED_OPT_IN, True) is not True
     ):
         raise ValueError(
             f"Release manifest {path} has an incoherent gate-failed base-pool "
@@ -206,8 +221,6 @@ def _carried_base_pool_battery(
         "battery_status": "red",
         "pool_status": "gate_failed",
         "simulation_ready": False,
-        "allow_gate_failed_base_pool": True,
-        "flag": _ALLOW_GATE_FAILED_BASE_POOL_FLAG,
         "gates_json_sha256": gates_json_sha256,
         "failure_count": failure_count,
         "failures": [dict(failure) for failure in failures],
@@ -247,8 +260,18 @@ def _require_matching_release_base_pool(
     *,
     path: Path,
 ) -> None:
-    """Bind a release manifest to the exact pool preflight authenticated."""
+    """Bind a release manifest to the exact pool preflight authenticated.
 
+    The manifest's receipt is compared without the opt-in key a release made
+    before 2.1 · 4 records, which this preflight's receipt no longer has.
+    """
+
+    if carried is not None:
+        carried = {
+            key: value
+            for key, value in carried.items()
+            if key != _RECEIPT_KEY_OF_THE_REMOVED_OPT_IN
+        }
     if authenticated != carried:
         raise ValueError(
             f"Release manifest {path} base_pool does not exactly match "
@@ -263,7 +286,6 @@ def _carried_battery_banner(carried: dict[str, object]) -> str:
         "=" * 72,
         f"CARRIED BASE-POOL AGREEMENT BATTERY: RED — {count} {noun}",
         "Pool status: gate_failed; simulation_ready: false",
-        f"Build opt-in used: {carried['flag']}",
         f"Pool gates JSON SHA-256: {carried['gates_json_sha256']}",
         "Publication decision: HUMAN REVIEW REQUIRED",
         "This carried verdict does not alter the preflight exit code.",
@@ -320,12 +342,15 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         help="Base pool H5 (read-only).",
     )
     parser.add_argument(
-        "--allow-gate-failed-base-pool",
-        action="store_true",
+        "--checks",
+        choices=CHECK_GROUP_MODES,
+        default="enforce",
         help=(
-            "Allow an authenticated current stacked --base-h5 pool whose "
-            "terminal battery is red. The verdict is displayed prominently "
-            "but does not itself determine the preflight exit code."
+            "How the run treats its checks. enforce (the default) grades "
+            "every check and refuses a --base-h5 pool whose own checks failed; "
+            "report grades every check and reads such a pool, showing its red "
+            "verdict without changing the exit code; skip loads nothing, "
+            "grades every check SKIPPED and exits 0."
         ),
     )
     parser.add_argument(
@@ -422,7 +447,11 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         "--json-out",
         type=Path,
         default=None,
-        help="Write the machine-readable report JSON to this path.",
+        help=(
+            "Write the machine-readable report JSON to this path, and the "
+            "release_check_preflight part's check results beside it, as "
+            "<stem>.check_results.json."
+        ),
     )
     return parser
 
@@ -443,9 +472,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.new_lineage and args.release_manifest is not None:
         _require_release_without_selection_source(args.release_manifest)
+    # A run that skips its checks authenticates no pool, so it neither reads
+    # nor compares the release manifest's receipt.
+    compares_the_release = args.release_manifest is not None and args.checks != "skip"
     release_base_pool = (
         _load_release_base_pool_receipt(args.release_manifest)
-        if args.release_manifest is not None
+        if compares_the_release
         else None
     )
     carried = (
@@ -453,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
             release_base_pool,
             path=args.release_manifest,
         )
-        if args.release_manifest is not None
+        if compares_the_release
         else None
     )
 
@@ -462,6 +494,11 @@ def main(argv: list[str] | None = None) -> int:
     except (TypeError, ValueError):
         target_period = args.target_period
 
+    check_results_path = (
+        None
+        if args.json_out is None
+        else args.json_out.with_name(f"{args.json_out.stem}.check_results.json")
+    )
     report = run_preflight(
         base_h5=args.base_h5,
         selection_source_manifest=args.selection_source_manifest,
@@ -473,14 +510,15 @@ def main(argv: list[str] | None = None) -> int:
             args.congressional_district_vintage_crosswalk
         ),
         target_period=target_period,
-        allow_gate_failed_base_pool=args.allow_gate_failed_base_pool,
+        checks=args.checks,
+        check_results_path=check_results_path,
         **(
             {}
             if args.max_reported_spm_units is None
             else {"max_reported_spm_units": args.max_reported_spm_units}
         ),
     )
-    if args.release_manifest is not None:
+    if compares_the_release:
         _require_matching_release_base_pool(
             report.base_pool,
             release_base_pool,
@@ -496,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out is not None:
         args.json_out.write_text(json.dumps(payload, indent=2, sort_keys=False))
         print(f"\nWrote machine-readable report to {args.json_out}")
+        print(f"Wrote the checks' results to {check_results_path}")
     else:
         print("\n--- machine-readable report ---")
         print(json.dumps(payload, indent=2, sort_keys=False))

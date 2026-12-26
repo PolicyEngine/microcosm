@@ -4,7 +4,7 @@
 ``us_national_check_outcomes_before_stage_by_stage.json`` holds what the
 national tool's old runner decided for each national entry, in each of several
 cases, with the stand-in check functions of
-``test_support/microcosm_build/us_gate_shadow.py``, and what each place of the
+``test_support/microcosm_build/us_tool_checks.py``, and what each place of the
 build got back. These tests run the same cases through the tool's
 ``run_stage`` places, with the degraded-mode rule ``_main`` uses, and compare
 each entry's status, failure lines, details, reduced-build record, whether it
@@ -16,6 +16,15 @@ stop names a stage where it named a phase, and an entry without an outcome in a
 stage after the stop is ``unreached`` (not blocking) where it was
 ``evidence_absent``. Here that second change reaches one case: a full build
 that fails at its end and whose QRF tail register never loaded.
+
+Task 2.1 · 4 changed two things the recording cannot know. It added two
+entries (``us_national_ledger_feed_pin`` and
+``us_national_dollar_target_aging``), which the comparison leaves out: no
+case makes them fail, so each passes wherever its stage runs. And it removed
+the options that waived seven of the eight failures of ``waived_failures``,
+so that case keeps the one failure its remaining option,
+``--allow-unpinned-feed``, waives; the other seven entries are compared with
+the passing run.
 """
 
 from __future__ import annotations
@@ -29,12 +38,6 @@ import pytest
 from microcosm.build.check_run import StageBlockedError, current_check_run
 from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS
 from microcosm.diagnostics.check_results import CheckResultsV1
-from test_support.microcosm_build.us_gate_shadow import (
-    gate_namespace,
-    load_us_gate_tool,
-    stage_places_in_call_order,
-    stand_in_gates,
-)
 from test_support.microcosm_build.us_national_gate_battery import (
     NATIONAL_END_STAGE,
     NATIONAL_LAST_STAGE_BEFORE_THE_SOLVE,
@@ -49,6 +52,12 @@ from test_support.microcosm_build.us_national_gate_battery import (
     us_national_part_stages,
     waits_for_the_end,
 )
+from test_support.microcosm_build.us_tool_checks import (
+    gate_namespace,
+    load_us_gate_tool,
+    stage_places_in_call_order,
+    stand_in_gates,
+)
 
 _RECORDED = json.loads(
     (
@@ -57,7 +66,66 @@ _RECORDED = json.loads(
         / "us_national_check_outcomes_before_stage_by_stage.json"
     ).read_text()
 )
-_CASES = _RECORDED["cases"]
+#: The entries task 2.1 · 4 added after the recording.
+_ADDED_AFTER_THE_RECORDING = frozenset(
+    {"us_national_ledger_feed_pin", "us_national_dollar_target_aging"}
+)
+#: The waiver settings task 2.1 · 4 kept, and the entries each waives.
+_KEPT_WAIVERS = {
+    "allow_unpinned_feed": {
+        "us_national_ledger_feed_pin",
+        "us_national_esi_anchor_feed",
+    },
+    "allow_unaged_dollar_targets": {"us_national_dollar_target_aging"},
+}
+
+
+def _without_the_removed_waivers(case: dict) -> dict:
+    """``case`` as it runs since task 2.1 · 4 removed most waiver options: the
+    entries a removed option waived no longer fail, and its rows are the
+    passing run's."""
+
+    flags = case["settings"]["waiver_flags"]
+    kept = [flag for flag in flags if flag in _KEPT_WAIVERS]
+    if kept == flags:
+        return case
+    still_waived = set().union(*(_KEPT_WAIVERS[flag] for flag in kept))
+    dropped = {
+        entry_id
+        for entry_id, row in (case["entries"] or {}).items()
+        if row["waived"] and entry_id not in still_waived
+    }
+    settings = case["settings"]
+    return {
+        **case,
+        "settings": {
+            **settings,
+            "waiver_flags": kept,
+            "failing_entries": [
+                entry_id
+                for entry_id in settings["failing_entries"]
+                if entry_id not in dropped
+            ],
+        },
+        "entries": None
+        if case["entries"] is None
+        else {
+            entry_id: row
+            for entry_id, row in case["entries"].items()
+            if entry_id not in dropped
+        },
+        "places": {
+            entry_id: row
+            for entry_id, row in case["places"].items()
+            if entry_id not in dropped
+        },
+    }
+
+
+_CASES = {
+    name: _without_the_removed_waivers(case)
+    for name, case in _RECORDED["cases"].items()
+}
 _COMPARED = (
     "status",
     "failures",
@@ -105,13 +173,26 @@ _NEVER_DEGRADED = {
     "national.exact_k_puf_capital_gains_tail",
     "national.ssi_take_up_final",
     "national.ssi_take_up_delivery",
-    "national.exact_k_frozen_register_fit",
     "national.spm_composition",
     "national.stored_inputs",
 }
 #: The stages whose failure reaches the build's failure lines through the
 #: release checks, not at their place.
 _NO_LINE_AT_THE_PLACE = {"national.degenerate_input", "national.ecps_parity"}
+#: Entries added after the recording (2.1 · 5), for lines the tool wrote
+#: beside an entry's own, by the recorded entry the build reaches just before
+#: each: the old runner had no entry for them. Their stages run as the build
+#: runs them, waiting for the end, unless the build never reaches that entry
+#: (the register's stage, where the tail check's register never loads). Their
+#: stand-in checks pass, so they change no recorded outcome: each is passed
+#: where its stage ran, and decided as that entry where it did not.
+_ADDED_SINCE_THE_RECORDING = {
+    "us_national_medicaid_final_diagnostics": "us_national_ssi_take_up_delivery",
+    "us_national_medicaid_final_diagnostics_not_evaluated": (
+        "us_national_ssi_take_up_delivery"
+    ),
+    "us_national_qrf_tail_register_current": "us_national_qrf_tail_concentration",
+}
 
 
 @pytest.fixture
@@ -189,6 +270,14 @@ def _drive(release, settings: dict, run_arguments) -> dict:
     for stage in applying_stages(release._national_gate_conditions(run_arguments)):
         entry_ids = stage_entries(stage)
         if set(entry_ids) & set(settings["skipped_entries"]):
+            continue
+        if set(entry_ids) <= set(_ADDED_SINCE_THE_RECORDING):
+            if not {
+                _ADDED_SINCE_THE_RECORDING[entry_id] for entry_id in entry_ids
+            } & set(settings["skipped_entries"]):
+                release._national_stage(
+                    stage, stage_evidence(stage), decide_at=NATIONAL_END_STAGE
+                )
             continue
         evidence = stage_evidence(stage)
         degraded = bool(failures) and stage not in _NEVER_DEGRADED
@@ -289,6 +378,15 @@ def _expected_entries(case: str) -> dict[str, dict]:
     return expected
 
 
+def _leaving_out(entry_ids: list[str] | None, left_out: set[str]) -> list[str] | None:
+    """``entry_ids`` without those in ``left_out``; ``None`` where the run
+    never reached the end of the build."""
+
+    if entry_ids is None:
+        return None
+    return [entry_id for entry_id in entry_ids if entry_id not in left_out]
+
+
 def _now_unreached(case: str) -> set[str]:
     """The entries question 5's change makes ``unreached`` in ``case``."""
 
@@ -300,7 +398,11 @@ def _now_unreached(case: str) -> set[str]:
 
 
 def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None:
-    assert sorted(_RECORDED["passing"]["entries"]) == sorted(us_national_entries())
+    assert sorted(_RECORDED["passing"]["entries"]) == sorted(
+        set(us_national_entries())
+        - set(_ADDED_SINCE_THE_RECORDING)
+        - _ADDED_AFTER_THE_RECORDING
+    )
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
     assert set(_STOPPED_AT) <= set(_CASES)
@@ -328,6 +430,29 @@ def test_one_case_has_the_named_change_of_status() -> None:
     }
 
 
+def test_the_removed_waivers_change_one_case() -> None:
+    """Only ``waived_failures`` used a removed option to go on past a
+    failure; it keeps the failure the remaining option waives.
+    ``waived_check_that_crashes`` passed a removed option too, but a crash is
+    never waived, so it loses only the option."""
+
+    changed = {
+        name for name, case in _CASES.items() if case != _RECORDED["cases"][name]
+    }
+    assert changed == {"waived_failures", "waived_check_that_crashes"}
+    crashed = _RECORDED["cases"]["waived_check_that_crashes"]
+    assert _CASES["waived_check_that_crashes"] == {
+        **crashed,
+        "settings": {**crashed["settings"], "waiver_flags": []},
+    }
+    case = _CASES["waived_failures"]
+    assert case["settings"]["waiver_flags"] == ["allow_unpinned_feed"]
+    assert case["settings"]["failing_entries"] == ["us_national_esi_anchor_feed"]
+    assert {entry_id for entry_id, row in case["entries"].items() if row["waived"]} == {
+        "us_national_esi_anchor_feed"
+    }
+
+
 @pytest.mark.parametrize("case", sorted(_CASES))
 def test_each_entry_is_decided_as_the_old_runner_decided_it(
     tmp_path, monkeypatch, release, case
@@ -338,6 +463,13 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
     stand_in_gates(monkeypatch, NATIONAL_PART, release)
     release._open_national_check_run(run_arguments, release_id=NATIONAL_TEST_RELEASE_ID)
     driven = _drive(release, settings, run_arguments)
+
+    # The entries added after the recording pass wherever their places run.
+    for entry_id in _ADDED_AFTER_THE_RECORDING & set(driven["places"]):
+        row = driven["places"].pop(entry_id)
+        assert row["verdict"]["passed"] is True, entry_id
+        assert row["blocks"] is False, entry_id
+        assert row["error"] is None, entry_id
 
     # What each place got back, and the lines the build reports.
     passing = _RECORDED["passing"]["places"]
@@ -350,7 +482,10 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for entry_id, row in recorded["places"].items()
         if entry_id != "us_national_stored_inputs_written"
     }
-    assert driven["absent_evidence"] == recorded["absent_evidence"]
+    assert (
+        _leaving_out(driven["absent_evidence"], _ADDED_SINCE_THE_RECORDING)
+        == recorded["absent_evidence"]
+    )
     assert driven.get("release_checks") == recorded.get("release_checks")
     written = recorded["places"].get("us_national_stored_inputs_written")
     assert driven.get("written_file", []) == (
@@ -389,7 +524,21 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
-    assert decided == _expected_entries(case)
+    for entry_id in _ADDED_AFTER_THE_RECORDING:
+        assert decided[entry_id]["status"] in {"passed", "unreached"}, entry_id
+        assert decided[entry_id]["blocking"] is False, entry_id
+    added = set(_ADDED_SINCE_THE_RECORDING) | _ADDED_AFTER_THE_RECORDING
+    assert {
+        entry_id: row for entry_id, row in decided.items() if entry_id not in added
+    } == _expected_entries(case)
+    expected = _expected_entries(case)
+    for entry_id, before in _ADDED_SINCE_THE_RECORDING.items():
+        row = decided[entry_id]
+        assert row["status"] != "failed", entry_id
+        assert row["status"] == "passed" or (row["status"], row["blocking"]) == (
+            expected[before]["status"],
+            expected[before]["blocking"],
+        ), entry_id
     if stop is not None and not settings["dry_run"]:
         assert blocked.stopped_at == part["stopped_at"]
         assert sorted(blocked.blocking_gate_ids) == sorted(

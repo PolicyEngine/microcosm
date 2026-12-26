@@ -992,6 +992,7 @@ name = "microcosm-frame"
 version = "0.1.0"
 source = { editable = "packages/microcosm-frame" }
 dependencies = [
+    { name = "microcosm-data" },
     { name = "microcosm-graph" },
     { name = "numpy" },
     { name = "pandas" },
@@ -1023,6 +1024,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "microcosm-data", editable = "packages/microcosm-data" },
     { name = "microcosm-graph", editable = "packages/microcosm-graph" },
     { name = "microunit", marker = "extra == 'policyengine'", specifier = ">=0.1.0" },
     { name = "microunit", marker = "extra == 'us'", specifier = ">=0.1.0" },

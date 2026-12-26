@@ -124,7 +124,6 @@ def test_each_ladder_point_selects_refits_and_emits_round_trip_receipt(
         frozen_target_register={
             "target_names_sha256": "c" * 64,
             "target_values_sha256": "e" * 64,
-            "incumbent_diagnostics_sha256": "d" * 64,
         },
     )
     round_trip = json.loads(json.dumps(manifest_receipt))

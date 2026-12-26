@@ -604,7 +604,7 @@
         {
           "id": "district_effective_sample_size_gate",
           "status": "recorded_concentration",
-          "reason": "The district ESS gate could not be evaluated: calibration_summary.json weight_origin records no finite, nonnegative effective_sample_size_by_district at both the design and the calibrated weights. The gate is report-only for this build; --district-ess-gate-blocking makes it a hard failure.",
+          "reason": "The district ESS gate could not be evaluated: calibration_summary.json weight_origin records no finite, nonnegative effective_sample_size_by_district at both the design and the calibrated weights. The gate is report-only: it records the districts' effective sample sizes and never stops a build.",
           "gate": "district_ess_collapse",
           "criteria_met": null,
           "n_collapsed": null,

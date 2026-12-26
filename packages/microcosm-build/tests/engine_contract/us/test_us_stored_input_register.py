@@ -17,6 +17,7 @@ def test_the_modeled_stored_tables_are_what_the_writer_stores(builder, tmp_path)
         person_support_channel=["asec", "asec"],
         source_year=[2024, 2024],
         tax_unit_role_input=["HEAD", "HEAD"],
+        social_security_retirement=[0.0, 18_000.0],
     )
     path = tmp_path / "populace_us_2024.h5"
     PolicyEngineUSEngine().write_dataset(frame, path, period=builder.PERIOD)
@@ -26,6 +27,7 @@ def test_the_modeled_stored_tables_are_what_the_writer_stores(builder, tmp_path)
     assert {table: set(columns) for table, columns in written.items()} == {
         table: set(columns) for table, columns in modeled.items()
     }
+    assert "social_security_retirement_reported" in modeled["person"]
 
     failures, details = builder._stored_input_gate_failures(frame, stage="export frame")
     assert details["refused"] == ["would_claim_wic"]
@@ -45,18 +47,15 @@ def test_the_inputs_the_acs_native_reasons_name_are_engine_inputs():
         for feature in acs_transfer._RECIPIENT_COMBINED_SOURCES
         for component in acs_transfer._DONOR_COMBINED_COMPONENTS[feature]
     } | {"pre_subsidy_rent", "real_estate_taxes", "puma"}
-    # policyengine-us 2.145.3 gives the four Social Security components
-    # formulas but migrates a stored component to its _reported source, so
-    # the engine declares them storable (SOCIAL_SECURITY_COMPONENTS).
-    from policyengine_us.tools.social_security_inputs import (
-        SOCIAL_SECURITY_COMPONENTS,
-    )
+    # policyengine-us gives the four Social Security amounts' old names
+    # formulas; Microcosm stores each under its _reported input, which has none
+    # (microcosm.data.us_stored_names).
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
 
     for name in sorted(named_inputs):
         assert name in system.variables, name
-        assert (
-            not system.variables[name].formulas or name in SOCIAL_SECURITY_COMPONENTS
-        ), name
+        stored = REPORTED_SOCIAL_SECURITY_NAMES.get(name, name)
+        assert not system.variables[stored].formulas, name
     assert not _ACS_NATIVE_AMOUNTS & set(system.variables)
 
 

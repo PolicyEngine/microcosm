@@ -508,6 +508,63 @@ def test_verification_catches_a_writer_that_drops_a_column(sampler, tmp_path) ->
         )
 
 
+@pytest.mark.parametrize("source_names", ["build", "stored"])
+def test_a_source_of_either_social_security_names_gives_a_verified_subsample(
+    sampler, tmp_path, source_names
+) -> None:
+    """The release writer stores the four Social Security amounts under their
+    ``_reported`` names; a source export written before that stores them
+    under the build names. The subsample of either verifies, with each amount's
+    values carried under its ``_reported`` name."""
+    from microcosm.data.us_stored_names import (
+        REPORTED_SOCIAL_SECURITY_NAMES,
+        stored_tables,
+    )
+
+    frame = synthetic_export_frame(20, seed=2)
+    person = frame.table("person")
+    amounts = {
+        build_name: np.arange(len(person), dtype=np.float64) * (offset + 1)
+        for offset, build_name in enumerate(REPORTED_SOCIAL_SECURITY_NAMES)
+    }
+    person = person.assign(**amounts)
+    tables = {entity: frame.table(entity) for entity in US_ENTITIES}
+    tables["person"] = person
+    if source_names == "stored":
+        tables = stored_tables(tables)
+    source = tmp_path / "src" / "populace_us_2024.h5"
+    source.parent.mkdir()
+    write_tables_h5(tables, frame.weights_for("household").values, source)
+
+    def writer_storing_the_reported_names(sample, path, period):
+        written = stored_tables(
+            {entity: sample.table(entity) for entity in US_ENTITIES}
+        )
+        write_tables_h5(written, sample.weights_for("household").values, path, period)
+
+    receipt = sampler.sample_export(
+        source,
+        tmp_path / "out",
+        fraction=0.5,
+        seed=0,
+        probes=fixture_sampler_probes(),
+        write_dataset=writer_storing_the_reported_names,
+        refuse_denied=False,
+        size_certainty_multiplier=0.0,
+    )
+
+    assert receipt["verification"]["passed"]
+    with pd.HDFStore(receipt["output"]["path"], mode="r") as store:
+        written_person = store["person"]
+    rows = person.set_index("person_id")
+    for build_name, stored_name in REPORTED_SOCIAL_SECURITY_NAMES.items():
+        assert build_name not in written_person.columns
+        np.testing.assert_array_equal(
+            written_person[stored_name].to_numpy(dtype=np.float64),
+            rows.loc[written_person["person_id"], build_name].to_numpy(),
+        )
+
+
 def _sample_written_export(sampler, source: Path, out_dir: Path, **options) -> dict:
     """Sample a written synthetic export at half, engine-free; return the receipt."""
     return sampler.sample_export(

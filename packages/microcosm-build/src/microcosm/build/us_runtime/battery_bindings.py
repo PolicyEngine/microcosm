@@ -197,8 +197,7 @@ class USGateSpec:
             returning at all is a pass and whose ``refusals`` are its
             failures.
         refusals: Exception types a refusal-style check raises to fail; the
-            binding reads one as a failure whose line is its message, as
-            the shadow reads today's.
+            binding reads one as a failure whose line is its message.
         flags: Routed parameter to the tool's argparse destination that
             also sets it per run. The entry declares the parser's default,
             and the battery grades the entry at the declared value.
@@ -438,8 +437,15 @@ class USCheckBinding:
                 else None
             ),
         )
-        if isinstance(value, GateResult) and value.name == spec.legacy_name:
+        if (
+            isinstance(value, GateResult)
+            and value.name == spec.legacy_name
+            and value.name != self.name
+        ):
             value = replace(value, name=self.name)
+        # A result already under the check's name is returned as the gate
+        # minted it: a copy would drop the seal the stacked end checks put on
+        # their results, which the pool's manifest requires.
         return value
 
     def evidence_payload(
@@ -952,6 +958,82 @@ def _us_pool_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         _IMMIGRATION_COMPOSITION,
+        USGateSpec(
+            check="us_spine_agreement",
+            legacy_name="us_spine_agreement",
+            gate=f"{_US}.spine_agreement:spine_agreement_gate",
+            positional=(FRAME,),
+            arguments={"registry": "spine_agreement_registry"},
+        ),
+    )
+
+
+#: The release-check preflight's module, whose wrappers grade each check.
+_PREFLIGHT = f"{_US}.release_gate_preflight"
+
+
+def _preflight_spec(check: str, wrapper: str, *evidence: str) -> USGateSpec:
+    """A preflight check: a wrapper that grades one of the preflight's own
+    checks and returns its verdict under the check's name."""
+
+    return USGateSpec(
+        check=check,
+        legacy_name=check,
+        gate=f"{_PREFLIGHT}:{wrapper}",
+        positional=evidence,
+    )
+
+
+def _us_release_check_preflight_specs() -> tuple[USGateSpec, ...]:
+    """The checks Route A's release-check preflight
+    (``tools/preflight_us_release_gates.py``) runs before a release solve.
+
+    Four take a check the preflight graded before its stage ran: the selection
+    carryover, whose mapping also gives the selected households every other
+    check grades; the smoke-probe audit, which its support and thin-support
+    entries both grade; and the SPM composition, whose unreadable inputs mean
+    no evidence rather than a failure.
+    """
+
+    return (
+        _preflight_spec(
+            "us_preflight_selection_carryover",
+            "selection_carryover_verdict",
+            "selection_carryover",
+        ),
+        _preflight_spec(
+            "us_preflight_capital_gains_tail",
+            "capital_gains_tail_verdict",
+            "base_frame",
+        ),
+        _preflight_spec(
+            "us_preflight_zero_support",
+            "zero_support_verdict",
+            "selected_frame",
+            "target_specs",
+        ),
+        _preflight_spec(
+            "us_preflight_export_mass_parity_risk",
+            "export_mass_parity_risk_verdict",
+            "export_mass_parity_gate",
+            "pool_on_terms",
+            "reference_on_terms",
+        ),
+        _preflight_spec(
+            "us_preflight_smoke_probe_support",
+            "smoke_probe_support_verdict",
+            "smoke_probe_support",
+        ),
+        _preflight_spec(
+            "us_preflight_smoke_probe_thin_support",
+            "smoke_probe_thin_support_verdict",
+            "smoke_probe_support",
+        ),
+        _preflight_spec(
+            "us_preflight_spm_composition",
+            "spm_composition_verdict",
+            "spm_composition",
+        ),
     )
 
 
@@ -1076,11 +1158,33 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "nonconstant_required_columns": "nonconstant_required_columns",
             },
         ),
+        # The loaded Chronicle feed against the committed pin; a mismatch is
+        # a failure line (2.1 · 4).
+        USGateSpec(
+            check="us_ledger_feed_pin",
+            legacy_name="ledger_feed_pin",
+            gate="tool:_us_ledger_feed_pin_mismatches",
+            positional=("ledger_facts_sha256",),
+            arguments={
+                "manifest_sha256": "ledger_manifest_sha256",
+                "pin": "ledger_feed_pin",
+            },
+            returns="failures",
+        ),
         USGateSpec(
             check="us_esi_anchor_feed",
             legacy_name="esi_anchor_feed",
             gate="tool:us_esi_premiums_anchor_feed_mismatches",
             positional=("ledger_facts",),
+            returns="failures",
+        ),
+        # The compiled targets that --allow-unaged-dollar-targets let in
+        # (2.1 · 4).
+        USGateSpec(
+            check="us_dollar_target_aging",
+            legacy_name="dollar_target_aging",
+            gate="tool:_unaged_dollar_target_failures",
+            positional=("target_registry",),
             returns="failures",
         ),
         USGateSpec(
@@ -1237,19 +1341,6 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             ),
         ),
         USGateSpec(
-            check="us_exact_k_frozen_register_fit",
-            legacy_name="exact_k_frozen_register_fit",
-            gate="tool:_exact_k_frozen_register_fit_gate",
-            positional=("calibration_result", "incumbent_diagnostics"),
-            arguments={
-                "target_registry": "target_registry",
-                "target_loss_weights": "target_loss_weights",
-                "configured_loss_basis": "configured_loss_basis",
-                "incumbent_loss_basis": "incumbent_loss_basis",
-            },
-            pinned=_tool_pins("US_FISCAL_TARGET_LOSS_CAP"),
-        ),
-        USGateSpec(
             check="us_release_gate_failures",
             legacy_name="release_gate_failures",
             gate="tool:_release_gate_failures",
@@ -1286,13 +1377,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="release_critical_target_fit",
             gate="tool:_release_critical_target_fit_failures",
             positional=("calibration_result",),
-            arguments={
-                "incumbent_diagnostics": "release_gates_incumbent_diagnostics",
-                "target_registry": "release_gates_target_registry",
-            },
-            # The cap on a critical target that improves on the incumbent. Each
-            # target's own tolerance sits in the critical-target register.
-            pinned=_tool_pins("US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR"),
+            arguments={"target_registry": "release_gates_target_registry"},
             returns="failures",
         ),
         USGateSpec(
@@ -1393,9 +1478,9 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
         USGateSpec(
             check="us_qrf_tail_concentration",
             legacy_name="tail_concentration",
-            gate="tool:_qrf_tail_concentration_gate",
+            gate="tool:_qrf_tail_concentration_check",
             positional=(FRAME,),
-            arguments={"reviewed_exclusions": "qrf_tail_reviewed_exclusions"},
+            arguments={"base_dataset_sha256": "base_dataset_sha256"},
             returns="result_and_details",
             pinned=_tool_pins(
                 "US_QRF_TAIL_CONCENTRATION_TOP_K",
@@ -1404,12 +1489,64 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
                 "US_QRF_SPARSE_NONZERO_SHARE_MAX",
             ),
         ),
+        # The reviewed exclusions' match with the columns the tail check
+        # measured, read from the mismatch the tool computes beside it.
+        USGateSpec(
+            check="us_qrf_tail_register_current",
+            legacy_name="qrf_tail_register_current",
+            gate="tool:_qrf_tail_register_failures",
+            positional=("qrf_tail_register_mismatch",),
+            returns="failures",
+        ),
+        # The final Medicaid measurement's guard lines: ``quarantined`` picks
+        # the entry's own, the line of a measurement set aside after the final
+        # SSI take-up law failed, or the line of an evaluation that crashed.
+        USGateSpec(
+            check="us_medicaid_final_diagnostics",
+            legacy_name="medicaid_final_diagnostics",
+            gate="tool:_medicaid_final_diagnostics_lines",
+            positional=("medicaid_guard_failures", "medicaid_measurement_quarantined"),
+            parameters=frozenset({"quarantined"}),
+            returns="failures",
+        ),
         USGateSpec(
             check="us_stored_inputs_written",
             legacy_name="stored_inputs_written",
             gate="tool:_written_stored_input_verdict_mismatch",
             positional=("dataset_path", "pre_export_stored_inputs"),
             returns="failure_or_none",
+        ),
+    )
+
+
+def _us_national_release_specs() -> tuple[USGateSpec, ...]:
+    """Certification's own checks (the ``national_release`` part).
+
+    The national tool runs them when it certifies a build, each on the
+    evidence certification computed: the reform-coverage probes' verdict, the
+    source-coverage gate and the take-up participation record.
+    """
+
+    return (
+        USGateSpec(
+            check="us_reform_coverage_probes",
+            legacy_name="us_reform_coverage_smoke",
+            gate="tool:_reform_coverage_probe_verdict",
+            positional=("reform_coverage_smoke_gate",),
+        ),
+        USGateSpec(
+            check="us_release_source_coverage",
+            legacy_name="source_coverage",
+            gate="tool:_source_coverage_failures",
+            positional=("source_coverage_gate",),
+            returns="failures",
+        ),
+        USGateSpec(
+            check="us_release_take_up_not_count_calibrated",
+            legacy_name="take_up_not_count_calibrated",
+            gate="tool:_stale_count_calibrated_failures",
+            positional=("take_up_participation",),
+            returns="failures",
         ),
     )
 
@@ -1623,19 +1760,35 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
             positional=("fill_manifests",),
             arguments={"document": "fill_register"},
         ),
+        # Finalize's own two decisions, entries since 2.1 · 5.
+        USGateSpec(
+            check="us_local_calibration_result",
+            legacy_name="calibration",
+            gate="tool:_calibration_result_gate",
+            positional=("calibration_summary",),
+            arguments={"target_loss_cap": "target_loss_cap"},
+            parameters=frozenset({"mass_tolerance"}),
+        ),
+        USGateSpec(
+            check="us_local_consumer_readiness",
+            legacy_name="consumer_ready",
+            gate="tool:_consumer_readiness_gate",
+            positional=("consumer_export", "spine_qa"),
+        ),
         USGateSpec(
             check="us_district_ess_collapse",
             legacy_name="district_ess_collapse",
-            gate="tool:district_ess_collapse_gate",
+            gate="tool:_district_ess_collapse_check",
             positional=("weight_origin",),
-            arguments={"blocking": "district_ess_blocking"},
             parameters=frozenset({"relative_floor", "absolute_floor"}),
             flags={
                 "relative_floor": "district_ess_relative_floor",
                 "absolute_floor": "district_ess_floor",
             },
             returns="mapping",
-            # A blocking collapse records its counts but no failure line.
+            # Report only, the entry passes an entry it could not evaluate
+            # and keeps the reason in its failures; a result that passes must
+            # name nothing, so the binding reads no line from them.
             failure_lines="tool:district_ess_collapse_failures",
         ),
         # Package's two publisher checks return the gate entry the release's
@@ -1668,6 +1821,35 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+def _us_promotion_specs() -> tuple[USGateSpec, ...]:
+    """The promotion parts' check: a build against its release's current build.
+
+    Both US releases' promotion entries name it; each entry's ``release``
+    picks the reader of the two build folders.
+    """
+
+    return (
+        USGateSpec(
+            check="us_current_build_comparison",
+            legacy_name="current_build_comparison",
+            gate="microcosm.build.current_build_comparison:current_build_comparison",
+            arguments={
+                "candidate_folder": "candidate_build_folder",
+                "current_build_folder": "current_build_folder",
+            },
+            parameters=frozenset(
+                {
+                    "release",
+                    "tolerance",
+                    "strictly_lower",
+                    "same_target_rows",
+                    "minimum_current_target_share",
+                }
+            ),
+        ),
+    )
+
+
 def _check_specs() -> Mapping[str, USGateSpec]:
     """Every US check's spec by its name, from the checks each tool runs.
 
@@ -1680,8 +1862,11 @@ def _check_specs() -> Mapping[str, USGateSpec]:
     for spec in (
         *_us_base_specs(),
         *_us_pool_specs(),
+        *_us_release_check_preflight_specs(),
         *_us_national_specs(),
+        *_us_national_release_specs(),
         *_us_local_specs(),
+        *_us_promotion_specs(),
     ):
         if spec.check in specs and specs[spec.check] != spec:
             raise ValueError(
@@ -1731,8 +1916,9 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
 
 @cache
 def us_part_manifest(part: str) -> GatesManifest:
-    """One part of ``us/checks.json`` (``base``, ``pool``, ``national`` or
-    ``local``): its stages and entries
+    """One part of ``us/checks.json`` (``base``, ``pool``,
+    ``release_check_preflight``, ``national`` or ``local``): its stages and
+    entries
     (:func:`~microcosm.build.gate_battery.part_manifest`).
 
     Raises:

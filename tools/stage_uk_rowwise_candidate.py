@@ -840,7 +840,7 @@ def _copied_back_stage(
 def _record_is_the_builds(manifest: Mapping[str, Any]) -> bool:
     """Whether the build manifest is to be compared with the receipt.
 
-    A build run with ``HF_HUB_OFFLINE``, as the Modal runner runs every tool,
+    A build run with ``HF_HUB_OFFLINE``, as the Modal runner runs every build,
     records its bundle as ``local_only`` (``disabled`` with staging off), so
     any record but a ``local_and_remote`` one counts as the build's own. An
     attempt to hand the directory over from the workstation that records its

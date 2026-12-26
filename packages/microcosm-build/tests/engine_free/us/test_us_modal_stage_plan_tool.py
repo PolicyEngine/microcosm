@@ -8,20 +8,26 @@ client, a Modal connection or the network (git runs against a local repo).
 
 from __future__ import annotations
 
+import argparse
 import collections
 import copy
 import dataclasses
+import functools
 import hashlib
 import importlib.util
 import inspect
 import json
 import math
+import operator
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
@@ -48,10 +54,10 @@ from test_support.microcosm_build.us_modal_stage_plan_tool import (
     STAGING_SHA,
     TEST_COLLECTOR_ORIGIN,
     TEST_TOKEN_EXPIRES_AT,
-    base_plan_data,
     install_fake_runner,
     load_app,
     plan_lib,
+    registered_plan_data,
 )
 from test_support.microcosm_build.us_modal_stage_plan_tool import (
     FAKE_PAYLOAD as _FAKE_PAYLOAD,
@@ -85,9 +91,15 @@ def app(monkeypatch):
 def test_valid_plan_parses_with_stage_resources() -> None:
     plan = plan_lib.parse_plan(_plan_data())
     assert plan.stage == "materialize"
-    assert plan.resources is plan_lib.HEAVY
+    assert plan.resources.name == "long"
     assert plan.repo_url == plan_lib.DEFAULT_REPO_URL
-    assert set(plan.inputs) == {"staging_h5", "staging_summary", "feed", "ladder"}
+    assert set(plan.inputs) == {
+        "staging_h5",
+        "staging_summary",
+        "feed",
+        "ladder",
+        "donor_snap_take_up",
+    }
     ladder = plan.inputs["ladder"]
     assert (ladder.kind, ladder.repo_type, ladder.repo_id) == (
         "hf",
@@ -102,9 +114,9 @@ def test_valid_plan_parses_with_stage_resources() -> None:
 @pytest.mark.parametrize(
     ("stage", "resources"),
     [
-        ("materialize", "heavy"),
+        ("materialize", "long"),
         ("calibrate", "heavy"),
-        ("all", "heavy"),
+        ("all", "long"),
         ("qa", "light"),
         ("finalize", "light"),
         ("package", "light"),
@@ -114,13 +126,95 @@ def test_every_stage_maps_to_a_sized_class(stage: str, resources: str) -> None:
     assert plan_lib.parse_plan(_plan_data(stage)).resources.name == resources
 
 
-def test_heavy_class_covers_measured_peaks_with_headroom() -> None:
+def test_the_container_sizes() -> None:
+    sizes = {
+        name: (item.cpu, item.cpu_limit, item.memory_gib, item.timeout_s / 3600)
+        for name, item in plan_lib.RESOURCE_CLASSES.items()
+    }
+    # 23 hours is the longest a size can have: a launch asks for a collector
+    # token for the size's time plus an hour, and the collector grants 24.
+    assert sizes == {
+        "check": (2.0, None, 8.0, 0.5),
+        "light": (2.0, None, 48.0, 12.0),
+        "heavy": (4.0, None, 128.0, 23.0),
+        "long": (16.0, 16.0, 128.0, 23.0),
+        "base": (4.0, 4.0, 112.0, 16_500 / 3600),
+        "acs-staging": (16.0, 16.0, 80.0, 17.0),
+    }
+
+
+#: Whether each registered stage's program starts worker processes. A new
+#: stage has to be added here, so its container is checked for them.
+_STARTS_WORKER_PROCESSES = {
+    # The planner's pools for household chunks and take-up runs.
+    ("us-acs-local-release", "materialize"): True,
+    ("us-acs-local-release", "all"): True,
+    ("us-acs-local-release", "calibrate"): False,
+    ("us-acs-local-release", "qa"): False,
+    ("us-acs-local-release", "finalize"): False,
+    ("us-acs-local-release", "package"): False,
+    # One engine batch at a time.
+    ("us-acs-county-agi-check", "check-county-agi"): False,
+    # Forest fits and predictions, spread over the cores.
+    ("us-acs-multispine-staging", "all"): True,
+    ("us-puf-support-base", "all"): True,
+    ("us-puf-support-base-rerun", "all"): True,
+    ("us-puf-support-base-income-2023-2025", "all"): True,
+    ("us-puf-support-base-block-v1", "all"): True,
+    # One process each: they read frames and count or compare.
+    ("us-national-reference", "reference"): False,
+    ("us-national-preflight", "preflight-base"): False,
+    # The build's pools for its input runs, which the dry run also does, and
+    # for compiling its targets.
+    ("us-national-dry-run", "release-dry-run"): True,
+    ("us-national-release", "release"): True,
+    # The comparison with the published build.
+    ("us-national-certification", "certify"): True,
+    ("us-national-preflight", "preflight-release"): False,
+    ("us-national-preflight", "preflight-evidence-release"): False,
+    ("runner-smoke", "smoke"): False,
+}
+
+
+def test_every_stage_that_starts_workers_has_at_least_64_gib() -> None:
+    registered = {
+        (tool.name, stage.name): stage.resources.memory_gib
+        for tool in plan_lib.TOOLS.values()
+        for stage in tool.stages.values()
+    }
+    assert set(registered) == set(_STARTS_WORKER_PROCESSES)
+    too_small = {
+        name: memory_gib
+        for name, memory_gib in registered.items()
+        if _STARTS_WORKER_PROCESSES[name] and memory_gib < 64
+    }
+    assert too_small == {}
+
+
+@pytest.mark.parametrize("stage", ["materialize", "all"])
+@pytest.mark.parametrize("placement", [{}, {"nonpreemptible": False}])
+def test_a_long_stage_refuses_a_container_modal_may_interrupt(
+    stage: str, placement: dict
+) -> None:
+    # Modal stops an ordinary container about 0.67 times an hour (runbook), so
+    # a step of 10 hours or more would almost never finish in one.
+    data = _plan_data(stage)
+    del data["nonpreemptible"]
+    data.update(placement)
+    with pytest.raises(plan_lib.PlanError, match='"nonpreemptible": true'):
+        plan_lib.parse_plan(data)
+    data["nonpreemptible"] = True
+    assert plan_lib.parse_plan(data).resources.name == "long"
+
+
+def test_every_size_covers_measured_peaks_with_headroom() -> None:
     for (tool, stage), measured in plan_lib.MEASURED.items():
         spec = plan_lib.TOOLS[tool].stages[stage]
         request_bytes = spec.resources.memory_mib * 1024 * 1024
         assert request_bytes >= 1.5 * measured.peak_rss_bytes, (stage, measured)
     # The state SOI surface reported ~94 GB for materialize (2026-09-22).
-    assert plan_lib.HEAVY.memory_mib * 1024 * 1024 > 94e9 * 1.3
+    materialize = plan_lib.US_ACS_LOCAL_RELEASE.stages["materialize"]
+    assert materialize.resources.memory_mib * 1024 * 1024 > 94e9 * 1.3
 
 
 @pytest.mark.parametrize(
@@ -271,19 +365,34 @@ def test_non_credential_env_keys_still_pass() -> None:
 
 def test_the_committed_plans_parse() -> None:
     for name in (
+        # The acceptance plan of 23 September 2026 is not here: it records a
+        # run from before materialize needed the donor's SNAP take-up file.
         "us-modal-stage-example-plan.json",
         "us-modal-stage-smoke-plan.json",
-        "us-modal-stage-acceptance-20260923-plan.json",
         "us-modal-stage-route-a-base-plan.json",
+        "us-modal-stage-acs-multispine-staging-plan.json",
+        "us-modal-stage-county-release-plan.json",
     ):
         plan_lib.parse_plan(json.loads((ROOT / "docs" / name).read_text()))
 
 
-def test_later_stages_do_not_need_the_feed() -> None:
+def test_later_stages_need_neither_the_feed_nor_the_donor_s_take_up() -> None:
     data = _plan_data("calibrate")
     data["inputs"].pop("feed")
-    plan = plan_lib.parse_plan(data)
-    assert "--feed" not in plan_lib.planned_argv(plan)
+    data["inputs"].pop("donor_snap_take_up")
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(data))
+    assert "--feed" not in argv
+    assert "--donor-snap-take-up" not in argv
+
+
+@pytest.mark.parametrize("stage", ["materialize", "all"])
+def test_materialize_needs_the_donor_s_take_up_file(stage: str) -> None:
+    # The build refuses a materialize without it in its first minutes
+    # (microcosm#1712); the plan refuses it before a container starts.
+    data = _plan_data(stage)
+    del data["inputs"]["donor_snap_take_up"]
+    with pytest.raises(plan_lib.PlanError, match="requires inputs.*donor_snap_take_up"):
+        plan_lib.parse_plan(data)
 
 
 def test_plan_digest_is_key_order_independent() -> None:
@@ -317,6 +426,8 @@ def test_materialize_argv_is_exact() -> None:
         "/work/inputs/feed/consumer_facts.jsonl",
         "--feed-sha256",
         FEED_SHA,
+        "--donor-snap-take-up",
+        "/work/inputs/donor_snap_take_up/us_snap_state_take_up.json",
         "--checkpoint-dir",
         "/work/state/checkpoints",
         "--out-h5",
@@ -339,24 +450,26 @@ def test_package_argv_adds_release_root_and_bool_flags() -> None:
 
 
 @pytest.mark.parametrize("stage", ["finalize", "package"])
-def test_the_esi_premium_waiver_reaches_the_stages_that_grade_it(stage) -> None:
-    # microcosm#454: a diagnostic run on a checkpoint without the premium
-    # needs the waiver forwarded; a release plan leaves it unset.
+@pytest.mark.parametrize(
+    ("key", "value"), [("allow_esi_premium_gaps", True), ("checks", "report")]
+)
+def test_no_local_area_plan_relaxes_the_checks(stage, key, value) -> None:
+    # The release tool's --allow-esi-premium-gaps is gone, and its --checks
+    # is the runner's: no plan can name either, so every step of a Modal run
+    # stops where its checks block.
     data = _plan_data(stage)
-    data["options"] = {"allow_esi_premium_gaps": True}
-    assert "--allow-esi-premium-gaps" in plan_lib.planned_argv(
+    data["options"] = {key: value}
+    with pytest.raises(plan_lib.PlanError, match="is not allowlisted"):
         plan_lib.parse_plan(data)
-    )
-    data["options"] = {"allow_esi_premium_gaps": False}
-    assert "--allow-esi-premium-gaps" not in plan_lib.planned_argv(
-        plan_lib.parse_plan(data)
-    )
-    assert "--allow-esi-premium-gaps" not in plan_lib.planned_argv(
-        plan_lib.parse_plan(_plan_data(stage))
-    )
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(_plan_data(stage)))
+    assert not [
+        argument
+        for argument in argv
+        if argument.split("=")[0] in ("--checks", "--allow-esi-premium-gaps")
+    ]
 
 
-def test_modal_staging_never_forwards_the_esi_premium_waiver() -> None:
+def test_no_modal_run_forwards_the_esi_premium_waiver_or_a_checks_mode() -> None:
     # microcosm#454: the staging waiver is the builder's own diagnostic flag.
     # A staging plan cannot name it, and the runner owns it so that no
     # option can reach it, so every Modal staging run qualifies the donor
@@ -364,18 +477,19 @@ def test_modal_staging_never_forwards_the_esi_premium_waiver() -> None:
     staging = plan_lib.US_ACS_MULTISPINE_STAGING
     assert "allow_esi_premium_gaps" not in staging.options
     assert "--allow-esi-premium-gaps" in staging.owned_flags
-    assert "--allow-esi-premium-gaps" not in {
-        option.flag for option in staging.options.values()
-    }
-    # The release stages that grade the premium are the only ones that take it.
-    assert {
+    # No tool takes the waiver as an option now.
+    assert not [
         tool.name
         for tool in plan_lib.TOOLS.values()
-        if any(
-            option.flag == "--allow-esi-premium-gaps"
-            for option in tool.options.values()
-        )
-    } == {plan_lib.US_ACS_LOCAL_RELEASE.name}
+        for option in tool.options.values()
+        if option.flag == "--allow-esi-premium-gaps"
+    ]
+    # The base and the local-area release tools take --checks; the runner
+    # owns it on both, so no option can reach it and it is never passed.
+    for tool in (plan_lib.US_PUF_SUPPORT_BASE, plan_lib.US_ACS_LOCAL_RELEASE):
+        assert "--checks" in tool.owned_flags, tool.name
+        assert "checks" not in tool.options, tool.name
+    assert "--checks" in plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
 
 
 def test_argv_paths_are_stable_across_stages() -> None:
@@ -401,46 +515,418 @@ def test_no_option_maps_to_a_runner_owned_flag() -> None:
             ), (tool.name, key)
 
 
-def test_a_release_plan_cannot_pass_the_county_facts(app, monkeypatch) -> None:
-    """microcosm#922: county materialize runs are local.
+# --------------------------------------------------------------------------- #
+# Today's county and district builds                                           #
+# --------------------------------------------------------------------------- #
 
-    No staged input or plan option of the release tool reaches
-    ``--county-facts`` or ``--county-facts-sha256``, so a ``state_county``
-    materialize plan builds an argv without them. The check stage hands that
-    argv to the tool's registered parser, whose own argument check
-    (``county_surface._validate_county_facts``) refuses it; without the
-    registration the check would only run ``--help`` and pass.
+
+def _facts_pin(file_name: str) -> str:
+    """The digest of the facts file that this checkout pins in ``file_name``."""
+
+    pins = ROOT / "packages/microcosm-build/src/microcosm/build/us"
+    return json.loads((pins / file_name).read_text())["facts_sha256"]
+
+
+def _facts_pins() -> dict[str, str]:
+    return {
+        "feed": _facts_pin("chronicle_feed.json"),
+        "county_facts": _facts_pin("chronicle_county_facts.json"),
+    }
+
+
+#: The settings that docs/us-county-files-final-build.md passes to every stage
+#: of a county release (its step 3).
+_COUNTY_RUNBOOK_OPTIONS = {
+    "families": "snap,medicaid,soi,age,aca,ssa",
+    "geographies": "state,cd,county",
+    "soi_mode": "state_county",
+    "county_column": "county_fips_2023",
+    "county_holdout_fraction": 0.1,
+    "county_holdout_salt": "acs-local-county-v1",
+    "county_min_support": 3,
+    "county_target_loss_cap": 10,
+    "county_max_weight_ratio": 5,
+    "hh_chunk": 20_000,
+    "seed": 0,
+}
+_COUNTY_OPTIONS = {
+    **_COUNTY_RUNBOOK_OPTIONS,
+    # The runbook's later calibration on the same materialize, and the choice
+    # that docs/calibration-local-area-machinery.md describes.
+    "target_family_loss_multiplier": ["ssa=4"],
+    "county_target_loss_cap_scope": "county_rows",
+}
+#: The settings a district release may take, as its runbook lists them
+#: (microcosm#2164): each option at a value other than the build's default.
+#: Its choice of a blocking district ESS check is left out: 2.1 · 5 removed
+#: ``--district-ess-gate-blocking``.
+_DISTRICT_OPTIONS = {
+    "families": "snap,medicaid,soi,age,aca,ssa",
+    "geographies": "state,cd",
+    "soi_mode": "state_cd",
+    "target_family_loss_multiplier": ["ssa=4", "census_population=4"],
+    "weight_bound_reference": "district_mean",
+    "max_weight_ratio": 40,
+    "target_loss_cap": 10,
+    "epochs": 1500,
+    "cd_holdout_fraction": 0.05,
+    "district_ess_floor": 20,
+    "district_ess_relative_floor": 0.2,
+    "hh_chunk": 20_000,
+    "seed": 0,
+}
+_STAGING_OPTIONS = {
+    "period": 2024,
+    "seed": 0,
+    "geography_seed": 0,
+    "n_estimators": 32,
+    "max_targets_per_fit": 8,
+    "chunksize": 100_000,
+    "donor_channel": "auto",
+    "hours_under15_policy": "us_hours_under15_zero_completion_v1",
+}
+#: The public files that staging would otherwise download into its home cache.
+_STAGING_DONOR_FILES = {
+    "sipp_2023_csv",
+    "sipp_2023_tips_csv",
+    "scf_2022_summary_dta",
+    "scf_2022_full_dta",
+    "org_2024_wages_gz",
+}
+#: The settings without which a plan for the national build, or its dry run, is
+#: refused.
+_NATIONAL_BUILD_OPTIONS = {
+    "release_id": "populace-us-2024-national-test",
+    "target_surface": "national_state",
+    "maximum_microsim_batch_size": 2000,
+    "dense_default_dataset": True,
+}
+_NEEDED_OPTIONS = {
+    "us-national-dry-run": _NATIONAL_BUILD_OPTIONS,
+    "us-national-release": _NATIONAL_BUILD_OPTIONS,
+}
+_RELEASE_STAGES = ("materialize", "calibrate", "qa", "finalize", "package")
+
+
+def _planned_step(name, tool_name, stage, options, optional_inputs=()):
+    return pytest.param(tool_name, stage, options, optional_inputs, id=name)
+
+
+_TODAYS_STEPS = [
+    # Both builds take the national build as their donor, and its base draws
+    # each household's block.
+    _planned_step("base", "us-puf-support-base-block-v1", "all", {}),
+    *(
+        _planned_step(
+            f"{build}-staging",
+            "us-acs-multispine-staging",
+            "all",
+            {**_STAGING_OPTIONS, "acs_share": acs_share},
+        )
+        for build, acs_share in (("county", 0.5), ("district", 0.8))
+    ),
+    _planned_step(
+        "county-check",
+        "us-acs-county-agi-check",
+        "check-county-agi",
+        {
+            "county_column": "county_fips_2023",
+            "county_min_support": 3,
+            "seed": 0,
+            "hh_chunk": 20_000,
+            "batch": 2_000,
+        },
+    ),
+    # One plan serves every stage of a release: only its stage changes.
+    *(
+        _planned_step(
+            f"{build}-{stage}", "us-acs-local-release", stage, options, inputs
+        )
+        for build, options, inputs in (
+            (
+                "county",
+                _COUNTY_OPTIONS,
+                ("feed", "donor_snap_take_up", "county_facts"),
+            ),
+            ("district", _DISTRICT_OPTIONS, ("feed", "donor_snap_take_up")),
+        )
+        for stage in _RELEASE_STAGES
+    ),
+    # The national build's steps after its base. The base check and the dry run
+    # have no parser function to call here: test_us_modal_stage_national.py
+    # parses the planned command of all four.
+    _planned_step("national-reference", "us-national-reference", "reference", {}),
+    _planned_step(
+        "national-release",
+        "us-national-release",
+        "release",
+        _NATIONAL_BUILD_OPTIONS,
+    ),
+]
+
+
+@functools.cache
+def _build_program(script: str):
+    spec = importlib.util.spec_from_file_location(Path(script).stem, ROOT / script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _program_parser(tool: plan_lib.ToolSpec) -> Callable[[list[str]], object]:
+    """The parser that the check calls in the pinned tree, from this checkout."""
+
+    assert tool.script is not None and tool.parse_function is not None
+    return operator.attrgetter(tool.parse_function)(_build_program(tool.script))
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "stage", "options", "optional_inputs"), _TODAYS_STEPS
+)
+def test_todays_settings_pass_each_tools_own_parser(
+    tool_name: str, stage: str, options: dict, optional_inputs: tuple[str, ...]
+) -> None:
+    assert tool_name in plan_lib.TOOLS
+    data = registered_plan_data(
+        tool_name,
+        stage,
+        optional_inputs=optional_inputs,
+        digests=_facts_pins(),
+        options=options,
+    )
+    plan = plan_lib.parse_plan(data)
+    argv = plan_lib.planned_argv(plan)
+    assert argv[1:3] == ["-B", plan.tool.script]
+    parsed = _program_parser(plan.tool)(argv[3:])
+    assert {key: getattr(parsed, key) for key in options} == options
+    if tool_name == "us-acs-multispine-staging":
+        assert _STAGING_DONOR_FILES <= set(plan.stage_spec.required_inputs)
+
+
+@pytest.mark.parametrize(
+    "tool", [plan_lib.US_ACS_LOCAL_RELEASE, plan_lib.US_ACS_COUNTY_AGI_CHECK]
+)
+def test_the_program_still_has_every_flag_its_plans_offer_or_withhold(
+    tool: plan_lib.ToolSpec, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A flag that a program drops leaves an option that ends the paid run at
+    # its first step (microcosm#2293 dropped --allow-esi-premium-gaps).
+    parsers: list[argparse.ArgumentParser] = []
+
+    def stop_at_the_parser(parser, *_args, **_kwargs):
+        parsers.append(parser)
+        raise SystemExit
+
+    parse = _program_parser(tool)
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", stop_at_the_parser)
+    with pytest.raises(SystemExit):
+        parse([])
+    (parser,) = parsers
+    accepted = set(parser._option_string_actions)
+    offered = {option.flag for option in tool.options.values()}
+    assert sorted(offered - accepted) == []
+    assert sorted(tool.owned_flags - accepted) == []
+
+
+def _county_runbook_command(
+    start: str, end: str, tool: plan_lib.ToolSpec
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The variables and flags of one command in the county runbook.
+
+    The command runs from ``start`` to ``end``. The flags the runner writes
+    itself are left out.
+    """
+
+    runbook = (ROOT / "docs" / "us-county-files-final-build.md").read_text()
+    command = start + runbook.split(start, 1)[1].split(end, 1)[0]
+    words = shlex.split(command.replace("\\\n", " "))
+    variables = dict(
+        word.split("=", 1) for word in words if re.match(r"[A-Z_]+=", word)
+    )
+    flags = {
+        word: words[index + 1]
+        for index, word in enumerate(words)
+        if word.startswith("--")
+        and word != "--no-sync"
+        and word not in tool.owned_flags
+    }
+    return variables, flags
+
+
+def _flag_values(tool: plan_lib.ToolSpec, options: dict) -> dict[str, str]:
+    return {tool.options[key].flag: str(value) for key, value in options.items()}
+
+
+def test_the_county_settings_are_the_county_runbook_s() -> None:
+    # A setting added to the runbook's command, or changed there, has to reach
+    # the plan's options too.
+    tool = plan_lib.US_ACS_LOCAL_RELEASE
+    assert set(_COUNTY_RUNBOOK_OPTIONS) <= set(tool.options)
+    _, given = _county_runbook_command("\nr2() {\n", "\n}\n", tool)
+    assert given == _flag_values(tool, _COUNTY_RUNBOOK_OPTIONS)
+    example = ROOT / "docs" / "us-modal-stage-county-release-plan.json"
+    plan = plan_lib.parse_plan(json.loads(example.read_text()))
+    assert dict(plan.options) == _COUNTY_RUNBOOK_OPTIONS
+    # The build program refuses these settings without the county facts.
+    assert "county_facts" in plan.inputs
+
+
+def test_the_staging_example_plan_is_the_county_runbook_s_staging() -> None:
+    # The two limits matter: the export's default is below staging's peak, so
+    # without them a paid run stops when it writes its output.
+    tool = plan_lib.US_ACS_MULTISPINE_STAGING
+    limits, given = _county_runbook_command(
+        "\nPOPULACE_ACS_POOL_PEAK_LIMIT_BYTES=", "\n```\n", tool
+    )
+    example = ROOT / "docs" / "us-modal-stage-acs-multispine-staging-plan.json"
+    plan = plan_lib.parse_plan(json.loads(example.read_text()))
+    assert given == _flag_values(tool, plan.options)
+    assert len(limits) == 2
+    assert dict(plan.env) == {"PYTHONUNBUFFERED": "1", **limits}
+
+
+def test_a_release_plan_passes_the_county_facts(app, monkeypatch) -> None:
+    """A county materialize runs on Modal (microcosm#922).
+
+    The plan's ``county_facts`` input reaches the program as
+    ``--county-facts`` and ``--county-facts-sha256``. The check stage hands
+    the command to the program's own parser, which accepts it, and refuses a
+    ``state_county`` materialize whose plan leaves the file out.
     """
 
     tool = plan_lib.US_ACS_LOCAL_RELEASE
-    assert not [name for name in tool.inputs if "county" in name]
-    assert not [
-        option.flag
-        for option in tool.options.values()
-        if option.flag.startswith("--county-facts")
-    ]
-    data = _plan_data()
-    data["options"] = {
-        **data.get("options", {}),
-        "soi_mode": "state_county",
-        "geographies": "state,cd,county",
-    }
-    plan = plan_lib.parse_plan(data)
-    argv = plan_lib.planned_argv(plan)
-    assert argv[argv.index("--soi-mode") + 1] == "state_county"
-    assert not [item for item in argv if item.startswith("--county-facts")]
+    assert "county_facts" in tool.inputs
+    # Only the input names the file: an option could name another one.
+    assert {"--county-facts", "--county-facts-sha256"} <= tool.owned_flags
 
-    # Run the check stage's parse in this checkout instead of the image.
-    local_argv = [sys.executable, *argv[1:]]
+    def parse(optional_inputs: tuple[str, ...]) -> tuple[list[str], dict]:
+        plan = plan_lib.parse_plan(
+            registered_plan_data(
+                tool.name,
+                "materialize",
+                optional_inputs=optional_inputs,
+                digests=_facts_pins(),
+                options=_COUNTY_OPTIONS,
+            )
+        )
+        argv = plan_lib.planned_argv(plan)
+        # The check's own parse, in this checkout instead of the image.
+        result = app._parse_check(
+            plan,
+            [sys.executable, *argv[1:]],
+            dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+        )
+        return argv, result
+
     monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(ROOT))
-    parse = app._parse_check(
-        plan, local_argv, dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-    )
-    assert parse["returncode"] == 2, parse
+    argv, accepted = parse(("county_facts",))
+    facts = argv.index("--county-facts")
+    assert argv[facts : facts + 4] == [
+        "--county-facts",
+        "/work/inputs/county_facts/county_facts",
+        "--county-facts-sha256",
+        _facts_pin("chronicle_county_facts.json"),
+    ]
+    assert accepted["returncode"] == 0, accepted
+
+    argv, refused = parse(())
+    assert not [item for item in argv if item.startswith("--county-facts")]
+    assert refused["returncode"] == 2, refused
     assert (
         "--soi-mode state_county needs --county-facts and --county-facts-sha256"
-        in parse["stderr_tail"]
-    ), parse
+        in refused["stderr_tail"]
+    ), refused
+
+
+def test_the_county_check_reads_the_staging_and_writes_its_report_to_the_state(
+    tmp_path: Path,
+) -> None:
+    assert "us-acs-county-agi-check" in plan_lib.TOOLS
+    tool = plan_lib.TOOLS["us-acs-county-agi-check"]
+    assert tool.script == "tools/check_us_acs_county_agi_support.py"
+    assert set(tool.stages) == {"check-county-agi"}
+    assert tool.stages["check-county-agi"].resources is plan_lib.HEAVY
+    assert set(tool.options) == {
+        "county_column",
+        "county_min_support",
+        "seed",
+        "hh_chunk",
+        "batch",
+    }
+    data = registered_plan_data(
+        tool.name,
+        "check-county-agi",
+        digests=_facts_pins(),
+        options={"county_min_support": 3},
+    )
+    assert set(data["inputs"]) == {"staging_h5", "staging_summary", "ladder", "feed"}
+    plan = plan_lib.parse_plan(data)
+    assert plan_lib.planned_argv(plan) == [
+        "/opt/venv/bin/python",
+        "-B",
+        "tools/check_us_acs_county_agi_support.py",
+        "--h5",
+        "/work/inputs/staging_h5/staging_h5",
+        "--staging-summary",
+        "/work/inputs/staging_summary/staging_summary",
+        "--puma-ladder",
+        "/work/inputs/ladder/ladder",
+        "--feed",
+        "/work/inputs/feed/feed",
+        "--expect-feed-sha256",
+        _facts_pin("chronicle_feed.json"),
+        "--out",
+        "/work/state/county_agi_support.json",
+        "--county-min-support",
+        "3",
+    ]
+    # Every flag of the program is either an option or set by the runner.
+    source = (ROOT / tool.script).read_text()
+    flags = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', source))
+    assert flags == tool.owned_flags | {item.flag for item in tool.options.values()}
+    # It runs before materialize, on a run with no state yet.
+    assert plan_lib.prior_state_problems(plan, tmp_path, None) == []
+
+
+# A repeatable option --------------------------------------------------------- #
+
+
+def test_a_repeatable_option_passes_its_flag_once_for_each_item() -> None:
+    multipliers = ["ssa=4", "census_population=2", "usda_snap=0.5"]
+    data = _plan_data()
+    data["options"] = {"target_family_loss_multiplier": multipliers, "seed": 0}
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(data))
+    flag = "--target-family-loss-multiplier"
+    assert [
+        argv[index + 1] for index, item in enumerate(argv) if item == flag
+    ] == multipliers
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "message"),
+    [
+        ("target_family_loss_multiplier", "ssa=4", "must be a list of str"),
+        ("target_family_loss_multiplier", [], "must be a list of str"),
+        ("target_family_loss_multiplier", {"ssa": 4}, "must be a list of str"),
+        ("target_family_loss_multiplier", ["ssa=4", 4], "must be str, got 4"),
+        ("target_family_loss_multiplier", ["ssa=4", ""], "must be str, got ''"),
+        ("target_family_loss_multiplier", ["--out=/x"], "must be str, got '--out=/x'"),
+        # Only a repeatable option takes a list.
+        ("families", ["snap", "soi"], "must be str"),
+        ("county_min_support", [3], "must be int"),
+        ("county_min_support", 3.0, "must be int"),
+        ("allow_partial_geography", 1, "must be bool"),
+    ],
+)
+def test_each_item_of_a_repeatable_option_is_checked_like_a_single_value(
+    option: str, value: object, message: str
+) -> None:
+    assert option in plan_lib.US_ACS_LOCAL_RELEASE.options
+    data = _plan_data()
+    data["options"] = {option: value}
+    with pytest.raises(plan_lib.PlanError, match=re.escape(message)):
+        plan_lib.parse_plan(data)
 
 
 def test_build_stage_argv_requires_every_staged_path() -> None:
@@ -801,12 +1287,12 @@ def test_receipt_records_plan_source_outputs_and_cost(tmp_path: Path) -> None:
     assert receipt["plan_sha256"] == plan_lib.plan_digest(_plan_data())
     assert receipt["source"]["commit"] == COMMIT
     assert receipt["resources"] == {
-        "class": "heavy",
-        "cpu": 4.0,
-        "cpu_limit": None,
+        "class": "long",
+        "cpu": 16.0,
+        "cpu_limit": 16.0,
         "memory_mib": 131072,
-        "timeout_s": 28800,
-        "nonpreemptible": False,
+        "timeout_s": 82800,
+        "nonpreemptible": True,
     }
     paths = [item["path"] for item in receipt["outputs"]]
     assert paths == ["checkpoints/run_identity.json", "populace_us_2024_acs_local.h5"]
@@ -814,8 +1300,9 @@ def test_receipt_records_plan_source_outputs_and_cost(tmp_path: Path) -> None:
     assert receipt["outputs_not_mirrored"] == []
     h5 = receipt["outputs"][1]
     assert h5["sha256"] == hashlib.sha256(b"\x89HDF" * 100).hexdigest()
-    # 4 cores + 128 GiB at list price for the measured materialize wall.
-    assert receipt["estimated_usd_at_list_price"] == pytest.approx(1.71, abs=0.01)
+    # 16 cores + 128 GiB for the measured materialize wall, at three times the
+    # list price, which is what Modal charges for a container it won't stop.
+    assert receipt["estimated_usd_at_list_price"] == pytest.approx(7.51, abs=0.01)
     assert plan_lib.verify_receipt(receipt, state) == []
 
 
@@ -840,10 +1327,10 @@ def test_receipt_prices_the_whole_container_when_given(tmp_path: Path) -> None:
         container_wall_seconds=5067.1 + 3600,
     )
     assert priced["container_wall_seconds"] == pytest.approx(8667.1)
-    # One more hour of the heavy class at list price: about $1.21.
+    # One more hour of the long class at three times list price: about $5.33.
     assert priced["estimated_usd_container_at_list_price"] - priced[
         "estimated_usd_at_list_price"
-    ] == pytest.approx(1.21, abs=0.01)
+    ] == pytest.approx(5.33, abs=0.01)
 
 
 def test_failed_stage_receipt_is_marked_failed(tmp_path: Path) -> None:
@@ -868,15 +1355,21 @@ def test_verify_receipt_reports_tampering(tmp_path: Path) -> None:
     ]
 
 
-def test_prior_state_check_refuses_missing_or_foreign_runs() -> None:
+def test_prior_state_check_refuses_missing_or_foreign_runs(tmp_path: Path) -> None:
     materialize = plan_lib.parse_plan(_plan_data("materialize"))
     calibrate = plan_lib.parse_plan(_plan_data("calibrate"))
-    assert plan_lib.prior_state_problems(materialize, None) == []
-    assert "run materialize" in plan_lib.prior_state_problems(calibrate, None)[0]
+    assert plan_lib.prior_state_problems(materialize, tmp_path, None) == []
+    (missing,) = plan_lib.prior_state_problems(calibrate, tmp_path, None)
+    assert "checkpoints/run_identity.json" in missing
+    assert "run materialize" in missing
+    (tmp_path / "checkpoints").mkdir()
+    (tmp_path / "checkpoints" / "run_identity.json").write_text("cut sho")
+    (unreadable,) = plan_lib.prior_state_problems(calibrate, tmp_path, None)
+    assert "holds no run identity" in unreadable
     good = {"staging_sha256": STAGING_SHA, "ladder_sha256": LADDER_SHA}
-    assert plan_lib.prior_state_problems(calibrate, good) == []
+    assert plan_lib.prior_state_problems(calibrate, tmp_path, good) == []
     foreign = {"staging_sha256": "f" * 64, "ladder_sha256": "e" * 64}
-    problems = plan_lib.prior_state_problems(calibrate, foreign)
+    problems = plan_lib.prior_state_problems(calibrate, tmp_path, foreign)
     assert [p.split(" sha256")[0] for p in problems] == ["staging_h5", "ladder"]
 
 
@@ -904,9 +1397,9 @@ def test_validate_cli_prints_argv_and_estimate(tmp_path: Path, capsys) -> None:
     plan_path.write_text(json.dumps(_plan_data()))
     assert plan_lib.main(["validate", str(plan_path)]) == 0
     summary = json.loads(capsys.readouterr().out)
-    assert summary["resources"]["class"] == "heavy"
+    assert summary["resources"]["class"] == "long"
     assert summary["measured_locally"]["peak_rss_gb"] == 74.8
-    assert summary["estimated_usd_at_measured_wall"] == pytest.approx(1.71, abs=0.01)
+    assert summary["estimated_usd_at_measured_wall"] == pytest.approx(7.51, abs=0.01)
     bad = _plan_data()
     bad["source"]["commit"] = "abc"
     plan_path.write_text(json.dumps(bad))
@@ -940,7 +1433,14 @@ def test_every_stage_uses_a_resource_class_the_app_can_run() -> None:
 
 @pytest.mark.parametrize(
     ("value", "ok"),
-    [(60, True), (10_800, True), (59, False), (8 * 3600, False), (True, False)],
+    [
+        (60, True),
+        (10_800, True),
+        (20 * 3600, True),
+        (59, False),
+        (23 * 3600, False),
+        (True, False),
+    ],
 )
 def test_max_wall_seconds_is_bounded_below_the_hard_timeout(value, ok) -> None:
     data = _plan_data(max_wall_seconds=value)
@@ -1020,7 +1520,7 @@ def test_preempted_attempts_are_charged_to_the_wall_budget() -> None:
 
 
 def test_receipt_prices_earlier_preempted_attempts() -> None:
-    data = _plan_data(max_wall_seconds=20_000)
+    data = _plan_data("calibrate", max_wall_seconds=20_000)
     plan = plan_lib.parse_plan(data)
     sha = plan_lib.plan_digest(data)
     preempted = plan_lib.attempt_record(
@@ -1335,16 +1835,16 @@ def test_branch_verdict_needs_a_proven_ancestry() -> None:
 
 
 def test_nonpreemptible_placement_is_opt_in_and_priced_at_three_times_list() -> None:
-    plain = plan_lib.parse_plan(_plan_data(max_wall_seconds=3600))
+    plain = plan_lib.parse_plan(_plan_data("calibrate", max_wall_seconds=3600))
     assert plain.nonpreemptible is False
     assert plain.price_multiplier == 1.0
-    data = _plan_data(max_wall_seconds=3600, nonpreemptible=True)
+    data = _plan_data("calibrate", max_wall_seconds=3600, nonpreemptible=True)
     plan = plan_lib.parse_plan(data)
     assert plan.nonpreemptible is True
     summary = plan_lib.summarize(plan)
     assert summary["resources"]["nonpreemptible"] is True
-    # The heavy class for the #974 materialize wall: $1.71 at list, x3.
-    assert summary["estimated_usd_at_measured_wall"] == pytest.approx(5.12, abs=0.01)
+    # The heavy class for the #974 calibrate wall: $0.14 at list, x3.
+    assert summary["estimated_usd_at_measured_wall"] == pytest.approx(0.42, abs=0.01)
     # The budget plus the runner's 15 minutes of staging and mirroring.
     assert plan_lib.summarize(plain)["estimated_usd_at_max_wall"] == pytest.approx(
         1.51, abs=0.01
@@ -1368,7 +1868,7 @@ def test_nonpreemptible_placement_is_opt_in_and_priced_at_three_times_list() -> 
     assert receipt["resources"]["nonpreemptible"] is True
     assert receipt["estimated_usd_at_list_price"] == pytest.approx(3.63, abs=0.01)
     with pytest.raises(plan_lib.PlanError, match="true or false"):
-        plan_lib.parse_plan(_plan_data(nonpreemptible="yes"))
+        plan_lib.parse_plan(_plan_data("calibrate", nonpreemptible="yes"))
 
 
 # --------------------------------------------------------------------------- #
@@ -1917,17 +2417,24 @@ def test_every_valid_plan_has_a_runner_with_its_class_and_placement(app) -> None
     keys = {
         (plan.resources.name, plan.nonpreemptible)
         for plan in [
-            plan_lib.parse_plan(_plan_data(stage, nonpreemptible=flag))
-            for stage in plan_lib.US_ACS_LOCAL_RELEASE.stages
+            plan_lib.parse_plan(
+                registered_plan_data(
+                    tool.name,
+                    stage,
+                    options=_NEEDED_OPTIONS.get(tool.name, {}),
+                    nonpreemptible=flag,
+                )
+            )
+            for tool in plan_lib.TOOLS.values()
+            for stage, spec in tool.stages.items()
+            if spec.resources.name != "check"
             for flag in (False, True)
+            # A long stage's plan parses only with a container Modal won't stop.
+            if flag or spec.resources.name != "long"
         ]
         + [plan_lib.parse_plan(_smoke_plan_data())]
-        + [
-            plan_lib.parse_plan(base_plan_data(nonpreemptible=flag))
-            for flag in (False, True)
-        ]
     }
-    assert keys <= set(app.RUNNERS)
+    assert keys == set(app.RUNNERS)
     for (name, nonpreemptible), runner in app.RUNNERS.items():
         resources = plan_lib.RESOURCE_CLASSES[name]
         options = runner.modal_options
@@ -1938,6 +2445,8 @@ def test_every_valid_plan_has_a_runner_with_its_class_and_placement(app) -> None
         )
         assert options.get("nonpreemptible", False) is nonpreemptible
         assert options["retries"] == 0
+        # Without them the function reads no input and keeps no state.
+        assert options["volumes"] == app.VOLUMES
         # Memory is a request everywhere (an int, never a (request, limit)).
         assert isinstance(options["memory"], int)
     # The base sets a CPU limit equal to its request, and Modal throttles CPU
@@ -1949,12 +2458,13 @@ def test_every_valid_plan_has_a_runner_with_its_class_and_placement(app) -> None
             4.0,
         )
     assert app.RUNNERS[("heavy", True)].modal_options["cpu"] == 4.0
+    assert app.RUNNERS[("long", True)].modal_options["cpu"] == (16.0, 16.0)
     # The check never asks for non-preemptible placement.
     assert "nonpreemptible" not in app.check_stage.modal_options
 
 
 def test_nonpreemptible_prices_every_attempt_at_three_times_list() -> None:
-    data = _plan_data(max_wall_seconds=20_000, nonpreemptible=True)
+    data = _plan_data("calibrate", max_wall_seconds=20_000, nonpreemptible=True)
     plan = plan_lib.parse_plan(data)
     preempted = _attempt("a1", seen=3_600.0, plan_data=data)
     receipt = plan_lib.build_receipt(
@@ -1978,7 +2488,7 @@ def test_nonpreemptible_prices_every_attempt_at_three_times_list() -> None:
     assert receipt["estimated_usd_all_attempts_at_list_price"] == pytest.approx(7.27)
     # The flag is part of the plan, so switching it is a new plan digest.
     assert plan_lib.plan_digest(data) != plan_lib.plan_digest(
-        _plan_data(max_wall_seconds=20_000)
+        _plan_data("calibrate", max_wall_seconds=20_000)
     )
 
 
@@ -2014,7 +2524,7 @@ def test_app_main_exits_nonzero_unless_the_stage_completed(
     }
     runner = MagicMock()
     runner.remote.return_value = receipt
-    monkeypatch.setitem(app.RUNNERS, ("heavy", False), runner)
+    monkeypatch.setitem(app.RUNNERS, ("long", True), runner)
     if fails:
         with pytest.raises(SystemExit, match=f"STAGE {status}"):
             app.main(run=True)
@@ -2031,7 +2541,7 @@ def test_app_main_spawn_returns_the_call_id_without_waiting(
     monkeypatch.setattr(app, "_LOADED", (data, plan))
     runner = MagicMock()
     runner.spawn.return_value = MagicMock(object_id="fc-123")
-    monkeypatch.setitem(app.RUNNERS, ("heavy", False), runner)
+    monkeypatch.setitem(app.RUNNERS, ("long", True), runner)
     app.main(run=True, spawn=True)
     runner.spawn.assert_called_once_with(data)
     runner.remote.assert_not_called()
@@ -2047,7 +2557,7 @@ def test_app_main_refuses_spawn_without_run(app, monkeypatch) -> None:
     data = _plan_data(max_wall_seconds=600)
     monkeypatch.setattr(app, "_LOADED", (data, plan_lib.parse_plan(data)))
     runner = MagicMock()
-    monkeypatch.setitem(app.RUNNERS, ("heavy", False), runner)
+    monkeypatch.setitem(app.RUNNERS, ("long", True), runner)
     check = MagicMock()
     monkeypatch.setattr(app, "check_stage", check)
     with pytest.raises(SystemExit, match="--spawn needs --run"):

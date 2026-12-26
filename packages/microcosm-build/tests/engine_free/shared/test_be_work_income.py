@@ -1,6 +1,6 @@
-"""Belgium's contribution and income tax nodes, with the pay switch on in memory.
+"""Belgium's contribution and income tax nodes, which the pay switch turns on.
 
-The package keeps the switch off, so each test turns it on in copies.
+The package keeps the switch on. Each test changes copies, never the package.
 """
 
 import json
@@ -9,25 +9,19 @@ from copy import deepcopy
 from hashlib import sha256
 
 import numpy as np
-import pandas as pd
 import pytest
 
-from microcosm.build.transport.artifact_types import CALIBRATION_PREPARATION_TYPE
-from microcosm.build.transport.column_kernels import CONCEPTS_ENCODE, GROUP_COLUMNS
 from microcosm.build.transport.compose import (
     TransportGraphConfig,
     compose_transport_graph,
     load_transport_spec,
 )
 from microcosm.build.transport.evidence_contract import closure_partition
-from microcosm.build.transport.target_kernels import CALIBRATION_PREPARE
 from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surface
 from microcosm.frame.concept_mapping import ConceptMapping
 from microcosm.frame.input_closure import InputClosure
 from microcosm.graph import (
-    ArtifactOutput,
     Graph,
-    KernelContext,
     Node,
     Owned,
     Slice,
@@ -36,6 +30,17 @@ from microcosm.graph import (
     compile_graph,
 )
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build.be_income_engines import (
+    LOCAL_TAX,
+    REGIONAL_TAX,
+    STATE_TAX,
+    WORK_NODES,
+    real_engines,
+    run_rules,
+)
+from test_support.microcosm_build.be_income_engines import nodes_by_id as _nodes
+from test_support.microcosm_build.be_income_engines import supply as _supply
+from test_support.microcosm_build.be_pay_off import serve, turn_pay_off
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -49,72 +54,58 @@ DECISIONS = (
     paths_for("microcosm-build").tests / "fixtures/be_work_income_decisions.json"
 )
 TAX = "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
-WORK_NODES = [
-    "be.work.flags",
-    "be.work.rate_bands",
-    "be.work.rates",
-    "be.encode.work",
-    "be.rules.worker_contributions",
-    "be.rules.self_employed_contributions",
-    "be.rules.individual_income_tax",
-]
 READ = builder.read
-
-
-def _without(value, names):
-    """A copy of an exemption document that drops the named rows."""
-    if isinstance(value, dict):
-        return {key: _without(item, names) for key, item in value.items()}
-    if isinstance(value, list):
-        return [
-            _without(item, names)
-            for item in value
-            if not (isinstance(item, dict) and item.get("name") in names)
-        ]
-    return value
+#: The packaged files that hold the income rules beside the family-benefit ones.
+RULES_FILES = ("axiom_rules_bindings", "axiom_input_closure", "checks")
 
 
 @pytest.fixture
-def switch_on(monkeypatch):
-    """Activate the five RSZ pay rows in copies; the package doesn't change."""
-    references = READ("precal_references")
-    names = set()
-    for row in references["target_references"]:
-        if row["metadata"].get("precal_use") == builder.PAY_USE:
-            row["metadata"]["activation_status"] = "active"
-            names.add(row["name"])
-    changed = {
-        "precal_references": references,
-        "reference_selection": _without(READ("reference_selection"), names),
+def merged():
+    """The packaged rules files, and what the builder makes from the package."""
+    return {f"{name}.json": READ(name) for name in RULES_FILES} | builder.documents()
+
+
+def _income_parts(bindings, closure, mapping):
+    """The income rules in three documents. The rows are the documents' own."""
+    return {
+        "periods": bindings["periods"],
+        "bindings": builder.other_bindings(bindings),
+        "entries": [row for row in closure["entries"] if row["entity"] != "Child"],
+        "mapping_bindings": [
+            row
+            for row in mapping["bindings"]
+            if row["engine_input"] == builder.REFERENCE_PAY
+        ],
     }
-    monkeypatch.setattr(
-        builder,
-        "read",
-        lambda name: deepcopy(changed[name]) if name in changed else READ(name),
-    )
-    return changed
-
-
-@pytest.fixture
-def merged(switch_on):
-    return builder.documents()
-
-
-def _nodes(documents):
-    return {row["id"]: row for row in documents["transport_graph.json"]["nodes"]}
 
 
 def _income_file():
-    return json.loads(builder.WORK_INCOME.read_text())
+    return _income_parts(
+        READ("axiom_rules_bindings"),
+        READ("axiom_input_closure"),
+        json.loads(builder.MAPPING.read_text()),
+    )
 
 
-def test_switch_off_leaves_the_income_rules_out():
+def test_switch_off_leaves_the_income_rules_out(monkeypatch, tmp_path):
+    names = {name for row in _income_file()["bindings"] for name in row["variables"]}
+    assert len(names) == 9
+    off = turn_pay_off(monkeypatch, tmp_path)
     documents = builder.documents()
     assert set(documents) == {"transport_graph.json", "concept_mapping.json"}
     assert _nodes(documents).keys().isdisjoint(WORK_NODES)
-    names = {name for row in _income_file()["bindings"] for name in row["variables"]}
-    for resource in ("axiom_rules_bindings", "axiom_input_closure", "checks"):
-        assert not any(name in json.dumps(READ(resource)) for name in names)
+    counts = [
+        len(off["axiom_rules_bindings"]["bindings"]),
+        len(off["axiom_input_closure"]["entries"]),
+        len(documents["concept_mapping.json"]["bindings"]),
+    ]
+    assert counts == [11, 170, 109]
+    (check,) = (
+        row for row in off["checks"]["checks"] if row["id"] == "formula_owned_export"
+    )
+    assert len(check["parameters"]["formula_owned_columns"]) == 15
+    for resource in RULES_FILES:
+        assert not any(name in json.dumps(off[resource]) for name in names)
 
 
 def test_switch_on_runs_every_income_node(merged):
@@ -122,16 +113,17 @@ def test_switch_on_runs_every_income_node(merged):
     ids = list(nodes)
     start = ids.index("be.work.flags")
     assert ids[start - 1] == "be.earnings.cents"
-    assert ids[start : start + 7] == WORK_NODES
+    assert ids[start : start + len(WORK_NODES)] == WORK_NODES
+    assert len(WORK_NODES) == 12
     assert {nodes[name]["population"] for name in WORK_NODES} == {"be.family_benefits"}
-    assert len(merged["axiom_rules_bindings.json"]["bindings"]) == 14
-    assert len(merged["axiom_input_closure.json"]["entries"]) == 170 + 83
+    assert len(merged["axiom_rules_bindings.json"]["bindings"]) == 15
+    assert len(merged["axiom_input_closure.json"]["entries"]) == 170 + 89
     (check,) = (
         row
         for row in merged["checks.json"]["checks"]
         if row["id"] == "formula_owned_export"
     )
-    assert len(check["parameters"]["formula_owned_columns"]) == 15 + 8
+    assert len(check["parameters"]["formula_owned_columns"]) == 15 + 9
     assert [len(item["columns"]) for item in nodes["be.encode.work"]["inputs"]] == [
         6,
         1,
@@ -144,45 +136,70 @@ def test_switch_on_says_who_set_the_income_defaults(merged):
     closure = merged["axiom_input_closure.json"]
     defaults = [row for row in closure["entries"] if row["class"] == "defaulted"]
     family = sum(row["entity"] == "Child" for row in defaults)
-    assert (len(defaults), family) == (212, 145)
+    assert (len(defaults), family) == (211, 145)
     assert closure["status"].startswith(
-        "This closure holds 212 defaults from two sources. The Belgium session set "
-        "the 67 defaults of the three income modules: BE-MC13 doesn't cover them, "
+        "This closure holds 211 defaults from two sources. The Belgium session set "
+        "the 66 defaults of the four income modules: BE-MC13 doesn't cover them, "
         "and Max hasn't ruled on them. The rest of this text covers only the eleven "
         "family-benefit modules and their 145 defaults: "
     )
     # test_be_axiom_input_closure holds packaged defaults to these lengths.
     assert all(len(row["reason"]) > 40 for row in defaults)
     assert all(len(row["citation"]) > 20 for row in defaults)
-    for resource, key in (
-        ("axiom_input_closure", "status"),
-        ("axiom_input_closure", "description"),
-        ("axiom_rules_bindings", "description"),
-        ("axiom_rules_bindings", "period_note"),
+    # Each text was written for the family-benefit modules alone. So each opens by
+    # counting the income modules, then says that the rest leaves them out. The
+    # family-benefit text still follows to its own last words.
+    bindings = merged["axiom_rules_bindings.json"]
+    for text, opening, ending in (
+        (
+            closure["status"],
+            "This closure holds 211 defaults from two sources.",
+            "2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
+        ),
+        (
+            closure["description"],
+            "This closure covers fifteen modules.",
+            "the document Max rules on; it is kept with the port's notes, outside this repository.",
+        ),
+        (
+            bindings["description"],
+            "This file binds fifteen modules.",
+            "in September 2025. axiom_input_closure.json closes every Child root of these modules.",
+        ),
+        (
+            bindings["period_note"],
+            "There are two period labels.",
+            "supplement and the Flemish participation supplement) or any birth or adoption premium.",
+        ),
+        (
+            bindings["rulespec"]["verification"],
+            "This check covers fifteen modules.",
+            "the pin, and each of the eleven bound modules' SHA-256 at the pin equals the surface's.",
+        ),
+        (
+            bindings["input_surface"]["notes"],
+            "The root_input_count of the four income modules counts",
+            "is the size of each module's canonical input surface, all of it on Child.",
+        ),
     ):
-        text, packaged = merged[f"{resource}.json"][key], READ(resource)[key]
-        assert text.endswith(f": {packaged}"), (resource, key)
-        assert "three income" in text.removesuffix(packaged), (resource, key)
-    made, packaged = merged["axiom_rules_bindings.json"], READ("axiom_rules_bindings")
-    for block, key in (("rulespec", "verification"), ("input_surface", "notes")):
-        text = made[block][key]
-        assert text.endswith(f": {packaged[block][key]}"), (block, key)
-        assert "three income modules" in text.removesuffix(packaged[block][key])
-        assert {**made[block], key: None} == {**packaged[block], key: None}
+        assert text.startswith(opening) and text.endswith(ending)
+        first, found, _ = text.partition("he rest of this text")
+        assert "four income" in first and found, opening
 
 
-def test_the_graph_says_pay_waits_only_while_it_does(merged):
-    waits = "Pay waits for Max's answer to d4552."
-    packaged = READ("transport_graph")["pending_outputs"]
-    assert any(line.startswith(waits) for line in packaged)
-    pending = merged["transport_graph.json"]["pending_outputs"]
+def test_the_graph_says_pay_is_off_only_while_it_is(monkeypatch, tmp_path):
+    pending = READ("transport_graph")["pending_outputs"]
     assert not any("d4552" in line or "raw US dollars" in line for line in pending)
     assert any("Pay is mapped to RSZ's 2025 pay classes" in line for line in pending)
+    turn_pay_off(monkeypatch, tmp_path)
+    off = builder.documents()["transport_graph.json"]["pending_outputs"]
+    assert any(line.startswith("Pay is off: its rows are parked.") for line in off)
+    assert not any("Pay is mapped" in line for line in off)
 
 
 def test_income_file_closes_every_root_of_its_modules(merged):
     income = _income_file()
-    assert [row["root_input_count"] for row in income["bindings"]] == [4, 20, 59]
+    assert [row["root_input_count"] for row in income["bindings"]] == [4, 20, 59, 42]
     rows = merged["axiom_rules_bindings.json"]["bindings"]
     modules = {row["id"]: SURFACE.modules[row["rulespec_path"]] for row in rows}
     assert {row["id"]: row["sha256"] for row in rows} == {
@@ -234,11 +251,14 @@ def test_closure_refuses_a_default_for_a_mapped_input(merged, name):
 
 
 def _refuse_documents(monkeypatch, tmp_path, mutate, message):
-    income = _income_file()
-    mutate(income)
-    path = tmp_path / "be_work_income.json"
-    path.write_text(json.dumps(income))
-    monkeypatch.setattr(builder, "WORK_INCOME", path)
+    """Change the income rules in copies of the packaged files, then build."""
+    documents = {
+        "axiom_rules_bindings": READ("axiom_rules_bindings"),
+        "axiom_input_closure": READ("axiom_input_closure"),
+        "mapping": json.loads(builder.MAPPING.read_text()),
+    }
+    mutate(_income_parts(*documents.values()))
+    serve(monkeypatch, tmp_path, documents)
     with pytest.raises(ValueError, match=message):
         builder.documents()
 
@@ -254,8 +274,10 @@ def _entry(income, name, path=TAX):
 def _set_year(income):
     for row in income["bindings"]:
         row["period"] = "2026"
-    income["periods"] = {
-        "2026": {"kind": "calendar_year", "start": "2026-01-01", "end": "2026-12-31"}
+    income["periods"]["2026"] = {
+        "kind": "calendar_year",
+        "start": "2026-01-01",
+        "end": "2026-12-31",
     }
 
 
@@ -331,17 +353,18 @@ def test_only_the_encoder_may_supply_a_household_default(merged):
             ),
             "worker_contributions runs 2025-01-01 to 2025-12-31",
         ),
+        # Merging the income file used to refuse these two. The packaged checks do now.
         (
             lambda income: income["bindings"][0].update(
                 id="brussels_family_benefits_basic_amounts"
             ),
-            "repeats packaged entries",
+            "The graph must run all eleven family-benefit bindings once",
         ),
         (
             lambda income: income["periods"].update(
                 {"2025-09": income["periods"]["2025"]}
             ),
-            "changes packaged period '2025-09'",
+            "Family benefits must use the September 2025 calendar month",
         ),
     ],
     ids=[
@@ -355,12 +378,14 @@ def test_only_the_encoder_may_supply_a_household_default(merged):
         "period",
     ],
 )
-def test_income_file_refusals(switch_on, monkeypatch, tmp_path, mutate, message):
+def test_income_rules_refusals(monkeypatch, tmp_path, mutate, message):
     _refuse_documents(monkeypatch, tmp_path, mutate, message)
 
 
-def test_switch_on_needs_the_income_rules(switch_on, monkeypatch, tmp_path):
-    monkeypatch.setattr(builder, "WORK_INCOME", tmp_path / "missing.json")
+def test_switch_on_needs_the_income_rules(monkeypatch, tmp_path):
+    bindings = READ("axiom_rules_bindings")
+    bindings["bindings"] = builder.family_benefit_bindings(bindings)
+    serve(monkeypatch, tmp_path, {"axiom_rules_bindings": bindings})
     with pytest.raises(ValueError, match="no income binding is declared"):
         builder.documents()
 
@@ -370,104 +395,6 @@ def test_switch_on_needs_the_income_rules(switch_on, monkeypatch, tmp_path):
 )
 def test_pension_age_follows_the_birth_cohort(year, age):
     assert builder.pension_age_threshold(year) == age
-
-
-def _people(rows):
-    """rows: age, pay, nonfarm profit, farm profit, commune, region."""
-    count = len(rows)
-    age, pay, nonfarm, farm, commune, region = map(list, zip(*rows, strict=True))
-    ids = np.arange(1, count + 1)
-    return {
-        "person": pd.DataFrame(
-            {
-                "person_id": ids,
-                "person_household_id": ids,
-                "age": np.array(age, "int64"),
-                "employment_income": np.array(pay, float),
-                "nonfarm_self_employment_income": np.array(nonfarm, float),
-                "farm_self_employment_income": np.array(farm, float),
-                "commune_nis": pd.array(commune, "string"),
-                "region_nuts1": pd.array(region, "string"),
-                "has_disability": np.zeros(count, bool),
-                "parent_1_person_id": pd.array([None] * count, "Int64"),
-                "parent_2_person_id": pd.array([None] * count, "Int64"),
-            }
-        ),
-        "household": pd.DataFrame(
-            {
-                "household_id": ids,
-                "source_household_id": pd.array(ids.astype(str), "string"),
-            }
-        ),
-    }
-
-
-_KERNELS = {
-    "transport.group_columns@1": GROUP_COLUMNS,
-    "calibration.prepare@1": CALIBRATION_PREPARE,
-    "concepts.encode@1": CONCEPTS_ENCODE,
-}
-_IDS = {"person": ["person_id", "person_household_id"], "household": ["household_id"]}
-
-
-def _run(row, tables, documents):
-    """Run one declared node on in-memory tables and add its columns to them."""
-    params = {}
-    for name, value in row["params"].items():
-        if isinstance(value, dict):
-            raw = canonical_json(documents[f"{value['resource']}.json"])
-            value = (
-                raw.decode() if value["encoding"] == "json" else sha256(raw).hexdigest()
-            )
-        params[name] = tuple(value) if isinstance(value, list) else value
-    prepares = row["kernel"] == "calibration.prepare@1"
-    node = Node(
-        row["id"],
-        row["kernel"],
-        population=row["population"],
-        params=params,
-        inputs=tuple(Slice(i["entity"], tuple(i["columns"])) for i in row["inputs"]),
-        outputs=tuple(
-            Owned(o["entity"], o["column"], o["dtype"]) for o in row["outputs"]
-        ),
-        artifact_outputs=(ArtifactOutput("preparation", CALIBRATION_PREPARATION_TYPE),)
-        if prepares
-        else (),
-    )
-    result = _KERNELS[row["kernel"]].run(
-        KernelContext(
-            node=node,
-            tables={
-                item["entity"]: tables[item["entity"]][
-                    [*_IDS[item["entity"]], *item["columns"]]
-                ].copy()
-                for item in row["inputs"]
-            },
-            weights={},
-            strata=pd.Series([], dtype=object),
-            params=node.params,
-            rng=np.random.default_rng(0),
-            sources={},
-            artifacts={},
-        )
-    )
-    declared = {(o["entity"], o["column"]): o["dtype"] for o in row["outputs"]}
-    assert set(result.columns) == set(declared)
-    for (entity, name), values in result.columns.items():
-        assert str(values.dtype) == declared[entity, name], name
-        tables[entity][name] = np.asarray(values)
-
-
-def _supply(rows, documents, receipt="all_past_pension_age"):
-    """Nodes 4 to 7 on in-memory people."""
-    tables = _people(rows)
-    nodes = _nodes(documents)
-    for row in (
-        builder.work_flags_node(2025, receipt),
-        *(nodes[name] for name in WORK_NODES[1:4]),
-    ):
-        _run(row, tables, documents)
-    return tables
 
 
 A = ("11001", "BE2")  # Aartselaar
@@ -498,9 +425,13 @@ def test_flags(merged):
         True,
     ]
     assert list(person["people_with_pay"]) == [0, 0, 1, 1, 0, 0, 0, 0]
+    # Only the farmer has a main activity and is below pension age.
+    main = [False] * 4 + [True] + [False] * 3
+    assert list(person[builder.CREDIT_CONDITIONS]) == main
     person = _supply(rows, merged, "none")["person"]
     assert not person[builder.RECEIPT].any()
     assert list(person[builder.SECONDARY])[:3] == [True, True, True]
+    assert list(person[builder.CREDIT_CONDITIONS]) == main
 
 
 def test_rates_reach_every_commune_and_region(merged):
@@ -549,74 +480,78 @@ def test_reference_pay_follows_the_run(merged):
 
 #: 2025 law, communal 7.17%, regional 33.257% unless the region is BE1, and
 #: reference pay = pay x 260 / 224.1. Rows: the person; contribution before the
-#: bonus, bonus, contribution after; self-employed contribution; state,
-#: regional, local and final tax. Every figure is the pinned engine's.
+#: bonus, bonus, contribution after; self-employed contribution; state, regional and
+#: local tax; the low-income credit; final tax. Every figure is the pinned engine's.
+#: The rows with a profit were also worked by hand, before the engine ran.
 #: The final tax of every row with a bonus carries the credit errors in
 #: rulespec-be#162, so it will move when that module is fixed.
+_CASE_COLUMNS = [
+    "belgium_employee_social_security_article_38_contribution_before_reductions",
+    "belgium_employee_social_security_article_38_total_worker_reduction",
+    "belgium_employee_social_security_ordinary_worker_contribution",
+    builder.SELF_EMPLOYED,
+    STATE_TAX,
+    REGIONAL_TAX,
+    LOCAL_TAX,
+    builder.CREDIT,
+    builder.FINAL_TAX,
+]
 _CASES = {
     "pay 40,000": (
         (40, 40_000, 0, 0, *A),
-        (5_228.00, 0, 5_228.00, 0, 4_775.29, 1_588.12, 456.26, 6_819.66),
+        (5_228.00, 0, 5_228.00, 0, 4_775.29, 1_588.12, 456.26, 0, 6_819.66),
     ),
     "pay 40,000 in Brussels": (
         (40, 40_000, 0, 0, "21001", "BE1"),
-        (5_228.00, 0, 5_228.00, 0, 4_775.29, 1_556.31, 453.98, 6_785.58),
+        (5_228.00, 0, 5_228.00, 0, 4_775.29, 1_556.31, 453.98, 0, 6_785.58),
     ),
     "pay 24,000": (
         (40, 24_000, 0, 0, *A),
-        (3_136.80, 2_911.40, 225.40, 0, 1_472.60, 489.74, 140.70, 845.15),
+        (3_136.80, 2_911.40, 225.40, 0, 1_472.60, 489.74, 140.70, 0, 845.15),
     ),
     "pay 30,000 and profit 20,000": (
         (40, 30_000, 20_000, 0, *A),
-        (3_921, 1_071.78, 2_849.22, 4_100, 7_570.98, 2_517.88, 723.37, 10_451.85),
+        (
+            3_921,
+            1_071.78,
+            2_849.22,
+            3_402.49,
+            7_806.52,
+            2_596.2147,
+            745.88,
+            0,
+            10_788.2345,
+        ),
     ),
     "pay 30,000 and a loss of 5,000": (
         (40, 30_000, -5_000, 0, *A),
-        (3_921, 1_071.78, 2_849.22, 0, 996.34, 331.35, 95.20, 1_062.51),
+        (3_921, 1_071.78, 2_849.22, 0, 996.34, 331.35, 95.20, 0, 1_062.51),
     ),
     "farm profit 25,000": (
         (40, 0, 0, 25_000, *A),
-        (0, 0, 0, 5_125, 2_082.07, 692.43, 198.93, 2_973.43),
+        (0, 0, 0, 4_253.11, 2_343.78, 779.47, 223.94, 880, 2_467.19),
     ),
     "aged 66, profit 5,000": (
         (66, 0, 5_000, 0, *A),
-        (0, 0, 0, 735, 0, 0, 0, 0),
+        (0, 0, 0, 640.80, 0, 0, 0, 0, 0),
     ),
-    # 1,025.00 if the secondary flag ignored the pension.
+    # 850.62 if the secondary flag ignored the pension.
     "aged 66, pay 10,000, profit 5,000": (
         (66, 10_000, 5_000, 0, *A),
-        (1_307, 1_307, 0, 735, 66.60, 22.15, 6.36, -591.58),
+        (1_307, 1_307, 0, 640.80, 84.27, 28.03, 8.05, 0, -566.3464),
     ),
-    "no income": ((40, 0, 0, 0, *A), (0,) * 8),
+    "no income": ((40, 0, 0, 0, *A), (0,) * 9),
 }
 
 
-def _engine_rules(tables, documents, rulespec):
-    dense = pytest.importorskip("axiom_rules_engine.dense")
-    results = {}
-    for row in _income_file()["bindings"]:
-        program = dense.CompiledDenseProgram.from_file(
-            rulespec / row["rulespec_path"], rulespec_roots=[rulespec], entity="Person"
-        )
-        short = {
-            name: name.split("#")[-1].removeprefix("input.")
-            for name in (*program.root_inputs, *program.output_names)
-        }
-        (inputs,) = _nodes(documents)[f"be.rules.{row['id']}"]["inputs"]
-        assert {short[name] for name in program.root_inputs} == set(inputs["columns"])
-        ran = program.execute_f64(
-            period_kind="calendar_year",
-            start="2025-01-01",
-            end="2025-12-31",
-            inputs={
-                name: tables["person"][short[name]].to_numpy()
-                for name in program.root_inputs
-            },
-            outputs=[n for n in program.output_names if short[n] in row["variables"]],
-        )
-        results |= {short[n]: np.asarray(v, float) for n, v in ran["outputs"].items()}
-    order = [name for row in _income_file()["bindings"] for name in row["variables"]]
-    return np.column_stack([results[name] for name in order])
+def _engine_rules(rows, documents, rulespec, receipt="all_past_pension_age"):
+    """The declared nodes on the real engine. Each node's kernel checks its inputs."""
+    tables = _supply(rows, documents, receipt)
+    tables["person"][builder.COMMUNAL_RATE] = 0.0717
+    engines = real_engines(rulespec)
+    assert engines.keys() == {row["id"] for row in _income_file()["bindings"]}
+    run_rules(tables, documents, engines)
+    return tables["person"]
 
 
 @pytest.fixture
@@ -629,11 +564,10 @@ def rulespec(tmp_path):
 
 def test_real_engine_rule_table(merged, rulespec):
     """Local only: CI installs no engine, so it skips this."""
-    tables = _supply([person for person, _ in _CASES.values()], merged)
-    tables["person"][builder.COMMUNAL_RATE] = 0.0717
-    actual = _engine_rules(tables, merged, rulespec)
+    people = [person for person, _ in _CASES.values()]
+    actual = _engine_rules(people, merged, rulespec)[_CASE_COLUMNS]
     expected = np.array([amounts for _, amounts in _CASES.values()], float)
-    assert actual == pytest.approx(expected, abs=0.005)
+    assert actual.to_numpy() == pytest.approx(expected, abs=0.005)
 
 
 def test_real_engine_without_a_pension(merged, rulespec):
@@ -642,15 +576,19 @@ def test_real_engine_without_a_pension(merged, rulespec):
     The second final tax also carries rulespec-be#162.
     """
     people = [(66, 0, 5_000, 0, *A), (66, 10_000, 5_000, 0, *A)]
-    tables = _supply(people, merged, "none")
-    tables["person"][builder.COMMUNAL_RATE] = 0.0717
-    actual = _engine_rules(tables, merged, rulespec)
-    assert actual[:, 3] == pytest.approx([3_486.82, 1_025.00], abs=0.005)
-    assert actual[:, -1] == pytest.approx([0, -669.28], abs=0.005)
+    actual = _engine_rules(people, merged, rulespec, "none")
+    paid = actual[builder.SELF_EMPLOYED].to_numpy()
+    assert paid == pytest.approx([3_486.82, 850.62], abs=0.005)
+    assert not actual[builder.CREDIT].any()
+    final = actual[builder.FINAL_TAX].to_numpy()
+    assert final == pytest.approx([0, -622.56], abs=0.005)
 
 
 def _compose(changed, made):
-    """Compose the real spec with these documents, and its shared activation check."""
+    """Compose the real spec with these documents, and its shared activation check.
+
+    A document in neither argument is the packaged one.
+    """
     spec = load_transport_spec("be")
     documents = {
         **changed,
@@ -691,7 +629,7 @@ def _compose(changed, made):
         "source_household_id": "string",
         "family_benefit_unit_head_person_id": "int64",
     }
-    bindings = documents["axiom_rules_bindings"]["bindings"]
+    bindings = spec["resources"]["axiom_rules_bindings"]["bindings"]
     graph = compose_transport_graph(
         spec,
         TransportGraphConfig(
@@ -714,19 +652,25 @@ def _calibration_ancestors(compiled, calibration="be.calibrate"):
     return ancestors
 
 
-def test_income_rules_compose_and_never_reach_the_weights(switch_on, merged):
+def test_income_rules_compose_and_never_reach_the_weights(merged):
     """The shared activation check accepts the graph with the switch on."""
-    compiled = _compose(switch_on, merged)
+    compiled = _compose({}, merged)
     assert _calibration_ancestors(compiled).isdisjoint(WORK_NODES)
 
 
-def test_income_comparisons_compose_after_calibration(switch_on):
-    """Uses the shared kernel list as it is, so it fails without compose.py's line."""
+@pytest.mark.parametrize("onss", [False, True], ids=["packaged", "onss_too"])
+def test_income_comparisons_compose_after_calibration(monkeypatch, tmp_path, onss):
+    """Uses the shared kernel list as it is, so it fails without compose.py's line.
+
+    ONSS worker contributions are parked until their 2025 figure is pinned. The
+    second case shows that the graph takes them as it takes the others.
+    """
+    parked = "onss_worker_personal_contributions"
     compared = {
         "holdout_references": {
             "eurostat_d51a_c1_individual_income_tax",
             "fpb_net_mixed_income",
-            "onss_worker_personal_contributions",
+            *([parked] if onss else []),
         },
         "diagnostic_references": {
             "fpb_gross_wages_and_salaries",
@@ -734,18 +678,20 @@ def test_income_comparisons_compose_after_calibration(switch_on):
             "rsz_people_with_pay",
         },
     }
-    # switch_on's read serves whatever this dictionary holds.
-    for resource, names in compared.items():
-        switch_on[resource] = READ(resource)
-        for row in switch_on[resource]["target_references"]:
-            if row["name"] in names:
-                row["metadata"]["activation_status"] = "active"
-    switch_on["reference_selection"] = _without(
-        switch_on["reference_selection"], set.union(*compared.values())
-    )
+    changed = {name: READ(name) for name in (*compared, "reference_selection")}
+    if onss:
+        (row,) = (
+            row
+            for row in changed["holdout_references"]["target_references"]
+            if row["name"] == parked
+        )
+        row["metadata"]["activation_status"] = "active"
+        held = changed["reference_selection"]["resources"]["holdout_references"]
+        held["exempt"] = [row for row in held["exempt"] if row["name"] != parked]
+    serve(monkeypatch, tmp_path, changed)
     made = builder.documents()
     nodes = _nodes(made)
-    assert len(nodes) == 56
+    assert len(nodes) == 61
     comparisons = {f"be.{name}" for name in builder.COMPARISON_NODES.values()}
     assert comparisons <= nodes.keys()
     for resource, name in builder.COMPARISON_NODES.items():
@@ -753,12 +699,12 @@ def test_income_comparisons_compose_after_calibration(switch_on):
         assert {row["name"] for row in references["target_references"]} == (
             compared[resource]
         )
-    ancestors = _calibration_ancestors(_compose(switch_on, made))
+    ancestors = _calibration_ancestors(_compose(changed, made))
     assert ancestors.isdisjoint({*WORK_NODES, *comparisons})
     # The builder's own guard sees the ancestors that the compiler does.
     graph = made["transport_graph.json"]
     assert builder.calibration_ancestors(graph) == ancestors | {"be.calibrate"}
-    documents = {name: switch_on[name] for name in builder.COMPARISON_NODES}
+    documents = {name: changed[name] for name in builder.COMPARISON_NODES}
     builder.check_comparison_ancestry(graph, documents)
     for resource, name in builder.COMPARISON_NODES.items():
         moved = deepcopy(graph)
@@ -913,7 +859,7 @@ def test_a_comparison_may_read_them_and_nothing_may_borrow_its_name(merged):
         _check_money_inputs(merged)
 
 
-def test_the_builder_refuses_a_new_reader_of_the_rules_pay(switch_on, monkeypatch):
+def test_the_builder_refuses_a_new_reader_of_the_rules_pay(monkeypatch):
     made = builder.terminal_nodes
     reader = builder.node(
         "toy.reader",
@@ -929,17 +875,18 @@ def test_the_builder_refuses_a_new_reader_of_the_rules_pay(switch_on, monkeypatc
 def test_each_income_assumption_has_its_decision_record(merged):
     """Kept by hand, so a change to either assumption fails here first."""
     records = json.loads(DECISIONS.read_text())
-    # The session decided the 260 days and the pension scenario. The pay map, and
-    # so its 224.1, is open with Max.
+    # The session decided the 260 days and the pension scenario. Max decided the pay
+    # map, and so its 224.1.
     assert (records["decided_by"], records["policy_year"]) == ("Belgium session", 2025)
-    assert _income_file()["status"] == "pending_d4552"
     reference, receipt = records["entries"]
-    assert reference["open_with"] == {
+    assert reference["decision"] == {
         "card": "d4552",
-        "who": "Max",
+        "decided_by": "Max",
+        "decided_on": "2026-12-23",
         "covers": "annual_factor",
     }
-    assert "open_with" not in receipt
+    assert "decision" not in receipt
+    assert not any("open_with" in row for row in records["entries"])
     assert (reference["choice"], receipt["choice"]) == ("D1", "D2")
     assert all(row["scope"] and row["gap"] for row in (reference, receipt))
     value = reference["value"]

@@ -12,23 +12,25 @@
   "reduced_parts": {},
   "groups": {
     "build": {
-      "mode": "report",
+      "mode": "enforce",
       "verdict": "failed",
-      "entries": 5,
+      "entries": 19,
       "blocking": [
         "uk_local_weight_ess"
-      ]
+      ],
+      "waived": []
     },
     "promotion": {
       "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
-      "blocking": []
+      "blocking": [],
+      "waived": []
     }
   },
   "check_results": {
     "path": "check_results.json",
-    "sha256": "5bc4ef6a16099f398d0bbc3632afe2951e49eea16f05fc37115ce5a46a00772e"
+    "sha256": "3f6b0eb894e6dc68d2f70b9e3083fcc68b01050911daae25ed6c1655b6341571"
   },
   "data_files": [
     {

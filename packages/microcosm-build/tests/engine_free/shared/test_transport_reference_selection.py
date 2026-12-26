@@ -664,8 +664,10 @@ def test_legacy_selection_path_changed_mutant_frozen_surface_params_and_keys(
     ("module_name", "kernel_name"),
     [
         ("column_kernels", "TAKEUP_ASSIGN"),
+        ("flagged_quantile_kernels", "TRANSPORT_QUANTILE_MAP_V3"),
         ("gate_kernels", "GateBatteryKernel"),
         ("geography_kernels", "GEOGRAPHY_SUPPORT_FROM_FACTS"),
+        ("ordered_take_up", "TAKEUP_ASSIGN_ORDERED"),
         ("population_kernels", "TRANSPORT_CREATE"),
         ("population_kernels", "TRANSPORT_QUANTILE_MAP"),
         ("takeup_kernels", "TAKEUP_GAP"),

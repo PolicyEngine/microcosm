@@ -158,6 +158,62 @@ for such a build (step 2).
 | the check reports, the reform validation and the comparison report | the build and certification | each named in the record by file name and SHA-256 |
 | `certification_failures.json` | US certification | each failed attempt (kind `microcosm_us_certification_failures`), beside the release folder |
 
+### The Social Security columns in US release files
+
+A US release file's person table stores a person's four Social Security
+amounts as `social_security_retirement_reported`,
+`social_security_disability_reported`, `social_security_survivors_reported`
+and `social_security_dependents_reported`: the inputs policyengine-us reads,
+from which it computes `social_security_retirement` and the other three.
+Microcosm's build code uses the names without `_reported`.
+`microcosm.data.us_stored_names` holds the four pairs. Every build that
+writes a US release file from its frame (the national release, the
+local-area release and the projected years of an annual build), and every
+place that builds a policyengine-us dataset from Microcosm's tables, renames
+the person table's columns with `stored_tables` (or `stored_columns`, or
+`stored_layout` for a record of each table's columns), at the same positions,
+except the local-area release, whose streamed write stores the four renamed
+columns at the end of the person table. A tool that hands a written file to
+policyengine-us as it is (the household measures, the reform validation, the
+release simulation script) passes the file's own names, which policyengine-us
+reads either way. Every reader that hands a release file's tables to build
+code, the local-area staging builder's `--base-h5` reader, the transport donor
+reader and the post-export probe included, renames them back with
+`build_tables` (or `build_columns`). A file written before this rule stores
+the names without `_reported`, and the readers accept it.
+
+A source enrichment (`microcosm.data.h5_enrichment`,
+`microcosm.data.h5_boolean_append`) keeps its parent's names: it copies its
+pinned parent file byte for byte and appends one column, so an enrichment of a
+parent written before this rule stores the names without `_reported`, and its
+own check does not refuse them. The household samplers
+(`tools/sample_us_export_households.py`, `tools/sample_us_base_households.py`)
+write their subsample through the release writer, which stores the
+`_reported` names, and compare it with its source under those names. The
+release schema manifest (`tools/us_release_schema_manifest.py`) lists the four
+pairs as declared renames. The operator's command
+`python -m microcosm.data.stored_inputs` reports what the engine does not
+define, as source enrichment's check does; the four names without `_reported`
+are refused by the two release checks below, not by that command.
+
+The national release's stored-input check (`_stored_input_gate_failures` on
+the export frame, `_written_stored_input_verdict_mismatch` on the written
+file) and the local-area release's `package` stage (`_require_stored_inputs`,
+which calls `require_h5_stored_inputs` with
+`refuse_social_security_build_names=True`) refuse a file that stores one of
+the four names without `_reported` on any table, with a line that names the
+`_reported` column to store (`old_name_failures`). The national check lists
+each such column in its `refused` list, with one failure line each. Source
+enrichment's check leaves that option off.
+
+An annual build's base year is its base build's file, unchanged. Its projected
+years store the `_reported` names, so over a base written before this rule
+the two differ in those four names only. The annual projection checks
+(`_check_native_identity` and `_check_fixed_native_identity` in
+`microcosm.data.annual_projections`) and the annual candidate reader
+(`microcosm.build.us_annual_candidate`) accept that difference, and each
+year's `columns` record names its own file's columns.
+
 ### Other builds
 
 Only US national, US evidence and UK national builds go through

@@ -22,10 +22,14 @@ The rules a run follows, over
 - A stage is decided when its own call evaluates it, or, when the call names
   a later stage in ``decide_at``, when that later stage's call is made. Until
   then it is ``pending``.
-- When a decided stage blocks and the run enforces, the call decides every
-  waiting stage, closes the run, writes the finished file and raises
-  :class:`StageBlockedError`. A run that does not enforce (a dry run or an
-  evidence build) records and goes on.
+- A run has a mode (``CheckGroupMode``): ``enforce``, ``report`` or
+  ``skip``. When a decided stage blocks and the run enforces, the call decides
+  every waiting stage, closes the run, writes the finished file and raises
+  :class:`StageBlockedError`. A ``report`` run (a dry run, an evidence build,
+  or a build run with ``--checks report``) records every stage and goes on;
+  :meth:`CheckRun.report_block` gives the stop it did not raise. A ``skip``
+  run evaluates and records nothing, saves and carries nothing, and finishes
+  its part with no stages.
 - Closing a run goes through the part's stages in file order. A stage no call
   decided, at or before the stage where the run stops (every one, when it
   doesn't stop), is decided then: each entry without an outcome is
@@ -34,7 +38,9 @@ The rules a run follows, over
   after the stop that no call decided is ``unreached``. On a run that
   enforces, the first stage in file order that blocks is where the run stops.
 - A process that carries earlier steps decides their stages again under its
-  own waivers and reduction when it closes the run.
+  own waivers, reduction and mode when it closes the run. A saved step's mode
+  is not compared when it is read: a stage a ``report`` run saved blocks in an
+  enforcing run that carries it.
 """
 
 from __future__ import annotations
@@ -43,7 +49,7 @@ import hashlib
 import json
 import os
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import resources as importlib_resources
 from pathlib import Path
@@ -73,6 +79,7 @@ from microcosm.build.gate_battery import (
     reduced_build_record,
 )
 from microcosm.build.gates import GateResult
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.diagnostics.check_results import (
     CHECK_RESULTS_KIND,
     CHECK_RESULTS_SCHEMA_VERSION,
@@ -81,6 +88,7 @@ from microcosm.diagnostics.check_results import (
 
 __all__ = [
     "CHECK_RESULTS_FILENAME",
+    "SKIPPED_CHECK_LINE",
     "STEP_CHECK_RESULTS_DIRECTORY",
     "CheckRun",
     "StageBlockedError",
@@ -100,6 +108,9 @@ STEP_CHECK_RESULTS_DIRECTORY = "check_results"
 
 #: The repository path of a country's check file, from the repository root.
 _CHECKS_FILE_PATH = "packages/microcosm-build/src/microcosm/build/{country}/checks.json"
+
+#: The failure line of each entry a skipped run's stage call names.
+SKIPPED_CHECK_LINE = "skipped: the run's build checks are skipped (--checks skip)"
 
 #: The fields of a saved outcome row that the outcome itself decides. The
 #: others (``blocking``, ``waived``) follow from the run's settings, which a
@@ -166,10 +177,13 @@ class StageResult:
             ``decide_at`` is not, until that later stage's call.
         outcomes: Each entry's outcome, by entry id, in file order.
         blocking: The ids of the entries that block, or, on a stage not yet
-            decided or a run that doesn't enforce, would block.
+            decided or a run that doesn't enforce, would block. Empty on a
+            skipped run.
         verdicts: Each entry's result under its check's name, or, for an
             entry nothing evaluated, a failed result naming its status and
-            reason, for the tool's own records.
+            reason, for the tool's own records. On a skipped run, each entry
+            of the stage has a failed result whose ``gate_battery_status``
+            detail is ``skipped``, and ``outcomes`` is empty.
         errors: For each entry whose evaluation raised, the error's type and
             message.
         also_decided: The waiting stages this call decided as well, in file
@@ -189,8 +203,9 @@ class StageBlockedError(GateBatteryBlockedError):
     """A stage's blocking outcome stopped the build.
 
     Raised once the finished results file is on disk. ``phase`` is the stage
-    ``stopped_at`` names, or, on a run that doesn't enforce, the stage it
-    would name; ``report_path`` is the results file's path.
+    ``stopped_at`` names, or, on a ``report`` run
+    (:meth:`CheckRun.report_block`), the stage it would name; ``report_path``
+    is the results file's path.
 
     Attributes:
         stopped_at: The stage ``stopped_at`` names.
@@ -242,6 +257,19 @@ def _verdict(outcome: GateOutcome) -> GateResult:
         passed=False,
         failures=(f"{outcome.status.value}: {outcome.reason}",),
         details={"gate_battery_status": outcome.status.value},
+    )
+
+
+def _skipped_verdict(entry: GateSelectionSpec) -> GateResult:
+    """The verdict a skipped run gives an entry of a stage it was called
+    with: failed, naming the skip, so a tool that reads one verdict per entry
+    never takes a skipped check as passed."""
+
+    return GateResult(
+        name=entry.gate,
+        passed=False,
+        failures=(SKIPPED_CHECK_LINE,),
+        details={"gate_battery_status": "skipped"},
     )
 
 
@@ -298,8 +326,12 @@ class CheckRun:
         synthetic_smoke: bool,
         conditions: Mapping[str, bool] | None,
         waivers: Mapping[str, Sequence[str]] | None,
-        enforcing: bool,
+        mode: CheckGroupMode,
     ) -> None:
+        if mode not in CHECK_GROUP_MODES:
+            raise ValueError(
+                f"a check run's mode is one of {list(CHECK_GROUP_MODES)}, not {mode!r}."
+            )
         foreign = [name for name in manifest.phases if name.split(".")[0] != part]
         if foreign:
             raise ValueError(
@@ -310,7 +342,7 @@ class CheckRun:
         self._part = part
         self._results_path = Path(results_path)
         self._save_path = None if save_path is None else Path(save_path)
-        self._enforcing = bool(enforcing)
+        self._mode: CheckGroupMode = mode
         self._release_candidate = bool(release_candidate)
         self._reduced_build = reduced_build
         self._synthetic_smoke = bool(synthetic_smoke)
@@ -331,6 +363,9 @@ class CheckRun:
             for name in manifest.phases
         }
         self._stages: dict[str, _Stage] = {}
+        # The stages a skipped run was called with: it records none of them,
+        # but still refuses a second call of one.
+        self._skipped_calls: set[str] = set()
         self._missing: list[str] = []
         self._lock = threading.RLock()
         self._closed: _Closing | None = None
@@ -351,8 +386,12 @@ class CheckRun:
         return self._results_path
 
     @property
-    def enforcing(self) -> bool:
-        return self._enforcing
+    def mode(self) -> CheckGroupMode:
+        """How the run's checks run: ``enforce`` stops at a blocking stage,
+        ``report`` records every stage and goes on, ``skip`` evaluates
+        nothing."""
+
+        return self._mode
 
     @property
     def missing(self) -> tuple[str, ...]:
@@ -365,6 +404,12 @@ class CheckRun:
         """The stage the run stopped at, once it has."""
 
         return None if self._closed is None else self._closed.stopped_at
+
+    @property
+    def closed(self) -> bool:
+        """Whether the run has closed: finished, or stopped at a stage."""
+
+        return self._closed is not None
 
     def outcome(self, entry_id: str) -> GateOutcome | None:
         """The entry's outcome on this run, evaluated here or carried in."""
@@ -526,6 +571,50 @@ class CheckRun:
     ) -> StageResult:
         """Evaluate ``stage``'s entries on ``evidence``; see :func:`run_stage`."""
 
+        def evaluate(entry_ids: tuple[str, ...]) -> None:
+            if entry_ids:
+                self._run.evaluate_entries(entry_ids, _context(evidence, artifacts))
+
+        return self._take_stage(stage, decide_at, evaluate)
+
+    def record_stage(self, stage: str, outcomes: Iterable[GateOutcome]) -> StageResult:
+        """Record ``stage`` from outcomes another process evaluated, and
+        decide it, as :meth:`run_stage` decides a stage it evaluates.
+
+        The outcomes are exactly the stage's entries', each once; the run
+        holds them as it holds a carried stage's
+        (:meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`).
+
+        Raises:
+            ValueError: The outcomes are not the stage's entries', or as
+                :meth:`run_stage` and
+                :meth:`~microcosm.build.gate_battery.GateBatteryRun.carry_outcomes`
+                raise.
+        """
+
+        recorded = tuple(outcomes)
+
+        def carry(entry_ids: tuple[str, ...]) -> None:
+            given = [outcome.entry.id for outcome in recorded]
+            if sorted(given) != sorted(entry_ids):
+                raise ValueError(
+                    f"the outcomes recorded for stage {stage!r} name entries "
+                    f"{sorted(given)}, not the stage's entries {sorted(entry_ids)}."
+                )
+            if recorded:
+                self._run.carry_outcomes(recorded)
+
+        return self._take_stage(stage, None, carry)
+
+    def _take_stage(
+        self,
+        stage: str,
+        decide_at: str | None,
+        hold: Callable[[tuple[str, ...]], None],
+    ) -> StageResult:
+        """Hold ``stage``'s outcomes through ``hold`` and decide what it
+        decides: the body :meth:`run_stage` and :meth:`record_stage` share."""
+
         with self._lock:
             if self._closed is not None:
                 raise RuntimeError(
@@ -537,7 +626,7 @@ class CheckRun:
                     f"stage {stage!r} is not declared for part {self._part!r}: "
                     f"{list(order)}."
                 )
-            if stage in self._stages:
+            if stage in self._stages or stage in self._skipped_calls:
                 raise ValueError(
                     f"stage {stage!r} has already run on this {self._part!r} "
                     "run, here or in a step whose results it carries."
@@ -550,9 +639,23 @@ class CheckRun:
                     f"decide_at {decide_at!r} is not a later stage of part "
                     f"{self._part!r} than {stage!r}."
                 )
+            if self._mode == "skip":
+                self._skipped_calls.add(stage)
+                return StageResult(
+                    stage=stage,
+                    decided=True,
+                    outcomes=MappingProxyType({}),
+                    blocking=(),
+                    verdicts=MappingProxyType(
+                        {
+                            entry.id: _skipped_verdict(entry)
+                            for entry in self._entries[stage]
+                        }
+                    ),
+                    errors=MappingProxyType({}),
+                )
             entry_ids = tuple(entry.id for entry in self._entries[stage])
-            if entry_ids:
-                self._run.evaluate_entries(entry_ids, _context(evidence, artifacts))
+            hold(entry_ids)
             self._stages[stage] = _Stage(
                 name=stage,
                 entry_ids=entry_ids,
@@ -571,7 +674,9 @@ class CheckRun:
             for name in waiting:
                 self._stages[name].decided = True
             decided = sorted([stage, *waiting], key=order.index)
-            if self._enforcing and any(self._blocking(name) for name in decided):
+            if self._mode == "enforce" and any(
+                self._blocking(name) for name in decided
+            ):
                 self._close(stopping=stage)
                 raise self._blocked_error(decided)
             others = tuple(self._result(name) for name in waiting)
@@ -627,6 +732,24 @@ class CheckRun:
             )
         return f"no outcome: the build did not call stage {stage!r}"
 
+    def blocking_results(self) -> tuple[StageResult, ...]:
+        """The results of the decided stages this run recorded, evaluated here
+        or carried in from earlier steps, whose outcomes block, in file order.
+
+        A ``report`` step goes on past them, so a later step finds the
+        failures of the steps before it here. Empty on a skipped run, which
+        records nothing.
+        """
+
+        with self._lock:
+            return tuple(
+                self._result(name)
+                for name in self._manifest.phases
+                if name in self._stages
+                and self._stages[name].decided
+                and self._blocking(name)
+            )
+
     def absent_evidence_lines(self, before: str) -> list[str]:
         """The entries of the stages before ``before`` that would block for
         absent evidence.
@@ -634,7 +757,8 @@ class CheckRun:
         Each has no outcome, applies on this run (no ``not_applicable``
         declaration and its condition true) and blocks as ``evidence_absent``
         under the run's settings, so there is none on a run that isn't a
-        release candidate unless the entry declares ``evidence_absent_blocks``.
+        release candidate unless the entry declares ``evidence_absent_blocks``,
+        and none on a skipped run.
 
         Raises:
             ValueError: ``before`` is not one of the part's stages.
@@ -648,6 +772,8 @@ class CheckRun:
                 )
             held = self._run.stage_outcomes
             lines: list[str] = []
+            if self._mode == "skip":
+                return lines
             for name in order[: order.index(before)]:
                 for entry in self._entries[name]:
                     if entry.id in held:
@@ -730,7 +856,7 @@ class CheckRun:
                 closing.decided_at[name] = None
                 closing.status[name] = "unreached"
             if (
-                self._enforcing
+                self._mode == "enforce"
                 and closing.stopped_at is None
                 and closing.status[name] == "failed"
             ):
@@ -742,6 +868,14 @@ class CheckRun:
         closing = self._closed
         assert closing is not None and closing.stopped_at is not None
         self._write(self._results_path, self._document(finished=True))
+        return self._stop_error(closing.stopped_at, decided)
+
+    def _stop_error(self, stopped_at: str, decided: Iterable[str]) -> StageBlockedError:
+        """The stop at ``stopped_at``, with every failed stage's lines and
+        blocking outcomes and the results of the ``decided`` stages."""
+
+        closing = self._closed
+        assert closing is not None
         failures: list[str] = []
         blocking: list[GateOutcome] = []
         for name in self._manifest.phases:
@@ -762,19 +896,21 @@ class CheckRun:
                 if outcome.status is GateStatus.EVIDENCE_ABSENT
             )
         return StageBlockedError(
-            closing.stopped_at,
+            stopped_at,
             failures,
             self._results_path,
             results=tuple(self._result(name) for name in decided),
             blocking=blocking,
         )
 
-    def save(self) -> dict[str, object]:
+    def save(self) -> dict[str, object] | None:
         """Write the stages this process recorded to ``save_path``, for the
         step processes after it, and return the document.
 
         A process that recorded no stage writes a file without stages, so the
-        processes after it can tell it from a step that saved nothing.
+        processes after it can tell it from a step that saved nothing. A
+        skipped run writes nothing and returns ``None``: the process after it
+        notes the step as one that saved nothing.
 
         Raises:
             RuntimeError: The run has no ``save_path``, or has closed.
@@ -787,6 +923,8 @@ class CheckRun:
                 raise RuntimeError(
                     f"the {self._part!r} check run has closed; it saves nothing."
                 )
+            if self._mode == "skip":
+                return None
             own = [
                 name
                 for name in self._manifest.phases
@@ -818,7 +956,8 @@ class CheckRun:
 
         Call it once, after the part's last stage and before the build writes
         what its checks guard. It does nothing, and returns ``None``, after a
-        call has stopped the run.
+        call has stopped the run. A skipped run writes its part finished,
+        with no stages, and never raises.
 
         Raises:
             StageBlockedError: The run enforces, and a stage blocks when the
@@ -833,6 +972,11 @@ class CheckRun:
                 raise RuntimeError(
                     f"the {self._part!r} check run has already finished."
                 )
+            if self._mode == "skip":
+                self._closed = _Closing()
+                document = self._wrap(finished=True, stopped_at=None, stages=[])
+                self._write(self._results_path, document)
+                return document
             waiting = [
                 name
                 for name in self._manifest.phases
@@ -844,6 +988,33 @@ class CheckRun:
             document = self._document(finished=True)
             self._write(self._results_path, document)
             return document
+
+    def report_block(self) -> StageBlockedError | None:
+        """The stop an enforcing run would have raised, on a finished
+        ``report`` run: its first failed stage in file order, with every
+        failed stage's lines and blocking outcomes. ``None`` when no stage
+        failed, or on a run whose mode isn't ``report``. Nothing is written.
+
+        Raises:
+            RuntimeError: The run is not closed.
+        """
+
+        with self._lock:
+            closing = self._closed
+            if closing is None:
+                raise RuntimeError(
+                    f"the {self._part!r} check run is not closed; finish it first."
+                )
+            if self._mode != "report":
+                return None
+            failed = [
+                name
+                for name in self._manifest.phases
+                if closing.status.get(name) == "failed"
+            ]
+            if not failed:
+                return None
+            return self._stop_error(failed[0], failed)
 
     # -- the results file ------------------------------------------------------------
 
@@ -859,7 +1030,7 @@ class CheckRun:
                     else self._reduced_build.to_payload()
                 ),
                 "synthetic_smoke": self._synthetic_smoke,
-                "mode": "enforce" if self._enforcing else "report",
+                "mode": self._mode,
                 "conditions": dict(self._run.conditions),
                 "waivers": {
                     entry_id: list(flags)
@@ -997,7 +1168,7 @@ def open_check_run(
     synthetic_smoke: bool = False,
     conditions: Mapping[str, bool] | None = None,
     waivers: Mapping[str, Sequence[str]] | None = None,
-    enforcing: bool = True,
+    mode: CheckGroupMode = "enforce",
 ) -> CheckRun:
     """Open the check run of one part of a country's ``checks.json``.
 
@@ -1023,7 +1194,8 @@ def open_check_run(
             unreadable, or saved under another part, check file, entry policy,
             set of conditions, release-candidate status or reduction is noted
             with its step's name instead, and its entries have no outcome
-            here.
+            here. A saved step's mode is not compared. A skipped run reads
+            none of them.
         missing_file_advice: What to do about a step that saved no file, as
             its tool's steps run; the note of such a step ends with it.
         discard: Files that steps after this one saved on an earlier run,
@@ -1036,14 +1208,17 @@ def open_check_run(
             apply under, exactly those.
         waivers: The entries the run waives, each with the options that
             waive it; each must be declared ``waivable``.
-        enforcing: ``False`` for a run that records every stage without
-            stopping (a dry run or an evidence build). The results file
-            records it as the part's ``run.mode``: ``enforce`` or ``report``.
+        mode: How the run's checks run, recorded as the part's
+            ``run.mode``: ``enforce`` stops at a stage that blocks;
+            ``report`` records every stage without stopping (a dry run, an
+            evidence build, or a build run with ``--checks report``);
+            ``skip`` evaluates nothing, saves and carries nothing, and
+            finishes the part with no stages (``--checks skip``).
 
     Raises:
         ValueError: As :class:`~microcosm.build.gate_battery.GateBatteryRun`
-            and ``check_bindings`` raise, or the manifest holds a stage of
-            another part.
+            and ``check_bindings`` raise, the manifest holds a stage of
+            another part, or ``mode`` is not one of ``CHECK_GROUP_MODES``.
     """
 
     if registry is None:
@@ -1066,13 +1241,15 @@ def open_check_run(
         synthetic_smoke=synthetic_smoke,
         conditions=conditions,
         waivers=waivers,
-        enforcing=enforcing,
+        mode=mode,
     )
     run.results_path.unlink(missing_ok=True)
     if save_path is not None:
         Path(save_path).unlink(missing_ok=True)
     for stale in discard:
         Path(stale).unlink(missing_ok=True)
+    if mode == "skip":
+        return run
     for step, source in carry_from:
         run._carry(str(step), Path(source), missing_file_advice)
     return run
@@ -1101,6 +1278,7 @@ def run_stage(
     part, the stage waits (``pending``) until that stage's call decides it.
     When a decided stage blocks and the run enforces, the call decides every
     other waiting stage, closes the run, writes the finished file and raises.
+    On a skipped run the call evaluates and records nothing.
 
     Returns:
         The stage's :class:`StageResult`.

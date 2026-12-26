@@ -46,9 +46,14 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.country_spec import country_resource, load_country_spec
+from microcosm.build.current_build_comparison import (
+    CURRENT_BUILD_COMPARISON,
+    current_build_comparison,
+)
 from microcosm.build.gate_battery import (
     EvaluatorBinding,
     EvidenceContext,
+    FunctionBinding,
     GateBinding,
 )
 from microcosm.build.gates import (
@@ -91,6 +96,7 @@ from microcosm.build.uk_runtime.household_base_checks import (
     evaluate_household_base_isa_income_contract,
     evaluate_household_base_national_shape,
     evaluate_household_base_package,
+    evaluate_household_base_release_candidate,
     evaluate_household_base_roster,
     evaluate_household_base_spine_checks,
     evaluate_national_area_basis_exclusion_signed,
@@ -102,6 +108,16 @@ from microcosm.build.uk_runtime.ledger_targets import (
     LOCAL_REGISTRY_PARITY_FIXTURE_RESOURCE,
     align_uk_local_registry_parity_fixture,
     align_uk_national_registry_parity_fixture,
+)
+from microcosm.build.uk_runtime.local_release_checks import (
+    CANDIDATE_MANIFEST,
+    EVALUATED_ON,
+    local_census_uprating,
+    local_doctrine,
+    local_holdout_record,
+    local_measure_exclusions_in_force,
+    local_measure_resolution,
+    local_size_doctrine,
 )
 from microcosm.build.uk_runtime.local_targets import (
     load_uk_local_geography_contract,
@@ -165,6 +181,7 @@ from microcosm.frame import Frame
 
 __all__ = [
     "UK_CHECK_BINDINGS",
+    "UK_CHRONICLE_FEED_PIN_MISMATCHES",
     "UK_GATE_REGISTRY_MODULES",
     "UK_STAGE_RECEIPT_CHECKS",
     "UKGateBinding",
@@ -1794,6 +1811,29 @@ def _local_area_roster(
     return roster
 
 
+#: The evidence of stage ``national_feed.pin``: the lines
+#: ``chronicle_feed.uk_chronicle_feed_pin_mismatches`` gave for the Ledger
+#: artifact the national targets node loaded, none on the committed feed.
+UK_CHRONICLE_FEED_PIN_MISMATCHES = "uk_chronicle_feed_pin_mismatches"
+
+
+def _evaluate_ledger_feed_pin(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    """Fail with each digest of the loaded feed that is not the committed
+    pin's; pass when there are none."""
+
+    mismatches = tuple(
+        str(line) for line in context.artifacts[UK_CHRONICLE_FEED_PIN_MISMATCHES]
+    )
+    return GateResult(
+        name="uk_ledger_feed_pin",
+        passed=not mismatches,
+        failures=mismatches,
+        details={"mismatch_count": len(mismatches)},
+    )
+
+
 def _evaluate_high_value_home_benchmarks(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
@@ -2498,6 +2538,16 @@ def _ledger_compile_parity_required_artifacts(
     )
 
 
+def _evaluate_current_build_comparison(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return current_build_comparison(
+        candidate_folder=context.artifacts["candidate_build_folder"],
+        current_build_folder=context.artifacts["current_build_folder"],
+        **dict(parameters),
+    )
+
+
 # ---------------------------------------------------------------------------
 # The registry
 # ---------------------------------------------------------------------------
@@ -2787,6 +2837,62 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         evidence=_ledger_compile_parity_evidence,
         legacy_names=frozenset({"ledger_compile_parity"}),
     ),
+    # The local-area release candidate's data checks, which the candidate
+    # preflight decides on the finished build's candidate manifest
+    # (local_release.final).
+    FunctionBinding(
+        name="uk_local_doctrine",
+        gate=local_doctrine,
+        parameter_keys=frozenset(
+            {
+                "max_weight_ratio",
+                "target_weight_rule",
+                "solve_epochs",
+                "clone_count",
+                "frs_vintages",
+            }
+        ),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_size_doctrine",
+        gate=local_size_doctrine,
+        parameter_keys=frozenset(
+            {
+                "dataset_households",
+                "selection_pi_hi",
+                "baseline_pi_floor",
+                "refit_l2",
+                "selection_search_bracket",
+            }
+        ),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_measure_resolution",
+        gate=local_measure_resolution,
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_holdout_record",
+        gate=local_holdout_record,
+        parameter_keys=frozenset({"folds"}),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_census_uprating",
+        gate=local_census_uprating,
+        parameter_keys=frozenset({"grains"}),
+        artifact_arguments={"manifest": CANDIDATE_MANIFEST},
+    ),
+    FunctionBinding(
+        name="uk_local_measure_exclusions_in_force",
+        gate=local_measure_exclusions_in_force,
+        artifact_arguments={
+            "manifest": CANDIDATE_MANIFEST,
+            "evaluated_on": EVALUATED_ON,
+        },
+    ),
     *(
         UKStageReceiptBinding(name=f"uk_stage_{check}", check=check)
         for check in UK_STAGE_RECEIPT_CHECKS
@@ -2830,6 +2936,14 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         needs_frame=False,
     ),
     UKGateBinding(
+        name="uk_household_base_release_candidate",
+        evaluator=evaluate_household_base_release_candidate,
+        artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS[
+            "uk_household_base_release_candidate"
+        ],
+        needs_frame=False,
+    ),
+    UKGateBinding(
         name="uk_household_base_geography",
         evaluator=evaluate_household_base_geography,
         parameter_keys=frozenset({"clone_count"}),
@@ -2860,6 +2974,33 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_score_receipt"],
         needs_frame=False,
     ),
+    # The promotion parts' check (2.1 · 5): the build against its release's
+    # current build, read from both builds' folders by the entry's release.
+    UKGateBinding(
+        name="uk_current_build_comparison",
+        evaluator=_evaluate_current_build_comparison,
+        parameter_keys=frozenset(
+            {
+                "release",
+                "tolerance",
+                "strictly_lower",
+                "same_target_rows",
+                "minimum_current_target_share",
+            }
+        ),
+        artifact_keys=frozenset({"candidate_build_folder", "current_build_folder"}),
+        needs_frame=False,
+        legacy_names=frozenset({CURRENT_BUILD_COMPARISON}),
+    ),
+    # The national targets node's check of the Ledger artifact against the
+    # committed feed pin (stage national_feed.pin), which
+    # --allow-unpinned-feed waives.
+    UKGateBinding(
+        name="uk_ledger_feed_pin",
+        evaluator=_evaluate_ledger_feed_pin,
+        artifact_keys=frozenset({UK_CHRONICLE_FEED_PIN_MISMATCHES}),
+        needs_frame=False,
+    ),
 )
 
 #: Every first-party module the UK bindings compute through: each binding's
@@ -2879,12 +3020,14 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.check_registry",
     "microcosm.build.chronicle_epoch",
     "microcosm.build.copy_agreement",
+    "microcosm.build.current_build_comparison",
     "microcosm.build.declared_registers",
     "microcosm.build.derived_resource",
     "microcosm.build.donor_aging",
     "microcosm.build.donor_aging_declaration",
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
+    "microcosm.build.head_to_head",
     "microcosm.build.input_mass",
     "microcosm.build.input_mass_policy",
     "microcosm.build.ledger_targets",
@@ -2893,6 +3036,8 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.source_lineage",
     "microcosm.build.spec_release_files",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.stored_target_comparison",
+    "microcosm.build.target_holdouts",
     "microcosm.build.trace",
     "microcosm.build.transport.evidence_contract",
     "microcosm.build.transport.gate_bindings",
@@ -2937,6 +3082,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.uk_runtime.ledger_targets",
     "microcosm.build.uk_runtime.local_authority_input",
     "microcosm.build.uk_runtime.local_doctrine",
+    "microcosm.build.uk_runtime.local_release_checks",
     "microcosm.build.uk_runtime.local_targets",
     "microcosm.build.uk_runtime.national_frame",
     "microcosm.build.uk_runtime.nts_bus_travel",
@@ -2970,6 +3116,7 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.calibrate.registry",
     "microcosm.calibrate.solve",
     "microcosm.calibrate.target",
+    "microcosm.data.contract",
     "microcosm.diagnostics.check_constants",
     "microcosm.diagnostics.check_results",
     "microcosm.diagnostics.schema",

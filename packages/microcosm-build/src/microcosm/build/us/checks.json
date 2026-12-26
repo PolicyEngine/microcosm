@@ -1,7 +1,7 @@
 {
   "version": 1,
   "country": "us",
-  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. Once a tool has switched, the battery decides its scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. A tool that has not switched runs its scope in shadow: its own gates still decide the run's exit, and it records where the battery's verdict differs. docs/gate-battery-contract.md names the tools that have switched, and any stop a switched tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
+  "policy": "US gates declared as data for the shared battery (microcosm#1585 item 11, microcosm#611), one scope per build tool. The battery decides each scope's gates: each gate site evaluates its entry on the evidence its gate reads, and the run stops where the battery's rule blocks. docs/gate-battery-contract.md names any stop a tool keeps in its own code. A threshold the gate takes as a keyword is routed from its entry; one it reads from a module constant is declared at that constant's value and pinned equal to it. An entry with applies_when runs only on a run that states its condition true; otherwise it is not_applicable. A run's waivers come from the tool's own flags, name only entries declared waivable, and never excuse a gate that could not measure. Gate names and phases are the shared vocabulary's, pending Max's Step 0 answer.",
   "stages": [
     {
       "name": "base.relationship_inputs"
@@ -112,13 +112,22 @@
       "name": "base.location"
     },
     {
-      "name": "pool.assembled"
+      "name": "pool.location"
     },
     {
-      "name": "pool.transferred"
+      "name": "pool.hours_worked"
+    },
+    {
+      "name": "pool.weights_audit"
+    },
+    {
+      "name": "pool.immigration"
     },
     {
       "name": "pool.end"
+    },
+    {
+      "name": "release_check_preflight.inputs"
     },
     {
       "name": "national.validation_input_coverage"
@@ -127,7 +136,13 @@
       "name": "national.register_consistency"
     },
     {
+      "name": "national.ledger_feed_pin"
+    },
+    {
       "name": "national.esi_anchor_feed"
+    },
+    {
+      "name": "national.dollar_target_aging"
     },
     {
       "name": "national.target_parity"
@@ -310,6 +325,9 @@
       "name": "national.ssi_take_up_delivery"
     },
     {
+      "name": "national.medicaid_final"
+    },
+    {
       "name": "national.health_input_export"
     },
     {
@@ -326,9 +344,6 @@
     },
     {
       "name": "national.infant_support"
-    },
-    {
-      "name": "national.exact_k_frozen_register_fit"
     },
     {
       "name": "national.release_checks"
@@ -352,7 +367,13 @@
       "name": "national.qrf_tail_concentration"
     },
     {
+      "name": "national.qrf_tail_register"
+    },
+    {
       "name": "national.end"
+    },
+    {
+      "name": "national_release.final"
     },
     {
       "name": "local.hours_materialize"
@@ -421,6 +442,12 @@
       "name": "local.reviewed_fill_consumers_finalize"
     },
     {
+      "name": "local.calibration"
+    },
+    {
+      "name": "local.consumer_ready"
+    },
+    {
       "name": "local.district_ess_collapse"
     },
     {
@@ -440,6 +467,14 @@
     },
     {
       "name": "local.reviewed_fill_consumers_package"
+    },
+    {
+      "name": "national_promotion.current_build",
+      "group": "promotion"
+    },
+    {
+      "name": "local_promotion.current_build",
+      "group": "promotion"
     }
   ],
   "checks": [
@@ -1215,7 +1250,7 @@
     {
       "id": "us_pool_puma_ladder",
       "check": "us_puma_ladder",
-      "stage": "pool.assembled",
+      "stage": "pool.location",
       "criticality": "release_blocking",
       "parameters": {
         "assign_tract": false,
@@ -1228,20 +1263,24 @@
           0.65
         ]
       },
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the household PUMA ladder right after assembly, on a cold run; with block_v1 it runs beside the block draw's gate and shares its raise. Raises at once today. A resumed run re-reads its checkpointed receipt instead."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the household PUMA ladder right after assembly, on a cold run; with block_v1 it runs on the located households beside the block draw's check. A failure stops the build at this stage. A resumed run carries the stage from the assembled checkpoint's check results."
     },
     {
       "id": "us_pool_block_location",
       "check": "us_block_location",
-      "stage": "pool.assembled",
+      "stage": "pool.location",
       "criticality": "release_blocking",
       "parameters": {},
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every written geography equals the block ladder's lookup of its block. Runs on block_v1 cold runs only, where it shares one raise with the PUMA ladder."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every written geography equals the block ladder's lookup of its block. Runs on block_v1 cold runs only; a failure stops the build at this stage.",
+      "applies_when": {
+        "condition": "location_rule_block_v1",
+        "otherwise": "the legacy location rule draws no block"
+      }
     },
     {
       "id": "us_pool_hours_worked",
       "check": "us_hours_worked_signal",
-      "stage": "pool.transferred",
+      "stage": "pool.hours_worked",
       "criticality": "release_blocking",
       "parameters": {
         "worked_share_band": [
@@ -1253,15 +1292,36 @@
           45.0
         ]
       },
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: hours worked on the CPS evidence projection, inside the pool runtime's source preparation. Raises at once today. Skipped on a resume from the transferred or simulated checkpoint, which carries its receipt."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py): hours worked on the CPS evidence projection, inside the pool runtime's source preparation. A failure stops the build at this stage. A resume from the transferred or simulated checkpoint carries the stage from that checkpoint's check results."
     },
     {
       "id": "us_pool_weights_audit",
       "check": "us_weights_audit",
-      "stage": "pool.transferred",
+      "stage": "pool.weights_audit",
       "criticality": "release_blocking",
       "parameters": {},
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every gap-fill, primary-QRF and late-DAG fit resolved a weight, before the transferred checkpoint. Raises at once today; skipped as the hours gate is on a resume."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py): every gap-fill, primary-QRF and late-DAG fit resolved a weight, before the transferred checkpoint; the legacy two-spine path audits its imputation's fits here too. A failure stops the build at this stage, which a resume carries as it does the hours check."
+    },
+    {
+      "id": "us_pool_immigration_composition",
+      "check": "us_immigration_composition",
+      "stage": "pool.immigration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "non_citizen_share_band": [
+          0.03,
+          0.12
+        ],
+        "undocumented_anchor_relative_band": [
+          0.5,
+          1.6
+        ],
+        "humanitarian_target_relative_band": [
+          0.35,
+          1.5
+        ]
+      },
+      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period, in a stage of its own that pool.end decides. A failure marks the pool gate_failed alongside the end checks."
     },
     {
       "id": "us_pool_stacked_completeness",
@@ -1269,7 +1329,7 @@
       "stage": "pool.end",
       "criticality": "release_blocking",
       "parameters": {},
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal completeness gate over the declared surface. It marks today: a failure publishes a gate_failed pool and the tool returns 1. Its GateReport(...).to_manifest() seal and the manifest shape are today's and unchanged; the battery re-evaluates it on its own."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the completeness check over the declared surface, at the end of the build. A failure publishes a gate_failed pool and the tool returns 1. Its GateReport(...).to_manifest() seal and the manifest shape are unchanged. The legacy two-spine path has no tail manifest, so its outcome there is evidence_absent."
     },
     {
       "id": "us_pool_by_origin_battery",
@@ -1292,28 +1352,79 @@
         "battery_categorical_tvd_tolerance": 0.25,
         "mass_rtol": 1e-09
       },
-      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the terminal by-origin battery. It marks today, as the completeness gate does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: the by-origin comparison at the end of the build. A failure marks the pool as the completeness check does. Its first four thresholds are the ones us/spec/battery.yaml mirrors."
     },
     {
-      "id": "us_pool_immigration_composition",
-      "check": "us_immigration_composition",
+      "id": "us_pool_legacy_spine_agreement",
+      "check": "us_spine_agreement",
       "stage": "pool.end",
       "criticality": "release_blocking",
-      "parameters": {
-        "non_citizen_share_band": [
-          0.03,
-          0.12
-        ],
-        "undocumented_anchor_relative_band": [
-          0.5,
-          1.6
-        ],
-        "humanitarian_target_relative_band": [
-          0.35,
-          1.5
-        ]
+      "parameters": {},
+      "applies_when": {
+        "condition": "legacy_two_spine",
+        "otherwise": "the stacked path compares its spines with the by-origin check"
       },
-      "notes": "The stacked US multispine pool (tools/build_us_multispine_pool.py) checks immigration composition on the persistent frame for the pool period. A failure marks the pool gate_failed alongside the other terminal gates."
+      "notes": "US multispine pool (tools/build_us_multispine_pool.py), legacy two-spine path (--legacy-two-spine): the ASEC and ACS spines agree on the pool's agreement registry, on the simulated frame. A failure writes the agreement diagnostics and a non-ready manifest and the tool returns 1."
+    },
+    {
+      "id": "us_preflight_selection_carryover",
+      "check": "us_preflight_selection_carryover",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "selection_source_supplied",
+        "otherwise": "a new lineage has no prior selection to carry over"
+      },
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the frozen selection maps onto the base pool, and the base carries the materialized PUF capital-gains tail. A failure makes the preflight exit 1."
+    },
+    {
+      "id": "us_preflight_capital_gains_tail",
+      "check": "us_preflight_capital_gains_tail",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the base pool carries the materialized PUF capital-gains own-tail. The report lists it on its own only for a new lineage; with a selection source the selection-carryover check holds the same refusal. A failure makes the preflight exit 1."
+    },
+    {
+      "id": "us_preflight_zero_support",
+      "check": "us_preflight_zero_support",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): every fiscal target the Ledger feed compiles has support in the selected pool. Without a feed, or when the selection did not map, its outcome is evidence_absent and the report lists it as skipped. A failure makes the preflight exit 1."
+    },
+    {
+      "id": "us_preflight_export_mass_parity_risk",
+      "check": "us_preflight_export_mass_parity_risk",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the release's export input-mass check, run on the base pool at its base weights against the reference record. A risk makes the preflight exit 2 when nothing blocks. Without a reference record its outcome is evidence_absent."
+    },
+    {
+      "id": "us_preflight_smoke_probe_support",
+      "check": "us_preflight_smoke_probe_support",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): every reform-coverage probe's binding inputs have support in the selected households. A probe with none makes the preflight exit 1. When the selection did not map its outcome is evidence_absent."
+    },
+    {
+      "id": "us_preflight_smoke_probe_thin_support",
+      "check": "us_preflight_smoke_probe_thin_support",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): the same probe audit's at-risk rule, for a probe with thin support. Thin support makes the preflight exit 2 when nothing blocks."
+    },
+    {
+      "id": "us_preflight_spm_composition",
+      "check": "us_preflight_spm_composition",
+      "stage": "release_check_preflight.inputs",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Route A's release-check preflight (tools/preflight_us_release_gates.py): every SPM unit of the graded pool has a classified adult. A failure makes the preflight exit 1. A pool with no readable SPM composition inputs gives evidence_absent, which the report lists as skipped."
     },
     {
       "id": "us_national_validation_input_coverage",
@@ -1332,13 +1443,31 @@
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed registers agree with each other. Raises at once today."
     },
     {
+      "id": "us_national_ledger_feed_pin",
+      "check": "us_ledger_feed_pin",
+      "stage": "national.ledger_feed_pin",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the loaded Chronicle feed is the one us/chronicle_feed.json pins: its facts SHA-256, and its manifest SHA-256 when the pin describes an artifact. Stops the build where it runs, before the target compilation, unless --allow-unpinned-feed waives it for a reviewed diagnostic run."
+    },
+    {
       "id": "us_national_esi_anchor_feed",
       "check": "us_esi_anchor_feed",
       "stage": "national.esi_anchor_feed",
       "criticality": "release_blocking",
       "parameters": {},
       "waivable": true,
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the ESI premium anchor equals the Chronicle feed's facts. Exits at once today unless --allow-unpinned-feed or --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the ESI premium anchor equals the Chronicle feed's facts. Stops the build where it runs unless --allow-unpinned-feed waives it."
+    },
+    {
+      "id": "us_national_dollar_target_aging",
+      "check": "us_dollar_target_aging",
+      "stage": "national.dollar_target_aging",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "waivable": true,
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): no compiled dollar target carries period_contract_waiver metadata, which only --allow-unaged-dollar-targets lets a dollar target from another period compile with. Without the setting the compilation refuses such a target first, so the entry passes; with it the entry fails, naming each such target, and the setting waives it."
     },
     {
       "id": "us_national_target_parity",
@@ -2483,8 +2612,7 @@
           20000.0
         ]
       },
-      "waivable": true,
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the base. Raises at once today unless --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the base. Stops the build where it runs."
     },
     {
       "id": "us_national_degenerate_input",
@@ -2504,12 +2632,11 @@
       "stage": "national.ecps_parity",
       "criticality": "release_blocking",
       "parameters": {},
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "A layer populated on few records (Keogh distributions, for example) can be empty in a sample, and an exempted layer can too, which removes its stale-exemption failure."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the base populates every layer the incumbent eCPS does, or a reviewed gap names it. Raises unless --allow-ecps-parity-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the base populates every layer the incumbent eCPS does, or a reviewed gap names it. Stops the build where it runs."
     },
     {
       "id": "us_national_exact_k_puf_capital_gains_tail",
@@ -2550,6 +2677,30 @@
         "reason": "A weighted subgroup total with a 5% tolerance: the error of the randomly assigned take-up grows about 4.5 times on a 5% sample."
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the enforced SSI bands are delivered on release weights (with the dense default's fences under --dense-default-dataset). Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_medicaid_final_diagnostics",
+      "check": "us_medicaid_final_diagnostics",
+      "stage": "national.medicaid_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "quarantined": false
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the final Medicaid take-up measurement on the export frame was evaluated, or, in degraded mode, its evaluation crashed and recorded a line instead of masking the earlier failures (microcosm#547). Fails on that line on every build. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_medicaid_final_diagnostics_not_evaluated",
+      "check": "us_medicaid_final_diagnostics",
+      "stage": "national.medicaid_final",
+      "criticality": "release_blocking",
+      "parameters": {
+        "quarantined": true
+      },
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "As the SSI take-up check before the solve: each age band needs a candidate, more so on an L0-selected export."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the final Medicaid take-up measurement was set aside because the final SSI take-up law failed (Medicaid eligibility reads the frozen SSI decisions). Declares the size dependence of us_national_ssi_take_up_final, whose failure it follows, so a sample build lets both through. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_health_input_export",
@@ -2622,8 +2773,7 @@
           20000.0
         ]
       },
-      "waivable": true,
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums on the export frame. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_infant_support",
@@ -2638,20 +2788,6 @@
         "reason": "Graded only when the surface carries the PEP age-0 target: a 2% tolerance on the weighted age-0 count, which a sample fits with about a twentieth of the full file's age-0 records, as with the release gates' target-fit checks."
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the age-0 persons on the export frame at the final household weights (microcosm#1888). Only when the calibrated target surface carries the national PEP age-0 population target, their weighted count must be within the tolerance of it; without the target the count is recorded, not graded. Their Kish effective sample size, at final and starting weights, is recorded as information and does not fail the entry. Joins the terminal batch: a failure still writes the H5 and build record, then exits with status 3. A sample build records it as information."
-    },
-    {
-      "id": "us_national_exact_k_frozen_register_fit",
-      "check": "us_exact_k_frozen_register_fit",
-      "stage": "national.exact_k_frozen_register_fit",
-      "criticality": "release_blocking",
-      "parameters": {
-        "us_fiscal_target_loss_cap": 1.0
-      },
-      "applies_when": {
-        "condition": "exact_k_arm",
-        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
-      },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): an exact-k candidate beats the incumbent on the frozen register. Exact-k arm only. Joins the terminal batch."
     },
     {
       "id": "us_national_release_gates",
@@ -2678,9 +2814,7 @@
       "check": "us_release_critical_target_fit",
       "stage": "national.release_checks",
       "criticality": "release_blocking",
-      "parameters": {
-        "us_critical_target_improvement_max_abs_relative_error": 0.25
-      },
+      "parameters": {},
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "Fit tolerances on targets whose sample estimates carry sampling error, fitted with about twenty times fewer households."
@@ -2721,12 +2855,11 @@
       "stage": "national.release_input_coverage",
       "criticality": "release_blocking",
       "parameters": {},
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "A required column with few non-default records can hold only defaults on a sampled export, and an excluded column can too, which removes its stale-exclusion failure."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export frame covers the release input-coverage manifest. Joins the terminal batch, which raises before the H5 write. --allow-input-coverage-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export frame covers the release input-coverage manifest. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_esi_premiums_anchor",
@@ -2744,12 +2877,11 @@
           20000.0
         ]
       },
-      "waivable": true,
       "size_dependent": {
         "classification": "unclear",
         "reason": "The base stage scales the column to the BEA total at the full file's weights; on a sample the total is off by the sample's error in it, and calibration moves the column."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums against the MEPS anchor on the export frame. Joins the terminal batch, which raises before the H5 write. --allow-esi-premium-gaps waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): ESI premiums against the MEPS anchor on the export frame. Joins the terminal batch, which raises before the H5 write."
     },
     {
       "id": "us_national_export_input_mass",
@@ -2795,12 +2927,11 @@
           }
         }
       },
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "Against a full-size reference a concentrated column's sample total can move beyond 50% or fall to zero; against the sample's own base, L0 selection among fewer carriers can leave a rare column empty."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export's input mass against the current build of the US national line, as releases.json named it when route A resolved the run (--export-input-mass-reference-record, tools/resolve_us_reference.py), on the shared rule of microcosm#2088 (the UK design of microcosm#1095, input_mass_policy.py). The spec names the reference kind, not a file; each report records the build it compared with and the record's sha256. Only engine input columns are compared, less the structural columns (codes and years, not mass), on the comparison terms: long-term and short-term gains graded only as their sum, and Schedule E line 32 and the pension splits on the reference's terms. A zeroed or missing column fails at any tolerance (#278); a column fails beyond the symmetric tolerance or below the drop limit. Reviewed exclusions (us/input_mass_reviewed_exclusions.json) are signed for one reference build: stale, expired and premature receipts fail, and receipts off the judged surface are dormant. The details carry the drift table (ratios only). The tolerance is the exact maximum drift between the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z) and the current build (populace-us-2024-spm-20260915) over the 87 judged columns above the $1B floor, with no headroom (casualty_loss, +5.0439; median 0.077, p90 0.39), signed by María on 2026-12-16 by the UK method of microcosm#1095; measure each newly certified pair with tools/measure_input_mass_drift.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.8, the same pair's largest drop with no sign change and no receipt (long_term_capital_gains_on_collectibles, 0.7445) rounded up. Two receipts hold against the current build: miscellaneous_income, a small signed net, and taxable_sep_distributions, an open finding. Joins the terminal batch, which raises before the H5 write. --allow-input-mass-drift waives it. Every value is pinned to us_runtime/input_mass_reference.py."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the export's input mass against the current build of the US national line, as releases.json named it when route A resolved the run (--export-input-mass-reference-record, tools/resolve_us_reference.py), on the shared rule of microcosm#2088 (the UK design of microcosm#1095, input_mass_policy.py). The spec names the reference kind, not a file; each report records the build it compared with and the record's sha256. Only engine input columns are compared, less the structural columns (codes and years, not mass), on the comparison terms: long-term and short-term gains graded only as their sum, and Schedule E line 32 and the pension splits on the reference's terms. A zeroed or missing column fails at any tolerance (#278); a column fails beyond the symmetric tolerance or below the drop limit. Reviewed exclusions (us/input_mass_reviewed_exclusions.json) are signed for one reference build: stale, expired and premature receipts fail, and receipts off the judged surface are dormant. The details carry the drift table (ratios only). The tolerance is the exact maximum drift between the 27 November 2026 certified build (populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z) and the current build (populace-us-2024-spm-20260915) over the 87 judged columns above the $1B floor, with no headroom (casualty_loss, +5.0439; median 0.077, p90 0.39), signed by María on 2026-12-16 by the UK method of microcosm#1095; measure each newly certified pair with tools/measure_input_mass_drift.py. The tolerance is symmetric, so above one it fails no drop short of zero: maximum_relative_drop bounds the share of its reference total a column may lose, 0.8, the same pair's largest drop with no sign change and no receipt (long_term_capital_gains_on_collectibles, 0.7445) rounded up. Two receipts hold against the current build: miscellaneous_income, a small signed net, and taxable_sep_distributions, an open finding. Joins the terminal batch, which raises before the H5 write. Every value is pinned to us_runtime/input_mass_reference.py."
     },
     {
       "id": "us_national_qrf_tail_concentration",
@@ -2813,12 +2944,23 @@
         "us_qrf_tail_concentration_min_nonzero_records": 500,
         "us_qrf_sparse_nonzero_share_max": 0.05
       },
-      "waivable": true,
       "size_dependent": {
         "classification": "size_dependent",
         "reason": "A minimum record count and a top-100 share among records: columns with 500 to 10,000 carriers in the full file fall below 500 and go unchecked, and in columns still checked 100 records are a much larger fraction of the carriers."
       },
-      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the run's reviewed exclusions; the calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write. --allow-qrf-tail-concentration waives it."
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): tail concentration over the sparse QRF-imputed columns at base (pre-calibration) weights, with the receipts of the committed list us/qrf_tail_reviewed_exclusions.json signed for the build's base dataset (keyed by its SHA-256); expired and premature receipts fail, and a receipt for a column that is not concentrated, or not checked, fails the build as a mismatch of the list. The calibrated-weight shares are reported, not graded. Joins the terminal batch, which raises before the H5 write."
+    },
+    {
+      "id": "us_national_qrf_tail_register_current",
+      "check": "us_qrf_tail_register_current",
+      "stage": "national.qrf_tail_register",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "size_dependent": {
+        "classification": "size_dependent",
+        "reason": "A minimum record count and a top-100 share among records: columns with 500 to 10,000 carriers in the full file fall below 500 and go unchecked, and in columns still checked 100 records are a much larger fraction of the carriers."
+      },
+      "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the reviewed QRF tail exclusions match the concentrated columns the tail check measured: none is stale (checked, at or below the threshold) or unused (not checked). No option waives it. Declares the size dependence of us_national_qrf_tail_concentration: on a sample, columns the full-build exclusions name drop below the check's minimum record count. Joins the terminal batch, which raises before the H5 write; an evidence certification refuses its lines whatever an owner says."
     },
     {
       "id": "us_national_stored_inputs_written",
@@ -2827,6 +2969,30 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): the written H5's stored inputs are the ones the pre-export gate graded. Raises at once today, after the H5 write."
+    },
+    {
+      "id": "us_national_release_reform_coverage_probes",
+      "check": "us_reform_coverage_probes",
+      "stage": "national_release.final",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): the reform-coverage probes scored on the written H5. A diagnostic at either tier (microcosm#2088): a probe below its floor is listed in reform_coverage_smoke.json and certification goes on."
+    },
+    {
+      "id": "us_national_release_source_coverage",
+      "check": "us_release_source_coverage",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): the source-coverage gate of us_source_coverage.json. The certified tier refuses a failure before either manifest is written; the evidence tier records it among the build's failures, each with an owner."
+    },
+    {
+      "id": "us_national_release_take_up_not_count_calibrated",
+      "check": "us_release_take_up_not_count_calibrated",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): no count-calibrated take-up column ships at the engine default on the export frame. The certified tier refuses a failure; the evidence tier records it among the build's failures, each with an owner."
     },
     {
       "id": "us_local_hours_materialize",
@@ -3083,8 +3249,7 @@
           2.0
         ]
       },
-      "waivable": true,
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ESI employer premiums on the calibrated artifact, graded by row kind (allow_transferred_rows=True): the donor rows get the MEPS-IC checks and the ACS rows are compared with them (microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_esi_premiums_anchor",
@@ -3106,8 +3271,7 @@
           1.25
         ]
       },
-      "waivable": true,
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure. A run the tool's --allow-esi-premium-gaps waives records a failure the gate measured and goes on."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the ESI employer premium's anchor-universe total against its national anchor at the calibrated weights, graded by row kind (allow_transferred_rows=True; microcosm#454). Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
       "id": "us_local_spm_units",
@@ -3129,6 +3293,24 @@
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): every reviewed default fill both engine passes applied has its register entry and consumer notes. Finalize collects it into gate_summary.json, writes the file, then raises on a hard failure."
     },
     {
+      "id": "us_local_calibration",
+      "check": "us_local_calibration_result",
+      "stage": "local.calibration",
+      "criticality": "release_blocking",
+      "parameters": {
+        "mass_tolerance": 0.001
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the solve improved on the design weights and kept their total. The final loss is below the target loss cap and below the loss at the design weights, and the calibrated household weights' total differs from the design weights' total by less than mass_tolerance of it. Finalize collects it into gate_summary.json as gate calibration, writes the file, then raises on a hard failure."
+    },
+    {
+      "id": "us_local_consumer_ready",
+      "check": "us_local_consumer_readiness",
+      "stage": "local.consumer_ready",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the calibrated H5 loads as it is. The export applied the engine-pass contract to its bytes (consumer_export.json), and the QA probe loaded those bytes plain and recorded their SHA-256 (spine_qa.json). Finalize collects it into gate_summary.json as gate consumer_ready, writes the file, then raises on a hard failure."
+    },
+    {
       "id": "us_local_district_ess_collapse",
       "check": "us_district_ess_collapse",
       "stage": "local.district_ess_collapse",
@@ -3137,7 +3319,7 @@
         "relative_floor": 0.25,
         "absolute_floor": 15.0
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the battery records it and never stops on it. Under --district-ess-gate-blocking the gate fails a collapse, which the battery reads as the run's own, and the tool's own code stops finalize on it; its floors are flags, and the entry declares their defaults."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): congressional districts keep their Kish ESS against the design weights. Diagnostic: the check run records it and never stops on it. Its details carry the Kish effective sample sizes over all rows, by state and by district, at the design and the calibrated weights, which the comparison with the release's current build reads. Its floors are flags, and the entry declares their defaults."
     },
     {
       "id": "us_local_stored_inputs",
@@ -3188,6 +3370,50 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_national_current_build_comparison",
+      "check": "us_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-national",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "us_national_exact_k_frozen_register_fit",
+      "check": "us_current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-national",
+        "tolerance": 0.0,
+        "strictly_lower": true,
+        "same_target_rows": true
+      },
+      "applies_when": {
+        "condition": "exact_k_arm",
+        "otherwise": "The run is not on the exact-k arm (--exact-k), so it makes no exact-k selection."
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US national release promotion, exact-k arm only: the exact-k candidate's total capped loss on the release's declared target set is strictly lower than the current build's, and the two builds store the same target rows: a row that only one build stores, or that the comparison leaves out, fails the entry, inside the declared set or not. Both builds are read from their stored files by the release's reader, which weighs them by the national rule with no family multipliers and caps each row's loss at the national tool's cap, so this is not the measure the build's own frozen-register comparison used (the build's own weights, with multipliers, over the whole register). Until this check moved to promotion, the national build ran that comparison against the file that --incumbent-diagnostics named; that option is gone."
+    },
+    {
+      "id": "us_local_current_build_comparison",
+      "check": "us_current_build_comparison",
+      "stage": "local_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "microcosm-us-2024-local",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "US ACS local-area release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
     }
   ]
 }
