@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_survivor_review_own_2.py
+# rule: r-07
+diff --git a/tools/us_acs_local_county_surface.py b/tools/us_acs_local_county_surface.py
+--- a/tools/us_acs_local_county_surface.py
++++ b/tools/us_acs_local_county_surface.py
+@@ -783,7 +783,7 @@
+         components[column] = float((weights * part).sum())
+     carried = [
+         column
+-        for column in (*OTHER_INCOME_COLUMNS, *LATER_INCOME_COLUMNS)
++        for column in OTHER_INCOME_COLUMNS
+         if column in person.columns
+     ]
+     donor_carried = [
