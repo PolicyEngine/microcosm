@@ -1,0 +1,4 @@
+wp proof
+wa dec own 200 epochs=4000
+wb dec own 200 epochs=1500
+wc dec own 10 epochs=1500
