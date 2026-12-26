@@ -820,6 +820,10 @@ def _known_gap_names(frame: Frame) -> tuple[str, ...]:
     return tuple(frame.table("person").columns)
 
 
+def _no_gaps(frame: Frame) -> None:
+    return None
+
+
 def test_a_frame_argument_is_read_from_the_file_the_check_grades() -> None:
     spec = USGateSpec(
         check="us_stand_in",
@@ -840,6 +844,18 @@ def test_a_frame_argument_is_read_from_the_file_the_check_grades() -> None:
     assert binding.requires_frame({})
     assert binding.evaluate(EvidenceContext(frame=frame), {}).name == "us_stand_in"
     assert seen == [(frame, _known_gap_names(frame))]
+    # A function that gives nothing leaves the gate's own default in place.
+    without = replace(spec, frame_arguments={"known_gaps": f"{__name__}:_no_gaps"})
+    given = []
+    USCheckBinding(
+        without,
+        tool={
+            "gate": lambda frame, **rest: (
+                given.append(rest) or GateResult(name="stand_in", passed=True)
+            )
+        },
+    ).evaluate(EvidenceContext(frame=frame), {})
+    assert given == [{}]
     with pytest.raises(ValueError, match="two sources"):
         replace(spec, arguments={"known_gaps": FRAME})
     with pytest.raises(ValueError, match="both evidence and thresholds"):

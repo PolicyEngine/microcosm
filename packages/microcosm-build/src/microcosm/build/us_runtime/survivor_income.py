@@ -44,10 +44,15 @@ every other CPS income in the pooled person tables is (``docs/
 us-asec-source-pins.md``, "Money"). No stage restates them.
 
 **Files built before.** A frame that carries none of the six columns and
-neither output was built before the change. It passes every step here
-unchanged, and :func:`us_inputs_older_files_lack` names the two inputs the
-release gates then report as absent instead of refusing the file. A frame that
-carries some of the columns is a defect, and refused.
+neither output passes every step here unchanged. If the ``eligibility_inputs``
+stage ran on it, it was built before the change, and
+:func:`us_inputs_older_files_lack` names the two inputs the release gates then
+report as absent instead of refusing the file. A frame that carries some of the
+columns is a defect, and refused.
+
+**Against Census's total.** :func:`us_financial_assistance_report` puts the
+file's outside help beside the total Census publishes. It judges nothing, and no
+calibration target reads the input.
 """
 
 from __future__ import annotations
@@ -79,6 +84,7 @@ __all__ = [
     "derive_us_survivor_and_assistance_inputs",
     "has_us_survivor_and_assistance_sources",
     "split_us_survivor_income",
+    "us_financial_assistance_report",
     "us_inputs_older_files_lack",
     "us_survivor_income_receipt",
     "with_us_survivor_income_by_source",
@@ -156,6 +162,16 @@ US_SURVIVOR_INCOME_ROUTED_COLUMNS: tuple[str, ...] = (
     "estate_income",
 )
 
+#: An input the ``eligibility_inputs`` stage has always written. A frame without
+#: it never went through the stage, so it is incomplete rather than older.
+_STAGE_MARK = "veterans_benefits"
+
+#: PINC-08 for income year 2024, all people 15 and over: those with financial
+#: assistance from outside the household, and their mean. The table prints no
+#: total, so the product approximates it.
+_PUBLISHED_ASSISTANCE_PEOPLE = 3_514_000
+_PUBLISHED_ASSISTANCE_MEAN = 11_370
+
 #: Why a release gate reports each input as absent from an older file instead
 #: of refusing it.
 US_OLDER_FILE_INPUT_REASONS: Mapping[str, str] = MappingProxyType(
@@ -205,11 +221,13 @@ def us_inputs_older_files_lack(frame: Frame) -> dict[str, str]:
 
     Empty for a frame that carries either input or any of their Census
     columns: that frame was built with them, so an input it lacks is a defect
-    the release gates refuse.
+    the release gates refuse. Empty too for a frame that the
+    ``eligibility_inputs`` stage never ran on, which is no release file of any
+    age.
     """
 
     present = set(frame.table("person").columns)
-    if present & {
+    if _STAGE_MARK not in present or present & {
         *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
         *US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
     }:
@@ -320,6 +338,45 @@ def us_survivor_income_receipt(person: pd.DataFrame) -> dict[str, object]:
         ),
         "sources_below_the_total": int((told < total).sum()),
         "sources_above_the_total": int((told > total).sum()),
+    }
+
+
+def us_financial_assistance_report(frame: Frame) -> dict[str, object] | None:
+    """Outside help in the file beside the total Census publishes.
+
+    A report, never a verdict: no target holds the input to a total, so this
+    says how far the file's weights take it from Census's. ``None`` for a frame
+    without the input.
+    """
+
+    person = frame.table("person")
+    if US_FINANCIAL_ASSISTANCE_INPUT not in person.columns:
+        return None
+    amount = _dollars(person, US_FINANCIAL_ASSISTANCE_INPUT)
+    weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
+    published = _PUBLISHED_ASSISTANCE_PEOPLE * _PUBLISHED_ASSISTANCE_MEAN
+    total = float((amount * weights).sum())
+    return {
+        "people": float(weights[amount > 0].sum()),
+        "dollars": total,
+        "published_people": _PUBLISHED_ASSISTANCE_PEOPLE,
+        "published_dollars": published,
+        "dollars_over_published": total / published,
+        "published_year": 2024,
+        "source": (
+            "Census Bureau PINC-08, 2025 CPS ASEC, all people 15 and over: the "
+            "number with financial assistance from outside the household times "
+            "their mean"
+        ),
+        "source_url": (
+            "https://www2.census.gov/programs-surveys/cps/tables/pinc-08/2025/"
+            "pinc08_1_1_1.xlsx"
+        ),
+        "note": (
+            "Reported only; no target and no limit. The file pools three CPS "
+            "years in their own dollars, so part of any difference is the other "
+            "two years' answers."
+        ),
     }
 
 

@@ -203,7 +203,9 @@ class USGateSpec:
             and the battery grades the entry at the declared value.
         frame_arguments: Keyword argument to the reference of a function of
             the phase's frame that gives its value, for evidence that depends
-            on the file the check grades and that its site doesn't hold.
+            on the file the check grades and that its site doesn't hold. Where
+            the function gives ``None`` the gate is called without the
+            argument, and its own default stands.
         failure_lines: For a ``mapping`` gate, the reference of the function
             that gives the mapping's failure lines, passing or failing, as
             today's verdict reads them, for a gate whose own ``failures`` do
@@ -433,8 +435,9 @@ class USCheckBinding:
                     for argument, source in spec.arguments.items()
                 },
                 **{
-                    argument: self._resolve(reference)(context.frame)
+                    argument: given
                     for argument, reference in spec.frame_arguments.items()
+                    if (given := self._resolve(reference)(context.frame)) is not None
                 },
                 **{
                     key: _routed(declared[key])
@@ -1337,7 +1340,7 @@ def _us_national_specs() -> tuple[USGateSpec, ...]:
             legacy_name="parity",
             gate="tool:_ecps_parity_gate",
             positional=(FRAME,),
-            # The checked-in gaps, and the inputs an older file was built before.
+            # For a file built before some inputs, the checked-in gaps and those.
             frame_arguments={
                 "known_gaps": (
                     "microcosm.build.us_runtime.release_input_coverage:"

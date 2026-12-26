@@ -358,6 +358,12 @@ year, like every other CPS income in the pooled tables
 survey incomes to the target year has to name `FIN_VAL`, `SRVS_VAL`, `SUR_VAL1`
 and `SUR_VAL2`, or the inputs and lines they fill.
 
+**Against Census's total.** The input-coverage check puts the file's outside
+help, at the final weights, beside the total that Census's table PINC-08
+publishes for 2024. The release tool writes it to `input_coverage.json` under
+`reported_only`. It has no limit and stops nothing, and no calibration target
+reads the input.
+
 **Files built before.** A file from before this change carries neither input
 and none of the six columns. Nothing refuses it for that:
 
@@ -365,7 +371,9 @@ and none of the six columns. Nothing refuses it for that:
   gate asks for neither input;
 - the release's input-coverage and eCPS-parity checks grade it without the two
   inputs and record the reason. A file with either input, or any of the six
-  columns, must carry both inputs with signal;
+  columns, must carry both inputs with signal. A frame that the eligibility
+  stage never ran on (it has no `veterans_benefits`) is incomplete, not older,
+  and gets no such allowance;
 - the L0 export's list of required columns doesn't name them.
 
 The raw-stage checkpoint is not such a file. It is a base build's own
@@ -379,3 +387,11 @@ once its base carries them, and need an entry in
 `acs_local_reviewed_fill_consumers.yaml`. To carry them there, the local income
 pass has to draw both from the survey half with its other transfers, and the
 amounts already drawn from `OIP` and `RETP` have to leave room for them.
+
+**The multispine pool.** `multispine_pool.py` runs the eligibility stage on its
+CPS rows and keeps only the outputs it declares for that stage, which it also
+transfers to its ACS rows. The two inputs aren't among them, because a transfer
+would draw them. A pool built since this change therefore carries the six
+columns and neither input, and the release's checks refuse it, as they do today
+for its missing SPM role and employer premium. Bringing the pool back needs the
+same decision for its ACS rows as the state file's repair.

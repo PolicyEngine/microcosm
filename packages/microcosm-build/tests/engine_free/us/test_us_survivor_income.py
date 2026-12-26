@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from hashlib import sha256
+from importlib.resources import files
 
 import numpy as np
 import pandas as pd
@@ -54,6 +55,7 @@ from microcosm.build.us_runtime.survivor_income import (
     US_SURVIVOR_INCOME_ROUTED_COLUMNS,
     US_SURVIVOR_INCOME_SOURCES,
     split_us_survivor_income,
+    us_financial_assistance_report,
     us_inputs_older_files_lack,
     us_survivor_income_receipt,
     with_us_survivor_income_by_source,
@@ -404,6 +406,16 @@ def test_only_a_frame_without_any_trace_of_them_reads_as_older() -> None:
         assert us_inputs_older_files_lack(one) == {}, kept
 
 
+def test_a_frame_the_stage_never_ran_on_is_incomplete_and_not_older() -> None:
+    raw = _older(_frame())
+    assert "veterans_benefits" not in raw.table("person")
+    assert us_inputs_older_files_lack(raw) == {}
+    # The stage itself decides: its output on the same table is an older file.
+    assert set(us_inputs_older_files_lack(_staged(raw))) == set(
+        US_SURVIVOR_AND_ASSISTANCE_INPUTS
+    )
+
+
 # ---------------------------------------------------------------------------
 # The survey half's pensions and estate income
 # ---------------------------------------------------------------------------
@@ -547,7 +559,11 @@ _MANIFEST = ReleaseInputCoverageManifest(
     reference={"source": "test"},
     columns=tuple(
         ReleaseInputColumn(name, "required")
-        for name in (*US_SURVIVOR_AND_ASSISTANCE_INPUTS, "veterans_benefits")
+        for name in (
+            *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+            "is_disabled",
+            "veterans_benefits",
+        )
     ),
     probes=(),
 )
@@ -565,7 +581,12 @@ def _parity(frame: Frame):
     layers = US_SURVIVOR_AND_ASSISTANCE_INPUTS
     assert all(reference[layer] > 0 for layer in layers)
 
-    def gate(graded, *, known_gaps):
+    def gate(graded, **given):
+        # As the tool's gate: the checked-in register unless it is given gaps.
+        known_gaps = given.pop("known_gaps", None)
+        assert not given
+        if known_gaps is None:
+            known_gaps = load_ecps_parity_known_gaps()
         return parity_gate(
             us_nonzero_shares(graded, columns=layers),
             {layer: reference[layer] for layer in layers},
@@ -597,7 +618,8 @@ def test_the_release_gates_pass_a_file_with_both_inputs() -> None:
     assert "built_before" not in coverage.details
     parity = _parity(frame)
     assert parity.passed, parity.failures
-    assert us_ecps_parity_known_gaps_for(frame) == load_ecps_parity_known_gaps()
+    # The register alone, which the gate loads itself.
+    assert us_ecps_parity_known_gaps_for(frame) is None
 
 
 def test_the_release_gates_pass_an_older_file_and_say_what_it_lacks() -> None:
@@ -613,16 +635,29 @@ def test_the_release_gates_pass_an_older_file_and_say_what_it_lacks() -> None:
     parity = _parity(older)
     assert parity.passed, parity.failures
     assert set(US_SURVIVOR_AND_ASSISTANCE_INPUTS) <= set(parity.details["exempted"])
-    gaps = {gap.variable: gap for gap in us_ecps_parity_known_gaps_for(older)}
+    given = us_ecps_parity_known_gaps_for(older)
+    register = load_ecps_parity_known_gaps()
+    assert given[: len(register)] == register
+    gaps = {gap.variable: gap for gap in given[len(register) :]}
+    assert set(gaps) == set(US_SURVIVOR_AND_ASSISTANCE_INPUTS)
     for column in US_SURVIVOR_AND_ASSISTANCE_INPUTS:
         assert gaps[column].reason == coverage.details["built_before"][column]
     # Its other gaps are refused as before.
-    without = older.replace_tables(
-        person=older.table("person").drop(columns=["veterans_benefits"])
-    )
-    assert [line.split(":")[0] for line in _coverage(without).failures] == [
-        "veterans_benefits"
-    ]
+    for lost, refused in (
+        ("is_disabled", ["is_disabled"]),
+        # Without the stage's own mark the frame is incomplete, not older.
+        (
+            "veterans_benefits",
+            ["financial_assistance", "survivor_benefits", "veterans_benefits"],
+        ),
+    ):
+        without = older.replace_tables(
+            person=older.table("person").drop(columns=[lost])
+        )
+        assert (
+            sorted(line.split(":")[0] for line in _coverage(without).failures)
+            == refused
+        )
 
 
 @pytest.mark.parametrize("lost", US_SURVIVOR_AND_ASSISTANCE_INPUTS)
@@ -633,3 +668,53 @@ def test_the_release_gates_refuse_a_newer_file_that_lost_an_input(lost) -> None:
         newer = frame.replace_tables(person=damaged)
         assert [line.split(":")[0] for line in _coverage(newer).failures] == [lost]
         assert [line.split(":")[0] for line in _parity(newer).failures] == [lost]
+
+
+# ---------------------------------------------------------------------------
+# Outside help beside Census's published total
+# ---------------------------------------------------------------------------
+
+
+def _weighted(frame: Frame, weight: float) -> Frame:
+    households = len(frame.table("household"))
+    return Frame(
+        {name: frame.table(name) for name in frame.schema.entities},
+        frame.schema,
+        {"household": Weights(np.full(households, weight), WeightKind.CALIBRATED)},
+    )
+
+
+@pytest.mark.parametrize("weight", [1.0, 4_000_000.0])
+def test_outside_help_is_reported_beside_census_total_and_stops_nothing(weight) -> None:
+    """Far under Census's total and far over it, the verdict is the same."""
+
+    frame = _weighted(_with_a_veteran(), weight)
+    told = _PEOPLE["FIN_VAL"]
+    report = us_financial_assistance_report(frame)
+    # PINC-08 for 2024: 3,514 thousand people at a mean of $11,370.
+    assert report["published_dollars"] == 3_514_000 * 11_370
+    assert report["people"] == (told > 0).sum() * weight
+    assert report["dollars"] == pytest.approx(told.sum() * weight)
+    assert report["dollars_over_published"] == pytest.approx(
+        told.sum() * weight / report["published_dollars"]
+    )
+    gate = _coverage(frame)
+    assert gate.passed, gate.failures
+    assert gate.details["reported_only"] == {"financial_assistance": report}
+    json.dumps(gate.details)
+
+
+def test_a_file_without_outside_help_reports_none() -> None:
+    older = _older(_with_a_veteran())
+    assert us_financial_assistance_report(older) is None
+    assert "reported_only" not in _coverage(older).details
+
+
+def test_no_calibration_target_reads_outside_help() -> None:
+    package = files("microcosm.build.us")
+    for name in (
+        "fiscal_target_references.json",
+        "fiscal_target_registers.json",
+        "local_target_construction.json",
+    ):
+        assert "financial_assistance" not in package.joinpath(name).read_text()

@@ -310,4 +310,4 @@ def stand_in_gates(monkeypatch, part: str, tool: ModuleType, *, failing=()) -> N
         monkeypatch.setitem(target, name, gate)
         for reference in spec.frame_arguments.values():
             reader, reader_name = gate_namespace(tool, reference)
-            monkeypatch.setitem(reader, reader_name, lambda _frame: ())
+            monkeypatch.setitem(reader, reader_name, lambda _frame: None)

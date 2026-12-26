@@ -50,7 +50,6 @@ __all__ = [
     "out_of_sample_reform_specs",
     "tax_expenditure_reform_specs",
     "soi_baseline_level_specs",
-    "cps_income_level_specs",
     "state_program_level_specs",
     "state_program_reform_specs",
     "state_reform_specs",
@@ -626,53 +625,10 @@ def state_spm_poverty_level_specs(
     )
 
 
-#: PINC-08 for income year 2024, all people 15 and over: 3,514 thousand with
-#: financial assistance from outside the household, at a mean of $11,370. The
-#: table prints no total, so the product is an approximation of it.
-_CPS_FINANCIAL_ASSISTANCE_2024 = 3_514_000 * 11_370
-
-
-def cps_income_level_specs() -> tuple[BaselineLevelSpec, ...]:
-    """CPS income the file carries as told and no target holds to a total.
-
-    The row reports how far the release weights take the item from the total
-    Census publishes at the survey's own weights. It stops nothing. A file
-    built before the item was fetched reads 0.
-    """
-    return (
-        BaselineLevelSpec(
-            id="cps_financial_assistance",
-            name="Financial assistance from outside the household",
-            variable="financial_assistance",
-            period=2024,
-            benchmark_value=float(_CPS_FINANCIAL_ASSISTANCE_2024),
-            benchmark_year="2024",
-            source=(
-                "Census Bureau PINC-08, 2025 CPS ASEC: 3,514 thousand people "
-                "15 and over with a mean of $11,370"
-            ),
-            source_url=(
-                "https://www2.census.gov/programs-surveys/cps/tables/pinc-08/"
-                "2025/pinc08_1_1_1.xlsx"
-            ),
-            description=(
-                "Money from people outside the household (CPS FIN_VAL), as "
-                "respondents told it. Not a calibration target. The file pools "
-                "three CPS years in their own dollars, so part of any "
-                "difference is the other two years' answers."
-            ),
-            category="Census CPS published total",
-            benchmark_score_type="approximation",
-        ),
-    )
-
-
 def default_baseline_level_specs() -> tuple[BaselineLevelSpec, ...]:
-    """All shipped backtests: SOI, CPS income, state programs, EITC geography
-    and SPM rates."""
+    """All shipped backtests: SOI + state programs + EITC geo + SPM rates."""
     return (
         *soi_baseline_level_specs(),
-        *cps_income_level_specs(),
         *state_program_level_specs(),
         *federal_eitc_state_level_specs(),
         *state_spm_poverty_level_specs(),

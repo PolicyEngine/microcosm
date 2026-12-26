@@ -399,6 +399,20 @@ def test_raw_loader_rejects_wrong_artifact_binding(
         load_asec_raw_stage_checkpoint(path)
 
 
+def test_raw_loader_rejects_a_checkpoint_from_before_the_survivor_columns(
+    tmp_path: Path,
+) -> None:
+    """Version 6 came before survivor income and outside help were fetched. A
+    base resumed from one would read as a file built before them."""
+
+    frame = _raw_us_frame()
+    metadata = {**_raw_binding(frame), "schema_version": 6}
+    path = _write_checkpoint(tmp_path, frame, metadata)
+
+    with pytest.raises(ValueError, match="unsupported raw-stage schema version"):
+        load_asec_raw_stage_checkpoint(path)
+
+
 def test_raw_loader_rejects_legacy_enriched_checkpoint(tmp_path: Path) -> None:
     path = tmp_path / "001_pre_clone_enrichment.frame.h5"
     frame = _us_frame()

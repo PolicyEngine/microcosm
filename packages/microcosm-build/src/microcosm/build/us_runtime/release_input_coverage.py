@@ -128,7 +128,9 @@ from microcosm.build.us_runtime.ssi_disability_criteria import (
 )
 from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_OUTPUT_COLUMNS
 from microcosm.build.us_runtime.survivor_income import (
+    US_FINANCIAL_ASSISTANCE_INPUT,
     US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+    us_financial_assistance_report,
     us_inputs_older_files_lack,
 )
 from microcosm.build.us_runtime.voluntary_filing import (
@@ -1270,7 +1272,9 @@ def us_release_input_coverage_gate(
     just before ``write_dataset``, it hard-fails the release like the export-mass
     parity gate. A required column that the frame was built before is graded as
     a reviewed exclusion, and the details give the reason under
-    ``built_before``.
+    ``built_before``. The details also put the file's financial assistance from
+    outside the household beside Census's published total, under
+    ``reported_only``; that comparison never moves the verdict.
 
     Args:
         frame: The export :class:`microcosm.frame.Frame`.
@@ -1298,26 +1302,34 @@ def us_release_input_coverage_gate(
         reviewed_exclusions=reviewed,
         name="us_release_input_coverage",
     )
-    if not built_before:
-        return gate
-    return replace(gate, details={**gate.details, "built_before": built_before})
+    details = dict(gate.details)
+    if built_before:
+        details["built_before"] = built_before
+    outside_help = us_financial_assistance_report(frame)
+    if outside_help is not None:
+        details["reported_only"] = {US_FINANCIAL_ASSISTANCE_INPUT: outside_help}
+    return replace(gate, details=details)
 
 
-def us_ecps_parity_known_gaps_for(frame: Any) -> tuple[ParityKnownGap, ...]:
-    """The eCPS parity gaps of one file: the register's and its own age's.
+def us_ecps_parity_known_gaps_for(frame: Any) -> tuple[ParityKnownGap, ...] | None:
+    """The eCPS parity gaps of a file older than some of its layers.
 
     A file built before survivor income and financial assistance were fetched
     can't populate either layer, so each is a known gap of that file, with the
-    reason. A file built since gets the register alone.
+    reason, beside the register's. ``None`` for a file built since: the register
+    alone, which the gate loads itself.
     """
 
+    older = us_inputs_older_files_lack(frame)
+    if not older:
+        return None
     return (
         *load_ecps_parity_known_gaps(),
         *(
             ParityKnownGap(
                 variable=column, reason=reason, issue="PolicyEngine/microcosm#38"
             )
-            for column, reason in us_inputs_older_files_lack(frame).items()
+            for column, reason in older.items()
         ),
     )
 
