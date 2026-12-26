@@ -50,7 +50,7 @@ working through the same layer.
 ### 1. Primitive facts are the neutral layer
 
 `microcosm.frame.concepts` declares the record-level facts a household survey
-observes and that keep their meaning across countries. There are 32, on two
+observes and that keep their meaning across countries. There are 34, on two
 entities. Engine group entities (tax units, benefit units, SPM units,
 families) are engine constructs built from relationships. Today the US unit
 operator builds them from raw CPS roster columns, and the UK adapter requires
@@ -66,7 +66,7 @@ not yet built from them.
 | Labour income | `employment_income`, `nonfarm_self_employment_income`, `farm_self_employment_income` |
 | Capital income | `interest_income`, `dividend_income`, `rental_income`, `realized_capital_gains` |
 | Financial wealth | `liquid_financial_assets` |
-| Pensions | `private_pension_income`, `public_pension_income` |
+| Pensions | `private_pension_income`, `public_pension_income`, `us_pension_record`, `us_pension_rank` |
 | Work intensity | `usual_weekly_hours`, `weeks_worked` |
 | Job search | `weeks_looking_for_work`, `labour_force_status` |
 | Disability and education | `has_disability`, `educational_attainment`, `education_enrollment`, `enrolled_full_time` |
@@ -90,7 +90,8 @@ Each concept declares:
 - **Provenance class.** `observed` (the survey asks), `derived` (a neutral
   function of observed items, such as pointers from a roster) or `generated`
   (Microcosm's own randomness, such as the take-up seed).
-- **Transport rule.** `carry`, `quantile_map` or `drop`.
+- **Transport rule.** `carry`, `quantile_map`, `drop` or `rank_only`. A
+  `rank_only` column is kept only to choose and order people.
 
 Definitions follow international standards where they exist: the Canberra
 Group Handbook for income components and ISCED 2011 for education. Disability
@@ -678,6 +679,91 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   `takeup.assign@1`, `takeup.assign_ordered@1`, `targets.problem@1`,
   `gates.battery@1` and `transport.input_closure@1`. No US or UK kernel
   hashes an edited module.
+- Version 5 of `populace-us-cps-asec` declares version 4's seven choices and no
+  other. It stages what version 4 stages, and two more person concepts from raw
+  `SS_VAL`, `RESNSS1` and `RESNSS2`. They help a country whose state pensions
+  aren't a mapped US amount to choose and order the people who have one:
+
+  - `us_pension_record`: why the person received US Social Security. The first
+    that either reason gives: 1 `retirement`; 3 and 5 `survivor`; 4, 6 and 7
+    `dependent`; 8 `no_reason`. Code 2, disability, is skipped, so a person with
+    only that code is `none`, like a person without a reason.
+  - `us_pension_rank`: the weighted mid-rank of `SS_VAL` within source year, sex
+    and five-year age band, among `retirement`, `survivor` and `no_reason`
+    records of people aged 60 or over. 85 and over is one band. Everyone else
+    has 0. Equal amounts share a rank. The weights are the donor's design
+    weights, read before CREATE scales them or spreads them evenly over source
+    households.
+
+  Both concepts have the new transport rule `rank_only`. Transport keeps the
+  column, the concept can't hold money, and no rules input may be bound to it. A
+  concept mapping refuses such a binding, and so do a state binding, a knob that
+  puts one state column in another's place, and a closure that lists such a
+  column as a knob's value. All four engine mappings list both concepts as
+  unmapped, with a reason.
+
+  Other ways lead to a rule, a target or a gate: a counterfactual's override, its
+  mask, an output coefficient, a relation's inputs or its role column. So
+  composition doesn't list what is forbidden. It collects every mention of either
+  column in the spec's resources and in the composed graph, also inside JSON
+  text, and refuses each one outside these places:
+
+  - the outputs of the CREATE node;
+  - on a node that the country's own graph declares, never on an extension's: the
+    input slices and one part of the parameters of three kernels. These are an
+    expression of `transport.group_columns@1`, the predicates and their input
+    domains of `takeup.assign_ordered@1`, and the `record` of Belgium's
+    `pensions.boundary@1`;
+  - the `unmapped` entries of the concept mapping, and the sources that
+    composition itself writes into the support roster.
+
+  The refusal gives the path of each mention. A new field or parameter is refused
+  until somebody adds its place. Composition can't see a copy under another name
+  that an allowed node makes, such as a flag or an order. The country's builder
+  must say who may read those.
+
+  No producer gives evidence for a rank-only column yet. So the support roster
+  classes both concepts `uncovered` and never `copied`, and a column derived from
+  one fails the support gate.
+  The roster and the gate still refuse every declaration of the evidence class
+  `rank_only`.
+
+  The reader refuses a blank, a negative amount and a reason outside 0 to 8. It
+  also refuses a reason without an amount, and an amount without a reason. It
+  checks everybody, at any age. A group to be ranked that has no weight at all
+  refuses. Copies of one source person, by source year, household and person,
+  must agree on sex and on age band if their record is ranked, and must get one
+  record and one rank. One donor person whose copies differ refuses the whole
+  donor. The US build's four split columns (`social_security_retirement` and the
+  others) are taken out before the US mapping decodes the donor. So under version
+  5 `public_pension_income` isn't in the donor tables, and CREATE's receipt
+  doesn't list it as dropped.
+
+  CREATE's receipt gains two entries under `donor_profile`, only under version 5.
+  `us_pension_record` counts each value by source year. `us_pension_rank` gives
+  the first age, the ranked persons by source year, the number of groups and the
+  size of the smallest. No amount reaches a column, a message or the receipt.
+
+  A donor must carry the three raw columns, `is_female`, `source_year`,
+  `source_household_id` and `source_person_id`, or version 5 refuses it.
+
+  Versions 1 to 4 keep their frames and records byte for byte. The unknown-profile
+  refusal now lists version 5. No graph selects version 5. A test compares New
+  Zealand's two quantile maps, on a made-up frame, with a capture from the base
+  commit. `test_support/microcosm_build/transport_nz_maps_baseline.py` writes the
+  values and their provenance file together, and refuses to run where version 5
+  exists. The test fails without both files.
+
+  The schema goes to version 5 and its digest changes, so both transport graphs
+  carry a new `concept_schema_sha256`, and CREATE and every node after it re-key.
+  The same 18 shared kernels move as when version 4 landed, and for the same
+  reason: they hash the reader's module, the schema's, the mapping's, the
+  closure's or the US mapping's. No US or UK kernel hashes one of the five. US
+  digests that aren't kernel hashes move: the primary-QRF worker's import digest,
+  the environment code digest and the worker identity that contain it, the frame
+  sources that the static aging build records, and `builder_code_identity`, which
+  hashes every source and JSON file of all packages. So a US support build can't
+  resume across this change. No kernel hashes `transport/compose.py`.
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
   from the concept pointers. Belgium's 39 `person_role` bindings on `Child`

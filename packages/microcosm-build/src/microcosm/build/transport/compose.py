@@ -69,6 +69,10 @@ null JSON fields remain allowed; no proposed value is chosen. A spec that
 declares the opt-in ``money_normalization`` resource also gets its consumed
 money columns checked for exactly one declared producer, and composition
 refuses a second money producer in any population lineage.
+
+A rank-only concept only chooses and orders people. Composition collects every
+mention of such a column, in the spec's resources and in the composed nodes, and
+refuses each one outside a few named places (:func:`_check_rank_only_mentions`).
 """
 
 from __future__ import annotations
@@ -80,7 +84,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
@@ -106,7 +110,12 @@ from microcosm.build.reference_profiles import (
     resolve_reference_profiles,
 )
 from microcosm.calibrate.ordered_kernels import OUTPUT_TYPES
-from microcosm.frame.concepts import ProvenanceClass, concept_for_column
+from microcosm.frame.concepts import (
+    CONCEPTS,
+    ProvenanceClass,
+    TransportRule,
+    concept_for_column,
+)
 from microcosm.frame.kernels import missing_relation_inputs
 from microcosm.frame.materialize import _WEIGHT_COLUMN_SUFFIX
 from microcosm.graph import (
@@ -2452,7 +2461,9 @@ def _support_roster(spec: Mapping[str, object]) -> dict[str, object]:
     ``structural`` for a declared ``structural_columns`` row; ``derived`` for
     any other owner, whose node-level sources the walk reports; and, with no
     owner after CREATE, ``pending`` for a money route awaiting its producer,
-    ``copied`` for a donor concept, ``uncovered`` otherwise.
+    ``copied`` for a donor concept, ``uncovered`` otherwise. A rank-only
+    concept is always ``uncovered``: it is in the donor, but no producer gives
+    evidence for it yet, so a column derived from one fails the support gate.
     """
 
     rows = _declared_rows(spec)
@@ -2523,7 +2534,13 @@ def _support_roster(spec: Mapping[str, object]) -> dict[str, object]:
             ),
             None,
         )
-        if (entity, column) in excused:
+        if column in _RANK_ONLY_COLUMNS:
+            row = {
+                "class": "uncovered",
+                "reason": "a rank-only concept chooses and orders people, and no "
+                "producer gives evidence for it yet",
+            }
+        elif (entity, column) in excused:
             row = {"class": "structural", "reason": excused[entity, column]}
         elif owner is not None and owner.get("kernel") in _SUPPORT_PRODUCERS:
             row = {
@@ -2798,6 +2815,145 @@ def _supplies(
         ):
             return True
     return False
+
+
+#: The columns that only choose and order people, and one of them as a whole name.
+_RANK_ONLY_COLUMNS = tuple(
+    item.name for item in CONCEPTS if item.transport is TransportRule.RANK_ONLY
+)
+_RANK_ONLY_NAME = re.compile(rf"(?<!\w)(?:{'|'.join(_RANK_ONLY_COLUMNS)})(?!\w)")
+#: The kernels that may read one to make a class or an order, each with the
+#: parameters that may name it. A place is the start of a path, and ``None``
+#: stands for any one step. Only a node of the country's own graph may do so.
+_RANK_ONLY_READERS: Mapping[str, tuple[tuple, ...]] = MappingProxyType(
+    {
+        "transport.group_columns@1": (
+            ("params", "declaration", "columns", None, "expression"),
+        ),
+        "takeup.assign_ordered@1": (
+            ("params", "assignment", "input_domains"),
+            ("params", "assignment", "eligible"),
+            ("params", "assignment", "cells", None, "predicates"),
+        ),
+        # The pension step: which of its pensions follow a US record.
+        "pensions.boundary@1": (("params", "declaration", "record"),),
+    }
+)
+#: The places on any node that name one and read nothing: the concepts that a
+#: mapping leaves unmapped, and the sources in the support roster.
+_RANK_ONLY_RECORDS = (
+    ("params", "mapping", "unmapped", None),
+    ("params", "support_roster", "columns", None, "sources", None, "column"),
+)
+
+
+def _may_name_rank_only(text: str) -> bool:
+    """A quick test. JSON can also spell a letter as an escape."""
+
+    return "\\u" in text or any(name in text for name in _RANK_ONLY_COLUMNS)
+
+
+def _rank_only_paths(value: object, path: tuple = ()) -> Iterator[tuple]:
+    """The path of every mention of a rank-only column, also inside JSON text."""
+
+    if is_dataclass(value):
+        value = {item.name: getattr(value, item.name) for item in fields(value)}
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if _RANK_ONLY_NAME.search(str(key)):
+                yield (*path, key)
+            yield from _rank_only_paths(item, (*path, key))
+    elif isinstance(value, list | tuple | set | frozenset):
+        for place, item in enumerate(value):
+            yield from _rank_only_paths(item, (*path, place))
+    elif isinstance(value, str) and _may_name_rank_only(value):
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            decoded = value
+        if decoded != value:
+            yield from _rank_only_paths(decoded, path)
+        elif _RANK_ONLY_NAME.search(value):
+            yield path
+
+
+def _rank_only_resources(
+    spec: Mapping[str, object],
+) -> Iterator[tuple[str, object, tuple]]:
+    """Each resource that may name a rank-only column, with its allowed places.
+
+    The graph's own rows are left out, because the composed nodes hold them with
+    their parameters filled in.
+    """
+
+    for name, document in _resources(spec).items():
+        name = _stem(name)
+        if name == GRAPH_RESOURCE:
+            document = {key: item for key, item in document.items() if key != "nodes"}
+        if _may_name_rank_only(json.dumps(document, ensure_ascii=False, default=repr)):
+            allowed = (("unmapped", None),) if name == "concept_mapping" else ()
+            yield f"{name}.json", document, allowed
+
+
+def _rank_only_nodes(
+    graph: Graph, own: frozenset[str]
+) -> Iterator[tuple[str, object, tuple]]:
+    """Each node, and the rest of the graph, with the allowed places.
+
+    ``own`` holds the ids of the nodes that the country's graph declares. A
+    country's builder can check those, but never sees an extension's.
+    """
+
+    rest = {item.name: getattr(graph, item.name) for item in fields(graph)}
+    del rest["nodes"]
+    yield "the graph's", rest, ()
+    for node in graph.nodes:
+        allowed = _RANK_ONLY_RECORDS
+        if node.structural is StructuralDelta.CREATE:
+            allowed += (("outputs", None, "column"),)
+        elif node.id in own and node.kernel in _RANK_ONLY_READERS:
+            allowed += (("inputs", None, "columns"), *_RANK_ONLY_READERS[node.kernel])
+        yield f"node {node.id!r}", node, allowed
+
+
+def _check_rank_only_mentions(
+    documents: Iterable[tuple[str, object, tuple]],
+) -> None:
+    """Refuse every mention of a rank-only column outside its allowed places.
+
+    The rule names what is allowed and not what is forbidden, because a column
+    can reach a rule, a target or a gate in many ways: an override, a mask, a
+    relation, a state column, an output coefficient. A new field or parameter
+    is refused until somebody adds it here.
+
+    It can't see a copy under another name that an allowed node makes, such as
+    a flag or an order. Who may read those is for the country's builder to say.
+    """
+
+    problems = []
+    for label, document, allowed in documents:
+        for path in _rank_only_paths(document):
+            if any(
+                len(path) >= len(place)
+                and all(
+                    want in (None, step)
+                    for want, step in zip(place, path, strict=False)
+                )
+                for place in allowed
+            ):
+                continue
+            spelled = "".join(
+                f"[{step}]" if isinstance(step, int) else f".{step}" for step in path
+            )
+            problems.append(f"{label} {spelled.removeprefix('.')}")
+    if problems:
+        raise ValueError(
+            f"{' and '.join(_RANK_ONLY_COLUMNS)} are kept only to choose and order "
+            "people. These places may not name either: "
+            + "; ".join(problems)
+            + ". CREATE writes them, and only a node of the country's own graph may "
+            f"read them, in the named parameters of {', '.join(sorted(_RANK_ONLY_READERS))}."
+        )
 
 
 def _check_graph_node_entries(
@@ -4769,6 +4925,7 @@ def compose_transport_graph(
     if not isinstance(config, TransportGraphConfig):
         raise TypeError("config must be a TransportGraphConfig.")
     validate_transport_activation(spec)
+    _check_rank_only_mentions(_rank_only_resources(spec))
     _check_unreached_requests(spec, config.engine_refs)
     _check_structural_columns(spec)
     _check_view_bindings_have_a_closure(spec)
@@ -4797,6 +4954,8 @@ def compose_transport_graph(
         nodes=tuple(_node(spec, row, config, types) for row in rows),
         mass_partition=None if partition is None else tuple(partition),
     )
+    own = frozenset(node.id for node in skeleton.nodes)
+    _check_rank_only_mentions(_rank_only_nodes(skeleton, own))
     compiled = compile_graph(skeleton)
     validate_transport_calibration_ancestry(spec, graph=skeleton, config=config)
     _check_measurement_proofs(spec, skeleton, compiled)
@@ -4894,6 +5053,7 @@ def compose_transport_graph(
         (*skeleton_nodes, *additional),
         skeleton.mass_partition,
     )
+    _check_rank_only_mentions(_rank_only_nodes(graph, own))
     extended = compile_graph(graph)
     _check_extension_checkpoints(spec, config, graph, extended)
     validate_transport_calibration_ancestry(spec, graph=graph, config=config)
