@@ -920,6 +920,70 @@ def test_a_local_annual_build_carries_its_base_build_s_new_files(
     assert validate_release_dir(annual, artifact_root=tmp_path) == []
 
 
+def _blocked(check_results: dict, name: str) -> dict:
+    """``check_results`` with part ``name``'s one entry failed and blocking,
+    so its enforcing run stopped at the part's stage."""
+
+    (part,) = [part for part in check_results["parts"] if part["part"] == name]
+    (stage,) = part["stages"]
+    stage["status"] = "failed"
+    (outcome,) = stage["outcomes"]
+    outcome.update(status="failed", blocking=True, failures=["the entry failed"])
+    part["stopped_at"] = stage["stage"]
+    return check_results
+
+
+def _unfinished(check_results: dict, name: str) -> dict:
+    """``check_results`` with part ``name`` not finished."""
+
+    (part,) = [part for part in check_results["parts"] if part["part"] == name]
+    part["finished"] = False
+    return check_results
+
+
+#: The part of each release's own build that the report's verdict rests on.
+_MAIN_PART = {
+    "us_national": "national",
+    "us_local": "local",
+    "uk_national": "national",
+    "uk_local": "national",
+}
+
+
+@pytest.mark.parametrize("release", list(FOLDER_BUILDERS))
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        pytest.param(
+            _blocked,
+            "verification_report.json groups.build.blocking",
+            id="an_entry_blocks",
+        ),
+        pytest.param(
+            _unfinished,
+            "is not finished",
+            id="a_part_is_unfinished",
+        ),
+    ],
+)
+def test_the_report_must_agree_with_the_check_results(
+    new_files_folder: Callable[..., Path],
+    release: str,
+    change: Callable[[dict, str], dict],
+    expected: str,
+) -> None:
+    """A report that says the build passed is refused when the check results
+    beside it record a blocking entry, or a part that did not finish, outside
+    the promotion parts."""
+
+    folder = new_files_folder(release)
+    check_results = change(_check_results(release), _MAIN_PART[release])
+    _ship_new_files(folder, release, check_results=check_results)
+
+    failures = _contract_failures(folder)
+    assert any(expected in failure for failure in failures), failures
+
+
 def _change_the_copied_check_results(annual: Path) -> None:
     """Give the annual folder's ``check_results.json`` other bytes, listed with
     their own SHA-256, so it is no longer the file the copied report covers."""
@@ -966,6 +1030,12 @@ def _change_the_copied_check_results(annual: Path) -> None:
             None,
             "lists 'check_results.json' without 'verification_report.json'",
             id="report_not_listed",
+        ),
+        pytest.param(
+            {"check_results": _blocked(_check_results("us_national"), "national")},
+            None,
+            "verification_report.json groups.build.blocking",
+            id="an_entry_of_the_base_blocks",
         ),
     ],
 )
