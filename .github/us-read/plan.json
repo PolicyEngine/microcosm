@@ -1,0 +1,18 @@
+{
+ "p0": {
+  "folder": "releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-15dab735d-20261218T153440Z",
+  "commit": "0b995ebe15"
+ },
+ "p1": {
+  "folder": "releases/microcosm-us-2024-national/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z",
+  "commit": "03f4411581"
+ },
+ "p2": {
+  "folder": "releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z",
+  "commit": "2155df16b8"
+ },
+ "p3": {
+  "folder": "releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z",
+  "commit": "dcff49e3a8"
+ }
+}
