@@ -50,7 +50,17 @@ secret for this run only: Modal holds it for the run, but no named secret
 keeps it::
 
     MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run
-    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run --publish
+    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run --checks promotion=skip
+
+Every finished build is verified, staged and uploaded, and made the
+release's current build when its verification report allows it;
+``--checks`` goes on to ``tools/run_uk_cut.py`` (its values in one quoted
+argument, such as ``--checks "build=enforce promotion=report"``), and
+``--publish`` is refused. The build always gets
+``--require-collector-record``: the emitter's event queue file goes with
+the container, so a build made current while the collector hasn't accepted
+its ``releases-record`` submission stops the run, naming the command that
+sends it again from a build machine.
 
 ``--retry-spine``, ``--retry-national`` and ``--re-resolve-reference`` go on
 to the build, which refuses to start an unfinished step again without them.
@@ -566,10 +576,24 @@ def _restart_options(
     return options
 
 
+#: Why ``--publish`` is refused by name.
+PUBLISH_REFUSED = (
+    "--publish is refused: a run uploads every finished build itself, after "
+    "verifying and staging it, and makes it the release's current build when "
+    "its verification report allows it; leave the option out, or pass "
+    "--checks promotion=skip to upload it without making it current."
+)
+
+
 def launch_command(
-    commit: str, label: str, *, publish: bool = False, options: Sequence[str] = ()
+    commit: str,
+    label: str,
+    *,
+    checks: Sequence[str] = (),
+    options: Sequence[str] = (),
 ) -> str:
-    """The paid launch of a build of ``commit`` named ``label``."""
+    """The paid launch of a build of ``commit`` named ``label``, with its
+    ``--checks`` values in one argument, as the entrypoint takes them."""
 
     return shlex.join(
         [
@@ -585,7 +609,7 @@ def launch_command(
             "--label",
             label,
             "--run",
-            *(["--publish"] if publish else []),
+            *(["--checks", " ".join(checks)] if checks else []),
             *options,
         ]
     )
@@ -596,7 +620,7 @@ def how_to_go_on(
     commit: str,
     label: str,
     *,
-    publish: bool,
+    checks: Sequence[str] = (),
     container_started_at: str | None = None,
     given_options: Sequence[str] = (),
 ) -> str:
@@ -617,7 +641,7 @@ def how_to_go_on(
     launch = launch_command(
         commit,
         label,
-        publish=publish,
+        checks=checks,
         options=_restart_options(state_path, step, container_started_at, given_options),
     )
     stopped = (
@@ -655,9 +679,14 @@ def how_to_go_on(
     timeout=TIMEOUT_SECONDS,
     nonpreemptible=True,
 )
-def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
+def cut(commit: str, label: str, checks: list[str], extra: list[str]) -> int:
     """Clone at ``commit``, sync, check the volume, and run the build with its
     state on the volume for at most BUILD_TIME_LIMIT_SECONDS.
+
+    The build gets ``checks`` as its ``--checks`` and always
+    ``--require-collector-record``: the emitter's event queue file goes with
+    the container, so nothing would retry a ``releases-record`` submission
+    the collector hasn't accepted.
 
     Returns the build's exit code; VOLUME_CHECK_EXIT_CODE when the volume
     failed its check and nothing was built; TIME_LIMIT_EXIT_CODE when the time
@@ -697,10 +726,10 @@ def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
         # A volume reports no meaningful free space.
         "--min-free-gb",
         "0",
+        *(["--checks", *checks] if checks else []),
+        "--require-collector-record",
         *extra,
     ]
-    if publish:
-        argv.append("--publish")
     try:
         code = _run_build(argv, env, deadline)
         if code is None:
@@ -710,7 +739,7 @@ def cut(commit: str, label: str, publish: bool, extra: list[str]) -> int:
                     WORK,
                     commit,
                     label,
-                    publish=publish,
+                    checks=checks,
                     container_started_at=started_at,
                     given_options=extra,
                 ),
@@ -748,7 +777,7 @@ def container_summary() -> str:
     )
 
 
-def plan(commit: str, label: str, *, publish: bool = False) -> list[str]:
+def plan(commit: str, label: str, *, checks: Sequence[str] = ()) -> list[str]:
     """Check a cut's commit and label, print the plan, and name missing credentials.
 
     Contacts no Modal service, so planning sends nothing anywhere.
@@ -784,7 +813,8 @@ def plan(commit: str, label: str, *, publish: bool = False) -> list[str]:
         )
     missing = [] if os.environ.get(CREDENTIAL) else [CREDENTIAL]
     print(
-        f"cut {label} at {commit[:9]} on Modal; publish={publish}; "
+        f"cut {label} at {commit[:9]} on Modal; checks="
+        f"{' '.join(checks) or 'the build default'}; "
         f"work dir {VOLUME_NAME}:{WORK}; emitter microcosm-emitter>={image_minimum}; "
         f"missing credentials: {missing or 'none'}"
     )
@@ -798,12 +828,15 @@ def main(
     label: str,
     run: bool = False,
     publish: bool = False,
+    checks: str = "",
     retry_spine: bool = False,
     retry_national: bool = False,
     re_resolve_reference: bool = False,
 ) -> None:
     opted_in = os.environ.get(RUN_OPT_IN) == "1"
     in_uk_environment = launched_in_uk_environment()
+    if publish:
+        raise SystemExit(PUBLISH_REFUSED + " Nothing was built.")
     if not run or not opted_in:
         raise SystemExit(
             "modal run is only for a deliberate, paid run: set "
@@ -827,7 +860,8 @@ def main(
             + f": pass --env {UK_ENVIRONMENT} to modal run. No credential was "
             "sent to Modal; nothing was built."
         )
-    missing = plan(commit, label, publish=publish)
+    check_values = checks.split()
+    missing = plan(commit, label, checks=check_values)
     if missing:
         raise SystemExit(
             f"give {', '.join(missing)} to this command (VAR=… modal run …), "
@@ -842,7 +876,7 @@ def main(
         )
         if given
     ]
-    code = cut.remote(commit, label, publish, extra)
+    code = cut.remote(commit, label, check_values, extra)
     raise SystemExit(code)
 
 
@@ -850,10 +884,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Plan a UK cut on Modal.")
     parser.add_argument("--commit", required=True)
     parser.add_argument("--label", required=True)
-    parser.add_argument("--publish", action="store_true")
+    parser.add_argument(
+        "--checks",
+        default="",
+        help="tools/run_uk_cut.py's --checks values, in one quoted argument",
+    )
+    parser.add_argument("--publish", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
-    plan(options.commit, options.label, publish=options.publish)
+    if options.publish:
+        parser.error(PUBLISH_REFUSED)
+    check_values = options.checks.split()
+    plan(options.commit, options.label, checks=check_values)
     print(
         "Plan only. To build (paid): "
-        + launch_command(options.commit, options.label, publish=options.publish)
+        + launch_command(options.commit, options.label, checks=check_values)
     )
