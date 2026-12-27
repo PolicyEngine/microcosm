@@ -376,7 +376,7 @@ def test_the_container_syncs_without_credentials(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
-    assert module.cut("a" * 40, "t", False, []) == 0
+    assert module.cut("a" * 40, "t", [], []) == 0
     sync_env = next(
         env for argv, env in container.shell_commands if argv[:2] == ["uv", "sync"]
     )
@@ -568,7 +568,7 @@ def test_the_build_plans_with_the_containers_own_size(monkeypatch, tmp_path):
 
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
-    assert module.cut("a" * 40, "t", False, []) == 0
+    assert module.cut("a" * 40, "t", [], []) == 0
     environment = container.recorded_build()["env"]
     setting = environment.get("MICROCOSM_MODAL_RESOURCES")
     assert setting is not None
@@ -623,7 +623,7 @@ def test_a_volume_that_fails_the_check_starts_no_build(monkeypatch, tmp_path, ca
     unusable = tmp_path / "a-file"
     unusable.write_text("")
     monkeypatch.setattr(module, "WORK", str(unusable / "work"))
-    assert module.cut("a" * 40, "t", False, []) == 74
+    assert module.cut("a" * 40, "t", [], []) == 74
     assert container.recorded_build() is None
     assert "volume" in capfd.readouterr().out
 
@@ -678,7 +678,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     # The build folder; the stand-in writes its state.
     _build_state(container.work, commit, "t", {})
     started = time.monotonic()
-    assert module.cut(commit, "t", True, []) == 75
+    assert module.cut(commit, "t", ["promotion=skip"], []) == 75
     assert time.monotonic() - started < 25
     helper = int((container.checkout / "tools" / "helper.pid").read_text())
     deadline = time.monotonic() + 10
@@ -691,8 +691,8 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     # before brings no --re-resolve-reference.
     assert _the_launch_line(printed).strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
-        f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish "
-        "--retry-spine"
+        f"tools/modal_uk_cut.py --commit {commit} --label t --run "
+        "--checks promotion=skip --retry-spine"
     )
 
 
@@ -708,7 +708,7 @@ def test_the_builds_processes_get_their_grace_period_after_sigterm(
     monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 6, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 10, raising=False)
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
-    assert module.cut("a" * 40, "t", False, []) == 75
+    assert module.cut("a" * 40, "t", [], []) == 75
     tools = container.checkout / "tools"
     assert (tools / "helper-ready").exists(), "the helper never set up"
     assert (tools / "helper-ended").exists(), "SIGKILL came before the grace ended"
@@ -724,7 +724,7 @@ def test_the_way_to_go_on_is_printed_even_when_saving_the_volume_fails(
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
     module.volume.commit.side_effect = RuntimeError("the volume refused the commit")
     with pytest.raises(RuntimeError, match="refused the commit"):
-        module.cut("a" * 40, "t", False, [])
+        module.cut("a" * 40, "t", [], [])
     assert "modal run --detach --env microcosm-uk" in capfd.readouterr().out
 
 
@@ -737,7 +737,7 @@ def test_a_volume_check_that_does_not_finish_starts_no_build(monkeypatch, tmp_pa
         module, "VOLUME_CHECK_SCRIPT", "import time; time.sleep(20)", raising=False
     )
     monkeypatch.setattr(module, "VOLUME_CHECK_TIMEOUT_SECONDS", 1, raising=False)
-    assert module.cut("a" * 40, "t", False, []) == 74
+    assert module.cut("a" * 40, "t", [], []) == 74
     assert container.recorded_build() is None
 
 
@@ -772,8 +772,9 @@ def _the_launch_line(text):
         ("reform-validation", None),
         ("certify", None),
         ("stage1", None),
-        ("publish-preflight", None),
-        ("publish", None),
+        ("verify", None),
+        ("stage", None),
+        ("upload", None),
         (None, None),
     ],
 )
@@ -791,7 +792,7 @@ def test_the_launch_that_goes_on_has_the_option_the_unfinished_step_needs(
     if step is not None:
         steps[step] = {"status": "running", "started_at": "2026-12-25T01:00:00Z"}
     _build_state(tmp_path, commit, "t", steps)
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t")
     launch = (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
         f"tools/modal_uk_cut.py --commit {commit} --label t --run"
@@ -819,7 +820,7 @@ def test_the_step_that_ran_last_is_the_unfinished_one(monkeypatch, tmp_path):
             "national": {"status": "running", "started_at": "2026-12-25T01:00:00Z"},
         },
     )
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t")
     assert "--retry-national" in text
     assert "--retry-spine" not in text
 
@@ -845,7 +846,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     )
     weights.parent.mkdir(parents=True)
     weights.write_bytes(b"")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=True)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", checks=["promotion=skip"])
     listed = [str(path.relative_to(tmp_path)) for path in (paths.release_dir, weights)]
     for listed_path in listed:
         assert listed_path in text
@@ -854,7 +855,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     assert text.index(launch_line) > max(text.index(entry) for entry in listed)
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
-        f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish"
+        f"tools/modal_uk_cut.py --commit {commit} --label t --run --checks promotion=skip"
     )
 
 
@@ -877,7 +878,7 @@ def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
     (releases / ".assemble-0123456789abcdef").mkdir(parents=True)
     (releases / f"{paths.release_dir.name}.superseded-20261225T000000Z").mkdir()
     (paths.cut / "assemble_summary.json").write_text("{}")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t")
     (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
@@ -906,7 +907,6 @@ def test_a_step_marked_running_before_this_container_started_is_not_the_unfinish
         tmp_path,
         commit,
         "t",
-        publish=False,
         container_started_at="2026-12-25T00:00:00Z",
     )
     assert "--re-resolve-reference" not in text
@@ -940,7 +940,6 @@ def test_a_stop_before_the_build_reaches_an_unfinished_step_keeps_the_option_it_
         tmp_path,
         commit,
         "t",
-        publish=False,
         container_started_at="2026-12-25T00:00:00Z",
         given_options=(option,),
     )
@@ -966,7 +965,6 @@ def test_an_option_given_for_a_step_that_is_not_unfinished_is_not_passed_on(
         tmp_path,
         commit,
         "t",
-        publish=False,
         container_started_at="2026-12-25T00:00:00Z",
         given_options=("--retry-spine",),
     )
@@ -991,7 +989,7 @@ def test_the_container_tells_how_to_go_on_its_start_and_its_options(
         return "how to go on"
 
     monkeypatch.setattr(module, "how_to_go_on", record_how_to_go_on, raising=False)
-    assert module.cut("a" * 40, "t", True, ["--retry-national"]) == 75
+    assert module.cut("a" * 40, "t", [], ["--retry-national"]) == 75
     assert list(told.get("given_options", ())) == ["--retry-national"]
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", told["container_started_at"]
@@ -1072,7 +1070,7 @@ def test_the_launch_passes_each_option_on_to_the_build(monkeypatch, parameter, o
     with pytest.raises(SystemExit) as ended:
         module.main("a" * 40, "t", run=True, **{parameter: True})
     assert ended.value.code == 0
-    assert launched == [("a" * 40, "t", False, [option])]
+    assert launched == [("a" * 40, "t", [], [option])]
 
 
 def _container_price(us_plan, hours=1.0):
@@ -1162,3 +1160,47 @@ def test_chronicle_planning_contacts_no_modal_service(monkeypatch, capsys):
     summary = module.plan()
     assert summary["chronicle_commit"] == module.PIN["source_commit"]
     assert stub.mock_calls == []
+
+
+def test_checks_reach_the_driver_and_publish_is_refused(monkeypatch, tmp_path):
+    """The build gets the launch's ``--checks`` and always
+    ``--require-collector-record``: a container's event queue file goes with
+    the container, so a current build the collector has no record of must
+    stop the run. ``--publish`` is refused by name, since every finished
+    build uploads."""
+
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    assert module.cut("a" * 40, "t", ["promotion=skip"], ["--retry-national"]) == 0
+    argv = container.recorded_build()["argv"]
+    assert argv[argv.index("--checks") + 1 :][:1] == ["promotion=skip"]
+    assert "--require-collector-record" in argv
+    assert "--publish" not in argv
+    assert argv[-1] == "--retry-national"
+
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    _launch_in(monkeypatch, UK_ENVIRONMENT)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    launched = []
+    monkeypatch.setattr(
+        module.cut,
+        "remote",
+        lambda *arguments: launched.append(arguments) or 0,
+        raising=False,
+    )
+    with pytest.raises(SystemExit) as ended:
+        module.main("a" * 40, "t", run=True, checks="build=enforce promotion=report")
+    assert ended.value.code == 0
+    assert launched == [("a" * 40, "t", ["build=enforce", "promotion=report"], [])]
+    with pytest.raises(SystemExit) as refused:
+        module.main("a" * 40, "t", run=True, publish=True)
+    assert "--publish" in str(refused.value.code)
+    assert "uploads" in str(refused.value.code)
+    assert len(launched) == 1
+    assert "--publish" not in module.launch_command("a" * 40, "t")
+    assert module.launch_command("a" * 40, "t", checks=["promotion=skip"]).endswith(
+        "--run --checks promotion=skip"
+    )
