@@ -7387,9 +7387,9 @@ def _certify_a_failed_build_in_report_mode(
         assert manifest["release"] == builder.US_NATIONAL_RELEASE_ID
         assert manifest["build"] == release_id
     assert "build_checks" not in build_manifest
-    part = json.loads(
+    (part,) = json.loads(
         (release_dir / f"national_release.{builder.CHECK_RESULTS_FILENAME}").read_text()
-    )
+    )["parts"]
     assert part["run"]["mode"] == "report"
     certification = json.loads((release_dir / "release_certification.json").read_text())
     assert certification["tier"] == "certified"
