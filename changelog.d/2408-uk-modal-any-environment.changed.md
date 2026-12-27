@@ -1,1 +1,1 @@
-`tools/modal_uk_cut.py` launches UK builds in any of PolicyEngine's Modal environments, without `--env microcosm-uk`: all of PolicyEngine is licensed to use the UK survey files, and only PolicyEngine can sign in to its Modal workspace.
+`tools/modal_uk_cut.py` launches UK builds in whichever of PolicyEngine's Modal environments `modal run` uses: all of PolicyEngine is licensed to use the UK survey files, and only PolicyEngine can sign in to its Modal workspace.

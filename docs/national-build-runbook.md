@@ -199,10 +199,15 @@ All of PolicyEngine is licensed to use the UK survey files, and only
 PolicyEngine can sign in to PolicyEngine's Modal workspace, so the build may
 run in any of the workspace's environments and needs no restricted one
 (Anthony Volk, 2026-12-27). Our terms for these files cover Modal (Anthony
-Volk, 2026-12-24). Without `--env`, `modal run` uses the environment your
-`modal` command is set to, and the volume is the one in that environment, so
-launch again in the same environment to resume a build. Three things move to
-Modal with a run:
+Volk, 2026-12-24).
+
+Without `--env`, `modal run` uses the environment your `modal` command is set
+to. Each environment has its own `microcosm-uk-cuts` volume. So if you launch
+with `--env <name>`, add the same `--env <name>` to every later launch of that
+build, and to every `modal volume` command below: without it, a launch would
+start the build from the beginning in another environment.
+
+Three things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
   secret keeps it.
@@ -253,7 +258,8 @@ prints first what it had assembled: the release folder
 `artifacts/`, as they exist, each as a path on the volume. Certification
 refuses to write over them. The volume is a version 1 volume, on which `modal
 volume cp -r` fails, so copy each to a new folder on the Mac, and delete it
-from the volume only once the copy has succeeded. Then launch as printed:
+from the volume only once the copy has succeeded. Then launch as printed, with
+the same `--env <name>` if you gave one:
 
 ```bash
 mkdir <local folder>

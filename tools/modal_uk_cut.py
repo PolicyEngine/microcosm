@@ -581,7 +581,8 @@ def how_to_go_on(
     launch's unfinished step (``_unfinished_step``), and of ``given_options``,
     the options this launch was given, those for such steps it did not run
     are passed on. After a stop in the certification's assembly, first the files
-    certification refuses to write over, which a person moves aside.
+    certification refuses to write over, which a person moves aside. The volume
+    is the launch's own environment's, so the text says to use that again.
     """
 
     work = Path(work)
@@ -598,7 +599,10 @@ def how_to_go_on(
         f"The build reached its time limit of {BUILD_TIME_LIMIT_SECONDS / 3600:g} "
         "hours "
         + (f"in its step {step!r}" if step else "while none of its steps ran")
-        + f". Its files are on the volume {VOLUME_NAME}."
+        + f". Its files are on the volume {VOLUME_NAME}, in the Modal environment "
+        "this launch ran in. If you launched with --env, add the same --env to "
+        "the launch below and to each modal volume command: in another "
+        "environment the build would start from the beginning."
     )
     if step == "certify":
         assembled = [
