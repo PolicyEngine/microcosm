@@ -71,6 +71,8 @@ microcosm-promote-release-build = "microcosm.build.release_publication:promote_m
 microcosm-stage-release-build = "microcosm.build.build_folder_staging:main"
 # Deletes staged bundles whose expiry has passed (the daily cleanup workflow).
 microcosm-delete-expired-bundles = "microcosm.build.staged_bundle_cleanup:main"
+# Writes check_results.json and verification_report.json into a build's folder.
+microcosm-verify-release-build = "microcosm.build.build_verification:main"
 
 [project.urls]
 Homepage = "https://microcosm.institute"

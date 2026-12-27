@@ -1463,6 +1463,7 @@ def us_local_area_comparison_inputs(
     loss_cap: float = DEFAULT_LOSS_CAP,
     sensitivity_caps: Sequence[float] | None = None,
     extra_limits: Sequence[str] = (),
+    candidate_local_part: Mapping[str, Any] | None = None,
 ) -> StoredComparisonInputs:
     """:func:`compare_stored_builds`' arguments for two local-area builds.
 
@@ -1481,11 +1482,17 @@ def us_local_area_comparison_inputs(
     role, the release record's check, each build's own-weights check and the
     state labels (``parent_area_labels``) for a breakdown by state.
 
+    ``candidate_local_part`` is the candidate's ``local`` part (a
+    ``PartResultV1`` object as JSON), read for the candidate's effective
+    sample sizes in place of its folder's check results file: the build
+    verification command (3.1 · 1) compares a build whose folder holds none
+    yet. The reference's sizes are still read from its folder.
+
     Raises:
         ComparisonInputError: If a folder cannot be read as a build of
             ``release``, both are one build, a summary is not its build's,
-            the release record refuses a build, or the blocking mode is not
-            declared.
+            the release record refuses a build, the blocking mode is not
+            declared, or ``candidate_local_part`` is not a ``local`` part.
     """
 
     from microcosm.build.us_runtime.target_sets import us_target_set_declarations
@@ -1493,6 +1500,15 @@ def us_local_area_comparison_inputs(
     candidate, reference = load_build_pair(
         candidate_folder, reference_folder, release=release
     )
+    if candidate_local_part is not None:
+        if candidate_local_part.get("part") != LOCAL_PART:
+            raise ComparisonInputError(
+                f"The candidate part given for {candidate.build} is "
+                f"{candidate_local_part.get('part')!r}, not {LOCAL_PART!r}."
+            )
+        candidate = replace(
+            candidate, local_check_results={"parts": [dict(candidate_local_part)]}
+        )
     record = (
         release_record_check(
             releases_json,

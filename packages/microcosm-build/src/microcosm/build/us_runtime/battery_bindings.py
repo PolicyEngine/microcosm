@@ -1822,13 +1822,27 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
 
 
 def _us_promotion_specs() -> tuple[USGateSpec, ...]:
-    """The promotion parts' check: a build against its release's current build.
+    """The promotion parts' checks: where the build came from, and the build
+    against its release's current build.
 
-    Both US releases' promotion entries name it; each entry's ``release``
-    picks the reader of the two build folders.
+    Both US releases' promotion entries name them; each comparison entry's
+    ``release`` picks the reader of the two build folders. The build
+    verification command (3.1 · 1) gives every artifact these read.
     """
 
     return (
+        USGateSpec(
+            check="us_build_commit_on_main",
+            legacy_name="build_commit_on_main",
+            gate="microcosm.build.build_commit_check:build_commit_on_main",
+            positional=("build_commit_evidence",),
+        ),
+        USGateSpec(
+            check="us_reference_is_current_build",
+            legacy_name="reference_is_current_build",
+            gate="microcosm.build.build_commit_check:reference_is_current_build",
+            positional=("candidate_build_folder",),
+        ),
         USGateSpec(
             check="us_current_build_comparison",
             legacy_name="current_build_comparison",
@@ -1836,6 +1850,8 @@ def _us_promotion_specs() -> tuple[USGateSpec, ...]:
             arguments={
                 "candidate_folder": "candidate_build_folder",
                 "current_build_folder": "current_build_folder",
+                "current_build_absent_reason": "current_build_absent_reason",
+                "candidate_check_results": "build_check_results",
             },
             parameters=frozenset(
                 {

@@ -1,8 +1,10 @@
 """Tests split from packages/microcosm-build/tests/test_uk_hmrc_uprating.py."""
 
 # ruff: noqa: F403, F405
+import json
 import math
 from dataclasses import replace
+from importlib.resources import files
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -32,6 +34,30 @@ def test_every_declared_engine_index_and_the_count_index_have_an_applier() -> No
     }
     assert set(appliers) <= set(UK_UPRATING_APPLIERS)
     assert len(UK_ENGINE_INDEX_PARAMETERS) == 7
+
+
+def test_the_employer_rate_index_is_named_after_its_scale_path() -> None:
+    national_insurance = "gov.hmrc.national_insurance."
+    employer_rate = f"{national_insurance}class_1.employer_scale[1].rate"
+    assert employer_rate in UK_ENGINE_INDEX_PARAMETERS
+    for path in UK_ENGINE_INDEX_PARAMETERS:
+        if path.startswith(national_insurance):
+            assert ".rates." not in path, path
+            assert ".thresholds." not in path, path
+
+    contract = json.loads(
+        files("microcosm.build.uk").joinpath("uk_population_targets.json").read_text()
+    )
+    national_insurance_indexes = {
+        target["target_id"]: target["uprating_index"]
+        for target in contract["targets"]
+        if national_insurance in str(target.get("uprating_index"))
+    }
+    assert national_insurance_indexes == {
+        "hmrc.salary_sacrifice.nics_relief_employer": (
+            f"{UK_ENGINE_PARAMETER_INDEX_PREFIX}{employer_rate}"
+        )
+    }
 
 
 def test_engine_index_moves_the_amount_by_the_parameter_ratio_and_receipts_it() -> None:

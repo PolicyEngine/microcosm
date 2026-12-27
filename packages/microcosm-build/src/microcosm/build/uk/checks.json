@@ -37,7 +37,15 @@
       "name": "local_release.final"
     },
     {
+      "name": "national_promotion.provenance",
+      "group": "promotion"
+    },
+    {
       "name": "national_promotion.current_build",
+      "group": "promotion"
+    },
+    {
+      "name": "local_promotion.provenance",
       "group": "promotion"
     },
     {
@@ -2203,6 +2211,24 @@
       "notes": "Decided by tools/preflight_uk_local_release_candidate.py --candidate-dir. The candidate's areas are its household base's (microcosm#931): the binding the manifest records as geography.assignment is the release's, at the doctrine's clone_count geographic clones (country_adapter.uk_spine_geography_binding_failures)."
     },
     {
+      "id": "uk_national_build_commit_on_main",
+      "check": "uk_build_commit_on_main",
+      "stage": "national_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "UK national release promotion: the commit the build was made at (code.git_commit in build_manifest.json) is in the history of origin/main, as the verifying checkout fetches it. A commit that is not, or that the checkout does not hold, fails the entry; a fetch that fails records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "uk_national_reference_is_current_build",
+      "check": "uk_reference_is_current_build",
+      "stage": "national_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "UK national release promotion: the build's certification compared it with the release's current build, not with a build named by --reference-build. release_certification.json records the comparison's selection (comparison.reference.selection): pinned fails the entry, so such a build is never promoted, automatically or by force; current passes; a folder without the record, or a record without a selection, records evidence_absent, which blocks the promotion."
+    },
+    {
       "id": "uk_national_current_build_comparison",
       "check": "uk_current_build_comparison",
       "stage": "national_promotion.current_build",
@@ -2214,6 +2240,15 @@
       },
       "evidence_absent_blocks": true,
       "notes": "UK national release promotion: the candidate build's total capped loss on the release's declared target set is at most 1.02 times the current build's, both read from the stored files of the two builds by the release's reader (release). The build must also store at least 80% of the current build's targets in that set with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "uk_local_build_commit_on_main",
+      "check": "uk_build_commit_on_main",
+      "stage": "local_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "UK local-area (dense) release promotion: the commit the build was made at (code.git_commit in build_manifest.json) is in the history of origin/main, as the verifying checkout fetches it. A commit that is not, or that the checkout does not hold, fails the entry; a fetch that fails records evidence_absent, which blocks the promotion."
     },
     {
       "id": "uk_local_current_build_comparison",

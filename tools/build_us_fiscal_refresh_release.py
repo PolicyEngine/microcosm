@@ -111,6 +111,7 @@ from microcosm.build.check_run import (
     StageResult,
     current_check_run,
     open_check_run,
+    recorded_part_policy,
     run_stage,
 )
 from microcosm.build.gate_battery import (
@@ -16162,6 +16163,7 @@ def _build_manifests(
     runtime_versions: Mapping[str, str] | None = None,
     resource_plan: Mapping[str, object] | None = None,
     stage_resource_use: Mapping[str, object] | None = None,
+    check_parts: Mapping[str, str] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
     calibration_path = artifact_root / calibration_filename
@@ -16313,6 +16315,10 @@ def _build_manifests(
             "repository": "PolicyEngine/microcosm",
             "git_commit": commit,
             "git_dirty": False,
+            # Each part's policy digest, as its own part file records it,
+            # which the release contract compares the build's
+            # check_results.json with (tracker task 2.1 · 6).
+            **({"check_parts": dict(check_parts)} if check_parts is not None else {}),
         },
         "runtime": runtime,
         "timing": timing_payload,
@@ -19224,6 +19230,7 @@ def _us_build_record(
     sample: Mapping[str, object] | None = None,
     ledger_facts_path: str | None = None,
     aca_take_up_diagnostics: Mapping[str, object] | None = None,
+    check_parts: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -19236,6 +19243,9 @@ def _us_build_record(
     (:func:`_us_build_files_certification_reads`). ``ledger_facts_path`` is
     where the feed was, which certification reads again, held to the feed's
     recorded SHA-256, to compile the registry its comparison scores on.
+    ``check_parts`` is the ``national`` part's policy digest, as its own part
+    file records it (:func:`_built_check_parts`), which certification's
+    manifests record; a build made before it existed records none.
     """
 
     if set(gates) != set(US_BUILD_RECORD_GATES):
@@ -19279,6 +19289,7 @@ def _us_build_record(
         "kind": US_BUILD_RECORD_KIND,
         "build": release_id,
         "code": {"repository": "PolicyEngine/microcosm", "git_commit": commit},
+        **({"check_parts": dict(check_parts)} if check_parts is not None else {}),
         # The manifests' built_at and built-with packages: the time the build
         # finished and the packages that built it, not certification's.
         "built_at": built_at,
@@ -19432,6 +19443,13 @@ class _USBuildRecord:
         self.file_sha256 = file_sha256
         self.build = str(payload["build"])
         self.commit = str(payload["code"]["git_commit"])
+        # The national part's policy digest, as its part file recorded it;
+        # None for a build made before the record carried it.
+        self.check_parts: dict[str, str] | None = (
+            {str(part): str(digest) for part, digest in payload["check_parts"].items()}
+            if isinstance(payload.get("check_parts"), Mapping)
+            else None
+        )
         self.built_at = str(payload["built_at"])
         self.runtime = {
             str(name): str(version) for name, version in payload["runtime"].items()
@@ -25138,6 +25156,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             },
             stage_resource_use=_ACTIVE_EMITTER.completed_stage_resource_use(),
             ledger_facts_path=str(Path(args.ledger_facts).expanduser().resolve()),
+            check_parts=_built_check_parts(args),
             sample=(
                 None
                 if args.sample is None
@@ -25270,6 +25289,41 @@ def _decide_national_release_checks(
         else:
             run.finish()
     return checked
+
+
+def _built_check_parts(args: argparse.Namespace) -> dict[str, str] | None:
+    """The ``national`` part's policy digest, as the part file the build
+    wrote records it (:func:`_national_check_results_path`), for the build
+    record; None when the build wrote no part file.
+
+    The run writes the part file finished whether its checks passed or
+    blocked, before the record is written.
+    """
+
+    part_path = _national_check_results_path(args)
+    if not part_path.is_file():
+        return None
+    _, policy_sha256 = recorded_part_policy(part_path, part=US_NATIONAL_PART)
+    return {US_NATIONAL_PART: policy_sha256}
+
+
+def _certified_check_parts(
+    record: _USBuildRecord, release_dir: Path
+) -> dict[str, str] | None:
+    """The build manifest's ``code.check_parts``: the record's ``national``
+    digest and the ``national_release`` part's, from the file
+    :func:`_decide_national_release_checks` wrote in ``release_dir``. None
+    for a record from a build made before records carried it, whose
+    manifest then names none, as before (tracker task 2.1 · 6).
+    """
+
+    if record.check_parts is None:
+        return None
+    _, policy_sha256 = recorded_part_policy(
+        release_dir / f"{US_NATIONAL_RELEASE_PART}.{CHECK_RESULTS_FILENAME}",
+        part=US_NATIONAL_RELEASE_PART,
+    )
+    return {**record.check_parts, US_NATIONAL_RELEASE_PART: policy_sha256}
 
 
 def _national_release_lines(checked: StageResult, entry_id: str) -> list[str]:
@@ -26221,6 +26275,7 @@ def _certify_us_build(
         runtime_versions=record.runtime,
         resource_plan=resource_plan,
         stage_resource_use=_certified_stage_resource_use(record, telemetry),
+        check_parts=_certified_check_parts(record, release_dir),
     )
     # Both manifests name the release and this build, in the build-folder
     # layout, before telemetry attaches them; the directory must then pass
