@@ -124,7 +124,9 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
         ({"SAMPLE_SEED": "zero"}, "SAMPLE_SEED"),
         # The free memory a sample run waited for is no longer a setting.
         ({"SAMPLE_RAM_GIB": "8"}, "SAMPLE_RAM_GIB"),
-        ({"ROUTE_A_CERTIFY": "1"}, "certifies nothing"),
+        # Every run's certification follows its build mode (tracker task
+        # 3.1 · 6); a sample run stops at its build record.
+        ({"ROUTE_A_CERTIFY": "1"}, "ROUTE_A_CERTIFY is refused"),
     ],
 )
 def test_the_sample_mode_refuses_settings_it_cannot_use(

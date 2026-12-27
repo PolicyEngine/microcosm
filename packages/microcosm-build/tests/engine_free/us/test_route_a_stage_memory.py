@@ -55,7 +55,9 @@ NO_POOLED_STAGE = (
     "release",
     "probe-sample",
     "preflight-release",
-    "publisher-preflight",
+    "verify",
+    "stage-bundle",
+    "upload",
 )
 
 

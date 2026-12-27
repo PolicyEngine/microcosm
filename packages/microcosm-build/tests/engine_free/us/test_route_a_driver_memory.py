@@ -316,9 +316,8 @@ def _run_check(
         "STAGE_MEMORY": str(stub),
         "RELEASE_EXTRA_ARGS": "--maximum-microsim-batch-size 2000",
         "CERTIFY_ONLY": "0",
-        "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": "1",
-        "ROUTE_A_CHECKS": "enforce",
+        "ROUTE_A_BUILD_CHECKS": "enforce",
         "MODE": "run",
         "REBUILD": "0",
         **settings,
@@ -327,6 +326,8 @@ def _run_check(
     patterns = "".join(f' *"/{stage}-sup "*) return 0 ;;' for stage in running)
     script += f'pgrep() {{ case "$*" in{patterns} *) return 1 ;; esac; }}\n'
     script += _acceptance_helpers()
+    # The write-access check that follows the plan has tests of its own.
+    script += "check_release_write_access() { :; }\n"
     script += source[start:end] + "echo CHECKED\n"
     result = _run_script(script)
     arguments = json.loads(called.read_text()) if called.exists() else None
@@ -336,13 +337,14 @@ def _run_check(
 @pytest.mark.parametrize(
     ("settings", "stages"),
     [
-        ({}, ["base", "release-dry-run", "release"]),
-        ({"ROUTE_A_DRY_RUN": "0"}, ["base", "release"]),
+        # Every build run certifies its build unless its build mode is skip
+        # (tracker task 3.1 · 6).
+        ({}, ["base", "release-dry-run", "release", "certify"]),
+        ({"ROUTE_A_DRY_RUN": "0"}, ["base", "release", "certify"]),
         # The dry run runs only when the run enforces its checks.
-        ({"ROUTE_A_CHECKS": "report"}, ["base", "release"]),
-        ({"ROUTE_A_CHECKS": "skip"}, ["base", "release"]),
-        ({"ROUTE_A_CERTIFY": "1"}, ["base", "release-dry-run", "release", "certify"]),
-        ({"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}, ["certify"]),
+        ({"ROUTE_A_BUILD_CHECKS": "report"}, ["base", "release", "certify"]),
+        ({"ROUTE_A_BUILD_CHECKS": "skip"}, ["base", "release"]),
+        ({"CERTIFY_ONLY": "1"}, ["certify"]),
         ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["probe"]),
         ({"MODE": "sample"}, ["release-dry-run", "release"]),
     ],
@@ -405,9 +407,7 @@ def test_a_run_that_certifies_an_accepted_build_plans_at_its_recorded_batch_size
     """Certification of an accepted build is planned at the start as at its
     own stage: at the batch size its build record holds."""
     record = _accepted_build(tmp_path / "run", accepted_by)
-    result, arguments = _run_check(
-        tmp_path, {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
-    )
+    result, arguments = _run_check(tmp_path, {"CERTIFY_ONLY": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
@@ -424,16 +424,16 @@ def test_a_run_that_certifies_an_accepted_build_plans_at_its_recorded_batch_size
     ("settings", "accepted", "finished", "stages"),
     [
         (
-            {"ROUTE_A_CERTIFY": "1"},
+            {},
             ["base", "release-dry-run", "certify"],
             [],
             # The dry run is planned whenever the release is: it is kept only
             # for the settings it checked.
             ["release-dry-run", "release"],
         ),
-        ({}, ["base", "release"], [], []),
+        ({}, ["base", "release"], [], ["certify"]),
         ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["release", "probe"], [], []),
-        ({"ROUTE_A_CERTIFY": "1"}, ["base"], ["release", "certify"], []),
+        ({}, ["base"], ["release", "certify"], []),
         ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["base", "release"], ["probe"], []),
     ],
 )
@@ -465,16 +465,11 @@ def test_a_stage_an_earlier_run_accepted_is_not_planned(
 @pytest.mark.parametrize(
     ("settings", "accepted", "running", "stages"),
     [
-        (
-            {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"},
-            ["base", "release"],
-            "certify",
-            [],
-        ),
+        ({"CERTIFY_ONLY": "1"}, ["base", "release"], "certify", []),
         ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["base", "release"], "probe", []),
         # Certification is planned at the release's arguments, since the
         # build still running has recorded no batch size yet.
-        ({"ROUTE_A_CERTIFY": "1"}, ["base"], "release", ["certify"]),
+        ({}, ["base"], "release", ["certify"]),
     ],
 )
 def test_a_stage_an_earlier_supervisor_still_runs_is_not_planned(
@@ -507,9 +502,7 @@ def test_a_rebuild_plans_the_release_it_builds_again(tmp_path: Path) -> None:
     batch size of the build set aside."""
     _accept(tmp_path / "run", "base")
     _accepted_build(tmp_path / "run", "driver")
-    result, arguments = _run_check(
-        tmp_path, {"REBUILD": "1", "ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
-    )
+    result, arguments = _run_check(tmp_path, {"REBUILD": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
@@ -570,7 +563,7 @@ def test_a_pooled_stage_an_earlier_supervisor_finished_is_not_planned_again(
 
 
 def test_the_driver_refuses_a_run_the_planner_refuses(tmp_path: Path) -> None:
-    result, _ = _run_check(tmp_path, {"ROUTE_A_CERTIFY": "1"}, stub_exit=1)
+    result, _ = _run_check(tmp_path, {}, stub_exit=1)
     assert result.returncode == 1
     assert "CHECKED" not in result.stdout
     assert "certify: a plan" in (tmp_path / "ROUTE_A_FAILED").read_text()
