@@ -3,14 +3,17 @@
 # --base-h5 release candidate on the committed labelled Ledger feed, then the
 # release-gate preflight and the publisher's --preflight-only check.
 #
-# Builds the base and the release's build, and stops there: the build is
+# Builds the base and two release builds on it, and stops there: the dense
+# build, with every household, then the sparse build of SPARSE_HOUSEHOLDS
+# households on the same base and compiled targets (the release tool's L0
+# and refit arm), which is the build the run probes and certifies. Each is
 # written, checked by its own gates and recorded, and nothing is publishable.
 # Before the release starts, its gates are dry-run on the fresh base
 # (ROUTE_A_DRY_RUN=1, the default, when ROUTE_A_CHECKS is enforce), so a
 # certain failure stops the run in minutes, not hours. ROUTE_A_CHECKS
 # (enforce, report or skip) says how the base's and the release's own checks
 # run. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
-# on the same RUN_ROOT then certifies that build at the tier
+# on the same RUN_ROOT then certifies the sparse build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
 # manifests, tools/certify_build.py), runs the preflights (no Hub
 # reads; the publisher's simulates the build in a uv environment it installs
@@ -22,16 +25,19 @@
 #
 # Usage: ./route_a.sh [--resolve|--rebuild|--probe|--certify|--sample]
 #   (none)     builds: the base, its preflight, the release-gate dry run and
-#              the release, which calibrates, exports and checks the build,
-#              then stops with ROUTE_A_BUILT.json. Accepted stages are skipped.
+#              the release, which calibrates, exports and checks the dense
+#              build, then the sparse release's dry run and the sparse
+#              release, then stops with ROUTE_A_BUILT.json. Accepted stages
+#              are skipped; a rerun with another SPARSE_HOUSEHOLDS builds only
+#              the sparse build again.
 # --resolve    fetches refs, hashes inputs, and checks commit pins; no stages.
-# --rebuild    sets the accepted build aside (it stays on disk) and builds the
-#              release again on the accepted base, under a new build ID.
-# --probe      probes the accepted build on a 5% household sample with
+# --rebuild    sets the accepted builds aside (they stay on disk) and builds
+#              both releases again on the accepted base, under new build IDs.
+# --probe      probes the accepted sparse build on a 5% household sample with
 #              certification's own post-export checks (about 10 hours), and
 #              stops. It certifies nothing.
 # --certify    runs every stage, certification included; accepted stages are
-#              skipped, so after a build it certifies that build.
+#              skipped, so after a build it certifies the sparse build.
 # --sample     builds no base: draws a household sample (5% by default) of
 #              the base H5 SAMPLE_BASE_H5 names, which SAMPLE_BASE_SHA pins,
 #              with tools/sample_us_base_households.py, dry-runs the release's
@@ -257,7 +263,8 @@ case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2;
 # every run that builds makes a sparse build of SPARSE_HOUSEHOLDS households
 # on the same base and compiled target frame, with the release tool's L0 and
 # refit arm (--l0-target-records), and certifies that build. The dense build
-# is the run's household file: it is not certified, staged or uploaded.
+# is the run's household file: it is neither probed nor certified, and
+# nothing publishes it.
 # SPARSE_MAX_WEIGHT_RATIO and SPARSE_TARGET_LOSS_MULTIPLIERS, when set, take
 # the place of the dense release's --max-weight-ratio and
 # --target-loss-multiplier options (the tool's cap is 5 without either): a
@@ -2086,9 +2093,12 @@ if [ "$MODE" != probe ]; then
       aside_count=$((aside_count + 1))
       aside=set-aside-$(date +%s)-$aside_count
     done
+    # Every earlier supervisor is waited for before anything moves, so a run
+    # stopped while it waits leaves the earlier sparse build's stages
+    # together, and the next run sets them aside as this one would.
+    for stage in $SPARSE_SET_ASIDE_STAGES; do wait_prior_supervisor "$stage"; done
     set_aside=
     for stage in $SPARSE_SET_ASIDE_STAGES; do
-      wait_prior_supervisor "$stage"
       if [ -e "$RUN/$stage-sup" ]; then
         mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
       fi
@@ -2144,6 +2154,19 @@ if [ "$MODE" != probe ]; then
   fi
   rm -f "$RUN/sparse-release.STOPPED"
   if ! stage_done sparse-release; then
+    # What checked these sparse settings, recorded as the sparse release
+    # starts, as the dense release's is: a dry run an earlier sparse build of
+    # other settings left on disk checked none of them.
+    if [ "$SPARSE_PENDING" = 1 ]; then
+      if [ "$ROUTE_A_CHECKS" != enforce ]; then
+        echo "not run (ROUTE_A_CHECKS=$ROUTE_A_CHECKS)" > "$RUN/sparse-release-dry-run.result"
+      elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+        cat "$RUN/sparse-release-dry-run-sup/ACCEPTED" > "$RUN/sparse-release-dry-run.result" 2>/dev/null \
+          || echo "not run" > "$RUN/sparse-release-dry-run.result"
+      else
+        echo "not run (ROUTE_A_DRY_RUN=0)" > "$RUN/sparse-release-dry-run.result"
+      fi
+    fi
     run_stage sparse-release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
   fi
 fi
@@ -2203,7 +2226,7 @@ fi
 if [ "$ROUTE_A_CERTIFY" != 1 ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_BUILT.json" "$C" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_OUT" \
     "$(if [ "$ROUTE_A_CHECKS" = skip ]; then echo "not run (ROUTE_A_CHECKS=skip)"; else cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED; fi)" \
-    "$BUILD_FAILED_GATES" "$(dry_run_outcome sparse-release-dry-run)" \
+    "$BUILD_FAILED_GATES" "$(cat "$RUN/sparse-release-dry-run.result" 2>/dev/null || dry_run_outcome sparse-release-dry-run)" \
     "${BASE_FROM_RUN:-}" "$SPARSE_BUILT_HOUSEHOLDS" \
     "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" <<'EOF'
 import json, sys
@@ -2367,7 +2390,7 @@ json.dump({
     "publisher_preflight_only": pub,
     "publish_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--artifact-root", art]),
     "promote_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--promote"]),
-    # The run's household file: never certified, staged or published.
+    # The run's household file: never probed, certified or published.
     "dense_build": {
         "release_id": dense_rid,
         "build_dir": dense_out,

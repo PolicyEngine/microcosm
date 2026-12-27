@@ -2014,7 +2014,9 @@ def test_route_a_keeps_a_failed_build_and_certifies_it_only_as_evidence(
     assert hand_off["certified"] is False
     assert "ROUTE_A_CERTIFY_TIER=evidence" in hand_off["next"]
     assert "--rebuild" in hand_off["next"]
-    assert hand_off["release_dry_run"] == "not run"
+    # The harness's run has no dry run (ROUTE_A_DRY_RUN=0), as the driver
+    # recorded when the sparse release started.
+    assert hand_off["release_dry_run"] == "not run (ROUTE_A_DRY_RUN=0)"
     assert "REACHED_THE_CERTIFY_STAGE" not in built.stdout
 
     green, root = _after_the_release_stage(tmp_path / "b", returncode=0, certify="0")
