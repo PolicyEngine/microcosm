@@ -2814,6 +2814,7 @@ def local_cut_paths(
     head: str,
     *,
     is_ancestor: Callable[[str, str], bool],
+    retry: bool = False,
 ) -> CutPaths:
     """The run folder ``local`` works in at checkout ``head``.
 
@@ -2822,15 +2823,23 @@ def local_cut_paths(
     one of this label whose ``state.json`` records ``local-build-1`` at a
     commit ``head`` descends from, and records that build 1 stopped for a
     sign-off (``local-signoff``); once that run's build 2 has started, only
-    at the commit build 2 runs at. Any other later commit, which also
-    descends from build 1's, starts its own folder, as for ``all``. With
-    none, the folder of ``head``. Two such folders are refused: which build
-    1 the rerun continues is the operator's choice.
+    at the commit build 2 runs at. With none, the folder of ``head``: a
+    later commit than a finished build 2's starts its own folder, as for
+    ``all``. Two such folders are refused: which build 1 the rerun
+    continues is the operator's choice.
+
+    A build 2 that started at another commit and didn't finish is refused,
+    naming its folder and commit, since a new folder here would start a new
+    reference, ladder, spine and build 1; with ``retry``
+    (``--retry-local-build``) the run is continued, and build 2 retried, at
+    ``head``.
     """
 
     pattern = re.compile(rf"{re.escape(label)}-[0-9a-f]{{9}}")
     cuts = work_dir / "cuts"
     found: list[tuple[Path, str]] = []
+    # Runs whose build 2 started at another commit and didn't finish.
+    stopped_elsewhere: list[tuple[Path, str, str]] = []
     for folder in sorted(cuts.iterdir()) if cuts.is_dir() else ():
         if not folder.is_dir() or not pattern.fullmatch(folder.name):
             continue
@@ -2839,19 +2848,30 @@ def local_cut_paths(
         build_1 = steps.get("local-build-1")
         commit = build_1.get("commit") if isinstance(build_1, Mapping) else None
         build_2 = steps.get("local-build-2")
-        build_2_commit = (
-            build_2.get("checkout_commit") if isinstance(build_2, Mapping) else None
-        )
-        if (
+        build_2 = build_2 if isinstance(build_2, Mapping) else {}
+        build_2_commit = build_2.get("checkout_commit")
+        if not (
             isinstance(commit, str)
             and commit[:9] == folder.name[-9:]
             and isinstance(steps.get("local-signoff"), Mapping)
-            and build_2_commit in (None, head)
             and is_ancestor(commit, head)
         ):
+            continue
+        if build_2_commit in (None, head):
             found.append((folder, commit))
-    if len(found) > 1:
-        names = ", ".join(str(folder) for folder, _ in found)
+        elif build_2.get("status") != "done":
+            if retry:
+                found.append((folder, commit))
+            else:
+                stopped_elsewhere.append((folder, commit, str(build_2_commit)))
+    if len(found) + len(stopped_elsewhere) > 1:
+        names = ", ".join(
+            str(folder)
+            for folder in sorted(
+                [folder for folder, _ in found]
+                + [folder for folder, _, _ in stopped_elsewhere]
+            )
+        )
         raise CutError(
             f"build 1 of label {label!r} ran in more than one run folder that "
             f"this checkout descends from ({names}); move aside the ones this "
@@ -2859,6 +2879,14 @@ def local_cut_paths(
         )
     if found:
         return CutPaths(work_dir, label, found[0][1])
+    if stopped_elsewhere:
+        folder, _, build_2_commit = stopped_elsewhere[0]
+        raise CutError(
+            f"build 2 of the run in {folder} started at {build_2_commit[:9]} "
+            "and didn't finish. Rerun from that commit, or pass "
+            "--retry-local-build to retry build 2 at this checkout; to give "
+            f"the run up instead, use another --label, or move {folder} aside."
+        )
     return CutPaths(work_dir, label, head)
 
 
@@ -3066,8 +3094,8 @@ def local_build_argv(
 
 
 def logbook_rows(folder: Path) -> list[str]:
-    """The Logbook rows a build spooled: their digests, which are their file
-    names."""
+    """The Logbook rows a build wrote into its build folder: their digests,
+    which are their file names."""
 
     spool = folder / "logbook-spool"
     if not spool.is_dir():
@@ -3151,9 +3179,9 @@ def run_local_build(
     attempt's row, if it wrote one; else the predecessor the last attempt
     of this build was given; else, for build 2, build 1's row. A rerun is
     the same command, so a ``logbook_prev_row_digest`` equal to the one the
-    run's first build 1 was given changes nothing after that; another value
-    is the operator's choice of the tail (after moving a folder with two
-    rows aside by hand), and is used.
+    run's last attempt was started with changes nothing; another value is
+    the operator's choice of the tail (after moving a folder with two rows
+    aside by hand), and is used, and becomes the value a rerun repeats.
 
     Build 1 exits 1 when its checks block it, which is an outcome of the
     run; build 2 must pass.
@@ -3165,13 +3193,25 @@ def run_local_build(
     steps = runner.state()["steps"]
     recorded_1 = steps.get("local-build-1", {})
     recorded = steps.get(step, {})
-    # What the run's first build 1 was given: a rerun repeats it.
-    given = recorded_1.get("logbook_prev_row_digest_given", logbook_prev_row_digest)
+    # The value the run's last attempt was started with: a rerun repeats it.
+    last_start = next(
+        (
+            record
+            for record in (steps.get("local-build-2", {}), recorded_1)
+            if "logbook_prev_row_digest_given" in record
+        ),
+        None,
+    )
     deliberate = logbook_prev_row_digest is not None and (
-        "logbook_prev_row_digest_given" not in recorded_1
-        or logbook_prev_row_digest != given
+        last_start is None
+        or logbook_prev_row_digest != last_start["logbook_prev_row_digest_given"]
     )
     chosen = logbook_prev_row_digest if deliberate else None
+    given = (
+        logbook_prev_row_digest
+        if deliberate or last_start is None
+        else last_start["logbook_prev_row_digest_given"]
+    )
     if number == 1:
         recorded_date = recorded_1.get("review_date")
         if review_date and recorded_date and review_date != recorded_date:
@@ -3804,7 +3844,15 @@ def _iso_date(value: str) -> str:
 def _cut_paths(args: argparse.Namespace) -> CutPaths:
     if not args.label:
         raise CutError("--label is required for this command.")
-    return CutPaths(args.work_dir, args.label, _git("rev-parse", "HEAD"))
+    paths = CutPaths(args.work_dir, args.label, _git("rev-parse", "HEAD"))
+    recorded_steps = (_read_json(paths.state) or {}).get("steps") or {}
+    if args.command == "all" and "local-build-1" in recorded_steps:
+        raise CutError(
+            f"{paths.cut} holds a local-area run (local), which records its "
+            "verify, stage and upload steps under the same names as the "
+            "national build: use another --label."
+        )
+    return paths
 
 
 def _print_checks(checks: Sequence[Check]) -> bool:
@@ -4017,7 +4065,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise CutError("--label is required for this command.")
             head = _git("rev-parse", "HEAD")
             paths = local_cut_paths(
-                args.work_dir, args.label, head, is_ancestor=_is_ancestor
+                args.work_dir,
+                args.label,
+                head,
+                is_ancestor=_is_ancestor,
+                retry=args.retry_local_build,
             )
             return local_command(args, paths, sources, head=head)
         paths = _cut_paths(args)

@@ -2550,7 +2550,7 @@ def _close_attempt(
     record: dict,
     telemetry,
 ) -> None:
-    """Stage a blocked attempt's bundle, close the telemetry, spool the Logbook row.
+    """Stage a blocked attempt's bundle, close the telemetry, write the Logbook row.
 
     Only an attempt its checks blocked stages its own bundle. A finished
     attempt leaves that to ``run_uk_cut.py local``'s ``stage`` step, which

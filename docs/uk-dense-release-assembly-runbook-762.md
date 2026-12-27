@@ -88,7 +88,10 @@ from build 1's, so `local` continues build 1's run folder, and says so. That
 folder is the one of the label whose `state.json` records that build 1
 stopped for a sign-off at a commit the checkout descends from; once its
 build 2 has started, only at the commit build 2 runs at. Two such folders
-are refused. Any other later commit starts its own run folder.
+are refused. A later commit than a finished build 2's starts its own run
+folder. If build 2 started at another commit and didn't finish, `local`
+refuses, naming the run folder and build 2's commit: rerun from that
+commit, or pass `--retry-local-build` to retry build 2 at this checkout.
 
 `local` runs build 2 only once the draft receipt is in `local-signoff/`, says
 the failures are signable, was drafted from this build 1's report, and the
@@ -100,8 +103,8 @@ windows with, is the one the draft receipt planned, or `--gate-review-date`.
 
 To give up a run that waits for a sign-off (the sign-off is declined, say),
 start the next build with another `--label`, or move the run folder aside;
-otherwise every later commit of the label continues it until its build 2
-starts.
+otherwise every later commit of the label continues it, or refuses to start,
+until its build 2 finishes.
 
 **Retries.** A build stopped part-way leaves its folder; `local` refuses to
 build over it, and `--retry-local-build` moves it aside as
@@ -109,10 +112,11 @@ build over it, and `--retry-local-build` moves it aside as
 Logbook row: the stopped attempt's row, if it wrote one into its
 `logbook-spool/`; else the predecessor the last attempt of that build was
 given; else, for build 2, build 1's row. `--logbook-prev-row-digest` names
-build 1's first predecessor; a rerun that repeats it changes nothing. A
-folder holding two rows is refused before anything moves: move it aside by
-hand and pass the last row as `--logbook-prev-row-digest`, which then names
-the next attempt's predecessor. `--retry-spine` does the same for the spine.
+build 1's first predecessor; a rerun that repeats the value the run's last
+attempt was started with changes nothing. A folder holding two rows is
+refused before anything moves: move it aside by hand and pass the last row
+as `--logbook-prev-row-digest`, which then names the next attempt's
+predecessor and is the value later reruns of the same command repeat. `--retry-spine` does the same for the spine.
 
 **Exit codes.**
 
@@ -238,7 +242,7 @@ a different solve on a later day, and `--graph-store` defaults to
 
 **Retrying build 1.** `local` does this with `--retry-local-build`, as
 described [above](#run-it-with-run_uk_cutpy-local). By hand: if build 1 fails
-or is stopped, run it again into a new `--out`, never the failed attempt's. Each attempt spools its own Logbook row
+or is stopped, run it again into a new `--out`, never the failed attempt's. Each attempt writes its own Logbook row
 under `<out>/logbook-spool/`, and nothing refuses an occupied `--out` for
 build 1 (only build 2's `--require-solve-reuse` does), so a retry into the
 same directory leaves two attempts' rows there. The drafter and `--verify`
