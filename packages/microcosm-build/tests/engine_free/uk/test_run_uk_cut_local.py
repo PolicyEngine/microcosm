@@ -53,9 +53,10 @@ class FakeLocal:
 
     ``blocking`` holds each build's blocking check failures, by build number;
     a build in ``no_report`` stops before its full gate report, as one
-    refused at ``national.preflight`` does. ``build_verdict`` is the build
-    group's verdict the fake verification reports, and ``current`` whether
-    the fake upload made the build current.
+    refused at ``national.preflight`` does, and one in ``killed`` is stopped
+    from outside before it writes its Logbook row. ``build_verdict`` is the
+    build group's verdict the fake verification reports, and ``current``
+    whether the fake upload made the build current.
     """
 
     def __init__(
@@ -64,12 +65,14 @@ class FakeLocal:
         *,
         blocking: dict[int, list[str]] | None = None,
         no_report: tuple[int, ...] = (),
+        killed: tuple[int, ...] = (),
         build_verdict: str = "passed",
         current: bool = True,
     ) -> None:
         self.paths = paths
         self.blocking = blocking or {}
         self.no_report = set(no_report)
+        self.killed = set(killed)
         self.build_verdict = build_verdict
         self.current = current
         self.calls: list[str] = []
@@ -139,6 +142,9 @@ class FakeLocal:
         # The command never builds into a stopped attempt's folder.
         assert not out.exists() or not any(out.iterdir()), out
         out.mkdir(parents=True, exist_ok=True)
+        if number in self.killed:
+            (out / "failure.json").write_text("{}")
+            return 137
         (out / "build.json").write_text("{}")
         spool = out / "logbook-spool"
         spool.mkdir()
@@ -320,7 +326,12 @@ def local_run(tmp_path, monkeypatch, capsys):
     )
     monkeypatch.setattr(cut, "release_upload_state", release_upload_state)
 
-    def run(*options, fake: FakeLocal, paths: cut.CutPaths | None = None):
+    def run(
+        *options,
+        fake: FakeLocal,
+        paths: cut.CutPaths | None = None,
+        head: str | None = None,
+    ):
         fakes.append(fake)
         paths = fake.paths if paths is None else paths
         args = cut._parse(
@@ -348,6 +359,7 @@ def local_run(tmp_path, monkeypatch, capsys):
             runner=runner,
             hub_download=hub,
             write_evidence=_stub_evidence,
+            head=head,
         )
         captured = capsys.readouterr()
         return code, captured.out + captured.err
@@ -627,6 +639,25 @@ def test_unsignable_failures_stop_the_build(tmp_path, local_run):
     assert "draft_uk_dense_signoff.py" not in printed
 
 
+def test_a_hand_signed_failure_points_to_the_runbooks_signoff_by_hand(
+    tmp_path, local_run
+):
+    """``uk_input_mass_parity`` has no register the drafter drafts into, but
+    the sign-off PR signs it by hand; the message says so rather than that no
+    sign-off can exclude it."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_input_mass_parity", "uk_target_fit"]})
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 1, printed
+    assert "uk_input_mass_parity" in printed
+    assert "signed by hand" in printed
+    assert "no sign-off can exclude" not in printed
+    assert "local-build-2" not in fake.calls
+
+
 def test_a_build_1_without_its_gate_report_stops_with_exit_1(tmp_path, local_run):
     fake = FakeLocal(_paths(tmp_path), no_report=(1,))
 
@@ -808,6 +839,41 @@ def test_an_uploaded_run_is_continued_only_at_its_build_2s_commit(tmp_path):
 
     assert again.cut == earlier.cut
     assert newer.cut == cut.CutPaths(work, LABEL, "e" * 40).cut
+
+
+def test_a_run_whose_build_2_started_is_continued_only_at_build_2s_commit(tmp_path):
+    """Build 2 ties the run to the commit it ran at: after it failed, or the
+    report did not allow the upload, a later commit starts a new run."""
+
+    work = tmp_path / "work"
+    earlier = _earlier_run(
+        work,
+        LABEL,
+        COMMIT,
+        **WAITING_FOR_A_SIGNOFF,
+        **{"local-build-2": {"checkout_commit": LATER_COMMIT, "status": "stopped"}},
+    )
+
+    again = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=_descends)
+    newer = cut.local_cut_paths(work, LABEL, "e" * 40, is_ancestor=_descends)
+
+    assert again.cut == earlier.cut
+    assert newer.cut == cut.CutPaths(work, LABEL, "e" * 40).cut
+
+
+def test_a_continued_run_names_its_folder_and_how_to_start_a_new_one(
+    tmp_path, local_run
+):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+
+    code, printed = local_run(fake=fake, head=LATER_COMMIT)
+
+    assert code == cut.SIGNOFF_EXIT_CODE, printed
+    assert f"continuing {paths.cut}" in printed
+    assert COMMIT[:9] in printed
+    assert "another --label" in printed
 
 
 def test_two_folders_build_1_ran_in_stop_the_rerun(tmp_path):
@@ -1008,6 +1074,168 @@ def test_a_spool_with_two_rows_stops_the_retry(tmp_path, local_run):
     assert all(row in str(refused.value) for row in rows)
     assert "local-build-1" not in fake.calls
     assert (paths.local_build(1) / "failure.json").is_file()
+
+
+def test_repeating_the_logbook_option_chains_build_2_on_build_1s_row(
+    tmp_path, local_run
+):
+    """The rerun after a sign-off is the same command, so it repeats build 1's
+    --logbook-prev-row-digest; build 2 still chains on build 1's row."""
+
+    paths = _paths(tmp_path)
+    tail = "7" * 64
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    first = local_run("--logbook-prev-row-digest", tail, fake=fake)
+    assert first[0] == cut.SIGNOFF_EXIT_CODE
+    assert _option(fake.argv["local-build-1"], "--logbook-prev-row-digest") == tail
+    _write_signoff_receipt(paths)
+
+    code, printed = local_run("--logbook-prev-row-digest", tail, fake=fake)
+
+    assert code == 0, printed
+    assert _option(fake.argv["local-build-2"], "--logbook-prev-row-digest") == ROW[1]
+
+
+def test_a_tail_named_after_moving_build_2_aside_by_hand_is_its_predecessor(
+    tmp_path, local_run
+):
+    """A build 2 folder with two rows is moved aside by hand, and the tail
+    named: that choice, unlike the repeated command, names the predecessor."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    _write_signoff_receipt(paths)
+    tail = "9" * 64
+
+    code, printed = local_run("--logbook-prev-row-digest", tail, fake=fake)
+
+    assert code == 0, printed
+    assert _option(fake.argv["local-build-2"], "--logbook-prev-row-digest") == tail
+
+
+def test_a_second_build_2_retry_chains_on_the_earlier_attempts_row(tmp_path, local_run):
+    """Attempt A of build 2 fails a check and writes its row; attempt B,
+    chained on it, is stopped before it writes one; attempt C chains on A's
+    row, as B did, not on build 1's."""
+
+    paths = _paths(tmp_path)
+    signoff = ["uk_local_target_fit"]
+    assert (
+        local_run(fake=FakeLocal(paths, blocking={1: signoff}))[0]
+        == cut.SIGNOFF_EXIT_CODE
+    )
+    _write_signoff_receipt(paths)
+    # Build 2 must pass, so a failed check is a failed step.
+    with pytest.raises(cut.CutError, match="local-build-2 exited 1"):
+        local_run(fake=FakeLocal(paths, blocking={1: signoff, 2: signoff}))
+    attempt_b = FakeLocal(paths, blocking={1: signoff}, killed=(2,))
+    with pytest.raises(cut.CutError, match="local-build-2 exited 137"):
+        local_run("--retry-local-build", fake=attempt_b)
+    assert (
+        _option(attempt_b.argv["local-build-2"], "--logbook-prev-row-digest")
+        == (ROW[2])
+    )
+    attempt_c = FakeLocal(paths, blocking={1: signoff})
+
+    code, printed = local_run("--retry-local-build", fake=attempt_c)
+
+    assert code == 0, printed
+    assert (
+        _option(attempt_c.argv["local-build-2"], "--logbook-prev-row-digest")
+        == (ROW[2])
+    )
+
+
+def test_the_signoff_check_is_skipped_once_build_2_is_done(tmp_path, local_run):
+    """Build 2 already stood on the sign-off; a later change to the receipt
+    or the registers doesn't stop the run's later steps."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    _write_signoff_receipt(paths)
+    assert local_run(fake=fake)[0] == 0
+    _write_signoff_receipt(
+        paths,
+        registers={
+            "uk_local_target_fit": {
+                **_empty_register(),
+                "add": ["age_structure/NOT_AN_AREA/age/20_30"],
+            }
+        },
+    )
+    fake.calls.clear()
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == []
+
+
+def test_local_refuses_a_run_folder_of_the_national_build(tmp_path, local_run):
+    """``all`` and ``local`` name their run folders alike and both record
+    ``verify``, ``stage`` and ``upload``: one folder holds one of them."""
+
+    paths = _paths(tmp_path)
+    runner = cut.Runner(paths=paths, sources={}, log=lambda _: None)
+    runner.record("national", status="done")
+    fake = FakeLocal(paths)
+
+    with pytest.raises(cut.CutError, match="another --label"):
+        local_run(fake=fake)
+
+    assert fake.calls == []
+
+
+def test_a_withdrawn_reference_stops_the_run_before_verify(tmp_path, local_run):
+    from test_support.microcosm_build.uk_cut_reference import UK_DENSE_RELEASE
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    _write_signoff_receipt(paths)
+    local_run.hub.withdraw(UK_DENSE_RELEASE, REFERENCE_BUILD)
+    fake.calls.clear()
+
+    with pytest.raises(cut.CutError, match="withdrawn"):
+        local_run(fake=fake)
+
+    assert "verify" not in fake.calls
+    assert fake.published == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--re-resolve-reference",),
+        ("--reference-build", REFERENCE_BUILD),
+        ("--publish",),
+        ("--retry-national",),
+        ("--previous-h5", "previous.h5"),
+        ("--spine-telemetry",),
+    ],
+)
+def test_local_refuses_the_national_only_options(options, capsys):
+    with pytest.raises(SystemExit):
+        cut._parse(["local", "--label", LABEL, *options])
+
+    assert options[0] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--review-date", REVIEW_DATE),
+        ("--gate-review-date", GATE_CLOCK),
+        ("--retry-local-build",),
+    ],
+)
+def test_the_local_only_options_are_refused_elsewhere(options, capsys):
+    with pytest.raises(SystemExit):
+        cut._parse(["all", "--label", LABEL, *options])
+
+    assert options[0] in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------- #
