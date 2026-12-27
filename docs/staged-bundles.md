@@ -31,10 +31,13 @@ repository unless `--repo-id` names another.
 ## Staging a build folder
 
 `microcosm-stage-release-build` stages a build folder (`<out>/releases/<release>/`)
-once `microcosm-verify-release-build` has verified it: the folder's release
+once `microcosm-verify-release-build` has verified it
+([build-verification.md](build-verification.md)): the folder's release
 manifest must list `verification_report.json`, and the bundle carries the
-report and the `check_results.json` it names. A folder without a report is
-refused, with or without `--local-only`.
+report and the `check_results.json` it names. A build is staged whatever its
+report's verdict. A folder without a report is refused, with or without
+`--local-only`; so a build the verification command refuses, such as a
+source-enrichment build, can't be staged with this command.
 
 The run ID is `<build>-v<verified_at>`, the report's verification time as
 `YYYYMMDDTHHMMSSZ`, unless `--run-id` names another. A build verified again
