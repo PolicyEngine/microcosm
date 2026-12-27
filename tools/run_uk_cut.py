@@ -3418,27 +3418,17 @@ def local_command(
     final = paths.local_build(1)
     if failing:
         drafter = _signoff_drafter()
-        unsignable = [name for name in failing if name not in drafter.SIGNABLE_GATES]
+        # The drafter drafts the registers' entries; the sign-off PR signs
+        # the hand-signed checks' entries by hand.
+        clearable = drafter.SIGNABLE_GATES | set(drafter.HAND_SIGNED_GATES)
+        unsignable = [name for name in failing if name not in clearable]
         if unsignable:
             print(
-                f"build 1 failed {', '.join(unsignable)}. local stops for a "
-                "sign-off only when every failure is one of "
-                f"{', '.join(sorted(drafter.SIGNABLE_GATES))}:"
+                f"build 1 failed {', '.join(unsignable)}, which no sign-off can "
+                "exclude: the solve has to change, and a new run builds again."
             )
-            for name in unsignable:
-                if name in drafter.HAND_SIGNED_GATES:
-                    print(
-                        f"  {name}: {drafter.HAND_SIGNED_GATES[name]} in the "
-                        "sign-off PR, and local does not run the second build "
-                        "after that; continue by hand from the section 'Second "
-                        "build' of docs/uk-dense-release-assembly-runbook-762.md."
-                    )
-                else:
-                    print(
-                        f"  {name}: no sign-off can exclude it, so the solve has "
-                        "to change, and a new run builds again."
-                    )
             return 1
+        hand_signed = [name for name in failing if name in drafter.HAND_SIGNED_GATES]
         runner.record("local-signoff", failing=failing)
         # Build 2 already stood on the sign-off; its own check is recorded.
         build_2_done, _ = local_build_done(paths, 2)
@@ -3449,7 +3439,14 @@ def local_command(
                 "exclude. Review the failures, draft the sign-off and merge its "
                 "PR with a merge commit; then run local again from a checkout of "
                 "the sign-off's head:\n"
-                f"  {signoff_command(paths)}\n"
+                f"  {signoff_command(paths)}"
+            )
+            for name in hand_signed:
+                print(
+                    f"  {name}: {drafter.HAND_SIGNED_GATES[name]}, in the "
+                    "sign-off PR (the drafter drafts none of them)"
+                )
+            print(
                 "To give this run up instead, use another --label for the next "
                 f"build, or move {paths.cut} aside."
             )

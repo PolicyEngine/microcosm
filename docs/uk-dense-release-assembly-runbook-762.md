@@ -71,15 +71,14 @@ repeat build 1's.
 
 **The sign-off.** When build 1 fails release checks, `local` reads which
 from the report's `enforcement` block. If any of them is outside the three
-that [a sign-off](#sign-gate-only-failures-between-builds-microcosm1301) can
-exclude (`uk_target_fit`, `uk_local_target_fit`, `uk_local_area_support`),
-it names them and exits 1: the solve has to change, and a new run builds
-again. A failed `uk_input_mass_parity` also exits 1, though the sign-off PR
-signs its entries by hand: `local` doesn't run build 2 after such a
-sign-off, so continue by hand from
-[Second build](#second-build-reuse-the-first-builds-solve-microcosm1301).
+whose registers [a sign-off](#sign-gate-only-failures-between-builds-microcosm1301)
+drafts (`uk_target_fit`, `uk_local_target_fit`, `uk_local_area_support`) and
+`uk_input_mass_parity`, whose entries the sign-off PR signs by hand with the
+contract's `_UK_GATE_BATTERY_INPUT_MASS_EVIDENCE_SHA256` re-pin, it names
+them and exits 1: the solve has to change, and a new run builds again.
 Otherwise it prints the drafter's command for build 1, with
-`--out <run folder>/local-signoff`, and exits 6. A person drafts and reviews
+`--out <run folder>/local-signoff`, names each hand-signed check the PR must
+sign, and exits 6. A person drafts and reviews
 the sign-off and merges its PR (branched from build 1's commit and merged
 with a merge commit, as "The sign-off PR" says). Then, from a checkout of the
 sign-off's head (the PR's last commit, which the merge keeps in main's
