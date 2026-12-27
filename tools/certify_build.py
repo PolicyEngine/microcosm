@@ -373,7 +373,9 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
     assembled into ``<build folder>/releases/<release>/``, with
     ``--allow-missing-staging`` if ``allow_missing_staging``.
 
-    Each part file of :data:`UK_NATIONAL_BUILD_MANIFEST_PARTS` that the build
+    The build's own manifest, beside its Orrery inputs, is passed as
+    ``--candidate-manifest-json``. Each part file of
+    :data:`UK_NATIONAL_BUILD_MANIFEST_PARTS` that the build
     and certification wrote is passed as ``--check-results``, in the check
     file's order; a build made before a part file existed passes none for
     it.
@@ -402,6 +404,8 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
         "--release-cut-gate-json", str(paths.release_cut_gates),
         "--score-receipt", str(paths.score_receipt),
         "--reform-validation-json", str(paths.reform_validation),
+        "--candidate-manifest-json",
+        str(paths.build_files / "rowwise_candidate_manifest.json"),
         "--out-dir", str(paths.release_dir.parent),
         *check_results,
         *overrides,

@@ -18,6 +18,17 @@ kind ``microcosm_release_certification``; it assembles only a certified
 record of that kind. The release manifest lists the record under the key
 ``release_certification``.
 
+The release manifest also lists the build's Orrery inputs: its graph schema,
+its execution overlay and each upstream file they link, which the build's own
+manifest (``--candidate-manifest-json``, ``rowwise_candidate_manifest.json``)
+registers under ``orrery/`` and which lie beside it. Each is copied into the
+release folder and listed under its key with the role a staged bundle gives it
+(``microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND``), so the driver's
+stage step and the upload hand them to the emitter, which submits them to the
+collector. A finished build stages no bundle of its own, so this is how its
+inputs reach the collector; a build whose graph step registered nothing lists
+none.
+
 The national release publishes each build into its own folder,
 ``releases/microcosm-uk-2024-25-national/<build>/``, through the emitter.
 The build is the calibration attempt ID, and both manifests name the release
@@ -38,6 +49,7 @@ import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -60,7 +72,11 @@ from microcosm.build.uk_runtime.spi_dependency import (
 )
 from microcosm.build.uk_runtime.weight_year import uk_weights_are_at_dataset_year
 from microcosm.data.build_checks import ALLOW_MISSING_STAGING, complete_build_checks
-from microcosm.data.contract import release_artifact_role
+from microcosm.data.contract import (
+    ORRERY_INPUT_ARTIFACT_KIND,
+    orrery_input_role,
+    release_artifact_role,
+)
 from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_ARTIFACT_KEY,
     RELEASE_CERTIFICATION_ARTIFACT_KIND,
@@ -342,6 +358,11 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         certification.get("build"),
         attempt_id,
     )
+    orrery_inputs = _orrery_inputs(
+        args.candidate_manifest_json,
+        attempt_id=attempt_id,
+        candidate_sha256=measured["candidate"],
+    )
     certified_input_posture = _mapping(
         build_block.get("input_posture"), "diagnostics.build.input_posture"
     )
@@ -462,10 +483,69 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             staging_delivery=staging_delivery,
             spi_marker=spi_marker,
             check_parts=check_parts,
+            orrery_inputs=orrery_inputs,
         )
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
         calibration_path.unlink(missing_ok=True)
+
+
+class _OrreryInput(NamedTuple):
+    """One Orrery input of the build: its file beside the candidate manifest,
+    its file name and its SHA-256."""
+
+    source: Path
+    name: str
+    sha256: str
+
+
+def _orrery_inputs(
+    candidate_manifest_path: Path, *, attempt_id: str, candidate_sha256: str
+) -> dict[str, _OrreryInput]:
+    """The build's Orrery inputs, by the key its candidate manifest gives each.
+
+    The manifest must be this build's: its ``build_id`` is the attempt and
+    its dataset the candidate. Each ``orrery/`` output that is an Orrery
+    input (``microcosm.data.contract.orrery_input_role``: the schema, the
+    overlay and each upstream file) must lie beside the manifest with the
+    bytes it records; the evidence files it also registers there are not
+    inputs the collector takes, and are left out.
+    """
+
+    manifest = _load_json(candidate_manifest_path, label="--candidate-manifest-json")
+    _require_equal(
+        "candidate manifest build_id vs certified diagnostics.build.build_id",
+        manifest.get("build_id"),
+        attempt_id,
+    )
+    outputs = _mapping(manifest.get("outputs"), "candidate manifest outputs")
+    dataset = _mapping(outputs.get("dataset"), "candidate manifest outputs.dataset")
+    _require_equal(
+        "candidate bytes vs the candidate manifest's outputs.dataset.sha256",
+        candidate_sha256,
+        dataset.get("sha256"),
+    )
+    directory = candidate_manifest_path.parent
+    inputs: dict[str, _OrreryInput] = {}
+    for key, entry in outputs.items():
+        if orrery_input_role(key) is None:
+            continue
+        name = key.removeprefix("orrery/")
+        recorded = _mapping(entry, f"candidate manifest outputs[{key!r}]")
+        source = directory / name
+        if not source.is_file():
+            raise SystemExit(
+                f"error: the build's Orrery input {name}, which the candidate "
+                f"manifest registers under {key!r}, is not in {directory}"
+            )
+        digest = _sha256(source)
+        if digest != recorded.get("sha256"):
+            raise SystemExit(
+                f"error: {name} has SHA-256 {digest}, but the candidate manifest "
+                f"records {recorded.get('sha256')!r} for {key!r}"
+            )
+        inputs[key] = _OrreryInput(source, name, digest)
+    return inputs
 
 
 def _recorded_check_parts(part_files: list[Path]) -> dict[str, str] | None:
@@ -513,6 +593,7 @@ def uk_national_release_manifests(
     created_at: str,
     publisher_labels: Mapping[str, str],
     check_parts: Mapping[str, str] | None = None,
+    orrery_inputs: Mapping[str, tuple[str, str]] | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Return the national release build's build and release manifests.
 
@@ -522,7 +603,9 @@ def uk_national_release_manifests(
     same function, so a change to either manifest's shape is a change to those
     fixtures. ``check_parts``, when given, is each part's policy digest as its
     own part file records it, which the build manifest records beside the
-    build's commit (``code.check_parts``).
+    build's commit (``code.check_parts``). ``orrery_inputs``, when given, is
+    each of the build's Orrery inputs as its key, file name and SHA-256, which
+    the release manifest lists after the evidence.
     """
 
     # The build is the calibration attempt: both manifests name it, and the
@@ -635,6 +718,11 @@ def uk_national_release_manifests(
                 )
                 for key, filename, measured_as in _EVIDENCE
             },
+            # The collector's inputs for the build's Orrery graph files.
+            **{
+                key: artifact(key, ORRERY_INPUT_ARTIFACT_KIND, filename, sha256)
+                for key, (filename, sha256) in (orrery_inputs or {}).items()
+            },
         },
         "description": (
             "UK national calibration pipeline release build assembled from "
@@ -670,7 +758,9 @@ def _stage_and_finalize(
     staging_delivery: Mapping[str, object],
     spi_marker: Mapping[str, object],
     check_parts: Mapping[str, str] | None = None,
+    orrery_inputs: Mapping[str, _OrreryInput] | None = None,
 ) -> dict[str, object]:
+    orrery_inputs = orrery_inputs or {}
     np.savez(
         calibration_path,
         household_weight=household_weight,
@@ -699,6 +789,9 @@ def _stage_and_finalize(
         created_at=created_at,
         check_parts=check_parts,
         publisher_labels=_uk_publisher_labels(),
+        orrery_inputs={
+            key: (item.name, item.sha256) for key, item in orrery_inputs.items()
+        },
     )
     build_manifest_path = release_dir / "build_manifest.json"
     _write_json(build_manifest_path, build_manifest)
@@ -722,6 +815,17 @@ def _stage_and_finalize(
             "path": str(destination / filename),
             "sha256": _sha256(copy_path),
         }
+    orrery_summary: dict[str, dict[str, str]] = {}
+    for key, item in orrery_inputs.items():
+        copy_path = release_dir / item.name
+        shutil.copyfile(item.source, copy_path)
+        copied = _sha256(copy_path)
+        if copied != item.sha256:
+            raise SystemExit(
+                f"error: {item.name} changed while it was copied: SHA-256 "
+                f"{copied}, not {item.sha256}"
+            )
+        orrery_summary[key] = {"path": str(destination / item.name), "sha256": copied}
 
     complete_build_checks(
         release_dir,
@@ -790,6 +894,7 @@ def _stage_and_finalize(
             "sha256": _sha256(destination / "release_manifest.json"),
         },
         "evidence": evidence_summary,
+        "orrery_inputs": orrery_summary,
         "publish_command": publish_command,
         "promote_command": promote_command,
     }
@@ -806,6 +911,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--release-cut-gate-json", type=Path)
     parser.add_argument("--score-receipt", required=True, type=Path)
     parser.add_argument("--reform-validation-json", required=True, type=Path)
+    parser.add_argument(
+        "--candidate-manifest-json",
+        required=True,
+        type=Path,
+        help=(
+            "the build's own manifest (rowwise_candidate_manifest.json), whose "
+            "Orrery inputs, registered under orrery/ and beside it, the release "
+            "manifest lists"
+        ),
+    )
     parser.add_argument("--out-dir", type=Path, default=Path("releases"))
     parser.add_argument(
         "--check-results",
@@ -853,6 +968,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--release-cut-gate-json": args.release_cut_gate_json,
         "--score-receipt": args.score_receipt,
         "--reform-validation-json": args.reform_validation_json,
+        "--candidate-manifest-json": args.candidate_manifest_json,
     }
     resolved: dict[Path, str] = {}
     for flag, path in distinct.items():
