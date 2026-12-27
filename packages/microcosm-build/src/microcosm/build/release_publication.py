@@ -2180,15 +2180,18 @@ def promote_build(
     For a release whose builds are verified (:func:`release_is_verified`),
     the build's ``verification_report.json`` and ``check_results.json`` are
     downloaded from its folder when its release manifest lists them, and
-    checked against it; the promotion names the report by its SHA-256.
-    Without ``forced_reason`` it promotes only a build whose report passed,
-    lists no waived outcome, and compared the build with the current build
-    ``releases.json`` names, read again after the simulation, just before the
-    hand-over. ``forced_reason``, one line of at most 500
-    characters, is sent with the promotion; it passes a build without a
-    report, a promotion group that failed or was skipped, a waived outcome
-    and a changed current build, never a build group that failed or was
-    skipped or a comparison with a pinned build. Every promotion names the
+    checked against it and against each other, as is a national build's
+    ``release_certification.json``; the promotion names the report by its
+    SHA-256. Without ``forced_reason`` it promotes only a build whose report
+    is a release candidate's, passed, lists no waived outcome, and compared
+    the build with the current build ``releases.json`` names, read again
+    after the simulation, just before the hand-over. ``forced_reason``, one
+    line of at most 500 characters, is sent with the promotion; it passes a
+    build without a report, a report that is not a release candidate's, a
+    promotion group that failed or was skipped, a waived outcome and a
+    changed current build, never a build group that failed or was skipped, a
+    comparison with a pinned build, or a report that disagrees with its check
+    results. Every promotion names the
     current build read just before the hand-over
     (``PromoteBuild.expected_current_build``); the emitter refuses it with
     ``CURRENT_BUILD_CHANGED`` when another build became current before its
@@ -2614,8 +2617,9 @@ def main(argv: list[str] | None = None) -> int:
     exits 1 before anything is handed over, and a change whose check after
     the hand-over fails exits 1 and undoes nothing. For a release whose builds
     are verified, a folder whose verification report is missing, differs from
-    its files, is not a release candidate's or failed its build group is
-    refused with status 1 before anything is handed over, as is a
+    its files, disagrees with its check results, is not a release candidate's
+    or failed its build group is refused with status 1 before anything is
+    handed over, as is a
     ``--make-current`` the report does not allow; an upload the report keeps
     from making its build current exits 0 with ``not_current_reason``
     (:func:`publish_release_build`).

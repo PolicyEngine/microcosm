@@ -40,6 +40,15 @@ nothing over, unless all of these hold:
    compared with in `details.current_build`. One that doesn't is refused,
    at upload and at promotion, with a reason or without, rather than read
    as a comparison with no current build: verify the build again.
+7. The report says what `check_results.json` records. Its promotion group
+   covers the release's promotion part (`national_promotion` or
+   `local_promotion`) and its build group every other part. Each group needs
+   a part, and every part must have finished. Each group's mode must be the
+   least strict of its parts' modes, and its blocking and waived entries
+   those the parts record. `release_candidate` must be what the parts give
+   (`report_release_candidate`). A report that differs is refused, at upload
+   and at promotion, with a reason or without, naming each difference:
+   verify the build again.
 
 ## When upload makes the build current
 
@@ -47,7 +56,9 @@ The upload makes the build current in the same change, one commit to
 `releases.json` (`PublishRelease` with `make_current`), exactly when:
 
 - the report's verdict is `passed`: the promotion group passed too;
-- neither group lists a waived outcome; and
+- neither group lists a waived outcome;
+- a national build's `release_certification.json` doesn't record a
+  comparison with another build than the current one (below); and
 - the release's current build, read from `releases.json` after the
   simulation and just before the hand-over, is the one the report's
   promotion part compared the build with: the `details.current_build` of the
@@ -97,6 +108,8 @@ before the hand-over, so a build made current in the meantime also stops
 it. It refuses:
 
 - a build without a report;
+- a report that is not a release candidate's (`release_candidate: false`),
+  which a build uploaded before these rules may have;
 - a report whose build or promotion group failed or was skipped;
 - a report that lists a waived outcome;
 - a build compared with another current build, with the message
@@ -151,14 +164,19 @@ before anything else and sends it with the promotion
 (`PromoteBuild.forced_reason`). The emitter writes it, with the report's path
 and SHA-256, into the description of the release commit on the Hugging Face
 Hub, which anyone who can read the repository sees. A reason makes current a build without a
-report, a build whose promotion group failed or was skipped, a build with a
-waived outcome, and a build compared with another current build. No reason
-makes current:
+report, a build whose report is not a release candidate's, a build whose
+promotion group failed or was skipped, a build with a waived outcome, and a
+build compared with another current build. No reason makes current:
 
 - a build whose build group failed or was skipped; or
-- a build whose `<country>_national_reference_is_current_build` outcome
-  failed: it was compared with a build pinned with `--reference-build`
-  instead of the release's current build (Anthony, 2026-12-09).
+- a national build that certification compared with a build pinned with
+  `--reference-build` instead of the release's current build (Anthony,
+  2026-12-09). Its `<country>_national_reference_is_current_build` outcome
+  failed, or its `release_certification.json` records a
+  `comparison.reference.selection` other than `current`. The record is read
+  as well because promotion checks that were skipped record no outcome. A
+  promotion downloads it when the release manifest lists it, and checks its
+  SHA-256. A build without a report has neither read.
 
 ## Tests
 

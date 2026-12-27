@@ -651,8 +651,9 @@ published, reads nothing from the Hub, and starts no emitter.
 
 For the four releases whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`), the build's verification report decides instead
 ([automatic promotion](docs/automatic-promotion.md)). Upload refuses a folder
-whose report is missing, no longer matches the folder's files, is not a
-release candidate's or failed its build checks. It makes the build current in
+whose report is missing, no longer matches the folder's files, disagrees with
+its check results, is not a release candidate's or failed its build checks.
+It makes the build current in
 the same change when the report passed, lists no waived outcome, and
 compared the build with the release's current build, which `releases.json`
 still names; otherwise it uploads the build only and says why
