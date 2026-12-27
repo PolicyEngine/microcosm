@@ -1,0 +1,39 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  surveys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet "pandas==2.3.3" "numpy==2.3.4"
+      - name: Fetch the household file
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs" && cd "$RUNNER_TEMP/acs"
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o hus.zip https://www2.census.gov/programs-surveys/acs/data/pums/2024/1-Year/csv_hus.zip
+          sha256sum hus.zip && unzip -q hus.zip && rm hus.zip && ls -la
+      - name: Fetch the CPS files
+        run: |
+          mkdir -p "$RUNNER_TEMP/cps" && cd "$RUNNER_TEMP/cps"
+          for y in 24 25 26; do
+            curl -sSfL --retry 3 -A "microcosm-research/1.0" -o cps.zip "https://www2.census.gov/programs-surveys/cps/datasets/20$y/march/asecpub${y}csv.zip"
+            sha256sum cps.zip && unzip -q -j cps.zip "hhpub$y.csv" "pppub$y.csv" && rm cps.zip; sleep 1
+          done
+          ls -la
+      - name: Pilot
+        run: python -B .github/us-read/pilot7.py "$RUNNER_TEMP/acs" "$RUNNER_TEMP/cps" "$RUNNER_TEMP/pilot.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot
+          path: |
+            ${{ runner.temp }}/pilot.json
+          retention-days: 30
