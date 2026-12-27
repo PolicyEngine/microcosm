@@ -615,7 +615,8 @@ stage does, under the token wrapper with the builder's own token. The base
 and prefetch retain their original command and `PYTHONUNBUFFERED=1`
 configuration. An empty `PREFLIGHT_NEW_LINEAGE_ARGS` records both gate
 preflights as `BLOCKED` and permits the build; the build is certified,
-verified and staged, not uploaded, and the run ends with
+verified and, unless `ROUTE_A_STAGING=0`, staged; it is not uploaded, and
+the run ends with
 `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json` and exit 4.
 
 The release stage compiles its targets in a pool of worker processes sized
@@ -699,7 +700,9 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
 | probe-sample | 10 | 7200 | 14400 |
 | probe | 10 | 172800 | 800000 |
 | certify | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
-| verify, stage-bundle, upload | 22 | 7200 | 14400 |
+| verify | 22 | 7200 | 14400 |
+| stage-bundle | 22 | 14400 | 14400 |
+| upload | 22 | 28800 | 14400 |
 
 The certify stage runs the post-export stages' baseline passes itself and
 their reform passes in a pool of worker processes, which the pooled-stage

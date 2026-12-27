@@ -605,14 +605,16 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    the verification report's verdict, the staged run, and whether the build
    was uploaded and made the release's current build. Exit 0: the build is
    the release's current build. Exit 5: uploaded and not made current; its
-   report's promotion group failed, and `promote_command` in the hand-off
+   report's promotion group did not pass, and `promote_command` in the hand-off
    makes it current with a reason (none is printed when `REFERENCE_BUILD`
    pinned the comparison). Exit 3: not uploaded, because the build failed
-   one of its checks (it is certified with `--checks report`, verified and
-   staged with its failed report, and keeps its dataset and record) or its
+   one of its checks (it is certified with `--checks report`, verified,
+   staged with its failed report unless `ROUTE_A_STAGING=0`, and keeps its
+   dataset and record) or its
    checks were skipped (`ROUTE_A_CHECKS=skip`, which stops after the build
    with `ROUTE_A_BUILT.json`). Exit 4: the release-gate preflight is
-   blocked; the build is verified and staged, not uploaded. Before any
+   blocked; the build is verified and, unless `ROUTE_A_STAGING=0`, staged;
+   it is not uploaded. Before any
    stage, the run checks that the builder's token can write the US staging
    and release repositories it stages and uploads to. With changed settings
    at the same commit, `--rebuild` sets the build aside and builds again on

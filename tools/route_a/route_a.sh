@@ -706,10 +706,9 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   else
     COMMIT_BLOCKERS+=("release parser at $full does not declare every driver flag")
   fi
-  # The build is certified at this commit (--certify), whatever the tier and
-  # whether or not this run certifies, so a commit that cannot certify is
-  # refused before the build: check_flags.py refuses a source without
-  # _certify_parser even when the tier passes no flag (review of #1681).
+  # Every run whose build mode is not skip certifies its build at this
+  # commit, so a commit that cannot certify is refused before the build:
+  # check_flags.py refuses a source without _certify_parser (review of #1681).
   # shellcheck disable=SC2086 # flags are a whitespace-separated option list
   if ! git -C "$MAIN" cat-file -e "$full:tools/certify_build.py" 2>/dev/null; then
     COMMIT_BLOCKERS+=("tools/certify_build.py is absent at $full, so its build could not be certified")
@@ -1015,6 +1014,8 @@ verify_command() {
   for part in "${candidates[@]}"; do
     if [ -f "$part" ]; then
       parts+=(--part-results "$part")
+    else
+      log "verify: no part file $part; the report reads no check results from it"
     fi
   done
   VERIFY_ARGV=("$TOKEN_WRAPPER" "$AGENT_SECRET" "$W/.venv/bin/microcosm-verify-release-build"
@@ -1437,7 +1438,7 @@ wait_resources() {  # $1 stage config, $2 label, $3 disk hint
   done
 }
 
-AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Opus 5.5 subagent; builds a local release candidate only; publication is Max's call. Build commit $C."
+AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Opus 5.5 subagent; builds, certifies, verifies and stages the US national release, and uploads it with the builder's token when its verification report allows it; the report decides whether it becomes the current build. Build commit $C."
 
 # The free memory a stage waits for, in bytes (stage_memory.py): for a stage
 # that runs a pooled stage, that pool's parent and one worker as the pool
@@ -2123,18 +2124,24 @@ if ! stage_done verify; then
   run_stage verify "0 1"
 fi
 [ -f "$REPORT" ] || fail "verify accepted but $REPORT is missing"
-read -r BUILD_VERDICT RELEASE_CANDIDATE VERDICT <<<"$("$PY" - "$REPORT" <<'EOF'
+# Read into a variable first: a read from a here-string succeeds whatever the
+# command printing it did.
+VERDICTS=$("$PY" - "$REPORT" <<'EOF'
 import json, sys
 report = json.load(open(sys.argv[1], encoding="utf-8"))
 print(report["groups"]["build"]["verdict"], int(report.get("release_candidate") is True), report["verdict"])
 EOF
-)" || fail "cannot read the verdicts of $REPORT"
+) || fail "cannot read the verdicts of $REPORT"
+read -r BUILD_VERDICT RELEASE_CANDIDATE VERDICT <<<"$VERDICTS"
 log "verification: $VERDICT (build group $BUILD_VERDICT); report $REPORT"
 STAGED_RUN_ID=
+STAGED_TEXT="not staged (ROUTE_A_STAGING=0)"
 if [ "$ROUTE_A_STAGING" = 1 ]; then
   if ! stage_done stage-bundle; then
     stage_bundle_command
-    write_config stage-bundle 22 7200 14400 "$W" "$BUILD_ENV" -- "${STAGE_BUNDLE_ARGV[@]}"
+    # The command waits up to three hours for the emitter to stage the
+    # bundle (RESTAGE_WAIT_SECONDS), so the stage gets four.
+    write_config stage-bundle 22 14400 14400 "$W" "$BUILD_ENV" -- "${STAGE_BUNDLE_ARGV[@]}"
     # The command's own error names what to do, such as staging a build
     # verified again under another --run-id, so the failure carries it.
     ( run_stage stage-bundle 0 ) \
@@ -2142,6 +2149,7 @@ if [ "$ROUTE_A_STAGING" = 1 ]; then
   else
     stage_bundle_command
   fi
+  STAGED_TEXT="staged under run $STAGED_RUN_ID"
   log "stage-bundle: staged $REL_DIR under run $STAGED_RUN_ID"
 else
   log "stage-bundle: not run (ROUTE_A_STAGING=0)"
@@ -2154,13 +2162,17 @@ elif [ "$BUILD_VERDICT" != passed ] || [ "$RELEASE_CANDIDATE" != 1 ]; then
 else
   if ! stage_done upload; then
     upload_command
-    write_config upload 22 7200 14400 "$W" "$BUILD_ENV" -- "${UPLOAD_ARGV[@]}"
+    # The command can take an hour simulating each file, three hours waiting
+    # for the emitter (PUBLICATION_WAIT_SECONDS), ten minutes waiting for the
+    # collector and an hour for its load check, so the stage gets eight.
+    write_config upload 22 28800 14400 "$W" "$BUILD_ENV" -- "${UPLOAD_ARGV[@]}"
     run_stage upload 0
   fi
   BUILD=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["build"])' "$REL_DIR/release_manifest.json") \
     || fail "cannot read the build ID from $REL_DIR/release_manifest.json"
-  read -r UPLOADED MADE_CURRENT <<<"$(upload_state "$BUILD")" \
-    || fail "cannot read whether $US_RELEASE_REPO lists build $BUILD"
+  HUB_STATE=$(upload_state "$BUILD") \
+    || fail "cannot read whether $US_RELEASE_REPO's releases.json lists build $BUILD"
+  read -r UPLOADED MADE_CURRENT <<<"$HUB_STATE"
   [ "$UPLOADED" = 1 ] || fail "upload accepted but $US_RELEASE_REPO's releases.json does not list build $BUILD"
   log "upload: build $BUILD uploaded to $US_RELEASE_REPO; current build: $MADE_CURRENT"
 fi
@@ -2174,11 +2186,11 @@ if [ "$PF_BLOCKED" = 0 ]; then
 fi
 "$PY" - "$OUTF" "$STATE" "$C" "$PC" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_DIR" "$REL_OUT/artifacts" \
   "$PFB" "$PFR" "${BASE_FROM_RUN:-}" "$REPORT" "$STAGED_RUN_ID" "$UPLOADED" "$MADE_CURRENT" \
-  "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" <<'EOF'
+  "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" "$STAGED_TEXT" <<'EOF'
 import hashlib, json, os, shlex, sys
 (out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr,
  base_from_run, report_path, staged_run_id, uploaded, made_current, repository,
- reference_build) = sys.argv[1:]
+ reference_build, staged_text) = sys.argv[1:]
 manifest = json.load(open(os.path.join(rel_dir, "release_manifest.json")))
 build = manifest.get("build")
 release = os.path.basename(rel_dir)
@@ -2213,21 +2225,23 @@ done = {
 if state == "blocked":
     done["next"] = (
         "The release-gate preflights need the new-lineage mode, so the build "
-        "was verified and staged but not uploaded."
+        f"was verified, {staged_text}, and not uploaded."
     )
 elif not uploaded:
     done["next"] = (
         "The report's build group failed, or the build is no release "
-        "candidate, so it was staged with its report and not uploaded; the "
+        f"candidate, so it was verified, {staged_text}, and not uploaded; the "
         "report's blocking entries name the failures. Build again with "
         "--rebuild once they are fixed."
     )
 elif made_current:
     done["next"] = f"The build is uploaded and is the current build of {release}."
 else:
+    promotion_verdict = report["groups"]["promotion"].get("verdict")
     done["next"] = (
         f"The build is uploaded to {release} and is not its current build: the "
-        "report's promotion group failed, as its blocking entries say."
+        f"report's promotion group did not pass ({promotion_verdict})"
+        + (", as its blocking entries say." if promotion_blocking else ".")
     )
     # A pinned reference fails the promotion entry that checks the reference
     # is the current build, and the promotion refuses --forced-reason for
@@ -2244,15 +2258,15 @@ else:
 json.dump(done, open(out, "w"), indent=1)
 EOF
 if [ "$STATE" = blocked ]; then
-  log "ROUTE A BLOCKED: build $RID verified ($VERDICT) and staged; the release-gate preflight needs the new-lineage mode; not uploaded"
+  log "ROUTE A BLOCKED: build $RID verified ($VERDICT), $STAGED_TEXT; the release-gate preflight needs the new-lineage mode; not uploaded"
   exit 4
 fi
 if [ "$UPLOADED" != 1 ]; then
-  log "ROUTE A DONE, NOT UPLOADED: build $RID verified ($VERDICT, build group $BUILD_VERDICT) and staged with its report; see $OUTF"
+  log "ROUTE A DONE, NOT UPLOADED: build $RID verified ($VERDICT, build group $BUILD_VERDICT), $STAGED_TEXT; see $OUTF"
   exit 3
 fi
 if [ "$MADE_CURRENT" != 1 ]; then
-  log "ROUTE A DONE, NOT CURRENT: build $RID uploaded to $US_RELEASE_REPO; its promotion group failed; see $OUTF"
+  log "ROUTE A DONE, NOT CURRENT: build $RID uploaded to $US_RELEASE_REPO; its promotion group did not pass; see $OUTF"
   exit 5
 fi
-log "ROUTE A DONE: build $RID verified, staged and uploaded; it is the current build of $REL_RELEASE"
+log "ROUTE A DONE: build $RID verified, $STAGED_TEXT, and uploaded; it is the current build of $REL_RELEASE"

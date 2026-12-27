@@ -126,6 +126,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import time
 from collections.abc import Mapping
@@ -156,6 +157,7 @@ from microcosm.build.collector_submissions import (
     US_COLLECTOR_COUNTRY_CODE,
     CollectorReceipts,
     follow_collector_submissions,
+    releases_record_problem,
 )
 from microcosm.build.release_simulation import SimulationRefusedError, SimulationReport
 from microcosm.build.staging_dataset import hub_offline, write_access_problem
@@ -190,6 +192,7 @@ if TYPE_CHECKING:
     from microcosm.data.registry import DatasetSpec
 
 __all__ = [
+    "COLLECTOR_RECORD_MISSING_EXIT",
     "PROMOTION_WAIT_SECONDS",
     "PUBLICATION_WAIT_SECONDS",
     "CheckAfterHandOver",
@@ -224,6 +227,11 @@ PROMOTION_WAIT_SECONDS = 300.0
 #: How long the withdraw command waits; a withdrawal also changes only
 #: ``releases.json``.
 WITHDRAWAL_WAIT_SECONDS = PROMOTION_WAIT_SECONDS
+#: The exit status of ``microcosm-publish-release-build
+#: --require-collector-record`` when the change made its build current and
+#: the collector had not accepted its ``releases-record`` submission when the
+#: wait ended.
+COLLECTOR_RECORD_MISSING_EXIT = 3
 #: The three release changes a command hands to the emitter.
 type ReleaseChangeKind = Literal["publish", "promote", "withdraw"]
 #: What the emitter's refusal codes mean for the operator, where its own
@@ -1742,6 +1750,18 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--require-collector-record",
+        action="store_true",
+        help=(
+            "When the change makes the build current, exit "
+            f"{COLLECTOR_RECORD_MISSING_EXIT} unless the collector accepted its "
+            "releases-record submission within the wait, naming the command "
+            "that sends the record again from a build machine. For a run whose "
+            "emitter's event queue file is deleted when the run ends, such as "
+            "a UK run on Modal; the build stays uploaded and current."
+        ),
+    )
+    parser.add_argument(
         "--allow-missing-staging",
         action="store_true",
         help=(
@@ -1781,7 +1801,13 @@ def main(argv: list[str] | None = None) -> int:
     emitter's write-access check refuses is handed nothing and exits 1 with
     the reason. A build its simulation refuses prints the simulation and
     exits 1 before anything is handed over, and a change whose check after
-    the hand-over fails exits 1 and undoes nothing.
+    the hand-over fails exits 1 and undoes nothing. With
+    ``--require-collector-record``, a change that made its build current
+    exits ``COLLECTOR_RECORD_MISSING_EXIT`` (3) when the collector had not
+    accepted its ``releases-record`` submission when the wait ended, naming
+    ``microcosm-promote-release-build <repository> <release> <build>``, which
+    sends the record again from a build machine while ``releases.json`` still
+    names the build as current; the build stays uploaded and current.
     """
     parser = _parser()
     args = parser.parse_args(argv)
@@ -1902,7 +1928,28 @@ def _run(args: argparse.Namespace) -> int:
             allow_missing_staging=args.allow_missing_staging,
         )
     _print_outcome(outcome)
-    return 0 if outcome.succeeded else 1
+    if not outcome.succeeded:
+        return 1
+    if args.require_collector_record and outcome.wanted_current and outcome.current:
+        problem = releases_record_problem(outcome.collector_receipt)
+        if problem is not None:
+            resend = shlex.join(
+                [
+                    "microcosm-promote-release-build",
+                    outcome.repository,
+                    outcome.release,
+                    outcome.build,
+                ]
+            )
+            print(
+                f"error: build {outcome.build} of {outcome.release} is uploaded "
+                "and current, but the collector has no record of it: "
+                f"{problem}. Send the record again from a build machine, while "
+                f"releases.json still names the build as current: {resend}",
+                file=sys.stderr,
+            )
+            return COLLECTOR_RECORD_MISSING_EXIT
+    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover
