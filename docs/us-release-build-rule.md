@@ -130,7 +130,10 @@ A US national build and its certification are two steps (microcosm#1585 item
   calibration, but not FSA's student loan targets, which only a
   `--scf-education-debt` build compiles: the scoring tool takes no option that
   adds or removes targets. It reports each build's weighted loss and how many
-  targets each fits more closely.
+  targets each fits more closely. That loss counts any miss past its 100% cap
+  as 100%, so the scorecard also counts the targets each build leaves past the
+  cap and lists the ones only one build does, with both builds' uncapped
+  misses (`comparison.past_cap_census`, microcosm#492).
   - **Where it runs.** On the shared worker pool with the post-export checks'
     worker count, per-worker memory cap and replacement interval. A worker
     holds one household slice at a time, read from a file in the post-export
