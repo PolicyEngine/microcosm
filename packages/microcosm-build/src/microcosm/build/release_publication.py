@@ -71,9 +71,10 @@ and local-area releases and the UK national and dense releases) is uploaded
 only from a folder that
 ``microcosm-verify-release-build`` verified: its ``release_manifest.json``
 lists ``verification_report.json`` and ``check_results.json``, the report
-names the folder's release and build, and its digests match
-``check_results.json`` and every data file (:func:`verified_build`). The
-report must be a release candidate's, and its build group must have passed.
+names the folder's release and build, its digests match
+``check_results.json`` and every data file, and its groups say what the
+check results record (:func:`verified_build`). The report must be a release
+candidate's, and its build group must have passed.
 The upload makes the build current in the same change exactly when the
 report passed, neither group lists a waived outcome, and ``releases.json``
 still names the current build the report's promotion part compared the
@@ -85,8 +86,10 @@ folder, names the report by its SHA-256 in the change, and, without
 ``--forced-reason``, refuses a build without a report and one its report
 would not have made current at upload. A forced reason passes those, and
 never a build whose build group failed or was skipped, or one compared with
-a pinned build (``<country>_national_reference_is_current_build`` failed).
-Builds of every other release are uploaded and promoted as before.
+a pinned build (``<country>_national_reference_is_current_build`` failed, or
+the national build's ``release_certification.json`` says so, which also
+covers promotion checks that were skipped). Builds of every other release are
+uploaded and promoted as before.
 
 Before an upload or a promotion is handed over, the command runs a baseline
 on a fixed sample of each of the build's dataset files, in a throwaway
@@ -169,7 +172,7 @@ from microcosm_emitter_interface.verification_reports import (
 )
 
 from microcosm.build import release_simulation
-from microcosm.build.build_verification import release_is_verified
+from microcosm.build.build_verification import PROMOTION_PARTS, release_is_verified
 from microcosm.build.collector_submissions import (
     BE_COLLECTOR_COUNTRY_CODE,
     COLLECTOR_RECEIPT_POLL_SECONDS,
@@ -198,13 +201,19 @@ from microcosm.data.release import (
     prepare_build_folder_release,
     publication_refusal,
 )
+from microcosm.data.release_certification import RELEASE_CERTIFICATION_FILENAME
 from microcosm.data.releases_record import (
     RELEASES_RECORD_PATH,
     ReleasesRecord,
     build_folder,
     parse_releases_record,
 )
-from microcosm.diagnostics import CheckResultsV1, VerificationReportV1
+from microcosm.diagnostics import (
+    CheckResultsV1,
+    VerificationReportV1,
+    least_strict_check_group_mode,
+    report_release_candidate,
+)
 
 if TYPE_CHECKING:
     from microcosm_emitter_interface import EmitterStartupError, RequestFailure
@@ -315,10 +324,14 @@ _OFFLINE_REFUSAL = (
 #: The role of ``check_results.json`` in a verified build's release manifest,
 #: beside its ``verification_report.json`` (``VERIFICATION_REPORT_ROLE``).
 CHECK_RESULTS_ROLE = "check_results"
-#: The parts whose ``<part>.current_build`` stage compares a verified build
-#: with its release's current build: the national releases' and the
-#: local-area releases' (US local and UK dense).
-_PROMOTION_PARTS = ("national_promotion", "local_promotion")
+#: The promotion part of the national releases, whose builds' certification
+#: compares them with another build and records which
+#: (``release_certification.json``).
+_NATIONAL_PROMOTION_PART = "national_promotion"
+#: The ``comparison.reference.selection`` of a certification that compared the
+#: build with the release's current build; ``--reference-build`` records
+#: ``pinned``.
+_CURRENT_BUILD_SELECTION = "current"
 
 
 class ReleaseEmitter(CollectorReceipts, Protocol):
@@ -989,13 +1002,16 @@ class VerifiedBuild:
     ``details.current_build`` of the ``*_current_build_comparison`` outcome
     in its ``<part>.current_build`` stage, or None when the release had no
     current build to compare with (``evidence_absent``) or the comparison
-    did not run.
+    did not run. ``certified_against`` is the ``comparison.reference.selection``
+    a national build's ``release_certification.json`` records (``current`` or
+    ``pinned``), or None when it records none or the build isn't national.
     """
 
     report: VerificationReportV1
     report_sha256: str
     check_results: CheckResultsV1
     compared_current_build: str | None
+    certified_against: str | None
 
     @property
     def waived(self) -> tuple[str, ...]:
@@ -1006,24 +1022,21 @@ class VerifiedBuild:
     def upload_refusal(self) -> str | None:
         """Why the build is never uploaded, or None: only a release
         candidate's build whose build group passed is."""
-        report = self.report
-        if not report.release_candidate:
-            reduced = ", ".join(sorted(report.reduced_parts)) or "none"
-            return (
-                "its verification report is not a release candidate's (reduced "
-                f"parts: {reduced})"
-            )
-        if report.groups.build.verdict != "passed":
-            return (
-                "its verification report's build group "
-                f"{_group_state(report.groups.build)}"
-            )
+        not_candidate = self._not_release_candidate()
+        if not_candidate is not None:
+            return not_candidate
+        build_group = self.report.groups.build
+        if build_group.verdict != "passed":
+            return f"its verification report's build group {_group_state(build_group)}"
         return None
 
     def promotion_refusal(self) -> str | None:
-        """Why the report keeps the build from becoming current without a
-        forced reason, or None: a group that did not pass, or a waived
-        outcome."""
+        """Why the build does not become current without a forced reason, or
+        None: a report that is not a release candidate's, a group that did
+        not pass, a waived outcome, or a comparison with a pinned build."""
+        not_candidate = self._not_release_candidate()
+        if not_candidate is not None:
+            return not_candidate
         groups = self.report.groups
         for name, group in (("build", groups.build), ("promotion", groups.promotion)):
             if group.verdict != "passed":
@@ -1033,7 +1046,7 @@ class VerifiedBuild:
                 "its verification report lists waived outcomes "
                 f"({', '.join(self.waived)})"
             )
-        return None
+        return self._compared_with_pinned_build()
 
     def forced_refusal(self) -> str | None:
         """Why no forced reason makes the build current, or None: a build
@@ -1045,6 +1058,25 @@ class VerifiedBuild:
                 f"its verification report's build group {_group_state(build_group)}, "
                 "and a reason passes only promotion checks"
             )
+        return self._compared_with_pinned_build()
+
+    def _not_release_candidate(self) -> str | None:
+        """That the report is not a release candidate's, or None."""
+        if self.report.release_candidate:
+            return None
+        reduced = ", ".join(sorted(self.report.reduced_parts)) or "none"
+        return (
+            "its verification report is not a release candidate's (reduced "
+            f"parts: {reduced})"
+        )
+
+    def _compared_with_pinned_build(self) -> str | None:
+        """That certification compared the build with a build other than its
+        release's current one, or None.
+
+        The promotion part's entry says so when it ran. A skipped promotion
+        part records no outcome, so the certification record is read too.
+        """
         pinned = [
             outcome.entry
             for part in self.check_results.parts
@@ -1058,6 +1090,14 @@ class VerifiedBuild:
                 f"its check results' {pinned[0]} failed: the build was compared "
                 "with a pinned build (--reference-build), and such a build is "
                 "never made current"
+            )
+        if self.certified_against not in (None, _CURRENT_BUILD_SELECTION):
+            return (
+                f"its {RELEASE_CERTIFICATION_FILENAME} records the comparison "
+                f"selection {self.certified_against!r}, not "
+                f"{_CURRENT_BUILD_SELECTION!r}: the build was not compared with "
+                "the release's current build (--reference-build), and such a "
+                "build is never made current"
             )
         return None
 
@@ -1106,7 +1146,92 @@ def _artifact_digests(manifest: Mapping[str, Any]) -> dict[str, str]:
     return digests
 
 
-def _compared_current_build(check_results: CheckResultsV1, *, where: str) -> str | None:
+def _report_disagreements(
+    report: VerificationReportV1, check_results: CheckResultsV1
+) -> list[str]:
+    """How the report differs from the check results it sums up.
+
+    The promotion group covers the release's promotion part
+    (:data:`~microcosm.build.build_verification.PROMOTION_PARTS`), and the
+    build group every other part, as ``microcosm-verify-release-build`` writes
+    them. Each group needs a part, and every part must have finished. The
+    group's mode must be the least strict of its parts' modes, and its
+    blocking and waived entries those whose outcomes block and are waived.
+    ``release_candidate`` must be what the parts give
+    (:func:`~microcosm.diagnostics.report_release_candidate`). A report that
+    passes the two together can't make a build current that its checks
+    stopped.
+    """
+    promotion_part = PROMOTION_PARTS[report.release]
+    build_parts = [part for part in check_results.parts if part.part != promotion_part]
+    promotion_parts = [
+        part for part in check_results.parts if part.part == promotion_part
+    ]
+    disagreements = []
+    for name, group, parts, wanted in (
+        ("build", report.groups.build, build_parts, "build"),
+        ("promotion", report.groups.promotion, promotion_parts, promotion_part),
+    ):
+        if not parts:
+            disagreements.append(f"the check results hold no {wanted} part")
+            continue
+        disagreements += [
+            f"the check results' part {part.part} is not finished"
+            for part in parts
+            if not part.finished
+        ]
+        mode = least_strict_check_group_mode(part.run.mode for part in parts)
+        if group.mode != mode:
+            disagreements.append(
+                f"the report's {name} group has mode {group.mode}, but its parts "
+                f"ran in {mode}"
+            )
+        outcomes = [
+            outcome
+            for part in parts
+            for stage in part.stages
+            for outcome in stage.outcomes
+        ]
+        for kind, reported, recorded in (
+            (
+                "blocking",
+                group.blocking,
+                [outcome.entry for outcome in outcomes if outcome.blocking],
+            ),
+            (
+                "waived",
+                group.waived,
+                [outcome.entry for outcome in outcomes if outcome.waived],
+            ),
+        ):
+            if sorted(reported) != sorted(recorded):
+                disagreements.append(
+                    f"the report's {name} group lists {kind} entries "
+                    f"{', '.join(sorted(reported)) or 'none'}, but the check "
+                    f"results record {', '.join(sorted(recorded)) or 'none'}"
+                )
+    release_candidate = report_release_candidate(report.release, check_results.parts)
+    if report.release_candidate != release_candidate:
+        disagreements.append(
+            f"the report's release_candidate is {report.release_candidate}, but "
+            f"the check results' parts make it {release_candidate}"
+        )
+    return disagreements
+
+
+def _certification_selection(certification: Path) -> str | None:
+    """Which build certification compared the build with, as its
+    ``release_certification.json`` records it
+    (``comparison.reference.selection``), or None when it records none."""
+    comparison = _read_json(certification).get("comparison")
+    reference = comparison.get("reference") if isinstance(comparison, Mapping) else None
+    selection = reference.get("selection") if isinstance(reference, Mapping) else None
+    return selection if isinstance(selection, str) else None
+
+
+def _compared_current_build(
+    check_results: CheckResultsV1, *, promotion_part: str, where: str
+) -> str | None:
     """The current build the promotion part's comparison read, from its
     outcome's ``details.current_build``, or None when it read none (for
     example ``evidence_absent``, for a release with no current build).
@@ -1117,7 +1242,7 @@ def _compared_current_build(check_results: CheckResultsV1, *, where: str) -> str
             as one compared with no current build.
     """
     for part in check_results.parts:
-        if part.part not in _PROMOTION_PARTS:
+        if part.part != promotion_part:
             continue
         for stage in part.stages:
             if stage.stage != f"{part.part}.current_build":
@@ -1146,6 +1271,7 @@ def _checked_verification(
     report_path: Path,
     check_results_path: Path,
     check_results_name: str,
+    certification_path: Path | None,
     artifacts: Mapping[str, str],
     other_files: Mapping[str, str] | None,
     where: str,
@@ -1154,12 +1280,14 @@ def _checked_verification(
     build.
 
     The report must name ``release`` and ``build``, record the check
-    results' SHA-256, and record every artifact in ``artifacts`` (path to
-    SHA-256) with its SHA-256. A ``data_files`` entry naming another file
-    must match ``other_files`` (the build folder's other files, on upload);
-    with ``other_files`` None (a promotion, which reads the release
-    manifest's digests only) such entries are not checked. ``where`` names
-    the folder in messages.
+    results' SHA-256, record every artifact in ``artifacts`` (path to
+    SHA-256) with its SHA-256, and agree with the check results
+    (:func:`_report_disagreements`). A ``data_files`` entry naming another
+    file must match ``other_files`` (the build folder's other files, on
+    upload); with ``other_files`` None (a promotion, which reads the release
+    manifest's digests only) such entries are not checked.
+    ``certification_path`` is a national build's ``release_certification.json``,
+    or None. ``where`` names the folder in messages.
 
     Raises:
         ValueError: If a file is not a valid report or check results, or
@@ -1206,11 +1334,24 @@ def _checked_verification(
             f"{'; '.join(differences)}; verify the build again"
         )
     check_results = CheckResultsV1.model_validate_json(check_results_bytes)
+    disagreements = _report_disagreements(report, check_results)
+    if disagreements:
+        raise ValueError(
+            f"{where}verification_report.json disagrees with {check_results_name}: "
+            f"{'; '.join(disagreements)}; verify the build again"
+        )
     return VerifiedBuild(
         report=report,
         report_sha256=hashlib.sha256(report_bytes).hexdigest(),
         check_results=check_results,
-        compared_current_build=_compared_current_build(check_results, where=where),
+        compared_current_build=_compared_current_build(
+            check_results, promotion_part=PROMOTION_PARTS[release], where=where
+        ),
+        certified_against=(
+            None
+            if certification_path is None
+            else _certification_selection(certification_path)
+        ),
     )
 
 
@@ -1227,11 +1368,14 @@ def verified_build(
     (:func:`~microcosm.data.release.build_folder_files`). The report must
     name the folder's release and build, and record the SHA-256 of the check
     results and of every other artifact; a ``data_files`` entry naming
-    another file of the folder must match it too.
+    another file of the folder must match it too. Its groups must say what
+    the check results record (:func:`_report_disagreements`). A national
+    folder's ``release_certification.json`` says which build certification
+    compared it with.
 
     Raises:
-        ValueError: If the folder is not verified, a file is not valid, or a
-            digest differs.
+        ValueError: If the folder is not verified, a file is not valid, a
+            digest differs, or the report disagrees with the check results.
         FileNotFoundError: If an artifact is in neither directory.
     """
     release_dir = Path(release_dir)
@@ -1258,12 +1402,18 @@ def verified_build(
         for item in build_folder_files(release_dir, artifact_root=artifact_root)
     }
     artifacts = _artifact_digests(manifest)
+    certification = (
+        files.get(RELEASE_CERTIFICATION_FILENAME)
+        if PROMOTION_PARTS[release] == _NATIONAL_PROMOTION_PART
+        else None
+    )
     return _checked_verification(
         release=release,
         build=build,
         report_path=files[str(report_entry["path"])].path,
         check_results_path=files[str(check_results_entry["path"])].path,
         check_results_name=str(check_results_entry["path"]),
+        certification_path=None if certification is None else certification.path,
         artifacts={name: files[name].sha256 for name in artifacts},
         other_files={
             name: item.sha256
@@ -1279,14 +1429,17 @@ def _published_verification(published: PublishedBuild) -> VerifiedBuild | None:
     """Download and check a published build's verification report, or None
     when its release manifest lists none.
 
-    The report and the check results must match the release manifest's
-    SHA-256 values, and the report must record every other artifact as the
-    release manifest does; the dataset files' own bytes are checked against
-    the release manifest before the simulation.
+    The report, the check results and a national build's
+    ``release_certification.json`` (when the manifest lists it) must match
+    the release manifest's SHA-256 values; the report must record every other
+    artifact as the release manifest does, and agree with the check results.
+    The dataset files' own bytes are checked against the release manifest
+    before the simulation.
 
     Raises:
         ValueError: If the manifest lists a report without check results, a
-            file cannot be downloaded or is not valid, or a digest differs.
+            file cannot be downloaded or is not valid, a digest differs, or
+            the report disagrees with the check results.
     """
     manifest = published.release_manifest
     report_entry = _artifact_with_role(manifest, VERIFICATION_REPORT_ROLE)
@@ -1299,18 +1452,28 @@ def _published_verification(published: PublishedBuild) -> VerifiedBuild | None:
             f"{folder}/release_manifest.json in {published.repository} lists a "
             "verification report but no check results"
         )
+    artifacts = _artifact_digests(manifest)
+    recorded = {
+        str(entry["path"]): entry.get("sha256")
+        for entry in (report_entry, check_results_entry)
+    }
+    if (
+        PROMOTION_PARTS[published.release] == _NATIONAL_PROMOTION_PART
+        and RELEASE_CERTIFICATION_FILENAME in artifacts
+    ):
+        recorded[RELEASE_CERTIFICATION_FILENAME] = artifacts[
+            RELEASE_CERTIFICATION_FILENAME
+        ]
     local: dict[str, Path] = {}
-    for entry in (report_entry, check_results_entry):
-        name = str(entry["path"])
+    for name, sha256 in recorded.items():
         path = _download_build_file(
             published.repository, published.release, published.build, name
         )
         digest = _sha256_file(path)
-        if digest != entry.get("sha256"):
+        if digest != sha256:
             raise ValueError(
                 f"{name} downloaded from {published.repository} has sha256 "
-                f"{digest}, but the build's release manifest records "
-                f"{entry.get('sha256')}"
+                f"{digest}, but the build's release manifest records {sha256}"
             )
         local[name] = path
     return _checked_verification(
@@ -1319,7 +1482,8 @@ def _published_verification(published: PublishedBuild) -> VerifiedBuild | None:
         report_path=local[str(report_entry["path"])],
         check_results_path=local[str(check_results_entry["path"])],
         check_results_name=str(check_results_entry["path"]),
-        artifacts=_artifact_digests(manifest),
+        certification_path=local.get(RELEASE_CERTIFICATION_FILENAME),
+        artifacts=artifacts,
         other_files=None,
         where=f"{folder}/ in {published.repository}: ",
     )
