@@ -129,8 +129,8 @@ a listed build instead, recorded as pinned; to change it, use a fresh
 `RUN_ROOT`. `--resolve` says which reference the run keeps or will resolve.
 `EXPORT_MASS_REF_H5`, which named a file by hand with no pin, is retired: a
 settings file that sets it is refused. Two more settings are retired the same
-way. `RELEASE_DESPITE_PREFLIGHT_FAIL=1` let the run go on after a base
-preflight that failed; `ROUTE_A_CHECKS=report` replaces it, and a settings
+way. `RELEASE_DESPITE_PREFLIGHT_FAIL`, set to `1`, let the run go on after
+a base preflight that failed; `ROUTE_A_CHECKS=report` replaces it, and a settings
 file that sets it to anything but `0` or empty is refused (settings files
 copied from the example set it to `0`, which still starts).
 `QRF_TAIL_EXCLUSIONS` named a QRF tail exclusion register the release read;
