@@ -140,6 +140,16 @@ def test_one_cap_for_every_row_and_an_accepted_resume(monkeypatch, tmp_path):
     """The county build's setting: the listed scales under the run's one cap."""
 
     rental, run = _run_with_rental_rows(monkeypatch, tmp_path)
+    solve, calls = calibrate_module.calibrate, []
+
+    def recorded(frame, targets, **options):
+        names = [spec.name for spec in targets]
+        start = options.get("warm_start_weights")
+        start = None if start is None else np.array(start)
+        calls.append({**options, "warm_start_weights": start, "names": names})
+        return solve(frame, targets, **options)
+
+    monkeypatch.setattr(calibrate_module, "calibrate", recorded)
     run.run(epochs=1, epoch_batch=1)
     args = fx._args(tmp_path, epochs=1, epoch_batch=1)
     args.net_income_scale_rows, args.target_loss_cap = "rental", 10.0
@@ -156,28 +166,32 @@ def test_one_cap_for_every_row_and_an_accepted_resume(monkeypatch, tmp_path):
     args.resume = True
     run.module.do_calibrate(args)
     assert path.read_bytes() == done
+    assert len(calls) == 2
     # More steps: the solve goes on from the saved weights, one step further.
     saved = np.load(tmp_path / "weights_latest.npz")["weights"]
-    solve, calls = calibrate_module.calibrate, []
-
-    def recorded(*positional, **options):
-        start = np.array(options["warm_start_weights"])
-        calls.append({**options, "warm_start_weights": start})
-        return solve(*positional, **options)
-
-    monkeypatch.setattr(calibrate_module, "calibrate", recorded)
     args.epochs = 2
     run.module.do_calibrate(args)
     assert json.loads(path.read_text())["epochs"] == 2
     # What reaches the solver itself: one epoch from the saved weights, under
-    # the run's one cap and the listed rows' scales.
-    [call] = calls
+    # the run's one cap, each listed row with its own scale and the weight that
+    # goes with it. The first call is the run without the option.
+    plain, first, call = calls
+    assert plain["names"] == first["names"] == call["names"]
+    assert "target_loss_scales" not in plain
     assert call["epochs"] == 1
     assert call["target_loss_cap"] == 10.0
     np.testing.assert_array_equal(call["warm_start_weights"], saved)
-    scales = {row["scale"] for row in report["rows"].values()}
-    assert scales <= set(call["target_loss_scales"].tolist())
-    assert all(row["scale"] > row["default_scale"] for row in report["rows"].values())
+    raised = np.ones(len(call["names"]))
+    for name, row in report["rows"].items():
+        at = call["names"].index(name)
+        assert call["target_loss_scales"][at] == row["scale"] > row["default_scale"]
+        raised[at] = np.sqrt(row["scale"] / row["default_scale"])
+    assert (raised > 1).sum() == len(rental) == 51
+    np.testing.assert_allclose(
+        call["target_loss_weights"], plain["target_loss_weights"] * raised
+    )
+    for key in ("target_loss_scales", "target_loss_weights"):
+        np.testing.assert_array_equal(call[key], first[key])
 
 
 def test_switch_after_materialize_and_refuse_resume(monkeypatch, tmp_path):

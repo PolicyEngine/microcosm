@@ -1371,8 +1371,14 @@ def _net_income_names(build: LoadedBuild) -> frozenset[str] | None:
 
 
 def _other_net_income_rows(candidate: LoadedBuild, reference: LoadedBuild) -> bool:
-    """Whether two builds list as many rows of one kind, but not the same ones."""
+    """Whether two builds list as many rows of one kind, but not the same ones.
 
+    Only builds whose manifests both declare the option can: without it, a
+    build lists no rows, whatever its diagnostics name.
+    """
+
+    if not (candidate.net_income_scale and reference.net_income_scale):
+        return False
     names = _net_income_names(candidate), _net_income_names(reference)
     return (
         None not in names

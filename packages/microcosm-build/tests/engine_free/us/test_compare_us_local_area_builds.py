@@ -18,6 +18,7 @@ from microcosm.build.stored_target_comparison import (
     StoredTarget,
     compare_stored_builds,
 )
+from microcosm.build.us_runtime import stored_builds
 from microcosm.build.us_runtime import target_loss_weights as weighting
 from microcosm.build.us_runtime.target_sets import us_target_set_declaration
 from microcosm.calibrate import TargetSpec
@@ -199,7 +200,9 @@ def _write_build(
         # listed row rises by the square root of its scale's rise, and the
         # digest is of the raised weights.
         listed = [i for i, row in enumerate(rows) if row["name"].startswith("irs_soi")]
-        listed = [listed[income_row]] if income_rows == "rental" else listed
+        if income_rows == "rental":
+            chosen = [income_row] if isinstance(income_row, int) else income_row
+            listed = [listed[i] for i in chosen]
         weights = np.array(weights)
         weights[listed] *= np.sqrt(4.0 * scales[listed] / scales[listed])
         digest = weighting.target_loss_weights_sha256(
@@ -769,6 +772,14 @@ def test_two_builds_that_list_other_net_incomes_have_other_caps(tmp_path):
             "different loss scales (both list 1 state rental rows, but not the "
             "same ones), so",
         ),
+        (
+            # Only the middle one differs, in the list's order and by name.
+            {"income_row": (2, 0, 5)},
+            {"income_row": (2, 1, 5)},
+            "different loss scales (both list 3 state rental rows, but not the "
+            "same ones), so",
+        ),
+        ({"income_row": (0, 1)}, {"income_row": (1, 0)}, None),
         ({"income_cap": 3.0}, {"income_cap": 3.0}, None),
         ({}, {}, None),
     ],
@@ -801,7 +812,10 @@ def test_two_rental_builds_differ_by_their_cap_or_by_the_rows_they_list(
         assert expected in limit
 
 
-def test_a_build_that_names_no_listed_rows_is_not_said_to_list_others(tmp_path):
+@pytest.mark.parametrize("names_rows", [(False, True), (True, False)])
+def test_a_build_that_names_no_listed_rows_is_not_said_to_list_others(
+    tmp_path, names_rows
+):
     """The stamp alone, without the rows' names: the count is all there is."""
 
     common = {"soi_mode": "state_county", "geographies": "state,cd,county", "cap": 1.0}
@@ -810,7 +824,7 @@ def test_a_build_that_names_no_listed_rows_is_not_said_to_list_others(tmp_path):
         _write_build(
             tmp_path, build, _candidate_rows(), records_income_names=named, **common
         )[0]
-        for build, named in ((REFERENCE, False), (CANDIDATE, True))
+        for build, named in zip((REFERENCE, CANDIDATE), names_rows, strict=True)
     ]
     out = tmp_path / "out" / "scorecard"
 
@@ -822,6 +836,22 @@ def test_a_build_that_names_no_listed_rows_is_not_said_to_list_others(tmp_path):
     assert code == 0
     payload = json.loads(out.with_name("scorecard.json").read_text())
     assert not [text for text in payload["limits"] if "own recorded losses" in text]
+
+
+def test_names_without_the_manifests_option_are_no_difference():
+    """Two manifests without the option, and diagnostics that name other rows."""
+
+    def build(name, stamp):
+        diagnostics = {"build": {"net_income_scale": {"rows": {name: {}}}}}
+        return SimpleNamespace(diagnostics=diagnostics, net_income_scale=stamp)
+
+    stamp = {"rows": "rental", "n_rows": 1, "cap": None}
+    assert not stored_builds._other_net_income_rows(build("a", None), build("b", None))
+    assert not stored_builds._other_net_income_rows(build("a", stamp), build("b", None))
+    assert stored_builds._other_net_income_rows(build("a", stamp), build("b", stamp))
+    assert not stored_builds._other_net_income_rows(
+        build("a", stamp), build("a", stamp)
+    )
 
 
 def test_a_build_that_records_no_weights_digest_has_nothing_to_reproduce(tmp_path):
