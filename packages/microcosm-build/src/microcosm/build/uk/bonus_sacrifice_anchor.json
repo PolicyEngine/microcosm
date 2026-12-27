@@ -43,7 +43,7 @@
     "factor": 1.0066134985800002
   },
   "upper_earnings_limit": {
-    "parameter": "gov.hmrc.national_insurance.class_1.thresholds.upper_earnings_limit",
+    "parameter": "gov.hmrc.national_insurance.class_1.employee_scale[2].threshold",
     "instant": "2024-04-30",
     "weekly": 966.73,
     "annual": 50269.96
