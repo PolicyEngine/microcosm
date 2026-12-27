@@ -1016,6 +1016,74 @@ def test_assembly_refuses_names_the_candidate_did_not_record(tmp_path) -> None:
     assert not (out / UK_DENSE_RELEASE_ID).exists()
 
 
+def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> None:
+    """The graph schema, the execution overlay and each upstream file the
+    build registers under ``orrery/`` go into the release folder, listed
+    under the roles the emitter submits them with, so ``run_uk_cut.py
+    local``'s stage step hands them to the collector; the build's other
+    graph files don't, and the release contract accepts the folder."""
+
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    upstream = f"upstream-{'c' * 64}.json"
+    roles = {
+        "graph.schema.json": "orrery_schema",
+        "graph.execution.json": "execution_overlay",
+        upstream: "orrery_upstream",
+        # A graph file the build registers that is no Orrery input.
+        "execution.evidence.json": None,
+    }
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for name in roles:
+        path = candidate / name
+        path.write_text(json.dumps({"file": name}))
+        manifest["outputs"][f"orrery/{name}"] = {
+            "path": str(path),
+            "sha256": _sha(path),
+            "bytes": path.stat().st_size,
+        }
+    manifest_path.write_text(json.dumps(manifest))
+    out = tmp_path / "releases"
+
+    code = assembler.main(_assemble_args(candidate, spine, None, out))
+
+    printed = capsys.readouterr()
+    assert code == 0, printed.err
+    release_dir = out / UK_DENSE_RELEASE_ID
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {entry["path"]: entry for entry in release_manifest["artifacts"].values()}
+    sums = (release_dir / "sha256sums.txt").read_text()
+    for name, role in roles.items():
+        if role is None:
+            assert name not in listed and not (release_dir / name).exists()
+            continue
+        assert listed[name]["role"] == role
+        assert listed[name]["sha256"] == _sha(candidate / name)
+        assert (release_dir / name).read_bytes() == (candidate / name).read_bytes()
+        assert f"{_sha(candidate / name)}  {name}" in sums
+
+
+def test_a_registered_orrery_input_that_differs_from_its_record_is_refused(
+    tmp_path: Path,
+) -> None:
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    path = candidate / "graph.schema.json"
+    path.write_text("{}")
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"]["orrery/graph.schema.json"] = {
+        "path": str(path),
+        "sha256": "9" * 64,
+        "bytes": 2,
+    }
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(SystemExit, match="graph.schema.json"):
+        assembler.main(_assemble_args(candidate, spine, None, tmp_path / "releases"))
+
+
 def _assemble_args(
     candidate: Path, spine: Path, incumbent: Path | None, out: Path
 ) -> list[str]:

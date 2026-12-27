@@ -1413,12 +1413,10 @@ def test_the_local_only_options_are_refused_elsewhere(options, capsys):
 # --------------------------------------------------------------------------- #
 
 
-def test_a_finished_local_area_build_assembles_without_allow_missing_staging(
-    tmp_path, monkeypatch, capsys, fake_telemetry_emitters
-):
-    """The build stages its run files but not its own bundle, and still
-    records its staging delivery, which the assembler requires: the folder
-    assembles without ``--allow-missing-staging``."""
+def _assembled_finished_build(tmp_path, monkeypatch, capsys, fake_telemetry_emitters):
+    """A finished synthetic local-area build, assembled: its build folder,
+    its manifest, and the assembler's printed summary. The build stages its
+    run files but not its own bundle."""
 
     pytest.importorskip("tables")
     import pandas as pd
@@ -1476,8 +1474,58 @@ def test_a_finished_local_area_build_assembles_without_allow_missing_staging(
     )
 
     assert code == 0
-    summary = json.loads(capsys.readouterr().out)
+    return candidate, manifest, json.loads(capsys.readouterr().out)
+
+
+def test_a_finished_local_area_build_assembles_without_allow_missing_staging(
+    tmp_path, monkeypatch, capsys, fake_telemetry_emitters
+):
+    """The build still records its staging delivery, which the assembler
+    requires: the folder assembles without ``--allow-missing-staging``."""
+
+    _, _, summary = _assembled_finished_build(
+        tmp_path, monkeypatch, capsys, fake_telemetry_emitters
+    )
+
     assert "publish_command" not in summary and "promote_command" not in summary
+
+
+def test_a_finished_builds_staged_bundle_holds_its_orrery_inputs(
+    tmp_path, monkeypatch, capsys, fake_telemetry_emitters
+):
+    """The bundle ``local``'s stage step hands over, built from the
+    assembled folder as ``microcosm-stage-release-build`` builds it: the
+    graph schema, the execution overlay and each upstream file the build
+    registered carry the Orrery input roles, so the emitter submits them to
+    the collector, naming the release and the build."""
+
+    from microcosm.build.staging_dataset import StagedDatasetBundle, output_role
+
+    candidate, manifest, summary = _assembled_finished_build(
+        tmp_path, monkeypatch, capsys, fake_telemetry_emitters
+    )
+    bundle = StagedDatasetBundle.from_build_folder(
+        summary["release_dir"],
+        run_id="orrery-inputs-check",
+        sidecar_dir=tmp_path / "sidecars",
+        artifact_root=Path(summary["dataset"]["path"]).parent,
+    )
+
+    roles = {item.name: item.role for item in bundle.files}
+    inputs = {
+        Path(key).name: output_role(key)
+        for key in manifest["outputs"]
+        if key.startswith("orrery/")
+        and output_role(key)
+        in {"orrery_schema", "execution_overlay", "orrery_upstream"}
+    }
+    assert inputs["graph.schema.json"] == "orrery_schema"
+    assert inputs["graph.execution.json"] == "execution_overlay"
+    assert {name: roles.get(name) for name in inputs} == inputs
+    for item in bundle.files:
+        if item.name in inputs:
+            recorded = manifest["outputs"][f"orrery/{item.name}"]["sha256"]
+            assert item.sha256 == recorded == _sha((candidate / item.name).read_bytes())
 
 
 def test_the_driver_names_the_build_commands_files():
