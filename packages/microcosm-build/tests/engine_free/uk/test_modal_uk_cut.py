@@ -1526,7 +1526,7 @@ def test_the_launch_passes_each_option_on_to_the_build(monkeypatch, parameter, o
 
 def _launch_recording_both(monkeypatch, build, **options):
     """Launch ``build`` with ``options``: what each build's function was sent,
-    and the launch's exit code."""
+    and the launch's exit code, the refusal's text when it refused."""
 
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
@@ -1618,14 +1618,18 @@ def test_the_checks_reach_the_national_build_too(monkeypatch):
 def test_an_option_of_the_other_build_is_refused_before_anything_starts(
     monkeypatch, build, options, refused
 ):
-    with pytest.raises(SystemExit, match=re.escape(refused)):
-        _launch_recording_both(monkeypatch, build, **options)
+    national, local, refusal = _launch_recording_both(monkeypatch, build, **options)
+    assert (national, local) == ([], [])
+    assert isinstance(refusal, str) and refused in refusal
 
 
 @pytest.mark.parametrize("date", ["29/12/2026", "2026-13-01", "tomorrow"])
 def test_a_gate_review_date_that_is_not_a_date_is_refused(monkeypatch, date):
-    with pytest.raises(SystemExit, match="YYYY-MM-DD"):
-        _launch_recording_both(monkeypatch, "local", gate_review_date=date)
+    national, local, refusal = _launch_recording_both(
+        monkeypatch, "local", gate_review_date=date
+    )
+    assert (national, local) == ([], [])
+    assert isinstance(refusal, str) and "YYYY-MM-DD" in refusal
 
 
 def _container_price(us_plan, hours=1.0, memory_mib=CONTAINER_MEMORY_MIB):
