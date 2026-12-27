@@ -2785,6 +2785,14 @@ def _markdown_number(value: object) -> str:
     return f"{number:.8f}".rstrip("0").rstrip(".")
 
 
+def _markdown_scaled_miss(value: object, cap: float) -> str:
+    """A scaled miss that reads on the side of the loss cap it is on."""
+
+    text = _markdown_number(value)
+    number = float(value)
+    return text if (float(text) > cap) == (number > cap) else repr(number)
+
+
 def _markdown_escape(value: object) -> str:
     return str(value).replace("|", "\\|").replace("\n", " ")
 
@@ -2928,6 +2936,7 @@ def _battery_markdown_section(
 def _past_cap_markdown_section(census: Mapping[str, object]) -> list[str]:
     """The past-cap counts, and the rows only one artifact leaves there."""
 
+    cap = float(census["target_loss_cap"])
     lines = [
         "",
         "## Targets past the loss cap",
@@ -2957,8 +2966,8 @@ def _past_cap_markdown_section(census: Mapping[str, object]) -> list[str]:
         lines.extend(
             f"| {_markdown_escape(row['name'])}@{_markdown_escape(row['period'])} | "
             f"{_markdown_escape(row['family'])} | "
-            f"{_markdown_number(row[f'{role}_scaled_absolute_error'])} | "
-            f"{_markdown_number(row[f'{other_role}_scaled_absolute_error'])} |"
+            f"{_markdown_scaled_miss(row[f'{role}_scaled_absolute_error'], cap)} | "
+            f"{_markdown_scaled_miss(row[f'{other_role}_scaled_absolute_error'], cap)} |"
             for row in rows[:MARKDOWN_WORST_TARGET_ROWS]
         )
         if len(rows) > MARKDOWN_WORST_TARGET_ROWS:
@@ -3023,6 +3032,8 @@ def render_markdown(payload: Mapping[str, object]) -> str:
     for role, artifact in roles:
         fiscal = artifact["fiscal"]
         battery = artifact["terminal_battery"]
+        # Scorecards from before microcosm#492 have no past-cap counts.
+        past_cap = fiscal.get("past_cap_count")
         lines.append(
             f"| {role} | `{artifact['identity']['sha256']}` | "
             f"{_markdown_escape(artifact['loader']['kind'])} | "
@@ -3030,7 +3041,7 @@ def render_markdown(payload: Mapping[str, object]) -> str:
             f"{fiscal['nonzero_household_weight_count']:,} | "
             f"{_markdown_number(fiscal['weighted_loss'])} | "
             f"{_markdown_number(fiscal['fraction_within_10pct'])} | "
-            f"{fiscal['past_cap_count']:,} | "
+            f"{'unrecorded' if past_cap is None else format(past_cap, ',')} | "
             f"{_markdown_escape(battery['status'])} |"
         )
     identity = incumbent["identity"]
@@ -3108,7 +3119,8 @@ def render_markdown(payload: Mapping[str, object]) -> str:
                 "is imposed.",
             ]
         )
-        lines.extend(_past_cap_markdown_section(comparison["past_cap_census"]))
+        if "past_cap_census" in comparison:
+            lines.extend(_past_cap_markdown_section(comparison["past_cap_census"]))
     for role, artifact in roles:
         fiscal = artifact["fiscal"]
         rows = fiscal["targets"]

@@ -2064,9 +2064,10 @@ _PAST_CAP_FIXTURE = {
     "inside_both": (100.0, 150.0, 190.0),
     # A miss of exactly 100% is not past the cap: its gradient is not zero.
     "at_the_cap": (100.0, 150.0, 200.0),
-    "candidate_far": (100.0, 147.0, 654.0),
-    "candidate_near": (100.0, 90.0, 350.0),
+    # Neither in the order of their misses nor in that of their names.
     "candidate_near_tie": (100.0, 90.0, 350.0),
+    "candidate_near": (100.0, 90.0, 350.0),
+    "candidate_with_the_worst": (100.0, 147.0, 654.0),
     "incumbent_only": (100.0, 456.7, 100.1),
     "past_both": (100.0, 456.7, 546.5),
     # The scale is max(|target|, 1): this row misses by 0.9, not by 180%.
@@ -2109,12 +2110,12 @@ def test_the_comparison_lists_the_rows_only_one_artifact_leaves_past_the_cap() -
     assert census["incumbent_only_count"] == 1
     # Worst first, ties by name.
     assert [row["name"] for row in census["candidate_only_targets"]] == [
-        "candidate_far",
+        "candidate_with_the_worst",
         "candidate_near",
         "candidate_near_tie",
     ]
     assert census["candidate_only_targets"][0] == {
-        "name": "candidate_far",
+        "name": "candidate_with_the_worst",
         "period": 2024,
         "family": "fixture_family",
         "candidate_scaled_absolute_error": pytest.approx(5.54),
@@ -2165,7 +2166,9 @@ def test_the_markdown_lists_each_artifacts_rows_past_the_cap(monkeypatch) -> Non
 
     assert "Targets past the cap: incumbent 2, candidate 4, both 1." in markdown
     assert "### Past the cap for the candidate only: 3" in markdown
-    assert "| candidate_far@2024 | fixture_family | 5.54 | 0.47 |" in markdown
+    assert (
+        "| candidate_with_the_worst@2024 | fixture_family | 5.54 | 0.47 |" in markdown
+    )
     assert "| candidate_near@2024 |" in markdown
     assert "candidate_near_tie" not in markdown
     assert "1 more in the JSON twin." in markdown
@@ -2176,6 +2179,50 @@ def test_the_markdown_lists_each_artifacts_rows_past_the_cap(monkeypatch) -> Non
     assert "\n".join(module._past_cap_markdown_section(census)).endswith(
         "### Past the cap for the incumbent only: 0\n\nNone."
     )
+
+
+def test_a_scaled_miss_reads_on_its_own_side_of_the_cap() -> None:
+    """Eight decimals would show both of these misses as the cap itself."""
+
+    module = _load_head_to_head_module()
+    artifacts = []
+    for actual in (2.0, 2.000000001):
+        rows, aggregate = _past_cap_rows(module, {"close": actual}, {"close": 1.0})
+        artifacts.append(
+            {
+                "fiscal": {"targets": rows, **aggregate},
+                "terminal_battery": {"status": "inapplicable"},
+            }
+        )
+    census = module._comparison_payload(*artifacts)["past_cap_census"]
+
+    markdown = "\n".join(module._past_cap_markdown_section(census))
+
+    miss = repr(2.000000001 - 1.0)
+    assert f"| close@2024 | fixture_family | {miss} | 1 |" in markdown
+    assert module._markdown_scaled_miss(0.9999999999, 1.0) == "0.9999999999"
+    assert module._markdown_scaled_miss(1.0, 1.0) == "1"
+    assert module._markdown_scaled_miss(5.54, 1.0) == "5.54"
+
+
+def test_render_markdown_of_a_scorecard_from_before_the_past_cap_census(
+    monkeypatch,
+) -> None:
+    module = _load_head_to_head_module()
+    artifact = _fixture_artifact(module, sha256="a" * 64, measure_values=(100, 300))
+    payload = _score_loaded_as_incumbent(module, monkeypatch, artifact)
+    payload["comparison"] = module._comparison_payload(*_past_cap_artifacts(module))
+
+    now = module.render_markdown(payload)
+    del payload["artifacts"]["incumbent"]["fiscal"]["past_cap_count"]
+    del payload["comparison"]["past_cap_census"]
+    before = module.render_markdown(payload)
+
+    assert "| unrecorded |" in before
+    assert "| unrecorded |" not in now
+    assert "## Targets past the loss cap" in now
+    assert "## Targets past the loss cap" not in before
+    assert "## Raw head-to-head comparison" in before
 
 
 @pytest.mark.parametrize(
