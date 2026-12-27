@@ -904,7 +904,11 @@ def test_the_way_to_go_on_says_to_launch_in_the_same_environment(
     if assembled:
         paths.release_dir.mkdir(parents=True)
     text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
-    advice = "If you launched with --env, add the same --env"
+    # Modal refuses an --env after the file name.
+    advice = (
+        "If you launched with --env, add the same --env to the launch below, "
+        "before the file name"
+    )
     assert advice in text
     assert text.index(advice) < text.index(_the_launch_line(text))
 

@@ -52,7 +52,7 @@ keeps it::
 ``--retry-spine``, ``--retry-national`` and ``--re-resolve-reference`` go on
 to the build, which refuses to start an unfinished step again without them.
 
-Read a finished run's receipt::
+Read a finished run's receipt (with the launch's ``--env``, if it had one)::
 
     modal volume get microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 """
@@ -601,8 +601,8 @@ def how_to_go_on(
         + (f"in its step {step!r}" if step else "while none of its steps ran")
         + f". Its files are on the volume {VOLUME_NAME}, in the Modal environment "
         "this launch ran in. If you launched with --env, add the same --env to "
-        "the launch below and to each modal volume command: in another "
-        "environment the build would start from the beginning."
+        "the launch below, before the file name, and to each modal volume "
+        "command: in another environment the build would start from the beginning."
     )
     if step == "certify":
         assembled = [
