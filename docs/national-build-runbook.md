@@ -466,9 +466,11 @@ build keeps every household and is the run's household file. The sparse
 build, of `SPARSE_HOUSEHOLDS` households, is made after it on the same base
 and compiled targets by the release tool's L0 and refit arm, and is the
 build the run probes, certifies and hands over. To make another sparse build
-from a finished run, run step 4 again on the same `RUN_ROOT` with another
-`SPARSE_HOUSEHOLDS`: the dense build stays, only the sparse stages run
-again, and step 6 then certifies the new sparse build. The separate script
+from a finished run, set another `SPARSE_HOUSEHOLDS` in `route_a.env` and
+run step 4 again on the same `RUN_ROOT`: the dense build stays, only the
+sparse stages run again, and step 6 then certifies the new sparse build.
+Set it in `route_a.env`, not in one command's environment, since step 6
+reads it again. The separate script
 that made a sparse build from a finished run in a `RUN_ROOT` of its own
 (microcosm#1928) is retired, and its `SPARSE_CUT_*` settings are refused. See
 "The sparse national build" in

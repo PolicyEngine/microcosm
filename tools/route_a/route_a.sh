@@ -1609,8 +1609,9 @@ resolve_export_mass_reference() {
 }
 resolve_export_mass_reference
 
-# --rebuild: the accepted dense and sparse builds and the probe are set aside,
-# and stay on disk under their build IDs, so this run builds both releases
+# --rebuild: the accepted dense and sparse builds, the probe and the target
+# frames the sparse releases linked are set aside, and stay on disk, the
+# builds under their build IDs, so this run builds both releases
 # again on the accepted base, under new build IDs: after a build whose gates
 # failed, or with changed release settings. Each dry run's settings key
 # decides whether that dry run runs again. A change to the base's inputs
@@ -1631,6 +1632,15 @@ if [ "$REBUILD" = 1 ]; then
   if [ -e "$RUN_ROOT/ROUTE_A_BUILT.json" ]; then
     mv "$RUN_ROOT/ROUTE_A_BUILT.json" "$RUN/ROUTE_A_BUILT.json.$aside"; set_aside="$set_aside ROUTE_A_BUILT.json"
   fi
+  # The target frame in a sparse checkpoint root is the one the earlier
+  # dense release compiled, linked there; set aside, the sparse release links
+  # the one the dense release compiles or keeps now.
+  for sparse_frame in "$RUN"/sparse-*-checkpoints/target_frame_checkpoint.h5; do
+    if [ -e "$sparse_frame" ]; then
+      mv "$sparse_frame" "$sparse_frame.$aside"
+      set_aside="$set_aside ${sparse_frame#"$RUN"/}"
+    fi
+  done
   log "--rebuild: set aside${set_aside:- nothing} (.$aside); the releases build again"
 fi
 
@@ -2275,15 +2285,16 @@ json.dump({
         "the same RUN_ROOT once each failure has an owner "
         "(ROUTE_A_EVIDENCE_FAILURE_OWNERS, or the standing register). To "
         "build both builds again, rerun it with --rebuild; to make another "
-        "sparse build from the dense one, rerun it with another "
-        "SPARSE_HOUSEHOLDS."
+        "sparse build from the dense one, set another SPARSE_HOUSEHOLDS in "
+        "route_a.env and rerun it."
         if failed
         else "The sparse build is written and checked by its own gates; it is not "
         "publishable. A build has no tier. To check it first, rerun this "
         "driver with --probe; to certify it, rerun it with --certify on the "
         "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
         "tools/certify_build.py on build_dir. To make another sparse build "
-        "from the dense one, rerun it with another SPARSE_HOUSEHOLDS."
+        "from the dense one, set another SPARSE_HOUSEHOLDS in route_a.env and "
+        "rerun it."
     ),
 }, open(out, "w"), indent=1)
 EOF

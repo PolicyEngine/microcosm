@@ -537,7 +537,9 @@ or `--run-file` when one of these is among them:
 - **A sparse national build**, and its certification: never read it. Since
   tracker task 3.1 · 5, every Route A run makes, after its dense release, a
   second national release that keeps only the number of households it is
-  given (`SPARSE_HOUSEHOLDS`, about 57,000), on the dense build's base. Its resource plan names no sample, so the reader files it
+  given (`SPARSE_HOUSEHOLDS`, about 57,000), on the dense build's base, and
+  certifies that sparse build, so since then every Route A certification is
+  a sparse build's. Its resource plan names no sample, so the reader files it
   as a full-size run. It would then be the newest reading of every step it
   runs, and the steps after calibration would look smaller than a full build's.
   To recognise one:

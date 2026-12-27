@@ -78,8 +78,9 @@ bash tools/route_a/route_a.sh
 # Then, on the same RUN_ROOT, probe the sparse build, or certify it:
 bash tools/route_a/route_a.sh --probe
 bash tools/route_a/route_a.sh --certify
-# Or make another sparse build from the dense one, with another count:
-SPARSE_HOUSEHOLDS=<count> bash tools/route_a/route_a.sh
+# Or make another sparse build from the dense one: set another
+# SPARSE_HOUSEHOLDS in route_a.env, then
+bash tools/route_a/route_a.sh
 ```
 
 Each stage keeps its configuration, supervisor records, child log and
@@ -981,9 +982,12 @@ as the standard formula does.
 The sparse build is kept for the dense build and the sparse settings it was
 made with, which the driver records as the sparse release starts
 (`<run>/sparse-release.settings`). To make another sparse build from a
-finished run, rerun the driver on the same `RUN_ROOT` and commit with
-another `SPARSE_HOUSEHOLDS`, `SPARSE_MAX_WEIGHT_RATIO` or
-`SPARSE_TARGET_LOSS_MULTIPLIERS`: the dense build stays accepted, and the
+finished run, set another `SPARSE_HOUSEHOLDS`, `SPARSE_MAX_WEIGHT_RATIO` or
+`SPARSE_TARGET_LOSS_MULTIPLIERS` in `route_a.env`, then rerun the driver on
+the same `RUN_ROOT` and commit. Set them in the settings file, not in one
+command's environment: a later `--certify` reads them again, and with the
+earlier ones it builds and certifies that sparse build again. The dense
+build stays accepted, and the
 earlier sparse build is set aside (`*.set-aside-<time>`) with every stage that
 read it (`probe-sample`, `probe`, `certify`, `preflight-release`,
 `publisher-preflight`) and the hand-off files, which stay on disk; its build

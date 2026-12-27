@@ -32,7 +32,8 @@ probes, certifies and preflights the sparse build, and never certifies the
 dense one. `SPARSE_MAX_WEIGHT_RATIO` and `SPARSE_TARGET_LOSS_MULTIPLIERS` set
 the sparse build's weight cap and per-target loss weights. Another sparse
 build from a finished run is a rerun on the same `RUN_ROOT` with another
-`SPARSE_HOUSEHOLDS`, which builds only the sparse stages again; the separate
+`SPARSE_HOUSEHOLDS` in `route_a.env`, which builds only the sparse stages
+again; the separate
 script that did this before (microcosm#1928) is retired
 ([tools/route_a/README.md](../tools/route_a/README.md), "The sparse national
 build").
