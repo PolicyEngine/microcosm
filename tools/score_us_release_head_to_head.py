@@ -2789,8 +2789,9 @@ def _markdown_scaled_miss(value: object, cap: float) -> str:
     """A scaled miss that reads on the side of the loss cap it is on."""
 
     text = _markdown_number(value)
-    number = float(value)
-    return text if (float(text) > cap) == (number > cap) else repr(number)
+    number, shown = float(value), float(text)
+    same_side = (shown > cap, shown < cap) == (number > cap, number < cap)
+    return text if same_side else repr(number)
 
 
 def _markdown_escape(value: object) -> str:
