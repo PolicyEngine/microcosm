@@ -1,11 +1,11 @@
-"""Shared helpers for the US gate battery's tests (microcosm#1585 item 11).
+"""Shared helpers for the tests of the US tools' checks (microcosm#1585 item 11).
 
 Each part of us/checks.json is evaluated by one build tool whose gate functions the
 bindings call through the tool's own globals, so the tests load the tools
-the way their own tests do: by path, without engines. The base builder, the
-national release and the ACS local tool decide their parts' checks through a
-check run (``check_run``); the pool tool still runs the shared runner in
-shadow.
+the way their own tests do: by path, without engines. Every part's tool
+decides its checks through a check run (``check_run``): the base builder,
+the multispine pool, Route A's release-check preflight, the national release
+and the ACS local tool.
 """
 
 from __future__ import annotations
@@ -19,27 +19,17 @@ from functools import cache
 from pathlib import Path
 from types import ModuleType
 
-import pytest
-
-from microcosm.build.us_runtime.gate_shadow import US_GATE_SHADOW_SWITCH
 from test_support.paths import paths_for
 
-
-def arm_us_tool_gate_shadows(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Let the build tools arm their shadows in this test.
-
-    ``packages/microcosm-build/tests/conftest.py`` turns them off for every
-    test; a shadow test turns them back on before it drives a tool.
-    """
-
-    monkeypatch.delenv(US_GATE_SHADOW_SWITCH, raising=False)
-
-
-#: Each part of us/checks.json and the build tool that evaluates it.
+#: Each part of us/checks.json and the build tool that evaluates it. The
+#: national tool also decides certification's ``national_release`` part; the
+#: promotion parts have no tool, since their check reads stored builds.
 US_GATE_PART_TOOLS = {
     "base": "build_us_puf_support_base",
     "pool": "build_us_multispine_pool",
+    "release_check_preflight": "preflight_us_release_gates",
     "national": "build_us_fiscal_refresh_release",
+    "national_release": "build_us_fiscal_refresh_release",
     "local": "build_us_acs_local_release",
 }
 
@@ -52,12 +42,17 @@ def us_gate_tool_path(part: str) -> Path:
     )
 
 
-@cache
 def load_us_gate_tool(part: str) -> ModuleType:
-    """The part's build tool, loaded once per process."""
+    """The part's build tool, loaded once per process: two parts one tool
+    evaluates get the same module."""
 
-    path = us_gate_tool_path(part)
-    name = f"us_gate_shadow_{US_GATE_PART_TOOLS[part]}"
+    return _load_tool(US_GATE_PART_TOOLS[part])
+
+
+@cache
+def _load_tool(tool_name: str) -> ModuleType:
+    path = paths_for("microcosm-build").repository / "tools" / f"{tool_name}.py"
+    name = f"us_tool_checks_{tool_name}"
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
@@ -74,18 +69,10 @@ def _literal_string(node: ast.AST) -> str | None:
     )
 
 
-def _lambda_call_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Lambda) and isinstance(node.body, ast.Call):
-        func = node.body.func
-        if isinstance(func, ast.Name):
-            return func.id
-    return None
-
-
-#: Package modules where a part observes a gate inside a runtime function
+#: Package modules where a part runs a stage inside a runtime function
 #: rather than in its tool.
 US_GATE_PART_RUNTIME_SITES = {
-    "pool": ("microcosm.build.us_runtime.multispine_pool",),
+    "release_check_preflight": ("microcosm.build.us_runtime.release_gate_preflight",),
 }
 
 #: The tools' helpers that run a stage at a place of their check run: the
@@ -106,13 +93,7 @@ CHECK_PLACE_HELPERS = frozenset(
 #: Those of them whose stage a later stage's call decides.
 _WAITING_PLACE_HELPERS = frozenset({"_national_waiting_check", "_finalize_check"})
 
-_HELPERS = CHECK_PLACE_HELPERS | {
-    "shadow_gate",
-    "shadow_failures",
-    "shadow_check",
-    "shadow_not_run",
-    "shadow_value",
-}
+_HELPERS = CHECK_PLACE_HELPERS | {"run_stage"}
 
 
 def _module_path(module: str) -> Path:
@@ -199,10 +180,12 @@ def stage_places_in_call_order(part: str, *starts: str) -> list[StagePlace]:
     return places
 
 
-def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
+def _places(path: Path) -> list[tuple[str, str]]:
+    """Each call in ``path`` that runs a stage: (stage, where)."""
+
     tree = ast.parse(path.read_text())
     named = _name_reader(tree)
-    sites = []
+    places = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not node.args:
             continue
@@ -210,51 +193,46 @@ def _sites(path: Path, namespace: str) -> list[tuple[str, str | None, str]]:
         name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
         if name not in _HELPERS:
             continue
-        first = node.args[0]
-        # A site that evaluates several entries together names them in a
-        # tuple of literals.
-        entry_ids = (
-            [named(element) for element in first.elts]
-            if isinstance(first, (ast.Tuple, ast.List))
-            else [named(first)]
-        )
-        if not entry_ids or None in entry_ids:
-            continue
-        gate = _lambda_call_name(node.args[1]) if len(node.args) > 1 else None
-        reference = None if gate is None else f"{namespace}:{gate}"
-        sites.extend(
-            (entry_id, reference, f"{path.name}:{node.lineno}")
-            for entry_id in entry_ids
-        )
-    return sites
+        stage = named(node.args[0])
+        if stage is not None:
+            places.append((stage, f"{path.name}:{node.lineno}"))
+    return places
 
 
-def shadow_wiring(part: str) -> list[tuple[str, str | None, str]]:
-    """Every gate site of a part: (entry id, gate reference, where).
+def entry_sites(part: str) -> list[tuple[str, str]]:
+    """Every place a part runs its entries: (entry id, where).
 
-    Reads the part's tool and the runtime modules it observes gates in: a
-    call to one of the shadow helpers, whose first argument is an entry id
-    literal or a tuple of them, or to one of a deciding tool's check run
-    helpers, whose first argument is a stage name, as a literal or a constant
-    of the module, which stands for each entry of that stage. The gate reference names the function today's
-    lambda calls at a shadow site, as a binding names it (``tool:<name>`` in
-    the tool, ``<module>:<name>`` in a runtime module), when the site has
-    one; a check run place has none, since the entry's binding calls the
-    gate.
+    Reads the part's tool and the runtime modules it runs stages in: a call
+    to ``run_stage`` or to one of the tools' check run helpers, whose first
+    argument is a stage name, as a literal or a constant of the module,
+    which stands for each entry of that stage. A stage that holds no entry,
+    such as ``local.finalize``, whose call decides the stages before it,
+    stands for none; a name that is neither a stage nor an entry stands for
+    itself, so a test sees it. Where two parts share a tool (``national``
+    and ``national_release``), a place that runs the other part's stage is
+    that part's, not this one's.
     """
 
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 
-    stages: dict[str, list[str]] = {}
-    for entry in us_part_manifest(part).gates:
+    manifest = us_part_manifest(part)
+    stages: dict[str, list[str]] = {phase: [] for phase in manifest.phases}
+    for entry in manifest.gates:
         stages.setdefault(entry.phase, []).append(entry.id)
-    sites = _sites(us_gate_tool_path(part), "tool")
+    other_parts_stages = {
+        phase
+        for other, tool in US_GATE_PART_TOOLS.items()
+        if other != part and tool == US_GATE_PART_TOOLS[part]
+        for phase in us_part_manifest(other).phases
+    } - set(stages)
+    places = _places(us_gate_tool_path(part))
     for module in US_GATE_PART_RUNTIME_SITES.get(part, ()):
-        sites.extend(_sites(_module_path(module), module))
+        places.extend(_places(_module_path(module)))
     return [
-        (entry_id, reference, where)
-        for name, reference, where in sites
-        for entry_id in stages.get(name, [name])
+        (entry_id, where)
+        for stage, where in places
+        if stage not in other_parts_stages
+        for entry_id in stages.get(stage, [stage])
     ]
 
 

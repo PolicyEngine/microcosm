@@ -869,7 +869,7 @@ def test_stacked_resume_rejects_noncanonical_post_puf_transfer_receipt(
             "authority is forbidden"
         ),
     ):
-        pool_tool.build_stacked_pool(
+        in_pool_check_run(pool_tool.build_stacked_pool, tool=pool_tool)(
             assigned,
             expected_stack_receipt=stack.receipt,
             geography_assignment_receipt=None,
@@ -1062,7 +1062,8 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["source_native_inputs"] == {"acs": loaded.acs_native_inputs}
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
-    checkpoint_store = keywords["checkpoint"].__self__
+    # The pool saves its check results before each checkpoint's write.
+    checkpoint_store = keywords["checkpoint"].__wrapped__.__self__
     assert checkpoint_store.base_identity["materializer_version"] == 6
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
@@ -1223,6 +1224,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         ),
     )
     expected_destinations = {destination for pair in pairs for destination in pair} | {
+        "checks",
         "config_authority",
         "logbook_prev_row_digest",
         "clone_attachment_fraction",
@@ -1240,6 +1242,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         for destination in expected_destinations
         - {
             "checkpoint_root",
+            "checks",
             "config_authority",
             "logbook_prev_row_digest",
             "clone_attachment_fraction",
@@ -1268,6 +1271,10 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         "constants_adapter",
     )
     assert actions["logbook_prev_row_digest"].default is None
+    # 2.1 · 4: the pool's check run's mode; it takes no skip.
+    assert actions["checks"].option_strings == ["--checks"]
+    assert actions["checks"].default == "enforce"
+    assert tuple(actions["checks"].choices) == ("enforce", "report")
     for path_destination, sha_destination in pairs:
         assert actions[path_destination].type is Path
         assert actions[sha_destination].type is pool_tool._sha256_argument
@@ -1755,7 +1762,7 @@ def test_pool_imputation_binds_and_publishes_acs_target_bank(
     monkeypatch.setattr(pool_tool, "AcsTransferTargetBankStore", _RecordingBank)
     monkeypatch.setattr(pool_tool, "transfer_acs_inputs", fake_transfer)
 
-    result = pool_tool._impute_pool(
+    result = in_pool_check_run(pool_tool._impute_pool, legacy_two_spine=True)(
         frame,
         puf_donor=pd.DataFrame(),
         primary_qrf_checkpoint_dir=primary_qrf_dir,
@@ -1899,7 +1906,12 @@ def test_production_pool_wires_source_preparation_into_clone_stage(
 ) -> None:
     source = inspect.getsource(pool_tool.build_multispine_pool)
 
-    assert "prepare_multispine_source_inputs_for_clone" in source
+    # The pool calls the preparation through _prepare_pool_clone_inputs,
+    # which runs the hours-worked stage in the pool's --checks mode (2.1 · 4).
+    assert "_prepare_pool_clone_inputs" in source
+    assert "prepare_multispine_source_inputs_for_clone" in inspect.getsource(
+        pool_tool._prepare_pool_clone_inputs
+    )
     assert "prepare_clone=prepare_clone_operator" in source
 
 
@@ -3371,7 +3383,7 @@ def test_wired_path_uses_real_raw_preserving_transfer_before_gate(
         person["ssi"] = person["fixture_transfer"]
         return PoolStageOutput(_replace_person(frame, person))
 
-    result = pool_tool.build_multispine_pool(
+    result = in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
         _transfer_source_frame([10.0, 20.0]),
         _transfer_source_frame([np.nan, np.nan]),
         puf_donor=pd.DataFrame(),
@@ -3891,7 +3903,7 @@ def test_clone_safe_id_error_surfaces_unchanged_through_tool(
         raise AssertionError("Assembly errors must precede every pool stage.")
 
     with pytest.raises(ValueError, match="Spine 'asec'.*clone-safe bound"):
-        pool_tool.build_multispine_pool(
+        in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
             invalid,
             _source_frame(),
             puf_donor=pd.DataFrame(),
@@ -3923,7 +3935,7 @@ def test_assembly_receipt_loss_surfaces_unchanged_through_tool(
         ValueError,
         match="multispine pool derive output:.*no assembly manifest",
     ):
-        pool_tool.build_multispine_pool(
+        in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
             _source_frame(),
             _source_frame(),
             puf_donor=pd.DataFrame(),

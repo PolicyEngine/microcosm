@@ -174,8 +174,12 @@ def _git_state(plan: plan_lib.Plan) -> dict[str, object]:
     head = _git("rev-parse", "HEAD")
     clean = _git("status", "--porcelain") == ""
     # Files of the pinned tree the tool reads by path (the base's district
-    # crosswalk), hashed against the registration.
-    tree_files = plan_lib.tree_file_rows(plan.tool, plan_lib.IMAGE_REPO_ROOT)
+    # crosswalk), hashed against the registration, and the inputs whose digest
+    # the tree pins (the base's facts file), compared with the plan.
+    tree_files = [
+        *plan_lib.tree_file_rows(plan.tool, plan_lib.IMAGE_REPO_ROOT),
+        *plan_lib.tree_pin_rows(plan, plan_lib.IMAGE_REPO_ROOT),
+    ]
     return {
         "head": head,
         "head_matches_plan": head == plan.commit,
@@ -450,11 +454,30 @@ print(json.dumps({"stages": list(getattr(args, "stages", [])) or None}))
 def _parse_check(
     plan: plan_lib.Plan, argv: list[str], env: dict[str, str]
 ) -> dict[str, object]:
-    """Run the pinned tool's own argument parser on the built argv."""
+    """Run the pinned tool's own argument parser on the built argv.
+
+    For a tool that passes what follows ``--`` on to another program
+    (``ToolSpec.forwards_to``), that program's parser runs on those arguments.
+    """
 
     if plan.tool.script is None:
         return {"returncode": 0, "skipped": "inline tool; nothing to parse"}
     python, _, script, *tool_argv = argv
+    if plan.tool.forwards_to is not None:
+        script = plan.tool.forwards_to
+        tool_argv = tool_argv[tool_argv.index("--") + 1 :]
+    if plan.tool.parse_function and plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs:
+        # The build's parser opens a base sample's receipt and hashes the base
+        # it describes, so both must be at their planned paths.
+        try:
+            for name in plan_lib.SAMPLE_PARSER_INPUTS:
+                _stage_input(plan.inputs[name], Path(plan_lib.WORK_ROOT))
+        except Exception as error:  # noqa: BLE001 - reported, not swallowed
+            return {
+                "returncode": None,
+                "problem": "the tool's parser could not run, because a file it "
+                f"reads could not be staged: {type(error).__name__}: {error}",
+            }
     if plan.tool.parse_function is None:
         cmd = [python, "-B", script, "--help"]
     else:
@@ -685,6 +708,17 @@ def _load_json(path: Path) -> dict | None:
         return None
 
 
+def _state_problems(plan: plan_lib.Plan) -> tuple[dict | None, list[str]]:
+    """The run's identity file, and why its state refuses this stage.
+
+    Read from the runs volume as it was last reloaded.
+    """
+
+    state = _run_dir(plan) / "state"
+    identity = _load_json(state / plan_lib.ACS_RUN_IDENTITY.path)
+    return identity, plan_lib.prior_state_problems(plan, state, identity)
+
+
 # --------------------------------------------------------------------------- #
 # Functions                                                                     #
 # --------------------------------------------------------------------------- #
@@ -758,6 +792,7 @@ def check_stage(plan_data: dict) -> dict:
         plan.env,
         telemetry_run_id=plan_lib.telemetry_run_id(plan),
         resources=plan.resources,
+        reads_public_hub=plan.tool.reads_public_hub,
     )
     report["tool_env_removed"] = env_removed
     report["python_hash_seed"] = plan_lib.hash_seed_record(
@@ -801,14 +836,26 @@ def check_stage(plan_data: dict) -> dict:
         problems.append(telemetry_problem)
 
     argv = plan_lib.planned_argv(plan)
-    parse = (
-        _parse_check(plan, argv, tool_env)
-        if git["tool_present"]
-        else {"returncode": None}
-    )
+    reads_sample = plan_lib.SAMPLE_RECEIPT_INPUT in plan.inputs
+    if reads_sample:
+        runs_volume.reload()
+    if not git["tool_present"]:
+        parse = {"returncode": None}
+    elif reads_sample and _state_problems(plan)[1]:
+        # A stage that is refused for its run's state must not first stage a
+        # base and its sample's receipt.
+        parse = {
+            "returncode": None,
+            "problem": "the tool's parser was not run: it reads the sampled base "
+            "and its receipt, which are not staged while the run's state is refused",
+        }
+    else:
+        parse = _parse_check(plan, argv, tool_env)
     report["tool_argument_parse"] = parse
     if parse["returncode"] != 0:
-        problems.append("the pinned tool's parser refuses the built argv")
+        problems.append(
+            str(parse.get("problem", "the pinned tool's parser refuses the built argv"))
+        )
 
     inputs = [_check_input(ref, work) for ref in plan.inputs.values()]
     report["inputs"] = inputs
@@ -819,18 +866,18 @@ def check_stage(plan_data: dict) -> dict:
     # miss and downloads. Refuse it here as well as before creating links.
     problems += plan_lib.input_link_problems(plan, inputs)
 
+    # Reloaded after the inputs are hashed, which can take minutes: the attempts
+    # below are judged by how recent their records are.
     runs_volume.reload()
-    identity = _load_json(
-        _run_dir(plan) / "state" / "checkpoints" / "run_identity.json"
-    )
-    report["prior_run_identity"] = identity
-    problems += plan_lib.prior_state_problems(plan, identity)
+    volume_state = _run_dir(plan) / "state"
+    report["prior_run_identity"], state_problems = _state_problems(plan)
+    problems += state_problems
     # The state the run would pull, hashed in place against its latest receipt.
     latest = plan_lib.latest_receipt(
         [(name, data) for name, data, _ in _receipts(_run_dir(plan))], plan.run_id
     )
     report["prior_state_verified_against"] = latest[0] if latest else None
-    problems += plan_lib.pulled_state_problems(_run_dir(plan) / "state", latest)
+    problems += plan_lib.pulled_state_problems(volume_state, latest)
     records = _attempt_records(plan)
     prior_attempts = plan_lib.unfinished_attempts(
         records, plan, plan_lib.plan_digest(plan_data)
@@ -861,8 +908,9 @@ def check_stage(plan_data: dict) -> dict:
 class _Refusal(plan_lib.PlanError):
     """A check stopped an attempt before it staged anything.
 
-    The run's lock, its budget, the work disk, the hash seed, or the
-    collector token. The attempt record is finished, so nothing is charged.
+    The run's lock, its state after the wait for that lock, its budget, the
+    work disk, the hash seed, or the collector token. The attempt record is
+    finished, so nothing is charged.
     """
 
 
@@ -882,12 +930,10 @@ def _run_stage(plan_data: dict) -> dict:
     ):
         raise plan_lib.PlanError(f"image clone does not match the plan: {git}")
 
-    run_dir = _run_dir(plan)
     runs_volume.reload()
 
     # 1. Refuse a foreign or missing predecessor before recording an attempt.
-    identity = _load_json(run_dir / "state" / "checkpoints" / "run_identity.json")
-    problems = plan_lib.prior_state_problems(plan, identity)
+    _, problems = _state_problems(plan)
     if problems:
         raise plan_lib.PlanError("; ".join(problems))
 
@@ -953,6 +999,13 @@ def _attempt_stage(
             "of a run at a time; wait for it or stop its app"
         )
 
+    # 3b. The run's state again: an attempt that ended during the wait may have
+    #     written what this stage writes once. The lock's last step reloaded the
+    #     volume, under the attempt's own lock.
+    _, problems = _state_problems(plan)
+    if problems:
+        raise _Refusal("; ".join(problems))
+
     # 4. Charge the attempts of this plan that never finished to its budget.
     prior_attempts = plan_lib.unfinished_attempts(
         attempt.records(), plan, plan_sha256, exclude=attempt.attempt_id
@@ -983,7 +1036,8 @@ def _attempt_stage(
 
     # 4c. The tool's environment, fixed before anything is pulled or staged:
     #     credentials and the container's PYTHONHASHSEED withheld, the Hub
-    #     offline, the plan's overrides last, and the stage's telemetry run
+    #     offline (except for a tool that reads its public files), the plan's
+    #     overrides last, and the stage's telemetry run
     #     (<plan run_id>.<stage>) and the container's resource class. An
     #     environment that would give the tool a hash seed other than none or
     #     "0" (what Route A's local base recorded) is refused here, cheaply.
@@ -992,6 +1046,7 @@ def _attempt_stage(
         plan.env,
         telemetry_run_id=plan_lib.telemetry_run_id(plan),
         resources=plan.resources,
+        reads_public_hub=plan.tool.reads_public_hub,
     )
     hash_seed = plan_lib.hash_seed_record(plan.tool, os.environ, env)
     seed_problem = plan_lib.hash_seed_problem(env)
@@ -1229,6 +1284,22 @@ def run_stage_light_nonpreemptible(plan_data: dict) -> dict:
     return _run_stage(plan_data)
 
 
+# The local-area release's materialize. There is no runner without
+# nonpreemptible: parse_plan refuses such a plan (see plan_lib.LONG).
+@app.function(
+    image=image,
+    volumes=VOLUMES,
+    secrets=_secrets(),
+    cpu=plan_lib.LONG.modal_cpu,
+    memory=plan_lib.LONG.memory_mib,
+    timeout=plan_lib.LONG.timeout_s,
+    retries=0,
+    nonpreemptible=True,
+)
+def run_stage_long_nonpreemptible(plan_data: dict) -> dict:
+    return _run_stage(plan_data)
+
+
 @app.function(
     image=image,
     volumes=VOLUMES,
@@ -1311,6 +1382,7 @@ RUNNERS = {
     ("heavy", True): run_stage_heavy_nonpreemptible,
     ("light", False): run_stage_light,
     ("light", True): run_stage_light_nonpreemptible,
+    ("long", True): run_stage_long_nonpreemptible,
     ("check", False): run_stage_small,
     ("base", False): run_stage_base,
     ("base", True): run_stage_base_nonpreemptible,

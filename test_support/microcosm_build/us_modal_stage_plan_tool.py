@@ -7,7 +7,7 @@ import hashlib
 import importlib.util
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from test_support.paths import paths_for
@@ -136,11 +136,18 @@ def load_app(
 COMMIT = "4d773a4785a1e2c7f0b9d3e6a8c5b1f2e3d4c5b6"
 STAGING_SHA = "a" * 64
 SUMMARY_SHA = "b" * 64
+DONOR_SNAP_TAKE_UP_SHA = "d" * 64
 FEED_SHA = "4d1dba8c1b6274877bf184fa6de5d99b13fc61f34709ccab1487db2b5c64a79f"
 LADDER_SHA = "c" * 64
 
 
 def plan_data(stage: str = "materialize", **overrides) -> dict:
+    """A plan of the local-area release tool, on made-up digests.
+
+    ``materialize`` and ``all`` run only in a container that Modal does not
+    interrupt, so their plans ask for one; the other stages' plans do not.
+    """
+
     data = {
         "schema": plan_lib.PLAN_SCHEMA,
         "tool": "us-acs-local-release",
@@ -171,8 +178,56 @@ def plan_data(stage: str = "materialize", **overrides) -> dict:
                 ),
                 "sha256": LADDER_SHA,
             },
+            "donor_snap_take_up": {
+                "uri": (
+                    f"volume://cas/sha256/{DONOR_SNAP_TAKE_UP_SHA}/"
+                    "us_snap_state_take_up.json"
+                ),
+                "sha256": DONOR_SNAP_TAKE_UP_SHA,
+            },
         },
         "options": {"soi_mode": "totals", "hh_chunk": 20000},
+    }
+    if stage in ("materialize", "all"):
+        data["nonpreemptible"] = True
+    data.update(overrides)
+    return data
+
+
+def registered_plan_data(
+    tool_name: str,
+    stage: str,
+    *,
+    optional_inputs: tuple[str, ...] = (),
+    digests: Mapping[str, str] | None = None,
+    **overrides,
+) -> dict:
+    """A plan for any registered tool, with every input its stage requires.
+
+    An input that the registration pins gets the pinned digest, one named in
+    ``digests`` gets that one, and any other a made-up one.
+    """
+
+    tool = plan_lib.TOOLS[tool_name]
+    known = {
+        **{pin.input: pin.sha256 for pin in (*tool.home_seeds, *tool.input_links)},
+        **(digests or {}),
+    }
+    inputs = {}
+    for role in (*tool.stages[stage].required_inputs, *optional_inputs):
+        digest = known.get(role, hashlib.sha256(role.encode()).hexdigest())
+        inputs[role] = {
+            "uri": f"volume://cas/sha256/{digest}/{role}",
+            "sha256": digest,
+        }
+    data = {
+        "schema": plan_lib.PLAN_SCHEMA,
+        "tool": tool_name,
+        "stage": stage,
+        "run_id": "registered-tool-test",
+        "source": {"commit": COMMIT, "branch": "main"},
+        "inputs": inputs,
+        "nonpreemptible": True,
     }
     data.update(overrides)
     return data

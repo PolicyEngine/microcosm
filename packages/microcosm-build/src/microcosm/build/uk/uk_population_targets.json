@@ -4102,8 +4102,8 @@
       },
       "category_id": "hmrc.salary_sacrifice_national_insurance_relief",
       "label": "National Insurance contributions relief employer",
-      "uprating_index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.rates.employer",
-      "selector_note": "HMRC Table 6.2's 2024-25 employer NICs relief, charged at 13.8%, restated to the rate the engine charges in 2025 (15% from April 2025) by the pinned engine's gov.hmrc.national_insurance.class_1.rates.employer between 1 January 2024 and 1 January 2025, so the row anchors the sacrificed amount at the 2024-25 level, as R10's conversion row did (microcosm#1069 c11, R7)."
+      "uprating_index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.employer_scale[1].rate",
+      "selector_note": "HMRC Table 6.2's 2024-25 employer NICs relief, charged at 13.8%, restated to the rate the engine charges in 2025 (15% from April 2025) by the pinned engine's gov.hmrc.national_insurance.class_1.employer_scale[1].rate between 1 January 2024 and 1 January 2025, so the row anchors the sacrificed amount at the 2024-25 level, as R10's conversion row did (microcosm#1069 c11, R7)."
     },
     {
       "target_id": "hmrc.salary_sacrifice.users_below_cap",

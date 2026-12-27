@@ -1,7 +1,10 @@
 """Tests split from packages/microcosm-build/tests/test_us_multispine_pool.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.check_run import StageBlockedError
+from microcosm.build.us_runtime import spine_agreement as spine_agreement_module
 from test_support.microcosm_build.us_multispine_pool import *
+from test_support.microcosm_build.us_pool_check_run import open_pool_check_run
 
 
 def test_source_overlap_finalizer_mirrors_retirement_tail_bytes() -> None:
@@ -1436,15 +1439,18 @@ def test_production_path_passes_fixed_pool_registry_to_gate(
     def no_op(frame: Frame) -> PoolStageOutput:
         return PoolStageOutput(frame)
 
-    def gate(
+    def agreement_check(
         _frame: Frame,
         *,
         registry: object,
     ) -> GateResult:
         captured.append(registry)
-        return GateResult("fixture", True)
+        return GateResult("us_spine_agreement", True)
 
-    monkeypatch.setattr(multispine_pool_module, "spine_agreement_gate", gate)
+    # The pool's end stage runs the spine agreement through its entry's
+    # reference to this module's function, with the pool's registry as
+    # evidence the tool hands it.
+    monkeypatch.setattr(spine_agreement_module, "spine_agreement_gate", agreement_check)
 
     result = run_multispine_pool_path(
         _source_frame(),
@@ -2564,16 +2570,19 @@ def test_terminal_guard_rejects_stale_weeks_after_real_hours_projection() -> Non
         household_mass_shares={"asec": 0.5, "acs": 0.5},
     )
 
-    projected = multispine_pool_module._run_source_operator_chain(
-        assembled,
-        phase="pre_clone",
-        operator_names=("with_us_hours_worked_inputs",),
-        operators={
-            "with_us_hours_worked_inputs": (
-                multispine_pool_module._with_gated_us_hours_worked_inputs
-            )
-        },
-    )
+    with open_pool_check_run():
+        projected = multispine_pool_module._run_source_operator_chain(
+            assembled,
+            phase="pre_clone",
+            operator_names=("with_us_hours_worked_inputs",),
+            operators={
+                "with_us_hours_worked_inputs": (
+                    multispine_pool_module._gated_us_hours_worked_operator(
+                        pool_hours_worked_check
+                    )
+                )
+            },
+        )
 
     person = projected.frame.table("person")
     cps = person["PERIDNUM"].notna()
@@ -2627,8 +2636,8 @@ def test_preclone_hours_signal_gate_rejects_implausible_producer_surface() -> No
     )
 
     with pytest.raises(
-        ValueError,
-        match="Pool pre-clone hours-worked signal gate failed",
+        StageBlockedError,
+        match="Checks stopped the build at stage 'pool.hours_worked'",
     ) as exc_info:
         prepare_multispine_source_inputs_for_clone(
             assembled,

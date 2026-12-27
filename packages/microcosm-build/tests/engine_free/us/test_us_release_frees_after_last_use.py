@@ -123,7 +123,7 @@ def _holds_a_freed_object(node: ast.AST) -> bool:
     if isinstance(node, ast.Lambda):
         # A default argument lives as long as the lambda does, so the lambda
         # counts as holding it wherever it is kept. One passed straight to a
-        # call that keeps nothing of it, as shadow_gate keeps only the
+        # call that keeps nothing of it, as a call that keeps only its
         # verdict, is freed when the call returns.
         return any(
             default is not None and _holds_a_freed_object(default)
@@ -493,9 +493,9 @@ def test_the_alias_check_sees_each_way_of_keeping_an_object() -> None:
     harmless = (
         "total = base_frame.n('household')",
         "loss = result.final_loss",
-        # shadow_gate keeps only the verdict, so its lambda is freed when it
+        # A call that keeps only its verdict frees its lambda when it
         # returns.
-        "shadow_gate('x', lambda frame=base_frame: gate(frame), context)",
+        "verdict_of('x', lambda frame=base_frame: gate(frame), context)",
         "kept = copy.copy(settings)",
         "setattr(holder, 'frame', other_frame)",
         "kept = dataclasses.replace(options, seed=seed)",
@@ -942,8 +942,9 @@ def test_main_drops_the_constraint_matrix_before_rebinding_the_ladder_outcome(
             for name in ast.walk(argument)
         )
     }
+    # No stage after the drop is passed the result since the exact-k
+    # frozen-register fit left the build for the promotion part (2.1 · 5).
     assert {
-        "_national_waiting_check",
         "_write_npz",
         "_write_release_calibration_diagnostics",
         "_us_build_record",

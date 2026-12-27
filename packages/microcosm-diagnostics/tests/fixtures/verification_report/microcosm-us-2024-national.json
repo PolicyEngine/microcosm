@@ -20,13 +20,17 @@
       "mode": "report",
       "verdict": "passed",
       "entries": 15,
-      "blocking": []
+      "blocking": [],
+      "waived": [
+        "us_base_geography_ladder"
+      ]
     },
     "promotion": {
       "mode": "enforce",
       "verdict": "passed",
       "entries": 0,
-      "blocking": []
+      "blocking": [],
+      "waived": []
     }
   },
   "check_results": {

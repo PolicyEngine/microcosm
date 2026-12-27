@@ -13,8 +13,8 @@ Invariants:
   compared here. This holds for each file as committed and for every profile
   view a run can select.
 - No profile, selected or not, sets a field that says who decided a row.
-- A metadata field this file doesn't know must equal the row's entry, and no
-  listed row has one. The compiler merges a row's metadata over what it read
+- A metadata field this file doesn't know must equal the row's entry. The pay and
+  compared rows have some, and the list holds them. The compiler merges a row's metadata over what it read
   from the fact, so a new field could misstate the fact, its place or the
   profile it needs.
 - The packaged graph takes reference rows, and the filters that say whom each
@@ -146,6 +146,15 @@ COMMUNE = "statbel_population_by_commune__nis11001"
 MASS = "fpb_national_population_annual_average_2025"
 PENSION = "sfpd_legal_pension_recipients_by_monthly_amount_band__0_01_to_125"
 PAY = "rsz_employed_workers_by_daily_wage_class__lt100"
+#: The five rows that are compared after calibration, with their file, card row and
+#: family contract. Each has its own group, because each needs its own review.
+COMPARED_ROWS = (
+    ("holdout_references", "BE-MC5", "eurostat_d51a_c1_individual_income_tax"),
+    ("holdout_references", "BE-MC3", "fpb_net_mixed_income"),
+    ("diagnostic_references", "BE-MC5", "fpb_gross_wages_and_salaries"),
+    ("diagnostic_references", "BE-MC5", "rsz_people_with_pay"),
+    ("diagnostic_references", "BE-MC5", "rsz_pay"),
+)
 NEXT_YEAR_RECORD_SET = (
     "fpb.economic_outlook_2026_2031.cy2026.labour_market.levels.total_population"
 )
@@ -477,9 +486,13 @@ def _row(spec, resource, name):
     return row
 
 
-def _group(decided, resource):
+def _group(decided, resource, card_row=None):
+    """The one group for a file, or for a file and a card row."""
+
     (group,) = (
-        group for group in decided["decisions"] if group["resource"] == resource
+        group
+        for group in decided["decisions"]
+        if group["resource"] == resource and card_row in (None, group["card_row"])
     )
     return group
 
@@ -599,7 +612,7 @@ def test_packaged_rows_are_the_decided_rows(spec, decided):
         for row in document.get("target_references", ())
         if row["metadata"]["activation_status"] == "active"
     ]
-    assert len(active) == 584, MESSAGE
+    assert len(active) == 594, MESSAGE
 
 
 def _permissions(decided):
@@ -632,6 +645,17 @@ _PERMITTED = [
         565,
     ),
     ("mass_references", "adopted_d1902", "BE-MC11", "national_population", 1),
+    (
+        "precal_references",
+        "adopted_d4552",
+        "BE-MC3",
+        "rsz_employed_workers_by_daily_wage_class",
+        5,
+    ),
+    *(
+        (resource, "session_reviewed_pr2338", card_row, name, 1)
+        for resource, card_row, name in COMPARED_ROWS
+    ),
 ]
 
 
@@ -646,7 +670,7 @@ def test_swapped_permission_moves_the_pins(spec, decided):
     pension = _row(spec, "precal_references", PENSION)
     pension["metadata"]["method_card_row"] = "BE-MC12"
     _exempt(spec, "precal_references", COMMUNE, "parked_for_test")
-    communes = _group(decided, "precal_references")
+    communes = _group(decided, "precal_references", "BE-MC12")
     communes["rows"] = [row for row in communes["rows"] if row["name"] != COMMUNE]
     entry = {
         "name": PENSION,
@@ -675,6 +699,8 @@ def test_packaged_records_hold_up(decided):
         ("target_references", "BE-MC6", []),
         ("precal_references", "BE-MC12", []),
         ("mass_references", "BE-MC11", []),
+        ("precal_references", "BE-MC3", []),
+        *((resource, card_row, []) for resource, card_row, _ in COMPARED_ROWS),
     ]
     for group in decided["decisions"]:
         assert group["decision"]["scope"] == group["card_row"]
@@ -682,7 +708,23 @@ def test_packaged_records_hold_up(decided):
     assert [
         (group.get("policy_year_decision") or {}).get("id")
         for group in decided["decisions"]
-    ] == ["d4540", None, None]
+    ] == ["d4540", *[None] * 8]
+
+
+def test_the_pay_record_is_max_decision_and_no_more(decided):
+    """Max said two words. The limits come from the question, so they are a note."""
+
+    group = _group(decided, "precal_references", "BE-MC3")
+    decision = group["decision"]
+    assert (decision["id"], decision["decided_by"], decision["decided_on"]) == (
+        "d4552",
+        "Max",
+        "2026-12-23",
+    )
+    assert decision["words"] == "yes yes"
+    assert decision["scope"] == group["card_row"] == "BE-MC3"
+    assert "test builds only" in decision["note"]
+    assert "average year" in decision["note"]
 
 
 def test_listed_digests_match_the_facts_the_feed_resolved(spec, decided):
@@ -697,7 +739,7 @@ def test_listed_digests_match_the_facts_the_feed_resolved(spec, decided):
         for row in group["rows"]
         if row["name"] != MASS
     }
-    assert len(listed) == 583
+    assert len(listed) == 593
     assert listed == {key: reads.get(key) for key in listed}
 
 
@@ -705,21 +747,22 @@ def test_generator_never_touches_the_list():
     assert "be_decided_rows" not in Path(generator.__file__).read_text()
 
 
-@pytest.mark.parametrize(
-    ("name", "status"),
-    [
-        pytest.param(PENSION, "adopted_d4553", id="d4553"),
-        pytest.param(PAY, "adopted_d4552", id="d4552"),
-    ],
-)
-def test_open_decision_is_refused(spec, decided, name, status):
-    _switch_on(spec, "precal_references", name, status)
-    assert undecided(spec, decided) == [("unlisted", f"precal_references.{name}")]
+def test_decision_without_its_step_is_refused(spec, decided):
+    """Max decided d4553 too, but its step isn't built, so no entry names the rows."""
+
+    _switch_on(spec, "precal_references", PENSION, "adopted_d4553")
+    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PENSION}")]
+
+
+def test_pay_row_under_another_decision_is_refused(spec, decided):
+    metadata = _row(spec, "precal_references", PAY)["metadata"]
+    metadata["method_card_status"] = "adopted_d4553"
+    assert undecided(spec, decided) == [("status", f"precal_references.{PAY}")]
 
 
 def test_decision_for_another_row_is_refused(spec, decided):
-    _switch_on(spec, "precal_references", PAY, "adopted_d1902")
-    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PAY}")]
+    _switch_on(spec, "precal_references", PENSION, "adopted_d1902")
+    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PENSION}")]
 
 
 @pytest.mark.parametrize(
@@ -738,9 +781,6 @@ def test_invented_status_is_refused(spec, decided, status):
         ("target_references", "fpb_grapa_expenditure"),
         ("holdout_references", "onss_worker_personal_contributions"),
         ("holdout_references", "nbb_household_gross_disposable_income"),
-        ("diagnostic_references", "fpb_gross_wages_and_salaries"),
-        ("diagnostic_references", "rsz_people_with_pay"),
-        ("diagnostic_references", "rsz_pay"),
     ],
 )
 def test_undecided_row_switched_on_is_refused(spec, decided, resource, name):
@@ -880,10 +920,10 @@ def test_entitlement_graph_is_refused_until_reviewed(spec, decided):
 def test_exemption_under_a_doubled_suffix_does_not_count(spec, decided):
     selection = spec["resources"]["reference_selection"]["resources"]
     exempt = selection["precal_references"]["exempt"]
-    (moved,) = (row for row in exempt if row["name"] == PAY)
+    (moved,) = (row for row in exempt if row["name"] == PENSION)
     exempt.remove(moved)
     selection["precal_references.json.json"] = {"exempt": [moved]}
-    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PAY}")]
+    assert undecided(spec, decided) == [("unlisted", f"precal_references.{PENSION}")]
 
 
 def test_node_cannot_select_rows_nested_in_another_file(spec, decided):
@@ -1559,7 +1599,7 @@ def test_session_record_needs_an_approving_review_of_its_rows(decided):
 
 
 def _pay_group(rows):
-    """A made-up list entry for five pay rows, as if d4552 were a yes."""
+    """A made-up list entry for one run's five pay rows."""
     (period,) = {row["period"] for row in rows}
     return {
         "status": "adopted_d4552",
@@ -1588,9 +1628,10 @@ def _pay_group(rows):
 
 
 def _pay_on(spec, run="main", noted=False):
-    """Turn the five pay rows on in memory, with one run's class rows.
+    """Give the five packaged pay rows one run's class rows, in memory.
 
-    With ``noted``, every row but the first gets a note of its own.
+    The packaged notes go first. With ``noted``, every row but the first then gets a
+    note of its own.
     """
     names = [
         row["name"]
@@ -1598,9 +1639,8 @@ def _pay_on(spec, run="main", noted=False):
         if row["metadata"].get("precal_use") == "quantile_surface:wages"
     ]
     for name in names:
-        _switch_on(spec, "precal_references", name, "adopted_d4552")
-        # The packaged notes say that the row waits for d4552.
         row = _row(spec, "precal_references", name)
+        assert row["metadata"]["activation_status"] == "active"
         del row["notes"]
         if noted and name != names[0]:
             row["notes"] = f"An invented note for {name}."
@@ -1643,18 +1683,26 @@ def test_a_runs_pay_rows_carry_the_main_rows_decision(spec, run, noted):
 
 @pytest.mark.parametrize("run", _PAY_SETS)
 def test_each_pay_set_needs_its_own_list_entry(spec, decided, run):
+    """The packaged list holds the main set, and only that one."""
+
     rows = _pay_on(spec, run)
-    places = sorted(("unlisted", f"precal_references.{row['name']}") for row in rows)
-    assert undecided(spec, decided) == places
+    places = {f"precal_references.{row['name']}" for row in rows}
+    found = [place for kind, place in undecided(spec, decided) if kind == "facts"]
+    assert set(found) == (set() if run == "main" else places)
+    main = _group(decided, "precal_references", "BE-MC3")
     group = _pay_group(rows)
     assert record_problems(group) == []
-    decided["decisions"].append(group)
+    if run == "main":
+        # The made-up entry holds the same facts as the packaged one.
+        assert [row["selector_sha256"] for row in group["rows"]] == [
+            row["selector_sha256"] for row in main["rows"]
+        ]
+    decided["decisions"][decided["decisions"].index(main)] = group
     assert undecided(spec, decided) == []
 
 
 @pytest.mark.parametrize("run", _PAY_SETS[1:])
 def test_the_main_entry_doesnt_cover_a_pay_run(spec, decided, run):
-    entry = _pay_group(_pay_on(copy.deepcopy(spec)))
-    decided["decisions"].append(entry)
+    assert _group(decided, "precal_references", "BE-MC3")["status"] == "adopted_d4552"
     _pay_on(spec, run)
     assert "facts" in {kind for kind, _ in undecided(spec, decided)}

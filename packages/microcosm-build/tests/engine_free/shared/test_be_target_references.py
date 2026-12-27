@@ -748,16 +748,26 @@ def _fitted_diagnostic_columns(documents):
     ]
 
 
-def _undecided_label(name):
-    """Who decides a reference row that no recorded decision covers yet.
+#: The rows that are compared after calibration. The Belgium session put them on in
+#: this pull request, which their label names.
+COMPARED = {
+    "holdout": {"eurostat_d51a_c1_individual_income_tax", "fpb_net_mixed_income"},
+    "diagnostic": {WAGE_DIAGNOSTIC, "rsz_people_with_pay", "rsz_pay"},
+}
+COMPARED_LABEL = "session_reviewed_pr2338"
 
-    The label is about the row, not the column it measures. The three pay
-    diagnostics measure columns that wait for d4552, but the Belgium session
-    decides which rows are compared. Their reasons name d4552.
+
+def _label(name):
+    """Who decided a reference row outside BE-MC6's population and BE-MC12.
+
+    The label is about the row, not the column it measures. Max decided the pay
+    rows. The Belgium session decided which rows are compared.
     """
 
     if name.startswith(f"{generator.WAGE_CONTRACT}__"):
-        return "pending_d4552"
+        return "adopted_d4552"
+    if name in set().union(*COMPARED.values()):
+        return COMPARED_LABEL
     if name.startswith(f"{generator.PENSION_CONTRACT}__"):
         return "pending_d4553"
     if name == "fpb_grapa_expenditure":
@@ -938,18 +948,20 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
+                else:
+                    assert "parking_reason" not in row["metadata"], row["name"]
                 if row["name"] in _DEMOGRAPHY_NAMES:
                     expected = "adopted_d3517"
                 elif row["metadata"]["method_card_row"] == "BE-MC12":
                     expected = "adopted_d1902"
                 else:
-                    expected = _undecided_label(row["name"])
+                    expected = _label(row["name"])
                 assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
 def test_undecided_rows_say_who_decides_them():
-    # Pay (d4552) and legal pensions with GRAPA (d4553) are open with Max. The
-    # rest is the Belgium session's to settle.
+    # Max decided legal pensions, and GRAPA with them (d4553), but that step isn't
+    # built. The rest is the Belgium session's to settle.
     labels = collections.Counter(
         row["metadata"]["method_card_status"]
         for reference_set in SETS
@@ -957,14 +969,21 @@ def test_undecided_rows_say_who_decides_them():
         if row["metadata"]["activation_status"] != "active"
     )
     assert labels == {
-        "pending_d4552": 5,
         "pending_d4553": 26 + 1,
-        "pending_session_decision": 50,
+        "pending_session_decision": 45,
     }
+    assert generator.SESSION_REVIEWED == COMPARED_LABEL
     for name in (WAGE_DIAGNOSTIC, *COMBINATIONS):
         metadata = _named(_documents(), name)["metadata"]
-        assert metadata["method_card_status"] == "pending_session_decision"
-        assert "It waits for Max's answer to d4552" in metadata["parking_reason"]
+        assert metadata["activation_status"] == "active"
+        assert metadata["method_card_status"] == COMPARED_LABEL
+    onss = _named(_documents(), "onss_worker_personal_contributions")["metadata"]
+    assert onss["method_card_status"] == "pending_session_decision"
+    assert "hold no ONSS figure for 2025" in onss["parking_reason"]
+    # Nobody may read the parked pension rows as open with Max, or as decided for use.
+    for row in _rows("precal"):
+        if row["name"].startswith(f"{generator.PENSION_CONTRACT}__"):
+            assert generator.PENSION_WAIT in row["metadata"]["parking_reason"]
     # d3517 is closed, so no surface may say it still asks something.
     assert "d3517" not in json.dumps(_document(SURFACES))
 
@@ -1021,7 +1040,7 @@ def test_counts_by_family_and_reference_set():
         )
         for reference_set in SETS
     }
-    assert active == {"calibration": 18, "precal": 565, "holdout": 0, "diagnostic": 0}
+    assert active == {"calibration": 18, "precal": 570, "holdout": 2, "diagnostic": 3}
 
 
 def test_commune_support_rows_cite_adopted_card_row():
@@ -1286,7 +1305,7 @@ def test_combined_diagnostics_read_their_reviewed_facts():
     )
     # Its class counts equal table 17's, but the tables share no fact.
     assert people["metadata"]["reuses_inputs"] == []
-    assert "equal table 17's" in people["metadata"]["parking_reason"]
+    assert "equal table 17's" in people["notes"]
 
     pay = rows[PAY_DIAGNOSTIC]
     assert pay["period"] == 2025
@@ -1318,10 +1337,7 @@ def test_combined_diagnostics_read_their_reviewed_facts():
         "factor:rsz_ordinary_remuneration_cy2023_to_cy2025_observed",
         "factor:rsz_ordinary_remuneration_cy2024_to_cy2025_observed",
     ]
-    assert (
-        "Severance and simple departure holiday pay are left out"
-        in (pay["metadata"]["parking_reason"])
-    )
+    assert "Severance and simple departure holiday pay are left out" in (pay["notes"])
     wages = _document("reference_inventory.json")["quantile_surfaces"]["wages"]
     assert PEOPLE_DIAGNOSTIC in wages["t7_cross_check"]["use"]
 
@@ -1593,10 +1609,9 @@ def test_a_compared_row_that_admits_projections_is_caught():
 def test_held_out_income_waits_for_no_factor_on_its_own_series():
     """An index on the row's own fact would give the model what it is compared with."""
 
-    row = _named(_documents(), "fpb_net_mixed_income")
-    for reason in (row["metadata"]["parking_reason"], row["notes"]):
-        assert "FPB gross wages" in reason
-        assert "net mixed income factor" not in reason
+    note = _named(_documents(), "fpb_net_mixed_income")["notes"]
+    assert "FPB gross wages" in note
+    assert "net mixed income factor" not in note
 
 
 @pytest.mark.parametrize("name", PARKED_ACCOUNTS)
@@ -2203,7 +2218,7 @@ def _surface_violations(documents, surfaces):
 
     _surface_bands checks only that each reference is an unfiltered person
     count, which T17's jobs measure and SFPD's Totaal row also are. So each
-    wage row sums T17's 2025-Q1 employed_workers cells and stays parked, each
+    wage row sums T17's 2025-Q1 employed_workers cells and is active, each
     pension row pins one SFPD group 1 recipient band and stays parked, and
     each band document maps its surface's rows in order, with the label each
     row pins and the edges its provenance records.
@@ -2230,7 +2245,7 @@ def _surface_violations(documents, surfaces):
         if (
             row.get("value_operation") != "sum"
             or row.get("period_match_policy") != "exact"
-            or row["metadata"]["activation_status"] != generator.WAGE_STATUS
+            or row["metadata"]["activation_status"] != "active"
         ):
             violations.append(("wage_row", row["name"]))
     for row in rows["legal_pensions"]:
@@ -2248,7 +2263,7 @@ def _surface_violations(documents, surfaces):
         if row["metadata"]["activation_status"] != generator.PENSION_STATUS:
             violations.append(("pension_active", row["name"]))
     for surface, pin, decision in (
-        ("wages", generator.WAGE_CLASS, "pending_d4552"),
+        ("wages", generator.WAGE_CLASS, "adopted_d4552"),
         ("legal_pensions", generator.PENSION_BAND, "pending_d4553"),
     ):
         entry = surfaces[surface]
@@ -2352,7 +2367,7 @@ def test_quantile_surfaces_read_their_declared_rows():
         ("wage_row_counts_jobs", "wage_cells"),
         ("wage_row_reads_jobs_record_sets", "wage_cells"),
         ("wage_row_reads_another_quarter", "wage_cells"),
-        ("wage_row_activated", "wage_row"),
+        ("wage_row_parked", "wage_row"),
         ("pension_row_reads_the_total", "pension_band"),
         ("pension_row_reads_expenditure", "pension_band"),
         ("pension_row_reads_another_group", "pension_band"),
@@ -2389,8 +2404,8 @@ def test_surface_mutants_are_caught(mutant, kind):
         wage["record_set_id"] = [
             name.replace("2025Q1", "2025Q4") for name in wage["record_set_id"]
         ]
-    elif mutant == "wage_row_activated":
-        rows["wages"][0]["metadata"]["activation_status"] = "active"
+    elif mutant == "wage_row_parked":
+        rows["wages"][0]["metadata"]["activation_status"] = "requires_wage_map"
     elif mutant == "pension_row_reads_the_total":
         pension["ledger_selector"]["dimension_values"][generator.PENSION_BAND] = (
             generator.PENSION_TOTAL_LABEL
@@ -3366,7 +3381,7 @@ def test_the_money_status_says_who_settles_each_choice():
     assert status == generator.MONEY_TEXT["status"]
     assert "awaiting Max" not in status
     assert "the Belgium session decided every choice here except pay" in status
-    assert "Pay is open with Max (d4552)" in status
+    assert "Max decided pay on 2026-12-23 (d4552)" in status
 
 
 def test_band_edges_strictly_increase_and_partition_the_positive_range():
@@ -3656,7 +3671,9 @@ def test_profiles_name_the_factor_context_and_keep_ageing_deferred():
         ]
 
 
-def test_only_demography_and_commune_support_are_active():
+def test_only_the_decided_contracts_are_active():
+    """Calibration fits demography alone: pay adds no target."""
+
     active = {
         reference_set: {
             row["metadata"]["contract_target_id"]
@@ -3667,9 +3684,11 @@ def test_only_demography_and_commune_support_are_active():
     }
     assert active == {
         "calibration": {"statbel_population_by_region_sex_age"},
-        "precal": {"statbel_population_by_commune"},
-        "holdout": set(),
-        "diagnostic": set(),
+        "precal": {
+            "statbel_population_by_commune",
+            "rsz_employed_workers_by_daily_wage_class",
+        },
+        **COMPARED,
     }
     assert {
         row["name"]: (
@@ -3718,9 +3737,9 @@ def test_reference_selection_exempts_all_parked_rows():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
         "target_references": 40,
-        "precal_references": 31,
-        "holdout_references": 8,
-        "diagnostic_references": 3,
+        "precal_references": 26,
+        "holdout_references": 6,
+        "diagnostic_references": 0,
     }
     for filename in SETS.values():
         exempt = {
@@ -3748,19 +3767,44 @@ def test_reference_exemptions_match_their_rows():
             assert exemption["reason"] == metadata["parking_reason"], name
 
 
-def test_rsz_wage_rows_pin_the_parking_reason():
+def test_rsz_wage_rows_are_active_and_pin_their_note():
     rows = _surface_rows(_documents())["wages"]
     assert len(rows) == 5
     for row in rows:
-        reason = row["metadata"]["parking_reason"]
-        assert reason == generator.WAGE_REASON, row["name"]
-        assert "BE-MC3" in reason, row["name"]
+        assert row["metadata"]["activation_status"] == "active", row["name"]
+        assert "parking_reason" not in row["metadata"], row["name"]
+        assert row["notes"] == generator.WAGE_NOTE, row["name"]
+        assert "BE-MC3" in row["notes"], row["name"]
+
+
+@pytest.mark.parametrize(
+    ("status", "texts", "message"),
+    [
+        ("active", {"reason": "It waits."}, "can't have a parking reason"),
+        ("parked", {"reason": "It waits.", "note": "It runs."}, "both"),
+    ],
+)
+def test_the_generator_refuses_a_row_with_the_wrong_text(status, texts, message):
+    """The refusal comes before the fact is read, so none is needed."""
+    fields = dict.fromkeys(
+        ("contract", "entity", "measure", "family", "method_card", "measure_kind"), "x"
+    )
+    with pytest.raises(ValueError, match=message):
+        generator._reference(
+            {},
+            name="made_up",
+            category="onss.wages",
+            reference_set="precal",
+            status=status,
+            **fields,
+            **texts,
+        )
 
 
 def test_quantile_surfaces_stay_outside_the_graph():
     assert not (_SPEC / "currency_bridge.json").exists()
-    # Only the surface rows' metadata, the inventory and the annual bands, which
-    # no node reads while d4552 is open, name the band resource.
+    # Only the surface rows' metadata, the inventory and the annual bands name the
+    # band resource. The pay map reads the annual bands, not this file.
     readers = {
         path.name
         for path in _SPEC.glob("*.json")
@@ -4318,7 +4362,7 @@ def test_a_changed_reviewed_operand_refuses_generation(artifact, table, key, per
 WAGE_WORKERS = [129_423, 1_283_577, 1_164_596, 1_013_336, 335_930]
 PENSION_TOTAL_KEY = "ledger.aggregate_fact.v2:f9dc8ab69a3b6cbcc0db3f68"
 # A test fixture for the open top band, never a Belgian method value: the
-# wage tail is choice 24 (needs d4552), and no choice yet names the pension tail.
+# wage tail is choice 24 (decided with d4552), and no choice yet names the pension tail.
 PARETO_FIXTURE = {"method": "pareto", "alpha": 2.0}
 
 

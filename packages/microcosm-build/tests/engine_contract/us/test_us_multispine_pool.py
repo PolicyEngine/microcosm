@@ -31,6 +31,9 @@ def test_production_operator_invocations_are_total_and_guarded(
             POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
             {
                 "PoolStageOutput",
+                # Makes the hours-worked operator, which grades its output
+                # with the check the pool tool passes in.
+                "_gated_us_hours_worked_operator",
                 "_pool_bedroom_diagnostics",
                 "_pool_bedroom_household_mask",
                 "_run_source_operator_chain",
@@ -130,7 +133,7 @@ def test_production_operator_invocations_are_total_and_guarded(
         lambda current, _receipt: current,
     )
     frame = _source_frame()
-    multispine_pool_module.prepare_multispine_source_inputs_for_clone(
+    prepare_multispine_source_inputs_for_clone(
         frame,
         acs_rent_donor=pd.DataFrame(),
     )

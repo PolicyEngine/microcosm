@@ -2,26 +2,29 @@
 
 The donor is synthetic and is pinned in memory so CREATE and the donor
 receipt kernel authenticate its bytes. The Chronicle input is a reduced
-artifact containing unchanged Belgian FPB, Statbel and Eurostat fact extracts.
-The exchange rate and the wage factor are re-declared for that artifact, so
+artifact containing unchanged Belgian FPB, Statbel, Eurostat, ONSS and RSZ fact
+extracts. The exchange rate and the wage factor are re-declared for that artifact, so
 be.money.normalize runs. The engine-free run uses fake dense outputs, the
 committed input surface and byte-exact bound modules. It exercises graph wiring,
-money normalization and closure evidence.
+money normalization, the pay map, both comparisons and closure evidence.
 The receipt flags match the selectors because the fake grants every selected
 row entitlement. The real Brussels rules give the fixture's unenrolled
 20-year-olds zero entitlement.
 
 The graph test runs one Adam step with fixture solver settings. The first real
-build runs with the engineering settings in ``be/calibration_settings.json``,
-copied from NZ after #1918. Those settings fall outside the method-card rulings.
+build runs with the engineering settings in ``be/calibration_settings.json``.
+Those settings fall outside the method-card rulings.
 """
 
 import gzip
+import itertools
 import json
+import os
 import tarfile
 from copy import deepcopy
 from datetime import date
 from hashlib import sha256
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -42,6 +45,7 @@ from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surfac
 from microcosm.frame.concept_mapping import ConceptMapping
 from microcosm.frame.concepts import ENROLLMENT_DOMAIN
 from microcosm.frame.input_closure import InputClosure, apply_defaults
+from microcosm.frame.transport import quantile_map
 from microcosm.graph import ContentStore, NodeRejectedError, compile_graph, run_graph
 from microcosm.graph.canonical import canonical_json
 from test_support.microcosm_build.transport_create_baseline import add_profile_columns
@@ -57,6 +61,18 @@ _SURFACE = paths_for("microcosm-frame").tests / "fixtures/axiom_input_surfaces/b
 _CLOSURE_NODE = "be.evidence.input_closure"
 _BATTERY = "be.gates.terminal"
 _EXPORT = "be.export.prepare"
+_COMPARISONS = {
+    "be.evidence.work_income_holdouts": {
+        "eurostat_d51a_c1_individual_income_tax",
+        "fpb_net_mixed_income",
+    },
+    "be.evidence.work_income_diagnostics": {
+        "fpb_gross_wages_and_salaries",
+        "rsz_people_with_pay",
+        "rsz_pay",
+    },
+}
+_RSZ_COMPARED = _FIXTURES / "be_rsz_compared_facts_2025.jsonl.gz"
 _FPB_WAGES = "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed"
 # Raw donor columns the synthetic donor lacks, in dollars. They go to the first
 # person, the reference person of household 101. Each pair adds up to one money
@@ -92,6 +108,7 @@ def _donor_tables(tables):
     people["A_ENRLW"] = 2
     people["A_FTPT"] = 0
     people["A_HSCOL"] = 0
+    people["is_disabled"] = False
     for column, dollars in _RAW_MONEY.items():
         people[column] = [dollars] + [0.0] * (len(people) - 1)
     copies = {entity: [] for entity in tables}
@@ -140,7 +157,26 @@ def _fact_extracts(root, spec):
     facts += gzip.decompress(
         (_FIXTURES / "be_statbel_commune_population_2025.jsonl.gz").read_bytes()
     )
-    facts += (_FIXTURES / "be_money_rate_and_wages_2024_2025.jsonl").read_bytes()
+    money = (_FIXTURES / "be_money_rate_and_wages_2024_2025.jsonl").read_bytes()
+    facts += money
+    # The pay classes, then the facts that both comparison nodes read.
+    classes = gzip.decompress(
+        (_FIXTURES / "be_rsz_t17_daily_wage_2025q1_q4.jsonl.gz").read_bytes()
+    )
+    facts += b"".join(
+        line
+        for line in classes.splitlines(keepends=True)
+        if json.loads(line)["period"]["value"] == "2025-Q1"
+    )
+    # FPB's 2025 wages are in the money extract too. A repeat would match twice.
+    held = set(money.splitlines())
+    comparators = (_FIXTURES / "be_work_income_comparators.jsonl").read_bytes()
+    repeated = [line for line in comparators.splitlines() if line in held]
+    assert len(repeated) == 1
+    facts += b"".join(
+        line + b"\n" for line in comparators.splitlines() if line not in held
+    )
+    facts += gzip.decompress(_RSZ_COMPARED.read_bytes())
     artifact = root / "chronicle"
     artifact.mkdir()
     (artifact / "consumer_facts.jsonl").write_bytes(facts)
@@ -230,41 +266,64 @@ def _synthetic_inputs(root, rulespec=None, chronicle=None):
     }
 
 
+#: The entity each program runs on, and the one period it may run for.
+_PROGRAM_PERIODS = {
+    "Child": ("2025-09-01", "2025-09-30", "calendar_month"),
+    "Person": ("2025-01-01", "2025-12-31", "calendar_year"),
+}
+
+
 class _FakeDenseProgram:
-    def __init__(self, module, binding):
-        self.root_inputs = module.inputs["Child"]
+    def __init__(self, inputs, binding, extra=()):
+        # The entity that holds the binding's variables. The tax module also has a
+        # Household program, whose inputs only the closure evidence reads.
+        self.entity = "Child" if binding.get("views") else binding["engine_entity"]
+        self.root_inputs = inputs
         self.relations = ()
+        period = "month" if self.entity == "Child" else "year"
         # At the pinned engine Count outputs are Decimal, like Money.
         self.derived_metadata = [
-            SimpleNamespace(name=name, entity="Child", dtype="decimal", period="month")
-            for name in binding["variables"]
+            SimpleNamespace(
+                name=name, entity=self.entity, dtype="decimal", period=period
+            )
+            for name in dict.fromkeys((*binding["variables"], *extra))
         ]
 
     def execute(self, *, start, end, period_kind, inputs, outputs):
-        assert (start, end, period_kind) == (
-            "2025-09-01",
-            "2025-09-30",
-            "calendar_month",
-        )
+        assert (start, end, period_kind) == _PROGRAM_PERIODS[self.entity]
         rows = len(next(iter(inputs.values())))
         return {"outputs": {name: np.ones(rows, dtype=np.float64) for name in outputs}}
 
 
-def _stub_dense_programs(monkeypatch, bindings):
+def _stub_dense_programs(monkeypatch, bindings, graph):
     surface = load_axiom_input_surface(_SURFACE)
+    # A counterfactual names its binding in its parameters, and may ask for a
+    # variable that the binding doesn't list.
+    asked = {}
+    for node in graph["nodes"]:
+        reference = node.get("params", {}).get("engine_ref")
+        if isinstance(reference, dict) and "binding" in reference:
+            asked.setdefault(reference["binding"], []).extend(
+                node["params"]["variables"]
+            )
+    assert asked.keys() == {"self_employed_contributions", "individual_income_tax"}
     programs = {
-        row["rulespec_path"]: _FakeDenseProgram(
-            surface.modules[row["rulespec_path"]], row
+        (row["rulespec_path"], entity): _FakeDenseProgram(
+            inputs, row, asked.get(row["id"], ())
         )
         for row in bindings["bindings"]
+        for entity, inputs in surface.modules[row["rulespec_path"]].inputs.items()
+        if inputs
     }
 
     def from_file(module, *, rulespec_roots, entity):
-        if entity != "Child":
+        path = module.relative_to(rulespec_roots[0]).as_posix()
+        program = programs.get((path, entity))
+        if program is None:
             raise ValueError(
                 f"dense compilation could not find derived outputs for entity `{entity}`"
             )
-        return programs[module.relative_to(rulespec_roots[0]).as_posix()]
+        return program
 
     monkeypatch.setattr(
         AxiomEngine,
@@ -320,6 +379,55 @@ def test_the_money_extract_is_three_recorded_artifact_lines():
     ]
 
 
+def test_the_rsz_extract_matches_its_provenance_and_the_feed():
+    provenance = json.loads(
+        _RSZ_COMPARED.with_name(_RSZ_COMPARED.name + ".provenance.json").read_text()
+    )
+    raw = _RSZ_COMPARED.read_bytes()
+    assert sha256(raw).hexdigest() == provenance["output_sha256"]
+    lines = gzip.decompress(raw).splitlines(keepends=True)
+    assert sha256(b"".join(lines)).hexdigest() == provenance["facts_sha256"]
+    ranges = provenance["artifact_lines"]
+    assert sum(last - first + 1 for first, last in ranges) == len(lines)
+    assert len(lines) == provenance["line_count"] == 1072 + 2
+    # A feed repin fails here until the facts are extracted again.
+    resources = load_transport_spec("be")["resources"]
+    for key in ("facts_sha256", "manifest_sha256"):
+        assert provenance["source"][key] == resources["chronicle_feed"][key]
+    # The two RSZ diagnostics read these facts and no other.
+    reads = {
+        fact["aggregate_fact_key"]
+        for entry in resources["reference_inventory"]["resolved_reads"]
+        if entry["name"] in ("rsz_people_with_pay", "rsz_pay")
+        for fact in entry["operand_facts"]
+    }
+    held = {json.loads(line)["aggregate_fact_key"] for line in lines}
+    assert held == reads
+
+
+def test_the_rsz_extract_is_the_artifacts_own_lines():
+    path = os.environ.get("BE_CHRONICLE_ARTIFACT")
+    if not path:
+        pytest.skip("BE_CHRONICLE_ARTIFACT is unset; Belgian feed audit unavailable")
+    provenance = json.loads(
+        _RSZ_COMPARED.with_name(_RSZ_COMPARED.name + ".provenance.json").read_text()
+    )
+    numbers = {
+        number
+        for first, last in provenance["artifact_lines"]
+        for number in range(first, last + 1)
+    }
+    with (Path(path) / provenance["source"]["path"]).open("rb") as artifact:
+        found = [
+            line
+            for number, line in enumerate(
+                itertools.islice(artifact, max(numbers)), start=1
+            )
+            if number in numbers
+        ]
+    assert b"".join(found) == gzip.decompress(_RSZ_COMPARED.read_bytes())
+
+
 @pytest.mark.parametrize(
     "mutant",
     [
@@ -332,9 +440,9 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
     packaged, sources, store_path = fixture_inputs
     spec = deepcopy(packaged)
     resources = spec["resources"]
-    _stub_dense_programs(monkeypatch, resources["axiom_rules_bindings"])
     closure = resources["axiom_input_closure"]
     graph = resources["transport_graph"]
+    _stub_dense_programs(monkeypatch, resources["axiom_rules_bindings"], graph)
     solver = next(node for node in graph["nodes"] if node["id"] == "be.calibrate")
     solver["params"] = {"epochs": 1, "learning_rate": 0.01, "mass": "free"}
     if mutant == "drop_default":
@@ -359,7 +467,7 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         kernels=prepared.registry.kernels,
         store=store,
         sources=sources,
-        retain_populations=("be.terminal",),
+        retain_populations=("be.calibrate", "be.terminal"),
     )
     artifact = manifest.nodes[_CLOSURE_NODE].opaque_artifacts["axiom_input_closure"]
     partition = json.loads(store.load_bytes(artifact))
@@ -371,8 +479,8 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
         if row["id"] == "release_input_coverage"
     )
     modules = partition["modules"]
-    assert len(modules) == 11
-    assert sum(len(row["roots"]) for row in modules) == 170
+    assert len(modules) == 15
+    assert sum(len(row["roots"]) for row in modules) == 295
     for row in modules:
         assert sum(partition_counts(row).values()) == len(row["roots"])
         assert row["unmapped_entity"] == row["unexpected"] == []
@@ -426,8 +534,9 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
             table = tables.table(entity)
             assert set(table[f"{column}_cents"]) == {0, cents}, column
             assert set(table[column]) == {0.0, cents / 100}, column
-        # Pay stays in the donor's raw dollars until d4552 is answered.
-        assert set(people["employment_income"]) == {0, 10, 20, 30, 40, 50}
+        before = manifest.populations["be.calibrate"].table("person")
+        _check_pay(tables, before.set_index("person_id")["employment_income"])
+        _check_comparisons(manifest, store, tables)
         # The donor report reads a real frame: eleven money columns, and pay.
         money = resources["money_normalization"]["columns"]
         totals = report_be_money.frame_report(tables, money)["columns"]
@@ -444,6 +553,60 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
                 sources=sources,
                 retain_populations=(),
             )
+
+
+def _check_pay(population, donor_pay):
+    """Mapped pay is the shared map's answer on RSZ's five 2025-Q1 class counts."""
+    people = population.table("person")
+    pay = people["employment_income"].to_numpy()
+    raw = donor_pay.reindex(people["person_id"]).to_numpy()
+    assert set(raw) == {0, 10, 20, 30, 40, 50}
+    np.testing.assert_array_equal(pay == 0, raw == 0)
+    assert not set(pay) & (set(raw) - {0})
+    weights = pd.Series(
+        population.weights_for("household").values,
+        index=population.table("household")["household_id"],
+    )
+    # Annual edges: 224.1 times EUR 100, 150, 200 and 300 a day.
+    edges = [0, 22_410, 33_615, 44_820, 67_230, None]
+    counts = np.array([129_423, 1_283_577, 1_164_596, 1_013_336, 335_930], float)
+    expected = quantile_map(
+        raw,
+        weights.reindex(people["person_household_id"]).to_numpy(),
+        [
+            {"lower": lower, "upper": upper, "share": share}
+            for lower, upper, share in zip(
+                edges, edges[1:], counts / counts.sum(), strict=False
+            )
+        ],
+        interpolation={"method": "pareto", "alpha": 3.429181},
+    )
+    np.testing.assert_allclose(pay, expected, atol=0.01, rtol=0)
+    assert people["employment_income_cents"].dtype == np.int64
+    np.testing.assert_allclose(
+        people["employment_income_cents"], pay * 100, atol=0.5 + 1e-6, rtol=0
+    )
+    np.testing.assert_array_equal(people["people_with_pay"], (raw > 0).astype(int))
+
+
+def _check_comparisons(manifest, store, population):
+    """Each comparison node ran on its own rows, on the calibrated weights."""
+    people = population.table("person")
+    weights = pd.Series(
+        population.weights_for("household").values,
+        index=population.table("household")["household_id"],
+    ).reindex(people["person_household_id"])
+    for node_id, names in _COMPARISONS.items():
+        artifact = manifest.nodes[node_id].opaque_artifacts["comparison"]
+        document = json.loads(store.load_bytes(artifact))
+        assert {row["name"] for row in document["comparisons"]} == names
+        assert document["weight_kind"] == "calibrated"
+        for row in document["comparisons"]:
+            total = float(people[row["measure"]].to_numpy() @ weights.to_numpy())
+            assert row["model"] == pytest.approx(total, rel=1e-9), row["name"]
+            assert row["comparator"] > 0
+            # Profit and loss cancel in this donor, so net mixed income is zero.
+            assert (row["model"] > 0) == (row["name"] != "fpb_net_mixed_income")
 
 
 _ADULT_BANDS = ("not_enrolled", "upper_secondary", "tertiary")

@@ -23,7 +23,7 @@ import pytest
 from microcosm.build.check_run import CheckRun
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.us_runtime.battery_bindings import US_CHECK_SPECS, us_part_manifest
-from test_support.microcosm_build.us_gate_shadow import stand_in_gates
+from test_support.microcosm_build.us_tool_checks import stand_in_gates
 
 #: The part of us/checks.json the national release runs.
 NATIONAL_PART = "national"
@@ -47,12 +47,9 @@ _FULL_BUILD_ARGUMENTS: dict[str, Any] = {
     "dry_run_gates_report": None,
     "sample": None,
     "sample_receipt": None,
-    "allow_input_mass_drift": False,
-    "allow_ecps_parity_gaps": False,
-    "allow_input_coverage_gaps": False,
-    "allow_esi_premium_gaps": False,
+    "checks": "enforce",
     "allow_unpinned_feed": False,
-    "allow_qrf_tail_concentration": False,
+    "allow_unaged_dollar_targets": False,
     "selection_source_h5": None,
     "selection_source_manifest": None,
     "exact_k": None,

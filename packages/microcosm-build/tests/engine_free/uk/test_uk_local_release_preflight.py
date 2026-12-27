@@ -14,6 +14,12 @@ from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_geography_binding,
 )
+from test_support.microcosm_build.uk_local_candidate import (
+    BUILD_CHECK_PARTS,
+    good_candidate_manifest,
+    part_file_document,
+    write_build_part_files,
+)
 from test_support.paths import paths_for
 
 #: The committed register reader, kept before the autouse fixture replaces it.
@@ -44,93 +50,12 @@ def _good_candidate(tmp_path: Path) -> Path:
     h5.write_bytes(b"h5")
     import hashlib
 
-    manifest = {
-        "release_role": "dense",
-        "parameters": {
-            "release_candidate": True,
-            "epochs": 2000,
-            "n_clones": 5,
-            "skip_holdout": False,
-            "doctrine": {
-                "max_weight_ratio": 10.0,
-                "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
-                "solve_epochs": 2000,
-                "clone_count": 5,
-                "frs_vintages": ["2022_23", "2023_24", "2024_25"],
-            },
-        },
-        "releasable": True,
-        "blocked_at_f100": False,
-        "solve": {
-            "measure_resolution": {"blocks": 1},
-            "target_weight_rule_override": {},
-        },
-        "fit": {"rotated_holdout": {"n_folds": 5, "mean_holdout_loss": 0.2}},
-        "census_household_uprating": {
-            "applied": True,
-            "grains": {
-                "constituency": {"factor": 1.0335597414671631},
-                "local_authority": {"factor": 1.0335595204737118},
-            },
-            "household_cells": {
-                "applied": True,
-                "cells": 1,
-                "total_cells": 1,
-                "attempted_cells": 1,
-                "eligible_cells": 1,
-                "skipped_cells": 0,
-                "holds": [
-                    {
-                        "target_name": "ons.census.households@E14000001",
-                        "geography_level": "constituency",
-                        "from_period": 2021,
-                        "to_period": 2025,
-                        "attempted": True,
-                        "eligible": True,
-                        "applied": True,
-                        "skipped": False,
-                        "reason": "census_vintage_hold_uprated",
-                    }
-                ],
-            },
-            "tenure_cells": {
-                "applied": True,
-                "cells": 1,
-                "total_cells": 1,
-                "attempted_cells": 1,
-                "eligible_cells": 1,
-                "skipped_cells": 0,
-                "holds": [
-                    {
-                        "attempted": True,
-                        "eligible": True,
-                        "applied": True,
-                        "skipped": False,
-                        "target_name": "ons.tenure.owned_outright@E14000001",
-                        "geography_level": "constituency",
-                        "from_period": 2021,
-                        "to_period": 2025,
-                        "reason": "census_vintage_hold_uprated",
-                    }
-                ],
-            },
-        },
-        "measure_exclusions": {
-            "obr.housing_benefit": {
-                "reason": "synthetic gap",
-                "tracking": "microcosm#869",
-                "approved_by": "synthetic_reviewer",
-                "adjudication": "synthetic decision",
-                "approved_on": "2026-09-03",
-                "expires_on": "2026-10-03",
-            }
-        },
-        "identity": {"spine": {"pin_verified": True}, "ladder": {"pin_verified": True}},
-        "geography": {"assignment": synthetic_geography_binding()},
-        "outputs": {
-            "dataset": {"path": str(h5), "sha256": hashlib.sha256(b"h5").hexdigest()}
-        },
-    }
+    manifest = good_candidate_manifest(
+        dataset_path=str(h5), dataset_sha256=hashlib.sha256(b"h5").hexdigest()
+    )
+    manifest["outputs"].update(
+        write_build_part_files(candidate, stem="microcosm_uk_2024_25_local")
+    )
     (candidate / "rowwise_candidate_manifest.json").write_text(json.dumps(manifest))
     (candidate / "microcosm_uk_2024_25_local.local_gates.json").write_text(
         json.dumps(_gate_report())
@@ -611,22 +536,150 @@ def test_a_sized_run_passes_only_at_the_size_doctrine(
         assert any(needle in failure for failure in failures), failures
 
 
-def test_the_restated_size_doctrine_matches_the_ruled_one() -> None:
-    """The pre-flight restates the size doctrine rather than importing it; the
-    restatement and the doctrine module must agree (microcosm#1301)."""
+def test_the_check_file_s_size_doctrine_matches_the_ruled_one() -> None:
+    """The check file restates the size doctrine rather than reading it from
+    the doctrine module; the restatement and the module must agree
+    (microcosm#1301)."""
     from microcosm.build.uk_runtime.dataset_size import uk_size_search_bracket
     from microcosm.build.uk_runtime.local_doctrine import uk_local_size_doctrine
 
-    module = _load()
+    size = _load().ruled_parameters("uk_local_size_doctrine")
     doctrine = uk_local_size_doctrine()
-    assert module.SIZE_DOCTRINE == {key: doctrine[key] for key in module.SIZE_DOCTRINE}
-    assert module.REFIT_L2_DOCTRINE == {
+    for key in ("dataset_households", "selection_pi_hi", "baseline_pi_floor"):
+        assert size[key] == doctrine[key], key
+    assert size["refit_l2"] == {
         "lambda": doctrine["refit_l2_lambda"],
         "anchor": doctrine["refit_l2_anchor"],
         "basis": doctrine["refit_l2_basis"],
     }
     lower, upper = uk_size_search_bracket()
-    assert module.SIZE_SEARCH_BRACKET == {"lower": lower, "upper": upper}
+    assert size["selection_search_bracket"] == {"lower": lower, "upper": upper}
+
+
+def test_the_preflight_writes_the_local_release_part(tmp_path: Path) -> None:
+    """The candidate's data checks run as the ``local_release`` part, whose
+    finished results file the pre-flight writes beside the manifest, passed
+    or stopped, and each failure is named by its entry."""
+
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    module = _load()
+    candidate = _good_candidate(tmp_path)
+    assert module.check_candidate_dir(candidate, today=date(2026, 9, 4)) == []
+    results = CheckResultsV1.model_validate(
+        json.loads((candidate / "local_release.check_results.json").read_text())
+    )
+    (part,) = results.parts
+    assert (part.part, part.finished, part.stopped_at) == ("local_release", True, None)
+    assert (part.run.release_candidate, part.run.mode) == (True, "enforce")
+    assert [stage.stage for stage in part.stages] == ["local_release.final"]
+
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["solve"]["measure_resolution"]["blocks"] = 3
+    manifest_path.write_text(json.dumps(manifest))
+    failures = module.check_candidate_dir(candidate, today=date(2026, 9, 4))
+    assert failures == [
+        "[uk_local_measure_resolution] engine resolved in 3 blocks without an "
+        "exact pool representation; release posture is one block, or one block "
+        "per clone recorded exact."
+    ]
+    results = CheckResultsV1.model_validate(
+        json.loads((candidate / "local_release.check_results.json").read_text())
+    )
+    assert results.parts[0].stopped_at == "local_release.final"
+
+
+def _relist(candidate: Path, part: str, document: dict | None) -> None:
+    """Rewrite ``part``'s file as ``document`` and its listing to match, or,
+    with ``document`` None, drop the listing."""
+
+    import hashlib
+
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    key = f"{part}_check_results"
+    if document is None:
+        del manifest["outputs"][key]
+    else:
+        content = json.dumps(document).encode("utf-8")
+        Path(manifest["outputs"][key]["path"]).write_bytes(content)
+        manifest["outputs"][key]["sha256"] = hashlib.sha256(content).hexdigest()
+        manifest["outputs"][key]["bytes"] = len(content)
+    manifest_path.write_text(json.dumps(manifest))
+
+
+def _overwrite_without_relisting(candidate: Path, part: str) -> None:
+    manifest = json.loads((candidate / "rowwise_candidate_manifest.json").read_text())
+    Path(manifest["outputs"][f"{part}_check_results"]["path"]).write_text("{}")
+
+
+def _misrecord_size(candidate: Path, part: str) -> None:
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"][f"{part}_check_results"]["bytes"] += 1
+    manifest_path.write_text(json.dumps(manifest))
+
+
+#: One case for each way a build part file fails the pre-flight: what is done
+#: to the candidate, and the failure it names.
+_PART_FILE_FAILURES = {
+    "not_listed": (
+        lambda candidate: _relist(candidate, "local", None),
+        "outputs.local_check_results is missing: the local part file is not listed.",
+    ),
+    "changed_since_listed": (
+        lambda candidate: _overwrite_without_relisting(candidate, "calibration"),
+        "calibration part file digest does not match "
+        "outputs.calibration_check_results.sha256.",
+    ),
+    "size_misrecorded": (
+        lambda candidate: _misrecord_size(candidate, "national"),
+        "national part file size does not match outputs.national_check_results.bytes.",
+    ),
+    "stopped": (
+        lambda candidate: _relist(
+            candidate,
+            "national",
+            part_file_document("national", stopped_at="national.preflight"),
+        ),
+        "national part stopped at stage 'national.preflight'.",
+    ),
+    "not_a_release_candidate": (
+        lambda candidate: _relist(
+            candidate, "local", part_file_document("local", release_candidate=False)
+        ),
+        "local part did not run as a release candidate.",
+    ),
+    "skipped": (
+        lambda candidate: _relist(
+            candidate,
+            "local_diagnostic",
+            part_file_document("local_diagnostic", mode="skip"),
+        ),
+        "local_diagnostic part's checks were skipped.",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    list(_PART_FILE_FAILURES.values()),
+    ids=list(_PART_FILE_FAILURES),
+)
+def test_preflight_reads_the_part_files(tmp_path: Path, change, message) -> None:
+    """The build's four part files, listed in the manifest with their
+    digests, each finished as a release candidate with every stage passed."""
+
+    module = _load()
+    candidate = _good_candidate(tmp_path)
+    manifest = json.loads((candidate / "rowwise_candidate_manifest.json").read_text())
+    assert {f"{part}_check_results" for part in BUILD_CHECK_PARTS} <= set(
+        manifest["outputs"]
+    )
+    change(candidate)
+    failures = module.check_candidate_dir(candidate, today=date(2026, 9, 4))
+    assert message in failures, failures
 
 
 def test_an_unsized_run_carries_no_refit_penalty(tmp_path: Path) -> None:
@@ -644,48 +697,74 @@ def _assignment(manifest: dict) -> dict:
     return manifest["geography"]["assignment"]
 
 
+#: The household base geography check's entry in the candidate's part
+#: (2.1 · 1's check ``uk_household_base_geography`` at the doctrine's K = 5,
+#: 2.1 · 2), and the lead of its refusal.
+_GEOGRAPHY_ENTRY = "[uk_local_household_base_geography] "
+_LOCAL_GEOGRAPHY_LEAD = (
+    "a local-area release builds only on a spine of K = 5 geographic clones "
+    "whose geography binding is a release's (microcosm#931); "
+)
+
+
+def _binding_fails(failure: str) -> str:
+    """The pre-flight's line for a binding that fails one field."""
+    return (
+        f"{_GEOGRAPHY_ENTRY}{_LOCAL_GEOGRAPHY_LEAD}the spine sidecar's binding "
+        f"fails: {failure}."
+    )
+
+
 @pytest.mark.parametrize(
     "mutate, needle",
     [
         (
             lambda m: _assignment(m).__setitem__("assignment", "legacy"),
-            "geography.assignment.assignment is not 'atomic'.",
+            _binding_fails("assignment is not 'atomic'"),
         ),
         (
             lambda m: _assignment(m).__setitem__("identity", "household_id"),
-            "geography.assignment.identity is not 'geography_household_key'.",
+            _binding_fails("identity is not 'geography_household_key'"),
         ),
         (
             lambda m: _assignment(m).__setitem__("definition_sha256", "F" * 64),
-            "geography.assignment.definition_sha256 is not a SHA-256 hex digest.",
+            _binding_fails("definition_sha256 is not a SHA-256 hex digest"),
         ),
         (
             lambda m: _assignment(m)["support_pins"][
                 "uk_ni_data_zone_2021"
             ].__setitem__("sha256", "9" * 64),
-            "geography.assignment.support_pins.uk_ni_data_zone_2021 is not the "
-            "registered conditioned support.",
+            _binding_fails(
+                "support_pins.uk_ni_data_zone_2021 is not the registered "
+                "conditioned support"
+            ),
         ),
         (
             lambda m: _assignment(m)["support_pins"][
                 "uk_ew_output_area_2021"
             ].__setitem__("size_bytes", 1),
-            "geography.assignment.support_pins.uk_ew_output_area_2021 is not the "
-            "registered conditioned support.",
+            _binding_fails(
+                "support_pins.uk_ew_output_area_2021 is not the registered "
+                "conditioned support"
+            ),
         ),
         (
             lambda m: _assignment(m)["support_pins"].__setitem__(
                 "uk_other_area_2021", {"sha256": "9" * 64, "size_bytes": 1}
             ),
-            "geography.assignment.support_pins names a system the register does not.",
+            _binding_fails("support_pins names a system the register does not"),
         ),
         (
             lambda m: _assignment(m).__setitem__("geographic_clone_count", 7),
-            "geography.assignment.geographic_clone_count is not K = 5.",
+            _binding_fails("geographic_clone_count is not K = 5"),
         ),
         (
             lambda m: m.pop("geography"),
-            "geography.assignment.assignment is not 'atomic'.",
+            _GEOGRAPHY_ENTRY
+            + _LOCAL_GEOGRAPHY_LEAD
+            + "the spine sidecar records no geography binding (a spine that "
+            "runs no area draw writes none), and its geographic_clone_count is "
+            "not K = 5.",
         ),
     ],
 )
@@ -698,7 +777,8 @@ def test_preflight_requires_a_release_geography_binding(
     lists, at the doctrine's 5 clones. The pre-flight refuses the legacy law,
     another identity or digest, a pin that is not the register's or a system
     it does not list, another K and a manifest with no binding, naming the
-    field and never its value."""
+    field and never its value, as the failed entry
+    ``uk_local_household_base_geography`` (2.1 · 2)."""
     candidate = _good_candidate(tmp_path)
     path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(path.read_text())
@@ -723,7 +803,7 @@ def test_preflight_holds_the_binding_and_the_run_to_one_clone_count(
     _assignment(manifest)["geographic_clone_count"] = 7
     path.write_text(json.dumps(manifest))
     failures = _load().check_candidate_dir(candidate, today=date(2026, 9, 4))
-    assert "geography.assignment.geographic_clone_count is not K = 5." in failures
+    assert _binding_fails("geographic_clone_count is not K = 5") in failures
     assert any("n_clones=7" in line for line in failures), failures
 
 
@@ -745,7 +825,10 @@ def test_preflight_refuses_the_base_support_register(
         return module.check_candidate_dir(candidate, today=date(2026, 9, 4))
 
     base = failures_with("base", _REAL_REGISTER())
-    assert len([line for line in base if "support_pins" in line]) == 3, base
+    # One entry's message names every failure (2.1 · 2).
+    (refused,) = [line for line in base if "support_pins" in line]
+    assert refused.startswith(_GEOGRAPHY_ENTRY + _LOCAL_GEOGRAPHY_LEAD), base
+    assert refused.count("support_pins.") == 3, base
     assert failures_with("conditioned", _REAL_REGISTER(conditioned=True)) == []
 
 
@@ -756,8 +839,8 @@ def test_preflight_reads_the_committed_support_register(
     monkeypatch.setattr(country_adapter, "uk_atomic_support_register", _REAL_REGISTER)
     candidate = _good_candidate(tmp_path)
     failures = _load().check_candidate_dir(candidate, today=date(2026, 9, 4))
-    refused = [line for line in failures if "support_pins" in line]
-    assert len(refused) == 3, failures
+    (refused,) = [line for line in failures if "support_pins" in line]
+    assert refused.count("support_pins.") == 3, failures
     register = _REAL_REGISTER(conditioned=True)
     assert set(register) == set(synthetic_geography_binding()["support_pins"])
     assert all(

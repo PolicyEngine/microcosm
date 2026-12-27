@@ -21,9 +21,10 @@ def uk_part_ids(part: str) -> tuple[str, ...]:
 def uk_conditions_holding(gates) -> dict[str, bool]:
     """Every condition ``gates`` uses, stated as holding, so every entry
     applies: the conditions a run over the whole of ``uk/checks.json``
-    states. Only the entries of stage ``calibration.household_base`` apply
-    under one (``uk_national_role``, 2.1 · 1); a run states every condition
-    its manifest uses, whichever stages it runs."""
+    states. The household-base entries apply under ``uk_national_role``
+    (2.1 · 1) and the local fit entries under ``uk_local_targets_selected``;
+    a run states every condition its manifest uses, whichever stages it
+    runs."""
 
     return {
         entry.applies_when.condition: True
@@ -33,7 +34,8 @@ def uk_conditions_holding(gates) -> dict[str, bool]:
 
 
 def evaluate_uk_end_stages(gates, context, *, registry):
-    """Evaluate every ``.end`` stage of a UK manifest with one context.
+    """Evaluate every ``.end`` stage of a UK manifest with one context, with
+    every condition true.
 
     Returns one report holding their outcomes in declared order: the
     entries of ``calibration.end``, ``national.end``, ``local.end`` and

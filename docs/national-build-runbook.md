@@ -191,26 +191,136 @@ the build Mac is busy, short of disk or asleep. The container:
   certificate authorities that certifi and Debian distrust (an upgraded CA
   store, a hash-pinned pip, uv 0.13.4 and a certifi floor), as the US image
   does;
-- keeps the work directory, with its inputs and every step's outputs, on the
-  Modal volume `tools/modal_uk_cut.py` names, so a rerun resumes.
+- keeps the work directory on the Modal volume `microcosm-uk-cuts`, so a
+  rerun resumes: the verified inputs in `inputs/`, the survey archives they
+  were taken from in the download cache `cache/`, and every step's outputs in
+  the build folder.
 
-**Processing UK Data Service microdata on Modal needs the data owners'
-agreement before first use.** Three things move to Modal with a run:
+Anthony Volk decided on 2026-12-24 that our terms for these files cover
+Modal. Only people who may read the UK survey files may open the licensed
+inputs and what is built from them, so the command runs only in the Modal
+environment `microcosm-uk`: a part of the workspace with its own apps, logs,
+secrets and volumes, which only the people named in it can open. It refuses a
+launch without `--env microcosm-uk`, and sends that launch no token. Three
+things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
-  workspace secret keeps it.
-- The licensed inputs and every output, on that volume,
-  which anyone in the Modal workspace can read. Only a workspace or
-  environment restricted to licensed users may hold it.
-- The app and its image, built from the pushed commit.
+  secret keeps it.
+- The licensed inputs, the archives they come from, and every output, on the
+  volume in that environment.
+- The app and its image, built from the pushed commit. The app and its logs
+  are in that environment.
 
-Planning contacts no Modal service and sends nothing. `modal run` creates
-the app before its entry point can refuse, so the token is attached only
-when `MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
+**Making the environment.** A workspace owner or manager makes it once, open
+to nobody, then names each person who may read the UK survey files, as they
+are named in the workspace:
+
+```bash
+modal environment create --restricted --default-role no-access microcosm-uk
+modal environment roles update microcosm-uk <workspace member> --role contributor  # each person
+modal environment roles list microcosm-uk                                          # the list
+```
+
+The workspace's owners and managers can open every environment, whatever its
+list says, so each of them must be a person who may read the UK files too.
+Compare the list with the people who may read
+`policyengine/policyengine-uk-data-private` on Hugging Face whenever someone
+joins or leaves either.
+
+**Time and price.** The container has 8 cores and no more, 96 GiB of memory
+and up to 24 hours, on a machine Modal does not interrupt, which Modal bills at
+three times its usual price: $3.43 an hour at its list prices, and at most $82
+for one launch. Memory above 96 GiB is billed as it is used, at about $0.024 a
+GiB an hour. The plan prints these figures. A UK national build took about 3
+hours on a 32 GB Mac (2.5 without its score and certification, 19 December
+2026), and Modal took 2.2 to 3.9 times a Mac's time on US stages, so expect
+about 6.6 to 11.7 hours, about $23 to $40. No UK build has run on Modal yet.
+
+Before the build starts, the container checks that a file on the volume can be
+locked, a folder there renamed, a file there replaced by renaming another over
+it, and an HDF5 file there written and read back, as the build does there. If
+one fails, or the check does not end within 10 minutes, it builds nothing, and
+exits 74.
+
+Planning contacts no Modal service and sends nothing. `modal run` creates the
+app before its entry point can refuse, so the token is attached only when
+`MICROCOSM_UK_CUT_MODAL_RUN=1` is set and the launch names `--env
+microcosm-uk`:
 
 ```bash
 python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+```
+
+`--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
+build, as on a Mac.
+
+**When the build reaches its time limit.** The build gets 23.5 of the
+container's 24 hours. Then the container sends SIGTERM to the build's process
+group, gives its steps up to a minute to record their end, and sends SIGKILL
+to what is left. It prints in its own log (`modal app logs --env microcosm-uk
+<app ID>`) the launch that goes on, saves the volume, and exits 75. The
+telemetry emitter runs in a session of its own and ends by itself once the
+build has. The launch it prints has the option the step left unfinished needs
+(`--retry-spine`, `--retry-national` or `--re-resolve-reference`), or none for
+a step that starts again by itself. A step an earlier launch left marked
+running counts only when this launch was given its option and did not run
+the step: then that option is passed on. A stop while the certify step assembles
+the release prints first what it had assembled: the release folder
+`releases/microcosm-uk-2024-25-national` and the calibration weights in
+`artifacts/`, as they exist, each as a path on the volume. Certification
+refuses to write over them. The volume is a version 1 volume, on which
+`modal volume cp -r` fails, so copy each to a new folder on the Mac, and
+delete it from the volume only once the copy has succeeded. Then launch as
+printed:
+
+```bash
+mkdir <local folder>
+modal volume get --env microcosm-uk microcosm-uk-cuts <printed path> <local folder> \
+  && modal volume rm --env microcosm-uk -r microcosm-uk-cuts <printed path>
+```
+
+**At the end.** The volume keeps the licensed inputs, the archives in
+`cache/` and the build until someone deletes them. Once the build is
+certified, and uploaded if you passed `--publish`:
+
+1. Copy back what upload reads, the release folder and `artifacts/`, and the
+   build's record: `build/`, with the checks' results and the certification
+   record, `diagnostics/`, with the stage-1 comparison, `logs/`, `state.json`,
+   `build_record.json`, `assemble_summary.json` and `cut_receipt.json`. The
+   rest of the build folder stays behind: the comparison build in
+   `reference/`, the spine with its checkpoints (about 13 GB), and the
+   attempts set aside. `modal volume get` names each file after the path
+   below the build folder, and writes into the destination only when it is a
+   folder that exists; it refuses to write over a file already there, and
+   says so for an item the build did not write:
+
+   ```bash
+   build=cuts/<label>-<sha9>
+   mkdir -p ~/microcosm-uk-work/$build
+   for item in releases artifacts build diagnostics logs state.json build_record.json assemble_summary.json cut_receipt.json; do
+     modal volume get --env microcosm-uk microcosm-uk-cuts $build/$item ~/microcosm-uk-work/$build
+   done
+   ```
+
+2. Check the copies: compare the SHA-256 of each file that the release
+   folder's `release_manifest.json` lists (`shasum -a 256`) with the one it
+   records, then run the upload preflight on the copy (step 2).
+3. Only then delete the build folder from the volume:
+   `modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>`.
+   Each launch at another commit or with another label made a build folder of
+   its own beside it, with its own spine and comparison build: list them with
+   `modal volume ls --env microcosm-uk microcosm-uk-cuts cuts`, and delete
+   each one no longer needed the same way. The verified inputs in `inputs/`
+   and the survey archives in `cache/` can stay there for the next build.
+   When none is planned, delete `cuts`, `inputs` and `cache` the same way
+   (`modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts`, then
+   `inputs` and `cache`), so no licensed file is left on Modal.
+
+Read a run's receipt:
+
+```bash
+modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 ```
 
 #### UK inputs
@@ -368,7 +478,7 @@ certifies the build and runs both preflights, then packs the evidence. See
 | --- | --- | --- |
 | OS | Linux or macOS | the driver uses GNU or BSD `stat` and `df -P` |
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
-| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (12 GiB at 2,000-household batches with its interim figures) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
+| Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (9.4 GiB at 2,000-household batches: 5.4 GiB and 4.0 GiB, each measured plus 25%) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
 | Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
 | Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
 | Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |
@@ -904,18 +1014,34 @@ uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It refuses a host that may use less than 72 GiB of memory before it fetches
-anything (`--min-memory-gib` lowers that floor). The figure is the machine's
-physical memory, or a container's or control group's limit where that is
-lower, and the check says which. The spine build holds the same floor
-itself. It fetches every input but
+It refuses a host that may use less than 58 GiB of memory before it fetches
+anything (`--min-memory-gib` lowers that floor). The host's figure is the
+machine's physical memory, or a container's or control group's limit where that
+is lower, and the check says which. The spine build holds the same floor
+itself. The floor is the largest memory that a measured build of the same
+recipe recorded, plus 10%, rounded up (`spine_memory_floor.py`). It fetches every input but
 the Chronicle artifact, the two older FRS years' UKDS zips among them, and
 passes each year's tab directory to the spine (`--frs-years`, one
 `--frs-raw-dir VINTAGE=PATH` per older year), then checks the checkout, the environment, the
 registers' expiry dates, the memory floor again and 400 GB of free disk
-(`--min-free-gb` changes it). It needs no emitter, comparison build or upload
-access, and its telemetry stays local. It builds the spine as a release
-candidate at the local recipe, three FRS years at 5 copies, and writes:
+(`--min-free-gb` changes it). It needs no comparison build or upload access.
+Its staged run files stay on this machine (`--staging-local-only`), but the
+spine build sends its telemetry to the collector when `microcosm-emitter` is
+installed. Without a working emitter it builds all the same and sends nothing.
+To make it refuse instead, set the variable in the same shell before the
+command:
+
+```bash
+export MICROCOSM_TELEMETRY_REQUIRED=1
+```
+
+The spine build then stops, once the inputs are fetched and before it reads
+any, when the emitter is missing, too old or doesn't start
+([the setting](orrery-publication.md)). The setting can't tell whether the
+collector accepts the emitter's sign-in, for which the emitter uses the Hugging
+Face login: look for the build's run in the collector soon after it starts. The
+command builds the spine as a release candidate at the local recipe, three FRS
+years at 5 copies, and writes:
 
 | Path | Contents |
 | --- | --- |
@@ -949,13 +1075,19 @@ declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
 
-These figures are for the one-year spine at 15 copies; the first pooled
-spine at 5 copies measures its own, and the memory floor stays 72 GiB until
-it does. The first full-sample spine at 15 copies (24 November 2026) peaked at 68.4
-GiB of memory, its stage nodes took 2.7 hours in all, and its H5 is 6.9 GB:
-build it on a machine with more than 64 GiB of memory, and 96 GiB or more
-leaves room for the rest of the system. The step figures record each
-build's own.
+The memory floor comes from the full-sample spine of 9 December 2026, of three
+FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2
+GiB of resident memory, in `hmrc_spi_income_spine`; its steps took 134 minutes
+in all, and its H5 is 6.6 GB. Its record is `stage_profile.json` in
+`spines/k5-pooled-f86cbdca4/` of `policyengine/microcosm-uk-build-inputs`.
+
+A machine at the 58 GiB floor has about 6 GiB left for everything else at that
+peak, so 96 GiB or more is safer. The peak leaves out memory swapped to disk,
+and the code and the SPI file that step reads have changed since. Another
+recipe can need more: a spine of one survey year at 15 copies peaked at 68.4
+GiB on 24 November 2026, on older code. A spine of more survey years or more
+copies than the measured one isn't refused for it, but the build says which
+recipe its floor was measured on. The step figures record each build's own.
 
 ### When the national build moves to a newer policyengine-uk first
 

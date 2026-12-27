@@ -236,9 +236,10 @@ like any other. Re-stage a finished run directory with
 `tools/stage_uk_rowwise_candidate.py`.
 See [docs/uk-staging-operations.md](docs/uk-staging-operations.md).
 
-A build folder of any release, as the US national, US local-area and UK
-builders write it (`<out>/releases/<release>/`), is staged as one bundle
-with `microcosm-stage-release-build`:
+A verified build folder of any release, as the US national, US local-area
+and UK builders write it (`<out>/releases/<release>/`) and
+`microcosm-verify-release-build` verifies it, is staged as one bundle with
+`microcosm-stage-release-build`:
 
 ```bash
 uv run microcosm-stage-release-build <out>/releases/<release> \
@@ -246,20 +247,26 @@ uv run microcosm-stage-release-build <out>/releases/<release> \
 ```
 
 It hands every file the folder's release manifest lists, with its role, to a
-short-lived emitter of its own, under `staged/<run ID>/` (the run ID is the
-build's name unless `--run-id` names another) in the release's
-`staged_bundle_repo`, or the repository `--repo-id` names. No check runs, and
-the build folder is never written: `staged_manifest.json`, `sha256sums.txt`
-and the delivery record `staged_dataset.json` go to `<out>/staged/<run ID>/`
-(or `--sidecar-dir`). The emitter uploads with the machine's Hugging Face
+short-lived emitter of its own, under `staged/<run ID>/` in the release's
+`staged_bundle_repo`, or the repository `--repo-id` names. A folder whose
+release manifest lists no `verification_report.json` is refused. The run ID
+is `<build>-v<verified_at>` (the report's verification time as
+`YYYYMMDDTHHMMSSZ`) unless `--run-id` names another, and the bundle carries
+the report and its `check_results.json`. No check runs, and the build folder
+is never written: `staged_manifest.json`, `sha256sums.txt` and the delivery
+record `staged_dataset.json` go to `<out>/staged/<run ID>/` (or
+`--sidecar-dir`). The emitter uploads with the machine's Hugging Face
 credential, which must be able to write the destination; the command checks
-that first. Fetch a staged bundle of any release, checking every digest, with
+that first. Every staged bundle records when it expires, 30 days after it
+was staged, and a daily job deletes expired bundles: see
+[docs/staged-bundles.md](docs/staged-bundles.md). Fetch a staged bundle of
+any release, checking every digest, with
 `tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
 (`--repo-id` names the repository directly).
 
-See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the measured memory,
-disk, and CPU footprint of developing and building locally (and what to budget
-on a build machine — RAM is the binding constraint).
+See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the memory that each
+US build needs, which builds fit a 16, 32, 64 or 128 GB machine, and the
+setting that changes how much of the machine's memory a build plans to use.
 
 ## Release-gate preflight
 
@@ -574,12 +581,12 @@ districts whose calibrated ESS is below a quarter of their design-weight ESS
 (`--district-ess-floor`); a floor of 0 turns its check off. At the release's
 ACS share of 0.5, the unpenalized release solve leaves 15-24 districts below a
 quarter across its full-surface and two holdout solves, and every
-chi-square-penalized solve leaves none (microcosm#1078). By default the gate
-is report-only: it passes, and records what it measured in `gate_summary.json`,
-the build manifest's `gates` and the reviewed limitation
-`district_effective_sample_size_gate`. With `--district-ess-gate-blocking`, a
-failing gate stops finalize, and package refuses a gate report that finalize
-did not block on at the same floors. When the calibration summary records the
+chi-square-penalized solve leaves none (microcosm#1078). The gate is
+report-only: it passes, and records what it measured in `gate_summary.json`,
+the build manifest's `gates`, the reviewed limitation
+`district_effective_sample_size_gate` and the check results, whose entry also
+carries the effective sample sizes by state and district that the comparison
+with the release's current build reads. When the calibration summary records the
 districts' Kish ESS over distinct source households, the gate also reports
 both floors on it (`distinct_households`) and the limitation says what it
 found; that report never changes whether the gate passes.
@@ -959,12 +966,15 @@ declaring a range.
 
 US exact-k ladder builds are builds of the national release. Run
 `tools/build_us_exact_k_ladder_release.py`. Its config records SHA-256
-hashes of the earlier release's target names and of its target values as
+hashes of the current build's target names and of its target values as
 `targets.target_names_sha256` and `targets.target_values_sha256`, copied from
-`target_surface.names_sha256` and `values_sha256` in that release's
-`calibration_diagnostics.json`; the launcher refuses that file, and the build
-refuses its own target set, when either hash differs. The full target-set
-hash is not compared. The launcher runs the national builder,
+`target_surface.names_sha256` and `values_sha256` in that build's
+`calibration_diagnostics.json`; the build refuses its own target set when
+either hash differs. The full target-set hash is not compared. The launcher
+reads no diagnostics file: the build is compared with the current build at
+promotion, and a config that still names `targets.incumbent_diagnostics` or
+`targets.incumbent_diagnostics_sha256` is refused. The launcher runs the
+national builder,
 which writes the build's own files to `<out>/build/`, and records in
 `package_result.json` the release, the build, its directory, the release
 directory certification places it in, `<out>/releases/microcosm-us-2024-national/`,

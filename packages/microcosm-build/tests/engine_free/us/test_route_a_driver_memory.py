@@ -318,6 +318,7 @@ def _run_check(
         "CERTIFY_ONLY": "0",
         "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": "1",
+        "ROUTE_A_CHECKS": "enforce",
         "MODE": "run",
         "REBUILD": "0",
         **settings,
@@ -337,6 +338,9 @@ def _run_check(
     [
         ({}, ["base", "release-dry-run", "release"]),
         ({"ROUTE_A_DRY_RUN": "0"}, ["base", "release"]),
+        # The dry run runs only when the run enforces its checks.
+        ({"ROUTE_A_CHECKS": "report"}, ["base", "release"]),
+        ({"ROUTE_A_CHECKS": "skip"}, ["base", "release"]),
         ({"ROUTE_A_CERTIFY": "1"}, ["base", "release-dry-run", "release", "certify"]),
         ({"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}, ["certify"]),
         ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["probe"]),
