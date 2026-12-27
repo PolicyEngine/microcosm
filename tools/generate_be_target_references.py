@@ -1093,6 +1093,15 @@ _MONEY_NOTES = (
     "public_pension_income is dropped at CREATE and isn't declared (choice M11, "
     "card d4553)."
 )
+# Who tells the rules what self-employed people earn. With the draw of main work on,
+# nobody does yet: both gross-income inputs default to zero (be.work.no_self_employment).
+_MONEY_SELF_ROUTE = (
+    "be.encode.work passes the two self-employment columns to the contribution and "
+    "tax rules, and FPB net mixed income is compared with their sum."
+    if SELF_STATUS == SELF_PARKED
+    else "No rule reads the two self-employment columns: the rules' gross-income "
+    "inputs default to zero, and FPB net mixed income is compared with that zero."
+)
 MONEY_TEXT = {
     "description": f"{MONEY_STATUS}. The donor's unmapped money columns, "
     "converted once to euros at Eurostat's 2024 average (choice 19) and stated "
@@ -1103,9 +1112,7 @@ MONEY_TEXT = {
     "status": f"{MONEY_STATUS}: the Belgium session decided every choice here "
     "except pay, after an independent review (choices 10, 18 to 20, M4 and M6 to "
     "M15). Max decided pay on 2026-12-23 (d4552). be.money.normalize reads this file "
-    "after calibration. No target or export reads its output. be.encode.work passes "
-    "the two self-employment columns to the contribution and tax rules, and FPB net "
-    "mixed income is compared with their sum.",
+    f"after calibration. No target or export reads its output. {_MONEY_SELF_ROUTE}",
     "notes": f"{MONEY_STATUS}. " + _MONEY_NOTES,
 }
 MONEY_HOLD_FIXED_TEXT = {
@@ -3534,8 +3541,16 @@ def holdout_references(inventory, pairs):
             "BE-MC3",
             "FPB household net mixed income, 2025",
             "be.money.normalize converts and ages the two parts, non-farm and farm "
-            "profit (choices 10, 20 and M4). be.encode.work adds them, and "
-            "be.evidence.work_income_holdouts compares the total. FPB "
+            "profit (choices 10, 20 and M4). "
+            + (
+                "be.encode.work adds them, and "
+                "be.evidence.work_income_holdouts compares the total. "
+                if SELF_STATUS == SELF_PARKED
+                else "Neither part reaches the rules while a Belgian draw says who is "
+                "self-employed and nothing says what they earn, so "
+                "be.evidence.work_income_holdouts compares zero. "
+            )
+            + "FPB "
             "gross wages grew 3.1993% and its mixed income 8.6046%. From an equal "
             "2024 base, the wage-indexed 2025 level is 4.98% below the "
             "mixed-income-indexed one. No comparison of real donor totals has "
