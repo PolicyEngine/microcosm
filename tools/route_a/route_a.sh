@@ -247,8 +247,9 @@ fi
 # 1 stops after the base, the base preflight and the release config, before
 # the multi-day release, so the operator can dry-run the release's gates on
 # this base (tools/dry_run_us_release_gates.py, microcosm#1042; ruled for the
-# next national build on 17 Nov 2026). Rerun with 0 to continue: accepted
-# stages are kept.
+# next national build on 17 Nov 2026). With the dense build accepted, it
+# stops in the same way before the sparse release, after its own dry run,
+# and sets nothing aside. Rerun with 0 to continue: accepted stages are kept.
 : "${STOP_BEFORE_RELEASE:=0}"
 case "$STOP_BEFORE_RELEASE" in 0|1) ;; *) echo "STOP_BEFORE_RELEASE must be 0 or 1" >&2; exit 64 ;; esac
 # 1, the default, dry-runs the release's gates on the fresh base as a stage
@@ -1358,8 +1359,8 @@ log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
 release_will_run() { [ "$REBUILD" = 1 ] || stage_will_start release "0 $BUILT_FAILED_GATES_RC"; }
 # The sparse release is kept only for the dense build and the sparse settings
-# it was configured with, which the driver records beside it as it
-# configures it ($RUN/sparse-release.settings); with others, the run builds it
+# it was started with, which the driver records beside it as it
+# starts it ($RUN/sparse-release.settings); with others, the run builds it
 # again and keeps the dense build.
 sparse_settings() {
   printf 'households=%s max_weight_ratio=%s target_loss_multipliers=%s\n' \
@@ -2037,9 +2038,11 @@ DENSE_REL_OUT=$REL_OUT
 DENSE_REL_CKPT=$REL_CKPT
 DENSE_REL_RC=$REL_RC
 DENSE_BUILD_FAILED_GATES=$BUILD_FAILED_GATES
-DENSE_DRY_RUN=$(dry_run_outcome release-dry-run)
+# What checked the dense release's settings as it started, as the sample
+# hand-over reports it; a dry run left on disk only when nothing was recorded.
+DENSE_DRY_RUN=$(cat "$RUN/release-dry-run.result" 2>/dev/null || dry_run_outcome release-dry-run)
 # 0 when the sparse release was built from this dense build with these
-# sparse settings, as the driver recorded when it configured it.
+# sparse settings, as the driver recorded when it started it.
 sparse_release_built_from_these() {
   grep -qxF "dense_build=$DENSE_RID" "$RUN/sparse-release.settings" 2>/dev/null \
     && grep -qxF "sparse_settings=$(sparse_settings)" "$RUN/sparse-release.settings" 2>/dev/null
@@ -2076,51 +2079,11 @@ if [ "$MODE" != probe ]; then
       SPARSE_CHECKED=$(printf '%s\n' "$SPARSE_CHECKED" | sed -n 2p)
       log "SPARSE_TARGET_LOSS_MULTIPLIERS: names checked against ${SPARSE_CHECKED:-nothing: the dense build has no calibration diagnostics rows}"
     fi
-    # A sparse build made for other sparse settings, or from another dense
-    # build, is set aside with every stage that read it, and stays on disk
-    # under its build ID; the dense build is kept. Without such a build, a
-    # stage on disk that reads a build read another one than this sparse
-    # release makes (a run an earlier driver certified on its dense build),
-    # so it is set aside as well.
-    SPARSE_SET_ASIDE_STAGES="probe-sample probe certify preflight-release publisher-preflight"
-    if [ "$SPARSE_STALE" = 1 ]; then
-      SPARSE_SET_ASIDE_STAGES="sparse-release $SPARSE_SET_ASIDE_STAGES"
-      OLD_SPARSE_RID=$(accepted_release_id sparse-release 2>/dev/null) || OLD_SPARSE_RID="of unknown ID"
-    fi
-    aside=set-aside-$(date +%s)
-    aside_count=0
-    while [ -e "$RUN/sparse-release-sup.$aside" ] || [ -e "$RUN/certify-sup.$aside" ]; do
-      aside_count=$((aside_count + 1))
-      aside=set-aside-$(date +%s)-$aside_count
-    done
-    # Every earlier supervisor is waited for before anything moves, so a run
-    # stopped while it waits leaves the earlier sparse build's stages
-    # together, and the next run sets them aside as this one would.
-    for stage in $SPARSE_SET_ASIDE_STAGES; do wait_prior_supervisor "$stage"; done
-    set_aside=
-    for stage in $SPARSE_SET_ASIDE_STAGES; do
-      if [ -e "$RUN/$stage-sup" ]; then
-        mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
-      fi
-    done
-    if [ -e "$RUN/probe" ]; then mv "$RUN/probe" "$RUN/probe.$aside"; set_aside="$set_aside probe"; fi
-    for hand_off in ROUTE_A_BUILT.json ROUTE_A_DONE.json ROUTE_A_BLOCKED.json; do
-      if [ -e "$RUN_ROOT/$hand_off" ]; then
-        mv "$RUN_ROOT/$hand_off" "$RUN/$hand_off.$aside"; set_aside="$set_aside $hand_off"
-      fi
-    done
-    if [ "$SPARSE_STALE" = 1 ]; then
-      log "sparse release: the sparse build $OLD_SPARSE_RID was made for other sparse settings or from another dense build than these; set aside$set_aside (.$aside); the sparse release builds again"
-    elif [ -n "$set_aside" ]; then
-      log "sparse release: set aside$set_aside (.$aside), which read another build than the sparse build this run makes"
-    fi
     RID=$(new_release_id)
     REL_OUT=$RUN/sparse-$SPARSE_HOUSEHOLDS-out/$RID
     REL_CKPT=$RUN/sparse-$SPARSE_HOUSEHOLDS-checkpoints
     release_command sparse
     write_config sparse-release 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
-    printf 'dense_build=%s\nsparse_settings=%s\n' "$DENSE_RID" "$(sparse_settings)" > "$RUN/sparse-release.settings" \
-      || fail "could not record the sparse release's settings in $RUN/sparse-release.settings"
     if [ ! -e "$REL_CKPT/target_frame_checkpoint.h5" ]; then
       link_target_frame "$DENSE_REL_CKPT/target_frame_checkpoint.h5" "$REL_CKPT" "sparse release" \
         || log "sparse release checkpoint: the dense release left no target frame ($DENSE_REL_CKPT/target_frame_checkpoint.h5); the sparse release compiles its targets"
@@ -2151,6 +2114,50 @@ if [ "$MODE" != probe ]; then
       echo "STOPPED $(date '+%F %T'): STOP_BEFORE_RELEASE=1; sparse release config $RUN/sparse-release-config.json" > "$RUN/sparse-release.STOPPED"
       exit 0
     fi
+    # Only now that the sparse release starts: a sparse build made for other
+    # sparse settings, or from another dense build, is set aside with every
+    # stage that read it and this run's hand-off files, and stays on disk
+    # under its build ID; the dense build is kept. Without such a build, a
+    # stage on disk that reads a build read another one than this sparse
+    # release makes (a run stopped while it set an earlier sparse build
+    # aside), so it is set aside as well. A hand-off file another commit's
+    # run wrote in RUN_ROOT stays.
+    SPARSE_SET_ASIDE_STAGES="probe-sample probe certify preflight-release publisher-preflight"
+    if [ "$SPARSE_STALE" = 1 ]; then
+      SPARSE_SET_ASIDE_STAGES="sparse-release $SPARSE_SET_ASIDE_STAGES"
+      OLD_SPARSE_RID=$(accepted_release_id sparse-release 2>/dev/null) || OLD_SPARSE_RID="of unknown ID"
+    fi
+    aside=set-aside-$(date +%s)
+    aside_count=0
+    while [ -e "$RUN/sparse-release-sup.$aside" ] || [ -e "$RUN/certify-sup.$aside" ]; do
+      aside_count=$((aside_count + 1))
+      aside=set-aside-$(date +%s)-$aside_count
+    done
+    # Every earlier supervisor is waited for before anything moves, so a run
+    # stopped while it waits leaves the earlier sparse build's stages
+    # together, and the next run sets them aside as this one would.
+    for stage in $SPARSE_SET_ASIDE_STAGES; do wait_prior_supervisor "$stage"; done
+    set_aside=
+    for stage in $SPARSE_SET_ASIDE_STAGES; do
+      if [ -e "$RUN/$stage-sup" ]; then
+        mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
+      fi
+    done
+    if [ -e "$RUN/probe" ]; then mv "$RUN/probe" "$RUN/probe.$aside"; set_aside="$set_aside probe"; fi
+    for hand_off in ROUTE_A_BUILT.json ROUTE_A_DONE.json ROUTE_A_BLOCKED.json; do
+      if [ -e "$RUN_ROOT/$hand_off" ] \
+          && "$PY" -I -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).get("build_commit") != sys.argv[2])' \
+            "$RUN_ROOT/$hand_off" "$C" 2>/dev/null; then
+        mv "$RUN_ROOT/$hand_off" "$RUN/$hand_off.$aside"; set_aside="$set_aside $hand_off"
+      fi
+    done
+    if [ "$SPARSE_STALE" = 1 ]; then
+      log "sparse release: the sparse build $OLD_SPARSE_RID was made for other sparse settings or from another dense build than these; set aside$set_aside (.$aside); the sparse release builds again"
+    elif [ -n "$set_aside" ]; then
+      log "sparse release: set aside$set_aside (.$aside), which read another build than the sparse build this run makes"
+    fi
+    printf 'dense_build=%s\nsparse_settings=%s\n' "$DENSE_RID" "$(sparse_settings)" > "$RUN/sparse-release.settings" \
+      || fail "could not record the sparse release's settings in $RUN/sparse-release.settings"
   fi
   rm -f "$RUN/sparse-release.STOPPED"
   if ! stage_done sparse-release; then

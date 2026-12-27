@@ -818,7 +818,8 @@ never the build. Once certification is accepted the driver removes
 `ROUTE_A_BUILT.json`, and the hand-off file written at the end
 (`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) records the tier, the release
 and the published build ID, the candidate paths and preflight verdicts, the
-sparse build and the dense build as `ROUTE_A_BUILT.json` names them, plus
+sparse build as the release build (`release_build`, `sparse_households`)
+and the dense build under `dense_build`, as `ROUTE_A_BUILT.json` does, plus
 two manual commands the driver never runs: `publish_command` publishes the
 build through the emitter into its folder of the release certification chose,
 and `promote_command` then makes it that release's current build (the root
@@ -978,7 +979,7 @@ weights the critical federal income tax liability target four times as much
 as the standard formula does.
 
 The sparse build is kept for the dense build and the sparse settings it was
-made with, which the driver records as it configures the sparse release
+made with, which the driver records as the sparse release starts
 (`<run>/sparse-release.settings`). To make another sparse build from a
 finished run, rerun the driver on the same `RUN_ROOT` and commit with
 another `SPARSE_HOUSEHOLDS`, `SPARSE_MAX_WEIGHT_RATIO` or
@@ -987,10 +988,16 @@ earlier sparse build is set aside (`*.set-aside-<time>`) with every stage that
 read it (`probe-sample`, `probe`, `certify`, `preflight-release`,
 `publisher-preflight`) and the hand-off files, which stay on disk; its build
 directory stays where it is. Only the sparse stages run again, under a new
-build ID, then certification with `--certify`. Whenever the sparse release
-builds, those stages and hand-off files are set aside the same way if they
-are on disk without a sparse build for these settings, as in a run an
-earlier driver certified on its dense build. The rerun needs the dense
+build ID, then certification with `--certify`. Nothing is set aside until
+the sparse release starts, after its dry run: a rerun with
+`STOP_BEFORE_RELEASE=1`, which stops before the sparse release with
+`sparse-release.STOPPED` once the dense build is accepted, or one whose
+sparse dry run finds a certain failure, keeps the earlier sparse build. Whenever the
+sparse release starts, those stages are set aside the same way if they are
+on disk without a sparse build for these settings, as a run stopped while it
+set an earlier sparse build aside leaves them. Only hand-off files of this
+run's commit (their `build_commit`) are set aside: one another commit's run
+wrote in `RUN_ROOT` stays. The rerun needs the dense
 build's release settings and inputs as they were: other ones stop it before
 the sparse release, which takes the dense build's. A `--certify` run that
 builds the sparse release again hashes the raw inputs first, though a

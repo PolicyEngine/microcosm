@@ -378,7 +378,7 @@ def _accept(run: Path, stage: str) -> None:
 
 
 def _sparse_settings(run: Path, households: str = "57240") -> None:
-    """What the driver records of the sparse release as it configures it:
+    """What the driver records of the sparse release as it starts it:
     the dense build it took its settings from, and its own settings."""
     (run / "sparse-release.settings").write_text(
         "dense_build=build-1\n"
