@@ -779,6 +779,13 @@ def test_two_builds_that_list_other_net_incomes_have_other_caps(tmp_path):
             "different loss scales (both list 3 state rental rows, but not the "
             "same ones), so",
         ),
+        (
+            # Only the last one by name differs.
+            {"income_row": (2, 0, 5)},
+            {"income_row": (2, 0, 4)},
+            "different loss scales (both list 3 state rental rows, but not the "
+            "same ones), so",
+        ),
         ({"income_row": (0, 1)}, {"income_row": (1, 0)}, None),
         ({"income_cap": 3.0}, {"income_cap": 3.0}, None),
         ({}, {}, None),
