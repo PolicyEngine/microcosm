@@ -4087,6 +4087,8 @@ def _release_stages(
     stage_error: str | None = None,
     staging_run_id: str | None = _TELEMETRY_RUN_ID,
     base_from_run: str | None = None,
+    upload_state_fails: bool = False,
+    base_check_results: bool = True,
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the release stage's acceptance to its end, on a
     release stage that exited ``release_returncode``, with the driver's own
@@ -4094,8 +4096,10 @@ def _release_stages(
     records its call (:data:`_FAKE_STAGE_COMMAND`); ``write_config`` records
     the stage's configuration and ``run_stage`` runs its command as the
     supervisor would, accepting the codes the driver names. ``base_from_run``,
-    when given, is the run whose accepted base the build used. Returns the
-    run, its run root and the calls in order."""
+    when given, is the run whose accepted base the build used.
+    ``upload_state_fails`` makes the read of the Hub's releases.json fail, and
+    without ``base_check_results`` the base wrote no check results. Returns
+    the run, its run root and the calls in order."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
     fixture = tmp_path / "fixture"
@@ -4128,7 +4132,8 @@ def _release_stages(
     (rel_out / "check_results.json").write_text("{}")
     base_out = run / "base-out"
     base_out.mkdir()
-    (base_out / "check_results.json").write_text("{}")
+    if base_check_results:
+        (base_out / "check_results.json").write_text("{}")
     (fixture / "settings.json").write_text(
         json.dumps(
             {
@@ -4184,11 +4189,12 @@ def _release_stages(
         "PF_MODE=(--new-lineage)\n"
         "wait_prior_supervisor() { :; }\n"
         "write_config() {\n"
-        "  local name=$1 cwd=$5 envj=$6; shift 7\n"
-        '  "$PY" -c \'import json, sys; json.dump({"argv": sys.argv[4:], '
-        '"cwd": sys.argv[2], "env": json.loads(sys.argv[3])}, '
+        "  local name=$1 wall=$3 cpu=$4 cwd=$5 envj=$6; shift 7\n"
+        '  "$PY" -c \'import json, sys; json.dump({"argv": sys.argv[6:], '
+        '"cwd": sys.argv[2], "env": json.loads(sys.argv[3]), '
+        '"wall_seconds": int(sys.argv[4]), "cpu_seconds": int(sys.argv[5])}, '
         'open(sys.argv[1], "w"), indent=1)\' '
-        '"$RUN/$name-config.json" "$cwd" "$envj" "$@"\n'
+        '"$RUN/$name-config.json" "$cwd" "$envj" "$wall" "$cpu" "$@"\n'
         "}\n"
         "run_stage() {\n"
         "  local name=$1 accept=$2 dir=$RUN/$1-sup rc\n"
@@ -4205,8 +4211,12 @@ def _release_stages(
         'echo "returncode=$rc fixture" > "$dir/ACCEPTED"; return 0 ;; esac\n'
         '  fail "$name exited $rc; log $dir/run.log"\n'
         "}\n"
-        'upload_state() { cat "$ROUTE_A_FAKE_FIXTURE/hub.txt" 2>/dev/null '
-        "|| echo '0 0'; }\n"
+        + (
+            "upload_state() { echo 'fixture: the Hub did not answer' >&2; return 1; }\n"
+            if upload_state_fails
+            else 'upload_state() { cat "$ROUTE_A_FAKE_FIXTURE/hub.txt" '
+            "2>/dev/null || echo '0 0'; }\n"
+        )
     )
     script += "".join(
         _function(name) + "\n"
@@ -4461,6 +4471,115 @@ def test_a_build_verified_again_stops_at_its_stage(tmp_path: Path) -> None:
     failed = (run_root / "ROUTE_A_FAILED").read_text()
     assert error in failed
     assert "--run-id" in failed
+
+
+def test_the_hub_stages_outlast_their_commands_waits(tmp_path: Path) -> None:
+    """The supervisor stops a stage at its wall limit, so the upload's limit
+    is longer than the upload command can take (its simulation, its wait for
+    the emitter, its wait for the collector and its load check) and the
+    stage-bundle stage's longer than the stage command waits (review round 1
+    of tracker task 3.1 · 6)."""
+    from microcosm.build import release_publication, release_simulation
+    from microcosm.build.collector_submissions import (
+        COLLECTOR_SUBMISSION_WAIT_SECONDS,
+    )
+    from microcosm.build.staging_dataset import RESTAGE_WAIT_SECONDS
+
+    result, run_root, _ = _release_stages(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = run_root / "run-abc"
+    upload = json.loads((run / "upload-config.json").read_text())
+    stage = json.loads((run / "stage-bundle-config.json").read_text())
+
+    upload_waits = (
+        release_simulation.SIMULATION_TIMEOUT_SECONDS
+        + release_publication.PUBLICATION_WAIT_SECONDS
+        + COLLECTOR_SUBMISSION_WAIT_SECONDS
+        + release_simulation.LOAD_TIMEOUT_SECONDS
+    )
+    assert upload["wall_seconds"] > upload_waits
+    assert stage["wall_seconds"] > RESTAGE_WAIT_SECONDS
+
+
+def test_an_unread_releases_record_stops_the_run_naming_the_read(
+    tmp_path: Path,
+) -> None:
+    """When the Hub's releases.json cannot be read after an accepted upload,
+    the run stops saying so, not that the upload listed nothing (review round
+    1 of tracker task 3.1 · 6)."""
+    result, run_root, _ = _release_stages(tmp_path, upload_state_fails=True)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert (
+        f"cannot read whether {_US_RELEASE_REPOSITORY}'s releases.json lists "
+        f"build {_BUILD_ID}"
+    ) in failed
+    assert "does not list" not in failed
+    assert not (run_root / "ROUTE_A_DONE.json").exists()
+
+
+def test_an_unreadable_report_stops_the_run_naming_it(tmp_path: Path) -> None:
+    """A verification report whose verdicts cannot be read stops the run,
+    naming the report, before anything is staged or uploaded (review round 1
+    of tracker task 3.1 · 6)."""
+    result, run_root, calls = _release_stages(tmp_path, report={"verdict": "passed"})
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert "cannot read the verdicts of" in failed
+    assert "verification_report.json" in failed
+    assert "microcosm-stage-release-build" not in _commands(calls)
+    assert "microcosm-publish-release-build" not in _commands(calls)
+    assert not (run_root / "ROUTE_A_DONE.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("blocked", "report", "outcome", "exit_code"),
+    [
+        ("1", None, "ROUTE_A_BLOCKED.json", 4),
+        ("0", "failed", "ROUTE_A_DONE.json", 3),
+    ],
+    ids=["blocked", "not-uploaded"],
+)
+def test_a_run_without_staging_says_it_staged_nothing(
+    tmp_path: Path,
+    blocked: str,
+    report: str | None,
+    outcome: str,
+    exit_code: int,
+) -> None:
+    """With ROUTE_A_STAGING=0 the hand-off and the log say the build was not
+    staged (review round 1 of tracker task 3.1 · 6)."""
+    result, run_root, _ = _release_stages(
+        tmp_path,
+        staging="0",
+        blocked=blocked,
+        report=None if report is None else _verification_report(build=report),
+    )
+
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    done = _done_file(run_root, outcome)
+    assert done["staged_run_id"] is None
+    assert "staged" not in done["next"].replace("not staged", "")
+    assert "not staged (ROUTE_A_STAGING=0)" in done["next"]
+    log = (run_root / "route_a.log").read_text()
+    final = [line for line in log.splitlines() if "ROUTE A " in line][-1]
+    assert "not staged (ROUTE_A_STAGING=0)" in final
+
+
+def test_verification_logs_each_part_file_it_does_not_find(tmp_path: Path) -> None:
+    """A part file the run did not write is left out of verification, and the
+    log names it, so the run's log says which check results the report did
+    not read (review round 1 of tracker task 3.1 · 6)."""
+    result, run_root, calls = _release_stages(tmp_path, base_check_results=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    missing = run_root / "run-abc" / "base-out" / "check_results.json"
+    verify = _call(calls, "microcosm-verify-release-build")
+    assert str(missing) not in verify["argv"]
+    log = (run_root / "route_a.log").read_text()
+    assert f"verify: no part file {missing}" in log
 
 
 def test_a_failed_release_is_certified_in_report_mode(tmp_path: Path) -> None:

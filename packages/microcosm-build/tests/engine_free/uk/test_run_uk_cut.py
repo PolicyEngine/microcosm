@@ -420,11 +420,7 @@ def test_the_upload_step_hands_the_build_to_the_publication_command(tmp_path):
     for required in (False, True):
         argv = cut.upload_argv(paths, python="py", require_collector_record=required)
         assert argv[:3] == ["py", "-m", "microcosm.build.release_publication"]
-        # The publisher's --require-collector-record arrives with its
-        # automatic upload (tracker task 3.1 · 4); the rest parses now.
-        args = release_publication._parser().parse_args(
-            [word for word in argv[3:] if word != "--require-collector-record"]
-        )
+        args = release_publication._parser().parse_args(argv[3:])
         assert args.release_dir == paths.release_dir
         assert args.repo_id == cut.PUBLISH_REPO
         # The assembler leaves the dataset and its calibration in the build
@@ -432,7 +428,7 @@ def test_the_upload_step_hands_the_build_to_the_publication_command(tmp_path):
         assert args.artifact_root == paths.cut / "artifacts"
         assert not args.make_current and not args.promote
         assert not args.preflight_only
-        assert ("--require-collector-record" in argv) is required
+        assert args.require_collector_record is required
 
 
 def test_next_steps_text_names_py_certify_build(tmp_path):
