@@ -40,7 +40,7 @@ import shutil
 import subprocess
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -689,6 +689,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             measured[label],
             _mapping(outputs.get(key), key).get("sha256"),
         )
+    orrery_inputs = _orrery_inputs(outputs, output_path)
     spine_identity = _mapping(identity.get("spine"), "manifest.identity.spine")
     _require_equal(
         "spine H5 vs manifest.identity.spine.sha256",
@@ -798,9 +799,72 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             },
             allow_missing_staging=args.allow_missing_staging,
             check_parts=check_parts,
+            orrery_inputs=orrery_inputs,
         )
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
+
+
+#: The release manifest's kind for the Orrery inputs: the release contract
+#: gives an ``orrery_input`` the role its file name names (3.1 · 6), the one
+#: ``staging_dataset.output_role`` gives it.
+_ORRERY_INPUT_KIND = "orrery_input"
+#: The roles of the Orrery inputs, and the release manifest's key for each:
+#: with these roles the emitter submits a staged bundle's graph schema,
+#: execution overlay and upstream files to the collector as one
+#: ``orrery-inputs`` submission.
+_ORRERY_INPUT_KEYS = {
+    "orrery_schema": "orrery_schema",
+    "execution_overlay": "orrery_execution_overlay",
+    "orrery_upstream": "orrery_upstream",
+}
+
+
+def _orrery_input_key(name: str, role: str) -> str:
+    """The release manifest's key for an Orrery input: each upstream file
+    is keyed by the SHA-256 its name carries, the others by their role."""
+
+    key = _ORRERY_INPUT_KEYS[role]
+    if role == "orrery_upstream":
+        return f"{key}_{Path(name).stem.removeprefix('upstream-')}"
+    return key
+
+
+class _OrreryInput(NamedTuple):
+    path: Path
+    role: str
+    sha256: str
+
+
+def _orrery_inputs(
+    outputs: Mapping[str, object], output_path: Callable[[str], Path]
+) -> dict[str, _OrreryInput]:
+    """The build's Orrery inputs, by file name: the graph schema, the
+    execution overlay and each upstream file its manifest registers under
+    ``orrery/``, each checked against its recorded SHA-256. The build's
+    other graph files are not release artifacts."""
+
+    from microcosm.build.staging_dataset import output_role
+
+    found: dict[str, _OrreryInput] = {}
+    for key in sorted(outputs):
+        if not key.startswith("orrery/"):
+            continue
+        role = output_role(key)
+        if role not in _ORRERY_INPUT_KEYS:
+            continue
+        path = output_path(key)
+        name = Path(key).name
+        if not path.is_file():
+            raise SystemExit(f"error: Orrery input {name} missing: {path}")
+        sha256 = _sha256(path)
+        _require_equal(
+            f"{name} bytes vs manifest.outputs.{key}.sha256",
+            sha256,
+            _mapping(outputs.get(key), key).get("sha256"),
+        )
+        found[name] = _OrreryInput(path, role, sha256)
+    return found
 
 
 def _recorded_check_parts(
@@ -856,12 +920,16 @@ def _stage_and_finalize(
     source_paths: Mapping[str, Path],
     allow_missing_staging: bool = False,
     check_parts: Mapping[str, str] | None = None,
+    orrery_inputs: Mapping[str, _OrreryInput] | None = None,
 ) -> dict[str, object]:
     created_at = datetime.now(UTC).isoformat()
     release_dir = staging_parent / UK_DENSE_RELEASE_ID
     release_dir.mkdir(parents=True)
     for name, source in source_paths.items():
         shutil.copyfile(source, release_dir / name)
+    orrery_inputs = dict(orrery_inputs or {})
+    for name, orrery_input in orrery_inputs.items():
+        shutil.copyfile(orrery_input.path, release_dir / name)
     identity = _mapping(manifest.get("identity"), "identity")
     parameters = _mapping(manifest.get("parameters"), "parameters")
     # Validated once more here so the copy into build_manifest.json is the
@@ -1124,6 +1192,18 @@ def _stage_and_finalize(
                 )
                 for name in evidence_files
                 if name != "build_manifest.json"
+            },
+            # The Orrery inputs, under their own roles: the stage step hands
+            # them to the emitter, which submits them to the collector.
+            **{
+                _orrery_input_key(name, orrery_input.role): {
+                    "kind": _ORRERY_INPUT_KIND,
+                    "path": name,
+                    "repo_id": _REPO_ID,
+                    "sha256": orrery_input.sha256,
+                    "role": orrery_input.role,
+                }
+                for name, orrery_input in orrery_inputs.items()
             },
         },
         "reviewed_limitations": gate_summary["reviewed_limitations"],

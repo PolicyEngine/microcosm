@@ -759,7 +759,11 @@ as `microcosm_uk_2024_25_dense.h5`, stages
 the original `rowwise_candidate_manifest.json`,
 `source_calibration_diagnostics.json` and `sha256sums.txt` (plus
 `score_vs_incumbent.json`, `incumbent_surface_evaluation.json` and
-`incumbent_manifest.json` when the comparison is attached), validates the
+`incumbent_manifest.json` when the comparison is attached), plus the build's
+Orrery inputs, `graph.schema.json`, `graph.execution.json` and each
+`upstream-<sha256>.json` its manifest registers under `orrery/`, listed as
+`orrery_input` artifacts under the roles the emitter submits them to the
+collector with ([UK graph inputs](orrery-publication.md)), validates the
 directory with
 `microcosm.data.contract.validate_release_dir`, and only then renames it into
 `releases/microcosm-uk-2024-25-dense/`. Re-assembling requires removing the
