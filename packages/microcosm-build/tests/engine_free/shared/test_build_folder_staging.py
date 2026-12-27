@@ -4,8 +4,8 @@ These tests hand build folders to the in-memory emitter
 (``test_support.microcosm_build.emitter``), which commits each bundle to a
 small fake Hub that holds several repositories; staging reads what is already
 staged from the same fake Hub. They never start an emitter or reach the Hub.
-Each folder is verified as ``microcosm-verify-release-build`` leaves it
-(``test_support.microcosm_build.verified_folders``).
+Each folder is verified by the code of ``microcosm-verify-release-build``
+(``test_support.microcosm_build.verification_folders``).
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +22,7 @@ import pytest
 from huggingface_hub.errors import LocalEntryNotFoundError, RemoteEntryNotFoundError
 
 from microcosm.build import build_folder_staging
+from microcosm.build.build_verification import verify_release_build
 from microcosm.build.staging_dataset import (
     SHA256SUMS_FILENAME,
     STAGED_MANIFEST_FILENAME,
@@ -31,9 +33,12 @@ from microcosm.build.staging_dataset import (
 from microcosm.data.contract import US_LOCAL_RELEASE_ID
 from microcosm.data.registry import spec_for_release
 from test_support.microcosm_build.emitter import FakeEmitterClient
-from test_support.microcosm_build.verified_folders import (
-    verified_run_id,
+from test_support.microcosm_build.verification_folders import (
+    FAILING_ERROR,
+    PASSING_ERROR,
+    RELEASES,
     verify_build_folder,
+    write_build_folder,
 )
 from test_support.microcosm_data.release import (
     RELEASE_ID,
@@ -47,6 +52,15 @@ US_STAGING_REPOSITORY = "policyengine/populace-us-staging"
 #: The US national dataset and weights, by the names new US builds declare.
 US_NATIONAL_DATASET = "microcosm_us_2024.h5"
 US_NATIONAL_WEIGHTS = "microcosm_us_2024_calibration.npz"
+#: When the fixture folders are verified, as their reports record it.
+VERIFIED_AT = "2026-12-24T10:11:12Z"
+
+
+def verified_run_id(build: str) -> str:
+    """The default staged run ID of ``build``, verified at ``VERIFIED_AT``."""
+    return f"{build}-v20261224T101112Z"
+
+
 #: The run ID a verified fixture build is staged under by default.
 RUN_ID = verified_run_id(RELEASE_ID)
 
@@ -207,7 +221,7 @@ def unverified_us_national(
 def us_national(unverified_us_national: tuple[Path, Path]) -> tuple[Path, Path]:
     """A verified US national build folder and the artifact root holding its H5."""
     folder, root = unverified_us_national
-    verify_build_folder(folder)
+    verify_build_folder(folder, verified_at=VERIFIED_AT, artifact_root=root)
     return folder, root
 
 
@@ -392,7 +406,7 @@ def test_the_run_id_names_the_verification(us_national, tmp_path):
     first = build_folder_staging.stage_build_folder(
         folder, emitter=emitter, artifact_root=root
     )
-    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z", artifact_root=root)
     second = build_folder_staging.stage_build_folder(
         folder, emitter=emitter, artifact_root=root
     )
@@ -432,7 +446,7 @@ def test_the_default_run_id_names_the_verification(
     (request,) = emitter.bundle_requests
     assert request.run_id == build_folder_staging.default_staged_run_id(folder)
     assert json.loads(capsys.readouterr().out)["prefix"] == f"staged/{expected}"
-    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z", artifact_root=root)
     assert (
         build_folder_staging.default_staged_run_id(folder)
         == f"{RELEASE_ID}-v20261225T080000Z"
@@ -472,6 +486,48 @@ def test_the_report_and_check_results_are_in_the_bundle(us_national, tmp_path):
         hub.files[(US_STAGING_REPOSITORY, f"staged/{RUN_ID}/verification_report.json")]
         == (folder / "verification_report.json").read_bytes()
     )
+
+
+@pytest.mark.parametrize(
+    ("case", "error", "verdict"),
+    [
+        *(pytest.param(case, PASSING_ERROR, "passed", id=case) for case in RELEASES),
+        pytest.param("us_national", FAILING_ERROR, "failed", id="a failed report"),
+    ],
+)
+def test_a_folder_the_verification_command_wrote_is_staged(
+    tmp_path, case, error, verdict
+):
+    """A build of each verified release, whatever its report's verdict, is
+    staged as the verification command leaves its folder: under the run ID
+    that names the verification, with the report and the check results the
+    command wrote."""
+    built = write_build_folder(tmp_path, case, error=error)
+    outcome = verify_release_build(
+        built.release_dir,
+        artifact_root=built.artifact_root,
+        part_results=list(built.part_files.values()),
+        checkout=built.checkout.path,
+        now=datetime.fromisoformat(VERIFIED_AT),
+        hub_download=built.hub.download,
+    )
+    assert outcome.verdict == verdict
+    emitter, hub = _emitter(tmp_path)
+
+    delivery = build_folder_staging.stage_build_folder(
+        built.release_dir, emitter=emitter, artifact_root=built.artifact_root
+    )
+
+    run_id = verified_run_id(outcome.report["build"])
+    destination = spec_for_release(built.release).staged_bundle_repo
+    assert delivery["status"] == "uploaded"
+    (request,) = emitter.bundle_requests
+    assert (request.repository, request.run_id) == (destination, run_id)
+    for written in (outcome.report_path, outcome.check_results_path):
+        staged = hub.files[(destination, f"staged/{run_id}/{written.name}")]
+        assert staged == written.read_bytes()
+    state = build_folder_staging.staged_report_state(built.release_dir, run_id=run_id)
+    assert state == "same_report"
 
 
 def test_a_bundle_staged_with_this_report_is_not_handed_over_again(
@@ -539,7 +595,7 @@ def test_a_bundle_staged_with_another_report_is_refused(
     build_folder_staging.stage_build_folder(
         folder, emitter=emitter, artifact_root=root, run_id="route-a-run-7"
     )
-    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z", artifact_root=root)
     assert (
         build_folder_staging.staged_report_state(folder, run_id="route-a-run-7")
         == "other_report"
@@ -588,7 +644,7 @@ def test_a_build_verified_again_names_the_repository_it_was_staged_in(
         run_id="route-a-run-7",
         repository=repository,
     )
-    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z")
+    verify_build_folder(folder, verified_at="2026-12-25T08:00:00Z", artifact_root=root)
     emitters: list[FakeEmitterClient] = []
     monkeypatch.setattr(
         build_folder_staging, "_start_bundle_emitter", _start(emitters, tmp_path)
@@ -699,7 +755,7 @@ def _us_local_build_folder(tmp_path: Path) -> tuple[Path, Path]:
     out = tmp_path / "out"
     out.mkdir()
     folder = local_build_folder(out)
-    verify_build_folder(folder)
+    verify_build_folder(folder, verified_at=VERIFIED_AT, artifact_root=out)
     return folder, out
 
 

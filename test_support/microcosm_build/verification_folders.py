@@ -21,11 +21,14 @@ import hashlib
 import json
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from microcosm.data.build_folder_manifests import refresh_checksum_ledger
 from microcosm.data.registry import spec_for_release
 from microcosm.data.releases_record import build_folder
 from test_support.microcosm_build.stored_build_fixtures import (
@@ -646,3 +649,47 @@ def write_build_folder(
         commit=commit,
         extra_part_files=extra_files,
     )
+
+
+def verify_build_folder(
+    folder: Path, *, verified_at: str, artifact_root: Path | None = None
+) -> None:
+    """Verify a build folder another fixture wrote, with the command's own code.
+
+    The folder is any fixture's build of one of the four releases, whose H5
+    may be in ``artifact_root``. Its build manifest gets the ``code`` block
+    the command reads (a commit, unless it names one, and the release's
+    parts), and a part file is written for each part. The promotion part is
+    skipped, so no current build and no history of ``main`` is read; the
+    report therefore fails, and is listed in the folder as any other. Run
+    again with another ``verified_at`` to verify the build again.
+    """
+
+    from microcosm.build.build_verification import verify_release_build
+
+    release = json.loads((folder / "release_manifest.json").read_text())["release"]
+    documents = {part: part_document(release, part) for part in CHECK_PARTS[release]}
+    build_manifest_path = folder / "build_manifest.json"
+    build_manifest = json.loads(build_manifest_path.read_text())
+    code = {"git_commit": "a" * 40, **(build_manifest.get("code") or {})}
+    code["check_parts"] = {
+        part: document["parts"][0]["run"]["policy_sha256"]
+        for part, document in documents.items()
+    }
+    build_manifest_path.write_text(
+        json.dumps({**build_manifest, "code": code}, indent=2) + "\n"
+    )
+    refresh_checksum_ledger(folder, {build_manifest_path.name})
+    with tempfile.TemporaryDirectory(prefix="part-results-") as scratch:
+        part_files = []
+        for part, document in documents.items():
+            part_files.append(Path(scratch) / f"{part}.check_results.json")
+            part_files[-1].write_text(json.dumps(document, indent=2) + "\n")
+        verify_release_build(
+            folder,
+            artifact_root=artifact_root,
+            part_results=part_files,
+            checks=["promotion=skip"],
+            checkout=Path(__file__).resolve().parents[2],
+            now=datetime.fromisoformat(verified_at),
+        )
