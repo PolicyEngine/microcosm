@@ -1775,50 +1775,156 @@ def test_route_a_removes_the_build_only_hand_off_once_certified() -> None:
     )
 
 
-def _after_the_release_stage(
+#: The dense release's extra arguments in the section runner below:
+#: ``route_a.env.example``'s, and a weight cap of its own.
+_DENSE_EXTRA_ARGS = (
+    "--maximum-microsim-batch-size 2000 --target-surface national_state "
+    "--dense-default-dataset --max-weight-ratio 7"
+)
+#: The dense build's ID in the section runner below.
+_DENSE_RID = "populace-us-2024-x"
+
+#: Stand-ins for the driver's stage functions in the section runner below.
+#: write_config records the stage's command in its config, as the driver's
+#: does; run_stage records that the stage ran, writes the command its
+#: supervisor would record, accepts the stage with the exit code
+#: ``STAGE_RC_<stage>`` gives (0 by default), and writes a build record into
+#: a release's --out.
+_STAGE_STUBS = r"""
+wait_prior_supervisor() { :; }
+supervisor_running() { return 1; }
+release_inputs_key() { echo inputs-1; }
+verify_inputs() { echo VERIFIED_INPUTS; INPUT_PROBLEMS=(); }
+report_resolution() { :; }
+write_config() {
+  local name=$1
+  shift 7
+  "$PY" -c 'import json, sys; json.dump({"argv": sys.argv[2:]}, open(sys.argv[1], "w"))' \
+    "$RUN/$name-config.json" "$@"
+  echo "configured $name" >> "$STAGES"
+}
+run_stage() {
+  local dir=$RUN/$1-sup variable rc out
+  echo "ran $1" >> "$STAGES"
+  mkdir -p "$dir"
+  cp "$RUN/$1-config.json" "$dir/COMMAND.json"
+  variable=STAGE_RC_${1//-/_}
+  rc=${!variable:-0}
+  echo "returncode=$rc 2026-12-27 12:00:00" > "$dir/ACCEPTED"
+  case $1 in
+    release|sparse-release)
+      out=$("$PY" -c 'import json, sys; a = json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--out") + 1])' "$dir/COMMAND.json")
+      mkdir -p "$out"
+      echo '{}' > "$out/build_record.json"
+      ;;
+  esac
+}
+"""
+
+
+def _driver_functions(source: str, names: list[str]) -> str:
+    """The driver's functions of these names, each that it defines."""
+    found = []
+    for name in names:
+        match = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}", source)
+        if match is not None:
+            found.append(match.group(0) + "\n")
+    return "".join(found)
+
+
+def _after_the_dense_release(
     tmp_path: Path,
     *,
-    returncode: int,
-    certify: str,
+    certify: str = "0",
+    sparse_returncode: int = 0,
+    dense_returncode: int = 0,
     tier: str = "certified",
     owners: str = "",
     blocked: str = "0",
     base_from_run: str | None = None,
     checks: str = "enforce",
+    dry_run: str = "0",
+    households: str = "57240",
+    ratio: str = "",
+    multipliers: str = "",
+    release_pending: str = "1",
+    certify_only: str = "0",
+    stop_before_release: str = "0",
+    recorded_dense_extra_args: str | None = None,
+    dense_files: dict[str, str] | None = None,
+    after: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the driver from the release stage's acceptance to the certify
-    stage, on a release stage that exited ``returncode``. ``base_from_run``,
-    when given, is the run whose accepted base the build used; otherwise the
-    setting is left unset, as in a driver from before it existed. ``checks``
-    is ROUTE_A_CHECKS."""
+    """Run the driver from the dense release stage's acceptance to the certify
+    stage, with the stage functions in :data:`_STAGE_STUBS`, on a dense
+    release that exited ``dense_returncode``; the sparse release stage, when
+    it runs, exits ``sparse_returncode``. The run directory is
+    ``tmp_path / "run-root" / "run-abc"``, and a second call with the same
+    ``tmp_path`` reruns the driver on it. The dense release's recorded command
+    is the one the driver makes, with ``recorded_dense_extra_args`` as
+    RELEASE_EXTRA_ARGS when given; ``dense_files`` (relative path: text) go
+    into the dense build's folder. ``base_from_run``, when given, is the run
+    whose accepted base the build used; otherwise the setting is left unset,
+    as in a driver from before it existed. ``checks`` is ROUTE_A_CHECKS,
+    ``dry_run`` ROUTE_A_DRY_RUN, ``households``, ``ratio`` and
+    ``multipliers`` the three sparse settings, ``certify_only`` CERTIFY_ONLY
+    (a run that hashed no input at its start; checking them prints
+    VERIFIED_INPUTS), ``stop_before_release`` STOP_BEFORE_RELEASE, and
+    ``after`` shell run once the section has. The stages that were
+    configured and ran are listed in ``<run>/stages.txt``."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
     end = source.index("wait_prior_supervisor certify\n")
     run_root = tmp_path / "run-root"
     run = run_root / "run-abc"
-    (run / "release-sup").mkdir(parents=True)
+    (run / "release-sup").mkdir(parents=True, exist_ok=True)
     (run / "release-sup" / "ACCEPTED").write_text(
-        f"returncode={returncode} 2026-11-18 20:00:00\n"
+        f"returncode={dense_returncode} 2026-11-18 20:00:00\n"
     )
-    rel_out = run / "release-out" / "populace-us-2024-x"
-    rel_out.mkdir(parents=True)
+    rel_out = run / "release-out" / _DENSE_RID
+    rel_out.mkdir(parents=True, exist_ok=True)
     (rel_out / "build_record.json").write_text("{}")
+    for relative, text in (dense_files or {}).items():
+        (rel_out / relative).parent.mkdir(parents=True, exist_ok=True)
+        (rel_out / relative).write_text(text)
     settings = {
         "RUN_ROOT": str(run_root),
         "RUN": str(run),
         "REL_OUT": str(rel_out),
-        "RID": "populace-us-2024-x",
+        "RID": _DENSE_RID,
+        "REL_CKPT": str(run / "release-checkpoints"),
         "PY": sys.executable,
+        "PYTHON": sys.executable,
+        "W": "/fixture/worktree",
         "C": "c" * 40,
         "PEUS": "2.145.3",
         "BASE_H5": "/fixture/base.h5",
         "BASE_SHA": "b" * 64,
+        "FEED": "/fixture/feed.jsonl",
+        "FEED_SHA": "f" * 64,
+        "SSI": "/fixture/ssi.json",
+        "SSI_SHA": "5" * 64,
+        "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/reference/input_mass_reference.json",
+        "RELEASE_EXTRA_ARGS": _DENSE_EXTRA_ARGS,
+        "TOKEN_WRAPPER": "/fixture/with_hf_token.sh",
+        "AGENT_SECRET": "/fixture/agent-secret",
+        "BUILD_ENV": "{}",
         "PF_BLOCKED": blocked,
         "BUILT_FAILED_GATES_RC": "3",
+        "RELEASE_PENDING": release_pending,
+        "CERTIFY_ONLY": certify_only,
+        "STOP_BEFORE_RELEASE": stop_before_release,
+        "ROUTE_A_STAGING": "1",
         "ROUTE_A_CERTIFY": certify,
         "ROUTE_A_CERTIFY_TIER": tier,
         "ROUTE_A_EVIDENCE_FAILURE_OWNERS": owners,
         "ROUTE_A_CHECKS": checks,
+        "ROUTE_A_DRY_RUN": dry_run,
+        "SPARSE_HOUSEHOLDS": households,
+        "SPARSE_MAX_WEIGHT_RATIO": ratio,
+        "SPARSE_TARGET_LOSS_MULTIPLIERS": multipliers,
+        "STAGE_RC_sparse_release": str(sparse_returncode),
+        "STAGES": str(run / "stages.txt"),
         "LOG": str(run_root / "route_a.log"),
         "MODE": "run",
     }
@@ -1830,12 +1936,67 @@ def _after_the_release_stage(
     script += "".join(
         f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
     )
-    script += helpers + source[start:end]
-    script += "echo REACHED_THE_CERTIFY_STAGE\n"
+    script += helpers
+    script += _driver_functions(
+        source,
+        [
+            "release_command",
+            "release_settings_key",
+            "stage_ran",
+            "release_ran",
+            "dry_run_command",
+            "new_release_id",
+            "accepted_release_id",
+            "certify_command",
+            "check_sparse_target_loss_multipliers",
+            "link_target_frame",
+            "dry_run_outcome",
+        ],
+    )
+    script += (
+        'stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }\n'
+        + _driver_functions(source, ["result_accepted"])
+        + 'stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }\n'
+    )
+    script += _STAGE_STUBS
+    # The dense release's command, as its supervisor recorded it.
+    recorded = (
+        _DENSE_EXTRA_ARGS
+        if recorded_dense_extra_args is None
+        else recorded_dense_extra_args
+    )
+    script += (
+        f"RELEASE_EXTRA_ARGS={shlex.quote(recorded)} release_command\n"
+        '"$PY" -c \'import json, sys; json.dump({"argv": sys.argv[2:]}, '
+        'open(sys.argv[1], "w"))\' "$RUN/release-sup/COMMAND.json" '
+        '"${RELEASE_ARGV[@]}"\n'
+    )
+    script += source[start:end]
+    script += "echo REACHED_THE_CERTIFY_STAGE\n" + after
     result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+        ["bash", "-c", script], capture_output=True, text=True, timeout=60
     )
     return result, run_root
+
+
+def _after_the_release_stage(
+    tmp_path: Path, *, returncode: int, **options
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver from the release stages' acceptance to the certify
+    stage, on a sparse release stage, the build certification reads, that
+    exited ``returncode`` after a dense one that exited 0
+    (:func:`_after_the_dense_release`)."""
+    return _after_the_dense_release(tmp_path, sparse_returncode=returncode, **options)
+
+
+def _stages(run_root: Path) -> list[str]:
+    path = run_root / "run-abc" / "stages.txt"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def _recorded_argv(run_root: Path, stage: str) -> list[str]:
+    command = run_root / "run-abc" / f"{stage}-sup" / "COMMAND.json"
+    return json.loads(command.read_text())["argv"]
 
 
 def test_route_a_keeps_a_failed_build_and_certifies_it_only_as_evidence(
@@ -1930,23 +2091,33 @@ def test_route_a_checks_the_certification_parser_for_the_tier_flags() -> None:
 
 def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> None:
     """Certification reads none of the raw inputs, which the build verified
-    when it ran, so --certify on an accepted build hashes them neither at the
-    start nor after the wait (microcosm#1585 item 11, PR 4a)."""
+    when it ran, so --certify on an accepted dense and sparse build hashes
+    them neither at the start nor after the wait (microcosm#1585 item 11,
+    PR 4a); only a sparse release it builds again reads them."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     decided = source.index(
         'if [ "$ROUTE_A_CERTIFY" = 1 ] && '
         '[ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then'
     )
+    both = source.index(
+        '  if [ -f "$RUN_ROOT/run-${C:0:12}/sparse-release-sup/ACCEPTED" ]; then\n'
+        "    CERTIFY_ONLY=1\n"
+    )
     first = source.index("verify_inputs\nfi\ncheck_commit")
     waited = source.index('if [ "$CERTIFY_ONLY" != 1 ]; then\n  verify_inputs\n')
-    assert decided < first < waited
+    assert decided < both < first < waited
     # The run directory the decision reads is the one the stages use.
     assert "RUN=$RUN_ROOT/run-${C:0:12}\n" in source
-    # A real run calls it only inside those two guards; --resolve, which
-    # exits before the real run, hashes them as before.
+    # A real run calls it only inside those two guards and, when it builds
+    # the sparse release again, in a third; --resolve, which exits before
+    # the real run, hashes them as before.
     real_run = source[source.index("# Real run.") :]
     calls = [line for line in real_run.splitlines() if line.strip() == "verify_inputs"]
-    assert calls == ["  verify_inputs", "  verify_inputs"]
+    assert calls == ["  verify_inputs", "  verify_inputs", "    verify_inputs"]
+    sparse = source.index("# --- 6c. The sparse national build")
+    assert (
+        source.index('  if [ "$CERTIFY_ONLY" = 1 ]; then\n    verify_inputs\n') > sparse
+    )
 
 
 @pytest.mark.parametrize(
@@ -2320,7 +2491,15 @@ def _rebuild(
     end = source.index("\nfi\n", start) + len("\nfi\n")
     run_root = tmp_path / "run-root"
     run = run_root / "run-abc"
-    for stage in ("release", "release-dry-run", "probe-sample", "probe", "base"):
+    for stage in (
+        "release",
+        "release-dry-run",
+        "sparse-release",
+        "sparse-release-dry-run",
+        "probe-sample",
+        "probe",
+        "base",
+    ):
         (run / f"{stage}-sup").mkdir(parents=True)
         (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
     (run / "probe" / "report").mkdir(parents=True)
@@ -2349,14 +2528,14 @@ def _rebuild(
 
 
 def test_rebuild_sets_the_accepted_build_aside_and_keeps_it(tmp_path: Path) -> None:
-    """--rebuild moves the accepted release and its probe aside, so the run
-    builds the release again on the accepted base under a new build ID;
-    nothing is deleted, and the dry run's settings key decides whether it
-    runs again (review of #1681)."""
+    """--rebuild moves the accepted dense and sparse releases and the probe
+    aside, so the run builds both again on the accepted base under new build
+    IDs; nothing is deleted, and each dry run's settings key decides whether
+    it runs again (review of #1681)."""
     result, run = _rebuild(tmp_path / "a", certified=False)
     assert result.returncode == 0, result.stderr
     assert "REBUILT" in result.stdout
-    for stage in ("release", "probe-sample", "probe"):
+    for stage in ("release", "sparse-release", "probe-sample", "probe"):
         assert not (run / f"{stage}-sup").exists()
         [aside] = run.glob(f"{stage}-sup.set-aside-*")
         assert (aside / "ACCEPTED").is_file()
@@ -2364,10 +2543,11 @@ def test_rebuild_sets_the_accepted_build_aside_and_keeps_it(tmp_path: Path) -> N
     assert (probe / "report").is_dir()
     assert (run / "base-sup" / "ACCEPTED").is_file()
     assert (run / "release-dry-run-sup" / "ACCEPTED").is_file()
+    assert (run / "sparse-release-dry-run-sup" / "ACCEPTED").is_file()
     assert (run / "release-dry-run.key").is_file()
     assert (
-        "set aside release-sup probe-sample-sup probe-sup probe ROUTE_A_BUILT.json"
-        in result.stdout
+        "set aside release-sup sparse-release-sup probe-sample-sup probe-sup "
+        "probe ROUTE_A_BUILT.json" in result.stdout
     )
     assert not (run.parent / "ROUTE_A_BUILT.json").exists()
     [hand_off] = run.glob("ROUTE_A_BUILT.json.set-aside-*")
@@ -2522,19 +2702,25 @@ def test_a_build_whose_certification_failed_is_no_reference_to_the_probe(
 
 
 def test_the_probe_runs_only_on_an_accepted_build_and_stops_after_it() -> None:
-    """--probe needs an accepted build, hashes no input, runs its two stages
-    after the build is identified and before any certification, and stops;
-    its stages leave the QRF tail stage out."""
+    """--probe needs an accepted dense build and an accepted sparse one, hashes
+    no input, runs its two stages on the sparse build once it is identified
+    and before any certification, and stops; its stages leave the QRF tail
+    stage out."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     needs = source.index(
         '  [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ] \\\n'
         '    || fail "--probe: no accepted build'
     )
+    needs_sparse = source.index(
+        '  [ -f "$RUN_ROOT/run-${C:0:12}/sparse-release-sup/ACCEPTED" ] \\\n'
+        '    || fail "--probe: no accepted sparse build'
+    )
     hashed = source.index('if [ "$CERTIFY_ONLY" = 1 ]; then\n  log "inputs: not hashed')
     identified = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
+    sparse = source.index("RID=$(accepted_release_id sparse-release)")
     probe = source.index('if [ "$MODE" = probe ]; then\n  probe_commands')
     certify = source.index("run_stage certify 0")
-    assert needs < hashed < identified < probe < certify
+    assert needs < needs_sparse < hashed < identified < sparse < probe < certify
     block = source[probe : source.index("\nfi\n", probe)]
     assert block.index("run_stage probe-sample 0") < block.index("run_stage probe 0")
     assert "exit 0" in block
@@ -3051,8 +3237,7 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# A release on another run's accepted base (BASE_FROM_RUN), and the sparse cut
-# of a dense build that uses it (tools/route_a/sparse_cut.sh).
+# A release on another run's accepted base (BASE_FROM_RUN).
 # ---------------------------------------------------------------------------
 
 
@@ -3320,7 +3505,12 @@ def test_the_hand_off_names_the_run_whose_base_the_build_used(
     assert '"base_from_run": base_from_run or None' in done
 
 
-def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> None:
+def test_the_sparse_release_flags_are_declared_and_pass_the_release_args_check() -> (
+    None
+):
+    """The release tool declares the options the sparse release passes, and
+    RELEASE_EXTRA_ARGS may still carry the two optional ones, which the
+    dense release passes and the sparse settings replace."""
     checker = _flag_checker()
     source = (
         _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
@@ -3335,7 +3525,6 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
         ["refuse_bad_release_args"],
         {
             "RELEASE_EXTRA_ARGS": "--target-surface national_state "
-            "--l0-target-records 57240 "
             "--max-weight-ratio 10 --target-loss-multiplier a@2024=4",
             "DENSE_RELEASE_D122": "0",
         },
@@ -3345,460 +3534,558 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
     assert "ACCEPTED_ARGS" in result.stdout
 
 
-_DENSE_RELEASE_ARGV = [
-    "/tools/with_hf_token.sh",
-    "/bin/agent-secret",
-    "/w/.venv/bin/python",
-    "-B",
-    "tools/build_us_fiscal_refresh_release.py",
-    "--base-h5",
-    "/dense/base.h5",
-    "--ledger-facts",
-    "/feed.jsonl",
-    "--ledger-facts-sha256",
-    "a" * 64,
-    "--ssi-take-up-prior-weight-basis",
-    "/ssi.json",
-    "--ssi-take-up-prior-weight-basis-sha256",
-    "b" * 64,
-    "--scf-summary-extract",
-    "/scf.dta",
-    "--out",
-    "/dense/release-out/rid",
-    "--release-id",
-    "rid",
-    "--checkpoint-root",
-    "/dense/release-checkpoints",
-    "--seed",
-    "0",
-    "--maximum-microsim-batch-size",
-    "2000",
-    "--target-surface",
-    "national_state",
-    "--dense-default-dataset",
-    "--export-input-mass-reference-h5",
-    "/dense/mass-reference.h5",
-    "--scf-education-debt",
-    "--target-family-loss-multiplier",
-    "ssa=4",
-]
+# ---------------------------------------------------------------------------
+# The sparse national build in every run (tracker task 3.1 · 5): after its
+# dense release, a run that builds makes a sparse build of SPARSE_HOUSEHOLDS
+# households on the same base and compiled targets, and certifies that one.
+# ---------------------------------------------------------------------------
 
-_SPARSE_CUT_STUB = """#!/bin/bash
-# A stand-in for route_a.sh: what the sparse cut hands it, then a hand-off.
-. "$ROUTE_A_ENV"
-for name in COMMIT REQUIRE_ON_MAIN PREFLIGHT_COMMIT RUN_ROOT BASE_FROM_RUN \\
-    DENSE_RELEASE_D122 RELEASE_EXTRA_ARGS EXPORT_MASS_REF_H5 STOP_BEFORE_RELEASE \\
-    ROUTE_A_DRY_RUN ROUTE_A_CERTIFY ROUTE_A_CERTIFY_TIER \\
-    ROUTE_A_EVIDENCE_FAILURE_OWNERS ROUTE_A_CHECKS RELEASE_DESPITE_PREFLIGHT_FAIL \\
-    QRF_TAIL_EXCLUSIONS QRF_TAIL_EXCLUSIONS_SHA FEED; do
-  printf 'SETTING %s=%s\\n' "$name" "${!name-<unset>}"
-done
-printf 'ARGS %s\\n' "$*"
-mkdir -p "$RUN_ROOT/run-x/artifacts"
-echo '{"state": "done"}' > "$RUN_ROOT/ROUTE_A_DONE.json"
-echo 'route A log' > "$RUN_ROOT/route_a.log"
-echo 'data' > "$RUN_ROOT/run-x/artifacts/build.h5"
-exit "${STUB_RC:-0}"
-"""
-
-
-def _sparse_cut(
-    tmp_path: Path,
-    *,
-    release_argv: list[str] | None = None,
-    args: tuple[str, ...] = (),
-    env: dict[str, str | None] | None = None,
-    dense_run: str = "run-12693b9db03d",
-    dense_files: dict[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
-    """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
-    a stand-in driver, on a fixture dense run under ``dense-root``, with
-    ``dense_files`` (relative path: text) written into that run. The script
-    is given that run and 57,240 households unless ``env`` sets them; a
-    ``None`` in ``env`` leaves its variable unset."""
-
-    checkout = tmp_path / "checkout"
-    tools = checkout / "tools" / "route_a"
-    tools.mkdir(parents=True)
-    shutil.copy2(ROUTE_A_TOOLS / "sparse_cut.sh", tools / "sparse_cut.sh")
-    write_executable(tools / "route_a.sh", _SPARSE_CUT_STUB)
-    git = ["git", "-C", str(checkout)]
-    identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.com"]
-    subprocess.run([*git, "init", "-q"], check=True, timeout=20)
-    subprocess.run([*git, "add", "-A"], check=True, timeout=20)
-    subprocess.run(
-        [*git, *identity, "commit", "-q", "-m", "fixture"], check=True, timeout=20
-    )
-    dense_root = tmp_path / "dense-root"
-    dense = _accepted_base_run(dense_root)
-    dense = dense.rename(dense_root / dense_run)
-    for relative, text in (dense_files or {}).items():
-        (dense / relative).parent.mkdir(parents=True, exist_ok=True)
-        (dense / relative).write_text(text)
-    (dense / "release-config.json").write_text(
-        json.dumps(
-            {
-                "argv": _DENSE_RELEASE_ARGV if release_argv is None else release_argv,
-                "source_identity": {"build_commit": "12693b9db03d" + "0" * 28},
-            }
-        )
-    )
-    settings = tmp_path / "route_a.env"
-    # Plain assignments, the dense run's root and a settings file since
-    # changed for another run: the sparse cut's values must still win.
-    settings.write_text(
-        f"RUN_ROOT={shlex.quote(str(dense_root))}\n"
-        f"PYTHON={shlex.quote(sys.executable)}\n"
-        "FEED=/feed.jsonl\n"
-        "COMMIT=0000000000000000000000000000000000000000\n"
-        "REQUIRE_ON_MAIN=1\n"
-        "ROUTE_A_CERTIFY_TIER=evidence\n"
-        "EXPORT_MASS_REF_H5=/settings/mass-reference.h5\n"
-        'RELEASE_EXTRA_ARGS="--county-files-only-flag"\n'
-        "ROUTE_A_CHECKS=report\n"
-        "RELEASE_DESPITE_PREFLIGHT_FAIL=1\n"
-        "QRF_TAIL_EXCLUSIONS=/settings/qrf_tail_exclusions.json\n"
-        f"QRF_TAIL_EXCLUSIONS_SHA={'c' * 64}\n"
-    )
-    home = tmp_path / "home"
-    home.mkdir()
-    chosen = {
-        "SPARSE_CUT_FROM_RUN": str(dense),
-        "SPARSE_CUT_HOUSEHOLDS": "57240",
-        **(env or {}),
-    }
-    result = subprocess.run(
-        ["bash", str(tools / "sparse_cut.sh"), *args],
-        env={
-            "PATH": os.environ["PATH"],
-            "HOME": str(home),
-            "ROUTE_A_ENV": str(settings),
-            **{name: value for name, value in chosen.items() if value is not None},
-        },
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    head = subprocess.run(
-        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return result, {
-        "checkout": checkout,
-        "dense": dense,
-        "dense_root": dense_root,
-        "home": home,
-        "head": Path(head),
-    }
-
-
-def _stub_settings(stdout: str) -> dict[str, str]:
-    return dict(
-        line.removeprefix("SETTING ").split("=", 1)
-        for line in stdout.splitlines()
-        if line.startswith("SETTING ")
-    )
-
-
-def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
-    tmp_path: Path,
-) -> None:
-    result, paths = _sparse_cut(tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    new_root = Path(f"{paths['dense_root']}-sparse-cut-57240")
-    settings = _stub_settings(result.stdout)
-    assert settings["COMMIT"] == str(paths["head"])
-    assert settings["REQUIRE_ON_MAIN"] == "0"
-    assert settings["PREFLIGHT_COMMIT"] == ""
-    assert settings["RUN_ROOT"] == str(new_root)
-    assert settings["BASE_FROM_RUN"] == str(paths["dense"])
-    assert settings["DENSE_RELEASE_D122"] == "0"
-    # The dense release's own arguments, not the settings file's, without
-    # the dense flag and with the count. The export-mass reference the dense
-    # run named by hand is dropped from both: the driver refuses it and
-    # resolves the reference itself (microcosm#2088).
-    assert settings["RELEASE_EXTRA_ARGS"] == (
-        "--maximum-microsim-batch-size 2000 --target-surface national_state "
-        "--scf-education-debt --target-family-loss-multiplier ssa=4 "
-        "--l0-target-records 57240"
-    )
-    assert settings["EXPORT_MASS_REF_H5"] == ""
-    assert settings["STOP_BEFORE_RELEASE"] == "0"
-    assert settings["ROUTE_A_DRY_RUN"] == "1"
-    assert settings["ROUTE_A_CERTIFY"] == "1"
-    assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
-    assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
-    # The sparse build is certified, so it enforces its checks, whatever the dense
-    # run's settings say; the retired variables they may still set, which
-    # the driver refuses, are cleared.
-    assert settings["ROUTE_A_CHECKS"] == "enforce"
-    assert settings["RELEASE_DESPITE_PREFLIGHT_FAIL"] == ""
-    assert settings["QRF_TAIL_EXCLUSIONS"] == ""
-    assert settings["QRF_TAIL_EXCLUSIONS_SHA"] == ""
-    # Everything else is the dense run's settings.
-    assert settings["FEED"] == "/feed.jsonl"
-    assert "ARGS --certify" in result.stdout
-    assert (new_root / "route_a.sparse_cut.env").is_file()
-    assert "starts from the dense run's compiled targets" not in result.stdout
-    assert "compiles its targets again" in result.stdout
-    assert f"hand-off {new_root}/ROUTE_A_DONE.json" in result.stdout
-    # The evidence holds the logs, JSON and settings, never a data file.
-    (bundle,) = paths["home"].glob("route-a-sparse-cut-evidence-*.tar.gz")
-    listed = subprocess.run(
-        ["tar", "-tzf", str(bundle)], capture_output=True, text=True, check=True
-    ).stdout.split()
-    assert {"./ROUTE_A_DONE.json", "./route_a.log", "./route_a.sparse_cut.env"} <= set(
-        listed
-    )
-    assert not [name for name in listed if name.endswith(".h5")]
-    # The dense run is read, never written.
-    assert not (paths["dense"] / "release-checkpoints").exists()
-    assert sorted(path.name for path in paths["dense_root"].iterdir()) == [
-        "run-12693b9db03d"
-    ]
-
-
-def test_the_sparse_cut_passes_resolve_and_the_driver_exit_through(
-    tmp_path: Path,
-) -> None:
-    resolved, paths = _sparse_cut(
-        tmp_path / "a", args=("--resolve",), env={"SPARSE_CUT_HOUSEHOLDS": "50000"}
-    )
-    assert resolved.returncode == 0, resolved.stdout + resolved.stderr
-    assert "ARGS --resolve" in resolved.stdout
-    assert (
-        "--l0-target-records 50000"
-        in _stub_settings(resolved.stdout)["RELEASE_EXTRA_ARGS"]
-    )
-    assert not list(paths["home"].glob("*.tar.gz"))
-
-    stopped, paths = _sparse_cut(tmp_path / "b", env={"STUB_RC": "7"})
-    assert stopped.returncode == 7
-    assert "stopped (exit 7)" in stopped.stdout
-    assert list(paths["home"].glob("route-a-sparse-cut-evidence-*.tar.gz"))
-
-    blocked, _ = _sparse_cut(tmp_path / "c", env={"STUB_RC": "4"})
-    assert blocked.returncode == 4
-    assert "ROUTE_A_BLOCKED.json" in blocked.stdout
-
-
-def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
-    tmp_path: Path,
-) -> None:
-    seed = _DENSE_RELEASE_ARGV.index("--seed") + 2
-    argv = [
-        *_DENSE_RELEASE_ARGV[:seed],
-        "--no-staging",
-        *_DENSE_RELEASE_ARGV[seed:],
-        "--l0-target-records",
-        "1",
-        "--l0-target-records=2",
-        "--fence-ssi-adult-bands",
-    ]
-    result, _ = _sparse_cut(tmp_path, release_argv=argv)
-    assert result.returncode == 0, result.stdout + result.stderr
-    extra = _stub_settings(result.stdout)["RELEASE_EXTRA_ARGS"].split()
-    assert "--no-staging" not in extra
-    assert extra.count("--l0-target-records") == 1
-    # The adult SSI band fence is an option the release no longer has, so a
-    # recorded one is dropped and none is added.
-    assert "--fence-ssi-adult-bands" not in extra
-    assert extra[-2:] == ["--l0-target-records", "57240"]
-    assert "1" not in extra and "--l0-target-records=2" not in extra
-
-
-def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
-    tmp_path: Path,
-) -> None:
-    argv = [
-        *_DENSE_RELEASE_ARGV,
-        "--max-weight-ratio",
-        "3",
-        "--max-weight-ratio=4",
-    ]
-    capped, paths = _sparse_cut(
-        tmp_path / "a",
-        release_argv=argv,
-        env={"SPARSE_CUT_HOUSEHOLDS": "100000", "SPARSE_CUT_MAX_WEIGHT_RATIO": "10"},
-    )
-    assert capped.returncode == 0, capped.stdout + capped.stderr
-    settings = _stub_settings(capped.stdout)
-    extra = settings["RELEASE_EXTRA_ARGS"].split()
-    # The cap replaces the dense release's, in either spelling.
-    assert extra.count("--max-weight-ratio") == 1
-    assert "3" not in extra and "--max-weight-ratio=4" not in extra
-    assert extra[-4:] == [
-        "--l0-target-records",
-        "100000",
-        "--max-weight-ratio",
-        "10",
-    ]
-    # A cap: a root of its own, beside the same count's uncapped cut.
-    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x10")
-    assert settings["RUN_ROOT"] == str(new_root)
-    assert (new_root / "route_a.sparse_cut.env").is_file()
-    assert not Path(f"{paths['dense_root']}-sparse-cut-100000").exists()
-
-    # Unset, the dense release's own cap passes through untouched.
-    uncapped, paths = _sparse_cut(tmp_path / "b", release_argv=argv)
-    assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
-    settings = _stub_settings(uncapped.stdout)
-    extra = settings["RELEASE_EXTRA_ARGS"].split()
-    assert extra[-4:] == [
-        "3",
-        "--max-weight-ratio=4",
-        "--l0-target-records",
-        "57240",
-    ]
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
-
-
+#: A row name of the US calibration diagnostics, as a loss weight names it.
 _INCOME_TAX_ROW = (
     "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024"
 )
+#: The dense build's calibration diagnostics, whose row names the sparse
+#: build's per-target loss weights are checked against.
 _DENSE_DIAGNOSTICS = {
-    "release-out/rid/build/calibration_diagnostics.json": json.dumps(
+    "build/calibration_diagnostics.json": json.dumps(
         {"targets": [{"name": _INCOME_TAX_ROW}, {"name": "b@2024"}]}
     )
 }
 
 
-def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
+def _option(argv: list[str], name: str) -> str:
+    return argv[argv.index(name) + 1]
+
+
+def test_every_run_makes_the_sparse_build_after_the_dense_one(
     tmp_path: Path,
 ) -> None:
-    argv = [*_DENSE_RELEASE_ARGV, "--target-loss-multiplier", "old@2024=9"]
-    entries = f" {_INCOME_TAX_ROW}=4   b@2024=2 "
-    digest = hashlib.sha256(f"b@2024=2 {_INCOME_TAX_ROW}=4".encode()).hexdigest()[:8]
-    weighted, paths = _sparse_cut(
-        tmp_path / "a",
-        release_argv=argv,
+    """Run, not read: once the dense release is accepted, the run dry-runs
+    and builds a sparse release of SPARSE_HOUSEHOLDS households: the dense
+    release's command without --dense-default-dataset, with
+    --l0-target-records, under a build ID, --out and --checkpoint-root of its
+    own. From then on the run names the sparse build, and the hand-off names
+    both. A --sample run stops before the sparse stages."""
+    result, root = _after_the_dense_release(tmp_path / "a", dry_run="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = root / "run-abc"
+    assert _stages(root) == [
+        "configured sparse-release",
+        "configured sparse-release-dry-run",
+        "ran sparse-release-dry-run",
+        "ran sparse-release",
+    ]
+    dense = _recorded_argv(root, "release")
+    sparse = _recorded_argv(root, "sparse-release")
+    rid = _option(sparse, "--release-id")
+    assert rid != _DENSE_RID
+    assert rid.startswith("populace-us-2024-bbbbbbb-cccccccccccc-")
+    out = run / "sparse-57240-out" / rid
+    assert _option(sparse, "--out") == str(out)
+    assert _option(sparse, "--checkpoint-root") == str(run / "sparse-57240-checkpoints")
+    # Everything else is the dense release's command: its base, inputs and
+    # arguments, without --dense-default-dataset and with the household count.
+    seed = dense.index("--seed")
+    for name in ("--out", "--release-id", "--checkpoint-root"):
+        assert dense.index(name) < seed
+    replaced = {"--out", "--release-id", "--checkpoint-root"}
+
+    def fixed(argv: list[str]) -> list[str]:
+        kept = []
+        for index, token in enumerate(argv):
+            if token in replaced or (index and argv[index - 1] in replaced):
+                continue
+            kept.append(token)
+        return kept
+
+    dense_extras = dense[seed + 2 :]
+    assert dense_extras == _DENSE_EXTRA_ARGS.split()
+    assert (
+        fixed(sparse)[: fixed(sparse).index("--seed") + 2]
+        == fixed(dense)[: fixed(dense).index("--seed") + 2]
+    )
+    assert sparse[sparse.index("--seed") + 2 :] == [
+        "--maximum-microsim-batch-size",
+        "2000",
+        "--target-surface",
+        "national_state",
+        "--max-weight-ratio",
+        "7",
+        "--l0-target-records",
+        "57240",
+    ]
+    # The sparse dry run checks the sparse release's config.
+    dry = _recorded_argv(root, "sparse-release-dry-run")
+    assert dry[-4:] == [
+        "--release-config",
+        str(run / "sparse-release-config.json"),
+        "--json-out",
+        str(run / "sparse-release-dry-run.json"),
+    ]
+    hand_off = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert hand_off["release_build"] == "sparse"
+    assert hand_off["sparse_households"] == 57240
+    assert hand_off["release_id"] == rid
+    assert hand_off["build_dir"] == str(out)
+    assert hand_off["build_record"] == f"{out}/build_record.json"
+    assert hand_off["release_dry_run"].startswith("returncode=0")
+    assert hand_off["dense_build"] == {
+        "release_id": _DENSE_RID,
+        "build_dir": str(run / "release-out" / _DENSE_RID),
+        "build_record": f"{run / 'release-out' / _DENSE_RID}/build_record.json",
+        "release_gates_failed": False,
+        "release_dry_run": "not run",
+    }
+
+    # The sparse settings take the place of the dense release's weight cap
+    # and per-target loss weights, sorted, once their names are rows of the
+    # dense build's calibration diagnostics.
+    weighted, root = _after_the_dense_release(
+        tmp_path / "b",
+        ratio="10",
+        multipliers=f"b@2024=2 {_INCOME_TAX_ROW}=4",
         dense_files=_DENSE_DIAGNOSTICS,
-        env={
-            "SPARSE_CUT_HOUSEHOLDS": "100000",
-            "SPARSE_CUT_MAX_WEIGHT_RATIO": "8",
-            "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": entries,
-        },
     )
     assert weighted.returncode == 0, weighted.stdout + weighted.stderr
-    settings = _stub_settings(weighted.stdout)
-    extra = settings["RELEASE_EXTRA_ARGS"].split()
-    # The cut's weights replace the dense release's, sorted, after the cap.
-    assert "old@2024=9" not in extra
-    assert extra[-8:] == [
+    sparse = _recorded_argv(root, "sparse-release")
+    assert sparse[sparse.index("--seed") + 2 :] == [
+        "--maximum-microsim-batch-size",
+        "2000",
+        "--target-surface",
+        "national_state",
         "--l0-target-records",
-        "100000",
+        "57240",
         "--max-weight-ratio",
-        "8",
+        "10",
         "--target-loss-multiplier",
         "b@2024=2",
         "--target-loss-multiplier",
         f"{_INCOME_TAX_ROW}=4",
     ]
-    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x8-tw{digest}")
-    assert settings["RUN_ROOT"] == str(new_root)
-    assert (new_root / "route_a.sparse_cut.env").is_file()
-    checked = paths["dense"] / "release-out/rid/build/calibration_diagnostics.json"
-    assert f"their names are rows of {checked}" in weighted.stdout
-
-    # The same weights in another order: the same digest, so a rerun resumes.
-    # Without the dense build's diagnostics the release checks the names.
-    reordered, paths = _sparse_cut(
-        tmp_path / "b",
-        release_argv=argv,
-        env={"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": f"b@2024=2 {_INCOME_TAX_ROW}=4"},
+    # A name that is no row of the dense build's diagnostics stops the run
+    # before any sparse stage.
+    unknown, root = _after_the_dense_release(
+        tmp_path / "c",
+        multipliers="b@2024=2 zzz@2024=4",
+        dense_files=_DENSE_DIAGNOSTICS,
     )
-    assert reordered.returncode == 0, reordered.stdout + reordered.stderr
-    settings = _stub_settings(reordered.stdout)
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240-tw{digest}"
-    assert settings["RELEASE_EXTRA_ARGS"].split()[-4:] == [
-        "--target-loss-multiplier",
-        "b@2024=2",
-        "--target-loss-multiplier",
-        f"{_INCOME_TAX_ROW}=4",
-    ]
-    assert "left no calibration diagnostics" in reordered.stdout
+    assert unknown.returncode == 1, unknown.stdout + unknown.stderr
+    assert "no target of the dense build is named zzz@2024" in unknown.stdout
+    assert _stages(root) == []
 
-    # Unset, the dense release's own weights pass through untouched.
-    unweighted, paths = _sparse_cut(tmp_path / "c", release_argv=argv)
-    assert unweighted.returncode == 0, unweighted.stdout + unweighted.stderr
-    settings = _stub_settings(unweighted.stdout)
-    assert "old@2024=9" in settings["RELEASE_EXTRA_ARGS"].split()
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+    # STOP_BEFORE_RELEASE=1 stops before the sparse release as before the
+    # dense one, after its dry run.
+    stopped, root = _after_the_dense_release(
+        tmp_path / "d", dry_run="1", stop_before_release="1"
+    )
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert _stages(root) == [
+        "configured sparse-release",
+        "configured sparse-release-dry-run",
+        "ran sparse-release-dry-run",
+    ]
+    assert "STOP_BEFORE_RELEASE=1: stopped before the sparse release" in (
+        stopped.stdout
+    )
+    assert (root / "run-abc" / "sparse-release.STOPPED").is_file()
+    assert "REACHED_THE_CERTIFY_STAGE" not in stopped.stdout
+    resumed, _ = _after_the_dense_release(tmp_path / "d", dry_run="1")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert _stages(root)[-1] == "ran sparse-release"
+    assert not (root / "run-abc" / "sparse-release.STOPPED").exists()
+
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    dense_stage = 'run_stage release "0 $BUILT_FAILED_GATES_RC"'
+    sample_stop = 'log "ROUTE A SAMPLED: build $RID'
+    sparse_stage = 'run_stage sparse-release "0 $BUILT_FAILED_GATES_RC"'
+    assert sparse_stage in source
+    assert (
+        source.index(dense_stage)
+        < source.index(sample_stop)
+        < source.index(sparse_stage)
+        < source.index("run_stage certify 0")
+    )
+    # The commit check holds the release tool to the option it passes.
+    flags = run_driver_settings(tmp_path, {}, '\necho "$RELEASE_FLAGS"\n')
+    assert flags.returncode == 0, flags.stderr.decode()
+    assert "--l0-target-records" in flags.stdout.decode().split()
+
+
+def test_the_sparse_build_reuses_the_dense_release_target_frame(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the sparse release builds on the dense release's base,
+    and the dense release's compiled target frame is linked into the sparse
+    release's checkpoint root before its stages start, so it reuses the
+    compiled targets when their identity matches; the dense file is never
+    written. A frame already there is kept."""
+    frame = tmp_path / "a" / "run-root" / "run-abc" / "release-checkpoints"
+    frame.mkdir(parents=True)
+    frame = frame / "target_frame_checkpoint.h5"
+    frame.write_bytes(b"compiled targets\n")
+    result, root = _after_the_dense_release(tmp_path / "a", dry_run="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = root / "run-abc"
+    linked = run / "sparse-57240-checkpoints" / "target_frame_checkpoint.h5"
+    assert os.path.samefile(linked, frame)
+    assert frame.read_bytes() == b"compiled targets\n"
+    assert f"sparse release checkpoint: linked the target frame {frame}" in (
+        result.stdout
+    )
+    # Linked before the sparse stages start, its dry run included.
+    log = (root / "route_a.log").read_text()
+    assert log.index("linked the target frame") < log.index("sparse-release-dry-run")
+    sparse = _recorded_argv(root, "sparse-release")
+    dense = _recorded_argv(root, "release")
+    assert _option(sparse, "--checkpoint-root") == str(linked.parent)
+    for name in ("--base-h5", "--ledger-facts", "--ssi-take-up-prior-weight-basis"):
+        assert _option(sparse, name) == _option(dense, name)
+
+    kept_frame = tmp_path / "b" / "run-root" / "run-abc" / "sparse-57240-checkpoints"
+    kept_frame.mkdir(parents=True)
+    (kept_frame / "target_frame_checkpoint.h5").write_bytes(b"this build's own\n")
+    dense_frame = tmp_path / "b" / "run-root" / "run-abc" / "release-checkpoints"
+    dense_frame.mkdir()
+    (dense_frame / "target_frame_checkpoint.h5").write_bytes(b"compiled targets\n")
+    kept, _ = _after_the_dense_release(tmp_path / "b")
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert (kept_frame / "target_frame_checkpoint.h5").read_bytes() == (
+        b"this build's own\n"
+    )
+
+    absent, root = _after_the_dense_release(tmp_path / "c")
+    assert absent.returncode == 0, absent.stdout + absent.stderr
+    assert "the sparse release compiles its targets" in absent.stdout
+    assert not (
+        root / "run-abc" / "sparse-57240-checkpoints" / "target_frame_checkpoint.h5"
+    ).exists()
+    assert "ran sparse-release" in _stages(root)
+
+
+def _hand_off_section(
+    tmp_path: Path, rid: str, rel_out: Path, dense: dict[str, str]
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's hand-off (section 9) on a certified build ``rid`` at
+    ``rel_out``, with ``dense`` as shell variables."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("# --- 9. Hand-off.")
+    run_root = tmp_path / "run-root"
+    run = run_root / "run-abc"
+    for stage in ("preflight-base", "preflight-release"):
+        (run / f"{stage}-sup").mkdir(parents=True)
+        (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+    rel_dir = rel_out / "releases" / "microcosm-us-2024-national"
+    rel_dir.mkdir(parents=True)
+    (rel_dir / "release_manifest.json").write_text(json.dumps({"build": rid}))
+    settings = {
+        "RUN_ROOT": str(run_root),
+        "RUN": str(run),
+        "PY": sys.executable,
+        "C": "c" * 40,
+        "PC": "c" * 40,
+        "PEUS": "2.145.3",
+        "BASE_H5": "/fixture/base.h5",
+        "BASE_SHA": "b" * 64,
+        "RID": rid,
+        "REL_OUT": str(rel_out),
+        "REL_DIR": str(rel_dir),
+        "PF_BLOCKED": "0",
+        "PUB_VERDICT": '{"valid": true}',
+        "ROUTE_A_CERTIFY_TIER": "certified",
+        "LOG": str(run_root / "route_a.log"),
+        **dense,
+    }
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += helpers + source[start:]
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+    )
+    return result, run_root
+
+
+def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
+    """Run, not read: certification, its preflight and the hand-off read the
+    sparse build, whose release stage decides whether the certified tier may
+    certify it; the dense build is named beside it, not certified."""
+    result, root = _after_the_dense_release(
+        tmp_path / "a",
+        certify="1",
+        after=(
+            'echo "REL_OUT=$REL_OUT"\necho "REL_DIR=$REL_DIR"\n'
+            'certify_command\nprintf "CERTIFY %s\\n" "${CERTIFY_ARGV[*]}"\n'
+        ),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in result.stdout
+    rid = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    out = root / "run-abc" / "sparse-57240-out" / rid
+    assert f"REL_OUT={out}\n" in result.stdout
+    assert f"REL_DIR={out}/releases/microcosm-us-2024-national\n" in result.stdout
+    assert (
+        "CERTIFY /fixture/with_hf_token.sh /fixture/agent-secret "
+        f"/fixture/worktree/.venv/bin/python -B tools/certify_build.py {out}\n"
+    ) in result.stdout
+
+    # A dense build that failed its release gates does not stop the sparse
+    # build's certification; a sparse build that failed them is refused at
+    # the certified tier.
+    dense_failed, root = _after_the_dense_release(
+        tmp_path / "b", certify="1", dense_returncode=3
+    )
+    assert dense_failed.returncode == 0, dense_failed.stdout + dense_failed.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in dense_failed.stdout
+    assert "ran sparse-release" in _stages(root)
+    sparse_failed, _ = _after_the_dense_release(
+        tmp_path / "c", certify="1", sparse_returncode=3
+    )
+    assert sparse_failed.returncode == 1
+    assert "refuses it at the certified tier" in sparse_failed.stdout
+
+    # The hand-off names the certified sparse build, then the dense one.
+    rel_out = tmp_path / "d" / "run-root" / "run-abc" / "sparse-57240-out" / "sparse-1"
+    dense_out = tmp_path / "d" / "run-root" / "run-abc" / "release-out" / _DENSE_RID
+    done, root = _hand_off_section(
+        tmp_path / "d",
+        "sparse-1",
+        rel_out,
+        {
+            "SPARSE_BUILT_HOUSEHOLDS": "57240",
+            "DENSE_RID": _DENSE_RID,
+            "DENSE_REL_OUT": str(dense_out),
+            "DENSE_BUILD_FAILED_GATES": "1",
+            "DENSE_DRY_RUN": "returncode=2 2026-12-27 10:00:00",
+        },
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    hand_off = json.loads((root / "ROUTE_A_DONE.json").read_text())
+    assert hand_off["release_build"] == "sparse"
+    assert hand_off["sparse_households"] == 57240
+    assert hand_off["release_id"] == "sparse-1"
+    assert hand_off["build"] == "sparse-1"
+    assert hand_off["release_dir"] == str(
+        rel_out / "releases" / "microcosm-us-2024-national"
+    )
+    assert hand_off["dense_build"] == {
+        "release_id": _DENSE_RID,
+        "build_dir": str(dense_out),
+        "build_record": f"{dense_out}/build_record.json",
+        "release_gates_failed": True,
+        "release_dry_run": "returncode=2 2026-12-27 10:00:00",
+    }
+
+
+def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: a rerun on the same RUN_ROOT with another
+    SPARSE_HOUSEHOLDS, weight cap or per-target loss weights sets the sparse
+    build and every stage that read it aside, and builds the sparse release
+    again under a new build ID, while the dense build stays accepted. The
+    sparse build's files stay on disk; with the same settings nothing runs
+    again."""
+    first, root = _after_the_dense_release(tmp_path, certify="0")
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    old = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    old_out = run / "sparse-57240-out" / old
+    # The run went on to certify the sparse build and hand it over.
+    for stage in ("certify", "preflight-release", "publisher-preflight"):
+        (run / f"{stage}-sup").mkdir()
+        (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+    (root / "ROUTE_A_DONE.json").write_text('{"state": "done"}')
+    (run / "stages.txt").unlink()
+
+    same, _ = _after_the_dense_release(tmp_path, certify="1", release_pending="0")
+    assert same.returncode == 0, same.stdout + same.stderr
+    assert _stages(root) == []
+    assert not list(run.glob("*.set-aside-*"))
+
+    other, _ = _after_the_dense_release(
+        tmp_path, certify="1", release_pending="0", households="100000"
+    )
+    assert other.returncode == 0, other.stdout + other.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    new = _recorded_argv(root, "sparse-release")
+    rid = _option(new, "--release-id")
+    assert rid != old
+    assert _option(new, "--l0-target-records") == "100000"
+    assert _option(new, "--out") == str(run / "sparse-100000-out" / rid)
+    for stage in (
+        "sparse-release",
+        "certify",
+        "preflight-release",
+        "publisher-preflight",
+    ):
+        [aside] = run.glob(f"{stage}-sup.set-aside-*")
+        assert (aside / "ACCEPTED").is_file()
+        assert not (run / f"{stage}-sup").exists() or stage == "sparse-release"
+    [done] = run.glob("ROUTE_A_DONE.json.set-aside-*")
+    assert done.read_text() == '{"state": "done"}'
+    assert not (root / "ROUTE_A_DONE.json").exists()
+    # The earlier sparse build's files, and the dense build, stay.
+    assert (old_out / "build_record.json").is_file()
+    assert (run / "release-sup" / "ACCEPTED").read_text().startswith("returncode=0")
+    assert "ran release" not in _stages(root)
+
+    assert "VERIFIED_INPUTS" not in other.stdout
+
+    # A certify run whose builds were both accepted hashed no input at its
+    # start, so it checks them before it builds the sparse release again.
+    (run / "stages.txt").unlink()
+    capped, _ = _after_the_dense_release(
+        tmp_path,
+        certify="1",
+        certify_only="1",
+        release_pending="0",
+        households="100000",
+        ratio="10",
+    )
+    assert capped.returncode == 0, capped.stdout + capped.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    assert _option(_recorded_argv(root, "sparse-release"), "--max-weight-ratio") == "10"
+    assert "VERIFIED_INPUTS" in capped.stdout
+
+    # The sparse build takes the dense build's release settings: with other
+    # ones than it was built with, the run stops before the sparse release.
+    (run / "stages.txt").unlink()
+    changed, _ = _after_the_dense_release(
+        tmp_path,
+        certify="1",
+        release_pending="0",
+        households="200000",
+        recorded_dense_extra_args="--target-surface national_state "
+        "--dense-default-dataset",
+    )
+    assert changed.returncode == 1, changed.stdout + changed.stderr
+    assert "with other release settings than route_a.env gives now" in (changed.stdout)
+    assert "ran sparse-release" not in _stages(root)
 
 
 @pytest.mark.parametrize(
-    ("case", "message"),
+    ("overrides", "arguments", "message"),
     [
-        ("not-dense", "that release was not the dense arm"),
-        ("no-config", "has no release-config.json"),
-        ("unaccepted", "no accepted base at"),
-        ("same-root", "needs a RUN_ROOT of its own"),
-        ("no-from-run", "set SPARSE_CUT_FROM_RUN to the dense run's directory"),
-        ("no-households", "set SPARSE_CUT_HOUSEHOLDS to the household count"),
-        ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
-        ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
-        ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
-        ("relative", "must be an absolute path"),
-        ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
-        ("weights-format", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
-        ("weights-period", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
-        ("weights-zero", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
-        ("weights-twice", "'b@2024' is named twice"),
-        ("weights-unknown", "no target of the dense build is named zzz@2024"),
+        ({"SPARSE_HOUSEHOLDS": ""}, (), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--certify",), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--rebuild",), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--resolve",), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": "0"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "57k"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "-5"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "1.5"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "057240"}, (), "a whole number of households above 0"),
+        ({"SPARSE_MAX_WEIGHT_RATIO": "1"}, (), "must be a number above 1"),
+        ({"SPARSE_MAX_WEIGHT_RATIO": "10x"}, (), "must be a number above 1"),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b@2024"},
+            (),
+            "is not NAME@PERIOD=MULTIPLIER with a positive multiplier",
+        ),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b=4"},
+            (),
+            "is not NAME@PERIOD=MULTIPLIER with a positive multiplier",
+        ),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b@2024=0"},
+            (),
+            "is not NAME@PERIOD=MULTIPLIER with a positive multiplier",
+        ),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b@2024=2 b@2024=3"},
+            (),
+            "'b@2024' is named twice",
+        ),
+        ({"SPARSE_CUT_HOUSEHOLDS": "57240"}, (), "SPARSE_CUT_HOUSEHOLDS is retired"),
+        (
+            {"SPARSE_CUT_FROM_RUN": "/runs/run-abc"},
+            (),
+            "SPARSE_CUT_FROM_RUN is retired",
+        ),
+        (
+            {"SPARSE_CUT_MAX_WEIGHT_RATIO": "10"},
+            (),
+            "SPARSE_CUT_MAX_WEIGHT_RATIO is retired",
+        ),
+        (
+            {"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": "b@2024=2"},
+            (),
+            "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS is retired",
+        ),
+        ({"SPARSE_CUT_RUN_ROOT": "/runs/sparse"}, (), "SPARSE_CUT_RUN_ROOT is retired"),
     ],
 )
-def test_the_sparse_cut_refuses_before_the_driver_runs(
-    tmp_path: Path, case: str, message: str
+def test_sparse_households_is_required(
+    tmp_path: Path, overrides: dict[str, str], arguments: tuple[str, ...], message: str
 ) -> None:
-    argv = list(_DENSE_RELEASE_ARGV)
-    env: dict[str, str | None] = {}
-    weights = {
-        "weights-format": "b@2024",
-        "weights-period": "b=4",
-        "weights-zero": "b@2024=0",
-        "weights-twice": "b@2024=2 b@2024=3",
-        "weights-unknown": "b@2024=2 zzz@2024=4",
-    }
-    if case in weights:
-        env["SPARSE_CUT_TARGET_LOSS_MULTIPLIERS"] = weights[case]
-    if case == "not-dense":
-        argv.remove("--dense-default-dataset")
-    if case == "spaces":
-        argv.append("/path with spaces.h5")
-    if case == "same-root":
-        env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "dense-root")
-    if case == "no-from-run":
-        env["SPARSE_CUT_FROM_RUN"] = None
-    if case == "no-households":
-        env["SPARSE_CUT_HOUSEHOLDS"] = None
-    if case == "households":
-        env["SPARSE_CUT_HOUSEHOLDS"] = "57k"
-    if case == "cap-one":
-        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "1"
-    if case == "cap-text":
-        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
-    if case == "relative":
-        env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
-    if case in ("no-config", "unaccepted"):
-        # Another directory than the dense run's, which lacks what it needs.
-        other = tmp_path / "elsewhere" / "run-12693b9db03d"
-        (other / "base-sup").mkdir(parents=True)
-        (other / "base.sha256").write_text("0" * 64 + "  base.h5\n")
-        if case == "no-config":
-            (other / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
-        env["SPARSE_CUT_FROM_RUN"] = str(other)
-    result, _ = _sparse_cut(
-        tmp_path, release_argv=argv, env=env, dense_files=_DENSE_DIAGNOSTICS
+    """A run that builds needs SPARSE_HOUSEHOLDS, a whole number of households
+    above 0, and refuses a sparse setting it cannot use, or one that
+    tools/route_a/sparse_cut.sh read, before any stage."""
+    result = run_driver_settings(
+        tmp_path, overrides, "\necho SETTINGS_READ\n", arguments
     )
-    assert result.returncode == 64, result.stdout + result.stderr
-    assert message in result.stderr
-    assert "ARGS" not in result.stdout
+    assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
+    assert message in result.stderr.decode()
+    assert b"SETTINGS_READ" not in result.stdout
+    if "is retired" in message:
+        assert "tools/route_a/sparse_cut.sh" in result.stderr.decode()
 
 
-def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
+@pytest.mark.parametrize(
+    ("overrides", "arguments"),
+    [
+        ({}, ()),
+        ({"SPARSE_MAX_WEIGHT_RATIO": "10", "SPARSE_HOUSEHOLDS": "100000"}, ()),
+        # A run that builds no sparse build needs no household count.
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--probe",)),
+        (
+            {
+                "SPARSE_HOUSEHOLDS": "",
+                "SAMPLE_BASE_H5": "/fixture/base.h5",
+                "SAMPLE_BASE_SHA": "a" * 64,
+            },
+            ("--sample",),
+        ),
+    ],
+)
+def test_a_run_reads_the_sparse_settings_it_needs(
+    tmp_path: Path, overrides: dict[str, str], arguments: tuple[str, ...]
+) -> None:
+    result = run_driver_settings(
+        tmp_path,
+        overrides,
+        '\necho "SETTINGS_READ $SPARSE_TARGET_LOSS_MULTIPLIERS"\n',
+        arguments,
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert b"SETTINGS_READ" in result.stdout
+
+
+def test_the_sparse_loss_weights_are_sorted_once_read(tmp_path: Path) -> None:
+    result = run_driver_settings(
+        tmp_path,
+        {"SPARSE_TARGET_LOSS_MULTIPLIERS": f" {_INCOME_TAX_ROW}=4   b@2024=2 "},
+        '\necho "WEIGHTS=$SPARSE_TARGET_LOSS_MULTIPLIERS"\n',
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert f"WEIGHTS=b@2024=2 {_INCOME_TAX_ROW}=4\n" in result.stdout.decode()
+
+
+def test_the_readme_documents_the_sparse_build_and_another_runs_base() -> None:
     readme = " ".join((ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8").split())
     assert "## Building on another run's base" in readme
-    assert "tools/route_a/sparse_cut.sh" in readme
+    assert "## The sparse national build" in readme
+    for setting in (
+        "SPARSE_HOUSEHOLDS",
+        "SPARSE_MAX_WEIGHT_RATIO",
+        "SPARSE_TARGET_LOSS_MULTIPLIERS",
+    ):
+        assert f"`{setting}`" in readme
     assert "BASE_FROM_RUN" in readme
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert ': "${SPARSE_HOUSEHOLDS:=' in example
 
 
 # ---------------------------------------------------------------------------
@@ -3863,8 +4150,8 @@ def test_route_a_passes_checks_only_when_not_enforce(
     if passed:
         given = release.index("--checks")
         assert release[given : given + 2] == passed
-        # Before --seed: sparse_cut.sh takes what follows --seed in a dense
-        # release's command as its extra arguments, which may not carry it.
+        # Before --seed, where it has always been: a rerun keeps an accepted
+        # build only while its recorded command is the one the driver gives.
         assert given < release.index("--seed")
 
     flags = run_driver_settings(
