@@ -3972,6 +3972,28 @@ def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
     assert "ran sparse-release" not in _stages(root)
 
 
+def test_the_hand_off_names_the_dry_run_that_checked_the_sparse_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the hand-off reports what checked the sparse build's
+    settings as its release started. A sparse build made again without a dry
+    run (ROUTE_A_DRY_RUN=0) is reported so, not with the dry run an earlier
+    sparse build of other settings left on disk."""
+    first, root = _after_the_dense_release(tmp_path, dry_run="1")
+    assert first.returncode == 0, first.stdout + first.stderr
+    handed_over = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert handed_over["release_dry_run"].startswith("returncode=0")
+    (root / "run-abc" / "stages.txt").unlink()
+    again, _ = _after_the_dense_release(
+        tmp_path, dry_run="0", release_pending="0", households="100000"
+    )
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    handed_over = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert handed_over["sparse_households"] == 100000
+    assert handed_over["release_dry_run"] == "not run (ROUTE_A_DRY_RUN=0)"
+
+
 def test_a_sparse_release_sets_aside_the_stages_another_build_left(
     tmp_path: Path,
 ) -> None:
