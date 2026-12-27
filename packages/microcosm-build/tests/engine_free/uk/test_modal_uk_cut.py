@@ -1231,6 +1231,45 @@ def test_a_local_area_build_stopped_in_build_2_goes_on_in_build_1s_folder(
     assert launch[launch.index("--commit") + 1] == review_commit
 
 
+def test_a_build_2_retried_at_another_commit_goes_on_in_build_1s_folder(
+    monkeypatch, tmp_path
+):
+    """With --retry-local-build, the command continues a run whose build 2
+    started at another commit (local_cut_paths's retry), so the text after
+    the time limit reads that run's state."""
+
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, earlier_review, review_commit = "a" * 40, "c" * 40, "b" * 40
+    _build_state(
+        tmp_path,
+        build_1_commit,
+        "t",
+        {
+            "local-build-1": {"status": "done", "commit": build_1_commit},
+            "local-signoff": {"failing": ["uk_local_target_fit"]},
+            "local-build-2": {
+                "status": "running",
+                "started_at": "2026-12-26T01:00:00Z",
+                "checkout_commit": earlier_review,
+            },
+        },
+    )
+    monkeypatch.setattr(
+        module, "_is_ancestor", lambda ancestor, descendant: True, raising=False
+    )
+    text = _how_to_go_on(module)(
+        tmp_path,
+        review_commit,
+        "t",
+        build="local",
+        container_started_at="2026-12-26T00:00:00Z",
+        given_options=["--retry-local-build"],
+    )
+    launch = shlex.split(_the_launch_line(text))
+    assert launch[-1] == "--retry-local-build"
+    assert "local-build-2" in text
+
+
 def test_the_next_launch_keeps_the_checks_and_the_gate_review_date(
     monkeypatch, tmp_path
 ):
@@ -1514,12 +1553,21 @@ def _review_stop_state(build_1_commit, **steps):
     }
 
 
+#: Each case's run folder, and whether a launch at a later commit goes on in
+#: it, without --retry-local-build and with it (local_cut_paths, 3.1 · 7).
 RUN_FOLDER_CASES = [
-    "stopped for the review",
-    "its build 2 ran at this commit",
-    "no review",
-    "its build 2 ran at another commit",
-    "another commit's folder",
+    # The run 3.1 · 7's local_cut_paths goes on in.
+    ("stopped for the review", True, True),
+    ("its build 2 ran at this commit", True, True),
+    # A run whose build 1 needed no review: a later commit starts its own.
+    ("no review", False, False),
+    # A build 2 that started at another commit and didn't finish: the
+    # command refuses, or with --retry-local-build retries it at this commit.
+    ("its build 2 ran at another commit", False, True),
+    # A finished build 2: a later commit starts its own folder.
+    ("its build 2 finished at another commit", False, False),
+    # A folder of another commit's name.
+    ("another commit's folder", False, False),
 ]
 
 
@@ -1533,7 +1581,15 @@ def _run_folder_case(work, case, build_1_commit, later_commit, other_commit):
     elif case == "no review":
         del state["steps"]["local-signoff"]
     elif case == "its build 2 ran at another commit":
-        state["steps"]["local-build-2"] = {"checkout_commit": other_commit}
+        state["steps"]["local-build-2"] = {
+            "status": "running",
+            "checkout_commit": other_commit,
+        }
+    elif case == "its build 2 finished at another commit":
+        state["steps"]["local-build-2"] = {
+            "status": "done",
+            "checkout_commit": other_commit,
+        }
     name = other_commit if case == "another commit's folder" else build_1_commit
     folder = work / "cuts" / f"t-{name[:9]}"
     folder.mkdir(parents=True)
@@ -1541,22 +1597,10 @@ def _run_folder_case(work, case, build_1_commit, later_commit, other_commit):
     return folder
 
 
-@pytest.mark.parametrize(
-    ("case", "taken"),
-    [
-        # The run 3.1 · 7's local_cut_paths goes on in.
-        ("stopped for the review", True),
-        ("its build 2 ran at this commit", True),
-        # A run whose build 1 needed no review: a later commit starts its own.
-        ("no review", False),
-        # Once build 2 has started, only at the commit it runs at.
-        ("its build 2 ran at another commit", False),
-        # A folder of another commit's name.
-        ("another commit's folder", False),
-    ],
-)
+@pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.parametrize(("case", "taken", "taken_on_retry"), RUN_FOLDER_CASES)
 def test_a_run_folder_is_taken_only_where_the_local_command_goes_on(
-    monkeypatch, tmp_path, case, taken
+    monkeypatch, tmp_path, case, taken, taken_on_retry, retry
 ):
     module, _ = _load_app(monkeypatch)
     build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
@@ -1569,8 +1613,10 @@ def test_a_run_folder_is_taken_only_where_the_local_command_goes_on(
         later_commit,
         "t",
         is_ancestor=lambda ancestor, descendant: True,
+        retry=retry,
     )
-    assert found == (folder if taken else tmp_path / "cuts" / f"t-{later_commit[:9]}")
+    goes_on = taken_on_retry if retry else taken
+    assert found == (folder if goes_on else tmp_path / "cuts" / f"t-{later_commit[:9]}")
 
 
 @pytest.mark.parametrize("code", [6, 75])
@@ -1939,9 +1985,10 @@ def test_the_review_stop_is_the_local_commands_own_exit_code(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("case", RUN_FOLDER_CASES)
+@pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.parametrize("case", [case for case, _, _ in RUN_FOLDER_CASES])
 def test_the_local_commands_run_folder_is_this_modules_in_each_case(
-    monkeypatch, tmp_path, case
+    monkeypatch, tmp_path, case, retry
 ):
     """run_folder repeats local_cut_paths's rule, so each case of its own
     test is checked against the command too."""
@@ -1955,18 +2002,23 @@ def test_the_local_commands_run_folder_is_this_modules_in_each_case(
     def is_ancestor(ancestor, descendant):
         return True
 
-    assert (
-        module.run_folder(
-            _builds(module)["local"],
-            tmp_path,
-            later_commit,
-            "t",
-            is_ancestor=is_ancestor,
-        )
-        == run_uk_cut.local_cut_paths(
-            tmp_path, "t", later_commit, is_ancestor=is_ancestor
-        ).cut
+    found = module.run_folder(
+        _builds(module)["local"],
+        tmp_path,
+        later_commit,
+        "t",
+        is_ancestor=is_ancestor,
+        retry=retry,
     )
+    try:
+        expected = run_uk_cut.local_cut_paths(
+            tmp_path, "t", later_commit, is_ancestor=is_ancestor, retry=retry
+        ).cut
+    except run_uk_cut.CutError:
+        # The command refuses before it builds, so the container prints no
+        # text that names a run folder; run_folder gives the commit's own.
+        expected = tmp_path / "cuts" / f"t-{later_commit[:9]}"
+    assert found == expected
 
 
 def test_the_run_folder_and_the_review_files_are_where_the_local_command_keeps_them(
