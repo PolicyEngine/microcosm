@@ -185,6 +185,8 @@ def _write_build(
     county_cap=None,
     income_rows=None,
     income_cap=None,
+    income_row=0,
+    records_income_names=True,
     records_weights=True,
 ):
     folder = root / build
@@ -197,7 +199,7 @@ def _write_build(
         # listed row rises by the square root of its scale's rise, and the
         # digest is of the raised weights.
         listed = [i for i, row in enumerate(rows) if row["name"].startswith("irs_soi")]
-        listed = listed[:1] if income_rows == "rental" else listed
+        listed = [listed[income_row]] if income_rows == "rental" else listed
         weights = np.array(weights)
         weights[listed] *= np.sqrt(4.0 * scales[listed] / scales[listed])
         digest = weighting.target_loss_weights_sha256(
@@ -211,7 +213,8 @@ def _write_build(
             for i in listed
         }
         scales[listed] *= 4.0
-        income = {"net_income_scale": {"rows": record}}
+        if records_income_names:
+            income = {"net_income_scale": {"rows": record}}
         stamp = {"rows": income_rows, "n_rows": len(listed), "cap": income_cap}
         income_stamp = {"net_income_scale": stamp}
     if county_cap is not None or income_cap not in (None, cap):
@@ -743,6 +746,82 @@ def test_two_builds_that_list_other_net_incomes_have_other_caps(tmp_path):
         f"candidate 1 (5 for county rows, 3 for {listed} state net income rows))"
     ) in limit
     assert f"for {listed} state net income rows in the candidate" in limit
+
+
+@pytest.mark.parametrize(
+    ("reference_run", "candidate_run", "expected"),
+    [
+        (
+            {"income_cap": 3.0},
+            {"income_cap": 4.0},
+            "different loss caps (reference 1 (3 for 1 state rental rows), "
+            "candidate 1 (4 for 1 state rental rows)), so",
+        ),
+        (
+            {"income_cap": 3.0},
+            {"income_cap": 3.0, "income_row": 1},
+            "different loss scales and caps (both list 1 state rental rows, but "
+            "not the same ones), so",
+        ),
+        (
+            {},
+            {"income_row": 1},
+            "different loss scales (both list 1 state rental rows, but not the "
+            "same ones), so",
+        ),
+        ({"income_cap": 3.0}, {"income_cap": 3.0}, None),
+        ({}, {}, None),
+    ],
+)
+def test_two_rental_builds_differ_by_their_cap_or_by_the_rows_they_list(
+    tmp_path, reference_run, candidate_run, expected
+):
+    common = {"soi_mode": "state_county", "geographies": "state,cd,county", "cap": 1.0}
+    common |= {"engine": "2.145.3", "income_rows": "rental"}
+    folders = [
+        _write_build(tmp_path, build, _candidate_rows(), **common, **run)[0]
+        for build, run in ((REFERENCE, reference_run), (CANDIDATE, candidate_run))
+    ]
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(folders[1]), "--reference", str(folders[0])]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    own = payload["run_metadata"]["own_weights"]
+    assert own["reference"]["reproduced"] is own["candidate"]["reproduced"] is True
+    limits = [text for text in payload["limits"] if "own recorded losses" in text]
+    if expected is None:
+        assert not limits
+    else:
+        [limit] = limits
+        assert expected in limit
+
+
+def test_a_build_that_names_no_listed_rows_is_not_said_to_list_others(tmp_path):
+    """The stamp alone, without the rows' names: the count is all there is."""
+
+    common = {"soi_mode": "state_county", "geographies": "state,cd,county", "cap": 1.0}
+    common |= {"engine": "2.145.3", "income_rows": "rental", "income_cap": 3.0}
+    folders = [
+        _write_build(
+            tmp_path, build, _candidate_rows(), records_income_names=named, **common
+        )[0]
+        for build, named in ((REFERENCE, False), (CANDIDATE, True))
+    ]
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(folders[1]), "--reference", str(folders[0])]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    assert not [text for text in payload["limits"] if "own recorded losses" in text]
 
 
 def test_a_build_that_records_no_weights_digest_has_nothing_to_reproduce(tmp_path):

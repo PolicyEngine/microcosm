@@ -1363,6 +1363,24 @@ def _declared_caps(build: LoadedBuild) -> tuple[Any, ...]:
     return (build.loss_cap, build.loss_caps_by_level, cap, rows)
 
 
+def _net_income_names(build: LoadedBuild) -> frozenset[str] | None:
+    """The names of a build's listed net income rows, where it recorded them."""
+
+    recorded = (build.diagnostics.get("build") or {}).get("net_income_scale") or {}
+    return frozenset(recorded.get("rows") or ()) or None
+
+
+def _other_net_income_rows(candidate: LoadedBuild, reference: LoadedBuild) -> bool:
+    """Whether two builds list as many rows of one kind, but not the same ones."""
+
+    names = _net_income_names(candidate), _net_income_names(reference)
+    return (
+        None not in names
+        and names[0] != names[1]
+        and _net_income_text(candidate) == _net_income_text(reference)
+    )
+
+
 def _net_income_text(build: LoadedBuild) -> str:
     """The state totals measured against gains plus losses, for a sentence."""
 
@@ -1442,13 +1460,19 @@ def adapter_limits(
             "the district comparison is of population totals only."
         )
     differences = []
+    other_rows = _other_net_income_rows(candidate, reference)
     if _declared_caps(candidate) != _declared_caps(reference):
         differences.append(
             f"loss caps (reference {_cap_text(reference)}, candidate "
             f"{_cap_text(candidate)})"
         )
     measured = [_net_income_text(build) for build in (reference, candidate)]
-    if measured[0] != measured[1]:
+    if other_rows:
+        capped = "" if candidate.net_income_cap is None else " and caps"
+        differences.append(
+            f"loss scales{capped} (both list {measured[0]}, but not the same ones)"
+        )
+    elif measured[0] != measured[1]:
         differences.append(
             f"loss scales (gains plus losses instead of the target for {measured[0]} "
             f"in the reference, for {measured[1]} in the candidate)"

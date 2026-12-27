@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from scipy import sparse
 
+import microcosm.calibrate as calibrate_module
 from microcosm.build.us_runtime.fiscal_targets import SOI_AMOUNT_MEASURE_VARIABLES
 from microcosm.calibrate import TargetRegistry
 from microcosm.calibrate.geography_constants import US_STATE_POSTAL_TO_NUMERIC_FIPS
@@ -157,20 +158,26 @@ def test_one_cap_for_every_row_and_an_accepted_resume(monkeypatch, tmp_path):
     assert path.read_bytes() == done
     # More steps: the solve goes on from the saved weights, one step further.
     saved = np.load(tmp_path / "weights_latest.npz")["weights"]
-    solve, calls = run.module.calibrate_surface, []
-    monkeypatch.setattr(
-        run.module,
-        "calibrate_surface",
-        lambda *a, **k: (
-            calls.append((k["done"], np.array(k["warm"]))) or solve(*a, **k)
-        ),
-    )
+    solve, calls = calibrate_module.calibrate, []
+
+    def recorded(*positional, **options):
+        start = np.array(options["warm_start_weights"])
+        calls.append({**options, "warm_start_weights": start})
+        return solve(*positional, **options)
+
+    monkeypatch.setattr(calibrate_module, "calibrate", recorded)
     args.epochs = 2
     run.module.do_calibrate(args)
     assert json.loads(path.read_text())["epochs"] == 2
-    [(done_before, warm)] = calls
-    assert done_before == 1
-    np.testing.assert_array_equal(warm, saved)
+    # What reaches the solver itself: one epoch from the saved weights, under
+    # the run's one cap and the listed rows' scales.
+    [call] = calls
+    assert call["epochs"] == 1
+    assert call["target_loss_cap"] == 10.0
+    np.testing.assert_array_equal(call["warm_start_weights"], saved)
+    scales = {row["scale"] for row in report["rows"].values()}
+    assert scales <= set(call["target_loss_scales"].tolist())
+    assert all(row["scale"] > row["default_scale"] for row in report["rows"].values())
 
 
 def test_switch_after_materialize_and_refuse_resume(monkeypatch, tmp_path):
