@@ -56,6 +56,46 @@ def _launch_in(monkeypatch, environment):
         monkeypatch.setenv(MODAL_ENVIRONMENT_VARIABLE, environment)
 
 
+def _launch(module, *arguments, **options):
+    """``main`` as ``modal run`` calls it, with ``--build`` among ``options``."""
+
+    assert "build" in inspect.signature(module.main).parameters, (
+        "the launch names no build"
+    )
+    return module.main(*arguments, **options)
+
+
+def _plan(module, *arguments, **options):
+    """``plan``, with ``build`` among ``options``."""
+
+    assert "build" in inspect.signature(module.plan).parameters, (
+        "the plan names no build"
+    )
+    return module.plan(*arguments, **options)
+
+
+def _ended(result):
+    """What a build's Modal function returned: its exit code and the text it
+    printed for the operator, ``None`` when it printed none."""
+
+    assert isinstance(result, tuple) and len(result) == 2, (
+        f"the function returned {result!r}, not its exit code and its text"
+    )
+    return result
+
+
+def _replace_remote(monkeypatch, function, launched, ended=(0, None)):
+    """``function.remote`` records its arguments in ``launched`` and returns
+    ``ended``, the exit code and the text, as the container would."""
+
+    monkeypatch.setattr(
+        function,
+        "remote",
+        lambda *arguments: launched.append(arguments) or ended,
+        raising=False,
+    )
+
+
 def test_a_deliberate_run_sends_only_the_hub_token(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv(RETIRED_SIGNING_KEY_VARIABLE, "key-test")
@@ -72,7 +112,7 @@ def test_planning_asks_for_no_signing_key(monkeypatch, capsys):
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
-    assert module.plan("a" * 40, "t") == []
+    assert _plan(module, "a" * 40, "t", build="national") == []
     assert "missing credentials: none" in capsys.readouterr().out
 
 
@@ -94,7 +134,7 @@ def test_without_the_opt_in_no_credential_is_attached(monkeypatch):
     stub.Secret.from_dict.assert_not_called()
     assert module.cut.modal_options["secrets"] == []
     with pytest.raises(SystemExit, match="deliberate, paid run"):
-        module.main("a" * 40, "t", run=True)
+        _launch(module, "a" * 40, "t", build="national", run=True)
 
 
 def _git_answering(module, commit_minimum, *, commit_readable=True):
@@ -140,7 +180,7 @@ def test_planning_contacts_no_modal_service(monkeypatch, capsys):
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
     stub.reset_mock()
-    assert module.plan("a" * 40, "t") == ["HF_TOKEN"]
+    assert _plan(module, "a" * 40, "t", build="national") == ["HF_TOKEN"]
     assert stub.mock_calls == []
     assert "missing credentials" in capsys.readouterr().out
 
@@ -296,7 +336,7 @@ def test_the_plan_names_the_emitter_the_image_installs(monkeypatch, capsys):
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
-    module.plan("a" * 40, "t")
+    _plan(module, "a" * 40, "t", build="national")
     assert f"emitter microcosm-emitter>={_launching_minimum()}" in (
         capsys.readouterr().out
     )
@@ -308,7 +348,7 @@ def test_the_plan_refuses_a_commit_that_needs_a_newer_emitter(monkeypatch):
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(module.subprocess, "run", _git_answering(module, "99.0.0"))
     with pytest.raises(SystemExit, match=r"99\.0\.0.*checkout at or after"):
-        module.plan("a" * 40, "t")
+        _plan(module, "a" * 40, "t", build="national")
 
 
 def test_the_plan_refuses_a_commit_whose_tree_it_cannot_read(monkeypatch):
@@ -321,14 +361,14 @@ def test_the_plan_refuses_a_commit_whose_tree_it_cannot_read(monkeypatch):
         _git_answering(module, _launching_minimum(), commit_readable=False),
     )
     with pytest.raises(SystemExit, match="aaaaaaaaa"):
-        module.plan("a" * 40, "t")
+        _plan(module, "a" * 40, "t", build="national")
 
 
 def test_the_plan_refuses_a_commit_whose_minimum_it_cannot_read(monkeypatch):
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(module.subprocess, "run", _git_answering(module, "0.17"))
     with pytest.raises(SystemExit, match="aaaaaaaaa"):
-        module.plan("a" * 40, "t")
+        _plan(module, "a" * 40, "t", build="national")
 
 
 @pytest.mark.parametrize("commit_minimum", ["launching", "0.13.0", None])
@@ -344,7 +384,7 @@ def test_the_plan_accepts_a_commit_the_image_emitter_satisfies(
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, commit_minimum)
     )
-    module.plan("a" * 40, "t")
+    _plan(module, "a" * 40, "t", build="national")
 
 
 def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch):
@@ -352,7 +392,7 @@ def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch)
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
     module, _ = _load_app(monkeypatch)
     with pytest.raises(SystemExit, match="already sent to Modal"):
-        module.main("a" * 40, "t")
+        _launch(module, "a" * 40, "t", build="national")
 
 
 def test_missing_credentials_are_asked_for_one_command(monkeypatch):
@@ -363,7 +403,7 @@ def test_missing_credentials_are_asked_for_one_command(monkeypatch):
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
     with pytest.raises(SystemExit, match="to this command") as refusal:
-        module.main("a" * 40, "t", run=True)
+        _launch(module, "a" * 40, "t", build="national", run=True)
     assert "export " not in str(refusal.value).replace("exported", "")
 
 
@@ -371,7 +411,7 @@ def test_the_container_syncs_without_credentials(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
-    assert module.cut("a" * 40, "t", False, []) == 0
+    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 0
     sync_env = next(
         env for argv, env in container.shell_commands if argv[:2] == ["uv", "sync"]
     )
@@ -398,14 +438,9 @@ def test_a_deliberate_run_launches_in_any_environment(monkeypatch, environment):
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
     launched = []
-    monkeypatch.setattr(
-        module.cut,
-        "remote",
-        lambda *arguments: launched.append(arguments) or 0,
-        raising=False,
-    )
+    _replace_remote(monkeypatch, module.cut, launched)
     with pytest.raises(SystemExit) as ended:
-        module.main("a" * 40, "t", run=True)
+        _launch(module, "a" * 40, "t", build="national", run=True)
     assert ended.value.code == 0
     assert launched == [("a" * 40, "t", False, [])]
 
@@ -437,6 +472,26 @@ def test_the_volume_is_looked_up_in_the_launchs_own_environment(monkeypatch):
 #: Eight cores, no more, and 96 GiB (2026-12-24 design of task 4.2 · 5).
 CONTAINER_CORES = 8.0
 CONTAINER_MEMORY_MIB = 96 * 1024
+#: The local-area build's container: the same 8 cores and 128 GiB, its peak of
+#: 87.1 GiB on a Mac (19 December 2026) and up to 24 GB more, the most a US
+#: step needed above its Mac figure on Modal (2026-12-24 design of task 4.2 · 8).
+LOCAL_CONTAINER_MEMORY_MIB = 128 * 1024
+
+
+def _builds(module):
+    """The command's table of builds, by the name ``--build`` takes."""
+
+    builds = getattr(module, "BUILDS", None)
+    assert builds is not None, "the command has no table of builds"
+    return builds
+
+
+def _local_function(module):
+    """The Modal function that runs the local-area build."""
+
+    function = getattr(module, "cut_local", None)
+    assert function is not None, "the command has no function for the local build"
+    return function
 
 
 def test_one_launch_runs_up_to_24_hours_on_8_cores_without_interruption(
@@ -569,7 +624,7 @@ def test_the_build_plans_with_the_containers_own_size(monkeypatch, tmp_path):
 
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
-    assert module.cut("a" * 40, "t", False, []) == 0
+    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 0
     environment = container.recorded_build()["env"]
     setting = environment.get("MICROCOSM_MODAL_RESOURCES")
     assert setting is not None
@@ -592,6 +647,82 @@ def test_the_build_plans_with_the_containers_own_size(monkeypatch, tmp_path):
         ),
     )
     assert setting == us_form["MICROCOSM_MODAL_RESOURCES"]
+
+
+# --------------------------------------------------------------------------- #
+# The two builds: national and local-area                                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_size_table_gives_each_build_its_command_and_container(monkeypatch):
+    module, _ = _load_app(monkeypatch)
+    builds = _builds(module)
+    assert set(builds) == {"national", "local"}
+    assert {name: build.command for name, build in builds.items()} == {
+        "national": "all",
+        "local": "local",
+    }
+    assert (builds["national"].cores, builds["national"].memory_mib) == (
+        CONTAINER_CORES,
+        CONTAINER_MEMORY_MIB,
+    )
+    assert (builds["local"].cores, builds["local"].memory_mib) == (
+        CONTAINER_CORES,
+        LOCAL_CONTAINER_MEMORY_MIB,
+    )
+
+
+def test_the_local_area_build_runs_in_a_container_of_128_gib(monkeypatch):
+    module, _ = _load_app(monkeypatch)
+    options = _local_function(module).modal_options
+    assert options["cpu"] == (CONTAINER_CORES, CONTAINER_CORES)
+    assert options["memory"] == LOCAL_CONTAINER_MEMORY_MIB
+    assert options["timeout"] == 24 * 3600
+    assert options.get("nonpreemptible") is True
+    # The same volume, image and credential as the national build's.
+    national = module.cut.modal_options
+    for option in ("volumes", "image", "secrets"):
+        assert options[option] == national[option]
+
+
+def test_the_local_area_build_plans_with_its_own_containers_size(monkeypatch, tmp_path):
+    from microcosm.build import host_resources
+
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    assert _ended(_local_function(module)("a" * 40, "t", [])) == (0, None)
+    environment = container.recorded_build()["env"]
+    assert host_resources.usable_cores(environ=environment) == CONTAINER_CORES
+    assert host_resources.total_memory_bytes(environ=environment) == (
+        LOCAL_CONTAINER_MEMORY_MIB * 2**20
+    )
+
+
+@pytest.mark.parametrize(
+    ("build", "command"), [("national", "all"), ("local", "local")]
+)
+def test_each_build_starts_its_own_command(monkeypatch, tmp_path, build, command):
+    """Both pass the option that stops a run whose build became current
+    before the collector accepted its record, since the emitter's queue of
+    unsent events goes with the container (Project 18's 3.1 · 6)."""
+
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    if build == "national":
+        ended = module.cut("a" * 40, "t", False, [])
+    else:
+        ended = _local_function(module)("a" * 40, "t", [])
+    assert _ended(ended) == (0, None)
+    assert container.recorded_build()["argv"] == [
+        command,
+        "--label",
+        "t",
+        "--work-dir",
+        str(container.work),
+        "--min-free-gb",
+        "0",
+        "--require-collector-record",
+    ]
 
 
 # --------------------------------------------------------------------------- #
@@ -624,7 +755,7 @@ def test_a_volume_that_fails_the_check_starts_no_build(monkeypatch, tmp_path, ca
     unusable = tmp_path / "a-file"
     unusable.write_text("")
     monkeypatch.setattr(module, "WORK", str(unusable / "work"))
-    assert module.cut("a" * 40, "t", False, []) == 74
+    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 74
     assert container.recorded_build() is None
     assert "volume" in capfd.readouterr().out
 
@@ -679,7 +810,8 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     # The build folder; the stand-in writes its state.
     _build_state(container.work, commit, "t", {})
     started = time.monotonic()
-    assert module.cut(commit, "t", True, []) == 75
+    code, told = _ended(module.cut(commit, "t", True, []))
+    assert code == 75
     assert time.monotonic() - started < 25
     helper = int((container.checkout / "tools" / "helper.pid").read_text())
     deadline = time.monotonic() + 10
@@ -690,11 +822,14 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     printed = capfd.readouterr().out
     # The whole launch: the reference its stand-in leaves marked running from
     # before brings no --re-resolve-reference.
-    assert _the_launch_line(printed).strip() == (
+    launch = (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
-        f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish "
-        "--retry-spine"
+        f"tools/modal_uk_cut.py --build national --commit {commit} --label t "
+        "--run --publish --retry-spine"
     )
+    assert _the_launch_line(printed).strip() == launch
+    # The launch's own machine prints the same text (main).
+    assert _the_launch_line(told).strip() == launch
 
 
 def test_the_builds_processes_get_their_grace_period_after_sigterm(
@@ -709,7 +844,7 @@ def test_the_builds_processes_get_their_grace_period_after_sigterm(
     monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 6, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 10, raising=False)
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
-    assert module.cut("a" * 40, "t", False, []) == 75
+    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 75
     tools = container.checkout / "tools"
     assert (tools / "helper-ready").exists(), "the helper never set up"
     assert (tools / "helper-ended").exists(), "SIGKILL came before the grace ended"
@@ -738,13 +873,16 @@ def test_a_volume_check_that_does_not_finish_starts_no_build(monkeypatch, tmp_pa
         module, "VOLUME_CHECK_SCRIPT", "import time; time.sleep(20)", raising=False
     )
     monkeypatch.setattr(module, "VOLUME_CHECK_TIMEOUT_SECONDS", 1, raising=False)
-    assert module.cut("a" * 40, "t", False, []) == 74
+    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 74
     assert container.recorded_build() is None
 
 
 def _how_to_go_on(module):
     how_to_go_on = getattr(module, "how_to_go_on", None)
     assert how_to_go_on is not None, "the command says nothing of how to go on"
+    assert "build" in inspect.signature(how_to_go_on).parameters, (
+        "how to go on is not told which build stopped"
+    )
     return how_to_go_on
 
 
@@ -792,10 +930,10 @@ def test_the_launch_that_goes_on_has_the_option_the_unfinished_step_needs(
     if step is not None:
         steps[step] = {"status": "running", "started_at": "2026-12-25T01:00:00Z"}
     _build_state(tmp_path, commit, "t", steps)
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
     launch = (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
-        f"tools/modal_uk_cut.py --commit {commit} --label t --run"
+        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run"
     )
     expected = launch if option is None else f"{launch} {option}"
     (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
@@ -820,7 +958,7 @@ def test_the_step_that_ran_last_is_the_unfinished_one(monkeypatch, tmp_path):
             "national": {"status": "running", "started_at": "2026-12-25T01:00:00Z"},
         },
     )
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
     assert "--retry-national" in text
     assert "--retry-spine" not in text
 
@@ -846,7 +984,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     )
     weights.parent.mkdir(parents=True)
     weights.write_bytes(b"")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=True)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=True)
     listed = [str(path.relative_to(tmp_path)) for path in (paths.release_dir, weights)]
     for listed_path in listed:
         assert listed_path in text
@@ -855,7 +993,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     assert text.index(launch_line) > max(text.index(entry) for entry in listed)
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
-        f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish"
+        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run --publish"
     )
 
 
@@ -878,11 +1016,11 @@ def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
     (releases / ".assemble-0123456789abcdef").mkdir(parents=True)
     (releases / f"{paths.release_dir.name}.superseded-20261225T000000Z").mkdir()
     (paths.cut / "assemble_summary.json").write_text("{}")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
     (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
-        f"tools/modal_uk_cut.py --commit {commit} --label t --run"
+        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run"
     )
 
 
@@ -903,7 +1041,7 @@ def test_the_way_to_go_on_says_to_launch_in_the_same_environment(
     )
     if assembled:
         paths.release_dir.mkdir(parents=True)
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
     # Modal refuses an --env after the file name.
     advice = (
         "If you launched with --env, add the same --env to the launch below, "
@@ -934,6 +1072,7 @@ def test_a_step_marked_running_before_this_container_started_is_not_the_unfinish
         tmp_path,
         commit,
         "t",
+        build="national",
         publish=False,
         container_started_at="2026-12-25T00:00:00Z",
     )
@@ -968,6 +1107,7 @@ def test_a_stop_before_the_build_reaches_an_unfinished_step_keeps_the_option_it_
         tmp_path,
         commit,
         "t",
+        build="national",
         publish=False,
         container_started_at="2026-12-25T00:00:00Z",
         given_options=(option,),
@@ -994,6 +1134,7 @@ def test_an_option_given_for_a_step_that_is_not_unfinished_is_not_passed_on(
         tmp_path,
         commit,
         "t",
+        build="national",
         publish=False,
         container_started_at="2026-12-25T00:00:00Z",
         given_options=("--retry-spine",),
@@ -1001,6 +1142,113 @@ def test_an_option_given_for_a_step_that_is_not_unfinished_is_not_passed_on(
     launch_line = _the_launch_line(text)
     assert shlex.split(launch_line)[-1] == "--retry-national"
     assert "--retry-spine" not in launch_line
+
+
+@pytest.mark.parametrize(
+    ("step", "option"),
+    [
+        ("dense-spine", "--retry-spine"),
+        ("local-build-1", "--retry-local-build"),
+        ("local-build-2", "--retry-local-build"),
+        ("local-signoff-verify", None),
+        ("verify", None),
+        (None, None),
+    ],
+)
+def test_a_local_area_build_stopped_at_the_time_limit_goes_on_with_its_steps_option(
+    monkeypatch, tmp_path, step, option
+):
+    module, _ = _load_app(monkeypatch)
+    commit = "b" * 40
+    steps = {"ladder": {"status": "done"}}
+    if step is not None:
+        steps[step] = {"status": "running", "started_at": "2026-12-25T01:00:00Z"}
+    _build_state(tmp_path, commit, "t", steps)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="local")
+    launch = (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
+        f"tools/modal_uk_cut.py --build local --commit {commit} --label t --run"
+    )
+    expected = launch if option is None else f"{launch} {option}"
+    assert _the_launch_line(text).strip() == expected
+
+
+def test_a_local_area_build_stopped_in_build_2_goes_on_in_build_1s_folder(
+    monkeypatch, tmp_path
+):
+    """The launch after the review is at a later commit, and the build goes on
+    in the folder build 1 ran in, named by build 1's commit."""
+
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, review_commit = "a" * 40, "b" * 40
+    _build_state(
+        tmp_path,
+        build_1_commit,
+        "t",
+        {
+            "local-build-1": {"status": "done", "commit": build_1_commit},
+            "local-build-2": {
+                "status": "running",
+                "started_at": "2026-12-26T01:00:00Z",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        "_is_ancestor",
+        lambda ancestor, descendant: (
+            (ancestor, descendant) == (build_1_commit, review_commit)
+        ),
+        raising=False,
+    )
+    text = _how_to_go_on(module)(
+        tmp_path,
+        review_commit,
+        "t",
+        build="local",
+        container_started_at="2026-12-26T00:00:00Z",
+    )
+    launch = shlex.split(_the_launch_line(text))
+    assert launch[-1] == "--retry-local-build"
+    assert launch[launch.index("--commit") + 1] == review_commit
+
+
+def test_the_next_launch_keeps_the_checks_and_the_gate_review_date(
+    monkeypatch, tmp_path
+):
+    """Without them the next launch would check build 2 on another date, or
+    make a build current that this launch's checks would not."""
+
+    module, _ = _load_app(monkeypatch)
+    commit = "b" * 40
+    _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {"local-build-2": {"status": "running", "started_at": "2026-12-26T01:00:00Z"}},
+    )
+    text = _how_to_go_on_with_given_options(module)(
+        tmp_path,
+        commit,
+        "t",
+        build="local",
+        container_started_at="2026-12-26T00:00:00Z",
+        given_options=[
+            "--gate-review-date",
+            "2026-12-29",
+            "--checks",
+            "build=enforce",
+            "promotion=skip",
+            "--retry-local-build",
+        ],
+    )
+    assert shlex.split(_the_launch_line(text))[-5:] == [
+        "--gate-review-date",
+        "2026-12-29",
+        "--checks",
+        "build=enforce promotion=skip",
+        "--retry-local-build",
+    ]
 
 
 def test_the_container_tells_how_to_go_on_its_start_and_its_options(
@@ -1019,7 +1267,7 @@ def test_the_container_tells_how_to_go_on_its_start_and_its_options(
         return "how to go on"
 
     monkeypatch.setattr(module, "how_to_go_on", record_how_to_go_on, raising=False)
-    assert module.cut("a" * 40, "t", True, ["--retry-national"]) == 75
+    assert _ended(module.cut("a" * 40, "t", True, ["--retry-national"]))[0] == 75
     assert list(told.get("given_options", ())) == ["--retry-national"]
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", told["container_started_at"]
@@ -1042,30 +1290,209 @@ def test_the_container_records_its_start_as_the_build_records_its_steps(
     assert parsed.strftime(module.STATE_TIME_FORMAT) == recorded
 
 
+#: The steps whose unfinished attempt each build starts again only with an
+#: option, and the function of ``tools/run_uk_cut.py`` that refuses without it.
+#: The local-area build's two builds are Project 18's 3.1 · 7.
+RESTART_REFUSALS = {
+    "national": {
+        "reference": "run_reference",
+        "spine": "run_spine",
+        "national-dry-run": "run_national",
+        "national": "run_national",
+    },
+    "local": {
+        "dense-spine": "run_dense_spine",
+        "local-build-1": "run_local_build",
+        "local-build-2": "run_local_build",
+    },
+}
+
+
 @pytest.mark.parametrize(
-    ("step", "refusing_function"),
-    [
-        ("reference", "run_reference"),
-        ("spine", "run_spine"),
-        ("national-dry-run", "run_national"),
-        ("national", "run_national"),
-    ],
+    ("build", "step"),
+    [(build, step) for build, steps in RESTART_REFUSALS.items() for step in steps],
 )
 def test_each_restart_option_is_the_one_the_builds_refusal_names(
-    monkeypatch, step, refusing_function
+    monkeypatch, build, step
 ):
     from tools import run_uk_cut
 
     module, _ = _load_app(monkeypatch)
-    assert set(module.RESTART_OPTIONS) == {
-        "reference",
-        "spine",
-        "national-dry-run",
-        "national",
-    }
+    restart_options = _builds(module)[build].restart_options
+    assert set(restart_options) == set(RESTART_REFUSALS[build])
     # The refusal that names the option is in the step's own function.
-    source = inspect.getsource(getattr(run_uk_cut, refusing_function))
-    assert module.RESTART_OPTIONS[step] in source
+    source = inspect.getsource(getattr(run_uk_cut, RESTART_REFUSALS[build][step]))
+    assert restart_options[step] in source
+
+
+# --------------------------------------------------------------------------- #
+# The local-area build's stop for a person's review                            #
+# --------------------------------------------------------------------------- #
+
+#: A local-area build that stops for a person's review, as ``run_uk_cut.py
+#: local`` does after build 1 fails only checks a person may sign: it records
+#: build 1 at the commit named in ``build-1-commit`` beside it, in the state
+#: file of the run folder that commit names, and exits 6.
+REVIEW_STOP_BUILD = """
+import json, sys
+from pathlib import Path
+
+here = Path(sys.argv[0]).parent
+work = Path(sys.argv[sys.argv.index("--work-dir") + 1])
+label = sys.argv[sys.argv.index("--label") + 1]
+commit = (here / "build-1-commit").read_text()
+folder = work / "cuts" / f"{label}-{commit[:9]}"
+(folder / "local-build-1").mkdir(parents=True, exist_ok=True)
+(folder / "state.json").write_text(json.dumps({"steps": {
+    "local-build-1": {"status": "done", "commit": commit},
+}}))
+print("stopped for the sign-off: run tools/draft_uk_dense_signoff.py")
+raise SystemExit(6)
+"""
+
+
+def _review_stop_container(monkeypatch, tmp_path, module, build_1_commit):
+    container = _container(monkeypatch, tmp_path, module, REVIEW_STOP_BUILD)
+    (container.checkout / "tools" / "build-1-commit").write_text(build_1_commit)
+    # Checked by its own tests.
+    monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
+    return container
+
+
+def test_a_stop_for_the_review_says_how_to_bring_its_files_back_and_go_on(
+    monkeypatch, tmp_path, capfd
+):
+    module, _ = _load_app(monkeypatch)
+    commit = "a" * 40
+    _review_stop_container(monkeypatch, tmp_path, module, commit)
+    code, told = _ended(_local_function(module)(commit, "t", []))
+    # The build's own code.
+    assert code == 6
+    assert module.volume.commit.called
+    assert told is not None
+    # In the container's log too.
+    assert told.strip() in capfd.readouterr().out
+    run = f"t-{commit[:9]}"
+    lines = [line.strip() for line in told.splitlines()]
+    copy_back = (
+        f"modal volume get microcosm-uk-cuts cuts/{run}/local-build-1 "
+        f"~/microcosm-uk-review/{run}"
+    )
+    put_review = (
+        f"modal volume put microcosm-uk-cuts ~/microcosm-uk-review/{run}/local-signoff "
+        f"cuts/{run}/local-signoff"
+    )
+    launch = (
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py "
+        "--build local --commit <sha> --label t --run --gate-review-date <YYYY-MM-DD>"
+    )
+    for command in (f"mkdir -p ~/microcosm-uk-review/{run}", copy_back, put_review):
+        assert command in lines
+    assert _the_launch_line(told).strip() == launch
+    # In the order they are run.
+    assert told.index(copy_back) < told.index(put_review) < told.index(launch)
+    assert "may read the UK survey files" in told
+    assert "add the same --env" in told
+
+
+def test_the_launch_after_the_review_keeps_the_checks(monkeypatch, tmp_path):
+    module, _ = _load_app(monkeypatch)
+    commit = "a" * 40
+    _review_stop_container(monkeypatch, tmp_path, module, commit)
+    _, told = _ended(
+        _local_function(module)(commit, "t", ["--checks", "promotion=skip"])
+    )
+    launch = shlex.split(_the_launch_line(told))
+    assert launch[launch.index("--checks") + 1] == "promotion=skip"
+
+
+def test_a_stop_at_the_reviews_commit_names_build_1s_folder(monkeypatch, tmp_path):
+    """A launch at a commit that descends from build 1's goes on in build 1's
+    folder; if it stops for the review again, the commands name that folder."""
+
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, review_commit = "a" * 40, "b" * 40
+    _review_stop_container(monkeypatch, tmp_path, module, build_1_commit)
+    monkeypatch.setattr(
+        module,
+        "_is_ancestor",
+        lambda ancestor, descendant: (
+            (ancestor, descendant) == (build_1_commit, review_commit)
+        ),
+        raising=False,
+    )
+    code, told = _ended(_local_function(module)(review_commit, "t", []))
+    assert code == 6
+    assert f"cuts/t-{build_1_commit[:9]}/local-build-1" in told
+    assert f"t-{review_commit[:9]}" not in told
+
+
+def test_the_run_folder_is_the_labels_folder_whose_build_1_the_commit_descends_from(
+    monkeypatch, tmp_path
+):
+    module, _ = _load_app(monkeypatch)
+    run_folder = getattr(module, "run_folder", None)
+    assert run_folder is not None, "the command does not look for the run folder"
+    build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
+    # A label that begins with this one is another label.
+    for label in ("t", "t-x"):
+        folder = tmp_path / "cuts" / f"{label}-{build_1_commit[:9]}"
+        folder.mkdir(parents=True)
+        (folder / "state.json").write_text(
+            json.dumps({"steps": {"local-build-1": {"commit": build_1_commit}}})
+        )
+
+    def is_ancestor(ancestor, descendant):
+        return ancestor == build_1_commit and descendant in {
+            build_1_commit,
+            later_commit,
+        }
+
+    builds = _builds(module)
+    cuts = tmp_path / "cuts"
+    assert (
+        run_folder(
+            builds["local"], tmp_path, later_commit, "t", is_ancestor=is_ancestor
+        )
+        == cuts / f"t-{build_1_commit[:9]}"
+    )
+    # A commit that does not descend from build 1's has a folder of its own.
+    assert (
+        run_folder(
+            builds["local"], tmp_path, other_commit, "t", is_ancestor=is_ancestor
+        )
+        == cuts / f"t-{other_commit[:9]}"
+    )
+    # The national build's folder is always the launch's commit's.
+    assert (
+        run_folder(
+            builds["national"], tmp_path, later_commit, "t", is_ancestor=is_ancestor
+        )
+        == cuts / f"t-{later_commit[:9]}"
+    )
+
+
+@pytest.mark.parametrize("code", [6, 75])
+def test_the_launch_prints_what_the_container_told_and_ends_with_its_code(
+    monkeypatch, capsys, code
+):
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    launched = []
+    _replace_remote(
+        monkeypatch,
+        _local_function(module),
+        launched,
+        ended=(code, "how to go on, as the container printed it"),
+    )
+    with pytest.raises(SystemExit) as ended:
+        _launch(module, "a" * 40, "t", build="local", run=True)
+    assert ended.value.code == code
+    assert "how to go on, as the container printed it" in capsys.readouterr().out
 
 
 # --------------------------------------------------------------------------- #
@@ -1090,47 +1517,159 @@ def test_the_launch_passes_each_option_on_to_the_build(monkeypatch, parameter, o
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
     launched = []
-    monkeypatch.setattr(
-        module.cut,
-        "remote",
-        lambda *arguments: launched.append(arguments) or 0,
-        raising=False,
-    )
+    _replace_remote(monkeypatch, module.cut, launched)
     with pytest.raises(SystemExit) as ended:
-        module.main("a" * 40, "t", run=True, **{parameter: True})
+        _launch(module, "a" * 40, "t", build="national", run=True, **{parameter: True})
     assert ended.value.code == 0
     assert launched == [("a" * 40, "t", False, [option])]
 
 
-def _container_price(us_plan, hours=1.0):
-    """List price of the container for ``hours``, from the US runner's rates."""
+def _launch_recording_both(monkeypatch, build, **options):
+    """Launch ``build`` with ``options``: what each build's function was sent,
+    and the launch's exit code."""
+
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    national, local = [], []
+    _replace_remote(monkeypatch, module.cut, national)
+    _replace_remote(monkeypatch, _local_function(module), local)
+    with pytest.raises(SystemExit) as ended:
+        _launch(module, "a" * 40, "t", build=build, run=True, **options)
+    return national, local, ended.value.code
+
+
+@pytest.mark.parametrize("build", ["national", "local"])
+def test_the_launch_starts_the_build_it_names(monkeypatch, build):
+    national, local, code = _launch_recording_both(monkeypatch, build)
+    assert code == 0
+    if build == "national":
+        assert (national, local) == ([("a" * 40, "t", False, [])], [])
+    else:
+        assert (national, local) == ([], [("a" * 40, "t", [])])
+
+
+def test_the_launch_and_the_plan_have_no_default_build(monkeypatch):
+    """So nobody starts the wrong one."""
+
+    module, _ = _load_app(monkeypatch)
+    for function in (module.main, module.plan):
+        parameter = inspect.signature(function).parameters.get("build")
+        assert parameter is not None, f"{function.__name__} names no build"
+        assert parameter.default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("build", ["", "all", "dense"])
+def test_a_build_the_command_does_not_have_is_refused(monkeypatch, build):
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    launched = []
+    _replace_remote(monkeypatch, module.cut, launched)
+    with pytest.raises(SystemExit, match="national.*local"):
+        _launch(module, "a" * 40, "t", build=build, run=True)
+    assert launched == []
+
+
+@pytest.mark.parametrize(
+    ("options", "passed"),
+    [
+        ({"retry_spine": True}, ["--retry-spine"]),
+        ({"retry_local_build": True}, ["--retry-local-build"]),
+        ({"gate_review_date": "2026-12-29"}, ["--gate-review-date", "2026-12-29"]),
+        ({"checks": "promotion=skip"}, ["--checks", "promotion=skip"]),
+    ],
+)
+def test_the_local_launch_passes_its_options_on_to_the_build(
+    monkeypatch, options, passed
+):
+    national, local, code = _launch_recording_both(monkeypatch, "local", **options)
+    assert code == 0
+    assert (national, local) == ([], [("a" * 40, "t", passed)])
+
+
+def test_the_checks_reach_the_national_build_too(monkeypatch):
+    national, local, code = _launch_recording_both(
+        monkeypatch, "national", checks="build=enforce promotion=report"
+    )
+    assert code == 0
+    assert national == [
+        ("a" * 40, "t", False, ["--checks", "build=enforce", "promotion=report"])
+    ]
+
+
+@pytest.mark.parametrize(
+    ("build", "options", "refused"),
+    [
+        ("national", {"retry_local_build": True}, "--retry-local-build"),
+        ("national", {"gate_review_date": "2026-12-29"}, "--gate-review-date"),
+        ("local", {"retry_national": True}, "--retry-national"),
+        # run_uk_cut.py local refuses it (Project 18's 3.1 · 7).
+        ("local", {"re_resolve_reference": True}, "--re-resolve-reference"),
+        ("local", {"publish": True}, "--publish"),
+    ],
+)
+def test_an_option_of_the_other_build_is_refused_before_anything_starts(
+    monkeypatch, build, options, refused
+):
+    with pytest.raises(SystemExit, match=re.escape(refused)):
+        _launch_recording_both(monkeypatch, build, **options)
+
+
+@pytest.mark.parametrize("date", ["29/12/2026", "2026-13-01", "tomorrow"])
+def test_a_gate_review_date_that_is_not_a_date_is_refused(monkeypatch, date):
+    with pytest.raises(SystemExit, match="YYYY-MM-DD"):
+        _launch_recording_both(monkeypatch, "local", gate_review_date=date)
+
+
+def _container_price(us_plan, hours=1.0, memory_mib=CONTAINER_MEMORY_MIB):
+    """List price of a container of 8 cores and ``memory_mib`` for ``hours``,
+    from the US runner's rates."""
 
     per_second = (
         CONTAINER_CORES * us_plan.CPU_USD_PER_CORE_SECOND
-        + CONTAINER_MEMORY_MIB / 1024 * us_plan.MEMORY_USD_PER_GIB_SECOND
+        + memory_mib / 1024 * us_plan.MEMORY_USD_PER_GIB_SECOND
     )
     return per_second * 3600 * hours * us_plan.NONPREEMPTIBLE_PRICE_MULTIPLIER
 
 
-def test_the_plan_names_the_size_and_the_price(monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("build", "memory_mib", "hourly"),
+    [
+        ("national", CONTAINER_MEMORY_MIB, "$3.43 an hour"),
+        ("local", LOCAL_CONTAINER_MEMORY_MIB, "$4.20 an hour"),
+    ],
+)
+def test_the_plan_names_the_size_and_the_price(
+    monkeypatch, capsys, build, memory_mib, hourly
+):
     us_plan = _load_us_plan(monkeypatch)
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
     )
-    module.plan("a" * 40, "t")
+    _plan(module, "a" * 40, "t", build=build)
     printed = capsys.readouterr().out
     extra_gib_hour = (
         us_plan.MEMORY_USD_PER_GIB_SECOND
         * 3600
         * us_plan.NONPREEMPTIBLE_PRICE_MULTIPLIER
     )
+    one_day = _container_price(us_plan, hours=24, memory_mib=memory_mib)
     for words in (
+        f"tools/run_uk_cut.py {_builds(module)[build].command}",
         "8 cores",
-        "96 GiB",
+        f"{memory_mib // 1024} GiB",
         "24 hours",
-        f"${_container_price(us_plan):.2f} an hour",
-        f"at most ${_container_price(us_plan, hours=24):.2f}",
+        hourly,
+        f"${_container_price(us_plan, memory_mib=memory_mib):.2f} an hour",
+        f"at most ${one_day:.2f}",
         f"${extra_gib_hour:.3f}",
     ):
         assert words in printed
@@ -1149,12 +1688,119 @@ def test_the_plan_prints_the_paid_launch(monkeypatch, capsys):
         ),
     )
     monkeypatch.setattr(
-        sys, "argv", ["modal_uk_cut.py", "--commit", "a" * 40, "--label", "t"]
+        sys,
+        "argv",
+        ["modal_uk_cut.py", "--build", "local", "--commit", "a" * 40, "--label", "t"],
     )
     runpy.run_path(str(ROOT / "tools" / "modal_uk_cut.py"), run_name="__main__")
     assert (
-        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py"
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py "
+        f"--build local --commit {'a' * 40} --label t --run"
     ) in capsys.readouterr().out
+
+
+def test_the_plan_without_a_build_is_refused(monkeypatch, capsys):
+    """So nobody starts the wrong one."""
+
+    module, _ = _load_app(monkeypatch)
+    monkeypatch.setattr(subprocess, "run", _git_answering(module, _launching_minimum()))
+    monkeypatch.setattr(
+        sys, "argv", ["modal_uk_cut.py", "--commit", "a" * 40, "--label", "t"]
+    )
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(ROOT / "tools" / "modal_uk_cut.py"), run_name="__main__")
+    assert ended.value.code == 2
+    assert "--build" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------- #
+# What tools/run_uk_cut.py takes and does                                      #
+# --------------------------------------------------------------------------- #
+# These read the command's own code. The local-area command is Project 18's
+# 3.1 · 7, and --require-collector-record and --checks are its 3.1 · 6.
+
+
+@pytest.mark.parametrize(
+    ("build", "extra"),
+    [
+        (
+            "national",
+            [
+                "--retry-spine",
+                "--retry-national",
+                "--re-resolve-reference",
+                "--checks",
+                "promotion=skip",
+            ],
+        ),
+        (
+            "local",
+            [
+                "--retry-spine",
+                "--retry-local-build",
+                "--gate-review-date",
+                "2026-12-29",
+                "--checks",
+                "promotion=skip",
+            ],
+        ),
+    ],
+)
+def test_every_option_a_build_gets_is_one_its_command_takes(
+    monkeypatch, tmp_path, build, extra
+):
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    if build == "national":
+        _ended(module.cut("a" * 40, "t", False, extra))
+    else:
+        _ended(_local_function(module)("a" * 40, "t", extra))
+    parsed = run_uk_cut._parse(container.recorded_build()["argv"])
+    assert parsed.command == _builds(module)[build].command
+    assert parsed.require_collector_record is True
+
+
+def test_the_review_stop_is_the_local_commands_own_exit_code(monkeypatch):
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    assert module.REVIEW_STOP_EXIT_CODE == getattr(
+        run_uk_cut, "SIGNOFF_EXIT_CODE", None
+    )
+
+
+def test_the_run_folder_and_the_review_files_are_where_the_local_command_keeps_them(
+    monkeypatch, tmp_path
+):
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
+    paths = run_uk_cut.CutPaths(tmp_path, "t", build_1_commit)
+    paths.cut.mkdir(parents=True)
+    paths.state.write_text(
+        json.dumps({"steps": {"local-build-1": {"commit": build_1_commit}}})
+    )
+
+    def is_ancestor(ancestor, descendant):
+        return (ancestor, descendant) in {
+            (build_1_commit, build_1_commit),
+            (build_1_commit, later_commit),
+        }
+
+    for commit in (build_1_commit, later_commit, other_commit):
+        assert (
+            module.run_folder(
+                _builds(module)["local"], tmp_path, commit, "t", is_ancestor=is_ancestor
+            )
+            == run_uk_cut.local_cut_paths(
+                tmp_path, "t", commit, is_ancestor=is_ancestor
+            ).cut
+        )
+    assert paths.local_build(1) == paths.cut / module.BUILD_1_FOLDER
+    assert paths.local_signoff == paths.cut / module.REVIEW_FOLDER
 
 
 CHRONICLE = "modal_rebuild_uk_chronicle_artifact.py"
