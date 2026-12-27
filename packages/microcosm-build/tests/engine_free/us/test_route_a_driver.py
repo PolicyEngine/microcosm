@@ -3905,7 +3905,8 @@ def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
     for stage in ("certify", "preflight-release", "publisher-preflight"):
         (run / f"{stage}-sup").mkdir()
         (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
-    (root / "ROUTE_A_DONE.json").write_text('{"state": "done"}')
+    done_text = json.dumps({"state": "done", "build_commit": "c" * 40})
+    (root / "ROUTE_A_DONE.json").write_text(done_text)
     (run / "stages.txt").unlink()
 
     same, _ = _after_the_dense_release(tmp_path, certify="1", release_pending="0")
@@ -3933,7 +3934,7 @@ def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
         assert (aside / "ACCEPTED").is_file()
         assert not (run / f"{stage}-sup").exists() or stage == "sparse-release"
     [done] = run.glob("ROUTE_A_DONE.json.set-aside-*")
-    assert done.read_text() == '{"state": "done"}'
+    assert done.read_text() == done_text
     assert not (root / "ROUTE_A_DONE.json").exists()
     # The earlier sparse build's files, and the dense build, stay.
     assert (old_out / "build_record.json").is_file()
@@ -3996,14 +3997,77 @@ def test_the_hand_off_names_the_dry_run_that_checked_the_sparse_build(
     assert handed_over["release_dry_run"] == "not run (ROUTE_A_DRY_RUN=0)"
 
 
+def test_a_stop_before_the_sparse_release_keeps_the_earlier_sparse_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: a rerun with other sparse settings that stops before
+    the sparse release (STOP_BEFORE_RELEASE=1) sets nothing aside, so the
+    earlier sparse build, its certification and its hand-off stay accepted,
+    and a run with the earlier settings again builds nothing."""
+    first, root = _after_the_dense_release(tmp_path, certify="0")
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    old = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    (run / "certify-sup").mkdir()
+    (run / "certify-sup" / "ACCEPTED").write_text("returncode=0\n")
+    done_text = json.dumps({"state": "done", "build_commit": "c" * 40})
+    (root / "ROUTE_A_DONE.json").write_text(done_text)
+    (run / "stages.txt").unlink()
+
+    stopped, _ = _after_the_dense_release(
+        tmp_path,
+        certify="1",
+        release_pending="0",
+        households="100000",
+        stop_before_release="1",
+    )
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert "STOP_BEFORE_RELEASE=1: stopped before the sparse release" in (
+        stopped.stdout
+    )
+    assert not list(run.glob("*.set-aside-*"))
+    assert _option(_recorded_argv(root, "sparse-release"), "--release-id") == old
+    assert (run / "certify-sup" / "ACCEPTED").is_file()
+    assert (root / "ROUTE_A_DONE.json").read_text() == done_text
+    assert "households=57240 " in (run / "sparse-release.settings").read_text()
+
+    (run / "stages.txt").unlink()
+    kept, _ = _after_the_dense_release(tmp_path, certify="1", release_pending="0")
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert _stages(root) == []
+    assert not list(run.glob("*.set-aside-*"))
+
+
+def test_the_hand_off_names_the_dry_run_that_checked_the_dense_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the dense build in the hand-off is reported with what
+    checked its settings as its release started (release-dry-run.result),
+    not with a dry run of other settings left on disk."""
+    run = tmp_path / "run-root" / "run-abc"
+    (run / "release-dry-run-sup").mkdir(parents=True)
+    (run / "release-dry-run-sup" / "ACCEPTED").write_text(
+        "returncode=0 2026-12-20 12:00:00\n"
+    )
+    (run / "release-dry-run.result").write_text("not run (ROUTE_A_DRY_RUN=0)\n")
+    result, root = _after_the_dense_release(tmp_path, certify="0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    handed_over = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert handed_over["dense_build"]["release_dry_run"] == (
+        "not run (ROUTE_A_DRY_RUN=0)"
+    )
+
+
 def test_a_sparse_release_sets_aside_the_stages_another_build_left(
     tmp_path: Path,
 ) -> None:
     """Run, not read: stages that read a build, left in a run that has no
-    sparse build for these settings (a run an earlier driver certified on its
-    dense build), read another build than the sparse release makes now. The
-    sparse release sets them aside with the hand-off files, and keeps them on
-    disk, so certification and the preflights run on the sparse build."""
+    sparse build for these settings (a run stopped while it set an earlier
+    sparse build aside), read another build than the sparse release makes
+    now. The sparse release sets them aside with this run's hand-off files,
+    and keeps them on disk, so certification and the preflights run on the
+    sparse build. A hand-off file another commit's run wrote in the same
+    RUN_ROOT stays where it is."""
     root = tmp_path / "run-root"
     run = root / "run-abc"
     for stage in (
@@ -4016,7 +4080,10 @@ def test_a_sparse_release_sets_aside_the_stages_another_build_left(
         (run / f"{stage}-sup").mkdir(parents=True)
         (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
     (run / "probe").mkdir()
-    (root / "ROUTE_A_DONE.json").write_text('{"state": "done"}')
+    done_text = json.dumps({"state": "done", "build_commit": "c" * 40})
+    (root / "ROUTE_A_DONE.json").write_text(done_text)
+    other_commit = json.dumps({"state": "built", "build_commit": "a" * 40})
+    (root / "ROUTE_A_BUILT.json").write_text(other_commit)
     result, root = _after_the_dense_release(tmp_path, certify="1")
     assert result.returncode == 0, result.stdout + result.stderr
     assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
@@ -4034,7 +4101,9 @@ def test_a_sparse_release_sets_aside_the_stages_another_build_left(
     assert len(list(run.glob("probe.set-aside-*"))) == 1
     assert not (root / "ROUTE_A_DONE.json").exists()
     [done] = run.glob("ROUTE_A_DONE.json.set-aside-*")
-    assert done.read_text() == '{"state": "done"}'
+    assert done.read_text() == done_text
+    assert (root / "ROUTE_A_BUILT.json").read_text() == other_commit
+    assert not list(run.glob("ROUTE_A_BUILT.json.set-aside-*"))
     assert "REACHED_THE_CERTIFY_STAGE" in result.stdout
 
 
