@@ -123,11 +123,16 @@ the next attempt's predecessor. `--retry-spine` does the same for the spine.
 | 3 | verified and staged, not uploaded: the verification report's build group failed or it names no release candidate |
 | 6 | stopped for the sign-off of build 1's failures |
 | 1 | a failed start check, a build 1 without its report, or a failure no sign-off can exclude |
-| 2 | refused (`REFUSED:` names why), for example a stopped attempt without `--retry-local-build` |
+| 2 | refused (`REFUSED:` names why), for example a stopped attempt without `--retry-local-build`, or with `--require-collector-record` a current build the collector has no record of |
 
 `--checks` sets the verification's check modes (the build mode is always
 `enforce`; `--checks promotion=skip` uploads the build without making it
-current), and `--no-staging` skips the `stage` step. `local` refuses
+current), and `--no-staging` skips the `stage` step. With
+`--require-collector-record`, for a run on Modal, whose emitter's event queue
+file goes with its container, the run stops (exit 2) when the upload made
+the build current and the collector hasn't accepted its releases-record
+submission, and names the `microcosm-promote-release-build` command that
+sends it again from a build machine. `local` refuses
 `--publish`, `--re-resolve-reference`, `--reference-build`,
 `--retry-national`, `--previous-h5` and `--spine-telemetry`, and a run
 folder that holds a national run's steps (`all` with the same label at the

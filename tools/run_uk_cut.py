@@ -2554,17 +2554,41 @@ def release_stage_argv(target: ReleaseFolder, *, python: str) -> list[str]:
     ]  # fmt: skip
 
 
-def release_upload_argv(target: ReleaseFolder, *, python: str) -> list[str]:
+def release_upload_argv(
+    target: ReleaseFolder, *, python: str, require_collector_record: bool = False
+) -> list[str]:
     """Upload the build into its own folder
     (``microcosm-publish-release-build``). The command makes it the release's
     current build when its verification report allows it; no
     ``--make-current`` is passed."""
 
-    return [
+    argv = [
         python, "-m", PUBLISHER_MODULE, str(target.folder),
         "--repo-id", PUBLISH_REPO,
         "--artifact-root", str(target.artifact_root),
     ]  # fmt: skip
+    if require_collector_record:
+        argv.append("--require-collector-record")
+    return argv
+
+
+def release_resend_record_command(release: str, build: str) -> str:
+    """The command that sends a current build's releases-record to the
+    collector again, run from a build machine."""
+
+    return shlex.join(["microcosm-promote-release-build", PUBLISH_REPO, release, build])
+
+
+def release_unaccepted_record_text(release: str, build: str) -> str:
+    """Why a run whose upload exited 3 stops, and the command that ends it."""
+
+    return (
+        f"the upload made {build} the current build of {release}, but the "
+        "collector hasn't accepted the upload's releases-record submission, "
+        "and this container's event queue file won't retry it. From a build "
+        "machine, while releases.json still names the build as current, run: "
+        f"{release_resend_record_command(release, build)}"
+    )
 
 
 def release_upload_state(
@@ -2718,8 +2742,16 @@ def run_release_upload(
     build: str,
     *,
     hub_download: Callable[..., str] | None = None,
-) -> dict[str, bool]:
-    """Upload the build; return whether it is uploaded and made current."""
+    require_collector_record: bool = False,
+) -> dict[str, Any]:
+    """Upload the build; return whether it is uploaded and made current.
+
+    With ``require_collector_record`` the upload exits 3 when it made the
+    build current and the collector hasn't accepted its releases-record
+    submission: the build stays uploaded and current, the step is done, and
+    the outcome says ``collector_record_accepted: False``, as it does again
+    for a resumed run whose upload step ended so.
+    """
 
     uploaded, current = release_upload_state(
         build, release=target.release, hub_download=hub_download
@@ -2729,11 +2761,17 @@ def run_release_upload(
             f"[upload] done: releases.json lists {build}"
             + (" as the release's current build" if current else "")
         )
+        code = runner.state()["steps"].get("upload", {}).get("exit_code")
     else:
-        runner.run(
+        code = runner.run(
             "upload",
-            release_upload_argv(target, python=runner.python),
+            release_upload_argv(
+                target,
+                python=runner.python,
+                require_collector_record=require_collector_record,
+            ),
             cwd=runner.paths.cut,
+            accepted_codes=(0, 3) if require_collector_record else (0,),
         )
         uploaded, current = release_upload_state(
             build, release=target.release, hub_download=hub_download
@@ -2743,7 +2781,10 @@ def run_release_upload(
                 f"upload finished, but releases.json does not list {build}; "
                 f"see {runner.paths.logs / 'upload.log'}"
             )
-    return {"uploaded": uploaded, "made_current": current}
+    outcome: dict[str, Any] = {"uploaded": uploaded, "made_current": current}
+    if require_collector_record and code == 3:
+        outcome["collector_record_accepted"] = False
+    return outcome
 
 
 def upload_allowed(report: Mapping[str, Any]) -> tuple[bool, str]:
@@ -3492,7 +3533,16 @@ def local_command(
             f"not uploaded: its verification report says {reason}"
         )
         return NOT_UPLOADED_EXIT_CODE
-    outcome = run_release_upload(runner, target, build, hub_download=hub_download)
+    outcome = run_release_upload(
+        runner,
+        target,
+        build,
+        hub_download=hub_download,
+        require_collector_record=args.require_collector_record,
+    )
+    if outcome.get("collector_record_accepted") is False:
+        print(f"\nbuild {build} verified, {staged}, uploaded and made current")
+        raise CutError(release_unaccepted_record_text(target.release, build))
     if not outcome["made_current"]:
         print(
             f"\nbuild {build} verified ({report.get('verdict')}), {staged} and "
@@ -3661,6 +3711,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--no-staging",
         action="store_true",
         help="skip the stage step; the build still uploads when its report allows",
+    )
+    parser.add_argument(
+        "--require-collector-record",
+        action="store_true",
+        help=(
+            "stop (exit 2) when the upload made the build current and the "
+            "collector hasn't accepted its releases-record submission; for a "
+            "run on Modal, whose event queue file goes with the container"
+        ),
     )
     parser.add_argument(
         "--publish",
