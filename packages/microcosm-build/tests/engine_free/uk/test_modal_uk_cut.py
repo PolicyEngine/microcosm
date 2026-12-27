@@ -41,8 +41,6 @@ def _load_app(monkeypatch, tool="modal_uk_cut.py"):
 
 #: The retired UK report-signing variable, which no run sends any more.
 RETIRED_SIGNING_KEY_VARIABLE = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
-#: The Modal environment UK builds run in, which only named people can open.
-UK_ENVIRONMENT = "microcosm-uk"
 #: What ``modal run --env <name>`` sets on the operator's machine before it
 #: loads the file (``ensure_env`` in Modal's ``_environments``).
 MODAL_ENVIRONMENT_VARIABLE = "MODAL_ENVIRONMENT"
@@ -62,7 +60,6 @@ def test_a_deliberate_run_sends_only_the_hub_token(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv(RETIRED_SIGNING_KEY_VARIABLE, "key-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
-    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, stub = _load_app(monkeypatch)
     stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
     assert module.cut.modal_options["secrets"] == [stub.Secret.from_dict.return_value]
@@ -353,7 +350,6 @@ def test_the_plan_accepts_a_commit_the_image_emitter_satisfies(
 def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
-    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, _ = _load_app(monkeypatch)
     with pytest.raises(SystemExit, match="already sent to Modal"):
         module.main("a" * 40, "t")
@@ -362,7 +358,6 @@ def test_an_opted_in_run_without_run_says_the_credentials_were_sent(monkeypatch)
 def test_missing_credentials_are_asked_for_one_command(monkeypatch):
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
     monkeypatch.delenv("HF_TOKEN", raising=False)
-    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(
         module.subprocess, "run", _git_answering(module, _launching_minimum())
@@ -385,36 +380,42 @@ def test_the_container_syncs_without_credentials(monkeypatch, tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# The Modal environment microcosm-uk                                            #
+# The Modal environment: any of the workspace's                                #
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("environment", [None, "main", "microcosm-uk-staging"])
-def test_a_launch_outside_the_uk_environment_attaches_no_token(
-    monkeypatch, environment
-):
-    """The whole workspace can open any other environment, so no token goes
-    there, and the entry point refuses the launch."""
+@pytest.mark.parametrize("environment", [None, "main", "staging"])
+def test_a_deliberate_run_launches_in_any_environment(monkeypatch, environment):
+    """Everyone who can sign in to the workspace may read the UK files, so the
+    launch goes ahead whichever environment it names, or without one."""
 
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
     _launch_in(monkeypatch, environment)
     module, stub = _load_app(monkeypatch)
-    stub.Secret.from_dict.assert_not_called()
-    assert module.cut.modal_options["secrets"] == []
-    with pytest.raises(SystemExit, match="--env microcosm-uk") as refusal:
+    assert module.cut.modal_options["secrets"] == [stub.Secret.from_dict.return_value]
+    monkeypatch.setattr(
+        module.subprocess, "run", _git_answering(module, _launching_minimum())
+    )
+    launched = []
+    monkeypatch.setattr(
+        module.cut,
+        "remote",
+        lambda *arguments: launched.append(arguments) or 0,
+        raising=False,
+    )
+    with pytest.raises(SystemExit) as ended:
         module.main("a" * 40, "t", run=True)
-    assert "already sent" not in str(refusal.value)
+    assert ended.value.code == 0
+    assert launched == [("a" * 40, "t", False, [])]
 
 
-def test_the_container_attaches_the_launchers_secrets_whatever_its_environment(
-    monkeypatch,
-):
-    """Only the operator's machine checks the environment, so the container's
-    list of secrets is the one the launch sent."""
+def test_the_container_attaches_the_launchers_secrets_without_the_opt_in(monkeypatch):
+    """Only the operator's machine checks the opt-in, so the container's list
+    of secrets is the one the launch sent."""
 
     monkeypatch.setenv("HF_TOKEN", "hf-test")
-    _launch_in(monkeypatch, None)
+    monkeypatch.delenv("MICROCOSM_UK_CUT_MODAL_RUN", raising=False)
     module, stub = _load_app(monkeypatch)
     stub.is_local.return_value = False
     stub.Secret.from_dict.reset_mock()
@@ -422,10 +423,10 @@ def test_the_container_attaches_the_launchers_secrets_whatever_its_environment(
     stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
 
 
-def test_the_uk_volume_is_looked_up_in_the_uk_environment(monkeypatch):
+def test_the_volume_is_looked_up_in_the_launchs_own_environment(monkeypatch):
     _, stub = _load_app(monkeypatch)
     stub.Volume.from_name.assert_called_once_with(
-        "microcosm-uk-cuts", environment_name=UK_ENVIRONMENT, create_if_missing=True
+        "microcosm-uk-cuts", create_if_missing=True
     )
 
 
@@ -690,7 +691,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     # The whole launch: the reference its stand-in leaves marked running from
     # before brings no --re-resolve-reference.
     assert _the_launch_line(printed).strip() == (
-        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish "
         "--retry-spine"
     )
@@ -725,7 +726,7 @@ def test_the_way_to_go_on_is_printed_even_when_saving_the_volume_fails(
     module.volume.commit.side_effect = RuntimeError("the volume refused the commit")
     with pytest.raises(RuntimeError, match="refused the commit"):
         module.cut("a" * 40, "t", False, [])
-    assert "modal run --detach --env microcosm-uk" in capfd.readouterr().out
+    assert "modal run --detach tools/" in capfd.readouterr().out
 
 
 def test_a_volume_check_that_does_not_finish_starts_no_build(monkeypatch, tmp_path):
@@ -793,7 +794,7 @@ def test_the_launch_that_goes_on_has_the_option_the_unfinished_step_needs(
     _build_state(tmp_path, commit, "t", steps)
     text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
     launch = (
-        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --commit {commit} --label t --run"
     )
     expected = launch if option is None else f"{launch} {option}"
@@ -853,7 +854,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     launch_line = _the_launch_line(text)
     assert text.index(launch_line) > max(text.index(entry) for entry in listed)
     assert launch_line.strip() == (
-        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --commit {commit} --label t --run --publish"
     )
 
@@ -880,7 +881,7 @@ def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
     text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
     (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
     assert launch_line.strip() == (
-        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --commit {commit} --label t --run"
     )
 
@@ -910,7 +911,7 @@ def test_a_step_marked_running_before_this_container_started_is_not_the_unfinish
         container_started_at="2026-12-25T00:00:00Z",
     )
     assert "--re-resolve-reference" not in text
-    assert "modal run --detach --env microcosm-uk" in text
+    assert "modal run --detach tools/" in text
 
 
 @pytest.mark.parametrize(
@@ -1056,7 +1057,6 @@ def test_each_restart_option_is_the_one_the_builds_refusal_names(
 def test_the_launch_passes_each_option_on_to_the_build(monkeypatch, parameter, option):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
-    _launch_in(monkeypatch, UK_ENVIRONMENT)
     module, _ = _load_app(monkeypatch)
     assert parameter in inspect.signature(module.main).parameters
     monkeypatch.setattr(
@@ -1085,7 +1085,7 @@ def _container_price(us_plan, hours=1.0):
     return per_second * 3600 * hours * us_plan.NONPREEMPTIBLE_PRICE_MULTIPLIER
 
 
-def test_the_plan_names_the_environment_the_size_and_the_price(monkeypatch, capsys):
+def test_the_plan_names_the_size_and_the_price(monkeypatch, capsys):
     us_plan = _load_us_plan(monkeypatch)
     module, _ = _load_app(monkeypatch)
     monkeypatch.setattr(
@@ -1099,7 +1099,6 @@ def test_the_plan_names_the_environment_the_size_and_the_price(monkeypatch, caps
         * us_plan.NONPREEMPTIBLE_PRICE_MULTIPLIER
     )
     for words in (
-        "environment microcosm-uk",
         "8 cores",
         "96 GiB",
         "24 hours",
@@ -1110,7 +1109,7 @@ def test_the_plan_names_the_environment_the_size_and_the_price(monkeypatch, caps
         assert words in printed
 
 
-def test_the_printed_launch_names_the_uk_environment(monkeypatch, capsys):
+def test_the_plan_prints_the_paid_launch(monkeypatch, capsys):
     _load_app(monkeypatch)  # leaves the stub modal in place
     real_run = subprocess.run
     monkeypatch.setattr(
@@ -1127,8 +1126,7 @@ def test_the_printed_launch_names_the_uk_environment(monkeypatch, capsys):
     )
     runpy.run_path(str(ROOT / "tools" / "modal_uk_cut.py"), run_name="__main__")
     assert (
-        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk "
-        "tools/modal_uk_cut.py"
+        "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py"
     ) in capsys.readouterr().out
 
 
