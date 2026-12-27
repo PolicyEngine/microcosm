@@ -1,0 +1,81 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "4"
+  PINS: numpy==2.4.6 pandas==3.0.3 pyarrow==25.0.0 tables==3.11.1
+
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: blocks
+          path: ${{ runner.temp }}/blocks
+          run-id: 52129798309
+          github-token: ${{ github.token }}
+      - run: bash .github/us-read/run.sh 0
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-trial
+          path: ${{ runner.temp }}/out/
+          retention-days: 10
+
+  score:
+    needs: trial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [{"name": "b01", "blocks": "1 2 3 4"}, {"name": "b05", "blocks": "5 6 7 8"}, {"name": "b09", "blocks": "9 10 11 12"}, {"name": "b13", "blocks": "13 14 15 16"}, {"name": "b17", "blocks": "17 18 19 20"}, {"name": "b21", "blocks": "21 22 23 24"}, {"name": "b25", "blocks": "25 26 27 28"}, {"name": "b29", "blocks": "29 30 31 32"}, {"name": "b33", "blocks": "33 34 35 36"}, {"name": "b37", "blocks": "37 38 39 40"}, {"name": "b41", "blocks": "41 42 43 44"}, {"name": "b45", "blocks": "45 46 47 48"}, {"name": "b49", "blocks": "49 50 51 52"}, {"name": "b53", "blocks": "53 54 55 56"}, {"name": "b57", "blocks": "57 58 59 60"}, {"name": "b61", "blocks": "61 62 63"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: blocks
+          path: ${{ runner.temp }}/blocks
+          run-id: 52129798309
+          github-token: ${{ github.token }}
+      - run: bash .github/us-read/run.sh ${{ matrix.part.blocks }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 10
+
