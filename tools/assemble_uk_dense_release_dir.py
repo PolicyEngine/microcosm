@@ -15,12 +15,9 @@ still runs the dense release's whole contract). The candidate H5 is cloned
 beside itself under the published filename; nothing is uploaded. The release
 publishes each build into its own folder through the emitter: the build is
 the run's attempt ID, both manifests name the release and the build, and
-nothing is tagged. The summary prints the exact
-``microcosm-publish-release-build`` commands for the human step (private
-repository): ``publish_command`` lists the build, and
-``promote_command`` makes it the release's current build. Each new dense
-build becomes current, by that promotion or by adding ``--make-current`` to
-``publish_command``, which does both in one commit.
+nothing is tagged. ``tools/run_uk_cut.py local`` runs this command, then
+verifies the assembled folder (``microcosm-verify-release-build``), stages
+it and uploads it, so the summary prints no publication commands.
 
 The rotated holdout and the incumbent comparison are opt-in diagnostics
 (microcosm#1301). The manifest's reviewed limitations say what the release
@@ -39,7 +36,6 @@ import hashlib
 import importlib.util
 import json
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -1164,34 +1160,6 @@ def _stage_and_finalize(
     for contract_warning in contract_warnings:
         print(f"warning: {contract_warning}", file=sys.stderr)
     release_dir.rename(destination)
-    # Each new dense build becomes current: the publication lists it and the
-    # promotion makes it current, or --make-current on the publication does
-    # both in one commit. The emitter refuses either while a latest*.json
-    # pointer file is in the repository; its switch to releases.json deleted
-    # them.
-    publish_command = shlex.join(
-        [
-            "uv",
-            "run",
-            "microcosm-publish-release-build",
-            str(destination),
-            "--repo-id",
-            _REPO_ID,
-            "--artifact-root",
-            str(artifact_root),
-        ]
-    )
-    promote_command = shlex.join(
-        [
-            "uv",
-            "run",
-            "microcosm-publish-release-build",
-            str(destination),
-            "--repo-id",
-            _REPO_ID,
-            "--promote",
-        ]
-    )
     return {
         "release_id": UK_DENSE_RELEASE_ID,
         "release": UK_DENSE_RELEASE_ID,
@@ -1202,8 +1170,6 @@ def _stage_and_finalize(
             "sha256": measured["candidate"],
         },
         "evidence": {name: _sha256(destination / name) for name in evidence_files},
-        "publish_command": publish_command,
-        "promote_command": promote_command,
         "warnings": contract_warnings,
     }
 

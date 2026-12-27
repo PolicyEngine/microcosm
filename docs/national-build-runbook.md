@@ -30,6 +30,7 @@ when you run it, and step 3 is a pull request in another repository.
 - [Step 2: upload and promotion](#step-2-upload-and-promotion)
 - [Step 3: .py's certification](#step-3-pys-certification)
 - [UK local-area builds](#uk-local-area-builds)
+  - [The whole build: `local`](#the-whole-build-local)
 - [Builds made before `tools/certify_build.py`](#builds-made-before-toolscertify_buildpy)
 
 ## Before you start
@@ -961,6 +962,29 @@ itself. The other regional routes and every option are in policyengine.py's
 
 ## UK local-area builds
 
+### The whole build: `local`
+
+`local` runs the UK local-area build from its inputs to its upload in one
+run folder: it resolves the local-area release's current build as its
+reference, builds the output-area ladder and the dense spine below, runs the
+local-area build, assembles the release folder, then verifies, stages and
+uploads it, as `all` does for the national release. When build 1 fails
+checks that a sign-off can exclude, it stops (exit 6) for a person to draft
+and merge the sign-off, and the same command run again at the sign-off's head
+continues the run folder with build 2:
+
+```bash
+cd <clean checkout of the commit to build>
+uv sync --all-packages --locked --extra uk
+export HF_TOKEN=…
+uv run --no-sync python tools/run_uk_cut.py local --label <label> --review-date <YYYY-MM-DD>
+```
+
+It holds the same 58 GiB memory floor and 400 GB of free disk as
+`dense-spine`, and needs write access to the release and staging
+repositories. Its steps, the sign-off, retries and exit codes are in
+[the local-area runbook](uk-dense-release-assembly-runbook-762.md#run-it-with-run_uk_cutpy-local).
+
 ### The dense spine
 
 The UK local-area release's spine pools three FRS years, 2022-23, 2023-24
@@ -1039,6 +1063,8 @@ check's notes stops the binding. They do not hold the stage code, the stage
 declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
+`local` builds the spine and build 1 at one commit, in one run folder; build
+2 runs at the sign-off's head, which differs from it only by the sign-off.
 
 The memory floor comes from the full-sample spine of 9 December 2026, of three
 FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2

@@ -10,11 +10,14 @@ as its own release, never the default one: a constant release id,
 `dataset_role: non_default_local_area` (the role `local_area` in
 `releases.json`) and an empty `default_datasets` map. Each build is published
 once into its own folder, `releases/microcosm-uk-2024-25-dense/<build>/`,
-through the emitter, and becomes the dense release's current build, by a
-promotion after it is published or by publishing it with `--make-current`
-(see [§5](#5-publish-human-step)); `releases.json`
-keeps the national release as the repository's default. It is registered as `("uk", 2025, "dense")` in the private repo
-`policyengine/populace-uk-private`. Publication is a separate human step.
+through the emitter, and becomes the dense release's current build when its
+verification report allows it (see [§5](#5-verify-stage-and-upload));
+`releases.json` keeps the national release as the repository's default. It
+is registered as `("uk", 2025, "dense")` in the private repo
+`policyengine/populace-uk-private`. One command,
+[`tools/run_uk_cut.py local`](#run-it-with-run_uk_cutpy-local), runs every
+step below in order, from the inputs to the upload; the numbered sections
+describe what each step's tool checks.
 Since microcosm#1124 (ruling of 2026-10-13, amended for microcosm#1301) the
 line may ship the 150,000-household exact-k selection from that pool instead
 of the whole pool, under the same requirements; see
@@ -31,6 +34,87 @@ them says so: its manifest carries the `no_out_of_sample_claim` and
 `no_incumbent_comparison` limitations, beside `engine_measurement` (how the
 engine measured the file) and the names and reasons of the reviewed exclusions
 the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm1301).
+
+## Run it with `run_uk_cut.py local`
+
+```bash
+uv run --no-sync python tools/run_uk_cut.py local --label <label> --review-date <YYYY-MM-DD>
+```
+
+`local` fetches the local recipe's inputs (the three FRS years, the other
+survey files, the conditioned atomic-area supports and the Chronicle
+artifact), runs the national `all`'s start checks (a clean checkout on
+`origin/main`, the environment, write access to the release and staging
+repositories through the installed emitter, register expiries, disk and
+memory, the contract pins and the target surfaces), and then runs these
+steps in one run folder, `<work dir>/cuts/<label>-<commit9>/`. Each step is
+skipped when its outputs are already there and check out, so the same
+command resumes a stopped run:
+
+| Step | What runs | Done when |
+|---|---|---|
+| `local-reference` | resolves the local-area release's current build into `local-reference/`, with its input-mass and surface evidence | its record, dataset and evidence check out; a promotion later in the run changes nothing |
+| `ladder` | `tools/build_uk_oa_ladder_artifact.py`, into `oa-ladder/` (downloads cached in `<work dir>/cache/uk-geography/`) | the ladder matches its summary's `output_sha256` |
+| `dense-spine` | the spine of the local recipe, as `dense-spine` builds it | as for `dense-spine` |
+| `local-env-preflight` | [§1](#1-pre-flight-the-environment), on `local-pins.txt` (the spine's and the ladder's digests from their own sidecars, the Chronicle artifact's from `tools/uk_cut_inputs.json`) | it passed on the same pins |
+| `local-build-1` | [§2](#2-run-the-release-candidate), into `local-build-1/`, with `--review-date` and `--graph-store local-graph-store/` | one Logbook row and the report of its calibrated checks; if it failed no release check, its manifest and dataset |
+| `local-build-2` | only after a sign-off: build 1's arguments with `--gate-review-date` and `--require-solve-reuse`, into `local-build-2/`, chained on build 1's row | as build 1, and it failed no release check |
+| `local-signoff-verify` | only after build 2: [Verify build 2](#verify-build-2), into `local-signoff-verify/` | its result is `ok` and names build 2 |
+| `local-candidate-preflight` | [§3](#3-pre-flight-the-finished-run) on the final build (build 2 after a sign-off, else build 1) | it passed on the same folder and results |
+| `local-assembly` | [§4](#4-assemble-the-release-directory), into `releases/microcosm-uk-2024-25-dense/`, its summary saved as `local-assembly.json` | the folder and the summary of the final build |
+| `verify`, `stage`, `upload` | [§5](#5-verify-stage-and-upload) | the folder lists its verification report; the staged bundle holds it; `releases.json` lists the build |
+
+Build 1's review date, graph store and Logbook predecessor are recorded in
+`state.json` when it starts. `--review-date` defaults to the day of the first
+run, and a later run with another date is refused, so a retry and build 2
+repeat build 1's.
+
+**The sign-off.** When build 1 fails release checks, `local` reads which
+from the report's `enforcement` block. If any of them is outside the three
+that [a sign-off](#sign-gate-only-failures-between-builds-microcosm1301) can
+exclude (`uk_target_fit`, `uk_local_target_fit`, `uk_local_area_support`),
+it names them and exits 1: the solve has to change, and a new run builds
+again. Otherwise it prints the drafter's command for build 1, with
+`--out <run folder>/local-signoff`, and exits 6. A person drafts and reviews
+the sign-off and merges its PR (branched from build 1's commit and merged
+with a merge commit, as "The sign-off PR" says). Then, from a checkout of the
+sign-off's head (the PR's last commit, which the merge keeps in main's
+history), run the same `local` command. That commit differs from build 1's
+only by the sign-off, so build 2 can reuse build 1's solve, and it descends
+from build 1's, so `local` continues build 1's run folder: the one of the
+label whose `state.json` records build 1 at a commit the checkout descends
+from (two such folders are refused). It runs build 2
+only once the draft receipt is in `local-signoff/`, says the failures are
+signable, was drafted from this build 1's report, and the checkout's
+registers hold every drafted entry (the drafter's own check,
+`draft_receipt_problems`); otherwise it prints what is missing and exits 6
+again. Build 2's gate clock is the one the draft receipt planned, or
+`--gate-review-date`.
+
+**Retries.** A build stopped part-way leaves its folder; `local` refuses to
+build over it, and `--retry-local-build` moves it aside as
+`local-build-<n>.failed-<time>/`. The stopped attempt's Logbook row, if it
+spooled one, is the retry's predecessor; with none, the predecessor the
+attempt was given. A folder holding two rows is refused before anything
+moves: pass the tail as `--logbook-prev-row-digest` after moving it aside by
+hand. `--retry-spine` does the same for the spine.
+
+**Exit codes.**
+
+| Code | Meaning |
+|---|---|
+| 0 | uploaded and made current |
+| 5 | uploaded, not made current (see `logs/upload.log`) |
+| 3 | verified and staged, not uploaded: the verification report's build group failed or it names no release candidate |
+| 6 | stopped for the sign-off of build 1's failures |
+| 1 | a failed start check, a build 1 without its report, or a failure no sign-off can exclude |
+| 2 | refused (`REFUSED:` names why), for example a stopped attempt without `--retry-local-build` |
+
+`--checks` sets the verification's check modes (the build mode is always
+`enforce`; `--checks promotion=skip` uploads the build without making it
+current), and `--no-staging` skips the `stage` step. `local` refuses
+`--publish`, `--re-resolve-reference`, `--reference-build`,
+`--retry-national`, `--previous-h5` and `--spine-telemetry`.
 
 ## Prerequisites
 
@@ -130,8 +214,9 @@ carries over: `--review-date` defaults to the day the command runs, which keys
 a different solve on a later day, and `--graph-store` defaults to
 `<out>/.graph-store`, which is empty under the second build's new `--out`.
 
-**Retrying build 1.** If build 1 fails or is stopped, run it again into a new
-`--out`, never the failed attempt's. Each attempt spools its own Logbook row
+**Retrying build 1.** `local` does this with `--retry-local-build`, as
+described [above](#run-it-with-run_uk_cutpy-local). By hand: if build 1 fails
+or is stopped, run it again into a new `--out`, never the failed attempt's. Each attempt spools its own Logbook row
 under `<out>/logbook-spool/`, and nothing refuses an occupied `--out` for
 build 1 (only build 2's `--require-solve-reuse` does), so a retry into the
 same directory leaves two attempts' rows there. The drafter and `--verify`
@@ -652,7 +737,9 @@ the original `rowwise_candidate_manifest.json`,
 directory with
 `microcosm.data.contract.validate_release_dir`, and only then renames it into
 `releases/microcosm-uk-2024-25-dense/`. Re-assembling requires removing the
-previous directory first. The JSON summary prints the publication command.
+previous directory first. The JSON summary names the release folder, the
+build and the dataset; it prints no publication commands, since `local`
+verifies, stages and uploads the folder (§5).
 
 A release directory ships per-area support figures (rows, Kish ESS and
 distinct sources, and their minima) in `uk_local_gates.json`, the
@@ -697,54 +784,36 @@ repeats its warnings. Separate support
 and binding adjudications keep their own policies. The gate thresholds and
 existing approvals have not been widened or renewed.
 
-## 5. Publish (human step)
+## 5. Verify, stage and upload
 
-The assembler prints two commands. Run its `publish_command` first. Its shape
-is:
+`local` ends in three steps, as `all` does for the national release.
 
-```bash
-uv run microcosm-publish-release-build releases/microcosm-uk-2024-25-dense \
-  --repo-id policyengine/populace-uk-private --artifact-root <candidate-dir>
-```
+- `verify` runs `microcosm-verify-release-build` on the release folder, with
+  the final build's folder as the artifact root and the run's part files of
+  check results: the build's `calibration`, `national`, `local` and
+  `local_diagnostic`, the candidate pre-flight's `local_release`, and the
+  spine's own. It writes the build's `check_results.json` and
+  `verification_report.json` into the folder. A report that fails (exit 1)
+  is an outcome of the run, not a failed step.
+- `stage` stages the verified folder as one bundle under the staged-bundle
+  repository's `staged/<build>-v<verified_at>/`
+  (`microcosm-stage-release-build`), and records the run ID in `state.json`.
+  The build itself stages only its run files; a build its checks blocked
+  also stages its own bundle, which a finished one leaves to this step.
+  `--no-staging` skips it.
+- `upload` runs only when the report's build group passed and the report
+  names a release candidate. `microcosm-publish-release-build` checks the
+  folder against the release contract again, hands every file to the
+  emitter, and lists the build in `releases.json`, making it the dense
+  release's current build when its verification report allows it; `local`
+  passes no `--make-current`. It refuses at once when `HF_HUB_OFFLINE` or
+  `TRANSFORMERS_OFFLINE` is set, and the emitter refuses a change to the
+  current build while a `latest*.json` pointer file is in the repository
+  (`POINTER_FILES_PRESENT`). Running `local` again after an upload changes
+  nothing: the step reads `releases.json`.
 
-It refuses at once, before it starts an emitter, when `HF_HUB_OFFLINE` or
-`TRANSFORMERS_OFFLINE` is set, since the emitter inherits them and could not
-reach the Hub. It checks the build against the release contract again, starts
-the emitter, and hands nothing over unless the emitter's write-access check
-finds a credential that can write the repository. It then hands every file to
-the emitter with its role and SHA-256. The emitter writes the build's folder
-and `releases.json` in one commit, listing the build without making it
-current. The command prints the receipt: `status` is `published`, `pending`
-(the emitter is still trying, and keeps the change queued for an hour),
-`refused` with an `error_code`, or `unavailable` (no emitter answered). It
-succeeds only on `published`. Running the same command again is safe: an
-already published build with the same release manifest is reported
-`published`.
-
-Each new dense build then becomes the dense release's current build with the
-assembler's `promote_command`:
-
-```bash
-uv run microcosm-publish-release-build releases/microcosm-uk-2024-25-dense \
-  --repo-id policyengine/populace-uk-private --promote
-```
-
-The emitter refuses every change to a release's current build while any
-`latest*.json` pointer file is in the repository (`POINTER_FILES_PRESENT`),
-so that pointer files and `releases.json` cannot disagree. The repository's
-switch to `releases.json` deleted them and nothing writes them, so the
-command refuses, before it starts an emitter, only if one has appeared
-again: remove it, then run the command again. The promotion succeeds only when
-the receipt is `published` and names this build as `current`; a change to the
-dense release's current build requested after this one can land first and
-leave another build current.
-
-A new dense build can instead be published as current in one commit by
-adding `--make-current` to `publish_command`.
-
-A contract warning reaches the command's stderr, and `--preflight-only` adds
-it to its verdict under `contract_warnings`. Neither refuses on one. No dense
-release raises any since the disclosure walk was dropped.
+Before `verify`, `local` refuses a reference that was withdrawn since it was
+resolved, since the build's input-mass and surface checks read it.
 
 ## Promotion is a separate change
 

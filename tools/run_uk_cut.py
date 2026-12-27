@@ -13,6 +13,22 @@ can cut at the policyengine-uk version their checkout locks::
     uv run --no-sync python tools/run_uk_cut.py all --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24 --publish
     uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
+    uv run --no-sync python tools/run_uk_cut.py local --label k5 --review-date 2026-12-28
+
+``local`` runs the UK local-area build from its inputs to its upload in one
+run folder: the local-area release's current build as its reference, the
+output-area ladder, the dense spine, the local-area preflight, build 1, the
+candidate preflight, the assembly, then ``verify``, ``stage`` and ``upload``.
+When build 1 fails checks that a sign-off can exclude, it prints the sign-off
+drafter's command and exits 6; run again from a checkout of the merged
+sign-off's head, it continues build 1's run folder with build 2, which reuses
+build 1's solve, and the drafter's check of build 2. It exits 0 when the
+build is uploaded and current, 5 when uploaded but not current, 3 when the
+verification report doesn't allow the upload, and 1 when a start check
+fails, build 1 wrote no report, or it failed a check no sign-off can
+exclude. ``--retry-local-build`` moves a stopped build aside and runs it
+again, chained on the stopped attempt's Logbook row
+(``docs/uk-dense-release-assembly-runbook-762.md``).
 
 ``dense-spine`` builds only the dense line's spine (microcosm#931): a
 release candidate at the local doctrine's geographic clones and FRS years
@@ -74,10 +90,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -85,7 +103,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -117,6 +135,7 @@ from microcosm.build.uk_runtime.reform_validation import (
     UK_REFORM_VALIDATION_FILENAME,
     uk_reform_validation_failures,
 )
+from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
 from microcosm.build.uk_runtime.spine_memory_floor import (
     UK_MULTI_CLONE_SPINE_MEMORY_OPTION,
     UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
@@ -165,6 +184,24 @@ DENSE_SPINE_MIN_FREE_GB = 400.0
 #: command holds the host to before it fetches the spine's inputs
 #: (microcosm#931, microcosm#1815).
 DENSE_SPINE_MIN_MEMORY_GIB = UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
+#: The UK local-area release ``local`` builds, verifies, stages and uploads.
+LOCAL_RELEASE_ID = UK_DENSE_RELEASE_ID
+#: The local-area build's dataset file name without ``.h5``, in its build
+#: folder: the dense posture's ``dataset_filename`` (``rowwise_posture``).
+LOCAL_CANDIDATE_NAME = "microcosm_uk_2024_25_local"
+#: The local-area build's report of its calibrated checks, at the top of its
+#: build folder (``full_build_cli.FULL_GATE_REPORT_FILENAME``): its
+#: ``enforcement`` block names the release checks that failed.
+LOCAL_GATE_REPORT_NAME = "uk.full.gates.calibrated.gate_report.json"
+#: ``local``'s exit code when build 1 failed only checks a sign-off can
+#: exclude: a person reviews the failures and commits the sign-off, then
+#: runs ``local`` again for build 2.
+SIGNOFF_EXIT_CODE = 6
+#: ``local``'s exit code when the build is verified and staged but its
+#: verification report doesn't allow the upload.
+NOT_UPLOADED_EXIT_CODE = 3
+#: ``local``'s exit code when the build is uploaded but not made current.
+NOT_CURRENT_EXIT_CODE = 5
 
 
 class CutError(RuntimeError):
@@ -821,6 +858,65 @@ class CutPaths:
         return self.cut / "reference"
 
     @property
+    def local_reference_dir(self) -> Path:
+        """The UK local-area release's current build, which ``local``
+        resolves once per run folder: its input-mass and surface evidence."""
+        return self.cut / "local-reference"
+
+    @property
+    def ladder(self) -> Path:
+        """The output-area ladder the local-area build binds, built in the run
+        folder by this checkout's ``tools/build_uk_oa_ladder_artifact.py``."""
+        return self.cut / "oa-ladder" / "uk_oa_ladder_2021.npz"
+
+    @property
+    def ladder_cache(self) -> Path:
+        """The geography downloads the ladder is built from, shared by every
+        run folder in the work dir."""
+        return self.work_dir / "cache" / "uk-geography"
+
+    def local_build(self, number: int) -> Path:
+        """Local-area build ``number``'s build folder (its ``--out``): build 1,
+        then build 2 after a sign-off."""
+        return self.cut / f"local-build-{number}"
+
+    @property
+    def local_graph_store(self) -> Path:
+        """The graph store both local-area builds share, so build 2 reuses
+        build 1's solve."""
+        return self.cut / "local-graph-store"
+
+    @property
+    def local_pins(self) -> Path:
+        """The four digests the local-area preflight checks the inputs
+        against."""
+        return self.cut / "local-pins.txt"
+
+    @property
+    def local_signoff(self) -> Path:
+        """Where the sign-off drafter writes its draft from build 1."""
+        return self.cut / "local-signoff"
+
+    @property
+    def local_signoff_draft(self) -> Path:
+        return self.local_signoff / "signoff_draft.json"
+
+    @property
+    def local_signoff_verify(self) -> Path:
+        """Where the drafter's check of build 2 writes its result."""
+        return self.cut / "local-signoff-verify"
+
+    @property
+    def local_assembly_summary(self) -> Path:
+        """The local-area assembler's summary, as it printed it."""
+        return self.cut / "local-assembly.json"
+
+    @property
+    def local_release_dir(self) -> Path:
+        """The assembled local-area release folder."""
+        return self.cut / "releases" / LOCAL_RELEASE_ID
+
+    @property
     def reference_record(self) -> Path:
         return self.reference_dir / UK_CUT_REFERENCE_RECORD_NAME
 
@@ -1203,17 +1299,30 @@ def candidate_sha256(paths: CutPaths) -> str:
     return str(record["artifacts"]["staging_h5"]["sha256"])
 
 
-def reference_done(paths: CutPaths) -> tuple[bool, str]:
-    """The cut's reference: a record, and the file it names."""
+def reference_folder(paths: CutPaths, release: str = RELEASE_ID) -> Path:
+    """Where the run keeps ``release``'s reference: the national release's
+    for ``all``, the local-area release's for ``local``."""
 
-    if not paths.reference_record.exists():
+    if release == RELEASE_ID:
+        return paths.reference_dir
+    if release == LOCAL_RELEASE_ID:
+        return paths.local_reference_dir
+    raise CutError(f"no reference folder for release {release!r}.")
+
+
+def reference_done(paths: CutPaths, release: str = RELEASE_ID) -> tuple[bool, str]:
+    """The run's reference of ``release``: a record, and the file it names."""
+
+    folder = reference_folder(paths, release)
+    record = folder / UK_CUT_REFERENCE_RECORD_NAME
+    if not record.exists():
         return False, "no reference yet"
     try:
-        reference = read_uk_cut_reference(paths.reference_record)
-        verify_uk_cut_reference_file(reference, paths.reference_h5(reference))
+        reference = read_uk_cut_reference(record)
+        verify_uk_cut_reference_file(reference, folder / reference.filename)
     except ValueError as error:
         return False, str(error)
-    evidence, detail = uk_cut_reference_evidence_done(reference, paths.reference_dir)
+    evidence, detail = uk_cut_reference_evidence_done(reference, folder)
     if not evidence:
         return False, detail
     return True, f"compared with {reference.label}"
@@ -1678,7 +1787,20 @@ class Runner:
         tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
         tmp.replace(self.paths.state)
 
-    def run(self, step: str, argv: list[str], *, cwd: Path = REPO_ROOT) -> None:
+    def run(
+        self,
+        step: str,
+        argv: list[str],
+        *,
+        cwd: Path = REPO_ROOT,
+        accepted_codes: Collection[int] = (0,),
+    ) -> int:
+        """Run one step and return its exit code.
+
+        An exit code in ``accepted_codes`` records the step done with it;
+        any other records it failed and raises :class:`CutError`.
+        """
+
         self.paths.logs.mkdir(parents=True, exist_ok=True)
         log_path = self.paths.logs / f"{step}.log"
         started = time.monotonic()
@@ -1686,10 +1808,13 @@ class Runner:
         self.log(f"[{step}] {shlex.join(argv)}")
         code = self.execute(argv, cwd, log_path, dict(os.environ))
         seconds = round(time.monotonic() - started, 1)
-        if code != 0:
+        if code not in accepted_codes:
             self.record(step, status="failed", exit_code=code, seconds=seconds)
             raise CutError(f"{step} exited {code}; see {log_path}")
-        self.record(step, status="done", finished_at=_now(), seconds=seconds)
+        self.record(
+            step, status="done", exit_code=code, finished_at=_now(), seconds=seconds
+        )
+        return code
 
 
 def _now() -> str:
@@ -1903,8 +2028,9 @@ def run_reference(
     build: str | None = None,
     hub_download=None,
     write_evidence=write_uk_cut_reference_evidence,
+    release: str = RELEASE_ID,
 ) -> UKCutReference:
-    """Resolve the current national build once per cut, and keep its record.
+    """Resolve ``release``'s current build once per run folder, and keep its record.
 
     Beside the dataset and its record go the evidence the gates read from it
     (its input-mass totals and carriers, and its surface: the columns it
@@ -1912,12 +2038,19 @@ def run_reference(
     missing gets it written again; nothing re-resolves. ``build`` pins any
     listed build instead of the current one (``--reference-build``), whether
     or not the release has a current build; it is checked and recorded as
-    pinned.
+    pinned. ``release`` is the national release for ``all`` (step
+    ``reference``) and the local-area release for ``local`` (step
+    ``local-reference``), which never re-resolves.
     """
 
     paths = runner.paths
-    if build is not None and not re_resolve and paths.reference_record.exists():
-        recorded = read_uk_cut_reference(paths.reference_record)
+    folder = reference_folder(paths, release)
+    record_path = folder / UK_CUT_REFERENCE_RECORD_NAME
+    step = "reference" if release == RELEASE_ID else "local-reference"
+    if re_resolve and release != RELEASE_ID:
+        raise CutError(f"the {release} reference is never resolved again.")
+    if build is not None and not re_resolve and record_path.exists():
+        recorded = read_uk_cut_reference(record_path)
         if recorded.build != build:
             raise CutError(
                 f"the cut compares with {recorded.label}; pass "
@@ -1940,20 +2073,20 @@ def run_reference(
                 "cut's own candidate; a cut cannot compare with itself, so keep the "
                 "recorded reference (drop --re-resolve-reference)."
             )
-    if re_resolve and paths.reference_dir.exists():
-        aside = paths.reference_dir.with_name(
-            f"reference.superseded-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
+    if re_resolve and folder.exists():
+        aside = folder.with_name(
+            f"{folder.name}.superseded-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
         )
-        paths.reference_dir.rename(aside)
-        runner.log(f"[reference] kept the earlier reference as {aside.name}")
-    done, detail = reference_done(paths)
+        folder.rename(aside)
+        runner.log(f"[{step}] kept the earlier reference as {aside.name}")
+    done, detail = reference_done(paths, release)
     if done:
-        runner.log(f"[reference] done: {detail}")
-        return read_uk_cut_reference(paths.reference_record)
-    if paths.reference_record.exists():
-        reference = read_uk_cut_reference(paths.reference_record)
+        runner.log(f"[{step}] done: {detail}")
+        return read_uk_cut_reference(record_path)
+    if record_path.exists():
+        reference = read_uk_cut_reference(record_path)
         try:
-            verify_uk_cut_reference_file(reference, paths.reference_h5(reference))
+            verify_uk_cut_reference_file(reference, folder / reference.filename)
         except ValueError:
             pass
         else:
@@ -1962,45 +2095,46 @@ def run_reference(
                 # own evidence, which a cut resolved before the record began
                 # never kept; without it the chain would restart without a
                 # trace (round 2 of the review of microcosm#1574).
-                if not (paths.reference_dir / UK_CUT_REFERENCE_EVIDENCE_NAME).is_file():
+                if not (folder / UK_CUT_REFERENCE_EVIDENCE_NAME).is_file():
                     keep_uk_cut_reference_evidence(
-                        reference, paths.reference_dir, hub_download=hub_download
+                        reference, folder, hub_download=hub_download
                     )
-                    runner.log(
-                        f"[reference] kept the evidence of {reference.label} again"
-                    )
-                write_evidence(
-                    reference, paths.reference_h5(reference), paths.reference_dir
-                )
+                    runner.log(f"[{step}] kept the evidence of {reference.label} again")
+                write_evidence(reference, folder / reference.filename, folder)
             except ValueError as error:
                 raise CutError(
                     f"the cut's reference evidence cannot be written: {error}"
                 ) from error
-            runner.log(f"[reference] wrote the evidence for {reference.label}")
+            runner.log(f"[{step}] wrote the evidence for {reference.label}")
             return reference
-    if paths.reference_dir.exists():
+    if folder.exists():
+        if release != RELEASE_ID:
+            raise CutError(
+                f"{folder} holds an unusable reference ({detail}); move it "
+                "aside to resolve the current build again."
+            )
         raise CutError(
-            f"{paths.reference_dir} holds an unusable reference ({detail}); pass "
+            f"{folder} holds an unusable reference ({detail}); pass "
             "--re-resolve-reference to set it aside and resolve the current "
             "build again."
         )
-    runner.record("reference", status="running", started_at=_now())
+    runner.record(step, status="running", started_at=_now())
     try:
         reference = fetch_uk_cut_reference(
-            RELEASE_ID, paths.reference_dir, build=build, hub_download=hub_download
+            release, folder, build=build, hub_download=hub_download
         )
-        write_evidence(reference, paths.reference_h5(reference), paths.reference_dir)
+        write_evidence(reference, folder / reference.filename, folder)
     except ValueError as error:
-        runner.record("reference", status="failed", error=str(error)[:600])
+        runner.record(step, status="failed", error=str(error)[:600])
         raise CutError(f"the cut has no reference to compare with: {error}") from error
     runner.record(
-        "reference",
+        step,
         status="done",
         finished_at=_now(),
         reference=reference.label,
         sha256=reference.sha256,
     )
-    runner.log(f"[reference] compared with {reference.label} ({reference.sha256})")
+    runner.log(f"[{step}] compared with {reference.label} ({reference.sha256})")
     return reference
 
 
@@ -2369,6 +2503,949 @@ def _engine_version() -> str | None:
 
 
 # --------------------------------------------------------------------------- #
+# Verify, stage and upload an assembled release folder                         #
+# --------------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class ReleaseFolder:
+    """An assembled release folder, and what verifying and uploading it reads.
+
+    ``artifact_root`` holds the dataset the folder lists, outside the folder;
+    ``part_results`` are the run's part files of check results, in the order
+    its steps wrote them.
+    """
+
+    release: str
+    folder: Path
+    artifact_root: Path
+    part_results: tuple[Path, ...]
+
+
+def release_verify_argv(
+    target: ReleaseFolder, *, python: str, checks: Sequence[str]
+) -> list[str]:
+    """Verify the release folder: write its check results and verification
+    report into it (``microcosm-verify-release-build``). A part file that
+    isn't there is left out: verification refuses the folder (exit 2) when a
+    part its build manifest lists is missing."""
+
+    argv = [
+        python, "-m", "microcosm.build.build_verification", str(target.folder),
+        "--artifact-root", str(target.artifact_root),
+    ]  # fmt: skip
+    for part in target.part_results:
+        if part.is_file():
+            argv += ["--part-results", str(part)]
+    if checks:
+        argv += ["--checks", *checks]
+    return argv
+
+
+def release_stage_argv(target: ReleaseFolder, *, python: str) -> list[str]:
+    """Stage the verified release folder as one bundle
+    (``microcosm-stage-release-build``), under the default run ID
+    ``<build>-v<verified_at>``."""
+
+    return [
+        python, "-m", "microcosm.build.build_folder_staging", str(target.folder),
+        "--artifact-root", str(target.artifact_root),
+    ]  # fmt: skip
+
+
+def release_upload_argv(target: ReleaseFolder, *, python: str) -> list[str]:
+    """Upload the build into its own folder
+    (``microcosm-publish-release-build``). The command makes it the release's
+    current build when its verification report allows it; no
+    ``--make-current`` is passed."""
+
+    return [
+        python, "-m", PUBLISHER_MODULE, str(target.folder),
+        "--repo-id", PUBLISH_REPO,
+        "--artifact-root", str(target.artifact_root),
+    ]  # fmt: skip
+
+
+def release_upload_state(
+    build: str, *, release: str, hub_download: Callable[..., str] | None = None
+) -> tuple[bool, bool]:
+    """Whether the repository's ``releases.json`` lists ``build`` of
+    ``release``, and whether it names it as the release's current build.
+
+    A withdrawn build stays listed, and uploading it again changes nothing.
+    """
+
+    from microcosm.data.releases_record import (
+        RELEASES_RECORD_PATH,
+        parse_releases_record,
+    )
+
+    if hub_download is None:
+        from huggingface_hub import hf_hub_download as hub_download
+    path = hub_download(
+        repo_id=PUBLISH_REPO, filename=RELEASES_RECORD_PATH, repo_type="dataset"
+    )
+    listed = parse_releases_record(Path(path).read_bytes()).releases.get(release)
+    if listed is None:
+        return False, False
+    return build in listed.builds, listed.current == build
+
+
+def release_verification_report(target: ReleaseFolder) -> dict[str, Any] | None:
+    """The verification report the release folder's manifest lists, when the
+    file is in the folder with the SHA-256 the manifest gives it."""
+
+    from microcosm.build.build_verification import VERIFICATION_REPORT_FILE
+
+    manifest = _read_json(target.folder / "release_manifest.json") or {}
+    artifacts = manifest.get("artifacts")
+    entries = [
+        entry
+        for entry in (artifacts.values() if isinstance(artifacts, Mapping) else ())
+        if isinstance(entry, Mapping) and entry.get("role") == "verification_report"
+    ]
+    if len(entries) != 1:
+        return None
+    try:
+        data = (target.folder / VERIFICATION_REPORT_FILE).read_bytes()
+    except FileNotFoundError:
+        return None
+    if hashlib.sha256(data).hexdigest() != entries[0].get("sha256"):
+        return None
+    try:
+        report = json.loads(data)
+    except json.JSONDecodeError:
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def release_verify_done(target: ReleaseFolder, build: str) -> tuple[bool, str]:
+    """The release folder lists a verification report of ``build``."""
+
+    report = release_verification_report(target)
+    if report is None:
+        return False, f"{target.folder} lists no verification report"
+    if report.get("build") != build:
+        return False, (
+            f"{target.folder} lists the verification report of "
+            f"{report.get('build')}, not {build}"
+        )
+    return True, (
+        f"{target.folder} lists the verification report of {build} "
+        f"(verdict {report.get('verdict')})"
+    )
+
+
+def release_staged_run_id(target: ReleaseFolder) -> str:
+    """The staged run ID of the verified release folder:
+    ``<build>-v<verified_at>``."""
+
+    from microcosm.build import build_folder_staging
+
+    try:
+        return build_folder_staging.default_staged_run_id(
+            target.folder, artifact_root=target.artifact_root
+        )
+    except (ValueError, FileNotFoundError) as error:
+        raise CutError(str(error)) from error
+
+
+def release_stage_done(target: ReleaseFolder) -> tuple[bool, str]:
+    """The staged-bundle repository's ``staged/<run ID>/`` holds this
+    folder's verification report. A build verified again has a new
+    ``verified_at``, so a new run ID."""
+
+    from microcosm.build import build_folder_staging
+
+    run_id = release_staged_run_id(target)
+    try:
+        state = build_folder_staging.staged_report_state(target.folder, run_id=run_id)
+    except ValueError as error:
+        raise CutError(str(error)) from error
+    if state == "same_report":
+        return True, f"staged/{run_id}/ holds this verification report"
+    return False, f"staged/{run_id}/: {state}"
+
+
+def run_release_verify(
+    runner: Runner, target: ReleaseFolder, build: str, *, checks: Sequence[str]
+) -> dict[str, Any]:
+    """Verify the release folder and return its verification report.
+
+    Verification exits 1 when its report fails, having written both files:
+    that is the run's outcome, so the step is done.
+    """
+
+    done, detail = release_verify_done(target, build)
+    if done:
+        runner.log(f"[verify] done: {detail}")
+    else:
+        runner.run(
+            "verify",
+            release_verify_argv(target, python=runner.python, checks=checks),
+            cwd=runner.paths.cut,
+            accepted_codes=(0, 1),
+        )
+        done, detail = release_verify_done(target, build)
+        if not done:
+            raise CutError(f"verify finished, but {detail}; see {runner.paths.logs}")
+    report = release_verification_report(target)
+    assert report is not None
+    return report
+
+
+def run_release_stage(runner: Runner, target: ReleaseFolder) -> str:
+    """Stage the verified release folder; return its staged run ID."""
+
+    run_id = release_staged_run_id(target)
+    done, detail = release_stage_done(target)
+    if done:
+        runner.log(f"[stage] done: {detail}")
+    else:
+        runner.run(
+            "stage",
+            release_stage_argv(target, python=runner.python),
+            cwd=runner.paths.cut,
+        )
+    runner.record("stage", staged_run_id=run_id)
+    return run_id
+
+
+def run_release_upload(
+    runner: Runner,
+    target: ReleaseFolder,
+    build: str,
+    *,
+    hub_download: Callable[..., str] | None = None,
+) -> dict[str, bool]:
+    """Upload the build; return whether it is uploaded and made current."""
+
+    uploaded, current = release_upload_state(
+        build, release=target.release, hub_download=hub_download
+    )
+    if uploaded:
+        runner.log(
+            f"[upload] done: releases.json lists {build}"
+            + (" as the release's current build" if current else "")
+        )
+    else:
+        runner.run(
+            "upload",
+            release_upload_argv(target, python=runner.python),
+            cwd=runner.paths.cut,
+        )
+        uploaded, current = release_upload_state(
+            build, release=target.release, hub_download=hub_download
+        )
+        if not uploaded:
+            raise CutError(
+                f"upload finished, but releases.json does not list {build}; "
+                f"see {runner.paths.logs / 'upload.log'}"
+            )
+    return {"uploaded": uploaded, "made_current": current}
+
+
+def upload_allowed(report: Mapping[str, Any]) -> tuple[bool, str]:
+    """Whether a verification report allows the upload: its build group
+    passed and it names a release candidate; else why not."""
+
+    groups = report.get("groups") if isinstance(report.get("groups"), Mapping) else {}
+    build_group = (
+        groups.get("build") if isinstance(groups.get("build"), Mapping) else {}
+    )
+    verdict = build_group.get("verdict")
+    if verdict != "passed":
+        return False, f"its build group is {verdict}"
+    if report.get("release_candidate") is not True:
+        return False, "it names no release candidate"
+    return True, "its build group passed"
+
+
+# --------------------------------------------------------------------------- #
+# The UK local-area build (``local``)                                           #
+# --------------------------------------------------------------------------- #
+
+
+def local_cut_paths(
+    work_dir: Path,
+    label: str,
+    head: str,
+    *,
+    is_ancestor: Callable[[str, str], bool],
+) -> CutPaths:
+    """The run folder ``local`` works in at checkout ``head``.
+
+    A rerun after a sign-off runs at the sign-off's head, a later commit
+    than build 1's, whose folder name it doesn't have. So the folder is the
+    one of this label whose ``state.json`` records ``local-build-1`` at a
+    commit ``head`` descends from, and records that build 1 stopped for a
+    sign-off (``local-signoff``); once that run has uploaded, only at the
+    commit its build 2 ran at. Any other later commit, which also descends
+    from build 1's, starts its own folder, as for ``all``. With none, the
+    folder of ``head``. Two such folders are refused: which build 1 the
+    rerun continues is the operator's choice.
+    """
+
+    pattern = re.compile(rf"{re.escape(label)}-[0-9a-f]{{9}}")
+    cuts = work_dir / "cuts"
+    found: list[tuple[Path, str]] = []
+    for folder in sorted(cuts.iterdir()) if cuts.is_dir() else ():
+        if not folder.is_dir() or not pattern.fullmatch(folder.name):
+            continue
+        steps = (_read_json(folder / "state.json") or {}).get("steps")
+        steps = steps if isinstance(steps, Mapping) else {}
+        build_1 = steps.get("local-build-1")
+        commit = build_1.get("commit") if isinstance(build_1, Mapping) else None
+        build_2 = steps.get("local-build-2")
+        build_2 = build_2 if isinstance(build_2, Mapping) else {}
+        upload = steps.get("upload")
+        uploaded = isinstance(upload, Mapping) and upload.get("status") == "done"
+        if (
+            isinstance(commit, str)
+            and commit[:9] == folder.name[-9:]
+            and isinstance(steps.get("local-signoff"), Mapping)
+            and (not uploaded or build_2.get("checkout_commit") == head)
+            and is_ancestor(commit, head)
+        ):
+            found.append((folder, commit))
+    if len(found) > 1:
+        names = ", ".join(str(folder) for folder, _ in found)
+        raise CutError(
+            f"build 1 of label {label!r} ran in more than one run folder that "
+            f"this checkout descends from ({names}); move aside the ones this "
+            "run should not continue."
+        )
+    if found:
+        return CutPaths(work_dir, label, found[0][1])
+    return CutPaths(work_dir, label, head)
+
+
+def _is_ancestor(ancestor: str, descendant: str) -> bool:
+    """Whether commit ``descendant`` descends from ``ancestor`` (or is it)."""
+
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+            cwd=REPO_ROOT,
+            check=False,
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+
+
+def _signoff_drafter():
+    """``tools/draft_uk_dense_signoff.py``, loaded once by its path."""
+
+    name = "draft_uk_dense_signoff"
+    loaded = sys.modules.get(f"tools.{name}") or sys.modules.get(name)
+    if loaded is not None:
+        return loaded
+    spec = importlib.util.spec_from_file_location(
+        name, REPO_ROOT / "tools" / f"{name}.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Registered before it runs: its dataclasses look their module up.
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def local_preflight(args: argparse.Namespace, paths: CutPaths) -> list[Check]:
+    """What ``local`` needs before it builds: the national ``all``'s checks,
+    and the memory floor the dense spine holds."""
+
+    checks = git_checks(allow_off_main=args.allow_off_main)
+    checks += environment_checks()
+    # The local-area release uploads to the same release and staging
+    # repositories as the national release.
+    checks += hub_checks()
+    checks.append(register_expiry_check(date.today()))
+    checks += host_checks(
+        paths.work_dir,
+        min_free_gb=args.min_free_gb,
+        reservation_tool=args.reservation_tool,
+        reservation_caller=args.reservation_caller,
+    )
+    checks.append(memory_check(args.min_memory_gib))
+    checks.append(contract_pin_check(sys.executable))
+    if not args.skip_surface_check:
+        chronicle = paths.inputs / "chronicle_uk"
+        if (chronicle / "consumer_facts.jsonl").exists():
+            checks.append(surfaces_check(sys.executable, chronicle))
+        else:
+            checks.append(
+                Check("target surfaces", False, "fetch the Chronicle artifact first")
+            )
+    return checks
+
+
+def _sha256_or_none(path: Path) -> str | None:
+    return _sha256_file(path) if path.is_file() else None
+
+
+def ladder_done(paths: CutPaths) -> tuple[bool, str]:
+    """The ladder, and its summary naming its SHA-256."""
+
+    if not paths.ladder.is_file():
+        return False, "no ladder yet"
+    summary = _read_json(paths.ladder.with_suffix(".summary.json")) or {}
+    recorded = summary.get("output_sha256")
+    if not recorded or _sha256_file(paths.ladder) != recorded:
+        return False, "the ladder does not match its summary"
+    return True, f"ladder {recorded}"
+
+
+def run_ladder(runner: Runner) -> None:
+    paths = runner.paths
+    done, detail = ladder_done(paths)
+    if done:
+        runner.log(f"[ladder] done: {detail}")
+        return
+    paths.ladder.parent.mkdir(parents=True, exist_ok=True)
+    runner.run(
+        "ladder",
+        [
+            runner.python,
+            str(REPO_ROOT / "tools/build_uk_oa_ladder_artifact.py"),
+            "--out", str(paths.ladder),
+            "--cache-dir", str(paths.ladder_cache),
+        ],
+    )  # fmt: skip
+    done, detail = ladder_done(paths)
+    if not done:
+        raise CutError(f"the ladder finished but is not usable: {detail}")
+
+
+def local_pins(paths: CutPaths, sources: Mapping[str, InputSource]) -> str:
+    """The pins file's text: the dense spine's and the ladder's digests, as
+    their own sidecars record them, and the Chronicle artifact's, as
+    ``tools/uk_cut_inputs.json`` pins them."""
+
+    chronicle = {pin.name: pin.sha256 for pin in sources["chronicle_uk"].files}
+    summary = _read_json(paths.ladder.with_suffix(".summary.json")) or {}
+    pins = {
+        "spine": spine_sha256(paths, paths.dense_spine_h5),
+        "ladder": summary.get("output_sha256"),
+        "facts": chronicle["consumer_facts.jsonl"],
+        "manifest": chronicle["manifest.json"],
+    }
+    return "".join(f"{name}={value}\n" for name, value in pins.items())
+
+
+def run_local_env_preflight(runner: Runner) -> None:
+    """The local-area preflight's ``--env`` check of the pinned inputs and
+    the doctrine constants, once per pins file."""
+
+    paths = runner.paths
+    text = local_pins(paths, runner.sources)
+    pins_sha256 = hashlib.sha256(text.encode()).hexdigest()
+    recorded = runner.state()["steps"].get("local-env-preflight", {})
+    if recorded.get("status") == "done" and recorded.get("pins_sha256") == pins_sha256:
+        runner.log("[local-env-preflight] done: the inputs match their pins")
+        return
+    paths.local_pins.write_text(text)
+    runner.run(
+        "local-env-preflight",
+        [
+            runner.python,
+            str(REPO_ROOT / "tools/preflight_uk_local_release_candidate.py"),
+            "--env",
+            "--pins", str(paths.local_pins),
+            "--spine-h5", str(paths.dense_spine_h5),
+            "--ladder", str(paths.ladder),
+            "--ledger-facts", str(paths.inputs / "chronicle_uk"),
+        ],
+    )  # fmt: skip
+    runner.record("local-env-preflight", pins_sha256=pins_sha256)
+
+
+def local_build_argv(
+    paths: CutPaths,
+    *,
+    python: str,
+    sources: Mapping[str, InputSource],
+    out: Path,
+    review_date: str,
+    graph_store: Path,
+    logbook_prev_row_digest: str | None,
+    gate_review_date: str | None = None,
+) -> list[str]:
+    """A local-area build of the release candidate, every input from the run
+    folder. Build 2 (``gate_review_date``) repeats build 1's arguments and
+    reuses its solve."""
+
+    from microcosm.build.uk_runtime.rowwise_posture import UK_DENSE_SEED
+    from microcosm.build.uk_runtime.spine_build import SPINE_SUPPORT_FLAGS
+
+    chronicle = {pin.name: pin.sha256 for pin in sources["chronicle_uk"].files}
+    ladder = (_read_json(paths.ladder.with_suffix(".summary.json")) or {}).get(
+        "output_sha256"
+    )
+    spine = spine_sha256(paths, paths.dense_spine_h5)
+    if not spine or not ladder:
+        raise CutError("a local-area build needs the dense spine and the ladder.")
+    argv = [
+        python,
+        str(REPO_ROOT / "tools/build_uk_full.py"),
+        "--release-role", "dense",
+        "--release-candidate",
+        "--input-h5", str(paths.dense_spine_h5),
+        "--input-sha256", spine,
+        "--ladder", str(paths.ladder),
+        "--ladder-sha256", str(ladder),
+        "--ledger-facts", str(paths.inputs / "chronicle_uk"),
+        "--ledger-facts-sha256", chronicle["consumer_facts.jsonl"],
+        "--ledger-manifest-sha256", chronicle["manifest.json"],
+        "--seed", str(UK_DENSE_SEED),
+        "--input-mass-reference",
+        str(paths.local_reference_dir / UK_CUT_REFERENCE_INPUT_MASS_NAME),
+        "--reference-surface",
+        str(paths.local_reference_dir / UK_CUT_REFERENCE_SURFACE_NAME),
+        "--review-date", review_date,
+        "--graph-store", str(graph_store),
+    ]  # fmt: skip
+    for system, flag in SPINE_SUPPORT_FLAGS.items():
+        argv += [
+            flag,
+            str(
+                paths.input_file(
+                    CONDITIONED_SUPPORTS_DIRECTORY, conditioned_support_file(system)
+                )
+            ),
+        ]
+    if logbook_prev_row_digest:
+        argv += ["--logbook-prev-row-digest", logbook_prev_row_digest]
+    if gate_review_date is not None:
+        argv += ["--gate-review-date", gate_review_date, "--require-solve-reuse"]
+    argv += ["--out", str(out)]
+    return argv
+
+
+def logbook_rows(folder: Path) -> list[str]:
+    """The Logbook rows a build spooled: their digests, which are their file
+    names."""
+
+    spool = folder / "logbook-spool"
+    if not spool.is_dir():
+        return []
+    return sorted(path.stem for path in spool.glob("*.json"))
+
+
+def failing_release_checks(folder: Path) -> list[str] | None:
+    """The release checks a build failed, as its report of its calibrated
+    checks names them (``enforcement``); None without the report."""
+
+    report = _read_json(folder / LOCAL_GATE_REPORT_NAME)
+    if report is None:
+        return None
+    enforcement = report.get("enforcement")
+    enforcement = enforcement if isinstance(enforcement, Mapping) else {}
+    return sorted(
+        {
+            str(name)
+            for key in ("enforced_blocking", "unenforced_release_failures")
+            for name in enforcement.get(key) or ()
+        }
+    )
+
+
+def local_build_done(paths: CutPaths, number: int) -> tuple[bool, str]:
+    """Build ``number`` is done: one Logbook row and the report of its
+    calibrated checks; a build that failed none of them also has its manifest,
+    whose dataset digest matches the file. Build 2 must fail none."""
+
+    folder = paths.local_build(number)
+    rows = logbook_rows(folder)
+    if len(rows) != 1:
+        return False, f"{folder.name} holds {len(rows)} Logbook rows"
+    failing = failing_release_checks(folder)
+    if failing is None:
+        return False, f"{folder.name} has no {LOCAL_GATE_REPORT_NAME}"
+    if failing:
+        if number == 2:
+            return False, f"{folder.name} failed {', '.join(failing)}"
+        return True, f"{folder.name} failed {', '.join(failing)}"
+    manifest = _read_json(folder / "rowwise_candidate_manifest.json") or {}
+    dataset = (manifest.get("outputs") or {}).get("dataset") or {}
+    path = folder / Path(str(dataset.get("path") or "")).name
+    if not dataset.get("sha256") or _sha256_or_none(path) != dataset["sha256"]:
+        return False, f"{folder.name}'s dataset does not match its manifest"
+    return True, f"{folder.name} passed its release checks"
+
+
+def _move_aside(runner: Runner, step: str, folder: Path) -> None:
+    aside = folder.with_name(f"{folder.name}.failed-{datetime.now(UTC):%Y%m%dT%H%M%SZ}")
+    folder.rename(aside)
+    runner.log(f"[{step}] moved the stopped attempt to {aside}")
+
+
+def run_local_build(
+    runner: Runner,
+    number: int,
+    *,
+    retry: bool,
+    review_date: str | None = None,
+    logbook_prev_row_digest: str | None = None,
+    gate_review_date: str | None = None,
+    head: str | None = None,
+) -> tuple[bool, str]:
+    """Run local-area build ``number`` unless it is done; return its done-check.
+
+    Build 1 records its review date, graph store and Logbook predecessor
+    when it starts, so a retry repeats them and build 2 reuses its solve. A
+    folder holding a stopped attempt is moved aside only with ``retry``; the
+    attempt's Logbook row, if it spooled one, is the next attempt's
+    predecessor. Build 1 exits 1 when its checks block it, which is an
+    outcome of the run; build 2 must pass.
+    """
+
+    paths = runner.paths
+    step = f"local-build-{number}"
+    folder = paths.local_build(number)
+    recorded_1 = runner.state()["steps"].get("local-build-1", {})
+    if number == 1:
+        recorded_date = recorded_1.get("review_date")
+        if review_date and recorded_date and review_date != recorded_date:
+            raise CutError(
+                f"build 1 ran with --review-date {recorded_date}; a retry must "
+                "repeat it, so drop --review-date or pass that date."
+            )
+        review_date = review_date or recorded_date or date.today().isoformat()
+        predecessor = logbook_prev_row_digest or recorded_1.get(
+            "logbook_prev_row_digest"
+        )
+    else:
+        review_date = recorded_1.get("review_date")
+        rows_1 = logbook_rows(paths.local_build(1))
+        if not review_date or len(rows_1) != 1:
+            raise CutError("build 2 needs build 1's review date and Logbook row.")
+        predecessor = logbook_prev_row_digest or rows_1[0]
+    done, detail = local_build_done(paths, number)
+    if done:
+        runner.log(f"[{step}] done: {detail}")
+        return done, detail
+    if folder.exists() and any(folder.iterdir()):
+        rows = logbook_rows(folder)
+        if not retry:
+            raise CutError(
+                f"{folder} holds a stopped attempt ({detail}); pass "
+                "--retry-local-build to move it aside and run it again."
+            )
+        if len(rows) > 1:
+            raise CutError(
+                f"{folder} spooled {len(rows)} Logbook rows ({', '.join(rows)}): "
+                "which one ends the chain is the operator's call, so pass it as "
+                "--logbook-prev-row-digest after moving the folder aside."
+            )
+        if rows:
+            predecessor = rows[0]
+        _move_aside(runner, step, folder)
+    graph_store = Path(recorded_1.get("graph_store") or paths.local_graph_store)
+    runner.record(
+        step,
+        commit=paths.commit,
+        checkout_commit=head or paths.commit,
+        review_date=review_date,
+        graph_store=str(graph_store),
+        logbook_prev_row_digest=predecessor,
+        gate_review_date=gate_review_date,
+    )
+    runner.run(
+        step,
+        local_build_argv(
+            paths,
+            python=runner.python,
+            sources=runner.sources,
+            out=folder,
+            review_date=review_date,
+            graph_store=graph_store,
+            logbook_prev_row_digest=predecessor,
+            gate_review_date=gate_review_date,
+        ),
+        accepted_codes=(0, 1) if number == 1 else (0,),
+    )
+    done, detail = local_build_done(paths, number)
+    if not done:
+        runner.record(step, status="stopped", detail=detail)
+    return done, detail
+
+
+def signoff_command(paths: CutPaths) -> str:
+    """The sign-off drafter's command for build 1, which a person runs."""
+
+    return (
+        "uv run --no-sync python tools/draft_uk_dense_signoff.py "
+        f"--run-dir {shlex.quote(str(paths.local_build(1)))} "
+        "--approved-by <reviewer> --approved-on <YYYY-MM-DD> "
+        "--gate-clock <planned build-2 gate clock> "
+        f"--out {shlex.quote(str(paths.local_signoff))}"
+    )
+
+
+def signoff_problems(paths: CutPaths) -> list[str]:
+    """Why the checkout doesn't yet hold a sign-off of build 1's failures,
+    from the drafter's receipt (empty: build 2 may run)."""
+
+    receipt = _read_json(paths.local_signoff_draft)
+    if receipt is None:
+        return [f"no draft receipt at {paths.local_signoff_draft}"]
+    if receipt.get("signable") is not True:
+        return ["the draft receipt says build 1's failures are not signable"]
+    drafted_from = receipt.get("build_1")
+    drafted_from = drafted_from if isinstance(drafted_from, Mapping) else {}
+    report_sha256 = (drafted_from.get("sha256") or {}).get("full_gate_report")
+    if report_sha256 != _sha256_or_none(paths.local_build(1) / LOCAL_GATE_REPORT_NAME):
+        return ["the draft receipt was drafted from another build 1"]
+    return _signoff_drafter().draft_receipt_problems(receipt, repo_root=REPO_ROOT)
+
+
+def run_local_signoff_verify(runner: Runner) -> None:
+    """The drafter's check that build 2 stood on the sign-off."""
+
+    paths = runner.paths
+    result = paths.local_signoff_verify / "signoff_verify.json"
+
+    def verified() -> bool:
+        record = _read_json(result) or {}
+        build_2 = (
+            record.get("build_2") if isinstance(record.get("build_2"), Mapping) else {}
+        )
+        return (
+            record.get("ok") is True
+            and Path(str(build_2.get("run_dir"))).resolve()
+            == paths.local_build(2).resolve()
+        )
+
+    if verified():
+        runner.log("[local-signoff-verify] done: build 2 stood on the sign-off")
+        return
+    runner.run(
+        "local-signoff-verify",
+        [
+            runner.python,
+            str(REPO_ROOT / "tools/draft_uk_dense_signoff.py"),
+            "--verify", str(paths.local_build(2)),
+            "--build-1", str(paths.local_build(1)),
+            "--draft-receipt", str(paths.local_signoff_draft),
+            "--out", str(paths.local_signoff_verify),
+        ],
+    )  # fmt: skip
+    if not verified():
+        raise CutError(f"the sign-off check finished, but {result} is not ok")
+
+
+def run_local_candidate_preflight(runner: Runner, final: Path) -> None:
+    """The local-area preflight's check of the finished build, which writes
+    its ``local_release`` part of the check results."""
+
+    results = final / "local_release.check_results.json"
+    recorded = runner.state()["steps"].get("local-candidate-preflight", {})
+    if (
+        recorded.get("status") == "done"
+        and recorded.get("candidate") == str(final)
+        and recorded.get("results_sha256") == _sha256_or_none(results)
+    ):
+        runner.log(f"[local-candidate-preflight] done: {results.name}")
+        return
+    runner.run(
+        "local-candidate-preflight",
+        [
+            runner.python,
+            str(REPO_ROOT / "tools/preflight_uk_local_release_candidate.py"),
+            "--candidate-dir", str(final),
+        ],
+    )  # fmt: skip
+    if not results.is_file():
+        raise CutError(f"the candidate preflight wrote no {results.name}")
+    runner.record(
+        "local-candidate-preflight",
+        candidate=str(final),
+        results_sha256=_sha256_file(results),
+    )
+
+
+def run_local_assembly(runner: Runner, final: Path) -> dict[str, Any]:
+    """Assemble the local-area release folder from the final build; return
+    the assembler's summary."""
+
+    paths = runner.paths
+    summary = _read_json(paths.local_assembly_summary)
+    if (
+        summary is not None
+        and Path(str(summary.get("release_dir"))) == paths.local_release_dir
+        and Path(str((summary.get("dataset") or {}).get("path"))).parent == final
+        and (paths.local_release_dir / "release_manifest.json").is_file()
+    ):
+        runner.log(f"[local-assembly] done: {summary.get('build')}")
+        return summary
+    if paths.local_release_dir.exists():
+        raise CutError(
+            f"{paths.local_release_dir} holds an assembled folder this run did "
+            "not record; move it aside to assemble the release again."
+        )
+    runner.run(
+        "local-assembly",
+        [
+            runner.python,
+            str(REPO_ROOT / "tools/assemble_uk_dense_release_dir.py"),
+            "--candidate-dir", str(final),
+            "--spine-h5", str(paths.dense_spine_h5),
+            "--out-dir", str(paths.local_release_dir.parent),
+        ],
+    )  # fmt: skip
+    summary = _last_json_object((paths.logs / "local-assembly.log").read_text())
+    if (
+        not summary.get("build")
+        or not (paths.local_release_dir / "release_manifest.json").is_file()
+    ):
+        raise CutError(
+            "the assembly finished, but printed no summary of "
+            f"{paths.local_release_dir}; see {paths.logs / 'local-assembly.log'}"
+        )
+    paths.local_assembly_summary.write_text(json.dumps(summary, indent=2))
+    return summary
+
+
+def local_release_folder(paths: CutPaths, final: Path) -> ReleaseFolder:
+    """The assembled local-area release folder; the final build's folder is
+    its artifact root and holds its part files, then the spine's."""
+
+    return ReleaseFolder(
+        release=LOCAL_RELEASE_ID,
+        folder=paths.local_release_dir,
+        artifact_root=final,
+        part_results=(
+            *(
+                final / f"{LOCAL_CANDIDATE_NAME}.{part}.check_results.json"
+                for part in ("calibration", "national", "local", "local_diagnostic")
+            ),
+            final / "local_release.check_results.json",
+            spine_check_results(paths.dense_spine_h5),
+        ),
+    )
+
+
+def local_command(
+    args: argparse.Namespace,
+    paths: CutPaths,
+    sources: Mapping[str, InputSource],
+    *,
+    runner: Runner | None = None,
+    hub_download=None,
+    write_evidence=write_uk_cut_reference_evidence,
+    head: str | None = None,
+) -> int:
+    """The UK local-area build from its inputs to upload; each step is
+    skipped when done.
+
+    Exit 0: uploaded and current; 5: uploaded, not current; 3: verified and
+    staged, not uploaded because its verification report doesn't allow it;
+    6: stopped for the sign-off of build 1's failures; 1: a failed preflight,
+    a build 1 without its report, or a failure no sign-off can exclude.
+    """
+
+    print("preflight:")
+    if not _print_checks(local_preflight(args, paths)):
+        print("Preflight failed; nothing was built.")
+        return 1
+    runner = runner or Runner(paths=paths, sources=sources)
+    reference = run_reference(
+        runner,
+        release=LOCAL_RELEASE_ID,
+        hub_download=hub_download,
+        write_evidence=write_evidence,
+    )
+    run_ladder(runner)
+    run_dense_spine(runner, retry=args.retry_spine, min_memory_gib=args.min_memory_gib)
+    run_local_env_preflight(runner)
+    done, detail = run_local_build(
+        runner,
+        1,
+        retry=args.retry_local_build,
+        review_date=args.review_date,
+        logbook_prev_row_digest=args.logbook_prev_row_digest,
+        head=head,
+    )
+    if not done:
+        print(f"build 1 stopped: {detail}; see {paths.logs / 'local-build-1.log'}")
+        return 1
+    failing = failing_release_checks(paths.local_build(1)) or []
+    final = paths.local_build(1)
+    if failing:
+        drafter = _signoff_drafter()
+        unsignable = [name for name in failing if name not in drafter.SIGNABLE_GATES]
+        if unsignable:
+            print(
+                f"build 1 failed {', '.join(unsignable)}, which no sign-off can "
+                "exclude: the solve has to change, and a new run builds again."
+            )
+            return 1
+        runner.record("local-signoff", failing=failing)
+        problems = signoff_problems(paths)
+        if problems:
+            print(
+                f"build 1 failed {', '.join(failing)}, which a sign-off can "
+                "exclude. Review the failures, draft the sign-off and merge its "
+                "PR with a merge commit; then run local again from a checkout of "
+                "the sign-off's head:\n"
+                f"  {signoff_command(paths)}"
+            )
+            for problem in problems:
+                print(f"  not yet: {problem}")
+            return SIGNOFF_EXIT_CODE
+        receipt = _read_json(paths.local_signoff_draft) or {}
+        gate_review_date = args.gate_review_date or str(
+            (receipt.get("window") or {}).get("gate_clock")
+        )
+        done, detail = run_local_build(
+            runner,
+            2,
+            retry=args.retry_local_build,
+            logbook_prev_row_digest=args.logbook_prev_row_digest,
+            gate_review_date=gate_review_date,
+            head=head,
+        )
+        if not done:
+            raise CutError(f"build 2 finished, but {detail}")
+        run_local_signoff_verify(runner)
+        final = paths.local_build(2)
+    run_local_candidate_preflight(runner, final)
+    summary = run_local_assembly(runner, final)
+    build = str(summary["build"])
+    withdrawn = uk_cut_reference_withdrawal(reference, hub_download=hub_download)
+    if withdrawn:
+        raise CutError(
+            f"{withdrawn}; the build's input-mass and surface checks read it, "
+            "so the build is not verified or uploaded."
+        )
+    target = local_release_folder(paths, final)
+    report = run_release_verify(runner, target, build, checks=args.checks)
+    if args.no_staging:
+        runner.log("[stage] skipped: --no-staging")
+        staged = "not staged (--no-staging)"
+    else:
+        staged = f"staged as {run_release_stage(runner, target)}"
+    allowed, reason = upload_allowed(report)
+    if not allowed:
+        print(
+            f"\nbuild {build} verified ({report.get('verdict')}) and {staged}; "
+            f"not uploaded: its verification report says {reason}"
+        )
+        return NOT_UPLOADED_EXIT_CODE
+    outcome = run_release_upload(runner, target, build, hub_download=hub_download)
+    if not outcome["made_current"]:
+        print(
+            f"\nbuild {build} verified ({report.get('verdict')}), {staged} and "
+            f"uploaded, not made current: see {paths.logs / 'upload.log'}"
+        )
+        return NOT_CURRENT_EXIT_CODE
+    print(f"\nbuild {build} verified, {staged}, uploaded and made current")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # Command line                                                                  #
 # --------------------------------------------------------------------------- #
 
@@ -2379,13 +3456,23 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     )
     parser.add_argument(
         "command",
-        choices=("status", "fetch", "preflight", "all", "inputs", "dense-spine"),
+        choices=(
+            "status",
+            "fetch",
+            "preflight",
+            "all",
+            "inputs",
+            "dense-spine",
+            "local",
+        ),
         help=(
             "status: where each step stands; fetch: install and verify every "
             "input; preflight: every check, nothing built; all: fetch, "
             "preflight, then each step not already done; inputs: print the "
             "resolved input pins; dense-spine: fetch the spine's inputs, "
-            "check, then build only the dense line's spine (microcosm#931)"
+            "check, then build only the dense line's spine (microcosm#931); "
+            "local: the UK local-area build from its inputs to upload, "
+            "stopping once for a sign-off when build 1 needs one"
         ),
     )
     parser.add_argument("--label", help="names the cut's directory, e.g. sat24")
@@ -2395,7 +3482,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         type=float,
         help=(
             f"the free-disk floor (default 60, or {DENSE_SPINE_MIN_FREE_GB:.0f} "
-            "for dense-spine)"
+            "for dense-spine and local)"
         ),
     )
     parser.add_argument(
@@ -2403,7 +3490,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         type=_memory_floor_gib,
         default=DENSE_SPINE_MIN_MEMORY_GIB,
         help=(
-            "the memory floor in GiB, which only dense-spine checks "
+            "the memory floor in GiB, which only dense-spine and local check "
             f"(default {DENSE_SPINE_MIN_MEMORY_GIB:g}; 0 for none)"
         ),
     )
@@ -2459,8 +3546,53 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--logbook-prev-row-digest",
         help=(
             "the national build's Logbook predecessor (default: a new chain); "
-            "the certification always chains on the build's own row"
+            "the certification always chains on the build's own row. With "
+            "local, the predecessor of the build it runs, when another dense "
+            "attempt was recorded since: by default build 1's first attempt "
+            "starts a new chain, a retry chains on the stopped attempt's row, "
+            "and build 2 on build 1's"
         ),
+    )
+    parser.add_argument(
+        "--review-date",
+        type=_iso_date,
+        help=(
+            "local: build 1's --review-date (default: today, recorded so a "
+            "retry and build 2 repeat it)"
+        ),
+    )
+    parser.add_argument(
+        "--gate-review-date",
+        type=_iso_date,
+        help=(
+            "local: build 2's gate clock (default: the one the sign-off's "
+            "draft receipt planned)"
+        ),
+    )
+    parser.add_argument(
+        "--retry-local-build",
+        action="store_true",
+        help=(
+            "local: move a stopped build 1 or build 2 attempt aside and run it again"
+        ),
+    )
+    parser.add_argument(
+        "--checks",
+        nargs="+",
+        action="extend",
+        default=[],
+        metavar="MODE",
+        help=(
+            "the checks' modes, as microcosm-verify-release-build takes them: "
+            "the build mode is enforce, which UK builds always run; the "
+            "promotion mode is enforce (the default), report or skip, e.g. "
+            "promotion=skip to upload the build without making it current"
+        ),
+    )
+    parser.add_argument(
+        "--no-staging",
+        action="store_true",
+        help="skip the stage step; the build still uploads when its report allows",
     )
     parser.add_argument(
         "--spine-telemetry",
@@ -2479,11 +3611,59 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         ),
     )
     args = parser.parse_args(argv)
+    if args.command == "local":
+        refused = [
+            option
+            for option, given in (
+                ("--re-resolve-reference", args.re_resolve_reference),
+                ("--reference-build", args.reference_build is not None),
+                ("--publish", args.publish),
+                ("--retry-national", args.retry_national),
+                ("--previous-h5", args.previous_h5 is not None),
+                ("--spine-telemetry", args.spine_telemetry),
+            )
+            if given
+        ]
+        if refused:
+            parser.error(
+                f"local refuses {', '.join(refused)}: it compares with the "
+                "local-area release's current build, resolved once per run "
+                "folder, and always verifies, stages and uploads its build."
+            )
+    else:
+        local_only = [
+            option
+            for option, given in (
+                ("--review-date", args.review_date is not None),
+                ("--gate-review-date", args.gate_review_date is not None),
+                ("--retry-local-build", args.retry_local_build),
+                ("--checks", bool(args.checks)),
+                ("--no-staging", args.no_staging),
+            )
+            if given
+        ]
+        if local_only:
+            parser.error(f"{', '.join(local_only)} go with local only.")
+    if args.checks:
+        from microcosm.build.build_verification import parse_check_group_modes
+
+        try:
+            modes = parse_check_group_modes(args.checks)
+        except ValueError as error:
+            parser.error(str(error))
+        if modes.build not in (None, "enforce"):
+            parser.error(
+                f"--checks {' '.join(args.checks)}: UK builds always enforce "
+                "their build checks, so the build mode is enforce; only the "
+                "promotion mode can be report or skip."
+            )
     if (args.reservation_tool is None) != (args.reservation_caller is None):
         parser.error("--reservation-tool and --reservation-caller go together.")
     if args.min_free_gb is None:
         args.min_free_gb = (
-            DENSE_SPINE_MIN_FREE_GB if args.command == "dense-spine" else 60.0
+            DENSE_SPINE_MIN_FREE_GB
+            if args.command in {"dense-spine", "local"}
+            else 60.0
         )
     # Steps run from different working directories (publication from the
     # build folder), so every path must be absolute.
@@ -2493,6 +3673,15 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     if args.previous_h5 is not None:
         args.previous_h5 = args.previous_h5.expanduser().resolve()
     return args
+
+
+def _iso_date(value: str) -> str:
+    """A date option: ``YYYY-MM-DD``."""
+
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{value!r} is not YYYY-MM-DD") from error
 
 
 def _cut_paths(args: argparse.Namespace) -> CutPaths:
@@ -2660,14 +3849,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         work = args.work_dir
-        if args.command == "dense-spine":
+        if args.command in {"dense-spine", "local"}:
             # A host under the memory floor stops before it fetches the spine's
             # inputs; the preflight holds the floor again (microcosm#931).
             print("host memory:")
             if not _print_checks([memory_check(args.min_memory_gib)]):
                 print("Preflight failed; nothing was fetched or built.")
                 return 1
-        if args.command in {"fetch", "all", "dense-spine"}:
+        if args.command in {"fetch", "all", "dense-spine", "local"}:
             from microcosm.build.uk_runtime.local_doctrine import (
                 UK_LOCAL_FRS_YEARS,
                 UK_NATIONAL_FRS_YEARS,
@@ -2684,6 +3873,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 if not only:
                     raise CutError("--only names none of the spine's inputs.")
+            elif args.command == "local" and only is None:
+                # The local-area build reads its recipe's FRS years and the
+                # Chronicle artifact.
+                only = recipe_input_keys(sources.values(), UK_LOCAL_FRS_YEARS)
             elif only is None:
                 # The national cut reads its recipe's FRS years alone
                 # (microcosm#1765); --only still fetches any named input.
@@ -2702,6 +3895,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
             if args.command == "fetch":
                 return 0
+        if args.command == "local":
+            if not args.label:
+                raise CutError("--label is required for this command.")
+            head = _git("rev-parse", "HEAD")
+            paths = local_cut_paths(
+                args.work_dir, args.label, head, is_ancestor=_is_ancestor
+            )
+            return local_command(args, paths, sources, head=head)
         paths = _cut_paths(args)
         if args.command == "status":
             status(paths)
