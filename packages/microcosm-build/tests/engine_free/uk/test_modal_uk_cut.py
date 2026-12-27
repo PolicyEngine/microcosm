@@ -886,6 +886,29 @@ def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
     )
 
 
+@pytest.mark.parametrize("assembled", [False, True])
+def test_the_way_to_go_on_says_to_launch_in_the_same_environment(
+    monkeypatch, tmp_path, assembled
+):
+    """In another environment the launch would find another volume, and start
+    the build from the beginning."""
+
+    module, _ = _load_app(monkeypatch)
+    commit = "a" * 40
+    paths = _build_state(
+        tmp_path,
+        commit,
+        "t",
+        {"certify": {"status": "running", "started_at": "2026-12-25T01:00:00Z"}},
+    )
+    if assembled:
+        paths.release_dir.mkdir(parents=True)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    advice = "If you launched with --env, add the same --env"
+    assert advice in text
+    assert text.index(advice) < text.index(_the_launch_line(text))
+
+
 def test_a_step_marked_running_before_this_container_started_is_not_the_unfinished_one(
     monkeypatch, tmp_path
 ):
