@@ -219,19 +219,38 @@ class FakeLocal:
         return summary["build"]
 
     def verify(self, argv, log_path) -> int:
+        """What ``microcosm-verify-release-build`` writes: the report in the
+        release folder, listed in its release manifest; exit 1 when it fails."""
+
         release_dir = Path(argv[3])
+        build = self._build_in(release_dir)
         passed = self.build_verdict == "passed"
-        (release_dir / "verification_report.json").write_text(
+        report = json.dumps(
+            {
+                "release": cut.LOCAL_RELEASE_ID,
+                "build": build,
+                "verified_at": "2026-12-28T12:00:00Z",
+                "verdict": "passed" if passed else "failed",
+                "release_candidate": True,
+                "groups": {
+                    "build": {"verdict": self.build_verdict},
+                    "promotion": {"verdict": "passed"},
+                },
+            }
+        )
+        (release_dir / "verification_report.json").write_text(report)
+        (release_dir / "release_manifest.json").write_text(
             json.dumps(
                 {
                     "release": cut.LOCAL_RELEASE_ID,
-                    "build": self._build_in(release_dir),
-                    "verified_at": "2026-12-28T12:00:00Z",
-                    "verdict": "passed" if passed else "failed",
-                    "release_candidate": True,
-                    "groups": {
-                        "build": {"verdict": self.build_verdict},
-                        "promotion": {"verdict": "passed"},
+                    "build": build,
+                    "artifacts": {
+                        "verification_report": {
+                            "role": "verification_report",
+                            "path": "verification_report.json",
+                            "sha256": _sha(report.encode()),
+                            "repo_id": cut.PUBLISH_REPO,
+                        }
                     },
                 }
             )
@@ -243,11 +262,7 @@ class FakeLocal:
         return 0
 
     def upload(self, argv, log_path) -> int:
-        build = self._build_in(Path(argv[3]))
-        self.published.append(build)
-        log_path.write_text(
-            json.dumps({"build": build, "published": True, "current": self.current})
-        )
+        self.published.append(self._build_in(Path(argv[3])))
         return 0
 
 
@@ -281,31 +296,29 @@ def local_run(tmp_path, monkeypatch, capsys):
     returns the exit code and what the command printed.
 
     The preflight passes; the staging and upload done-checks read the fake's
-    own record of what it staged and uploaded.
+    own record of what it staged and uploaded, and the upload makes the build
+    current unless the fake says otherwise.
     """
+
+    from microcosm.build import build_folder_staging
 
     hub = _dense_reference_hub(tmp_path)
     sources = {source.key: source for source in cut.load_input_sources()}
     fakes: list[FakeLocal] = []
     monkeypatch.setattr(cut, "local_preflight", lambda args, paths: [])
 
-    def default_run_id(folder):
-        report = json.loads((Path(folder) / "verification_report.json").read_text())
-        return f"{report['build']}-v{VERIFIED_AT}"
+    def staged_report_state(folder, *, run_id, repository=None):
+        return "same_report" if run_id in fakes[-1].staged else "absent"
 
-    monkeypatch.setattr(cut, "_default_staged_run_id", default_run_id)
+    def release_upload_state(build, *, release, hub_download=None):
+        assert release == cut.LOCAL_RELEASE_ID
+        uploaded = build in fakes[-1].published
+        return uploaded, uploaded and fakes[-1].current
+
     monkeypatch.setattr(
-        cut,
-        "_staged_report_state",
-        lambda folder, *, run_id: (
-            "same_report" if run_id in fakes[-1].staged else "absent"
-        ),
+        build_folder_staging, "staged_report_state", staged_report_state
     )
-    monkeypatch.setattr(
-        cut,
-        "build_published",
-        lambda build, *, release, hub_download=None: build in fakes[-1].published,
-    )
+    monkeypatch.setattr(cut, "release_upload_state", release_upload_state)
 
     def run(*options, fake: FakeLocal, paths: cut.CutPaths | None = None):
         fakes.append(fake)
@@ -382,7 +395,9 @@ def _committed_key(gate_id: str) -> str:
     """An entry this checkout's register for ``gate_id`` holds."""
 
     spec = next(spec for spec in drafter.REGISTERS if spec.gate_id == gate_id)
-    return next(iter(json.loads(spec.path.read_text())[spec.block]))
+    return next(
+        iter(json.loads((drafter.REPO_ROOT / spec.path).read_text())[spec.block])
+    )
 
 
 def _empty_register() -> dict:
@@ -724,41 +739,98 @@ def test_a_rerun_before_the_signoff_merges_stops_again(tmp_path, local_run, rece
     assert expected in printed
 
 
-def test_a_rerun_at_a_later_commit_uses_build_1s_folder(tmp_path):
-    work = tmp_path / "work"
-    earlier = cut.CutPaths(work, LABEL, COMMIT)
-    earlier.cut.mkdir(parents=True)
-    earlier.state.write_text(
-        json.dumps({"steps": {"local-build-1": {"commit": COMMIT}}})
+def _earlier_run(work: Path, label: str, commit: str, **steps) -> cut.CutPaths:
+    """A run folder whose ``state.json`` records build 1 at ``commit``."""
+
+    paths = cut.CutPaths(work, label, commit)
+    paths.cut.mkdir(parents=True)
+    paths.state.write_text(
+        json.dumps({"steps": {"local-build-1": {"commit": commit}, **steps}})
     )
+    return paths
+
+
+#: What ``local`` records when build 1 stops for a sign-off.
+WAITING_FOR_A_SIGNOFF = {"local-signoff": {"failing": ["uk_local_target_fit"]}}
+
+
+def _descends(ancestor: str, descendant: str) -> bool:
+    """The history of these tests: every commit descends from COMMIT."""
+
+    return ancestor == COMMIT or ancestor == descendant
+
+
+def test_a_rerun_after_a_signoff_at_a_later_commit_uses_build_1s_folder(tmp_path):
+    work = tmp_path / "work"
+    earlier = _earlier_run(work, LABEL, COMMIT, **WAITING_FOR_A_SIGNOFF)
     # A folder of another label is never taken.
-    other = cut.CutPaths(work, "other", COMMIT)
-    other.cut.mkdir(parents=True)
-    other.state.write_text(json.dumps({"steps": {"local-build-1": {"commit": COMMIT}}}))
+    _earlier_run(work, "other", COMMIT, **WAITING_FOR_A_SIGNOFF)
 
-    def descends(ancestor: str, descendant: str) -> bool:
-        return (ancestor, descendant) in {(COMMIT, LATER_COMMIT), (COMMIT, COMMIT)}
+    found = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=_descends)
 
-    found = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=descends)
     assert found.cut == earlier.cut
     # A commit that does not descend from build 1's starts a new folder.
-    fresh = cut.local_cut_paths(work, LABEL, "c" * 40, is_ancestor=descends)
+    fresh = cut.local_cut_paths(
+        work, LABEL, "c" * 40, is_ancestor=lambda ancestor, descendant: False
+    )
     assert fresh.cut == cut.CutPaths(work, LABEL, "c" * 40).cut
+
+
+def test_a_later_commit_starts_its_own_folder_unless_build_1_waits_for_a_signoff(
+    tmp_path,
+):
+    """Every later commit on main descends from build 1's, so only a run
+    stopped for a sign-off is continued at one."""
+
+    work = tmp_path / "work"
+    _earlier_run(work, LABEL, COMMIT)
+
+    found = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=_descends)
+
+    assert found.cut == cut.CutPaths(work, LABEL, LATER_COMMIT).cut
+
+
+def test_an_uploaded_run_is_continued_only_at_its_build_2s_commit(tmp_path):
+    work = tmp_path / "work"
+    earlier = _earlier_run(
+        work,
+        LABEL,
+        COMMIT,
+        **WAITING_FOR_A_SIGNOFF,
+        **{
+            "local-build-2": {"checkout_commit": LATER_COMMIT},
+            "upload": {"status": "done"},
+        },
+    )
+
+    again = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=_descends)
+    newer = cut.local_cut_paths(work, LABEL, "e" * 40, is_ancestor=_descends)
+
+    assert again.cut == earlier.cut
+    assert newer.cut == cut.CutPaths(work, LABEL, "e" * 40).cut
 
 
 def test_two_folders_build_1_ran_in_stop_the_rerun(tmp_path):
     work = tmp_path / "work"
     for commit in (COMMIT, "d" * 40):
-        folder = cut.CutPaths(work, LABEL, commit)
-        folder.cut.mkdir(parents=True)
-        folder.state.write_text(
-            json.dumps({"steps": {"local-build-1": {"commit": commit}}})
-        )
+        _earlier_run(work, LABEL, commit, **WAITING_FOR_A_SIGNOFF)
 
-    with pytest.raises(cut.CutError, match="two run folders|more than one"):
+    with pytest.raises(cut.CutError, match="more than one run folder"):
         cut.local_cut_paths(
             work, LABEL, LATER_COMMIT, is_ancestor=lambda ancestor, descendant: True
         )
+
+
+def test_a_stop_for_the_signoff_is_recorded_for_the_rerun(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+
+    found = cut.local_cut_paths(
+        paths.work_dir, LABEL, LATER_COMMIT, is_ancestor=_descends
+    )
+    assert found.cut == paths.cut
 
 
 def test_re_resolve_reference_is_refused_with_local():
@@ -825,14 +897,13 @@ def _stopped_attempt(folder: Path, *rows: str) -> None:
 
 def _record_build_1(paths: cut.CutPaths, **fields) -> None:
     runner = cut.Runner(paths=paths, sources={}, log=lambda _: None)
-    runner.record(
-        "local-build-1",
-        status="running",
-        commit=COMMIT,
-        review_date=REVIEW_DATE,
-        graph_store=str(paths.local_graph_store),
-        **fields,
-    )
+    recorded = {
+        "status": "running",
+        "commit": COMMIT,
+        "review_date": REVIEW_DATE,
+        "graph_store": str(paths.local_graph_store),
+    }
+    runner.record("local-build-1", **{**recorded, **fields})
 
 
 def _through_the_spine(paths: cut.CutPaths, local_run) -> FakeLocal:
@@ -960,8 +1031,11 @@ def test_a_finished_local_area_build_assembles_without_allow_missing_staging(
     from test_support.microcosm_build import uk_full_build_cli as harness
     from tools import assemble_uk_dense_release_dir as assembler
 
-    # As the assembler's own test of a graph-built candidate sets it up: every
-    # synthetic area is below the floors under a reviewed exclusion.
+    # As the assembler's own test of a graph-built candidate sets it up: the
+    # synthetic spine binds the synthetic support pins, which the release
+    # pre-flight checks against the register, and every synthetic area is
+    # below the floors under a reviewed exclusion.
+    harness.patch_support_register(monkeypatch)
     support = pd.read_csv(io.BytesIO(harness.SUPPORT_CSV))
     support_gate = area_support_gate(
         support,
