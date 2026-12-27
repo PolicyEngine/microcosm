@@ -44,7 +44,7 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
   shippable.
 - For publication: `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by
   `hf auth login`) with write access to `policyengine/populace-uk-private`,
-  and the separately installed `microcosm-emitter` 0.17.0 or later, which the
+  and the separately installed `microcosm-emitter` 0.25.0 or later, which the
   publication command starts as its child process and which uses the token it
   inherits, for the release commit and for submitting the build's calibration
   diagnostics to the collector. These come from your shell.

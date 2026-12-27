@@ -37,9 +37,9 @@ the release's current build requested after it landed first.
 A publication names its build for the collector (:func:`collector_provenance`),
 so the emitter, whose collector submissions are on, submits the build's
 calibration diagnostics, with its build and release manifests and, when the
-release has them, its ``parent_build_manifest.json`` and
-``reform_validation.json`` (emitter 0.17.0 and later), to the collector after
-the release commit, under the build's folder
+release has them, its ``parent_build_manifest.json``,
+``reform_validation.json`` and ``verification_report.json``, to the collector
+after the release commit, under the build's folder
 ``releases/<release>/<build>``. Once the publication has landed, the command
 waits for the collector to accept them before it closes its emitter, which
 starts no new submission once it is closing, and prints the collector's
@@ -62,8 +62,11 @@ submission, as for a publication, and says nothing of the collector for a
 change that has not landed: a refused change submits nothing, and a pending
 one is submitted by the emitter that lands it later. A release with
 no current build after the change sends nothing (``NO_CURRENT_BUILD``). A
-publication with ``make_current`` needs no record of its own: its
-calibration diagnostics submission already names the build it made current.
+publication that made its build current submits the ``releases.json`` of its
+commit too, beside the build's calibration diagnostics. Each
+``releases-record`` submission says what the change was
+(``provenance.promotion``): the kind of change, the build current before it,
+the withdrawn build, the verification report's SHA-256 and the forced reason.
 
 A build of a release whose builds are verified
 (``microcosm.build.build_verification.release_is_verified``: the US national

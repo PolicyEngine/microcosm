@@ -937,13 +937,15 @@ a build pinned with `--reference-build`
 **The collector.** Every change to `releases.json` that leaves the release
 with a current build tells the collector (a change that leaves none sends
 nothing, `NO_CURRENT_BUILD`): an
-upload submits the build's calibration diagnostics and its manifests, which
-name the build it made current with `--make-current`; a promotion, including
-one that makes an older build current again (there is no separate rollback
-command), and a withdrawal
+upload submits the build's calibration diagnostics, its manifests and its
+verification report, and an upload that makes the build current submits
+`releases.json` too; a promotion, including one that makes an older build
+current again (there is no separate rollback command), and a withdrawal
 (`microcosm-withdraw-release-build <repository> <release> <build>`, which
 refuses the current build and never changes it) submit `releases.json`
-naming the release's current build after the change. The
+naming the release's current build after the change. Each `releases.json`
+submission says which kind of change it was, the build current before it,
+the verification report's SHA-256 and any forced reason. The
 command waits for the collector to accept the submission and prints its
 status; a collector that receives nothing or turns it down is a warning and
 never fails the change. Upload with `--make-current` makes the build current

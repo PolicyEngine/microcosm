@@ -147,8 +147,24 @@ attempt:
 - a promotion of the build that is already current is found unchanged.
 
 An upload that doesn't make its build current reads no current build and
-names none. This needs the microcosm-emitter-interface release of task
-3.1 · 3.
+names none.
+
+## The emitter these commands need
+
+Upload, promotion, withdrawal and staging start the `microcosm-emitter`
+installed on the machine, and refuse one older than 0.25.0, naming the
+command that upgrades it:
+
+```bash
+uv tool install --upgrade 'microcosm-emitter>=0.25.0'
+```
+
+Each builder upgrades their own machine with it, once. 0.25.0 is the first
+release that makes the comparison above; an earlier one ignores
+`expected_current_build`. It is also the first that sends the collector the
+build's `verification_report.json` and, with `releases.json`, what each change
+to the current build was: the kind of change, the build current before it,
+the report's SHA-256 and any forced reason.
 
 ## Forced promotion
 

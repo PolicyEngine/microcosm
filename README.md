@@ -65,7 +65,7 @@ change:
 ```bash
 uv tool install microcosm-emitter   # once per machine
 uv tool upgrade microcosm-emitter   # to take a new release
-microcosm-emitter version           # the installed release; builds need 0.17.0 or later
+microcosm-emitter version           # the installed release; builds need 0.25.0 or later
 ```
 
 The build finds the `microcosm-emitter` command through
@@ -78,12 +78,18 @@ no remote staging; a UK build given
 its dataset bundle remotely, as it is by default, is refused before it
 starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
-start one older than 0.17.0. That release includes
+start one older than 0.25.0. That release sends the collector each build's
+`verification_report.json`, in its `calibration-diagnostics` submission, and
+what each change to a release's current build was, and changes the current
+build only while it is still the one the command read. 0.24.0 added the
+deletion of staged bundles, and 0.23.0 verification reports and forced
+reasons in release publications and promotions, and a `releases.json`
+submission for a publication that makes its build current. 0.17.0 added
 `parent_build_manifest.json` and `reform_validation.json`, which a release
 publication hands over when the release has them (some US releases, the UK
 national release and BE builds do),
-in the build's `calibration-diagnostics` submission to the collector; 0.16.0
-leaves both out. 0.16.0 added collector provenance
+to the build's `calibration-diagnostics` submission to the collector. 0.16.0
+added collector provenance
 on a promotion or withdrawal, so the emitter submits the `releases.json` the
 change wrote once it lands; 0.15.0 accepts that provenance but drops it.
 0.15.0 added the setting that switches the Hugging Face module's collector
@@ -109,9 +115,10 @@ another Google Cloud project; from 0.10.0 on, releases send to the
 collector's hostname, which stays the same. 0.13.0, 0.14.0, 0.15.0, 0.16.0
 and 0.17.0 were each the newest release when practically no machine ran the
 emitter yet, so requiring them cost nothing (see
-[UK graph inputs](docs/orrery-publication.md#emitter-dependency)). The
+[UK graph inputs](docs/orrery-publication.md#emitter-dependency)). Build
+machines run the emitter now, so 0.25.0 needs one upgrade on each. The
 build prints the installed and required versions, what it loses and the
-upgrade command, `uv tool install --upgrade 'microcosm-emitter>=0.17.0'`,
+upgrade command, `uv tool install --upgrade 'microcosm-emitter>=0.25.0'`,
 and continues as it does without the command. `uv tool upgrade` keeps any
 version constraint given at install time, such as `==0.7.0`; that
 `uv tool install --upgrade` command replaces it. Microcosm supplies build
@@ -134,7 +141,7 @@ if the emitter cannot be prepared or is missing, its
 `microcosm-emitter version` times out or fails, it is older than the
 minimum, it lists no protocol version 1, its `hello` fails, it exits or
 times out before it is ready, or it starts without its telemetry module.
-Every emitter a build starts (0.17.0 and later, the minimum) reads a given
+Every emitter a build starts (0.25.0 and later, the minimum) reads a given
 collector token, and exits at that point when the collector-token
 variables it inherits (`MICROCOSM_COLLECTOR_TOKEN`,
 `MICROCOSM_COLLECTOR_TOKEN_EXPIRES_AT`, `MICROCOSM_COLLECTOR_ORIGIN`) are set
@@ -709,7 +716,8 @@ A publication names its build for the
 collector: country `UK` with licensed data for the UK releases, `US`
 without for the US releases, and the release and build of its folder. The
 emitter submits the build's calibration diagnostics, with its build and
-release manifests, to the collector after the release commit, so once the
+release manifests and its verification report, to the collector after the
+release commit, so once the
 publication has landed the command waits up to ten minutes for the collector
 to accept them before it closes the emitter. The printed outcome's
 `collector_submission` gives the collector receipt's `status` and
@@ -733,8 +741,8 @@ that has not landed the command says nothing of the collector: a refused one
 sends nothing, and a pending one is sent by the emitter that lands it later. The collector then reads `releases.json` at the repository's
 head and points the country's latest calibration tree at the current build
 of its default release, older or newer, when it has that build's tree.
-`--make-current` needs no separate record: the publication's calibration
-diagnostics already name the build it made current. The calibration diagnostics dashboard posts
+An upload that makes its build current sends that record too, beside the
+build's calibration diagnostics. The calibration diagnostics dashboard posts
 these releases' Slack alerts from changes to `releases.json`. The UK
 assemblers, the US national builder and the US ACS package stage print the
 exact commands; the UK
