@@ -7999,15 +7999,163 @@ def release_weight_bound(args, households, design_weights) -> tuple[dict, dict |
     return {"max_weight_reference": reference}, {"weight_bound_reference": name}
 
 
-def release_target_loss_caps(args, target_set, train_specs, loss_weights):
+class _NetIncomeScales(NamedTuple):
+    """The loss scales of a run with ``--net-income-scale-rows``.
+
+    ``indices`` are the listed rows in the training order. ``defaults`` and
+    ``scales`` hold one number for each training row: the default scale, and
+    the scale the run uses (the default for a row that isn't listed).
+    ``stamp`` is what the solver settings record.
+    """
+
+    indices: np.ndarray
+    defaults: np.ndarray
+    scales: np.ndarray
+    stamp: dict
+
+    def adjust(self, specs, weights, target_loss):
+        """Raise each listed row's weight by the square root of its scale's rise.
+
+        Records the option and the digest of the new weights in the stamp
+        ``target_loss``, so a resume refuses weights of another setting.
+        """
+
+        adjusted = weights.copy()
+        rows = self.indices
+        adjusted[rows] *= np.sqrt(self.scales[rows] / self.defaults[rows])
+        if not np.isfinite(adjusted).all():
+            raise SystemExit("Nonfinite net income weight.")
+        names = [loss_weighting.target_row_name(spec) for spec in specs]
+        target_loss["weights_sha256"] = loss_weighting.target_loss_weights_sha256(
+            names, adjusted
+        )
+        target_loss["net_income_scale"] = self.stamp
+        return adjusted
+
+    def starts(self, train_rows, specs, matrix, design, before, after, caps):
+        """Each listed row at the design weights; logs those out of reach.
+
+        A row is out of reach when its miss is above its own cap times its
+        scale. The solver has no gradient on it until other rows move it.
+        """
+
+        from microcosm.build.holdout import held_estimates
+
+        starts = held_estimates(matrix, np.asarray(train_rows)[self.indices], design)
+        rows = {}
+        outside = 0
+        for i, start in zip(self.indices, starts.tolist(), strict=True):
+            name, target = specs[i].name, float(specs[i].value)
+            scale, cap = float(self.scales[i]), float(caps[i])
+            distance = abs(start - target) - cap * scale
+            if not math.isfinite(distance):
+                raise SystemExit(f"Nonfinite start or reach for {name}.")
+            rows[name] = {
+                "target": target,
+                "scale": scale,
+                "default_scale": float(self.defaults[i]),
+                "weight_before": float(before[i]),
+                "weight_after": float(after[i]),
+                "cap": cap,
+                "start": start,
+                "out_of_reach": distance > 0,
+            }
+            if distance > 0:
+                outside += 1
+                log(f"{name} start={start:+g} beyond reach by {distance:g}")
+        log(f"Net income starts out of reach: {outside}/{len(rows)}")
+        return rows
+
+
+def _net_income_scales(args, specs):
+    """The scales ``--net-income-scale-rows`` asks for; ``None`` without it.
+
+    A state's net (gains minus losses) can be close to zero while both parts
+    are large. The listed rows are measured against gains plus losses
+    instead, from ``us_net_income_loss_scales.json``. The build stops when
+    the list and the training targets don't match: a missing or repeated
+    row, a row of another tax year or state, or a target that isn't the
+    list's net times one factor for the whole kind of income.
+    """
+
+    selection = getattr(args, "net_income_scale_rows", "none")
+    if selection == "none":
+        return None
+    from build_us_net_income_loss_scales import read_rows
+
+    from microcosm.calibrate import default_target_loss_scales
+
+    rows, digest = read_rows(_TOOLS_DIR / "us_net_income_loss_scales.json", selection)
+    suffixes = tuple({".all." + name.rsplit(".", 1)[1] for name in rows})
+    values = np.asarray([spec.value for spec in specs], dtype=np.float64)
+    if not np.isfinite(values).all():
+        raise SystemExit("Net income scaling needs finite training targets.")
+    defaults = default_target_loss_scales(values)
+    scales = defaults.copy()
+    factors = {}
+    indices = {}
+    for i, spec in enumerate(specs):
+        name = spec.name
+        if name not in rows:
+            if (
+                name.startswith("irs_soi.ty")
+                and ".historic_table_2.state_broad." in name
+                and name.endswith(suffixes)
+            ):
+                raise SystemExit(f"Unexpected state or tax year for {name}.")
+            continue
+        if name in indices:
+            raise SystemExit(f"Duplicate training target {name}.")
+        indices[name] = i
+        row = rows[name]
+        target = float(values[i])
+        factor = target / row["net"]
+        reference = factors.setdefault(row["kind"], factor)
+        if not (
+            math.isfinite(factor)
+            and factor > 0
+            and math.isclose(factor, reference, rel_tol=1e-6)
+        ):
+            raise SystemExit(f"{name} needs a common positive target/net factor.")
+        scale = abs(target) * row["ratio"]
+        if not math.isfinite(scale) or scale < abs(target) * (1 - 1e-12):
+            raise SystemExit(f"Invalid net income scale for {name}: {scale}")
+        scales[i] = scale
+    if missing := rows.keys() - indices.keys():
+        raise SystemExit(f"Missing training target {min(missing)}.")
+    stamp = {
+        "rows": selection,
+        "n_rows": len(indices),
+        "cap": getattr(args, "net_income_scale_cap", None),
+        "json_sha256": digest,
+        "scales_sha256": loss_weighting.target_loss_weights_sha256(
+            [loss_weighting.target_row_name(spec) for spec in specs], scales
+        ),
+    }
+    return _NetIncomeScales(np.asarray(list(indices.values())), defaults, scales, stamp)
+
+
+_NET_INCOME_DIAGNOSTICS = (
+    "row_cap_census measures each training row against its own cap and scale. "
+    "The top-level past_cap_census of calibration_diagnostics.json measures "
+    "against max(abs(target), 1) and the solver's one cap (equivalent_cap when "
+    "caps differ). The tables in calibration_evidence, fit_by_family_level_role "
+    "among them, measure against the target. Each target's target_loss_scale "
+    "and target_loss_weight are the solver's, transformed when caps differ."
+)
+
+
+def release_target_loss_caps(args, target_set, train_specs, loss_weights, income=None):
     """The solver's loss cap, weights and scales, and the caps it stands for.
 
-    One number for the run unless the county profile's cap applies to the
-    county rows only (``--county-target-loss-cap-scope county_rows``). Then
-    each row has its own cap, declared by level through the shared
-    ``target_loss_caps``, and the solver gets the one-cap loss that equals it
+    One number for the run unless rows have caps of their own: the county
+    rows under ``--county-target-loss-cap-scope county_rows``, or the listed
+    state totals under ``--net-income-scale-cap``. Caps are declared by level
+    first, through the shared ``target_loss_caps``, then for the listed rows.
+    The solver gets the one-cap loss that equals them
     (``single_cap_equivalent``): the same loss value, row contributions and
-    gradient, with the cap still one number.
+    gradient, with the cap still one number. ``income`` holds the scales of
+    ``--net-income-scale-rows``; without it every row has its default scale.
 
     Returns a mapping: ``cap``, ``weights`` and ``scales`` go to
     ``calibrate`` (``scales`` is ``None`` for the default scales); ``receipt``
@@ -8017,7 +8165,7 @@ def release_target_loss_caps(args, target_set, train_specs, loss_weights):
     """
 
     county_cap = getattr(args, "county_rows_target_loss_cap", None)
-    if county_cap is None:
+    if county_cap is None and income is None:
         return {
             "cap": args.target_loss_cap,
             "weights": loss_weights,
@@ -8030,19 +8178,36 @@ def release_target_loss_caps(args, target_set, train_specs, loss_weights):
         target_loss_caps,
     )
 
+    by_level = {} if county_cap is None else {COUNTY_LEVEL: float(county_cap)}
     try:
         caps = target_loss_caps(
             args.target_loss_cap,
             levels=[
                 loss_weighting.target_geography_level(spec) for spec in train_specs
             ],
-            by_level={COUNTY_LEVEL: county_cap},
+            by_level=by_level,
         )
     except ValueError as error:
         raise SystemExit(f"Target loss caps: {error}") from error
-    row_scales = default_target_loss_scales(
-        np.asarray([target.value for target in target_set], dtype=np.float64)
-    )
+    if income is None:
+        row_scales = default_target_loss_scales(
+            np.asarray([target.value for target in target_set], dtype=np.float64)
+        )
+    else:
+        row_scales = income.scales
+        if np.isscalar(caps):
+            caps = np.full(len(train_specs), caps, dtype=np.float64)
+        if income.stamp["cap"] is not None:
+            caps[income.indices] = income.stamp["cap"]
+        if (caps == caps[0]).all():
+            return {
+                "cap": float(caps[0]),
+                "weights": loss_weights,
+                "scales": row_scales,
+                "row_caps": caps,
+                "row_scales": row_scales,
+                "receipt": None,
+            }
     equivalent = single_cap_equivalent(caps, weights=loss_weights, scales=row_scales)
     return {
         "cap": equivalent.cap,
@@ -8052,7 +8217,8 @@ def release_target_loss_caps(args, target_set, train_specs, loss_weights):
         "row_scales": row_scales,
         "receipt": {
             "default": float(args.target_loss_cap),
-            "by_level": {COUNTY_LEVEL: float(county_cap)},
+            "by_level": by_level,
+            **({"net_income_scale": income.stamp} if income is not None else {}),
             **equivalent.receipt(),
         },
     }
@@ -8066,35 +8232,26 @@ def target_loss_caps_receipt(solver_loss: dict, result) -> dict | None:
     that is not at the default) and the past-cap census against each row's own
     cap (``row_cap_census``).
 
-    ``calibration_diagnostics.json`` needs this block. Its own
-    ``past_cap_census`` and the ``target_loss_scale`` and
-    ``target_loss_weight`` of each of its targets come from the solver, which
-    ran the equivalent one-cap loss: they read every row against
-    ``equivalent_cap`` on transformed scales, not against the row's own cap.
+    ``calibration_diagnostics.json`` needs this block. The solver ran the
+    equivalent one-cap loss, so the ``target_loss_scale`` and
+    ``target_loss_weight`` of each target there are transformed. Its own
+    ``past_cap_census`` reads every row on the default scale against
+    ``equivalent_cap``, not against the row's own cap.
     """
 
     if solver_loss["receipt"] is None:
         return None
-    from microcosm.calibrate.target_loss_rules import row_cap_census
-
     names = [diagnostic.name for diagnostic in result.diagnostics]
     caps = solver_loss["row_caps"]
     default = solver_loss["receipt"]["default"]
-    return {
+    receipt = {
         **solver_loss["receipt"],
         "rows_not_at_default": {
             name: float(cap)
             for name, cap in zip(names, caps, strict=True)
             if cap != default
         },
-        "past_cap_census": row_cap_census(
-            names,
-            [diagnostic.target for diagnostic in result.diagnostics],
-            [diagnostic.initial_estimate for diagnostic in result.diagnostics],
-            [diagnostic.final_estimate for diagnostic in result.diagnostics],
-            scales=solver_loss["row_scales"],
-            caps=caps,
-        ),
+        "past_cap_census": _row_cap_census(solver_loss, result),
         "how_to_read_the_diagnostics": (
             "The solver ran the one-cap loss that equals these row caps. In "
             "calibration_diagnostics.json the top-level past_cap_census and "
@@ -8104,6 +8261,24 @@ def target_loss_caps_receipt(solver_loss: dict, result) -> dict | None:
             "it, read this block."
         ),
     }
+    if "net_income_scale" in receipt:
+        receipt["how_to_read_the_diagnostics"] = _NET_INCOME_DIAGNOSTICS
+    return receipt
+
+
+def _row_cap_census(loss, result):
+    """Rows past their cap at the start and the end, by each row's own cap."""
+
+    from microcosm.calibrate.target_loss_rules import row_cap_census
+
+    return row_cap_census(
+        [row.name for row in result.diagnostics],
+        [row.target for row in result.diagnostics],
+        [row.initial_estimate for row in result.diagnostics],
+        [row.final_estimate for row in result.diagnostics],
+        scales=loss["row_scales"],
+        caps=loss["row_caps"],
+    )
 
 
 def _stamped_settings(settings: dict | None) -> dict | None:
@@ -8588,17 +8763,24 @@ def do_calibrate(args) -> None:
         args.checkpoint_dir, identity
     )
     n_households = frame.n("household")
+    train_rows = cd_surface.train_rows(roles)
+    train_specs = [registry.specs[index] for index in train_rows]
+    income = _net_income_scales(args, train_specs)
     target_set = cd_surface.calibration_target_set(
         roles, matrix, n_households, specs=registry.specs
     )
-    train_specs = [registry.specs[index] for index in cd_surface.train_rows(roles)]
     if [target.name for target in target_set] != [spec.name for spec in train_specs]:
         raise SystemExit(
             "The calibration TargetSet is not row-aligned with the training "
             "specs, so their loss weights would attach to the wrong targets."
         )
-    loss_weights, target_loss = release_target_loss_weights(args, train_specs)
-    solver_loss = release_target_loss_caps(args, target_set, train_specs, loss_weights)
+    base_weights, target_loss = release_target_loss_weights(args, train_specs)
+    loss_weights = base_weights
+    if income is not None:
+        loss_weights = income.adjust(train_specs, base_weights, target_loss)
+    solver_loss = release_target_loss_caps(
+        args, target_set, train_specs, loss_weights, income
+    )
     loss_distribution = loss_weighting.target_loss_weight_distribution(
         train_specs,
         loss_weights,
@@ -8720,6 +8902,17 @@ def do_calibrate(args) -> None:
             "raise --epochs."
         )
 
+    if income is not None:
+        starts = income.starts(
+            train_rows,
+            train_specs,
+            matrix,
+            design_weights,
+            base_weights,
+            loss_weights,
+            solver_loss["row_caps"],
+        )
+
     # A solve replaces every output describing the calibration: none of the
     # previous ones may outlive it if this run stops part way.
     for name in CALIBRATION_OUTPUT_FILENAMES:
@@ -8766,7 +8959,19 @@ def do_calibrate(args) -> None:
             "measures or the targets before shipping."
         )
     caps_receipt = target_loss_caps_receipt(solver_loss, result)
+    scale_report = {}
+    if income is not None:
+        scale_report["net_income_scale"] = {
+            "rows": starts,
+            "row_cap_census": (
+                caps_receipt["past_cap_census"]
+                if caps_receipt is not None
+                else _row_cap_census(solver_loss, result)
+            ),
+            "how_to_read_the_diagnostics": _NET_INCOME_DIAGNOSTICS,
+        }
     summary = {
+        **scale_report,
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
@@ -8864,6 +9069,7 @@ def do_calibrate(args) -> None:
             # Only a solve under row caps: the caps and the census against
             # them, so that this file says how to read its own census.
             **({"target_loss_caps": caps_receipt} if caps_receipt is not None else {}),
+            **scale_report,
             "target_loss_row_mapping": target_loss["row_mapping"],
             "target_loss_weights_sha256": target_loss["weights_sha256"],
             "target_loss_distribution": loss_distribution,
@@ -14866,6 +15072,22 @@ def do_package(
     # Options a build asked for by name are named in the recipe; a default
     # build records none of them and its recipe is unchanged.
     recorded_settings = diagnostics.get("solver_settings") or {}
+    income = (recorded_settings.get("target_loss") or {}).get("net_income_scale")
+    if income is not None:
+        refresh_recipe["release"] += f" --net-income-scale-rows {income['rows']}"
+        if income["cap"] is not None:
+            refresh_recipe["release"] += f" --net-income-scale-cap {income['cap']!r}"
+        if recorded_settings.get("target_loss_cap", 1.0) != 1.0 and (
+            not county_profile
+            or county_profile.get("scope") == COUNTY_CAP_SCOPE_COUNTY_ROWS
+        ):
+            refresh_recipe["release"] += (
+                f" --target-loss-cap {recorded_settings['target_loss_cap']!r}"
+            )
+        refresh_recipe["release"] += (
+            f" --epochs {diagnostics['epochs']}"
+            f" --epoch-batch {diagnostics['epoch_batch']}"
+        )
     if (recorded_settings.get("target_loss") or {}).get("rule") is not None:
         refresh_recipe["release"] += (
             f" --target-weight-rule {recorded_settings['target_loss']['weighting']}"
@@ -15349,6 +15571,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--target-loss-cap", type=float, default=1.0)
     parser.add_argument(
+        "--net-income-scale-rows",
+        choices=("none", "rental", "net_income"),
+        default="none",
+        help="Use estimated gains plus losses for rental or all three state nets.",
+    )
+    parser.add_argument(
+        "--net-income-scale-cap",
+        type=float,
+        help="Override the loss cap on the selected state totals only.",
+    )
+    parser.add_argument(
         "--county-target-loss-cap",
         type=float,
         default=COUNTY_TARGET_LOSS_CAP,
@@ -15616,6 +15849,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--district-ess-floor must be finite and >= 0.")
     args.stages = stages
     county_surface.validate_arguments(args, parser)
+    cap = args.net_income_scale_cap
+    if cap is not None:
+        if args.net_income_scale_rows == "none":
+            parser.error("--net-income-scale-cap requires --net-income-scale-rows.")
+        if not math.isfinite(cap) or cap <= 0:
+            parser.error("--net-income-scale-cap must be positive and finite.")
     for flag in ("county_target_loss_cap", "county_max_weight_ratio"):
         value = getattr(args, flag)
         if not np.isfinite(value) or value <= 0:
