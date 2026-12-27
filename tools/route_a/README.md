@@ -30,7 +30,9 @@ release-gate preflights were blocked (see "Hand-off").
 household sample with certification's own post-export checks, in about 10
 hours where certification takes about 48, and certifies nothing.
 `route_a.sh --rebuild` sets an accepted build aside, keeping it on disk, and
-builds the release again on the accepted base.
+builds the release again on the accepted base, until the build is certified;
+a certified build, which every run that does not skip its checks makes,
+builds again under a fresh `RUN_ROOT` with `BASE_FROM_RUN` naming the run.
 `route_a.sh --sample` builds no base: it draws a household sample of an
 existing base H5 and builds the release on it, as a diagnostic that is never
 certified (see "Sample mode").
@@ -783,7 +785,8 @@ resume by completed checkpoint prefix. Failed release attempts get a new
 release ID while retaining the shared checkpoint root. A rerun keeps an
 accepted build only for the release settings it was built with, so it never
 certifies, verifies, stages or uploads a build other settings made: with others, which its
-`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
+`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`, or,
+for a certified build, a fresh `RUN_ROOT` with `BASE_FROM_RUN`.
 It also compares `<run>/release-inputs.key`, the digest of what the
 release read by path when it was launched (the base H5, the release's
 pinned inputs and the export input-mass reference record), so a file replaced

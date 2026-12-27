@@ -2315,10 +2315,16 @@ def upload_state(
 
     if hub_download is None:
         from huggingface_hub import hf_hub_download as hub_download
-    path = hub_download(
-        repo_id=PUBLISH_REPO, filename=RELEASES_RECORD_PATH, repo_type="dataset"
-    )
-    release = parse_releases_record(Path(path).read_bytes()).releases.get(RELEASE_ID)
+    try:
+        path = hub_download(
+            repo_id=PUBLISH_REPO, filename=RELEASES_RECORD_PATH, repo_type="dataset"
+        )
+        record = parse_releases_record(Path(path).read_bytes())
+    except Exception as error:  # the Hub's 404/401, a dropped connection
+        raise CutError(
+            f"cannot read {PUBLISH_REPO}'s {RELEASES_RECORD_PATH}: {error}"
+        ) from error
+    release = record.releases.get(RELEASE_ID)
     if release is None:
         return False, False
     return build in release.builds, release.current == build
@@ -2398,6 +2404,8 @@ def stage_done(paths: CutPaths) -> tuple[bool, str]:
         )
     except ValueError as error:
         raise CutError(str(error)) from error
+    except Exception as error:  # the Hub's 404/401, a dropped connection
+        raise CutError(f"cannot read staged/{run_id}/: {error}") from error
     if state == "same_report":
         return True, f"staged/{run_id}/ holds this verification report"
     return False, f"staged/{run_id}/: {state}"
@@ -2452,16 +2460,24 @@ def run_upload(
     submission: the build stays uploaded and current, the step is done, and
     the outcome says ``collector_record_accepted: False``, as it does again
     for a resumed run whose upload step ended so.
+
+    The step is done only when ``releases.json`` lists the build and the
+    upload step finished with an accepted code. A build listed after an
+    upload that stopped (a Modal run's time limit, while it waited for the
+    collector) or failed (its check after the hand-over) goes to the upload
+    command again, which checks it again and, with
+    ``require_collector_record``, the collector's record of it.
     """
 
     paths = runner.paths
     uploaded, current = upload_state(build)
-    if uploaded:
+    recorded = runner.state()["steps"].get("upload", {})
+    if uploaded and recorded.get("status") == "done":
         runner.log(
             f"[upload] done: releases.json lists {build}"
             + (" as the release's current build" if current else "")
         )
-        code = runner.state()["steps"].get("upload", {}).get("exit_code")
+        code = recorded.get("exit_code")
     else:
         code = runner.run(
             "upload",

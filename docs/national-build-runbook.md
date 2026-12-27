@@ -617,9 +617,12 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    it is not uploaded. Before any
    stage, the run checks that the builder's token can write the US staging
    and release repositories it stages and uploads to. With changed settings
-   at the same commit, `--rebuild` sets the build aside and builds again on
-   the same base; a rerun without it refuses changed settings. A change to
-   code needs a new build at a new commit.
+   at the same commit, a rerun refuses them. Before certification is
+   accepted, `--rebuild` sets the build aside and builds again on the same
+   base; it refuses a certified build, which builds again under a fresh
+   `RUN_ROOT` with `BASE_FROM_RUN` naming this run, on the same base. A
+   build that was not uploaded is certified, so it builds again that way
+   too. A change to code needs a new build at a new commit.
 5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
    on an accepted build, for example one whose certification failed,
    samples about 7% of the export's households and runs certification's own

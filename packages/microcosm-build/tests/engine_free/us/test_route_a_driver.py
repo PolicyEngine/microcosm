@@ -2002,10 +2002,9 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     inputs = source.index("inputs_now=$(release_inputs_key)")
     handoff = source.index('if [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then\n  "$PY" -')
     assert rid < guard < check < inputs < handoff
-    assert (
-        'REBUILD_ADVICE="rerun with --rebuild to build again with these"'
-        in source[guard:check]
-    )
+    # rebuild_advice names --rebuild, or a fresh RUN_ROOT for a certified
+    # build (test_the_changed_settings_advice_follows_certification).
+    assert "  rebuild_advice\n" in source[guard:check]
     assert "$REBUILD_ADVICE" in source[check:inputs]
     assert "$REBUILD_ADVICE" in source[inputs:handoff]
     # The key the guard compares is the one the release was launched with,

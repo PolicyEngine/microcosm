@@ -1005,6 +1005,20 @@ check_release_write_access() {
 # release-gate preflight's on the certified build (not the one on the base,
 # and none when the preflights were blocked). Verification reads the build
 # mode from the parts, so it gets only the promotion mode.
+# What a rerun with changed release settings should do, REBUILD_ADVICE: a
+# sample run moves its run directory aside; an uncertified build is set aside
+# by --rebuild; a certified one, which --rebuild refuses, is built again under
+# a fresh RUN_ROOT on this run's base (BASE_FROM_RUN).
+rebuild_advice() {
+  if [ "$MODE" = sample ]; then
+    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+  elif [ -f "$RUN/certify-sup/ACCEPTED" ]; then
+    REBUILD_ADVICE="the build is certified, so build again with these under a fresh RUN_ROOT with BASE_FROM_RUN=$RUN, which builds on this run's base"
+  else
+    REBUILD_ADVICE="rerun with --rebuild to build again with these"
+  fi
+}
+
 verify_command() {
   local -a parts=() candidates=()
   local part
@@ -1916,11 +1930,7 @@ REL_OUT=$RUN/release-out/$RID
 # builds again in a sample run directory of its own, since --rebuild is a mode
 # of its own.
 if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$RELEASE_PENDING" = 0 ]; then
-  if [ "$MODE" = sample ]; then
-    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
-  else
-    REBUILD_ADVICE="rerun with --rebuild to build again with these"
-  fi
+  rebuild_advice
   release_command
   release_ran "${RELEASE_ARGV[@]}" \
     || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
@@ -2186,11 +2196,11 @@ if [ "$PF_BLOCKED" = 0 ]; then
 fi
 "$PY" - "$OUTF" "$STATE" "$C" "$PC" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_DIR" "$REL_OUT/artifacts" \
   "$PFB" "$PFR" "${BASE_FROM_RUN:-}" "$REPORT" "$STAGED_RUN_ID" "$UPLOADED" "$MADE_CURRENT" \
-  "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" "$STAGED_TEXT" <<'EOF'
+  "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" "$STAGED_TEXT" "$RUN" <<'EOF' || fail "cannot write the hand-off record $OUTF"
 import hashlib, json, os, shlex, sys
 (out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr,
  base_from_run, report_path, staged_run_id, uploaded, made_current, repository,
- reference_build, staged_text) = sys.argv[1:]
+ reference_build, staged_text, run) = sys.argv[1:]
 manifest = json.load(open(os.path.join(rel_dir, "release_manifest.json")))
 build = manifest.get("build")
 release = os.path.basename(rel_dir)
@@ -2231,8 +2241,9 @@ elif not uploaded:
     done["next"] = (
         "The report's build group failed, or the build is no release "
         f"candidate, so it was verified, {staged_text}, and not uploaded; the "
-        "report's blocking entries name the failures. Build again with "
-        "--rebuild once they are fixed."
+        "report's blocking entries name the failures. The build is "
+        "certified, so once they are fixed build it again under a fresh "
+        f"RUN_ROOT with BASE_FROM_RUN={run}, which builds on this run's base."
     )
 elif made_current:
     done["next"] = f"The build is uploaded and is the current build of {release}."
