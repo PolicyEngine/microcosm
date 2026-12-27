@@ -76,7 +76,10 @@ PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `select-countries` orchestration job and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 A second workflow, `.github/workflows/us-chronicle-feed.yml`, rebuilds the US
-facts feed when a pull request changes its pin, scope or build tool.
+facts feed when a pull request changes its pin, scope or build tool. A third,
+`.github/workflows/staged-bundle-cleanup.yml`, runs every day from `main` and
+deletes expired staged bundles from the US and UK staging repositories
+([staged bundles](staged-bundles.md)).
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded
@@ -533,7 +536,7 @@ not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
-(`staged/<run_id>/` in the private repository, written by the build itself)
+(`staged/<run_id>/` in the UK staging repository, written by the build itself)
 is inspection evidence, not a release: it never changes `releases/` or
 `releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)

@@ -824,7 +824,7 @@ requires-dist = [
     { name = "microcosm-data", marker = "extra == 'uk'", editable = "packages/microcosm-data" },
     { name = "microcosm-data", marker = "extra == 'us'", editable = "packages/microcosm-data" },
     { name = "microcosm-diagnostics", editable = "packages/microcosm-diagnostics" },
-    { name = "microcosm-emitter-interface", specifier = ">=0.18.0,<1" },
+    { name = "microcosm-emitter-interface", specifier = ">=0.24.0,<1" },
     { name = "microcosm-fit", editable = "packages/microcosm-fit" },
     { name = "microcosm-frame", editable = "packages/microcosm-frame" },
     { name = "microcosm-graph", editable = "packages/microcosm-graph" },
@@ -949,11 +949,11 @@ dev = [
 
 [[package]]
 name = "microcosm-emitter-interface"
-version = "0.18.0"
+version = "0.24.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/73/f0/f5ede1ef0654a96ccfbd7f73f68ad12c2bdc6553e441818089cbdd239c2f/microcosm_emitter_interface-0.18.0.tar.gz", hash = "sha256:7a14a21c23505683117caf757d0c3479166d89ffb9de905bfe91c889c85880c1", size = 53260, upload-time = "2026-11-26T17:54:40.936Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/0b/f5c32ab29dc1db415ebee3d95956080a12575ddd3366fe7e9859e8beba55/microcosm_emitter_interface-0.24.0.tar.gz", hash = "sha256:a128f51462b8e1d6145f40fba715a835c96b319a1a75466b934abeedc062e065", size = 59109, upload-time = "2026-12-22T17:40:13.39Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7d/aa/cd2b212c9d23a6cc614e4b80db398d75972a829345e46578388d9851776b/microcosm_emitter_interface-0.18.0-py3-none-any.whl", hash = "sha256:3bdccf340cbd6e72da3fc844fc97ac8586f571d32dc515bb0a9632c96eac4a91", size = 81824, upload-time = "2026-11-26T17:54:39.603Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/d2/b237e88a8b1917995fe7d8bc21c6ae58f627b40f220d3e44ca40948811e6/microcosm_emitter_interface-0.24.0-py3-none-any.whl", hash = "sha256:b5f0862a4917a85f0216085aaf9233a80ffbe30efbc1ff357651af515539e384", size = 91298, upload-time = "2026-12-22T17:40:12.256Z" },
 ]
 
 [[package]]

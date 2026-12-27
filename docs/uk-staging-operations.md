@@ -243,8 +243,22 @@ policyengine/populace-uk-staging   runs/<run_id>/...          telemetry (above)
 ```
 
 The bundle's repository is the one the release's dataset registry entry names
-(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`); each UK
-release names its own release repository, where UK bundles have always gone.
+(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`): for every UK
+release, the UK staging repository, which also holds the run files. Bundles that UK builds staged before December 2026
+are in the UK release repository, where UK bundles went until then; they stay
+there until they are deleted by name, and a build resumed from a commit
+before the change still stages there. The re-stage command
+(`tools/stage_uk_rowwise_candidate.py`) records or resumes such a run's
+staging there when the manifest holds a landed staged record or the build's
+hand-over record of the run ID; anything else it stages in the UK staging
+repository (see the re-stage command below).
+
+Every bundle's `staged_manifest.json` records when it expires (`expires_at`,
+30 days after it was staged, as `YYYY-MM-DDTHH:MM:SSZ`), and a daily job
+deletes the bundles whose expiry has passed from the US and UK staging
+repositories; a bundle without `expires_at` is kept. A build run with
+`--no-staging` or `--no-staged-dataset` stages no bundle, so there is nothing
+to delete. See [Staged bundles](staged-bundles.md).
 
 The bundle is every file `rowwise_candidate_manifest.json` registers under
 `outputs` (the H5, `calibration_diagnostics.json`, the gate report, the CSVs
@@ -417,7 +431,13 @@ For a national build, `<run directory>` is its build folder (the national
 step's `--out`, which holds `artifacts/`, `build/` and `build_record.json`).
 
 The bundle goes to the `staged_bundle_repo` the dataset registry names for
-the manifest's `release_id`, unless `--repo-id <repository>` names another. A
+the manifest's `release_id`, unless `--repo-id <repository>` names another,
+or the manifest records a staging of the run ID that the command reuses (a
+landed staged record, or the build's hand-over record): then it goes to that
+record's repository, with a note when that differs from the registry's, so a
+run staged in the UK release repository before December 2026 is recorded or
+resumed there rather than uploaded again. A failed record, or one of another
+run ID, saves no upload and does not change the repository. A
 manifest with no `release_id`, or one naming no UK release in the registry,
 stops the command before its emitter starts unless `--repo-id` is given, so a
 UK bundle never goes to another country's repository by default.
@@ -433,7 +453,9 @@ manifest:
   untouched: the driver's revision stands. A landed record is never replaced
   by a failure or a local-only record; when an attempt failed (the directory
   changed since, or the stage went to another repository) the record stays
-  and the command exits 1.
+  and the command exits 1. The command reads only the manifest, not the Hub:
+  a run whose bundle the daily cleanup has deleted still reads as already
+  staged, and is staged again only under another run ID (`--run-id`).
 - **The emitter still holds the build's hand-over.** The manifest's
   `staged_dataset_handover` names it. Emitters run by the same user with the
   same cache

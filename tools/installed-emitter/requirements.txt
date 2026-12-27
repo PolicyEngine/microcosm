@@ -3,5 +3,7 @@
 # microcosm.build.telemetry_emitter). tools/installed_emitter_releases.py reads
 # it, and tools/run_installed_emitter_tests.sh installs exactly this release and
 # warns when the package index has a newer one. Raise it in a pull request when
-# the emitter publishes a release.
-microcosm-emitter==0.18.0
+# the emitter publishes a release. The staged bundle cleanup workflow
+# (.github/workflows/staged-bundle-cleanup.yml) installs this release too, and
+# needs 0.24.0 or later, the first that deletes staged bundles.
+microcosm-emitter==0.24.0
