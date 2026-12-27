@@ -691,7 +691,8 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
   pooled stage, still do. Each dry run is planned whenever its release is
   and `ROUTE_A_CHECKS` is `enforce`. The sparse release is planned whenever
   the dense release builds again, or the sparse build is not kept for the
-  sparse settings given now. Certification of a sparse build already
+  sparse settings given now, and with `--certify` so is certification,
+  which then runs again. Certification of a sparse build already
   accepted is planned at the batch size its build recorded, as at its own
   stage. `--rebuild` sets the accepted builds aside after this check, so the
   check plans the releases it builds again.
@@ -986,7 +987,10 @@ earlier sparse build is set aside (`*.set-aside-<time>`) with every stage that
 read it (`probe-sample`, `probe`, `certify`, `preflight-release`,
 `publisher-preflight`) and the hand-off files, which stay on disk; its build
 directory stays where it is. Only the sparse stages run again, under a new
-build ID, then certification with `--certify`. The rerun needs the dense
+build ID, then certification with `--certify`. Whenever the sparse release
+builds, those stages and hand-off files are set aside the same way if they
+are on disk without a sparse build for these settings, as in a run an
+earlier driver certified on its dense build. The rerun needs the dense
 build's release settings and inputs as they were: other ones stop it before
 the sparse release, which takes the dense build's. A `--certify` run that
 builds the sparse release again hashes the raw inputs first, though a

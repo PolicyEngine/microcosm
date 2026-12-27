@@ -3891,7 +3891,13 @@ def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
     first, root = _after_the_dense_release(tmp_path, certify="0")
     assert first.returncode == 0, first.stdout + first.stderr
     run = root / "run-abc"
-    old = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    # The first sparse build was made a day earlier: a build ID names the
+    # second it was made in, and the reruns below run in the same one.
+    first = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    old = "populace-us-2024-bbbbbbb-cccccccccccc-20261226T120000Z"
+    command = run / "sparse-release-sup" / "COMMAND.json"
+    command.write_text(command.read_text().replace(first, old))
+    (run / "sparse-57240-out" / first).rename(run / "sparse-57240-out" / old)
     old_out = run / "sparse-57240-out" / old
     # The run went on to certify the sparse build and hand it over.
     for stage in ("certify", "preflight-release", "publisher-preflight"):

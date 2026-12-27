@@ -1345,7 +1345,7 @@ log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # aside after this check, so it plans the releases it builds again. A run that
 # builds plans the sparse release after the dense one whenever the dense
 # release builds again, or the sparse build is not kept for these sparse
-# settings. Certification of an accepted sparse build is planned at the batch
+# settings, and certification whenever the sparse release is. Certification of an accepted sparse build is planned at the batch
 # size its build recorded, as at its own stage; of a build this run will
 # make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
 release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
@@ -1386,7 +1386,10 @@ if [ "$MODE" = run ] && sparse_release_will_run; then
   RUN_STAGES+=(sparse-release)
 fi
 if [ "$MODE" = probe ] && stage_will_start probe 0; then RUN_STAGES+=(probe); fi
-if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && stage_will_start certify 0; then
+# A sparse release that builds sets aside a certification on disk, which
+# read another build, so certification then runs again.
+if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] \
+    && { sparse_release_will_run || stage_will_start certify 0; }; then
   RUN_STAGES+=(certify)
   if sparse_release_kept && SPARSE_ACCEPTED_OUT=$(accepted_release_id sparse-release --out 2>/dev/null) \
       && [ -f "$SPARSE_ACCEPTED_OUT/build_record.json" ]; then
@@ -2068,29 +2071,38 @@ if [ "$MODE" != probe ]; then
     fi
     # A sparse build made for other sparse settings, or from another dense
     # build, is set aside with every stage that read it, and stays on disk
-    # under its build ID; the dense build is kept.
+    # under its build ID; the dense build is kept. Without such a build, a
+    # stage on disk that reads a build read another one than this sparse
+    # release makes (a run an earlier driver certified on its dense build),
+    # so it is set aside as well.
+    SPARSE_SET_ASIDE_STAGES="probe-sample probe certify preflight-release publisher-preflight"
     if [ "$SPARSE_STALE" = 1 ]; then
+      SPARSE_SET_ASIDE_STAGES="sparse-release $SPARSE_SET_ASIDE_STAGES"
       OLD_SPARSE_RID=$(accepted_release_id sparse-release 2>/dev/null) || OLD_SPARSE_RID="of unknown ID"
-      aside=set-aside-$(date +%s)
-      aside_count=0
-      while [ -e "$RUN/sparse-release-sup.$aside" ]; do
-        aside_count=$((aside_count + 1))
-        aside=set-aside-$(date +%s)-$aside_count
-      done
-      set_aside=
-      for stage in sparse-release probe-sample probe certify preflight-release publisher-preflight; do
-        wait_prior_supervisor "$stage"
-        if [ -e "$RUN/$stage-sup" ]; then
-          mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
-        fi
-      done
-      if [ -e "$RUN/probe" ]; then mv "$RUN/probe" "$RUN/probe.$aside"; set_aside="$set_aside probe"; fi
-      for hand_off in ROUTE_A_BUILT.json ROUTE_A_DONE.json ROUTE_A_BLOCKED.json; do
-        if [ -e "$RUN_ROOT/$hand_off" ]; then
-          mv "$RUN_ROOT/$hand_off" "$RUN/$hand_off.$aside"; set_aside="$set_aside $hand_off"
-        fi
-      done
+    fi
+    aside=set-aside-$(date +%s)
+    aside_count=0
+    while [ -e "$RUN/sparse-release-sup.$aside" ] || [ -e "$RUN/certify-sup.$aside" ]; do
+      aside_count=$((aside_count + 1))
+      aside=set-aside-$(date +%s)-$aside_count
+    done
+    set_aside=
+    for stage in $SPARSE_SET_ASIDE_STAGES; do
+      wait_prior_supervisor "$stage"
+      if [ -e "$RUN/$stage-sup" ]; then
+        mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
+      fi
+    done
+    if [ -e "$RUN/probe" ]; then mv "$RUN/probe" "$RUN/probe.$aside"; set_aside="$set_aside probe"; fi
+    for hand_off in ROUTE_A_BUILT.json ROUTE_A_DONE.json ROUTE_A_BLOCKED.json; do
+      if [ -e "$RUN_ROOT/$hand_off" ]; then
+        mv "$RUN_ROOT/$hand_off" "$RUN/$hand_off.$aside"; set_aside="$set_aside $hand_off"
+      fi
+    done
+    if [ "$SPARSE_STALE" = 1 ]; then
       log "sparse release: the sparse build $OLD_SPARSE_RID was made for other sparse settings or from another dense build than these; set aside$set_aside (.$aside); the sparse release builds again"
+    elif [ -n "$set_aside" ]; then
+      log "sparse release: set aside$set_aside (.$aside), which read another build than the sparse build this run makes"
     fi
     RID=$(new_release_id)
     REL_OUT=$RUN/sparse-$SPARSE_HOUSEHOLDS-out/$RID
