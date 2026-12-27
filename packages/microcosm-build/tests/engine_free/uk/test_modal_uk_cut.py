@@ -411,7 +411,7 @@ def test_the_container_syncs_without_credentials(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_TOKEN", "hf-test")
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
-    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 0
+    assert _ended(module.cut("a" * 40, "t", []))[0] == 0
     sync_env = next(
         env for argv, env in container.shell_commands if argv[:2] == ["uv", "sync"]
     )
@@ -442,7 +442,7 @@ def test_a_deliberate_run_launches_in_any_environment(monkeypatch, environment):
     with pytest.raises(SystemExit) as ended:
         _launch(module, "a" * 40, "t", build="national", run=True)
     assert ended.value.code == 0
-    assert launched == [("a" * 40, "t", False, [])]
+    assert launched == [("a" * 40, "t", [])]
 
 
 def test_the_container_attaches_the_launchers_secrets_without_the_opt_in(monkeypatch):
@@ -624,7 +624,7 @@ def test_the_build_plans_with_the_containers_own_size(monkeypatch, tmp_path):
 
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
-    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 0
+    assert _ended(module.cut("a" * 40, "t", []))[0] == 0
     environment = container.recorded_build()["env"]
     setting = environment.get("MICROCOSM_MODAL_RESOURCES")
     assert setting is not None
@@ -673,16 +673,35 @@ def test_the_size_table_gives_each_build_its_command_and_container(monkeypatch):
 
 
 def test_the_local_area_build_runs_in_a_container_of_128_gib(monkeypatch):
-    module, _ = _load_app(monkeypatch)
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    monkeypatch.setenv("MICROCOSM_UK_CUT_MODAL_RUN", "1")
+    module, stub = _load_app(monkeypatch)
     options = _local_function(module).modal_options
     assert options["cpu"] == (CONTAINER_CORES, CONTAINER_CORES)
     assert options["memory"] == LOCAL_CONTAINER_MEMORY_MIB
     assert options["timeout"] == 24 * 3600
     assert options.get("nonpreemptible") is True
-    # The same volume, image and credential as the national build's.
+    # The same volume, image and credential as the national build's: one
+    # secret, made once.
     national = module.cut.modal_options
-    for option in ("volumes", "image", "secrets"):
+    for option in ("volumes", "image"):
         assert options[option] == national[option]
+    assert options["secrets"] is national["secrets"]
+    assert options["secrets"] == [stub.Secret.from_dict.return_value]
+    stub.Secret.from_dict.assert_called_once_with({"HF_TOKEN": "hf-test"})
+
+
+def test_both_builds_functions_take_the_same_arguments(monkeypatch):
+    """Neither takes --publish: every finished build is uploaded, and
+    tools/run_uk_cut.py refuses it (Project 18's 3.1 · 6)."""
+
+    module, _ = _load_app(monkeypatch)
+    for function in (module.cut, _local_function(module)):
+        assert list(inspect.signature(function).parameters) == [
+            "commit",
+            "label",
+            "extra",
+        ]
 
 
 def test_the_local_area_build_plans_with_its_own_containers_size(monkeypatch, tmp_path):
@@ -709,7 +728,7 @@ def test_each_build_starts_its_own_command(monkeypatch, tmp_path, build, command
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
     if build == "national":
-        ended = module.cut("a" * 40, "t", False, [])
+        ended = module.cut("a" * 40, "t", [])
     else:
         ended = _local_function(module)("a" * 40, "t", [])
     assert _ended(ended) == (0, None)
@@ -755,7 +774,7 @@ def test_a_volume_that_fails_the_check_starts_no_build(monkeypatch, tmp_path, ca
     unusable = tmp_path / "a-file"
     unusable.write_text("")
     monkeypatch.setattr(module, "WORK", str(unusable / "work"))
-    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 74
+    assert _ended(module.cut("a" * 40, "t", []))[0] == 74
     assert container.recorded_build() is None
     assert "volume" in capfd.readouterr().out
 
@@ -810,7 +829,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     # The build folder; the stand-in writes its state.
     _build_state(container.work, commit, "t", {})
     started = time.monotonic()
-    code, told = _ended(module.cut(commit, "t", True, []))
+    code, told = _ended(module.cut(commit, "t", []))
     assert code == 75
     assert time.monotonic() - started < 25
     helper = int((container.checkout / "tools" / "helper.pid").read_text())
@@ -825,7 +844,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     launch = (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --build national --commit {commit} --label t "
-        "--run --publish --retry-spine"
+        "--run --retry-spine"
     )
     assert _the_launch_line(printed).strip() == launch
     # The launch's own machine prints the same text (main).
@@ -844,7 +863,7 @@ def test_the_builds_processes_get_their_grace_period_after_sigterm(
     monkeypatch.setattr(module, "BUILD_TIME_LIMIT_SECONDS", 6, raising=False)
     monkeypatch.setattr(module, "STOP_GRACE_SECONDS", 10, raising=False)
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
-    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 75
+    assert _ended(module.cut("a" * 40, "t", []))[0] == 75
     tools = container.checkout / "tools"
     assert (tools / "helper-ready").exists(), "the helper never set up"
     assert (tools / "helper-ended").exists(), "SIGKILL came before the grace ended"
@@ -860,7 +879,7 @@ def test_the_way_to_go_on_is_printed_even_when_saving_the_volume_fails(
     monkeypatch.setattr(module, "_check_volume", lambda python: None, raising=False)
     module.volume.commit.side_effect = RuntimeError("the volume refused the commit")
     with pytest.raises(RuntimeError, match="refused the commit"):
-        module.cut("a" * 40, "t", False, [])
+        module.cut("a" * 40, "t", [])
     assert "modal run --detach tools/" in capfd.readouterr().out
 
 
@@ -873,7 +892,7 @@ def test_a_volume_check_that_does_not_finish_starts_no_build(monkeypatch, tmp_pa
         module, "VOLUME_CHECK_SCRIPT", "import time; time.sleep(20)", raising=False
     )
     monkeypatch.setattr(module, "VOLUME_CHECK_TIMEOUT_SECONDS", 1, raising=False)
-    assert _ended(module.cut("a" * 40, "t", False, []))[0] == 74
+    assert _ended(module.cut("a" * 40, "t", []))[0] == 74
     assert container.recorded_build() is None
 
 
@@ -930,7 +949,7 @@ def test_the_launch_that_goes_on_has_the_option_the_unfinished_step_needs(
     if step is not None:
         steps[step] = {"status": "running", "started_at": "2026-12-25T01:00:00Z"}
     _build_state(tmp_path, commit, "t", steps)
-    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national")
     launch = (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run"
@@ -958,7 +977,7 @@ def test_the_step_that_ran_last_is_the_unfinished_one(monkeypatch, tmp_path):
             "national": {"status": "running", "started_at": "2026-12-25T01:00:00Z"},
         },
     )
-    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national")
     assert "--retry-national" in text
     assert "--retry-spine" not in text
 
@@ -984,7 +1003,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     )
     weights.parent.mkdir(parents=True)
     weights.write_bytes(b"")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=True)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national")
     listed = [str(path.relative_to(tmp_path)) for path in (paths.release_dir, weights)]
     for listed_path in listed:
         assert listed_path in text
@@ -993,7 +1012,7 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     assert text.index(launch_line) > max(text.index(entry) for entry in listed)
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
-        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run --publish"
+        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run"
     )
 
 
@@ -1016,7 +1035,7 @@ def test_a_certification_stopped_before_it_assembled_anything_goes_on_by_itself(
     (releases / ".assemble-0123456789abcdef").mkdir(parents=True)
     (releases / f"{paths.release_dir.name}.superseded-20261225T000000Z").mkdir()
     (paths.cut / "assemble_summary.json").write_text("{}")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national")
     (launch_line,) = [line for line in text.splitlines() if "modal run" in line]
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
@@ -1041,7 +1060,7 @@ def test_the_way_to_go_on_says_to_launch_in_the_same_environment(
     )
     if assembled:
         paths.release_dir.mkdir(parents=True)
-    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national")
     # Modal refuses an --env after the file name.
     advice = (
         "If you launched with --env, add the same --env to the launch below, "
@@ -1073,7 +1092,6 @@ def test_a_step_marked_running_before_this_container_started_is_not_the_unfinish
         commit,
         "t",
         build="national",
-        publish=False,
         container_started_at="2026-12-25T00:00:00Z",
     )
     assert "--re-resolve-reference" not in text
@@ -1108,7 +1126,6 @@ def test_a_stop_before_the_build_reaches_an_unfinished_step_keeps_the_option_it_
         commit,
         "t",
         build="national",
-        publish=False,
         container_started_at="2026-12-25T00:00:00Z",
         given_options=(option,),
     )
@@ -1135,7 +1152,6 @@ def test_an_option_given_for_a_step_that_is_not_unfinished_is_not_passed_on(
         commit,
         "t",
         build="national",
-        publish=False,
         container_started_at="2026-12-25T00:00:00Z",
         given_options=("--retry-spine",),
     )
@@ -1187,9 +1203,11 @@ def test_a_local_area_build_stopped_in_build_2_goes_on_in_build_1s_folder(
         "t",
         {
             "local-build-1": {"status": "done", "commit": build_1_commit},
+            "local-signoff": {"failing": ["uk_local_target_fit"]},
             "local-build-2": {
                 "status": "running",
                 "started_at": "2026-12-26T01:00:00Z",
+                "checkout_commit": review_commit,
             },
         },
     )
@@ -1267,7 +1285,7 @@ def test_the_container_tells_how_to_go_on_its_start_and_its_options(
         return "how to go on"
 
     monkeypatch.setattr(module, "how_to_go_on", record_how_to_go_on, raising=False)
-    assert _ended(module.cut("a" * 40, "t", True, ["--retry-national"]))[0] == 75
+    assert _ended(module.cut("a" * 40, "t", ["--retry-national"]))[0] == 75
     assert list(told.get("given_options", ())) == ["--retry-national"]
     assert re.fullmatch(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", told["container_started_at"]
@@ -1331,8 +1349,9 @@ def test_each_restart_option_is_the_one_the_builds_refusal_names(
 
 #: A local-area build that stops for a person's review, as ``run_uk_cut.py
 #: local`` does after build 1 fails only checks a person may sign: it records
-#: build 1 at the commit named in ``build-1-commit`` beside it, in the state
-#: file of the run folder that commit names, and exits 6.
+#: build 1 at the commit named in ``build-1-commit`` beside it, and the stop
+#: for the review (the step ``local-signoff``, with the checks that failed), in
+#: the state file of the run folder that commit names, and exits 6.
 REVIEW_STOP_BUILD = """
 import json, sys
 from pathlib import Path
@@ -1345,6 +1364,7 @@ folder = work / "cuts" / f"{label}-{commit[:9]}"
 (folder / "local-build-1").mkdir(parents=True, exist_ok=True)
 (folder / "state.json").write_text(json.dumps({"steps": {
     "local-build-1": {"status": "done", "commit": commit},
+    "local-signoff": {"failing": ["uk_local_target_fit"]},
 }}))
 print("stopped for the sign-off: run tools/draft_uk_dense_signoff.py")
 raise SystemExit(6)
@@ -1393,6 +1413,11 @@ def test_a_stop_for_the_review_says_how_to_bring_its_files_back_and_go_on(
     assert told.index(copy_back) < told.index(put_review) < told.index(launch)
     assert "may read the UK survey files" in told
     assert "add the same --env" in told
+    # The second build runs at the sign-off's head, which the pull request's
+    # merge commit keeps in main's history (the dense runbook's "The sign-off
+    # PR"), not at that merge commit.
+    assert "merge commit" in told
+    assert "head commit" in told
 
 
 def test_the_launch_after_the_review_keeps_the_checks(monkeypatch, tmp_path):
@@ -1425,6 +1450,8 @@ def test_a_stop_at_the_reviews_commit_names_build_1s_folder(monkeypatch, tmp_pat
     assert code == 6
     assert f"cuts/t-{build_1_commit[:9]}/local-build-1" in told
     assert f"t-{review_commit[:9]}" not in told
+    # The sign-off's branch starts from build 1's commit.
+    assert build_1_commit in told
 
 
 def test_the_run_folder_is_the_labels_folder_whose_build_1_the_commit_descends_from(
@@ -1439,7 +1466,7 @@ def test_the_run_folder_is_the_labels_folder_whose_build_1_the_commit_descends_f
         folder = tmp_path / "cuts" / f"{label}-{build_1_commit[:9]}"
         folder.mkdir(parents=True)
         (folder / "state.json").write_text(
-            json.dumps({"steps": {"local-build-1": {"commit": build_1_commit}}})
+            json.dumps(_review_stop_state(build_1_commit))
         )
 
     def is_ancestor(ancestor, descendant):
@@ -1470,6 +1497,59 @@ def test_the_run_folder_is_the_labels_folder_whose_build_1_the_commit_descends_f
         )
         == cuts / f"t-{later_commit[:9]}"
     )
+
+
+def _review_stop_state(build_1_commit, **steps):
+    """A local-area run's state after its first build at ``build_1_commit``
+    stopped for the review, with ``steps`` besides."""
+
+    return {
+        "steps": {
+            "local-build-1": {"status": "done", "commit": build_1_commit},
+            "local-signoff": {"failing": ["uk_local_target_fit"]},
+            **steps,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("case", "taken"),
+    [
+        # The run 3.1 · 7's local_cut_paths goes on in.
+        ("stopped for the review", True),
+        ("its build 2 ran at this commit", True),
+        # A run whose build 1 needed no review: a later commit starts its own.
+        ("no review", False),
+        # Once build 2 has started, only at the commit it runs at.
+        ("its build 2 ran at another commit", False),
+        # A folder of another commit's name.
+        ("another commit's folder", False),
+    ],
+)
+def test_a_run_folder_is_taken_only_where_the_local_command_goes_on(
+    monkeypatch, tmp_path, case, taken
+):
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
+    state = _review_stop_state(build_1_commit)
+    if case == "its build 2 ran at this commit":
+        state["steps"]["local-build-2"] = {"checkout_commit": later_commit}
+    elif case == "no review":
+        del state["steps"]["local-signoff"]
+    elif case == "its build 2 ran at another commit":
+        state["steps"]["local-build-2"] = {"checkout_commit": other_commit}
+    name = other_commit if case == "another commit's folder" else build_1_commit
+    folder = tmp_path / "cuts" / f"t-{name[:9]}"
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text(json.dumps(state))
+    found = module.run_folder(
+        _builds(module)["local"],
+        tmp_path,
+        later_commit,
+        "t",
+        is_ancestor=lambda ancestor, descendant: True,
+    )
+    assert found == (folder if taken else tmp_path / "cuts" / f"t-{later_commit[:9]}")
 
 
 @pytest.mark.parametrize("code", [6, 75])
@@ -1521,7 +1601,7 @@ def test_the_launch_passes_each_option_on_to_the_build(monkeypatch, parameter, o
     with pytest.raises(SystemExit) as ended:
         _launch(module, "a" * 40, "t", build="national", run=True, **{parameter: True})
     assert ended.value.code == 0
-    assert launched == [("a" * 40, "t", False, [option])]
+    assert launched == [("a" * 40, "t", [option])]
 
 
 def _launch_recording_both(monkeypatch, build, **options):
@@ -1547,7 +1627,7 @@ def test_the_launch_starts_the_build_it_names(monkeypatch, build):
     national, local, code = _launch_recording_both(monkeypatch, build)
     assert code == 0
     if build == "national":
-        assert (national, local) == ([("a" * 40, "t", False, [])], [])
+        assert (national, local) == ([("a" * 40, "t", [])], [])
     else:
         assert (national, local) == ([], [("a" * 40, "t", [])])
 
@@ -1600,7 +1680,7 @@ def test_the_checks_reach_the_national_build_too(monkeypatch):
     )
     assert code == 0
     assert national == [
-        ("a" * 40, "t", False, ["--checks", "build=enforce", "promotion=report"])
+        ("a" * 40, "t", ["--checks", "build=enforce", "promotion=report"])
     ]
 
 
@@ -1612,7 +1692,6 @@ def test_the_checks_reach_the_national_build_too(monkeypatch):
         ("local", {"retry_national": True}, "--retry-national"),
         # run_uk_cut.py local refuses it (Project 18's 3.1 · 7).
         ("local", {"re_resolve_reference": True}, "--re-resolve-reference"),
-        ("local", {"publish": True}, "--publish"),
     ],
 )
 def test_an_option_of_the_other_build_is_refused_before_anything_starts(
@@ -1621,6 +1700,17 @@ def test_an_option_of_the_other_build_is_refused_before_anything_starts(
     national, local, refusal = _launch_recording_both(monkeypatch, build, **options)
     assert (national, local) == ([], [])
     assert isinstance(refusal, str) and refused in refusal
+
+
+@pytest.mark.parametrize("build", ["national", "local"])
+def test_publish_is_refused_before_anything_starts(monkeypatch, build):
+    """Every finished build is uploaded, and tools/run_uk_cut.py refuses
+    --publish (Project 18's 3.1 · 6), so a launch with it would stop in the
+    paid container."""
+
+    national, local, refusal = _launch_recording_both(monkeypatch, build, publish=True)
+    assert (national, local) == ([], [])
+    assert isinstance(refusal, str) and "--publish is refused" in refusal
 
 
 @pytest.mark.parametrize("date", ["29/12/2026", "2026-13-01", "tomorrow"])
@@ -1703,6 +1793,59 @@ def test_the_plan_prints_the_paid_launch(monkeypatch, capsys):
     ) in capsys.readouterr().out
 
 
+def _plan_as_command(monkeypatch, *arguments):
+    """``python tools/modal_uk_cut.py <arguments>``, with git answering."""
+
+    _load_app(monkeypatch)  # leaves the stub modal in place
+    real_run = subprocess.run
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **kwargs: (
+            subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+            if argv[:1] == ["git"]
+            else real_run(argv, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(sys, "argv", ["modal_uk_cut.py", *arguments])
+    runpy.run_path(str(ROOT / "tools" / "modal_uk_cut.py"), run_name="__main__")
+
+
+def test_the_plan_refuses_publish(monkeypatch, capsys):
+    with pytest.raises(SystemExit) as ended:
+        _plan_as_command(
+            monkeypatch,
+            "--build",
+            "national",
+            "--commit",
+            "a" * 40,
+            "--label",
+            "t",
+            "--publish",
+        )
+    assert ended.value.code == 2
+    assert "--publish is refused" in capsys.readouterr().err
+
+
+def test_the_plan_prints_the_paid_launch_with_its_checks(monkeypatch, capsys):
+    _plan_as_command(
+        monkeypatch,
+        "--build",
+        "national",
+        "--commit",
+        "a" * 40,
+        "--label",
+        "t",
+        "--checks",
+        "build=enforce promotion=skip",
+    )
+    launch = [
+        line for line in capsys.readouterr().out.splitlines() if "modal run" in line
+    ]
+    assert len(launch) == 1
+    assert shlex.split(launch[0])[-2:] == ["--checks", "build=enforce promotion=skip"]
+
+
 def test_the_plan_without_a_build_is_refused(monkeypatch, capsys):
     """So nobody starts the wrong one."""
 
@@ -1758,7 +1901,7 @@ def test_every_option_a_build_gets_is_one_its_command_takes(
     module, _ = _load_app(monkeypatch)
     container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
     if build == "national":
-        _ended(module.cut("a" * 40, "t", False, extra))
+        _ended(module.cut("a" * 40, "t", extra))
     else:
         _ended(_local_function(module)("a" * 40, "t", extra))
     parsed = run_uk_cut._parse(container.recorded_build()["argv"])
@@ -1784,9 +1927,7 @@ def test_the_run_folder_and_the_review_files_are_where_the_local_command_keeps_t
     build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
     paths = run_uk_cut.CutPaths(tmp_path, "t", build_1_commit)
     paths.cut.mkdir(parents=True)
-    paths.state.write_text(
-        json.dumps({"steps": {"local-build-1": {"commit": build_1_commit}}})
-    )
+    paths.state.write_text(json.dumps(_review_stop_state(build_1_commit)))
 
     def is_ancestor(ancestor, descendant):
         return (ancestor, descendant) in {
