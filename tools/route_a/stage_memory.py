@@ -80,7 +80,11 @@ STAGES: Final = (
     "probe",
     "certify",
     "preflight-release",
-    "publisher-preflight",
+    # Verification, staging and upload (tracker task 3.1 · 6): none runs a
+    # pooled stage.
+    "verify",
+    "stage-bundle",
+    "upload",
 )
 #: The telemetry pipeline and run kind of the command a stage runs: a pooled
 #: stage of the same pipeline and run kind runs in it. A stage not named here

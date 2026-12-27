@@ -1789,7 +1789,7 @@ def test_the_dry_run_setting_accepts_only_zero_or_one(
 #: its checks.
 _DRY_RUN_GUARD = (
     'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && '
-    '[ "$ROUTE_A_CHECKS" = enforce ]; then'
+    '[ "$ROUTE_A_BUILD_CHECKS" = enforce ]; then'
 )
 
 
@@ -3302,19 +3302,23 @@ def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
     assert settings["EXPORT_MASS_REF_H5"] == ""
     assert settings["STOP_BEFORE_RELEASE"] == "0"
     assert settings["ROUTE_A_DRY_RUN"] == "1"
-    assert settings["ROUTE_A_CERTIFY"] == "1"
+    # The driver certifies every run (tracker task 3.1 · 6) and refuses a
+    # certification setting that asks for anything else, so the dense run's
+    # are cleared.
+    assert settings["ROUTE_A_CERTIFY"] == ""
     assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
     assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
-    # The sparse build is certified, so it enforces its checks, whatever the dense
-    # run's settings say; the retired variables they may still set, which
-    # the driver refuses, are cleared.
+    # The sparse build enforces its checks, whatever the dense run's settings
+    # say; the retired variables they may still set, which the driver
+    # refuses, are cleared.
     assert settings["ROUTE_A_CHECKS"] == "enforce"
     assert settings["RELEASE_DESPITE_PREFLIGHT_FAIL"] == ""
     assert settings["QRF_TAIL_EXCLUSIONS"] == ""
     assert settings["QRF_TAIL_EXCLUSIONS_SHA"] == ""
     # Everything else is the dense run's settings.
     assert settings["FEED"] == "/feed.jsonl"
-    assert "ARGS --certify" in result.stdout
+    # The driver's default run: no mode option, since --certify is refused.
+    assert "ARGS \n" in result.stdout
     assert (new_root / "route_a.sparse_cut.env").is_file()
     assert "starts from the dense run's compiled targets" not in result.stdout
     assert "compiles its targets again" in result.stdout
@@ -3357,6 +3361,15 @@ def test_the_sparse_cut_passes_resolve_and_the_driver_exit_through(
     blocked, _ = _sparse_cut(tmp_path / "c", env={"STUB_RC": "4"})
     assert blocked.returncode == 4
     assert "ROUTE_A_BLOCKED.json" in blocked.stdout
+
+    # The driver's exits for a build that was not uploaded, and for one
+    # uploaded and not made current (tracker task 3.1 · 6).
+    not_uploaded, _ = _sparse_cut(tmp_path / "d", env={"STUB_RC": "3"})
+    assert not_uploaded.returncode == 3
+    assert "not uploaded" in not_uploaded.stdout
+    not_current, _ = _sparse_cut(tmp_path / "e", env={"STUB_RC": "5"})
+    assert not_current.returncode == 5
+    assert "not made the release's current build" in not_current.stdout
 
 
 def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
@@ -4423,7 +4436,10 @@ def test_blocked_preflights_stage_and_do_not_upload(tmp_path: Path) -> None:
         "microcosm-stage-release-build",
     ]
     verify = _call(calls, "microcosm-verify-release-build")
-    assert not any("preflight" in argument for argument in verify["argv"])
+    assert not any(
+        argument.endswith("preflight-release.check_results.json")
+        for argument in verify["argv"]
+    )
     blocked = _done_file(run_root, "ROUTE_A_BLOCKED.json")
     assert blocked["state"] == "blocked"
     assert blocked["uploaded"] is False
@@ -4554,6 +4570,9 @@ def _write_access_check(
         '#!/bin/sh\n[ "$1 $2" = "get HUGGING_FACE_TOKEN_MAX" ] && '
         f"echo {_BUILDER_TOKEN}\n",
     )
+    # The driver runs from a copy in tmp_path, so it is given the token
+    # wrapper beside the real driver.
+    settings = {"TOKEN_WRAPPER": str(ROUTE_A_TOOLS / "with_hf_token.sh"), **settings}
     assignments = "".join(
         f"{name}={shlex.quote(value)}\n" for name, value in settings.items()
     )
@@ -4632,6 +4651,10 @@ def test_the_build_mode_of_a_mode_pair_runs_the_build(
 ) -> None:
     """A mode pair runs the base, the release, the dry run and the preflights
     as its build mode alone does, and verification gets the promotion mode."""
+    # The commands name the settings folder, so the pair and its build mode
+    # alone run from the same one.
+    for folder in ("parsed", "commands"):
+        (tmp_path / folder).mkdir()
     parsed = run_driver_settings(
         tmp_path / "parsed",
         {"ROUTE_A_CHECKS": checks},
@@ -4640,17 +4663,19 @@ def test_the_build_mode_of_a_mode_pair_runs_the_build(
     assert parsed.returncode == 0, parsed.stderr.decode()
     assert parsed.stdout.decode().split() == [build_mode, promotion_mode]
     assert _driver_base_command(
-        tmp_path / "pair", {"ROUTE_A_CHECKS": checks}
-    ) == _driver_base_command(tmp_path / "plain", {"ROUTE_A_CHECKS": build_mode})
+        tmp_path / "commands", {"ROUTE_A_CHECKS": checks}
+    ) == _driver_base_command(tmp_path / "commands", {"ROUTE_A_CHECKS": build_mode})
     release = (
         "\nW=/fixture/worktree PY=/fixture/worktree/.venv/bin/python "
         "BASE_H5=/fixture/base.h5 EXPORT_MASS_REF_RECORD=/fixture/reference.json "
         "REL_OUT=/fixture/out RID=fixture REL_CKPT=/fixture/checkpoints\n"
         'release_command\nprintf "%s\\n" "${RELEASE_ARGV[@]}"\n'
     )
-    pair = run_driver_settings(tmp_path / "pair", {"ROUTE_A_CHECKS": checks}, release)
+    pair = run_driver_settings(
+        tmp_path / "commands", {"ROUTE_A_CHECKS": checks}, release
+    )
     plain = run_driver_settings(
-        tmp_path / "plain", {"ROUTE_A_CHECKS": build_mode}, release
+        tmp_path / "commands", {"ROUTE_A_CHECKS": build_mode}, release
     )
     assert pair.returncode == 0, pair.stderr.decode()
     assert pair.stdout == plain.stdout

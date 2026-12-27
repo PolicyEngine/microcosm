@@ -95,7 +95,7 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
     assert known.returncode == 64
     assert b"missing settings" in known.stderr
     both = subprocess.run(
-        ["bash", str(script), "--sample", "--certify"],
+        ["bash", str(script), "--sample", "--probe"],
         capture_output=True,
         env=env,
         timeout=20,
@@ -732,10 +732,7 @@ def _after_the_sample_release(
         "SAMPLE_RECEIPT": str(receipt),
         "PF_BLOCKED": "0",
         "BUILT_FAILED_GATES_RC": "3",
-        "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": dry_run,
-        "ROUTE_A_CERTIFY_TIER": "certified",
-        "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
         "LOG": str(run_root / "route_a.log"),
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()

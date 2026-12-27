@@ -1,8 +1,9 @@
 #!/bin/bash
 # The sparse cut of a dense national build, in one command: Route A from this
 # checkout on the dense run's accepted base, the L0+refit arm cut to a
-# household count, then certification and the two offline preflights, with
-# no stop in between. Nothing is published.
+# household count, then what every Route A run ends in: certification, the
+# release-gate preflight, verification, staging and upload, with no stop in
+# between (tracker task 3.1 · 6).
 #
 # Run it on the machine of the dense run, from a checkout of the dense run's
 # commit, so the base and the release code come from one commit:
@@ -37,17 +38,21 @@
 #                       name of the calibration diagnostics), one
 #                       --target-loss-multiplier each, their names checked
 #                       first against the dense build's diagnostics
-#   certification       --certify at the certified tier, with
-#                       ROUTE_A_CHECKS=enforce; the release dry run
-#                       (ROUTE_A_DRY_RUN=1) stays on
+#   checks              ROUTE_A_CHECKS=enforce, so the build is certified,
+#                       verified, staged and uploaded like every Route A
+#                       run's; the release dry run (ROUTE_A_DRY_RUN=1)
+#                       stays on, and the retired certification settings
+#                       the dense run's settings may still set are cleared
 # The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
 # Rerunning it resumes: accepted stages are skipped.
 #
 # At the end it packs the run's evidence (logs and JSON, no data files) into
 # $HOME/route-a-sparse-cut-evidence-<time>.tar.gz and prints the path.
-# Exit codes are route_a.sh's: 0 certified and both preflights ran; 4 built
-# and certified but the release-gate preflight is BLOCKED; anything else
-# stopped the run, and route_a.log and ROUTE_A_FAILED in RUN_ROOT say where.
+# Exit codes are route_a.sh's: 0 uploaded and made the release's current
+# build; 5 uploaded and not made current; 3 verified and staged with its
+# report and not uploaded; 4 verified and staged, but the release-gate
+# preflight is BLOCKED; anything else stopped the run, and route_a.log and
+# ROUTE_A_FAILED in RUN_ROOT say where.
 set +x
 set -u
 
@@ -55,7 +60,8 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 DRIVER=$SCRIPT_DIR/route_a.sh
 USAGE="usage: $0 [--resolve]"
 
-MODE=--certify
+# The driver's mode: none, its default run, or --resolve.
+MODE=
 case "${1:-}" in
   "") ;;
   --resolve) MODE=--resolve ;;
@@ -250,11 +256,13 @@ OVERLAY=$NEW_ROOT/route_a.sparse_cut.env
   echo "RELEASE_DESPITE_PREFLIGHT_FAIL="
   echo "QRF_TAIL_EXCLUSIONS="
   echo "QRF_TAIL_EXCLUSIONS_SHA="
-  # A certified sparse build runs every check and stops on a failed one.
+  # The sparse build runs every check and stops on a failed one.
   echo "ROUTE_A_CHECKS=enforce"
   echo "STOP_BEFORE_RELEASE=0"
   echo "ROUTE_A_DRY_RUN=1"
-  echo "ROUTE_A_CERTIFY=1"
+  # The driver certifies every run and refuses these settings when they ask
+  # for anything else (tracker task 3.1 · 6).
+  echo "ROUTE_A_CERTIFY="
   echo "ROUTE_A_CERTIFY_TIER=certified"
   echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS="
 } > "$OVERLAY.tmp" || die "cannot write $OVERLAY"
@@ -276,13 +284,15 @@ else
   say "the dense run left no compiled target frame, so the release compiles its targets again (about 3 hours more)"
 fi
 
-ROUTE_A_ENV=$OVERLAY bash "$DRIVER" "$MODE"
+ROUTE_A_ENV=$OVERLAY bash "$DRIVER" ${MODE:+"$MODE"}
 rc=$?
 [ "$MODE" = --resolve ] && exit "$rc"
 
 case $rc in
-  0) say "done: certified, both preflights ran; hand-off $NEW_ROOT/ROUTE_A_DONE.json" ;;
-  4) say "built and certified, but the release-gate preflight is BLOCKED; hand-off $NEW_ROOT/ROUTE_A_BLOCKED.json" ;;
+  0) say "done: verified, staged, uploaded and made the release's current build; hand-off $NEW_ROOT/ROUTE_A_DONE.json" ;;
+  5) say "uploaded and not made the release's current build: its promotion group failed; hand-off $NEW_ROOT/ROUTE_A_DONE.json" ;;
+  3) say "verified and staged with its report, not uploaded: its build group failed; hand-off $NEW_ROOT/ROUTE_A_DONE.json" ;;
+  4) say "verified and staged, but the release-gate preflight is BLOCKED; not uploaded; hand-off $NEW_ROOT/ROUTE_A_BLOCKED.json" ;;
   *) say "stopped (exit $rc): $NEW_ROOT/ROUTE_A_FAILED and $NEW_ROOT/route_a.log say where" ;;
 esac
 # The runbook's evidence command (docs/national-build-runbook.md, "Sending the
