@@ -705,14 +705,19 @@ class TestCertificationMirrors:
             "national_feed.pin",
             "national_release.final",
         } & set(data_contract._UK_GATE_BATTERY_PHASES)
-        # The promotion stages (2.1 · 5) are the check file's last two, and a
-        # full report leaves them out: no build runs them.
-        assert data_contract._UK_CHECK_FILE_STAGES[-2:] == (
+        # The promotion stages (2.1 · 5, and 3.1 · 1's provenance stages) are
+        # the check file's last four, and a full report leaves them out: no
+        # build runs them.
+        assert data_contract._UK_CHECK_FILE_STAGES[-4:] == (
+            "national_promotion.provenance",
             "national_promotion.current_build",
+            "local_promotion.provenance",
             "local_promotion.current_build",
         )
         assert not {
+            "national_promotion.provenance",
             "national_promotion.current_build",
+            "local_promotion.provenance",
             "local_promotion.current_build",
         } & set(data_contract._UK_GATE_BATTERY_PHASES)
 

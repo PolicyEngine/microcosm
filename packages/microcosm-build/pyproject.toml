@@ -67,6 +67,8 @@ microcosm-withdraw-release-build = "microcosm.build.release_publication:withdraw
 microcosm-promote-release-build = "microcosm.build.release_publication:promote_main"
 # Stages a build folder of any release as one bundle under staged/<run ID>/.
 microcosm-stage-release-build = "microcosm.build.build_folder_staging:main"
+# Writes check_results.json and verification_report.json into a build's folder.
+microcosm-verify-release-build = "microcosm.build.build_verification:main"
 
 [project.urls]
 Homepage = "https://microcosm.institute"

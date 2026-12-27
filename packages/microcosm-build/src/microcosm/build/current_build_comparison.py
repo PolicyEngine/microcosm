@@ -24,13 +24,20 @@ promotion entry sets 0.8 (Anthony, 2026-12-24); below it the check raises
 ``same_target_rows`` give the exact-k arm's stricter rule: a loss strictly
 below the bound, on exactly the current build's target rows.
 
-When the two builds share no row that can be compared, none of the
-compared rows is in the declared target set, or the build stores too few of
-the current build's targets with the same value, the check raises
+When there is no current build folder to compare with (the release has no
+current build, or the build verification command could not read it), when
+the two builds share no row that can be compared, when none of the
+compared rows is in the declared target set, or when the build stores too
+few of the current build's targets with the same value, the check raises
 :class:`~microcosm.build.gate_battery.EvidenceAbsent`: the battery records
 ``evidence_absent``, which every promotion entry declares blocking. Any other
 error a reader or the comparison raises (a missing file, a digest that does
 not match) fails the check with that error.
+
+The promotion stage's evidence (``microcosm-verify-release-build``, 3.1 · 1)
+also holds the build's own check results, because the build's folder holds
+none until verification writes them. The US local-area reader takes the
+candidate's ``local`` part from them, for its effective sample sizes.
 """
 
 from __future__ import annotations
@@ -48,7 +55,12 @@ from microcosm.build.stored_target_comparison import (
     compare_stored_builds,
 )
 
-__all__ = ["CURRENT_BUILD_COMPARISON", "RELEASE_READERS", "current_build_comparison"]
+__all__ = [
+    "CANDIDATE_PARTS",
+    "CURRENT_BUILD_COMPARISON",
+    "RELEASE_READERS",
+    "current_build_comparison",
+]
 
 #: The result name the check mints; each country's binding re-mints it under
 #: the check's declared name.
@@ -72,6 +84,12 @@ RELEASE_READERS: Mapping[str, str] = {
     ),
 }
 
+#: The part of the candidate's check results each release's reader takes, as
+#: its ``candidate_local_part`` argument, in place of the candidate folder's
+#: own check results file: the US local-area build's ``local`` part, whose
+#: district effective sample size outcome records the build's sizes.
+CANDIDATE_PARTS: Mapping[str, str] = {"microcosm-us-2024-local": "local"}
+
 #: The message ``compare_stored_builds`` raises when no row can be compared.
 _NOTHING_COMPARABLE = "share no target with the same name"
 
@@ -79,7 +97,7 @@ _RULE = "total_loss_within_tolerance"
 _SCOPE = "blocking_subset"
 
 
-def _reader_of(release: str) -> Callable[[Any, Any], Any] | None:
+def _reader_of(release: str) -> Callable[..., Any] | None:
     """The reader of ``release``'s stored builds, or ``None`` if it has none."""
 
     reference = RELEASE_READERS.get(release)
@@ -145,6 +163,21 @@ def _percent_cut_at_hundredths(part: int, whole: int) -> str:
     return f"{hundredths // 100}.{hundredths % 100:02d}%"
 
 
+def _candidate_part(
+    release: str, candidate_check_results: Mapping[str, Any] | None
+) -> Mapping[str, Any] | None:
+    """The part of the candidate's check results ``release``'s reader takes,
+    or ``None`` when it takes none or the results hold no such part."""
+
+    name = CANDIDATE_PARTS.get(release)
+    if name is None or candidate_check_results is None:
+        return None
+    for part in candidate_check_results.get("parts") or ():
+        if isinstance(part, Mapping) and part.get("part") == name:
+            return part
+    return None
+
+
 def _row_differences(surface: Mapping[str, Any]) -> dict[str, int]:
     """How many target rows the two builds do not share, by reason."""
 
@@ -158,18 +191,21 @@ def _row_differences(surface: Mapping[str, Any]) -> dict[str, int]:
 def current_build_comparison(
     *,
     candidate_folder: str | PathLike[str],
-    current_build_folder: str | PathLike[str],
+    current_build_folder: str | PathLike[str] | None,
     release: str,
     tolerance: float,
     strictly_lower: bool = False,
     same_target_rows: bool = False,
     minimum_current_target_share: float = 0.0,
+    current_build_absent_reason: str | None = None,
+    candidate_check_results: Mapping[str, Any] | None = None,
 ) -> GateResult:
     """Whether a build's loss is within ``tolerance`` of the current build's.
 
     Args:
         candidate_folder: The folder of the build being promoted.
-        current_build_folder: The folder of the release's current build.
+        current_build_folder: The folder of the release's current build, or
+            ``None`` when there is none to compare with.
         release: The release's id; it names the reader of both folders.
         tolerance: How much higher than the current build's total loss the
             build's may be, as a share of it: 0.02 lets the build's loss be
@@ -181,26 +217,38 @@ def current_build_comparison(
         minimum_current_target_share: The least share of the current build's
             targets in the declared set that the build must store with the
             same value, from 0 to 1; 0 sets no minimum.
+        current_build_absent_reason: Why ``current_build_folder`` is
+            ``None``: the release has no current build, or its folder could
+            not be read.
+        candidate_check_results: The build's own check results, a
+            ``CheckResultsV1`` document; the reader of a release in
+            :data:`CANDIDATE_PARTS` takes the candidate's part from them.
 
     Returns:
         The verdict, named :data:`CURRENT_BUILD_COMPARISON`. Its details name
-        the release, both builds and their folders, the rule, both losses and
-        their ratio, the compared rows and their share of the declared target
-        set, how many of the current build's targets the build stores with the
-        same value, the builds' effective sample sizes and the comparison's
-        limits.
+        the release, both builds and their folders, the current build
+        (``current_build``), the rule, both losses and their ratio, the
+        compared rows and their share of the declared target set, how many of
+        the current build's targets the build stores with the same value, the
+        builds' effective sample sizes and the comparison's limits.
 
     Raises:
         ValueError: ``tolerance`` is not a finite number of zero or more, or
             ``minimum_current_target_share`` is not a number from 0 to 1.
-        EvidenceAbsent: The builds share no row that can be compared, no
-            compared row is in the declared target set, or the build stores
-            less than ``minimum_current_target_share`` of the current build's
-            targets in that set with the same value.
+        EvidenceAbsent: There is no current build folder, the builds share no
+            row that can be compared, no compared row is in the declared
+            target set, or the build stores less than
+            ``minimum_current_target_share`` of the current build's targets in
+            that set with the same value.
     """
 
     bound_share = _checked_tolerance(tolerance)
     minimum_share = _checked_minimum_share(minimum_current_target_share)
+    if current_build_folder is None:
+        raise EvidenceAbsent(
+            current_build_absent_reason
+            or f"no folder of {release}'s current build was given to compare with"
+        )
     reader = _reader_of(release)
     if reader is None:
         return GateResult(
@@ -212,7 +260,13 @@ def current_build_comparison(
             ),
             details={"release": release},
         )
-    inputs = reader(candidate_folder, current_build_folder)
+    candidate_part = _candidate_part(release, candidate_check_results)
+    if candidate_part is None:
+        inputs = reader(candidate_folder, current_build_folder)
+    else:
+        inputs = reader(
+            candidate_folder, current_build_folder, candidate_local_part=candidate_part
+        )
     try:
         scorecard = compare_stored_builds(
             inputs.candidate,

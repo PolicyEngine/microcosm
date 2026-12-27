@@ -188,13 +188,13 @@ UK_GATE_BATTERY_SPEC_FINGERPRINT = (
 #: (2.1 · 1); the three above pin the stages an exact-record-count release's
 #: one terminal_gates.json declares.
 UK_CHECK_FILE_POLICY_SHA256 = (
-    "65259143d641b0b77f4ab687abcd2bd4c9dba8510ea6310c334ca3254820744e"
+    "aef4c8951d370aae4d255dbbde9a1cbabcffffc92cd6b9a0b647d92f7c6267aa"
 )
 UK_CHECK_FILE_GATES_MANIFEST_SHA256 = (
-    "1d7b1dad108af5abfe1262eddebc5be931c02ed9f92e792b2c27dd5ca287c988"
+    "ed494e0fd85efbcc634051bbc900b9e1210a5c941bc9baa1d46f74d6fff773d8"
 )
 UK_CHECK_FILE_SPEC_FINGERPRINT = (
-    "e8ff31aa1cd56ea697427b75d36a923238f8de5093f866150a273137e52f6ce3"
+    "b3eaa7fc61aaa58abd1962d23b91c9321a3253cf6bf45ed51d79d07bfe97ad08"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "d0bd6ef71b9c74582d9c022d4bcb81ffbe51e7d6ed6ad9868cda0e771167ca31"
@@ -7196,7 +7196,9 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
         "local.end",
         "local_diagnostic.end",
         "local_release.final",
+        "national_promotion.provenance",
         "national_promotion.current_build",
+        "local_promotion.provenance",
         "local_promotion.current_build",
     )
     added = {
@@ -7250,11 +7252,23 @@ def test_a_uk_certification_declares_every_check_file_stage() -> None:
 
 
 def test_a_uk_certification_counts_and_leaves_out_the_promotion_entries() -> None:
-    """The check file's two promotion entries (2.1 · 5) are counted among its
-    entries and, since no national part evaluates them, left out of the
-    certified union: a record that leaves them out of its excluded entries
-    is refused."""
+    """The check file's promotion entries (2.1 · 5, and 3.1 · 1's provenance
+    entries) are counted among its entries and, since no national part
+    evaluates them, left out of the certified union: a record that leaves
+    them out of its excluded entries is refused."""
     promotion = {
+        "uk_national_build_commit_on_main": (
+            "uk_build_commit_on_main",
+            "national_promotion.provenance",
+        ),
+        "uk_national_reference_is_current_build": (
+            "uk_reference_is_current_build",
+            "national_promotion.provenance",
+        ),
+        "uk_local_build_commit_on_main": (
+            "uk_build_commit_on_main",
+            "local_promotion.provenance",
+        ),
         "uk_national_current_build_comparison": (
             "uk_current_build_comparison",
             "national_promotion.current_build",
