@@ -1375,66 +1375,28 @@ def environment_checks() -> list[Check]:
     return checks
 
 
-def _preflight_emitter():
-    """A short-lived emitter with only its Hugging Face module."""
-
-    from microcosm.build.telemetry_emitter import start_bundle_emitter
-
-    return start_bundle_emitter()
-
-
-def _error_detail(error: Exception) -> str:
-    message = " ".join(str(error).split())
-    return (
-        f"{type(error).__name__}: {message[:300]}" if message else type(error).__name__
-    )
-
-
-def hub_checks() -> list[Check]:
+def hub_checks(release: str = RELEASE_ID) -> list[Check]:
     """Write access as the build reaches the Hub: through the installed emitter.
 
-    The spine and the national build hand their uploads to the separately
-    installed ``microcosm-emitter`` (microcosm#1460), and the national build
-    asks it to check write access only once it starts. The same check here
-    refuses a missing or outdated emitter, or a token that cannot write,
-    before anything is built. Starting the emitter also resumes any hand-over
-    a build on this machine left queued, as every build's emitter does.
+    The builder's own ``HF_TOKEN`` stages, uploads and promotes the build, so
+    the run stops here, before anything is built, when it cannot write the
+    release's release repository or its staging repository. Both are always
+    checked: UK builds always enforce their build checks, so every finished
+    build may be uploaded, and the build stages its own run files whatever
+    ``--no-staging`` says. The check is the one both drivers run,
+    ``release_write_access_checks``, which takes the repositories from the
+    dataset registry and asks one emitter; it refuses a missing or outdated
+    emitter, a token that cannot write, and a write scope the Hub doesn't
+    describe. Starting the emitter also resumes any hand-over a build on this
+    machine left queued, as every build's emitter does.
     """
 
-    checks = []
-    if not os.environ.get("HF_TOKEN"):
-        return [
-            Check("HF_TOKEN", False, "export HF_TOKEN (write to the release repos)")
-        ]
-    from microcosm.build.staging_dataset import hub_offline, write_access_problem
+    from microcosm.build.release_publication import release_write_access_checks
 
-    if hub_offline():
-        return [
-            Check(
-                "Hugging Face online",
-                False,
-                "unset HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE: the emitter "
-                "could not upload",
-            )
-        ]
-    try:
-        emitter = _preflight_emitter()
-        try:
-            for repo in (PUBLISH_REPO, TELEMETRY_REPO):
-                # An unread write scope passes with a warning, as in the build.
-                problem = write_access_problem(emitter, repo, action="the cut's upload")
-                checks.append(
-                    Check(
-                        f"write {repo}",
-                        problem is None,
-                        problem or "the emitter's write-access check passed",
-                    )
-                )
-        finally:
-            emitter.close()
-    except Exception as error:
-        checks.append(Check("Hugging Face reachable", False, _error_detail(error)))
-    return checks
+    return [
+        Check(check.name, check.ok, check.detail)
+        for check in release_write_access_checks((release,), staging=True, upload=True)
+    ]
 
 
 def register_expiry_check(today: date, *, warn_days: int = 7) -> Check:

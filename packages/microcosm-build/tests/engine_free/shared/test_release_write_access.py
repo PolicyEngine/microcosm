@@ -39,9 +39,7 @@ def online(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
 
 
-def _with_emitter(
-    monkeypatch: pytest.MonkeyPatch, emitter: object
-) -> list[bool]:
+def _with_emitter(monkeypatch: pytest.MonkeyPatch, emitter: object) -> list[bool]:
     """Answer every emitter start with ``emitter``, and record each start.
 
     Replaced where the build's own code has it, so a rename there fails here.
@@ -136,7 +134,9 @@ def test_an_offline_hub_is_named_before_any_emitter_starts(online, monkeypatch) 
     assert started == []
 
 
-def test_an_older_emitter_is_named_with_the_upgrade_command(online, monkeypatch) -> None:
+def test_an_older_emitter_is_named_with_the_upgrade_command(
+    online, monkeypatch
+) -> None:
     _with_emitter(monkeypatch, OutdatedEmitterClient("0.5.1"))
 
     checks = release_publication.release_write_access_checks(
@@ -204,9 +204,7 @@ def test_the_console_script_exits_1_naming_the_repository(
     assert "read-only" in line
 
     _with_emitter(monkeypatch, FakeEmitterClient())
-    assert (
-        release_publication.check_write_access_main(["--release", US_NATIONAL]) == 0
-    )
+    assert release_publication.check_write_access_main(["--release", US_NATIONAL]) == 0
     assert capsys.readouterr().out.splitlines() == [
         f"ok write {US_RELEASE_REPOSITORY}: the emitter's write-access check passed",
         f"ok write {US_STAGING_REPOSITORY}: the emitter's write-access check passed",
