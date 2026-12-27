@@ -1418,6 +1418,8 @@ def test_a_stop_for_the_review_says_how_to_bring_its_files_back_and_go_on(
     # PR"), not at that merge commit.
     assert "merge commit" in told
     assert "head commit" in told
+    # Why the build stopped, and which checks failed, are in its own message.
+    assert "modal app logs" in told
 
 
 def test_the_launch_after_the_review_keeps_the_checks(monkeypatch, tmp_path):
@@ -1512,6 +1514,33 @@ def _review_stop_state(build_1_commit, **steps):
     }
 
 
+RUN_FOLDER_CASES = [
+    "stopped for the review",
+    "its build 2 ran at this commit",
+    "no review",
+    "its build 2 ran at another commit",
+    "another commit's folder",
+]
+
+
+def _run_folder_case(work, case, build_1_commit, later_commit, other_commit):
+    """A run folder of label ``t`` in ``work``, whose first build ran at
+    ``build_1_commit``, as ``case`` names it; the folder."""
+
+    state = _review_stop_state(build_1_commit)
+    if case == "its build 2 ran at this commit":
+        state["steps"]["local-build-2"] = {"checkout_commit": later_commit}
+    elif case == "no review":
+        del state["steps"]["local-signoff"]
+    elif case == "its build 2 ran at another commit":
+        state["steps"]["local-build-2"] = {"checkout_commit": other_commit}
+    name = other_commit if case == "another commit's folder" else build_1_commit
+    folder = work / "cuts" / f"t-{name[:9]}"
+    folder.mkdir(parents=True)
+    (folder / "state.json").write_text(json.dumps(state))
+    return folder
+
+
 @pytest.mark.parametrize(
     ("case", "taken"),
     [
@@ -1531,17 +1560,9 @@ def test_a_run_folder_is_taken_only_where_the_local_command_goes_on(
 ):
     module, _ = _load_app(monkeypatch)
     build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
-    state = _review_stop_state(build_1_commit)
-    if case == "its build 2 ran at this commit":
-        state["steps"]["local-build-2"] = {"checkout_commit": later_commit}
-    elif case == "no review":
-        del state["steps"]["local-signoff"]
-    elif case == "its build 2 ran at another commit":
-        state["steps"]["local-build-2"] = {"checkout_commit": other_commit}
-    name = other_commit if case == "another commit's folder" else build_1_commit
-    folder = tmp_path / "cuts" / f"t-{name[:9]}"
-    folder.mkdir(parents=True)
-    (folder / "state.json").write_text(json.dumps(state))
+    folder = _run_folder_case(
+        tmp_path, case, build_1_commit, later_commit, other_commit
+    )
     found = module.run_folder(
         _builds(module)["local"],
         tmp_path,
@@ -1915,6 +1936,36 @@ def test_the_review_stop_is_the_local_commands_own_exit_code(monkeypatch):
     module, _ = _load_app(monkeypatch)
     assert module.REVIEW_STOP_EXIT_CODE == getattr(
         run_uk_cut, "SIGNOFF_EXIT_CODE", None
+    )
+
+
+@pytest.mark.parametrize("case", RUN_FOLDER_CASES)
+def test_the_local_commands_run_folder_is_this_modules_in_each_case(
+    monkeypatch, tmp_path, case
+):
+    """run_folder repeats local_cut_paths's rule, so each case of its own
+    test is checked against the command too."""
+
+    from tools import run_uk_cut
+
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, later_commit, other_commit = "a" * 40, "b" * 40, "c" * 40
+    _run_folder_case(tmp_path, case, build_1_commit, later_commit, other_commit)
+
+    def is_ancestor(ancestor, descendant):
+        return True
+
+    assert (
+        module.run_folder(
+            _builds(module)["local"],
+            tmp_path,
+            later_commit,
+            "t",
+            is_ancestor=is_ancestor,
+        )
+        == run_uk_cut.local_cut_paths(
+            tmp_path, "t", later_commit, is_ancestor=is_ancestor
+        ).cut
     )
 
 
