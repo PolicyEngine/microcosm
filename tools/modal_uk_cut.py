@@ -60,7 +60,7 @@ secret for this run only: Modal holds it for the run, but no named secret
 keeps it::
 
     MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build national --commit <sha> --label sat24 --run
-    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label sat24 --run
+    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label k5 --run
 
 ``--retry-spine`` and ``--checks`` (its values in one quoted argument, such
 as ``--checks "build=enforce promotion=report"``) go on to either build;
@@ -75,7 +75,8 @@ with exit 2 when it became current before the collector accepted the record
 of it, naming the command that sends the record again from a person's
 machine.
 
-Read a finished run's receipt (with the launch's ``--env``, if it had one)::
+Read a finished national build's receipt (with the launch's ``--env``, if it
+had one; the local-area build writes none)::
 
     modal volume get microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 """
@@ -302,6 +303,9 @@ REVIEW_FOLDER = "local-signoff"
 BUILD_1_STEP = "local-build-1"
 REVIEW_STOP_STEP = "local-signoff"
 BUILD_2_STEP = "local-build-2"
+#: The option with which the local-area build continues a run whose second
+#: build started at another commit (``local_cut_paths``'s ``retry``).
+RETRY_LOCAL_BUILD = "--retry-local-build"
 #: Why ``--publish`` is refused by name (as Project 18's 3.1 · 6 has it).
 PUBLISH_REFUSED = (
     "--publish is refused: a run uploads every finished build itself, after "
@@ -729,17 +733,21 @@ def _build_1_commit(state_path: Path) -> str | None:
     return commit if isinstance(commit, str) and SHA.match(commit) else None
 
 
-def _continued_build_1(state_path: Path, commit: str) -> str | None:
+def _continued_build_1(
+    state_path: Path, commit: str, *, retry: bool = False
+) -> str | None:
     """The first build's commit, when a launch at ``commit`` goes on in the
     run whose state file this is: its first build stopped for the review, and
-    its second build has not started, or runs at ``commit``. ``None``
-    otherwise."""
+    its second build has not started, or runs at ``commit``, or, with
+    ``retry`` (``--retry-local-build``), started at another commit and didn't
+    finish. ``None`` otherwise."""
 
     steps = _state_steps(state_path)
     if not isinstance(steps.get(REVIEW_STOP_STEP), dict):
         return None
     if _step_field(steps, BUILD_2_STEP, "checkout_commit") not in (None, commit):
-        return None
+        if not retry or _step_field(steps, BUILD_2_STEP, "status") == "done":
+            return None
     return _build_1_commit(state_path)
 
 
@@ -750,6 +758,7 @@ def run_folder(
     label: str,
     *,
     is_ancestor: Callable[[str, str], bool] | None = None,
+    retry: bool = False,
 ) -> Path:
     """The folder in ``work`` where ``build`` of ``commit`` named ``label``
     keeps its files.
@@ -760,10 +769,13 @@ def run_folder(
     ``tools/run_uk_cut.py`` finds it. Of the label's folders, it is the one
     whose name ends in its first build's commit, whose first build stopped
     for the review, whose second build has not started or runs at
-    ``commit`` (``_continued_build_1``), and whose first build's commit is
-    ``commit`` or an ancestor of it. With none, or with more than one, which
-    the build refuses, the commit's own folder. ``is_ancestor`` defaults to
-    git in the container's clone (``_is_ancestor``).
+    ``commit``, or with ``retry`` (the launch's ``--retry-local-build``)
+    started elsewhere and didn't finish (``_continued_build_1``), and whose
+    first build's commit is ``commit`` or an ancestor of it. With none, or
+    where the build refuses (more than one, or a second build unfinished at
+    another commit without ``retry``), the commit's own folder: a refused
+    build prints neither text that names the folder. ``is_ancestor``
+    defaults to git in the container's clone (``_is_ancestor``).
     """
 
     own = build_folder(work, commit, label)
@@ -777,7 +789,8 @@ def run_folder(
         for folder in sorted(cuts.iterdir())
         if folder.is_dir()
         and name.fullmatch(folder.name)
-        and (first := _continued_build_1(folder / "state.json", commit)) is not None
+        and (first := _continued_build_1(folder / "state.json", commit, retry=retry))
+        is not None
         and first[:9] == folder.name[-9:]
         and (first == commit or descends(first, commit))
     ]
@@ -864,7 +877,9 @@ def how_to_go_on(
 
     entry = BUILDS[build]
     work = Path(work)
-    folder = run_folder(entry, work, commit, label)
+    folder = run_folder(
+        entry, work, commit, label, retry=RETRY_LOCAL_BUILD in given_options
+    )
     state_path = folder / "state.json"
     step = _unfinished_step(state_path, container_started_at)
     restart = _restart_options(
@@ -924,7 +939,9 @@ def after_review_stop(
     head shares with the first build.
     """
 
-    folder = run_folder(BUILDS["local"], work, commit, label)
+    folder = run_folder(
+        BUILDS["local"], work, commit, label, retry=RETRY_LOCAL_BUILD in given_options
+    )
     run = folder.name
     first = _build_1_commit(folder / "state.json") or commit
     review = f"{OPERATOR_REVIEW_FOLDER}/{run}"
@@ -948,6 +965,13 @@ def after_review_stop(
             f"{VOLUME_NAME}, in the Modal environment this launch ran in. Only "
             "someone who may read the UK survey files copies them back: the "
             "first build's folder holds data built from them. " + ENVIRONMENT_ADVICE,
+            "The build's own message, earlier in the container's log (modal app "
+            "logs <app ID>), names the checks that failed, those the sign-off "
+            "PR signs by hand, and why a later launch stopped again (not yet: "
+            "...). Until its second build starts, this run takes over every "
+            "later local-area launch of this label at a descendant of its "
+            "first build's commit; to give it up instead, launch the next "
+            "build with another --label.",
             "1. Copy the first build to your machine, outside every git checkout:",
             f"  mkdir -p {review}",
             f"  modal volume get {VOLUME_NAME} {on_volume}/{BUILD_1_FOLDER} {review}",

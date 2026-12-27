@@ -1104,11 +1104,15 @@ GiB is billed as it is used, at about $0.024 a GiB an hour.
 minutes for the dense spine (9 December 2026), 8 hours 32 minutes for the
 first build and 50 minutes for the second (19 December). Modal took 2.2 to 3.9
 times a Mac's time on US stages (microcosm#1645), so expect 26 to 45 hours on
-Modal. A launch runs the build for at most 23.5 hours, so the build takes two
-or three launches, besides the stop for the review. The container costs $4.20
+Modal. A launch runs the build for at most 23.5 hours. The dense spine and the
+first build take 10.8 hours on the Mac, so 23.7 to 42 hours on Modal, more
+than one launch even at 2.2 times: expect two launches before the review and
+one after it, and more when a stopped first build starts again. A run whose
+first build needs no review takes one launch fewer. The container costs $4.20
 an hour at Modal's list prices, at most $100.82 for one launch: expect $107 to
-$190, and at most $302 for three whole launches. The plan prints the
-container's figures.
+$190, and at most $302 for three whole launches. A first build that the time
+limit or `modal app stop` ends is paid for again when it starts again. The
+plan prints the container's figures.
 
 **The solve has to end within one launch.** The first build's solve is its
 longest step: 5 hours 45 minutes on the Mac, so 12.7 to 22.4 hours on Modal.
@@ -1152,7 +1156,14 @@ modal volume put microcosm-uk-cuts ~/microcosm-uk-review/<run>/local-signoff cut
 MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label <label> --run --gate-review-date <YYYY-MM-DD>
 ```
 
-Here `<sha>` is the sign-off's head commit (step 3).
+Here `<sha>` is the sign-off's head commit (step 3). The build's own message,
+earlier in the container's log (`modal app logs <app ID>`), names the checks
+that failed and those the sign-off PR signs by hand. After a later launch that
+stops again with exit 6, its `not yet:` sentences say why, such as a draft
+missing from the volume or one drafted from another first build. Until its
+second build starts, the waiting run takes over every later local-area launch
+of its label at a descendant of its first build's commit. To give it up
+instead, launch the next build with another `--label`.
 
 1. Copy the first build to a folder outside every git checkout: the drafter
    refuses to write into one, and nothing built from the survey files may be
