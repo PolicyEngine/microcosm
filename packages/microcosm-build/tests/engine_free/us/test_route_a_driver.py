@@ -3966,6 +3966,48 @@ def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
     assert "ran sparse-release" not in _stages(root)
 
 
+def test_a_sparse_release_sets_aside_the_stages_another_build_left(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: stages that read a build, left in a run that has no
+    sparse build for these settings (a run an earlier driver certified on its
+    dense build), read another build than the sparse release makes now. The
+    sparse release sets them aside with the hand-off files, and keeps them on
+    disk, so certification and the preflights run on the sparse build."""
+    root = tmp_path / "run-root"
+    run = root / "run-abc"
+    for stage in (
+        "probe-sample",
+        "probe",
+        "certify",
+        "preflight-release",
+        "publisher-preflight",
+    ):
+        (run / f"{stage}-sup").mkdir(parents=True)
+        (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+    (run / "probe").mkdir()
+    (root / "ROUTE_A_DONE.json").write_text('{"state": "done"}')
+    result, root = _after_the_dense_release(tmp_path, certify="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    for stage in (
+        "probe-sample",
+        "probe",
+        "certify",
+        "preflight-release",
+        "publisher-preflight",
+    ):
+        assert not (run / f"{stage}-sup").exists()
+        [aside] = run.glob(f"{stage}-sup.set-aside-*")
+        assert (aside / "ACCEPTED").is_file()
+    assert not (run / "probe").exists()
+    assert len(list(run.glob("probe.set-aside-*"))) == 1
+    assert not (root / "ROUTE_A_DONE.json").exists()
+    [done] = run.glob("ROUTE_A_DONE.json.set-aside-*")
+    assert done.read_text() == '{"state": "done"}'
+    assert "REACHED_THE_CERTIFY_STAGE" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("overrides", "arguments", "message"),
     [

@@ -469,6 +469,30 @@ def test_a_rerun_with_another_household_count_plans_the_sparse_release(
     ]
 
 
+def test_a_rerun_with_another_household_count_plans_certification_again(
+    tmp_path: Path,
+) -> None:
+    """A certification of the sparse build a rerun with another household
+    count sets aside is set aside with it, so the run that certifies the new
+    sparse build plans that certification, though an accepted one is on disk
+    when the plan is made."""
+    run = tmp_path / "run"
+    _accepted_build(run, "driver", households="100000")
+    _accept(run, "certify")
+    result, arguments = _run_check(
+        tmp_path, {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert arguments == [
+        "--build-worktree",
+        "/fixture/worktree",
+        "check",
+        *SPARSE,
+        "certify",
+        "--release-args=--maximum-microsim-batch-size 2000",
+    ]
+
+
 @pytest.mark.parametrize(
     ("settings", "accepted", "finished", "stages"),
     [
@@ -478,8 +502,9 @@ def test_a_rerun_with_another_household_count_plans_the_sparse_release(
             [],
             # The dry run is planned whenever the release is: it is kept only
             # for the settings it checked. A dense release built again makes
-            # the sparse build again.
-            [*DENSE, *SPARSE],
+            # the sparse build again, and a certification on disk then read
+            # another build, so it runs again too.
+            [*DENSE, *SPARSE, "certify"],
         ),
         ({}, ["base", "release", "sparse-release"], [], []),
         # A sparse build is made once the dense one is accepted.
@@ -490,7 +515,15 @@ def test_a_rerun_with_another_household_count_plans_the_sparse_release(
             [],
             [],
         ),
-        ({"ROUTE_A_CERTIFY": "1"}, ["base"], ["release", "certify"], SPARSE),
+        # A certification without an accepted sparse build certified another
+        # build (one an earlier driver made), so it runs after the sparse
+        # release.
+        (
+            {"ROUTE_A_CERTIFY": "1"},
+            ["base"],
+            ["release", "certify"],
+            [*SPARSE, "certify"],
+        ),
         (
             {"ROUTE_A_CERTIFY": "1"},
             ["base", "sparse-release"],
