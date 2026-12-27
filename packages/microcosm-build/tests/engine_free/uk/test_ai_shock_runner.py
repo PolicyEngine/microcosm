@@ -526,6 +526,40 @@ def test_an_employee_without_an_occupation_group_is_refused():
         _run_stand_in(_scenario(), occupation_group=["11", None])
 
 
+def test_a_gap_in_the_defaulted_major_groups_says_what_to_do():
+    """Own scores for everyone, one employee without a major group."""
+
+    scores = {"exposure": [0.2, 0.8], "complementarity": [0.5, 0.5]}
+    with pytest.raises(ValueError, match="soc_major_group") as error:
+        _run_stand_in(_scenario(), soc_major_group=[2000, np.nan], **scores)
+    message = str(error.value)
+    assert "Pass 'occupation_group', or leave out 'soc_major_group'" in message
+    # The rows can be licensed microdata, so the message holds no count.
+    assert "at least one" in message and " 1 " not in message
+
+    # Both ways out work.
+    _run_stand_in(_scenario(), draw_index=0, **scores)
+    _run_stand_in(
+        _scenario(),
+        soc_major_group=[2000, np.nan],
+        occupation_group=["a", "a"],
+        draw_index=0,
+        **scores,
+    )
+
+
+def test_own_scores_with_major_groups_use_the_nine_groups():
+    result, _ = _run_stand_in(
+        _scenario(),
+        exposure=[0.8, 0.8],
+        complementarity=[0.5, 0.5],
+        soc_major_group=[2000, 4000],
+        draw_index=0,
+    )
+    groups = result.shock_summary["employment"]["by_occupation_group"]
+    assert set(groups) == {"2", "4"}
+
+
 def test_absent_poverty_flag_and_status_are_reported_as_absent():
     result, _ = _run_stand_in(
         _scenario(n_draws=2), missing=("in_poverty_ahc", "employment_status")

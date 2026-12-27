@@ -549,8 +549,9 @@ class TestMissingScores:
 
     def test_missing_employee_group_is_refused(self):
         persons = _workers([1.0] * 4, groups=["a", "a", "b", None])
-        with pytest.raises(ValueError, match="occupation_group"):
+        with pytest.raises(ValueError, match="occupation_group") as error:
             apply_employment_shock(persons, scenario())
+        assert "at least one" in str(error.value)
 
     @pytest.mark.parametrize("groups", [None, ["a"] * 50 + ["b"] * 50 + [None]])
     def test_child_without_a_score_stays_in_the_table(self, groups):

@@ -836,11 +836,16 @@ def run_ai_shock_analysis(
             :mod:`~microcosm.build.uk_runtime.frs_occupation`), used to derive
             exposure — and complementarity, when not supplied — from the
             shipped crosswalk. Without ``occupation_group``, the nine groups
-            also allocate the job losses.
+            also allocate the job losses, even when ``exposure`` is given, so
+            an eligible employee must then have one.
         occupation_group: One occupation group per person for allocating job
             losses (eq 3.4), of any label type; JR16 uses two-digit
             occupations. An eligible employee must have one. Without this and
-            ``soc_major_group``, exposure quintiles stand in.
+            ``soc_major_group``, exposure quintiles stand in. In groups with
+            few records, light-weight workers lose jobs more often than heavy
+            ones, though the group's expected loss is right (see
+            ``_draw_displaced`` in
+            :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios`).
         complementarity: Optional per-person theta for the eq 3.5 wage
             distribution; the scenario falls back per
             :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios`.
@@ -1029,6 +1034,7 @@ def _attach_exposure_columns(
     if exposure is not None:
         persons["ai_exposure"] = np.asarray(exposure, dtype=float)
     employed = _employed_mask(persons).to_numpy()
+    groups_defaulted = False
     if soc_major_group is not None:
         from microcosm.build.uk_runtime.ai_exposure import exposure_for_major_group
         from microcosm.build.uk_runtime.frs_occupation import frs_major_group_to_digit
@@ -1045,6 +1051,7 @@ def _attach_exposure_columns(
 
         if occupation_group is None:
             occupation_group = digits
+            groups_defaulted = True
         if exposure is None:
             persons["ai_exposure"] = lookup("c_aioe")
         if complementarity is None:
@@ -1058,4 +1065,14 @@ def _attach_exposure_columns(
             require_finite_for_employees(
                 persons[column].to_numpy(dtype=float), employed, column
             )
+    if groups_defaulted and (employed & ~coded).any():
+        # No counts in the message: the rows can be licensed microdata.
+        raise ValueError(
+            "'soc_major_group' allocates the job losses when no "
+            "'occupation_group' is passed, and it is missing or invalid for at "
+            "least one eligible employee (aged 16+ with positive "
+            "employment_income). Pass 'occupation_group', or leave out "
+            "'soc_major_group' to use exposure quintiles (then pass "
+            "'complementarity' too, if wage gains should follow it)."
+        )
     return persons

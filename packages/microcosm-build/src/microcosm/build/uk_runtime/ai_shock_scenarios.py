@@ -942,11 +942,11 @@ def _occupation_groups(
     groups = np.full(len(persons), "", dtype=object)
     if OCCUPATION_GROUP_COLUMN in persons.columns:
         column = persons[OCCUPATION_GROUP_COLUMN]
-        missing = int((column.isna().to_numpy() & employed).sum())
-        if missing:
+        # No counts in the message: the rows can be licensed microdata.
+        if (column.isna().to_numpy() & employed).any():
             raise ValueError(
-                f"{OCCUPATION_GROUP_COLUMN!r} is missing for {missing} eligible "
-                "employee(s) (aged 16+ with positive employment_income)."
+                f"{OCCUPATION_GROUP_COLUMN!r} is missing for at least one eligible "
+                "employee (aged 16+ with positive employment_income)."
             )
         groups[employed] = column.astype(str).to_numpy(dtype=object)[employed]
         return groups
@@ -1045,6 +1045,17 @@ def _draw_displaced(
     expected loss is exactly its quota. Rounding to the nearer side instead
     would lose nobody in every group whose quota is under half a worker.
     With ``youth_multiplier == 1`` this is ESRI's uniform random selection.
+
+    **Limit in small groups.** The rule is right for a group's total, not for
+    each worker. When a quota is about the size of one worker's weight,
+    light-weight workers go more often than heavy ones: with weights 1 and 9
+    and a quota of 1, they go in about 50% and 5.5% of draws, against the 10%
+    that equal risk would give. The gap fades as groups grow. It matters most
+    for fine groups, such as two-digit occupations with few records. A
+    possible fix is systematic sampling from a random start: lay the shuffled
+    workers' weights round a circle, take a stretch as long as the quota from
+    a random point, and let a partly covered worker go with probability equal
+    to the share covered. Each worker's chance is then quota / group weight.
 
     ``rng`` sets the order and ``boundary_rng`` the crossing worker, so the
     order does not depend on how the quota falls.
