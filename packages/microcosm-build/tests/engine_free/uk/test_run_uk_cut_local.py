@@ -893,7 +893,7 @@ def test_an_uploaded_run_is_continued_only_at_its_build_2s_commit(tmp_path):
         COMMIT,
         **WAITING_FOR_A_SIGNOFF,
         **{
-            "local-build-2": {"checkout_commit": LATER_COMMIT},
+            "local-build-2": {"checkout_commit": LATER_COMMIT, "status": "done"},
             "upload": {"status": "done"},
         },
     )
@@ -905,8 +905,8 @@ def test_an_uploaded_run_is_continued_only_at_its_build_2s_commit(tmp_path):
     assert newer.cut == cut.CutPaths(work, LABEL, "e" * 40).cut
 
 
-def test_a_run_whose_build_2_started_is_continued_only_at_build_2s_commit(tmp_path):
-    """Build 2 ties the run to the commit it ran at: after it failed, or the
+def test_a_run_whose_build_2_finished_is_continued_only_at_build_2s_commit(tmp_path):
+    """A finished build 2 ties the run to the commit it ran at: after its
     report did not allow the upload, a later commit starts a new run."""
 
     work = tmp_path / "work"
@@ -915,7 +915,10 @@ def test_a_run_whose_build_2_started_is_continued_only_at_build_2s_commit(tmp_pa
         LABEL,
         COMMIT,
         **WAITING_FOR_A_SIGNOFF,
-        **{"local-build-2": {"checkout_commit": LATER_COMMIT, "status": "stopped"}},
+        **{
+            "local-build-2": {"checkout_commit": LATER_COMMIT, "status": "done"},
+            "verify": {"status": "done"},
+        },
     )
 
     again = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=_descends)
@@ -923,6 +926,66 @@ def test_a_run_whose_build_2_started_is_continued_only_at_build_2s_commit(tmp_pa
 
     assert again.cut == earlier.cut
     assert newer.cut == cut.CutPaths(work, LABEL, "e" * 40).cut
+
+
+@pytest.mark.parametrize("build_2_status", ["stopped", "failed", "running"])
+def test_a_build_2_stopped_at_another_commit_is_named_not_left_behind(
+    tmp_path, build_2_status
+):
+    """Build 2 started at a commit other than this checkout and didn't
+    finish: a rerun here would silently start a new reference, ladder, spine
+    and build 1, so it is refused, naming the folder and build 2's commit;
+    --retry-local-build retries build 2 at this checkout instead."""
+
+    work = tmp_path / "work"
+    earlier = _earlier_run(
+        work,
+        LABEL,
+        COMMIT,
+        **WAITING_FOR_A_SIGNOFF,
+        **{
+            "local-build-2": {
+                "checkout_commit": LATER_COMMIT,
+                "status": build_2_status,
+            }
+        },
+    )
+
+    with pytest.raises(cut.CutError) as refused:
+        cut.local_cut_paths(work, LABEL, "e" * 40, is_ancestor=_descends)
+    retried = cut.local_cut_paths(
+        work, LABEL, "e" * 40, is_ancestor=_descends, retry=True
+    )
+
+    message = str(refused.value)
+    assert str(earlier.cut) in message
+    assert LATER_COMMIT[:9] in message
+    assert "--retry-local-build" in message
+    assert "another --label" in message
+    assert retried.cut == earlier.cut
+
+
+def test_a_build_2_stopped_at_another_commit_and_a_new_run_are_two_folders(
+    tmp_path,
+):
+    work = tmp_path / "work"
+    _earlier_run(
+        work,
+        LABEL,
+        COMMIT,
+        **WAITING_FOR_A_SIGNOFF,
+        **{"local-build-2": {"checkout_commit": LATER_COMMIT, "status": "failed"}},
+    )
+    _earlier_run(work, LABEL, "d" * 40, **WAITING_FOR_A_SIGNOFF)
+
+    with pytest.raises(cut.CutError, match="more than one run folder"):
+        cut.local_cut_paths(
+            work,
+            LABEL,
+            "e" * 40,
+            is_ancestor=lambda ancestor, descendant: True,
+            retry=True,
+        )
 
 
 def test_a_continued_run_names_its_folder_and_how_to_start_a_new_one(
@@ -1160,6 +1223,33 @@ def test_repeating_the_logbook_option_chains_build_2_on_build_1s_row(
     assert _option(fake.argv["local-build-2"], "--logbook-prev-row-digest") == ROW[1]
 
 
+def test_a_tail_named_on_a_retry_is_repeated_by_the_rerun_after_the_signoff(
+    tmp_path, local_run
+):
+    """Build 1's first attempt is stopped and its folder moved aside by hand;
+    the retry names the tail, as the runbook says. The rerun after the
+    sign-off is the same command, so it repeats that value, and build 2
+    still chains on build 1's row."""
+
+    paths = _paths(tmp_path)
+    signoff = ["uk_local_target_fit"]
+    with pytest.raises(cut.CutError, match="local-build-1 exited 137"):
+        local_run(fake=FakeLocal(paths, killed=(1,)))
+    folder = paths.local_build(1)
+    folder.rename(folder.with_name(f"{folder.name}.moved-by-hand"))
+    tail = "9" * 64
+    fake = FakeLocal(paths, blocking={1: signoff})
+    first = local_run("--logbook-prev-row-digest", tail, fake=fake)
+    assert first[0] == cut.SIGNOFF_EXIT_CODE, first[1]
+    assert _option(fake.argv["local-build-1"], "--logbook-prev-row-digest") == tail
+    _write_signoff_receipt(paths)
+
+    code, printed = local_run("--logbook-prev-row-digest", tail, fake=fake)
+
+    assert code == 0, printed
+    assert _option(fake.argv["local-build-2"], "--logbook-prev-row-digest") == ROW[1]
+
+
 def test_a_tail_named_after_moving_build_2_aside_by_hand_is_its_predecessor(
     tmp_path, local_run
 ):
@@ -1372,3 +1462,20 @@ def test_a_finished_local_area_build_assembles_without_allow_missing_staging(
     assert code == 0
     summary = json.loads(capsys.readouterr().out)
     assert "publish_command" not in summary and "promote_command" not in summary
+
+
+def test_the_driver_names_the_build_commands_files():
+    """The driver reads build 1's report and dataset by these names, copied
+    so it needn't import the build command; a rename there must fail here."""
+
+    from microcosm.build.uk_runtime import load_uk_frs_release
+    from microcosm.build.uk_runtime.full_build_cli import FULL_GATE_REPORT_FILENAME
+    from microcosm.build.uk_runtime.rowwise_posture import UK_ROWWISE_DENSE_POSTURE
+
+    vintage = load_uk_frs_release().vintage
+    assert cut.LOCAL_GATE_REPORT_NAME == FULL_GATE_REPORT_FILENAME
+    assert (
+        f"{cut.LOCAL_CANDIDATE_NAME}.h5"
+        == UK_ROWWISE_DENSE_POSTURE.dataset_filename(vintage)
+    )
+    assert UK_ROWWISE_DENSE_POSTURE.release_id == cut.LOCAL_RELEASE_ID
