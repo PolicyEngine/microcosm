@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -31,6 +33,7 @@ from microcosm.data.release import BuildFolderRelease, build_folder_files
 from microcosm.data.releases_record import ReleasesRecord, parse_releases_record
 from test_support.microcosm_build.emitter import FakeEmitterClient
 from test_support.microcosm_build.verified_folders import (
+    edit_check_results,
     rewrite_artifact,
     verify_folder,
 )
@@ -312,13 +315,15 @@ def _promote(
     current: str | None = CURRENT,
     verified: bool = True,
     changed: str | None = None,
+    edit: Callable[[dict[str, Any]], None] | None = None,
     release: str = RELEASE,
     **verification,
 ) -> FakeEmitterClient:
     """A published build read from a local folder: ``verified`` gives it a
     report, verified with ``verification``; ``releases.json`` names
     ``current``. ``changed`` names a file rewritten after the verification,
-    with its new SHA-256 in the release manifest."""
+    with its new SHA-256 in the release manifest. ``edit`` changes the check
+    results alone (:func:`edit_check_results`)."""
     release_dir = _release_dir(tmp_path, release=release)
     if verified:
         verify_folder(
@@ -328,6 +333,8 @@ def _promote(
         rewrite_artifact(
             release_dir, changed, (release_dir / changed).read_bytes() + b"\n"
         )
+    if edit is not None:
+        edit_check_results(release_dir, edit)
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
 
     def published(repository, release, build):
@@ -1013,3 +1020,205 @@ def test_a_current_build_changed_before_the_commit_is_named(
     explanation = outcome.explanation()
     assert NEWER in explanation
     assert "verify the build again" in explanation
+
+
+# --- The report against its check results -----------------------------------
+
+
+def _outcome(check_results: dict[str, Any], entry: str) -> tuple[dict, dict, dict]:
+    """The part, the stage and the outcome of ``entry``."""
+    ((part, stage, outcome),) = [
+        (part, stage, outcome)
+        for part in check_results["parts"]
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+        if outcome["entry"] == entry
+    ]
+    return part, stage, outcome
+
+
+def _blocks(entry: str) -> Callable[[dict[str, Any]], None]:
+    def edit(check_results: dict[str, Any]) -> None:
+        _, stage, outcome = _outcome(check_results, entry)
+        outcome.update(status="failed", blocking=True, failures=[f"{entry} failed"])
+        stage["status"] = "failed"
+
+    return edit
+
+
+def _is_waived(entry: str) -> Callable[[dict[str, Any]], None]:
+    def edit(check_results: dict[str, Any]) -> None:
+        part, _, outcome = _outcome(check_results, entry)
+        outcome.update(status="failed", waived=True, failures=[f"{entry} failed"])
+        part["run"]["waivers"] = {entry: ["--waive-check"]}
+
+    return edit
+
+
+def _promotion_part_unfinished(check_results: dict[str, Any]) -> None:
+    check_results["parts"][-1]["finished"] = False
+
+
+def _promotion_part_missing(check_results: dict[str, Any]) -> None:
+    check_results["parts"].pop()
+
+
+def _promotion_part_in_report_mode(check_results: dict[str, Any]) -> None:
+    check_results["parts"][-1]["run"]["mode"] = "report"
+
+
+def _build_part_reduced(check_results: dict[str, Any]) -> None:
+    check_results["parts"][0]["run"].update(
+        release_candidate=False,
+        reduced_build={"sample_fraction": 0.05, "household_cap": None},
+    )
+
+
+#: Check results that a passed report disagrees with: the change made to them
+#: after the report was written, the release's current build that would let
+#: the build become current, and what the refusal names.
+_DISAGREEMENTS = pytest.mark.parametrize(
+    ("edit", "current", "named"),
+    [
+        (
+            _blocks("us_national_build_commit_on_main"),
+            CURRENT,
+            "us_national_build_commit_on_main",
+        ),
+        (
+            _blocks("us_national_current_build_comparison"),
+            CURRENT,
+            "us_national_current_build_comparison",
+        ),
+        (
+            _is_waived("us_national_build_commit_on_main"),
+            CURRENT,
+            "us_national_build_commit_on_main",
+        ),
+        (_promotion_part_unfinished, CURRENT, "national_promotion is not finished"),
+        (_promotion_part_missing, None, "no national_promotion part"),
+        (_promotion_part_in_report_mode, CURRENT, "report"),
+        (_blocks("us_national_build_sample"), CURRENT, "us_national_build_sample"),
+        (_is_waived("us_national_build_sample"), CURRENT, "us_national_build_sample"),
+        (_build_part_reduced, CURRENT, "release_candidate"),
+    ],
+    ids=[
+        "commit-not-on-main",
+        "comparison-failed",
+        "promotion-waived",
+        "promotion-unfinished",
+        "promotion-missing",
+        "promotion-mode",
+        "build-blocking",
+        "build-waived",
+        "build-reduced",
+    ],
+)
+
+
+@_DISAGREEMENTS
+def test_an_upload_whose_report_disagrees_with_its_check_results_is_refused(
+    tmp_path, monkeypatch, edit, current, named
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch, current=current)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    edit_check_results(release_dir, edit)
+    client = _client(BUILD)
+
+    with pytest.raises(ValueError, match="disagrees with") as refusal:
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert named in str(refusal.value)
+    assert client.release_requests == []
+
+
+@_DISAGREEMENTS
+def test_a_promotion_whose_report_disagrees_with_its_check_results_is_refused(
+    tmp_path, monkeypatch, edit, current, named
+) -> None:
+    """With a reason too: the report doesn't say what the checks found."""
+    client = _promote(tmp_path, monkeypatch, current=current, edit=edit)
+
+    with pytest.raises(ValueError, match="disagrees with") as refusal:
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert named in str(refusal.value)
+    assert client.release_requests == []
+
+
+# --- Certification against a pinned build -----------------------------------
+
+
+@pytest.mark.parametrize("reason", [None, REASON], ids=["no-reason", "reason"])
+def test_skipped_promotion_checks_never_pass_a_pinned_build(
+    tmp_path, monkeypatch, reason
+) -> None:
+    """A skipped promotion part records no outcome, so the build's
+    certification record says it was compared with a pinned build."""
+    client = _promote(tmp_path, monkeypatch, reference_pinned=True, promotion="skipped")
+
+    with pytest.raises(ValueError, match="never promoted") as refusal:
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=reason
+        )
+
+    assert "release_certification.json" in str(refusal.value)
+    assert "'pinned'" in str(refusal.value)
+    assert client.release_requests == []
+
+
+def test_an_upload_of_a_pinned_build_with_skipped_checks_names_no_forced_promotion(
+    tmp_path, monkeypatch
+) -> None:
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(
+        release_dir,
+        compared_current_build=CURRENT,
+        reference_pinned=True,
+        promotion="skipped",
+    )
+
+    reason = _uploaded_only(release_dir, _client(CURRENT))
+
+    assert "release_certification.json" in reason
+    assert "--forced-reason '<why>'" not in reason
+
+
+@pytest.mark.parametrize("selection", ["pinned", "earlier"])
+def test_a_passed_report_never_makes_a_pinned_build_current(
+    tmp_path, monkeypatch, selection
+) -> None:
+    """The certification record decides, whatever the check results say of
+    it; only ``current`` says the build was compared with the current build."""
+    release_dir = _publish(tmp_path, monkeypatch)
+    verify_folder(
+        release_dir, compared_current_build=CURRENT, certified_against=selection
+    )
+
+    reason = _uploaded_only(release_dir, _client(CURRENT))
+
+    assert "release_certification.json" in reason
+    assert repr(selection) in reason
+
+
+# --- Release candidacy at promotion -----------------------------------------
+
+
+def test_a_promotion_of_a_build_that_is_no_release_candidate_needs_a_reason(
+    tmp_path, monkeypatch
+) -> None:
+    client = _promote(tmp_path, monkeypatch, release_candidate=False)
+
+    with pytest.raises(ValueError, match="not a release candidate") as refusal:
+        release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
+    assert "--forced-reason" in str(refusal.value)
+    assert client.release_requests == []
+
+    release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.forced_reason == REASON

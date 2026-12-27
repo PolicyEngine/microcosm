@@ -5,24 +5,31 @@
 ``release_manifest.json``, as ``microcosm-verify-release-build`` does: the
 check results hold one build part and the release's promotion part, whose
 ``<part>.current_build`` stage names the current build it compared with, and
-the report's groups, verdict and data files follow from them. Each argument
-sets one thing upload or promotion decides by, so a test names only the one
-it is about.
+the report's groups, verdict and data files follow from them. A national
+folder also gets the ``release_certification.json`` that says which build
+certification compared it with. Each argument sets one thing upload or
+promotion decides by, so a test names only the one it is about.
+:func:`edit_check_results` then changes the check results alone, for a
+report that no longer agrees with them.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from microcosm.diagnostics import CheckResultsV1, VerificationReportV1
+from microcosm.diagnostics import (
+    RELEASE_CANDIDACY_PARTS,
+    CheckResultsV1,
+    VerificationReportV1,
+)
 
-#: The build part and the promotion part of each release whose builds are
-#: verified, and the scope their entry ids name.
+#: The promotion part of each release whose builds are verified, and the
+#: country and scope its entry ids name.
 _RELEASE_PARTS = {
     "microcosm-us-2024-national": ("us", "national", "national_promotion"),
     "microcosm-us-2024-local": ("us", "local", "local_promotion"),
@@ -146,6 +153,7 @@ def verify_folder(
     release_candidate: bool = True,
     waived: Literal["build", "promotion"] | None = None,
     reference_pinned: bool = False,
+    certified_against: str | None = None,
     comparison_details: Mapping[str, Any] | None = None,
 ) -> VerifiedFolder:
     """Verify ``release_dir``'s build: write both files and list them.
@@ -156,8 +164,11 @@ def verify_folder(
     ended; ``waived`` gives that group's part one waived outcome;
     ``reference_pinned`` fails the national promotion part's
     ``<country>_national_reference_is_current_build`` entry, as for a build
-    compared with a pinned build. ``comparison_details`` replaces the
-    details a comparison with ``compared_current_build`` records
+    compared with a pinned build. ``certified_against`` is the comparison
+    selection a national folder's ``release_certification.json`` records; by
+    default ``pinned`` with ``reference_pinned`` and otherwise ``current``.
+    ``comparison_details`` replaces the details a comparison with
+    ``compared_current_build`` records
     (``{"current_build": compared_current_build}``). A release candidate has
     no reduced part.
     """
@@ -165,6 +176,21 @@ def verify_folder(
     manifest_path = release_dir / "release_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     country, scope, promotion_part = _RELEASE_PARTS[manifest["release"]]
+    deciding_part = RELEASE_CANDIDACY_PARTS[manifest["release"]]
+    repository = next(iter(manifest["artifacts"].values()))["repo_id"]
+    if scope == "national":
+        selection = certified_against or ("pinned" if reference_pinned else "current")
+        certification_path = release_dir / "release_certification.json"
+        certification_path.write_text(
+            json.dumps({"comparison": {"reference": {"selection": selection}}})
+        )
+        manifest["artifacts"]["release_certification"] = {
+            "path": certification_path.name,
+            "kind": "diagnostics",
+            "role": "release_certification",
+            "sha256": _sha256(certification_path),
+            "repo_id": repository,
+        }
     build_outcomes = [_outcome(f"{country}_{scope}_build_sample")]
     if build == "failed":
         build_outcomes.append(
@@ -213,8 +239,8 @@ def verify_folder(
             )
         )
     build_part = _part(
-        scope,
-        [(f"{scope}.release", build_outcomes)],
+        deciding_part,
+        [(f"{deciding_part}.release", build_outcomes)],
         result=build,
         release_candidate=release_candidate,
     )
@@ -257,7 +283,7 @@ def verify_folder(
         if all(group["verdict"] == "passed" for group in groups.values())
         else "failed",
         "release_candidate": release_candidate,
-        "reduced_parts": {} if release_candidate else {scope: _REDUCED_BUILD},
+        "reduced_parts": {} if release_candidate else {deciding_part: _REDUCED_BUILD},
         "groups": groups,
         "check_results": {
             "path": "check_results.json",
@@ -268,7 +294,6 @@ def verify_folder(
     VerificationReportV1.model_validate(report)
     report_path = release_dir / "verification_report.json"
     report_path.write_text(json.dumps(report, indent=2))
-    repository = next(iter(manifest["artifacts"].values()))["repo_id"]
     for role, path in (
         ("check_results", check_results_path),
         ("verification_report", report_path),
@@ -285,6 +310,32 @@ def verify_folder(
         report=report_path,
         check_results=check_results_path,
         report_sha256=_sha256(report_path),
+    )
+
+
+def edit_check_results(
+    release_dir: Path, edit: Callable[[dict[str, Any]], None]
+) -> None:
+    """Change a verified folder's ``check_results.json`` and nothing the
+    report says of it: ``edit`` changes the parsed file, and the report and
+    ``release_manifest.json`` then record its new SHA-256. The report's groups
+    stay as they were, so only they disagree with the check results."""
+
+    check_results_path = release_dir / "check_results.json"
+    check_results = json.loads(check_results_path.read_text())
+    edit(check_results)
+    CheckResultsV1.model_validate(check_results)
+    rewrite_artifact(
+        release_dir,
+        "check_results.json",
+        json.dumps(check_results, indent=2).encode(),
+    )
+    report = json.loads((release_dir / "verification_report.json").read_text())
+    report["check_results"]["sha256"] = _sha256(check_results_path)
+    rewrite_artifact(
+        release_dir,
+        "verification_report.json",
+        json.dumps(report, indent=2).encode(),
     )
 
 
