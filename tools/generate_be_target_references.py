@@ -5035,7 +5035,8 @@ def _self_evidence(facts):
         },
         "rounding": (
             "Every factor and share is worked out as an exact fraction. A row's weight "
-            "is the nearest double to it. Nothing else is rounded."
+            "is the nearest double to it. The two tail exponents are rounded to six "
+            "decimals. Nothing else is rounded."
         ),
         "formulas": {
             "region_factor": (
