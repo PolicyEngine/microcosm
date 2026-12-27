@@ -456,6 +456,21 @@ def test_the_uk_assembly_reads_each_part_file_the_build_wrote(
     ]
 
 
+def test_the_uk_assembly_reads_the_build_s_candidate_manifest(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 3.1 · 6: the assembler is given the build's own manifest,
+    which registers the build's Orrery inputs beside it, so the release
+    manifest lists them."""
+    paths = _uk_cut(tmp_path)
+
+    argv = certify_build.uk_assembly_argv(paths)
+
+    assert argv[argv.index("--candidate-manifest-json") + 1] == str(
+        paths.build_files / "rowwise_candidate_manifest.json"
+    )
+
+
 def test_a_uk_build_whose_folder_holds_no_build_row_is_refused(
     tmp_path: Path,
 ) -> None:

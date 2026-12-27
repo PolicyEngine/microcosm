@@ -3286,6 +3286,57 @@ def test_release_artifact_role_keeps_the_general_roles(
     assert contract.release_artifact_role(key, kind) == role
 
 
+@pytest.mark.parametrize(
+    ("key", "role"),
+    [
+        ("orrery/graph.schema.json", "orrery_schema"),
+        ("orrery/graph.execution.json", "execution_overlay"),
+        (f"orrery/upstream-{'a' * 64}.json", "orrery_upstream"),
+    ],
+)
+def test_an_orrery_input_takes_the_emitter_s_role_for_its_file(
+    key: str, role: str
+) -> None:
+    """Tracker task 3.1 · 6: a build's Orrery inputs are listed under their
+    candidate manifest's keys, each with the role a staged bundle gives it,
+    so that several upstream files can each be ``orrery_upstream``."""
+    assert (
+        contract.release_artifact_role(key, contract.ORRERY_INPUT_ARTIFACT_KIND) == role
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "path"),
+    [
+        ("orrery/execution.evidence.json", "execution.evidence.json"),
+        ("orrery/graph.schema.json", "graph.execution.json"),
+    ],
+)
+def test_an_orrery_input_that_is_not_one_is_refused(
+    tmp_path: Path, key: str, path: str
+) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    body = b"{}\n"
+    (directory / path).write_bytes(body)
+    release_manifest = directory / "release_manifest.json"
+
+    def add_input(manifest: dict) -> None:
+        manifest["artifacts"][key] = {
+            "kind": contract.ORRERY_INPUT_ARTIFACT_KIND,
+            "path": path,
+            "repo_id": "policyengine/populace-uk-private",
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "role": "orrery_schema",
+        }
+
+    _rewrite_document(release_manifest, add_input)
+
+    assert (
+        f"release_manifest.json artifact {key!r} is an Orrery input, which "
+        "is listed as orrery/<file name> with that file name as its path"
+    ) in _uk_national_failures(directory)
+
+
 def _rewrite_document(path: Path, mutate) -> None:
     document = json.loads(path.read_text())
     mutate(document)
