@@ -29,8 +29,10 @@ from typing import Any
 import pytest
 
 from microcosm.build import release_publication
+from microcosm.build.build_verification import verify_release_build
 from microcosm.data.release import BuildFolderRelease, build_folder_files
 from microcosm.data.releases_record import ReleasesRecord, parse_releases_record
+from test_support.microcosm_build import verification_folders
 from test_support.microcosm_build.emitter import FakeEmitterClient
 from test_support.microcosm_build.verified_folders import (
     edit_check_results,
@@ -763,6 +765,32 @@ def test_each_verified_release_reads_its_promotion_parts_comparison(
         f"build {BUILD} was compared with {CURRENT}, but the current build of "
         f"{release} is now {NEWER}; verify it again, or give --forced-reason"
     )
+
+
+@pytest.mark.parametrize("case", sorted(verification_folders.RELEASES))
+def test_a_report_the_verification_command_wrote_names_the_current_build(
+    tmp_path, case
+) -> None:
+    """The other tests write the comparison's ``details.current_build``
+    themselves; here ``microcosm-verify-release-build``'s own code compares
+    two stored builds and records it, and upload and promotion read it."""
+    folder = verification_folders.write_build_folder(tmp_path, case)
+    verified = verify_release_build(
+        folder.release_dir,
+        artifact_root=folder.artifact_root,
+        part_results=list(folder.part_files.values()),
+        checkout=folder.checkout.path,
+        hub_download=folder.hub.download,
+    )
+    assert verified.verdict == "passed"
+
+    build = release_publication.verified_build(
+        folder.release_dir, artifact_root=folder.artifact_root
+    )
+
+    assert build.compared_current_build == verification_folders.CURRENT_BUILD
+    assert build.upload_refusal() is None
+    assert build.promotion_refusal() is None
 
 
 def test_a_failed_load_check_after_an_upload_fails_and_advises_a_reason(
