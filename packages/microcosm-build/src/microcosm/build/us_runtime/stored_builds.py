@@ -1355,6 +1355,14 @@ def _cap_text(build: LoadedBuild) -> str:
     return f"{cap} ({', '.join(others)})" if others else cap
 
 
+def _declared_caps(build: LoadedBuild) -> tuple[Any, ...]:
+    """A build's own loss caps and the rows each one holds for."""
+
+    cap = build.net_income_cap
+    rows = None if cap is None else _net_income_text(build)
+    return (build.loss_cap, build.loss_caps_by_level, cap, rows)
+
+
 def _net_income_text(build: LoadedBuild) -> str:
     """The state totals measured against gains plus losses, for a sentence."""
 
@@ -1434,11 +1442,7 @@ def adapter_limits(
             "the district comparison is of population totals only."
         )
     differences = []
-    if (candidate.loss_cap, candidate.loss_caps_by_level, candidate.net_income_cap) != (
-        reference.loss_cap,
-        reference.loss_caps_by_level,
-        reference.net_income_cap,
-    ):
+    if _declared_caps(candidate) != _declared_caps(reference):
         differences.append(
             f"loss caps (reference {_cap_text(reference)}, candidate "
             f"{_cap_text(candidate)})"

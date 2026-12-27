@@ -155,10 +155,22 @@ def test_one_cap_for_every_row_and_an_accepted_resume(monkeypatch, tmp_path):
     args.resume = True
     run.module.do_calibrate(args)
     assert path.read_bytes() == done
-    # More steps: the solve goes on from the saved weights.
+    # More steps: the solve goes on from the saved weights, one step further.
+    saved = np.load(tmp_path / "weights_latest.npz")["weights"]
+    solve, calls = run.module.calibrate_surface, []
+    monkeypatch.setattr(
+        run.module,
+        "calibrate_surface",
+        lambda *a, **k: (
+            calls.append((k["done"], np.array(k["warm"]))) or solve(*a, **k)
+        ),
+    )
     args.epochs = 2
     run.module.do_calibrate(args)
     assert json.loads(path.read_text())["epochs"] == 2
+    [(done_before, warm)] = calls
+    assert done_before == 1
+    np.testing.assert_array_equal(warm, saved)
 
 
 def test_switch_after_materialize_and_refuse_resume(monkeypatch, tmp_path):
