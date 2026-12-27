@@ -176,6 +176,11 @@ def _run_lines(metadata: Mapping[str, Any], weighting: Mapping[str, Any]) -> lis
             else f"under the release's default weight rule `{check['rule']}` (it "
             "records no other)"
         )
+        if check.get("net_income_scale_rows"):
+            rule += (
+                ", with the higher weights of its `--net-income-scale-rows "
+                f"{check['net_income_scale_rows']}`"
+            )
         lines.append(
             f"- {side.capitalize()}'s own weights recomputed over its own surface "
             f"{rule}: "

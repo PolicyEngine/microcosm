@@ -183,6 +183,7 @@ def _write_build(
     ess=None,
     rule=None,
     county_cap=None,
+    income_cap=None,
     records_weights=True,
 ):
     folder = root / build
@@ -211,12 +212,43 @@ def _write_build(
             }
         }
         cap, weights = equivalent.cap, equivalent.weights
+    income, income_stamp = {}, {}
+    if income_cap is not None:
+        # As the release tool records --net-income-scale-rows with a cap: the
+        # weight of a listed row rises by the square root of its scale's rise.
+        at = next(i for i, row in enumerate(rows) if row["name"].startswith("irs_soi"))
+        default = max(abs(rows[at]["target"]), 1.0)
+        weights = np.array(weights)
+        weights[at] *= np.sqrt(4.0 * default / default)
+        digest = weighting.target_loss_weights_sha256(
+            [row["name"] for row in rows], weights
+        )
+        listed = {"scale": 4.0 * default, "default_scale": default}
+        income = {"net_income_scale": {"rows": {rows[at]["target_name"]: listed}}}
+        stamp = {"rows": "rental", "n_rows": 1, "cap": income_cap}
+        income_stamp = {"net_income_scale": stamp}
+        scales = np.maximum(np.abs([row["target"] for row in rows]), 1.0)
+        scales[at] = listed["scale"]
+        caps = np.full(len(rows), cap)
+        caps[at] = income_cap
+        equivalent = single_cap_equivalent(caps, weights=weights, scales=scales)
+        if income_cap != cap:
+            # The tool records declared caps only where they differ.
+            row_caps = {
+                "target_loss_caps": {
+                    "default": cap,
+                    "by_level": {},
+                    **equivalent.receipt(),
+                }
+            }
+        cap, weights = equivalent.cap, equivalent.weights
     for row, weight in zip(rows, weights, strict=True):
         row["target_loss_weight"] = float(weight)
     target_loss = {
         "row_mapping": mapping_id,
         "weights_sha256": digest,
         "family_multipliers": {},
+        **income_stamp,
     }
     if rule is not None:
         # As the release tool stamps a run that asks for another rule.
@@ -230,6 +262,7 @@ def _write_build(
             "families": "snap,medicaid,soi",
             "target_loss_cap": cap,
             **row_caps,
+            **income,
         },
         "target_loss_basis": {"cap": cap},
         "final_loss": 0.01,
@@ -632,6 +665,54 @@ def test_a_build_with_its_own_county_cap_is_read_under_its_declared_caps(tmp_pat
     assert own["candidate"]["reproduced"] is True
     assert own["candidate"]["max_abs_difference_from_stored_row_weights"] is None
     assert own["reference"]["max_abs_difference_from_stored_row_weights"] == 0.0
+
+
+@pytest.mark.parametrize("income_cap", [10.0, 1.0])
+def test_a_build_with_net_income_scales_is_read_under_what_it_recorded(
+    tmp_path, income_cap
+):
+    """A first solve and one with ``--net-income-scale-rows`` beside it: the
+    digest is recomputed with the raised weights, and the limits name the
+    listed rows' scale and, where it is another, their cap."""
+
+    common = {"soi_mode": "state_county", "geographies": "state,cd,county", "cap": 1.0}
+    reference, _ = _write_build(
+        tmp_path, REFERENCE, _candidate_rows(), engine="2.145.3", **common
+    )
+    candidate, _ = _write_build(
+        tmp_path,
+        CANDIDATE,
+        _candidate_rows(),
+        engine="2.145.3",
+        income_cap=income_cap,
+        **common,
+    )
+    out = tmp_path / "out" / "scorecard"
+
+    code = _tool().main(
+        ["--candidate", str(candidate), "--reference", str(reference)]
+        + ["--out-prefix", str(out)]
+    )
+
+    assert code == 0
+    payload = json.loads(out.with_name("scorecard.json").read_text())
+    own = payload["run_metadata"]["own_weights"]
+    assert own["candidate"]["reproduced"] is True
+    assert own["candidate"]["net_income_scale_rows"] == "rental"
+    assert "net_income_scale_rows" not in own["reference"]
+    difference = own["candidate"]["max_abs_difference_from_stored_row_weights"]
+    limit = next(text for text in payload["limits"] if "own recorded losses" in text)
+    assert "for no rows in the reference, for 1 state rental rows in" in limit
+    if income_cap == 10.0:
+        assert "loss caps (reference 1, candidate 1 (10 for 1 state rental rows))" in (
+            limit
+        )
+        assert difference is None
+    else:
+        assert "loss caps" not in limit
+        assert difference == 0.0
+    markdown = out.with_name("scorecard.md").read_text()
+    assert "higher weights of its `--net-income-scale-rows rental`" in markdown
 
 
 def test_a_build_that_records_no_weights_digest_has_nothing_to_reproduce(tmp_path):

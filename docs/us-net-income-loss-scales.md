@@ -108,3 +108,7 @@ limits. The diagnostics' top-level `past_cap_census` keeps the default
 target scale and the solver cap. The fit and held-out error tables still
 use target amounts. When caps differ, the solver's individual target
 weights and scales include the single-cap transformation.
+
+`tools/compare_us_local_area_builds.py` reads the option from a stored build.
+Its scorecard names the rows with another scale and cap when only one of the
+two builds used the option.
