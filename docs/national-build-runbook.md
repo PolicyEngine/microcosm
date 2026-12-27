@@ -1087,8 +1087,11 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build lo
 `--retry-spine`, `--retry-local-build`, `--gate-review-date` and `--checks`
 go on to the build. Before anything starts, the launch refuses `--publish`,
 `--retry-national` and `--re-resolve-reference`, and a `--gate-review-date`
-not written as YYYY-MM-DD. The container passes `--require-collector-record`
-to this build too. Every later launch of a build goes in the Modal
+not written as YYYY-MM-DD. As for the national build, the container passes
+`--require-collector-record`, so this build too ends the run with exit 2 when
+it became current before the collector accepted its record, naming the command
+that sends the record again from a person's machine. A launch that goes on
+after that stops again without uploading. Every later launch of a build goes in the Modal
 environment of its first launch, with the same `--env <name>` if you gave
 one: each environment has its own volume.
 

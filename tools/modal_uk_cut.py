@@ -70,9 +70,9 @@ The launch refuses an option of the other build, and ``--publish``
 (``PUBLISH_REFUSED``): every finished build is verified, staged and uploaded.
 The build refuses to start an unfinished step again without its option. Both
 builds also get ``--require-collector-record``: the emitter's queue of
-undelivered events goes with the container, so the national build ends the
-run with exit 2 when it became current before the collector accepted the
-record of it, naming the command that sends the record again from a person's
+undelivered events goes with the container, so either build ends the run
+with exit 2 when it became current before the collector accepted the record
+of it, naming the command that sends the record again from a person's
 machine.
 
 Read a finished run's receipt (with the launch's ``--env``, if it had one)::
