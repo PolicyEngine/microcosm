@@ -11,6 +11,14 @@ the calibration attempt id; nothing is tagged.
 Do not run this sequence in PR CI. Calibration, certification, assembly, and
 publication consume licensed data and operator credentials.
 
+`tools/run_uk_cut.py all` runs this whole sequence by itself and ends every
+run in verification, staging and upload, making the build current when its
+verification report allows (tracker task 3.1 · 6; see
+[the national build runbook](national-build-runbook.md#building-a-uk-national-build)).
+It checks before any step that the token can write the UK release and
+staging repositories. This runbook is the same sequence step by step, for a
+build assembled or uploaded by hand.
+
 ## Prerequisites
 
 Before starting, export:

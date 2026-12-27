@@ -72,8 +72,8 @@ Then one command certifies either country's build
 cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and certify
-# add --publish to upload the build without making it current (step 2)
+uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build, certify, verify, stage and upload
+# --checks promotion=skip uploads the build without making it current (step 2)
 ```
 
 `tools/run_uk_cut.py all` runs these steps in order:
@@ -106,8 +106,21 @@ uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and
    weighted totals with the comparison build's
    (`tools/measure_uk_weighted_integrity_baselines.py`; `--previous-h5`
    names another file). It refuses nothing.
-10. The upload preflight (`microcosm-publish-release-build --preflight-only`).
-11. The upload, only with `--publish` (step 2).
+10. `verify`: `microcosm-verify-release-build` on the release folder, with
+    the run's part files of check results, which writes the build's
+    verification report; a report that fails is an outcome of the run, not a
+    failed step.
+11. `stage`: the verified folder staged as one bundle
+    (`microcosm-stage-release-build`); `--no-staging` skips it.
+12. `upload`: `microcosm-publish-release-build` (step 2), only when the
+    report's build group passed and the report names a release candidate.
+    It makes the build the release's current build when the report allows.
+    `--publish` is refused: every run that verifies a passing build uploads
+    it (tracker task 3.1 · 6).
+
+Before any step, the run checks that `HF_TOKEN` can write the UK release
+and staging repositories, and stops with a message naming each repository
+and what is missing when it cannot.
 
 The national calibration refuses to start until the reviewed exclusion of
 `household.atomic_area_basis` in the register of degenerate surfaces applies
@@ -248,7 +261,7 @@ microcosm-uk`:
 
 ```bash
 python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run  # paid
 ```
 
 `--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
@@ -281,7 +294,8 @@ modal volume get --env microcosm-uk microcosm-uk-cuts <printed path> <local fold
 
 **At the end.** The volume keeps the licensed inputs, the archives in
 `cache/` and the build until someone deletes them. Once the build is
-certified, and uploaded if you passed `--publish`:
+certified, verified, staged and, when its report's build group passed,
+uploaded:
 
 1. Copy back what upload reads, the release folder and `artifacts/`, and the
    build's record: `build/`, with the checks' results and the certification
@@ -467,7 +481,8 @@ the steps below between: `bash tools/route_a/sparse_cut.sh`, with
 `SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
 build's commit on the machine that holds the dense run. It builds on that
 run's base and compiled targets, cuts the L0+refit arm to that count,
-certifies the build and runs both preflights, then packs the evidence. See
+certifies the build, runs the release-gate preflight, verifies, stages and
+uploads it, then packs the evidence. See
 "The sparse cut of a dense build" in
 [tools/route_a/README.md](../tools/route_a/README.md).
 
@@ -574,39 +589,43 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    driver passes the base no allow flag, so a base it builds lists none. The
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
-4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
-   the accepted base, preflight and dry run, and runs calibration, the export
-   and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
-   says which; once the cause is fixed, the same command resumes and skips
-   every accepted stage. Success: `ROUTE A BUILT` in `route_a.log` and
-   `ROUTE_A_BUILT.json` in `RUN_ROOT`, whose `build_dir` is the build folder.
-   Exit 3 is a build that failed one of its checks: it keeps its dataset and
-   record, with `release_gates_failed: true` in `ROUTE_A_BUILT.json`. With
-   changed settings at the same commit, `--rebuild` sets the build aside and
-   builds again on the same base; a rerun without it refuses changed
-   settings. A change to code needs a new build at a new commit.
+4. **Build, certify, verify, stage and upload** (about 7 to 9 hours for the
+   build, then about 48 for certification): `bash tools/route_a/route_a.sh`,
+   once the release's owner agrees. It keeps the accepted base, preflight and
+   dry run, and runs calibration, the export and the build's checks. It then
+   runs `tools/certify_build.py` on the build folder
+   ([Certifying the build](#certifying-the-build-both-countries)) into
+   `microcosm-us-2024-national`, the preflight of the build's checks on the
+   release manifest, verification, staging of the verified folder, and the
+   upload (step 2) when the verification report's build group passed. If a
+   stage stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is
+   fixed, the same command resumes and skips every accepted stage, so a
+   failed certification reruns alone and the build is never rerun. The run
+   ends with `ROUTE_A_DONE.json` (or `ROUTE_A_BLOCKED.json`), which records
+   the verification report's verdict, the staged run, and whether the build
+   was uploaded and made the release's current build. Exit 0: the build is
+   the release's current build. Exit 5: uploaded and not made current; its
+   report's promotion group failed, and `promote_command` in the hand-off
+   makes it current with a reason (none is printed when `REFERENCE_BUILD`
+   pinned the comparison). Exit 3: not uploaded, because the build failed
+   one of its checks (it is certified with `--checks report`, verified and
+   staged with its failed report, and keeps its dataset and record) or its
+   checks were skipped (`ROUTE_A_CHECKS=skip`, which stops after the build
+   with `ROUTE_A_BUILT.json`). Exit 4: the release-gate preflight is
+   blocked; the build is verified and staged, not uploaded. Before any
+   stage, the run checks that the builder's token can write the US staging
+   and release repositories it stages and uploads to. With changed settings
+   at the same commit, `--rebuild` sets the build aside and builds again on
+   the same base; a rerun without it refuses changed settings. A change to
+   code needs a new build at a new commit.
 5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
+   on an accepted build, for example one whose certification failed,
    samples about 7% of the export's households and runs certification's own
    checks after export on the sample, certifying nothing
    ([Probing an export on a household subsample](us-release-build-rule.md#probing-an-export-on-a-household-subsample)).
-   It shows what certification would find before its two days start.
    Success: `ROUTE A PROBED` in `route_a.log`, and
    `run-<12-character commit>/probe/report/probe_report.json` with every stage
    `completed` in `summary.stage_status`.
-6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
-   once the release's owner agrees. On the same `RUN_ROOT` the driver skips
-   the accepted stages and runs `tools/certify_build.py` on the build folder
-   ([Certifying the build](#certifying-the-build-both-countries)), at the
-   tier `ROUTE_A_CERTIFY_TIER` names: `certified`, the default, or
-   `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`. It then runs the
-   preflight of the build's checks on the release manifest and the upload
-   preflight (`microcosm-publish-release-build --preflight-only`), and writes
-   `ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json` with `published: false`. A
-   failed certification reruns alone with `--certify`; the build is never
-   rerun. Success: the release manifest exists, the preflight of the build's
-   checks exits 0 or 2, and the upload preflight prints
-   `{"valid": true ...}`. `ROUTE_A_DONE.json` prints the upload and promotion commands for
-   step 2.
 
 #### Reading the quick check
 
@@ -698,8 +717,8 @@ uv run --no-sync python tools/certify_build.py <US build folder> \
     --evidence-release --evidence-failure-owners owners.json
 ```
 
-Each builder runs this for you (the UK `certify` step, Route A's
-`--certify`), and you can run it by hand on any finished build folder. The
+Each builder runs this for you (the UK `certify` step, Route A's `certify`
+stage), and you can run it by hand on any finished build folder. The
 command reads `build_record.json` to find the country: a US record's `kind`
 is `microcosm_us_national_build_record`, and a UK record names the UK
 national pipeline, `uk-frs-calibration`. It refuses anything else.
@@ -838,10 +857,12 @@ uv run microcosm-promote-release-build <repository> <release> <build>
 ```
 
 The repository is `policyengine/populace-us` for the US and
-`policyengine/populace-uk-private` for the UK. The builders print the exact
-commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
-of a run (with `--publish` it uploads the build itself, never making it
-current; a rerun uploads nothing once `releases.json` lists the build).
+`policyengine/populace-uk-private` for the UK. Both builders upload the
+build themselves at the end of every run whose verification report's build
+group passed, with the builder's own token (Route A's `upload` stage and
+`tools/run_uk_cut.py`'s `upload` step; tracker task 3.1 · 6), so the
+commands above are for a build uploaded by hand. A rerun uploads nothing once
+`releases.json` lists the build.
 
 Upload a UK build from a checkout at the build's own commit. A UK build
 that finished before a change to its parts' checks merged is also certified
@@ -852,7 +873,7 @@ upload the UK part of the release contract compares the certification
 record's check-declaration digests and scopes with the uploading checkout's
 pins, and those pins change often on `main`, so an upload from a newer
 checkout can be refused with an error that names only scopes and digests.
-The UK builder's `--publish` uploads from the build's own commit.
+The UK builder's `upload` step uploads from the build's own commit.
 
 **What upload checks**, before the emitter takes the build (the release
 contract lists every refusal in order, in

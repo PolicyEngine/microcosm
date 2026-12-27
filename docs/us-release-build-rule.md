@@ -18,10 +18,11 @@ Since a build and its certification are two steps
 ([Build, then certify](#build-then-certify)), a receipt and the standing check
 need both halves: the build from raw sources, its certification, and the two
 preflights on the certified build, the release-gate preflight on its release
-manifest and the publisher's `--preflight-only` check. A Route A run without
-`--certify` stops at `ROUTE_A_BUILT.json`, before the post-export checks and
-those two preflights, so it shows the build half only. The same run continued
-with `route_a.sh --certify` on its `RUN_ROOT` makes the receipt.
+manifest and the upload's own checks. Every Route A run whose build mode is
+not `skip` makes the receipt: it certifies its build, runs the release-gate
+preflight, then verifies, stages and uploads the build (tracker task
+3.1 · 6). A run at build mode `skip` stops at `ROUTE_A_BUILT.json`, before
+the post-export checks, so it shows the build half only.
 
 A dataset earns default status separately, when it is promoted. No build is
 compared with the national release's current build while it builds: an
@@ -423,13 +424,16 @@ A US national build and its certification are two steps (microcosm#1585 item
   `stage_resource_use` left out.
   `microcosm.build.stage_resource_use` says how each figure is read on macOS
   and Linux.
-- **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
-  `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
-  that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
-  `evidence`, with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`), without hashing its raw
-  inputs again, and runs the release-gate and publisher preflights. Its release
-  stage accepts a build that failed its release gates (exit 3), which only the
-  evidence tier certifies. The exact-k ladder launcher's receipt carries the
+- **Drivers.** Route A (`tools/route_a/route_a.sh`) certifies every build
+  whose build mode is not `skip` into the national release, runs the
+  release-gate preflight, verifies, stages and uploads it, with the builder's
+  own token (tracker task 3.1 · 6); a rerun on the same `RUN_ROOT` keeps the
+  accepted build and does not hash its raw inputs again. Its release stage
+  accepts a build that failed its release gates (exit 3), which it certifies
+  with `--checks report`, so the build is staged with a failed verification
+  report and not uploaded. It no longer certifies at the evidence tier:
+  `--certify`, `ROUTE_A_CERTIFY`, `ROUTE_A_CERTIFY_TIER=evidence` and
+  `ROUTE_A_EVIDENCE_FAILURE_OWNERS` are refused. The exact-k ladder launcher's receipt carries the
   command that certifies its build into the national release.
 
 ## Infant support (microcosm#1888)

@@ -1,14 +1,32 @@
 # Route A release driver
 
 `route_a.sh` builds a US PUF-support base, dry-runs the release's gates on
-it, then builds the fiscal-refresh release build of the national dataset from
-that base, and stops. The build is written and checked by its own gates, but
-it is not publishable: the run ends with `ROUTE_A_BUILT.json`, so the build
-can be evaluated first (microcosm#1585 item 11, PR 4a). A build has no tier:
-its own files are in `<release-out>/build`, and certification places them in
-the release of the tier it chooses.
+it, builds the fiscal-refresh release build of the national dataset from that
+base, and then, in the same run (tracker task 3.1 · 6):
 
-`route_a.sh --probe` on the same `RUN_ROOT` then probes that build on a 5%
+1. certifies the build into `microcosm-us-2024-national` with
+   `tools/certify_build.py`, which runs the release's post-export checks on
+   the written H5 and writes the manifests verification and the upload read;
+2. runs the release-gate preflight on the certified build's release manifest;
+3. verifies the build (`microcosm-verify-release-build`), which writes its
+   verification report from the check results of every part the run wrote;
+4. stages the build folder with that report
+   (`microcosm-stage-release-build`), unless `ROUTE_A_STAGING=0`;
+5. uploads the build (`microcosm-publish-release-build`) when the report's
+   build group passed and the build is a release candidate. The upload makes
+   it the release's current build when the report's promotion group passed,
+   and notifies the collector either way.
+
+Every stage after the release runs online with the builder's own Hugging
+Face token, and the run checks at its start, before any long step, that the
+token can write the repositories it stages and uploads to. A build has no
+tier: its own files are in `<release-out>/build`, and certification places
+them in the national release's folder, `<release-out>/releases/microcosm-us-2024-national`.
+The run exits 0 when the build became the release's current build, 5 when it
+was uploaded and not made current, 3 when it was not uploaded, and 4 when the
+release-gate preflights were blocked (see "Hand-off").
+
+`route_a.sh --probe` on the same `RUN_ROOT` probes an accepted build on a 5%
 household sample with certification's own post-export checks, in about 10
 hours where certification takes about 48, and certifies nothing.
 `route_a.sh --rebuild` sets an accepted build aside, keeping it on disk, and
@@ -17,31 +35,22 @@ builds the release again on the accepted base.
 existing base H5 and builds the release on it, as a diagnostic that is never
 certified (see "Sample mode").
 
-`route_a.sh --certify` (or `ROUTE_A_CERTIFY=1`) on the same `RUN_ROOT` skips
-the accepted stages and certifies that build with
-`tools/certify_build.py`, which runs the release's post-export
-checks on the written H5 and writes the manifests publication requires.
-`ROUTE_A_CERTIFY_TIER` chooses the tier: `certified` (the default) certifies
-the build into `microcosm-us-2024-national`; `evidence` certifies it into
-`microcosm-us-2024-evidence`, never the US default, once every failure has an
-owner, from `ROUTE_A_EVIDENCE_FAILURE_OWNERS` (an absolute path to a JSON
-object of failure pattern and owner issue) or the standing register,
-`packages/microcosm-build/src/microcosm/build/us_runtime/data/evidence_failure_owners.json`.
-Once the build is accepted, the driver does not hash the raw inputs again,
-since certification reads none of them. It then runs
-`preflight_us_release_gates.py` against the release manifest and
-`microcosm-publish-release-build` with `--preflight-only`, and leaves a
-hand-off with `published: false`. Publication remains a separate manual step
-that Max authorizes. Only a run with `--certify` is a from-scratch build and
-certification receipt: a run that stops at `ROUTE_A_BUILT.json` has not been
-through the post-export checks or either preflight.
+A rerun on the same `RUN_ROOT` skips the accepted stages. Once the build is
+accepted, the driver does not hash the raw inputs again, since the stages
+after it read none of them. `--certify`, which asked for certification
+before every run certified, is refused, and so are `ROUTE_A_CERTIFY` at any
+value, `ROUTE_A_CERTIFY_TIER` at any value but `certified`, and a non-empty
+`ROUTE_A_EVIDENCE_FAILURE_OWNERS`: no run certifies at the evidence tier.
 
 A build whose release gates fail still writes its H5 and its record and exits
-3. The release stage accepts that exit, so the build is kept: a run without
-`--certify` ends with `ROUTE_A_BUILT.json` (`release_gates_failed: true`) and
-exit 3, and a run with `--certify` certifies it only at the evidence tier,
-refusing at the certified tier before the certify stage starts. Certifying at
-a later commit, which `tools/certify_build.py` allows when that
+3. The release stage accepts that exit, so the build is kept, certified with
+`--checks report`, which records each failure in `certification_failures.json`
+and the national release part's check results, verified, and staged with its
+failed report; it is not uploaded, and the run exits 3. So is a build of a
+run whose build mode is `report`. A run whose build mode is `skip` is not
+certified, since certification refuses a build whose checks were skipped: it
+ends after the build with `ROUTE_A_BUILT.json` and exits 3. Certifying at a
+later commit, which `tools/certify_build.py` allows when that
 commit changes only tests and their helpers (the root `conftest.py`
 included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
 the packages' sources), changelog fragments and the standing register, is
@@ -67,11 +76,11 @@ Copy the example and edit its paths and commit before running:
 cp tools/route_a/route_a.env.example tools/route_a/route_a.env
 # Edit tools/route_a/route_a.env, then resolve without launching a stage:
 bash tools/route_a/route_a.sh --resolve
-# After reviewing inputs.resolved.json and every BLOCKER in resolve.log, build:
+# After reviewing inputs.resolved.json and every BLOCKER in resolve.log, build,
+# certify, verify, stage and upload:
 bash tools/route_a/route_a.sh
-# Then, on the same RUN_ROOT, probe the build, or certify it:
+# Or, on the same RUN_ROOT, probe an accepted build:
 bash tools/route_a/route_a.sh --probe
-bash tools/route_a/route_a.sh --certify
 ```
 
 Each stage keeps its configuration, supervisor records, child log and
@@ -97,15 +106,15 @@ All machine locations come from the settings file:
 | `UV`, `PYTHON` | uv executable and engine-free interpreter for the static parser check |
 | `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
-| `AGENT_SECRET` | Credential helper executable used by the release wrapper |
-| `ROUTE_A_CHECKS` | How the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The `release-dry-run` stage runs only at `enforce`. At `report` the `preflight-base` and `preflight-release` stages run with `--checks report` and also accept exit 1; at `skip` neither runs, and `--certify` is refused. At `report`, `--certify` is refused at the certified tier (`ROUTE_A_CERTIFY_TIER=certified`, the default): the build's checks, or its base's, may have failed without stopping it, so only the evidence tier certifies it. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
-| `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
+| `AGENT_SECRET` | Credential helper executable the token wrapper (`with_hf_token.sh`) reads the builder's Hugging Face token from (`HUGGING_FACE_TOKEN_MAX`) for the release and every stage after it. The run checks at its start that the token can write the US staging repository (unless `ROUTE_A_STAGING=0`) and `policyengine/populace-us` (unless the run stops before its upload: `--probe`, `--sample` or build mode `skip`), and stops with the check's own lines when it cannot. |
+| `ROUTE_A_CHECKS` | The build mode and the promotion mode: one of `enforce`, `report` or `skip` sets both, and `build=<mode>` and `promotion=<mode>`, separated by one space, set one each, at most once each, the other being `enforce` (the rules `microcosm-verify-release-build` reads its `--checks` by). The build mode is how the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The `release-dry-run` stage runs only at `enforce`. At `report` the `preflight-base` and `preflight-release` stages run with `--checks report` and also accept exit 1, and certification runs with `--checks report`, so a build with failed checks is verified and staged with a failed report and not uploaded; at `skip` no preflight runs and the build is not certified, verified, staged or uploaded. The promotion mode reaches only verification, as `--checks promotion=<mode>`, and decides whether an uploaded build becomes the release's current build. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
+| `REFERENCE_BUILD` | Optional: a listed build of the national release for the export input-mass check to compare with, in place of its current build. Certification is then given `--reference-build`, so the build's record says the comparison was pinned, and verification's promotion group fails: the build is uploaded and not made current, and no `promote_command` is printed, since the promotion refuses a forced reason for that entry. |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
 the driver from a checkout of it: the driver loads itself and its helpers
 from the directory it runs in, and the commit check refuses a copy that
 differs from `tools/route_a/` at `COMMIT`. The export input-mass check
-compares the export with the national line's current build, as the Hub's
+compares the export with the national release's current build, as the Hub's
 `releases.json` names it (microcosm#2088). The run resolves that build once,
 before the base, with `tools/resolve_us_reference.py` at `COMMIT`, and keeps
 it in `$RUN_ROOT/reference`: `input_mass_reference.json`, which the preflight,
@@ -172,8 +181,8 @@ The run:
   `populace-us-2024-sample-<7 characters of the sample's sha256>-<12-character commit>-<UTC time>`:
   the release requires `-sample-` in a sample build's ID and refuses it in any
   other build's, and the dry run reads the release's own ID;
-- runs no base preflight, never stages (it sets `ROUTE_A_STAGING=0`, whatever
-  the settings say) and refuses `ROUTE_A_CERTIFY=1`;
+- runs no base preflight and never stages (it sets `ROUTE_A_STAGING=0`,
+  whatever the settings say), so its start check checks no repository;
 - stops each stage at the memory budget, as a full build does (24 GiB on a
   32 GiB machine by default), and waits for free memory only before a stage
   that runs a pooled stage, as a full build does (none does in a sample run
@@ -591,19 +600,23 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder, and `--checks <mode>` when `ROUTE_A_CHECKS` is not `enforce`. Requires exit 0 and the expected H5, then hashes it. |
 | `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and the run's export input-mass reference record. Accepts 0 (clean) or 2 (AT-RISK). With `ROUTE_A_CHECKS=report` it runs with `--checks report` and also accepts 1 (a failure, which its report still lists); with `ROUTE_A_CHECKS=skip` it does not run. |
 | `release-dry-run` | With `ROUTE_A_DRY_RUN=1` and `ROUTE_A_CHECKS=enforce`, the defaults, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. The dry run reports to telemetry under the release ID with `-dry-run` added. |
-| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments, and `--checks <mode>` when `ROUTE_A_CHECKS` is not `enforce`; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
-| `certify` | With `--certify` only: runs `tools/certify_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
+| `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments, and `--checks <mode>` when the build mode is not `enforce`; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. At build mode `skip` the run ends here with `ROUTE_A_BUILT.json`. |
+| `certify` | Unless the build mode is `skip`: runs `tools/certify_build.py <release-out>` into `microcosm-us-2024-national`, with `--checks report` when the release stage exited 3 or the build mode is `report`, and `--reference-build <build>` when `REFERENCE_BUILD` is set; the commit check, before any stage and on every run, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/microcosm-us-2024-national/release_manifest.json`. |
 | `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
-| `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2, and 1 too with `ROUTE_A_CHECKS=report`, when it runs with `--checks report`. Certification is refused with `ROUTE_A_CHECKS=skip`, so it never runs then. |
-| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), simulates a sample of the build in a throwaway `uv` environment with the build's model and policyengine-core versions (the stage passes the driver's `UV`, and the environment installs those packages from PyPI), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
+| `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2, and 1 too at build mode `report`, when it runs with `--checks report`. A run at build mode `skip` is not certified, so it never runs then. |
+| `verify` | Runs `microcosm-verify-release-build <release-out>/releases/microcosm-us-2024-national --artifact-root <release-out>/artifacts`, with `--part-results` for each check results file the run wrote: the base's (`base-out/check_results.json`, or the earlier run's with `BASE_FROM_RUN`), the release's (`<release-out>/check_results.json`), certification's national release part and the release-gate preflight's on the certified build (`<run>/preflight-release.check_results.json`, not when the preflights were blocked), then `--checks promotion=<promotion mode>`. It writes `verification_report.json` into the release folder and lists it in the release manifest. Accepts 0 (passed) and 1 (failed, which is still staged); 2, a refusal, stops the run. |
+| `stage-bundle` | Unless `ROUTE_A_STAGING=0`: runs `microcosm-stage-release-build` on the release folder with `--artifact-root`, and `--run-id <the release stage's telemetry run>` when the build record names one (`staging.run_id`), so the staging pages show the bundle with that run; otherwise the command's own run ID, `<build>-v<verified_at>`. Requires exit 0; a staged run that holds this build with another verification report stops the run with the command's error, which says how to stage it under another `--run-id`. |
+| `upload` | When the report's build group passed, the build is a release candidate and the preflights were not blocked: runs `microcosm-publish-release-build` on the release folder with `--repo-id policyengine/populace-us` and `--artifact-root`, and the driver's `UV`, since the command simulates a sample of the build in a temporary `uv` environment that installs the build's model and policyengine-core from PyPI. The command checks the build with its release contract, uploads it through the emitter, makes it the release's current build when the report's promotion group passed, and notifies the collector. Requires exit 0; the driver then reads the Hub's `releases.json` for whether the build is listed and current. |
 
-Both gate preflights and the publisher preflight remove the HF credential
-variables and Slack webhook variables, set `POPULACE_RELEASE_ENV=/dev/null` and
-`HF_HUB_OFFLINE=1`. The base and prefetch retain their original command and
-`PYTHONUNBUFFERED=1` configuration. An empty `PREFLIGHT_NEW_LINEAGE_ARGS` records
-both gate preflights as `BLOCKED`, permits the build, and ends with exit 4:
-after a run without `--certify`, with `ROUTE_A_BUILT.json`; after
-certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
+Both gate preflights remove the HF credential variables and Slack webhook
+variables, set `POPULACE_RELEASE_ENV=/dev/null` and `HF_HUB_OFFLINE=1`. The
+`verify`, `stage-bundle` and `upload` stages run online, as the release
+stage does, under the token wrapper with the builder's own token. The base
+and prefetch retain their original command and `PYTHONUNBUFFERED=1`
+configuration. An empty `PREFLIGHT_NEW_LINEAGE_ARGS` records both gate
+preflights as `BLOCKED` and permits the build; the build is certified,
+verified and staged, not uploaded, and the run ends with
+`ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json` and exit 4.
 
 The release stage compiles its targets in a pool of worker processes sized
 when compilation starts (see [the release build
@@ -667,7 +680,8 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
   certify and the probe do not write the config, which plans the stage, for
   a result an earlier supervisor finished; the other stages, which run no
   pooled stage, still do. The dry run is planned whenever the release is
-  and `ROUTE_A_CHECKS` is `enforce`. Certification of a build
+  and the build mode is `enforce`, and certification whenever the build mode
+  is not `skip`. Certification of a build
   already accepted is planned at the batch size its build recorded, as at
   its own stage. `--rebuild` sets the accepted build aside after this check,
   so the check plans the release it builds again.
@@ -685,7 +699,7 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
 | probe-sample | 10 | 7200 | 14400 |
 | probe | 10 | 172800 | 800000 |
 | certify | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
-| publisher preflight | 22 | 7200 | 14400 |
+| verify, stage-bundle, upload | 22 | 7200 | 14400 |
 
 The certify stage runs the post-export stages' baseline passes itself and
 their reform passes in a pool of worker processes, which the pooled-stage
@@ -763,9 +777,9 @@ On restart, accepted stages are skipped; a result with `refusal: null` and an
 allowed return code can be accepted without rerunning. A live prior supervisor
 is waited for, and failed/refused directories are moved aside. Base stages
 resume by completed checkpoint prefix. Failed release attempts get a new
-release ID while retaining the shared checkpoint root. A rerun without
-`--certify` or `--probe` keeps an accepted build only for the release
-settings it was built with: with others, which its
+release ID while retaining the shared checkpoint root. A rerun keeps an
+accepted build only for the release settings it was built with, so it never
+certifies, verifies, stages or uploads a build other settings made: with others, which its
 `release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
 It also compares `<run>/release-inputs.key`, the digest of what the
 release read by path when it was launched (the base H5, the release's
@@ -778,18 +792,29 @@ under a new ID, and the dry run's settings key decides whether the dry run
 runs again; it refuses a certified build, and a change to the base's inputs
 needs a fresh `RUN_ROOT`. With
 `PRUNE_BASE_CHECKPOINTS=1`, base `*.frame.h5` files are removed after hashing the
-finished H5. A run without `--certify` ends with `ROUTE_A_BUILT.json`, which
-records the build, its directory and record, whether its release gates
-failed and the base preflight's verdict, and says how to certify it. A failed
-certification is its own stage, so a rerun with `--certify` repeats only it,
-never the build. Once certification is accepted the driver removes
-`ROUTE_A_BUILT.json`, and the hand-off file written at the end
-(`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) records the tier, the release
-and the published build ID, the candidate paths and preflight verdicts, plus
-two manual commands the driver never runs: `publish_command` publishes the
-build through the emitter into its folder of the release certification chose,
-and `promote_command` then makes it that release's current build (the root
-README's "Releasing & alerts").
+finished H5.
+
+### Hand-off
+
+A run whose build mode is `skip` ends after the build with
+`ROUTE_A_BUILT.json`, which records the build, its directory and record and
+whether its release gates failed, says that it is never certified, verified,
+staged or uploaded, and exits 3. A failed certification is its own stage, so
+a rerun repeats only it, never the build. Once certification is accepted the
+driver removes `ROUTE_A_BUILT.json`, and the hand-off file written at the end
+(`ROUTE_A_DONE.json`, or `ROUTE_A_BLOCKED.json` when the release-gate
+preflights were blocked) records the release and build ID, the candidate
+paths and preflight verdicts, the verification report's verdict, its path
+and SHA-256 (`report`), the run it was staged under (`staged_run_id`, null
+when staging is off), whether the build was uploaded (`uploaded`) and made
+the release's current build (`made_current`), and what to do next (`next`).
+A build uploaded and not made current also gets a `promote_command`,
+`microcosm-promote-release-build policyengine/populace-us
+microcosm-us-2024-national <build> --forced-reason <reason>`, for a person
+who accepts the promotion group's failures, unless a pinned `REFERENCE_BUILD`
+failed it, which the promotion refuses a forced reason for. The exit code is
+4 when blocked, 3 when not uploaded, 5 when uploaded and not current, and 0
+when the build is the release's current build.
 
 ## Published run's release argv
 
@@ -884,8 +909,8 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
 - reads the mode the base's checks ran in from the base command the earlier
   run's supervisor recorded (`base-sup/COMMAND.json`, its last `--checks`
   wherever it is in the command, or `enforce` when it has none), and refuses
-  to start when that mode is `report` or `skip` and `ROUTE_A_CHECKS` is not
-  the same, or when that file cannot be read. A base built at `enforce` serves
+  to start when that mode is `report` or `skip` and the run's build mode is
+  not the same, or when that file cannot be read. A base built at `enforce` serves
   a run at any mode;
 - links the earlier run's compiled target frame
   (`release-checkpoints/target_frame_checkpoint.h5`) into its own checkpoint
@@ -905,9 +930,9 @@ apart from the earlier run's.
 
 `sparse_cut.sh` cuts a dense national build to a household count in one
 command: Route A on that run's accepted base, the L0+refit arm with
-`--l0-target-records <households>`, then certification at the certified tier
-and both preflights, with no stop in
-between. Nothing is published. Run it on the machine that holds the dense
+`--l0-target-records <households>`, then what every Route A run ends in:
+certification, the release-gate preflight, verification, staging and upload,
+with no stop in between. Run it on the machine that holds the dense
 run, from a checkout of the dense run's commit, so the base and the release
 code come from one commit (from a later commit, the release runs on a base
 that commit's base stage did not make; see "Building on another run's base"):
@@ -940,8 +965,10 @@ that run's recorded release arguments (`release-config.json`), and sets:
   input-mass reference itself (microcosm#2088), and so are
   `RELEASE_DESPITE_PREFLIGHT_FAIL`, `QRF_TAIL_EXCLUSIONS` and
   `QRF_TAIL_EXCLUSIONS_SHA`, which the driver refuses too;
-- `ROUTE_A_CERTIFY=1` at the `certified` tier, with `ROUTE_A_CHECKS=enforce`
-  and the release dry run on. A dense run whose base was built with
+- `ROUTE_A_CHECKS=enforce` and the release dry run on, and clears
+  `ROUTE_A_CERTIFY`, which the driver refuses, with
+  `ROUTE_A_CERTIFY_TIER=certified` and an empty
+  `ROUTE_A_EVIDENCE_FAILURE_OWNERS`. A dense run whose base was built with
   `--checks report` or `skip` is refused as the sparse build's base.
 
 The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
