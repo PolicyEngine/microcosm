@@ -611,9 +611,21 @@ def test_a_build_mode_other_than_enforce_is_refused():
 # --------------------------------------------------------------------------- #
 
 
-def test_signable_failures_stop_for_the_signoff(tmp_path, local_run):
+@pytest.mark.parametrize(
+    "failing",
+    [
+        ["uk_local_target_fit", "uk_target_fit"],
+        ["uk_input_mass_parity"],
+        ["uk_input_mass_parity", "uk_local_area_support"],
+    ],
+    ids=["drafted-checks", "a-hand-signed-check", "hand-signed-and-drafted"],
+)
+def test_signable_failures_stop_for_the_signoff(failing, tmp_path, local_run):
+    """The drafted checks' failures, and ``uk_input_mass_parity``'s, whose
+    entries the sign-off PR signs by hand, stop for the sign-off."""
+
     paths = _paths(tmp_path)
-    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit", "uk_target_fit"]})
+    fake = FakeLocal(paths, blocking={1: failing})
 
     code, printed = local_run(fake=fake)
 
@@ -622,7 +634,10 @@ def test_signable_failures_stop_for_the_signoff(tmp_path, local_run):
     assert "tools/draft_uk_dense_signoff.py" in printed
     assert f"--run-dir {paths.local_build(1)}" in printed
     assert f"--out {paths.local_signoff}" in printed
-    assert "uk_local_target_fit" in printed and "uk_target_fit" in printed
+    assert all(name in printed for name in failing)
+    # Each hand-signed check is named with what the PR signs by hand.
+    hand_signed = "uk_input_mass_parity" in failing
+    assert ("_UK_GATE_BATTERY_INPUT_MASS_EVIDENCE_SHA256" in printed) is hand_signed
 
 
 def test_unsignable_failures_stop_the_build(tmp_path, local_run):
@@ -639,23 +654,23 @@ def test_unsignable_failures_stop_the_build(tmp_path, local_run):
     assert "draft_uk_dense_signoff.py" not in printed
 
 
-def test_a_hand_signed_failure_points_to_the_runbooks_signoff_by_hand(
+def test_a_rerun_after_a_signoff_of_a_hand_signed_failure_runs_build_2(
     tmp_path, local_run
 ):
-    """``uk_input_mass_parity`` has no register the drafter drafts into, but
-    the sign-off PR signs it by hand; the message says so rather than that no
-    sign-off can exclude it."""
+    """The drafter drafts no input-mass entries, so its receipt drafts none
+    for ``uk_input_mass_parity``; build 2 runs once the receipt is in place."""
 
     paths = _paths(tmp_path)
-    fake = FakeLocal(paths, blocking={1: ["uk_input_mass_parity", "uk_target_fit"]})
+    fake = FakeLocal(paths, blocking={1: ["uk_input_mass_parity"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    _write_signoff_receipt(paths)
+    fake.calls.clear()
 
     code, printed = local_run(fake=fake)
 
-    assert code == 1, printed
-    assert "uk_input_mass_parity" in printed
-    assert "signed by hand" in printed
-    assert "no sign-off can exclude" not in printed
-    assert "local-build-2" not in fake.calls
+    assert code == 0, printed
+    assert fake.calls[:2] == ["local-build-2", "local-signoff-verify"]
+    assert fake.published == [ATTEMPT[2]]
 
 
 def test_a_build_1_without_its_gate_report_stops_with_exit_1(tmp_path, local_run):
