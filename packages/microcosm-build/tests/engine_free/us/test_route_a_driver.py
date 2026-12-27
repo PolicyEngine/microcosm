@@ -2509,6 +2509,11 @@ def _rebuild(
     (run / "probe" / "report").mkdir(parents=True)
     (run / "release-dry-run.key").write_text("k\n")
     (run_root / "ROUTE_A_BUILT.json").write_text("{}")
+    # The dense frame the sparse release linked, and another sparse build's.
+    for households in ("57240", "100000"):
+        frame = run / f"sparse-{households}-checkpoints" / "target_frame_checkpoint.h5"
+        frame.parent.mkdir()
+        frame.write_bytes(b"the earlier dense release's frame\n")
     if certified:
         (run / "certify-sup").mkdir()
         (run / "certify-sup" / "ACCEPTED").write_text("returncode=0\n")
@@ -2535,7 +2540,9 @@ def test_rebuild_sets_the_accepted_build_aside_and_keeps_it(tmp_path: Path) -> N
     """--rebuild moves the accepted dense and sparse releases and the probe
     aside, so the run builds both again on the accepted base under new build
     IDs; nothing is deleted, and each dry run's settings key decides whether
-    it runs again (review of #1681)."""
+    it runs again (review of #1681). The target frame each sparse checkpoint
+    root holds is the earlier dense release's, so it is set aside too, and
+    the sparse release links the frame the dense release makes now."""
     result, run = _rebuild(tmp_path / "a", certified=False)
     assert result.returncode == 0, result.stderr
     assert "REBUILT" in result.stdout
@@ -2556,6 +2563,12 @@ def test_rebuild_sets_the_accepted_build_aside_and_keeps_it(tmp_path: Path) -> N
     assert not (run.parent / "ROUTE_A_BUILT.json").exists()
     [hand_off] = run.glob("ROUTE_A_BUILT.json.set-aside-*")
     assert hand_off.read_text() == "{}"
+    for households in ("57240", "100000"):
+        checkpoints = run / f"sparse-{households}-checkpoints"
+        assert not (checkpoints / "target_frame_checkpoint.h5").exists()
+        [frame] = checkpoints.glob("target_frame_checkpoint.h5.set-aside-*")
+        assert frame.read_bytes() == b"the earlier dense release's frame\n"
+        assert f"{checkpoints.name}/target_frame_checkpoint.h5" in result.stdout
 
 
 def test_rebuild_never_sets_a_certified_build_aside(tmp_path: Path) -> None:
