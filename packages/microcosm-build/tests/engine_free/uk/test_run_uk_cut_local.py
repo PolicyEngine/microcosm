@@ -1342,6 +1342,22 @@ def test_local_refuses_a_run_folder_of_the_national_build(tmp_path, local_run):
     assert fake.calls == []
 
 
+def test_the_national_build_refuses_a_run_folder_of_local(tmp_path, monkeypatch):
+    """The other direction: ``all`` at the label and commit of a local-area
+    run would write its steps into that run's folder."""
+
+    paths = _paths(tmp_path)
+    runner = cut.Runner(paths=paths, sources={}, log=lambda _: None)
+    runner.record("local-build-1", status="done", commit=COMMIT)
+    monkeypatch.setattr(cut, "_git", lambda *arguments: COMMIT)
+    args = cut._parse(["all", "--label", LABEL, "--work-dir", str(paths.work_dir)])
+
+    with pytest.raises(cut.CutError, match="another --label"):
+        cut._cut_paths(args)
+    status = cut._parse(["status", "--label", LABEL, "--work-dir", str(paths.work_dir)])
+    assert cut._cut_paths(status).cut == paths.cut
+
+
 def test_a_withdrawn_reference_stops_the_run_before_verify(tmp_path, local_run):
     from test_support.microcosm_build.uk_cut_reference import UK_DENSE_RELEASE
 
