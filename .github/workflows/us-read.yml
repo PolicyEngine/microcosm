@@ -1,0 +1,43 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  tabulate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        year: [2018]
+        how: [plain, bent]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet "pandas==2.3.3" "numpy==2.3.4"
+      - name: Fetch the household file
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs" && cd "$RUNNER_TEMP/acs"
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o hus.zip https://www2.census.gov/programs-surveys/acs/data/pums/${{ matrix.year }}/1-Year/csv_hus.zip
+          sha256sum hus.zip && unzip -q hus.zip && rm hus.zip && ls -la
+      - name: Ages for 2019
+        if: matrix.year <= 2019
+        run: |
+          mkdir -p "$RUNNER_TEMP/more" && cd "$RUNNER_TEMP/more"
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o pus.zip https://www2.census.gov/programs-surveys/acs/data/pums/${{ matrix.year }}/1-Year/csv_pus.zip
+          sha256sum pus.zip && unzip -q pus.zip && rm pus.zip && mv psam_pus*.csv "$RUNNER_TEMP/acs/"
+          cd "$GITHUB_WORKSPACE" && python -B .github/us-read/prep1819.py "$RUNNER_TEMP/acs" && rm "$RUNNER_TEMP"/acs/psam_pus*.csv
+      - name: Test
+        run: python -B .github/us-read/untouched7.py "$RUNNER_TEMP/acs" "$RUNNER_TEMP/explore.json" ${{ matrix.how }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: totals-${{ matrix.year }}-${{ matrix.how }}
+          path: |
+            ${{ runner.temp }}/explore.json
+          retention-days: 30
