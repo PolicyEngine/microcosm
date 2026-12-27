@@ -32,6 +32,11 @@ them says so: its manifest carries the `no_out_of_sample_claim` and
 engine measured the file) and the names and reasons of the reviewed exclusions
 the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm1301).
 
+`tools/run_uk_cut.py local` runs the steps below as one command, and
+`tools/modal_uk_cut.py --build local` runs that command in a Modal container,
+with the review between the two builds on a person's machine
+([The UK local-area build on Modal](national-build-runbook.md#the-uk-local-area-build-on-modal)).
+
 ## Prerequisites
 
 - The four pins the run stood on (`spine`, `ladder`, `facts`, `manifest`).

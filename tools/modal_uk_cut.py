@@ -906,19 +906,21 @@ def after_review_stop(
             "1. Copy the first build to your machine, outside every git checkout:",
             f"  mkdir -p {review}",
             f"  modal volume get {VOLUME_NAME} {on_volume}/{BUILD_1_FOLDER} {review}",
-            "2. Draft the review with these folders, in a checkout of main, and "
-            "open its pull request "
+            "2. Draft the review with these folders, in a checkout whose "
+            "uk/checks.json matches the first build's (the drafter refuses "
+            "another), and open its pull request "
             '(docs/national-build-runbook.md, "The UK local-area build on '
             'Modal"):',
-            f"  python tools/draft_uk_dense_signoff.py --run-dir {build_1} "
-            f"--out {signoff} --approved-by <login> --approved-on <YYYY-MM-DD> "
-            "--adjudication <text>",
+            "  uv run --no-sync python tools/draft_uk_dense_signoff.py "
+            f"--run-dir {build_1} --approved-by <login> --approved-on "
+            f"<YYYY-MM-DD> --gate-clock <review date> --out {signoff}",
             "   Put the draft on the volume, after deleting the folder an earlier "
             f"review left there, if any (modal volume rm -r {VOLUME_NAME} "
             f"{on_volume}/{REVIEW_FOLDER}):",
             f"  modal volume put {VOLUME_NAME} {signoff} {on_volume}/{REVIEW_FOLDER}",
             "3. Once the pull request has merged, launch again at its commit on "
-            "main, with a review date in the range the draft printed:",
+            "main, with the review date you gave the drafter, or another in "
+            "the range the draft printed:",
             f"  {launch}",
         ]
     )

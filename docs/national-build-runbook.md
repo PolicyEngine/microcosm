@@ -178,7 +178,10 @@ that is not on `origin/main`, unless you pass
 #### Running the UK build on Modal
 
 `tools/modal_uk_cut.py` runs the same command in a Modal container, for when
-the build Mac is busy, short of disk or asleep. The container:
+the build Mac is busy, short of disk or asleep. `--build national` runs this
+build, `run_uk_cut.py all`; `--build local` runs the local-area build
+([The UK local-area build on Modal](#the-uk-local-area-build-on-modal)). The
+option has no default, so nobody starts the wrong one. The container:
 
 - clones a pushed commit on `main`;
 - syncs that commit's own lock with the `uk` extra;
@@ -217,7 +220,8 @@ Three things move to Modal with a run:
   volume.
 - The app and its image, built from the pushed commit.
 
-**Time and price.** The container has 8 cores and no more, 96 GiB of memory
+**Time and price.** The national build's container has 8 cores and no more,
+96 GiB of memory
 and up to 24 hours, on a machine Modal does not interrupt, which Modal bills at
 three times its usual price: $3.43 an hour at its list prices, and at most $82
 for one launch. Memory above 96 GiB is billed as it is used, at about $0.024 a
@@ -237,12 +241,19 @@ app before its entry point can refuse, so the token is attached only when
 `MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
 
 ```bash
-python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+python tools/modal_uk_cut.py --build national --commit <sha on main> --label sat24   # plan, sends nothing
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build national --commit <sha> --label sat24 --run [--publish]  # paid
 ```
 
-`--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
-build, as on a Mac.
+`--retry-spine`, `--retry-national`, `--re-resolve-reference` and `--checks`
+go on to the build, as on a Mac. `--checks` takes its modes in one value, as
+in `--checks 'build=enforce promotion=report'`. The launch refuses the
+local-area build's options (`--retry-local-build`, `--gate-review-date`)
+before anything starts. The container also passes `--require-collector-record`:
+the emitter's queue of events the collector hasn't accepted yet goes with the
+container, so a build that became current before the collector accepted its
+record ends the run with exit 2. The message names the command that sends
+the record again from a person's machine.
 
 **When the build reaches its time limit.** The build gets 23.5 of the
 container's 24 hours. Then the container sends SIGTERM to the build's process
@@ -250,9 +261,9 @@ group, gives its steps up to a minute to record their end, and sends SIGKILL
 to what is left. It prints in its own log (`modal app logs <app ID>`) the
 launch that goes on, saves the volume, and exits 75. The telemetry emitter
 runs in a session of its own and ends by itself once the build has. The launch
-it prints has the option the step left unfinished needs (`--retry-spine`,
-`--retry-national` or `--re-resolve-reference`), or none for a step that
-starts again by itself. A step an earlier launch left marked running counts
+it prints keeps the `--checks` this launch was given, then has the option the
+step left unfinished needs (`--retry-spine`, `--retry-national` or
+`--re-resolve-reference`), or none for a step that starts again by itself. A step an earlier launch left marked running counts
 only when this launch was given its option and did not run the step: then that
 option is passed on. A stop while the certify step assembles the release
 prints first what it had assembled: the release folder
@@ -1053,6 +1064,121 @@ recipe can need more: a spine of one survey year at 15 copies peaked at 68.4
 GiB on 24 November 2026, on older code. A spine of more survey years or more
 copies than the measured one isn't refused for it, but the build says which
 recipe its floor was measured on. The step figures record each build's own.
+
+### The UK local-area build on Modal
+
+`tools/modal_uk_cut.py --build local` runs the whole local-area build,
+`tools/run_uk_cut.py local`, in a Modal container: the dense spine, the first
+build, a person's review if the first build needs one, the second build, its
+checks, the assembly, staging and upload. The container is the national
+build's ([Running the UK build on Modal](#running-the-uk-build-on-modal)),
+with 128 GiB of memory instead of 96: the same image, the volume
+`microcosm-uk-cuts`, `HF_TOKEN` for that run only, and the same check of the
+volume before the build. No local-area build has been made on Modal yet, so
+the times and prices below are estimates.
+
+```bash
+python tools/modal_uk_cut.py --build local --commit <sha on main> --label k5   # plan, sends nothing
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label k5 --run   # paid
+```
+
+`--retry-spine`, `--retry-local-build`, `--gate-review-date` and `--checks`
+go on to the build. Before anything starts, the launch refuses `--publish`,
+`--retry-national` and `--re-resolve-reference`, and a `--gate-review-date`
+not written as YYYY-MM-DD. As for the national build, the container passes
+`--require-collector-record`. Every later launch of a build goes in the Modal
+environment of its first launch, with the same `--env <name>` if you gave
+one: each environment has its own volume.
+
+**Memory.** On 19 December 2026 the first build peaked at 87.1 GiB on a 32 GB
+Mac, and a US step needed up to 24 GB more on Modal than on a Mac, so the
+container has 128 GiB, with the national build's 8 cores. Memory above 128
+GiB is billed as it is used, at about $0.024 a GiB an hour.
+
+**Time and price.** The build took about 11.6 hours on a Mac: 2 hours 14
+minutes for the dense spine (9 December 2026), 8 hours 32 minutes for the
+first build and 50 minutes for the second (19 December). Modal took 2.2 to 3.9
+times a Mac's time on US stages (microcosm#1645), so expect 26 to 45 hours on
+Modal. A launch runs the build for at most 23.5 hours, so the build takes two
+or three launches, besides the stop for the review. The container costs $4.20
+an hour at Modal's list prices, at most $100.81 for one launch: expect $107 to
+$190, and at most $302 for three whole launches. The plan prints the
+container's figures.
+
+**The solve has to end within one launch.** The first build's solve is its
+longest step: 5 hours 45 minutes on the Mac, so 12.7 to 22.4 hours on Modal.
+A solve can't be saved halfway: one that the time limit stops starts again
+from its beginning at the next launch. If Modal is more than 4.1 times slower
+than the Mac, the solve can't end within a launch's 23.5 hours at all. About
+half an hour after the solve starts, read its pace from the run's record in
+the telemetry collector: each forwarded `calibration_epoch` event gives the
+epoch the solve has reached (`epoch`) of its total (`epochs`), with the
+event's time. If at that pace the solve would end after this launch's 23.5
+hours, stop the app (`modal app stop <app ID>`) and launch again with
+`--retry-local-build`, and with this launch's `--checks` and
+`--gate-review-date`. The next launch starts the first build again at once,
+so its solve has nearly all of that launch's 23.5 hours.
+
+**When a launch reaches its time limit.** The container prints the launch that
+goes on, as for the national build. It keeps this launch's `--checks` and
+`--gate-review-date`, and has the option the unfinished step needs:
+`--retry-spine` for the dense spine, `--retry-local-build` for either build.
+The assembly writes into a temporary folder and renames it at the end, so a
+stop there needs nothing moved.
+
+**The review in the middle.** When the first build fails only checks a person
+may sign ([Sign gate-only failures between
+builds](uk-dense-release-assembly-runbook-762.md#sign-gate-only-failures-between-builds-microcosm1301)),
+the build stops with exit 6. The container saves the volume, prints what to do
+next in its own log, and the launch prints it too and ends with exit 6. The
+review stays on a person's machine: drafting it needs their GitHub login, the
+date and their reasons, and its pull request is the review. Only someone who
+may read the UK survey files copies them back: the first build's folder holds
+data built from them. The printed commands, with `<run>` for the run folder
+`<label>-<first build's sha9>`:
+
+```bash
+mkdir -p ~/microcosm-uk-review/<run>
+modal volume get microcosm-uk-cuts cuts/<run>/local-build-1 ~/microcosm-uk-review/<run>
+uv run --no-sync python tools/draft_uk_dense_signoff.py --run-dir ~/microcosm-uk-review/<run>/local-build-1 \
+  --approved-by <login> --approved-on <YYYY-MM-DD> --gate-clock <review date> --out ~/microcosm-uk-review/<run>/local-signoff
+modal volume put microcosm-uk-cuts ~/microcosm-uk-review/<run>/local-signoff cuts/<run>/local-signoff
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label <label> --run --gate-review-date <YYYY-MM-DD>
+```
+
+1. Copy the first build to a folder outside every git checkout: the drafter
+   refuses to write into one, and nothing built from the survey files may be
+   committed.
+2. Draft the review in a checkout whose `uk/checks.json` matches the first
+   build's, as the sign-off section describes, and open its pull request.
+   If the volume already holds a `local-signoff` folder from an earlier
+   review, delete it first
+   (`modal volume rm -r microcosm-uk-cuts cuts/<run>/local-signoff`), then
+   put the new one there.
+3. Once the pull request has merged, launch at its commit on `main`, with the
+   review date you gave the drafter or another in the range the draft
+   printed, and with the first launch's `--checks`: the printed launch keeps
+   them. Of the label's run folders, the build takes the one whose first
+   build's commit is the launch's commit or an ancestor of it, and goes on
+   there with the second build.
+
+**At the end.** The volume keeps the inputs, the run folder and its dense
+spine until someone deletes them. Before deleting anything, copy back the
+release folder, `releases/`, and the final build's folder, `local-build-2/`,
+or `local-build-1/` when the first build needed no review, with the run's
+`state.json`. Then compare the SHA-256 of each file the release folder's
+manifest lists (`shasum -a 256`) with the one it records. Only then delete the
+run folder:
+
+```bash
+run=cuts/<label>-<first build's sha9>
+mkdir -p ~/microcosm-uk-work/$run
+for item in releases local-build-2 state.json; do
+  modal volume get microcosm-uk-cuts $run/$item ~/microcosm-uk-work/$run
+done
+# once the copies match the manifest:
+modal volume rm -r microcosm-uk-cuts $run
+```
 
 ### When the national build moves to a newer policyengine-uk first
 
