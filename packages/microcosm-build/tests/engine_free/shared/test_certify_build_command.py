@@ -187,6 +187,51 @@ def test_the_us_options_are_refused_for_a_uk_build(
     )
 
 
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_the_checks_mode_reaches_the_us_certification_unchanged(
+    tmp_path: Path, monkeypatch, mode
+) -> None:
+    """``--checks report`` certifies a failed US build into the national
+    release, so Route A verifies it and stages it with its failed report
+    (tracker task 3.1 · 6); the US certification takes it as given."""
+    folder = _folder_with(tmp_path / "us-build", _US_RECORD)
+    passed: list[list[str]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "build_us_fiscal_refresh_release",
+        SimpleNamespace(certify_main=passed.append),
+    )
+    argv = [str(folder), "--checks", mode]
+
+    assert certify_build.main(argv) == 0
+
+    assert passed == [argv]
+
+
+def test_a_uk_build_takes_only_the_enforcing_checks_mode(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """UK builds always enforce their checks, so a UK build refuses
+    ``--checks report``, and ``skip`` is no mode certification takes."""
+    folder = _folder_with(tmp_path / "uk-build", _UK_RECORD)
+    certified: list[Path] = []
+    monkeypatch.setattr(
+        certify_build,
+        "certify_uk_build",
+        lambda folder, **options: certified.append(folder),
+    )
+    with pytest.raises(SystemExit) as refused:
+        certify_build.main([str(folder), "--checks", "report"])
+    assert "enforce" in str(refused.value)
+    assert certified == []
+    with pytest.raises(SystemExit):
+        certify_build.main([str(folder), "--checks", "skip"])
+    assert "invalid choice" in capsys.readouterr().err
+
+    assert certify_build.main([str(folder), "--checks", "enforce"]) == 0
+    assert certified == [folder]
+
+
 def _certify_parser_options() -> set[str]:
     """The option strings ``_certify_parser`` declares, read from the US
     tool's source, which this test does not import. It names its overrides by
@@ -234,7 +279,8 @@ def test_the_us_options_are_the_us_certification_s() -> None:
         *certify_build.BOTH_COUNTRIES_OPTIONS.values(),
     }
     assert certify_build.BOTH_COUNTRIES_OPTIONS == {
-        "allow_missing_staging": "--allow-missing-staging"
+        "allow_missing_staging": "--allow-missing-staging",
+        "checks": "--checks",
     }
 
 
