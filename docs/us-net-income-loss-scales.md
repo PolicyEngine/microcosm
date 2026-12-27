@@ -2,7 +2,7 @@
 
 The IRS reports several state income totals as gains minus losses. A small
 net can hide large amounts of both. New York's rental net for 2023 is about
--$0.2 billion, and its rental gains plus losses are about $6 billion.
+-$0.2 billion, and its rental gains plus losses are an estimated $6 billion.
 
 The solver divides each miss by the size of the target and stops counting
 past the loss cap. A state whose net is close to zero can start past the cap,
@@ -60,8 +60,8 @@ solver receives the equivalent single-cap loss.
 ## What stops the build
 
 - A listed total is missing from the training targets, or is there twice.
-- The training targets have such a total for another tax year or state. When
-  the targets move to a new tax year, the list has to move with them.
+- The training targets have such a total for another tax year, state or table.
+  When the targets move to a new tax year, the list has to move with them.
 - A target isn't its listed net times the one factor of its kind of income.
 - A net is zero, a figure isn't finite, or B is below the size of the target.
 - The list has another number of rows, a repeated name, or other checksums

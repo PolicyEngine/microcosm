@@ -44,6 +44,11 @@ def _args(*flags):
 
 def test_the_list_and_the_scales():
     assert (len(RENTAL), len(ROWS)) == (51, 153)
+    # The returns of the 51 areas in Historic Table 2 for 2023, summed by kind.
+    assert {
+        kind: sum(row["returns"] for row in ROWS if row["kind"] == kind)
+        for kind in ("rental", "partnership_scorp", "business")
+    } == {"rental": 9_094_690, "partnership_scorp": 9_559_660, "business": 30_578_100}
     assert {
         SOI_AMOUNT_MEASURE_VARIABLES[row["name"].split(".")[-1]] for row in ROWS
     } == SOI_NET_INCOME_LESS_LOSS_VARIABLES
@@ -107,7 +112,9 @@ def test_county_limits(scoped, cap):
         assert loss["weights"] is weights and loss["scales"] is income.scales
 
 
-def test_switch_after_materialize_and_refuse_resume(monkeypatch, tmp_path):
+def _run_with_rental_rows(monkeypatch, tmp_path):
+    """The fixture's small checkpoint with the 51 state rental rows added."""
+
     surface = fx._surface
     rental = list(map(_spec, RENTAL))
 
@@ -125,7 +132,37 @@ def test_switch_after_materialize_and_refuse_resume(monkeypatch, tmp_path):
         return registry, records, sparse.vstack([matrix, extra], format="csr"), design
 
     monkeypatch.setattr(fx, "_surface", extended)
-    run = fx._calibrate_run(monkeypatch, tmp_path)
+    return rental, fx._calibrate_run(monkeypatch, tmp_path)
+
+
+def test_one_cap_for_every_row_and_an_accepted_resume(monkeypatch, tmp_path):
+    """The county build's setting: the listed scales under the run's one cap."""
+
+    rental, run = _run_with_rental_rows(monkeypatch, tmp_path)
+    run.run(epochs=1, epoch_batch=1)
+    args = fx._args(tmp_path, epochs=1, epoch_batch=1)
+    args.net_income_scale_rows, args.target_loss_cap = "rental", 10.0
+    run.module.do_calibrate(args)
+    path = tmp_path / "calibration_summary.json"
+    done = path.read_bytes()
+    summary = json.loads(done)
+    assert "target_loss_caps" not in summary
+    report = summary["net_income_scale"]
+    assert {row["cap"] for row in report["rows"].values()} == {10.0}
+    assert set(report["row_cap_census"]["by_cap"]) == {"10.0"}
+    assert report["row_cap_census"]["initial_past_cap"] == 1
+    # The same setting again: the finished solve is taken over as it is.
+    args.resume = True
+    run.module.do_calibrate(args)
+    assert path.read_bytes() == done
+    # More steps: the solve goes on from the saved weights.
+    args.epochs = 2
+    run.module.do_calibrate(args)
+    assert json.loads(path.read_text())["epochs"] == 2
+
+
+def test_switch_after_materialize_and_refuse_resume(monkeypatch, tmp_path):
+    rental, run = _run_with_rental_rows(monkeypatch, tmp_path)
     args = fx._args(tmp_path, epochs=1, epoch_batch=1)
     weights = np.ones(len(rental))
     assert tool.release_target_loss_caps(args, rental, rental, weights) == {
@@ -189,8 +226,9 @@ def test_training_rows_must_match():
     for name in (
         first.name.replace("2023", "2024"),
         first.name.replace(f".{RENTAL[0]['state'].lower()}.", ".xx."),
+        first.name.replace("historic_table_2", "historic_table_2_revised"),
     ):
-        with pytest.raises(SystemExit, match="Unexpected state or tax year"):
+        with pytest.raises(SystemExit, match="Unexpected state, tax year or table"):
             extra = SimpleNamespace(name=name, value=first.value)
             tool._net_income_scales(args, [first, *rest, extra])
 

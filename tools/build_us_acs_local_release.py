@@ -8098,11 +8098,11 @@ def _net_income_scales(args, specs):
         name = spec.name
         if name not in rows:
             if (
-                name.startswith("irs_soi.ty")
-                and ".historic_table_2.state_broad." in name
+                name.startswith("irs_soi.")
+                and ".state_" in name
                 and name.endswith(suffixes)
             ):
-                raise SystemExit(f"Unexpected state or tax year for {name}.")
+                raise SystemExit(f"Unexpected state, tax year or table for {name}.")
             continue
         if name in indices:
             raise SystemExit(f"Duplicate training target {name}.")
@@ -8136,12 +8136,13 @@ def _net_income_scales(args, specs):
 
 
 _NET_INCOME_DIAGNOSTICS = (
-    "row_cap_census measures each training row against its own cap and scale. "
-    "The top-level past_cap_census of calibration_diagnostics.json measures "
-    "against max(abs(target), 1) and the solver's one cap (equivalent_cap when "
-    "caps differ). The tables in calibration_evidence, fit_by_family_level_role "
-    "among them, measure against the target. Each target's target_loss_scale "
-    "and target_loss_weight are the solver's, transformed when caps differ."
+    "The census in this block measures each training row against its own cap "
+    "and scale. The top-level past_cap_census of calibration_diagnostics.json "
+    "measures against max(abs(target), 1) and the solver's one cap "
+    "(equivalent_cap when caps differ). fit_by_family_level_role and the "
+    "held-out tables of calibration_summary.json measure against the target. "
+    "Each target's target_loss_scale and target_loss_weight are the solver's, "
+    "transformed when caps differ."
 )
 
 
