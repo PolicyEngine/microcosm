@@ -16,7 +16,12 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from microcosm.build import host_resources, release_publication, telemetry_emitter
+from microcosm.build import (
+    build_verification,
+    host_resources,
+    release_publication,
+    telemetry_emitter,
+)
 from test_support.microcosm_build.uk_reform_validation import (
     write_complete_uk_reform_validation,
 )
@@ -406,47 +411,34 @@ def test_score_argv_names_only_flags_the_scorer_declares(tmp_path, capsys):
         assert flag in help_text
 
 
-@pytest.mark.parametrize("preflight", [True, False])
-def test_publication_hands_the_build_to_the_emitter_without_making_it_current(
-    tmp_path, preflight
-):
-    """The build-folder publisher, which publishes through the emitter, lists
-    the build in ``releases.json`` and leaves the release's current build."""
+def test_the_upload_step_hands_the_build_to_the_publication_command(tmp_path):
+    """The upload is the build-folder publisher, which decides from the
+    build's verification report whether it becomes current; the driver names
+    no --make-current and no --promote."""
 
     paths = _paths(tmp_path)
-    argv = cut.publish_argv(paths, python="py", preflight_only=preflight)
-    assert argv[:3] == ["py", "-m", "microcosm.build.release_publication"]
-    args = release_publication._parser().parse_args(argv[3:])
-    assert args.release_dir == paths.release_dir
-    assert args.repo_id == cut.PUBLISH_REPO
-    # The assembler leaves the dataset and its calibration in the build
-    # folder's artifacts/, outside the release directory.
-    assert args.artifact_root == paths.cut / "artifacts"
-    assert args.preflight_only is preflight
-    assert not args.make_current and not args.promote
-
-
-def test_the_printed_promotion_makes_the_published_build_current(tmp_path):
-    paths = _paths(tmp_path)
-    argv = shlex.split(cut.promote_command(paths))
-    module = argv.index("-m") + 1
-    assert argv[module] == "microcosm.build.release_publication"
-    args = release_publication._parser().parse_args(argv[module + 1 :])
-    assert args.release_dir == paths.release_dir
-    assert args.repo_id == cut.PUBLISH_REPO
-    assert args.promote
-
-
-def _promote_line(text: str) -> str:
-    """The one line of ``text`` that gives the promote command, stripped."""
-
-    (line,) = [line for line in text.splitlines() if "promote:" in line]
-    return line.strip()
+    for required in (False, True):
+        argv = cut.upload_argv(paths, python="py", require_collector_record=required)
+        assert argv[:3] == ["py", "-m", "microcosm.build.release_publication"]
+        # The publisher's --require-collector-record arrives with its
+        # automatic upload (tracker task 3.1 · 4); the rest parses now.
+        args = release_publication._parser().parse_args(
+            [word for word in argv[3:] if word != "--require-collector-record"]
+        )
+        assert args.release_dir == paths.release_dir
+        assert args.repo_id == cut.PUBLISH_REPO
+        # The assembler leaves the dataset and its calibration in the build
+        # folder's artifacts/, outside the release directory.
+        assert args.artifact_root == paths.cut / "artifacts"
+        assert not args.make_current and not args.promote
+        assert not args.preflight_only
+        assert ("--require-collector-record" in argv) is required
 
 
 def test_next_steps_text_names_py_certify_build(tmp_path):
     """After a build, the runner names policyengine.py's own certification
-    command, run from a policyengine.py checkout, and no Microcosm tool."""
+    command, run from a policyengine.py checkout, and no Microcosm tool; the
+    driver uploads and promotes the build itself, so it prints no promotion."""
 
     paths = _paths(tmp_path)
     text = cut.next_steps_text(paths, ASSEMBLED_BUILD)
@@ -456,12 +448,15 @@ def test_next_steps_text_names_py_certify_build(tmp_path):
         f"--national-build {ASSEMBLED_BUILD} --local-area-build <local-area build>"
     ) in text
     assert "from a policyengine.py checkout" in text
-    assert _promote_line(text) == f"promote: {cut.promote_command(paths)}"
+    assert "promote" not in text
     assert "tools/certify_uk" not in text
 
 
-def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
-    """A ``releases.json`` listing ``builds`` (name: withdrawn) of the release."""
+def _releases_json(
+    tmp_path: Path, builds: Mapping[str, bool], *, current: str | None = None
+) -> Path:
+    """A ``releases.json`` listing ``builds`` (name: withdrawn) of the release,
+    with ``current`` as its current build."""
 
     path = tmp_path / "releases.json"
     path.write_text(
@@ -472,7 +467,7 @@ def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
                 "releases": {
                     cut.RELEASE_ID: {
                         "role": "national",
-                        "current": None,
+                        "current": current,
                         "builds": {
                             build: {
                                 "published_at": "2026-11-26T00:00:00Z",
@@ -489,24 +484,30 @@ def _releases_json(tmp_path: Path, builds: Mapping[str, bool]) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("listed", "published"),
+    ("listed", "current", "state"),
     [
-        ({}, False),
-        ({"uk-frs-calibration-attempt-other": False}, False),
-        ({ASSEMBLED_BUILD: False}, True),
-        # A withdrawn build stays listed, and publishing it again changes nothing.
-        ({ASSEMBLED_BUILD: True}, True),
+        ({}, None, (False, False)),
+        ({"uk-frs-calibration-attempt-other": False}, None, (False, False)),
+        ({ASSEMBLED_BUILD: False}, None, (True, False)),
+        ({ASSEMBLED_BUILD: False}, ASSEMBLED_BUILD, (True, True)),
+        # A withdrawn build stays listed, and uploading it again changes nothing.
+        ({ASSEMBLED_BUILD: True}, None, (True, False)),
     ],
 )
-def test_a_build_is_published_once_releases_json_lists_it(tmp_path, listed, published):
-    record = _releases_json(tmp_path, listed)
+def test_a_build_is_uploaded_once_releases_json_lists_it(
+    tmp_path, listed, current, state
+):
+    """The upload step's done-check, and whether the upload made the build
+    current: what the release's ``releases.json`` says of the build."""
+
+    record = _releases_json(tmp_path, listed, current=current)
     requests = []
 
     def hub_download(**request):
         requests.append(request)
         return str(record)
 
-    assert cut.build_published(ASSEMBLED_BUILD, hub_download=hub_download) is published
+    assert cut.upload_state(ASSEMBLED_BUILD, hub_download=hub_download) == state
     assert requests == [
         {
             "repo_id": cut.PUBLISH_REPO,
@@ -717,6 +718,19 @@ class FakeBuild:
         self.fail = fail or set()
         #: Builds the fake publisher listed, as ``releases.json`` would.
         self.published: list[str] = []
+        #: The build the fake publisher made current, as ``releases.json``
+        #: would name it.
+        self.current: str | None = None
+        #: The run IDs the fake stage command staged the build under.
+        self.staged: list[str] = []
+        #: The verification report's groups, and whether it names a release
+        #: candidate.
+        self.build_group = "passed"
+        self.promotion_group = "passed"
+        self.release_candidate = True
+        #: The upload's exit code: 3 stands for an upload that made the build
+        #: current while the collector didn't accept its releases-record.
+        self.upload_code = 0
 
     def _report(self, **payload) -> str:
         """A gate report."""
@@ -735,17 +749,16 @@ class FakeBuild:
             "score_uk_national_candidate.py": "score",
             "validate_uk_reforms.py": "reform-validation",
             "certify_build.py": "certify",
-            "microcosm.build.release_publication": "publish",
+            "microcosm.build.build_verification": "verify",
+            "microcosm.build.build_folder_staging": "stage",
+            "microcosm.build.release_publication": "upload",
         }[tool]
-        if step == "publish" and "--preflight-only" in argv:
-            step = "publish-preflight"
         self.calls.append(step)
         self.argv[step] = argv
         self.env[step] = env
         if step in self.fail:
             return 1
-        getattr(self, step.replace("-", "_"))(log_path)
-        return 0
+        return getattr(self, step.replace("-", "_"))(log_path) or 0
 
     def spine(self, log_path):
         h5 = self.paths.spine_h5
@@ -845,11 +858,73 @@ class FakeBuild:
             )
         )
 
-    def publish_preflight(self, log_path):
-        pass
+    def verify(self, log_path):
+        """What ``microcosm-verify-release-build`` writes: the report in the
+        release folder, listed in its release manifest; exit 1 when it fails."""
 
-    def publish(self, log_path):
+        argv = self.argv["verify"]
+        checks = argv[argv.index("--checks") + 1 :] if "--checks" in argv else []
+        promotion_mode = build_verification.parse_check_group_modes(checks).promotion
+        promotion_group = "failed" if promotion_mode == "skip" else self.promotion_group
+        verdict = (
+            "passed"
+            if self.build_group == promotion_group == "passed"
+            and self.release_candidate
+            else "failed"
+        )
+        report = {
+            "release": cut.RELEASE_ID,
+            "build": ASSEMBLED_BUILD,
+            "verified_at": VERIFIED_AT,
+            "verdict": verdict,
+            "release_candidate": self.release_candidate,
+            "groups": {
+                "build": {
+                    "mode": "enforce",
+                    "verdict": self.build_group,
+                    "blocking": [],
+                },
+                "promotion": {
+                    "mode": promotion_mode,
+                    "verdict": promotion_group,
+                    "blocking": [],
+                },
+            },
+        }
+        text = json.dumps(report)
+        release_dir = self.paths.release_dir
+        (release_dir / "verification_report.json").write_text(text)
+        (release_dir / "release_manifest.json").write_text(
+            json.dumps(
+                {
+                    "release": cut.RELEASE_ID,
+                    "build": ASSEMBLED_BUILD,
+                    "artifacts": {
+                        "verification_report": {
+                            "role": "verification_report",
+                            "path": "verification_report.json",
+                            "sha256": _sha(text.encode()),
+                            "repo_id": cut.PUBLISH_REPO,
+                        }
+                    },
+                }
+            )
+        )
+        return 0 if verdict == "passed" else 1
+
+    def stage(self, log_path):
+        argv = self.argv["stage"]
+        assert "--run-id" not in argv
+        self.staged.append(f"{ASSEMBLED_BUILD}-v{VERIFIED_RUN_STAMP}")
+
+    def upload(self, log_path):
         self.published.append(ASSEMBLED_BUILD)
+        report = json.loads(
+            (self.paths.release_dir / "verification_report.json").read_text()
+        )
+        if report["verdict"] == "passed":
+            self.current = ASSEMBLED_BUILD
+        return self.upload_code
 
 
 @pytest.fixture(autouse=True)
@@ -858,6 +933,35 @@ def _recorded_reference_stands(monkeypatch):
     the Hub; it stands unless a test withdraws it."""
 
     monkeypatch.setattr(cut, "uk_cut_reference_withdrawal", lambda reference: None)
+
+
+#: When the fake verification verified the build, and the staged run ID's
+#: stamp it gives.
+VERIFIED_AT = "2026-11-26T12:00:00Z"
+VERIFIED_RUN_STAMP = "20261126T120000Z"
+
+
+@pytest.fixture
+def fake_hub(monkeypatch):
+    """The Hub as the fake stage and upload commands left it: the staged
+    bundle's report and ``releases.json``. Returns a setter for the fake."""
+
+    from microcosm.build import build_folder_staging
+
+    holder: dict[str, FakeBuild] = {}
+
+    def staged_report_state(folder, *, run_id, repository=None):
+        return "same_report" if run_id in holder["fake"].staged else "absent"
+
+    def upload_state(build, *, hub_download=None):
+        fake = holder["fake"]
+        return build in fake.published, fake.current == build
+
+    monkeypatch.setattr(
+        build_folder_staging, "staged_report_state", staged_report_state
+    )
+    monkeypatch.setattr(cut, "upload_state", upload_state)
+    return lambda fake: holder.__setitem__("fake", fake)
 
 
 def _runner(tmp_path, fake=None, *, reference=True):
@@ -949,29 +1053,284 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
     }
 
 
-def test_the_assembled_build_publishes_once_through_the_emitter(tmp_path, monkeypatch):
+def _release_steps(runner, *, checks=(), staging=True, required=False):
+    """The run's last steps, after certification, as ``all`` runs them."""
+
+    return cut.run_release_steps(
+        runner,
+        ASSEMBLED_BUILD,
+        checks=list(checks),
+        staging=staging,
+        require_collector_record=required,
+    )
+
+
+def test_all_ends_in_verify_stage_and_upload(tmp_path, monkeypatch, fake_hub, capsys):
+    """``all`` runs, after certification, ``verify``, ``stage`` and ``upload``,
+    with the builder's token, and records the outcome in its receipt; a rerun
+    finds each done."""
+
+    monkeypatch.setenv("HF_TOKEN", "hf-builder")
     runner, fake = _runner(tmp_path)
-    build = _all(runner)["build"]
-    monkeypatch.setattr(cut, "build_published", lambda name: name in fake.published)
-    cut.run_publish(runner, build, publish=True)
-    assert fake.published == [build]
-    # Once releases.json lists the build, a rerun checks it and publishes nothing.
-    cut.run_publish(runner, build, publish=True)
-    assert fake.published == [build]
-    assert fake.calls[-3:] == ["publish-preflight", "publish", "publish-preflight"]
+    fake_hub(fake)
+    _main_runs_on(monkeypatch, runner)
+
+    assert cut.main(["all", "--label", "test"]) == 0
+
+    assert fake.calls[-3:] == ["verify", "stage", "upload"]
+    verify = fake.argv["verify"]
+    paths = runner.paths
+    assert verify[:4] == [
+        "py",
+        "-m",
+        "microcosm.build.build_verification",
+        str(paths.release_dir),
+    ]
+    assert verify[verify.index("--artifact-root") + 1] == str(paths.artifacts)
+    assert "--checks" not in verify
+    assert fake.argv["stage"][:4] == [
+        "py",
+        "-m",
+        "microcosm.build.build_folder_staging",
+        str(paths.release_dir),
+    ]
+    assert "--require-collector-record" not in fake.argv["upload"]
+    for step in ("verify", "stage", "upload"):
+        assert fake.env[step]["HF_TOKEN"] == "hf-builder"
+    receipt = json.loads(paths.receipt.read_text())
+    assert receipt["build"] == ASSEMBLED_BUILD
+    assert receipt["verdict"] == "passed"
+    assert receipt["staged_run_id"] == f"{ASSEMBLED_BUILD}-v{VERIFIED_RUN_STAMP}"
+    assert receipt["uploaded"] is True
+    assert receipt["made_current"] is True
+    assert "published" not in receipt
+    state = json.loads(paths.state.read_text())["steps"]
+    assert state["verify"]["status"] == "done"
+    assert state["upload"]["status"] == "done"
+
+    # A rerun finds every step done and runs none of them again.
+    calls = len(fake.calls)
+    assert cut.main(["all", "--label", "test"]) == 0
+    assert len(fake.calls) == calls
+    assert "made current" in capsys.readouterr().out
 
 
-def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypatch):
+def _main_runs_on(monkeypatch, runner):
+    """``main`` runs ``all`` with ``runner`` and its fake tools: nothing is
+    fetched, the preflight passes, the reference is the recorded one, and the
+    stage-1 comparison has nothing to compare."""
+
+    monkeypatch.setattr(cut, "fetch_inputs", lambda *args, **kwargs: [])
+    monkeypatch.setattr(cut, "_cut_paths", lambda args: runner.paths)
+    monkeypatch.setattr(cut, "preflight", lambda args, paths: [])
+    monkeypatch.setattr(cut, "Runner", lambda **kwargs: runner)
+    monkeypatch.setattr(cut, "run_reference", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cut, "run_stage1", lambda *args, **kwargs: None)
+
+
+def test_publish_option_is_refused(capsys):
+    """Every run that finishes its build verifies, stages and uploads it, so
+    the old option is refused by name, not taken as a request to publish."""
+
+    with pytest.raises(SystemExit) as refused:
+        cut._parse(["all", "--label", "test", "--publish"])
+    assert refused.value.code == 2
+    error = capsys.readouterr().err
+    assert "--publish" in error
+    assert "uploads" in error
+
+
+@pytest.mark.parametrize(
+    ("checks", "refused"),
+    [
+        ([], False),
+        (["enforce"], False),
+        (["promotion=skip"], False),
+        (["build=enforce", "promotion=report"], False),
+        (["report"], True),
+        (["skip"], True),
+        (["build=report"], True),
+        (["build=skip", "promotion=enforce"], True),
+    ],
+)
+def test_the_checks_option_needs_an_enforcing_build_mode(checks, refused, capsys):
+    """UK builds always enforce their build checks; the promotion mode is
+    any."""
+
+    argv = ["all", "--label", "test", *(["--checks", *checks] if checks else [])]
+    if refused:
+        with pytest.raises(SystemExit):
+            cut._parse(argv)
+        assert "enforce" in capsys.readouterr().err
+    else:
+        assert cut._parse(argv).checks == checks
+
+
+def test_a_failed_build_group_is_staged_and_not_uploaded(tmp_path, fake_hub):
+    """Verification exits 1 when its report fails; the run goes on to stage
+    the build with its report, and uploads nothing."""
+
     runner, fake = _runner(tmp_path)
-    build = _all(runner)["build"]
+    fake_hub(fake)
+    fake.build_group = "failed"
+    _all(runner)
 
-    def never_asked(name):
-        raise AssertionError("a run without --publish never asks whether it published")
+    outcome = _release_steps(runner)
 
-    monkeypatch.setattr(cut, "build_published", never_asked)
-    cut.run_publish(runner, build, publish=False)
-    assert fake.calls[-1] == "publish-preflight"
-    assert fake.published == []
+    assert fake.calls[-2:] == ["verify", "stage"]
+    assert "upload" not in fake.calls
+    assert outcome == {
+        "verdict": "failed",
+        "staged_run_id": f"{ASSEMBLED_BUILD}-v{VERIFIED_RUN_STAMP}",
+        "uploaded": False,
+        "made_current": False,
+    }
+    state = json.loads(runner.paths.state.read_text())["steps"]
+    assert state["verify"] == {**state["verify"], "status": "done", "exit_code": 1}
+
+
+def test_a_failed_report_is_staged_and_not_uploaded(tmp_path, fake_hub):
+    """A report whose build group passed but names no release candidate is
+    staged and not uploaded either."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    fake.release_candidate = False
+    _all(runner)
+
+    outcome = _release_steps(runner)
+
+    assert "stage" in fake.calls and "upload" not in fake.calls
+    assert outcome["uploaded"] is False and outcome["verdict"] == "failed"
+
+
+def test_no_staging_still_uploads(tmp_path, fake_hub):
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+
+    outcome = _release_steps(runner, staging=False)
+
+    assert fake.calls[-2:] == ["verify", "upload"]
+    assert "stage" not in fake.calls
+    assert outcome["staged_run_id"] is None
+    assert outcome["uploaded"] is True and outcome["made_current"] is True
+
+
+def test_a_skipped_promotion_is_uploaded_and_not_current(tmp_path, fake_hub):
+    """``--checks promotion=skip`` reaches verification, whose report's
+    promotion group then fails: the build is uploaded and not made current."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+
+    outcome = _release_steps(runner, checks=["promotion=skip"])
+
+    verify = fake.argv["verify"]
+    assert verify[verify.index("--checks") + 1 :][:1] == ["promotion=skip"]
+    assert fake.calls[-3:] == ["verify", "stage", "upload"]
+    assert outcome["uploaded"] is True
+    assert outcome["made_current"] is False
+
+
+def test_the_stage_step_stages_under_the_default_run_id(tmp_path, fake_hub):
+    """No ``--run-id``: the bundle goes under ``<build>-v<verified_at>``, and a
+    resumed run whose bundle is staged with this report skips the step."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+
+    outcome = _release_steps(runner)
+
+    assert "--run-id" not in fake.argv["stage"]
+    assert outcome["staged_run_id"] == f"{ASSEMBLED_BUILD}-v{VERIFIED_RUN_STAMP}"
+    assert fake.staged == [outcome["staged_run_id"]]
+    _release_steps(runner)
+    assert fake.calls.count("stage") == 1
+    assert fake.calls.count("verify") == 1
+    assert fake.calls.count("upload") == 1
+
+
+def test_verification_reads_every_part_file_the_run_wrote(tmp_path, fake_hub):
+    """The national build's, certification's and the spine's part files, as
+    each step wrote them."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    paths = runner.paths
+    for part in ("national_feed", "national", "national_release"):
+        (
+            paths.build_files / f"{cut.CANDIDATE_NAME}.{part}.check_results.json"
+        ).write_text("{}")
+
+    _release_steps(runner)
+
+    verify = fake.argv["verify"]
+    given = [
+        verify[index + 1]
+        for index, word in enumerate(verify)
+        if word == "--part-results"
+    ]
+    assert given == [
+        str(paths.build_files / f"{cut.CANDIDATE_NAME}.{part}.check_results.json")
+        for part in ("calibration", "national_feed", "national", "national_release")
+    ] + [str(cut.spine_check_results(paths.spine_h5))]
+
+
+def test_an_unaccepted_releases_record_stops_a_modal_run(
+    tmp_path, monkeypatch, fake_hub, capsys
+):
+    """With ``--require-collector-record`` (a run on Modal), an upload that made
+    the build current while the collector didn't accept its releases-record
+    exits 3: the step is done, the receipt says so, and the run exits 2,
+    naming the command that resends the record from a build machine."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    fake.upload_code = 3
+    _main_runs_on(monkeypatch, runner)
+
+    code = cut.main(["all", "--label", "test", "--require-collector-record"])
+
+    assert code == 2
+    assert "--require-collector-record" in fake.argv["upload"]
+    error = capsys.readouterr().err
+    assert (
+        f"microcosm-promote-release-build {cut.PUBLISH_REPO} {cut.RELEASE_ID} "
+        f"{ASSEMBLED_BUILD}"
+    ) in error
+    state = json.loads(runner.paths.state.read_text())["steps"]
+    assert state["upload"]["status"] == "done"
+    assert state["upload"]["exit_code"] == 3
+    receipt = json.loads(runner.paths.receipt.read_text())
+    assert receipt["collector_record_accepted"] is False
+    assert receipt["uploaded"] is True and receipt["made_current"] is True
+
+
+def test_a_build_machine_run_does_not_wait_for_the_collector(tmp_path, fake_hub):
+    """Without the option the upload is given none and exit 3 is a failure of
+    the step, as any code but 0; a build machine's event queue file retries
+    a submission the collector didn't accept, and the upload command exits 0
+    then."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+
+    outcome = _release_steps(runner)
+
+    assert "--require-collector-record" not in fake.argv["upload"]
+    assert "collector_record_accepted" not in outcome
+
+    runner, fake = _runner(tmp_path / "again")
+    fake_hub(fake)
+    fake.upload_code = 3
+    _all(runner)
+    with pytest.raises(cut.CutError, match="upload exited 3"):
+        _release_steps(runner)
 
 
 @pytest.mark.parametrize(
@@ -1385,7 +1744,7 @@ def test_the_receipt_records_no_signing_key(tmp_path):
 
     runner, _ = _runner(tmp_path)
     _all(runner)
-    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "uploaded": False})
     receipt = json.loads(runner.paths.receipt.read_text())
     assert "signing_key_sha256" not in receipt
 
@@ -1433,9 +1792,10 @@ def test_a_reservation_needs_both_its_tool_and_its_caller(flags):
         cut._parse(["preflight", "--label", "t", *flags])
 
 
-def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
+def test_every_step_gets_the_hub_token(tmp_path, monkeypatch, fake_hub):
     monkeypatch.setenv("HF_TOKEN", "hf-under-test")
     runner, fake = _runner(tmp_path)
+    fake_hub(fake)
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     # Make the score step run, so its environment is seen too.
@@ -1443,6 +1803,7 @@ def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
     cut.run_score(runner)
     cut.run_reform_validation(runner)
     cut.run_certify(runner)
+    _release_steps(runner)
     assert {
         "spine",
         "national-dry-run",
@@ -1450,6 +1811,9 @@ def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
         "score",
         "reform-validation",
         "certify",
+        "verify",
+        "stage",
+        "upload",
     } <= set(fake.env)
     assert all(env["HF_TOKEN"] == "hf-under-test" for env in fake.env.values())
 
@@ -1739,7 +2103,7 @@ def test_status_says_when_the_current_build_has_moved(tmp_path):
 def test_the_receipt_records_the_reference(tmp_path):
     runner, _ = _runner(tmp_path)
     _all(runner)
-    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "uploaded": False})
     receipt = json.loads(runner.paths.receipt.read_text())
     assert receipt["reference"]["build"] == REFERENCE_BUILD
     assert "incumbent_efrs" not in receipt["inputs"]
@@ -1835,8 +2199,8 @@ def test_a_reference_withdrawn_after_certification_stops_the_cut(tmp_path, monke
     with pytest.raises(cut.CutError, match="withdrawn since the cut resolved it"):
         cut.run_certify(runner)
     with pytest.raises(cut.CutError, match="withdrawn since the cut resolved it"):
-        cut.run_publish(runner, ASSEMBLED_BUILD, publish=True)
-    assert not {"publish-preflight", "publish"} & set(fake.calls)
+        _release_steps(runner)
+    assert not {"verify", "stage", "upload"} & set(fake.calls)
 
 
 def test_a_reference_withdrawn_since_the_fetch_stops_certification(
