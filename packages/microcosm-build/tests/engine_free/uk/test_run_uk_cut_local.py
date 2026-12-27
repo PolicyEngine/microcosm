@@ -56,7 +56,10 @@ class FakeLocal:
     refused at ``national.preflight`` does, and one in ``killed`` is stopped
     from outside before it writes its Logbook row. ``build_verdict`` is the
     build group's verdict the fake verification reports, and ``current``
-    whether the fake upload made the build current.
+    whether the fake upload made the build current. With
+    ``collector_accepts`` false, the collector has no record of a build the
+    upload made current, so an upload with ``--require-collector-record``
+    exits 3, as the publisher does.
     """
 
     def __init__(
@@ -68,6 +71,7 @@ class FakeLocal:
         killed: tuple[int, ...] = (),
         build_verdict: str = "passed",
         current: bool = True,
+        collector_accepts: bool = True,
     ) -> None:
         self.paths = paths
         self.blocking = blocking or {}
@@ -75,6 +79,7 @@ class FakeLocal:
         self.killed = set(killed)
         self.build_verdict = build_verdict
         self.current = current
+        self.collector_accepts = collector_accepts
         self.calls: list[str] = []
         self.argv: dict[str, list[str]] = {}
         #: The run IDs the fake staging staged, and the builds it uploaded.
@@ -269,6 +274,12 @@ class FakeLocal:
 
     def upload(self, argv, log_path) -> int:
         self.published.append(self._build_in(Path(argv[3])))
+        if (
+            "--require-collector-record" in argv
+            and self.current
+            and not self.collector_accepts
+        ):
+            return 3
         return 0
 
 
@@ -546,7 +557,45 @@ def test_local_ends_in_verify_stage_and_upload(tmp_path, local_run):
     assert _option(upload, "--repo-id") == cut.PUBLISH_REPO
     assert _option(upload, "--artifact-root") == str(final)
     assert "--make-current" not in upload and "--promote" not in upload
+    assert "--require-collector-record" not in upload
     assert fake.published == [ATTEMPT[1]]
+
+
+def test_a_current_build_the_collector_has_no_record_of_stops_the_run(
+    tmp_path, local_run
+):
+    """With --require-collector-record, as the national command takes it: the
+    upload made the build current, but the collector has no record of it,
+    which a run on Modal can't send again once its container is gone."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, collector_accepts=False)
+
+    with pytest.raises(cut.CutError) as stopped:
+        local_run("--require-collector-record", fake=fake)
+
+    assert "--require-collector-record" in fake.argv["upload"]
+    assert fake.published == [ATTEMPT[1]]
+    message = str(stopped.value)
+    assert "collector hasn't accepted" in message
+    assert (
+        f"microcosm-promote-release-build {cut.PUBLISH_REPO} "
+        f"{cut.LOCAL_RELEASE_ID} {ATTEMPT[1]}"
+    ) in message
+    # A resumed run reads how the upload ended, and stops again.
+    fake.calls.clear()
+    with pytest.raises(cut.CutError, match="collector hasn't accepted"):
+        local_run("--require-collector-record", fake=fake)
+    assert fake.calls == []
+
+
+def test_a_current_build_with_its_collector_record_finishes(tmp_path, local_run):
+    fake = FakeLocal(_paths(tmp_path))
+
+    code, printed = local_run("--require-collector-record", fake=fake)
+
+    assert code == 0, printed
+    assert "--require-collector-record" in fake.argv["upload"]
 
 
 def test_an_upload_that_is_not_made_current_exits_5(tmp_path, local_run):
