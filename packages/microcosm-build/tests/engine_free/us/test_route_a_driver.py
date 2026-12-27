@@ -4582,6 +4582,69 @@ def test_verification_logs_each_part_file_it_does_not_find(tmp_path: Path) -> No
     assert f"verify: no part file {missing}" in log
 
 
+def test_an_unwritten_hand_off_stops_the_run(tmp_path: Path) -> None:
+    """When the hand-off record cannot be written (here, a report with no
+    promotion group), the run stops saying so instead of exiting as though
+    the record named its outcome (review round 2 of tracker task 3.1 · 6)."""
+    report = {
+        "verdict": "failed",
+        "release_candidate": False,
+        "groups": {"build": {"verdict": "passed"}},
+    }
+    result, run_root, _ = _release_stages(tmp_path, report=report)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert f"cannot write the hand-off record {run_root / 'ROUTE_A_DONE.json'}" in (
+        failed
+    )
+
+
+def test_a_build_not_uploaded_is_built_again_under_a_fresh_run_root(
+    tmp_path: Path,
+) -> None:
+    """Every build whose checks were not skipped is certified, and --rebuild
+    refuses a certified build, so the hand-off of a build that was not
+    uploaded names a fresh RUN_ROOT building on this run's base, not
+    --rebuild (review round 2 of tracker task 3.1 · 6)."""
+    result, run_root, _ = _release_stages(
+        tmp_path, report=_verification_report(build="failed")
+    )
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    advice = _done_file(run_root)["next"]
+    assert "--rebuild" not in advice
+    assert f"a fresh RUN_ROOT with BASE_FROM_RUN={run_root / 'run-abc'}" in advice
+
+
+@pytest.mark.parametrize("certified", [False, True])
+def test_the_changed_settings_advice_follows_certification(
+    tmp_path: Path, certified: bool
+) -> None:
+    """A rerun with changed release settings names --rebuild while the build
+    is not certified, and a fresh RUN_ROOT with BASE_FROM_RUN once it is,
+    since --rebuild refuses a certified build (review round 2 of tracker
+    task 3.1 · 6)."""
+    run = tmp_path / "run-abc"
+    (run / "certify-sup").mkdir(parents=True)
+    if certified:
+        (run / "certify-sup" / "ACCEPTED").write_text("returncode=0 fixture\n")
+    script = f"RUN={shlex.quote(str(run))}\nMODE=run\n"
+    script += _function("rebuild_advice")
+    script += '\nrebuild_advice\nprintf "%s\\n" "$REBUILD_ADVICE"\n'
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    advice = result.stdout.strip()
+    if certified:
+        assert "--rebuild" not in advice
+        assert f"a fresh RUN_ROOT with BASE_FROM_RUN={run}" in advice
+    else:
+        assert advice == "rerun with --rebuild to build again with these"
+
+
 def test_a_failed_release_is_certified_in_report_mode(tmp_path: Path) -> None:
     """A release stage that exited 3 (its build failed its checks) is
     certified with --checks report into the national release, verified and

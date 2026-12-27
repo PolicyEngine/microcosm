@@ -1306,6 +1306,96 @@ def test_an_unaccepted_releases_record_stops_a_modal_run(
     assert receipt["uploaded"] is True and receipt["made_current"] is True
 
 
+@pytest.mark.parametrize(
+    ("recorded", "required"),
+    [
+        # A Modal run stopped at its time limit while the upload waited for
+        # the collector, after its commit made the build current.
+        ({"status": "running", "argv": ["py"]}, True),
+        # An upload whose check after the hand-over failed.
+        ({"status": "failed", "exit_code": 1}, False),
+        # A build that releases.json lists with no upload step recorded.
+        (None, False),
+    ],
+    ids=["stopped", "failed", "not-recorded"],
+)
+def test_a_listed_build_whose_upload_did_not_finish_is_uploaded_again(
+    tmp_path, fake_hub, recorded, required
+):
+    """A resumed run counts its upload done only once the upload step
+    finished with an accepted code. A build that releases.json lists after an
+    upload that stopped or failed goes to the upload command again, which
+    checks it again and, on Modal, the collector's record of it (review round
+    2 of tracker task 3.1 · 6)."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    fake.published.append(ASSEMBLED_BUILD)
+    fake.current = ASSEMBLED_BUILD
+    if recorded is not None:
+        runner.record("upload", **recorded)
+    fake.upload_code = 3 if required else 0
+
+    outcome = _release_steps(runner, required=required)
+
+    assert "upload" in fake.calls
+    assert runner.state()["steps"]["upload"]["status"] == "done"
+    assert outcome["uploaded"] is True and outcome["made_current"] is True
+    assert ("collector_record_accepted" in outcome) is required
+
+
+def test_a_finished_upload_is_not_run_again(tmp_path, fake_hub):
+    """An upload step recorded done with a listed build is not run again, and
+    one that ended with exit 3 keeps ``collector_record_accepted: False``."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    fake.published.append(ASSEMBLED_BUILD)
+    fake.current = ASSEMBLED_BUILD
+    runner.record("upload", status="done", exit_code=3)
+
+    outcome = _release_steps(runner, required=True)
+
+    assert "upload" not in fake.calls
+    assert outcome["collector_record_accepted"] is False
+
+
+def test_an_unread_releases_record_is_refused_with_its_reason():
+    """A Hub read that fails, such as a dropped connection, stops the run with
+    the driver's refusal naming the repository's releases.json, not with a
+    traceback (review round 2 of tracker task 3.1 · 6)."""
+
+    def hub_download(**_request):
+        raise OSError("the connection dropped")
+
+    with pytest.raises(cut.CutError, match="releases.json") as raised:
+        cut.upload_state(ASSEMBLED_BUILD, hub_download=hub_download)
+    assert cut.PUBLISH_REPO in str(raised.value)
+    assert "the connection dropped" in str(raised.value)
+
+
+def test_an_unread_staged_run_is_refused_with_its_reason(tmp_path, monkeypatch):
+    """The stage step's done-check reads the staged-bundle repository; a read
+    that fails stops the run with the driver's refusal (review round 2 of
+    tracker task 3.1 · 6)."""
+
+    from microcosm.build import build_folder_staging
+
+    def staged_report_state(folder, *, run_id, repository=None):
+        raise OSError("the connection dropped")
+
+    monkeypatch.setattr(cut, "staged_run_id", lambda paths: "run-fixture")
+    monkeypatch.setattr(
+        build_folder_staging, "staged_report_state", staged_report_state
+    )
+
+    with pytest.raises(cut.CutError, match="staged/run-fixture/") as raised:
+        cut.stage_done(_paths(tmp_path))
+    assert "the connection dropped" in str(raised.value)
+
+
 def test_a_build_machine_run_does_not_wait_for_the_collector(tmp_path, fake_hub):
     """Without the option the upload is given none and exit 3 is a failure of
     the step, as any code but 0; a build machine's event queue file retries

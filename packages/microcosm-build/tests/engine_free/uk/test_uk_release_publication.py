@@ -859,10 +859,31 @@ def _publish_requiring_the_record(
             [_collector_receipt("rejected", "content_mismatch")],
             "releases-record submission is rejected (content_mismatch)",
         ),
+        (
+            [_collector_receipt("failed", "COLLECTOR_UNAVAILABLE")],
+            "releases-record submission is failed (COLLECTOR_UNAVAILABLE)",
+        ),
+        (
+            [
+                {
+                    "status": "skipped",
+                    "error_code": "COLLECTOR_DISABLED",
+                    "submissions": [],
+                }
+            ],
+            "the collector receipt (skipped) lists no releases-record submission",
+        ),
         ([_collector_receipt(None)], "lists no releases-record submission"),
         (None, "the emitter gave no collector receipt"),
     ],
-    ids=["pending", "rejected", "no-record-submission", "no-receipt"],
+    ids=[
+        "pending",
+        "rejected",
+        "failed",
+        "skipped",
+        "no-record-submission",
+        "no-receipt",
+    ],
 )
 def test_a_required_collector_record_fails_a_current_build_the_collector_lacks(
     national: Path,
