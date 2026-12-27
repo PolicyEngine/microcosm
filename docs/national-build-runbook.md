@@ -242,14 +242,16 @@ app before its entry point can refuse, so the token is attached only when
 
 ```bash
 python tools/modal_uk_cut.py --build national --commit <sha on main> --label sat24   # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build national --commit <sha> --label sat24 --run [--publish]  # paid
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build national --commit <sha> --label sat24 --run  # paid
 ```
 
 `--retry-spine`, `--retry-national`, `--re-resolve-reference` and `--checks`
 go on to the build, as on a Mac. `--checks` takes its modes in one value, as
-in `--checks 'build=enforce promotion=report'`. The launch refuses the
-local-area build's options (`--retry-local-build`, `--gate-review-date`)
-before anything starts. The container also passes `--require-collector-record`:
+in `--checks 'build=enforce promotion=report'`, on the launch and on the plan,
+which prints them in the launch. Before anything starts, the launch refuses
+`--publish`, since the build uploads every finished build itself, and the
+local-area build's options (`--retry-local-build`, `--gate-review-date`). The
+container also passes `--require-collector-record`:
 the emitter's queue of events the collector hasn't accepted yet goes with the
 container, so a build that became current before the collector accepted its
 record ends the run with exit 2. The message names the command that sends
@@ -281,8 +283,8 @@ modal volume get microcosm-uk-cuts <printed path> <local folder> \
 ```
 
 **At the end.** The volume keeps the inputs, the archives in `cache/` and
-the build until someone deletes them. Once the build is certified, and
-uploaded if you passed `--publish`:
+the build until someone deletes them. Once the build is certified and
+uploaded:
 
 1. Copy back what upload reads, the release folder and `artifacts/`, and the
    build's record: `build/`, with the checks' results and the certification
@@ -1085,8 +1087,8 @@ MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build lo
 `--retry-spine`, `--retry-local-build`, `--gate-review-date` and `--checks`
 go on to the build. Before anything starts, the launch refuses `--publish`,
 `--retry-national` and `--re-resolve-reference`, and a `--gate-review-date`
-not written as YYYY-MM-DD. As for the national build, the container passes
-`--require-collector-record`. Every later launch of a build goes in the Modal
+not written as YYYY-MM-DD. The container passes `--require-collector-record`
+to this build too. Every later launch of a build goes in the Modal
 environment of its first launch, with the same `--env <name>` if you gave
 one: each environment has its own volume.
 
@@ -1101,7 +1103,7 @@ first build and 50 minutes for the second (19 December). Modal took 2.2 to 3.9
 times a Mac's time on US stages (microcosm#1645), so expect 26 to 45 hours on
 Modal. A launch runs the build for at most 23.5 hours, so the build takes two
 or three launches, besides the stop for the review. The container costs $4.20
-an hour at Modal's list prices, at most $100.81 for one launch: expect $107 to
+an hour at Modal's list prices, at most $100.82 for one launch: expect $107 to
 $190, and at most $302 for three whole launches. The plan prints the
 container's figures.
 
@@ -1129,8 +1131,9 @@ stop there needs nothing moved.
 **The review in the middle.** When the first build fails only checks a person
 may sign ([Sign gate-only failures between
 builds](uk-dense-release-assembly-runbook-762.md#sign-gate-only-failures-between-builds-microcosm1301)),
-the build stops with exit 6. The container saves the volume, prints what to do
-next in its own log, and the launch prints it too and ends with exit 6. The
+the build stops with exit 6. The container prints what to do next in its own
+log and saves the volume, and the launch prints the same text and ends with
+exit 6. The
 review stays on a person's machine: drafting it needs their GitHub login, the
 date and their reasons, and its pull request is the review. Only someone who
 may read the UK survey files copies them back: the first build's folder holds
@@ -1146,21 +1149,30 @@ modal volume put microcosm-uk-cuts ~/microcosm-uk-review/<run>/local-signoff cut
 MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label <label> --run --gate-review-date <YYYY-MM-DD>
 ```
 
+Here `<sha>` is the sign-off's head commit (step 3).
+
 1. Copy the first build to a folder outside every git checkout: the drafter
    refuses to write into one, and nothing built from the survey files may be
    committed.
-2. Draft the review in a checkout whose `uk/checks.json` matches the first
-   build's, as the sign-off section describes, and open its pull request.
-   If the volume already holds a `local-signoff` folder from an earlier
-   review, delete it first
+2. Draft the review in a checkout of the first build's commit, which the
+   printed text names: the drafter refuses a checkout whose `uk/checks.json`
+   differs from the first build's. Commit its patch on a branch from that
+   commit and open its pull request, as
+   [The sign-off PR](uk-dense-release-assembly-runbook-762.md#sign-gate-only-failures-between-builds-microcosm1301)
+   describes. If the volume already holds a `local-signoff` folder from an
+   earlier review, delete it first
    (`modal volume rm -r microcosm-uk-cuts cuts/<run>/local-signoff`), then
    put the new one there.
-3. Once the pull request has merged, launch at its commit on `main`, with the
-   review date you gave the drafter or another in the range the draft
-   printed, and with the first launch's `--checks`: the printed launch keeps
-   them. Of the label's run folders, the build takes the one whose first
-   build's commit is the launch's commit or an ancestor of it, and goes on
-   there with the second build.
+3. Merge the pull request with a merge commit, which keeps its head commit in
+   `main`'s history. Launch at that head commit, the sign-off's head, not at
+   the merge commit: the second build reuses the first build's solve, which
+   other changes merged since could invalidate. Give the review date you gave
+   the drafter or another in the range the draft printed, and the first
+   launch's `--checks`: the printed launch keeps them. The build goes on in
+   the first build's run folder: of the label's folders, the one whose name
+   ends in its first build's commit, whose first build stopped for the
+   review and is at an ancestor of the launch's commit, and whose second
+   build hasn't started or runs at the launch's commit.
 
 **At the end.** The volume keeps the inputs, the run folder and its dense
 spine until someone deletes them. Before deleting anything, copy back the
@@ -1172,8 +1184,9 @@ run folder:
 
 ```bash
 run=cuts/<label>-<first build's sha9>
+final=local-build-2   # local-build-1 when the first build needed no review
 mkdir -p ~/microcosm-uk-work/$run
-for item in releases local-build-2 state.json; do
+for item in releases $final state.json; do
   modal volume get microcosm-uk-cuts $run/$item ~/microcosm-uk-work/$run
 done
 # once the copies match the manifest:

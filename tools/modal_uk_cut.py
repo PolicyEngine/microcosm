@@ -40,7 +40,7 @@ once the build has.
 The local-area build stops once for a person's review when its first build
 fails only checks a person may sign: it exits 6, and the container prints in
 its own log how to copy that build back, put the review's folder on the
-volume, and launch again at the commit that holds the review
+volume, and launch again at the sign-off's head commit
 (``after_review_stop``). The review stays on a person's machine: drafting it
 needs their login, the date and their reasons, and its pull request is the
 review. The launch prints what the container printed after either stop, and
@@ -62,15 +62,18 @@ keeps it::
     MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build national --commit <sha> --label sat24 --run
     MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label sat24 --run
 
-``--retry-spine`` and ``--checks`` go on to either build; ``--publish``,
+``--retry-spine`` and ``--checks`` (its values in one quoted argument, such
+as ``--checks "build=enforce promotion=report"``) go on to either build;
 ``--retry-national`` and ``--re-resolve-reference`` to the national build;
 ``--retry-local-build`` and ``--gate-review-date`` to the local-area build.
-The launch refuses an option of the other build. The build refuses to start
-an unfinished step again without its option. Both builds also get
-``--require-collector-record``: the emitter's queue of undelivered events
-goes with the container, so a build that becomes current before the collector
-has accepted the record of it ends the run with exit 2, naming the command
-that sends the record again from a person's machine.
+The launch refuses an option of the other build, and ``--publish``
+(``PUBLISH_REFUSED``): every finished build is verified, staged and uploaded.
+The build refuses to start an unfinished step again without its option. Both
+builds also get ``--require-collector-record``: the emitter's queue of
+undelivered events goes with the container, so the national build ends the
+run with exit 2 when it became current before the collector accepted the
+record of it, naming the command that sends the record again from a person's
+machine.
 
 Read a finished run's receipt (with the launch's ``--env``, if it had one)::
 
@@ -199,8 +202,8 @@ class Build(NamedTuple):
     #: ``--label`` and ``--run``; the launch refuses the others.
     launch_options: frozenset[str]
     #: Whether the build stops for a person's review of its first build
-    #: (REVIEW_STOP_EXIT_CODE); a later launch at a commit that descends from
-    #: that build's then goes on in its run folder (``run_folder``).
+    #: (REVIEW_STOP_EXIT_CODE); a launch at the review's commit then goes on
+    #: in that build's run folder (``run_folder``).
     stops_for_review: bool
 
     def hourly_usd(self) -> float:
@@ -250,7 +253,6 @@ BUILDS = {
             },
             launch_options=frozenset(
                 {
-                    "--publish",
                     "--retry-spine",
                     "--retry-national",
                     "--re-resolve-reference",
@@ -270,8 +272,8 @@ BUILDS = {
                 "local-build-1": "--retry-local-build",
                 "local-build-2": "--retry-local-build",
             },
-            # It has no --publish, and refuses --re-resolve-reference: its
-            # second build repeats the first's reference.
+            # It refuses --re-resolve-reference: its second build repeats the
+            # first's reference.
             launch_options=frozenset(
                 {
                     "--retry-spine",
@@ -293,6 +295,20 @@ KEPT_OPTIONS = ("--gate-review-date", "--checks")
 #: and the review's draft that its second build stands on.
 BUILD_1_FOLDER = "local-build-1"
 REVIEW_FOLDER = "local-signoff"
+#: The steps of the local-area build's state file that ``run_folder`` reads
+#: (``local_cut_paths`` in ``tools/run_uk_cut.py``): the first build, with its
+#: commit; the stop for the review; and the second build, with the commit it
+#: runs at.
+BUILD_1_STEP = "local-build-1"
+REVIEW_STOP_STEP = "local-signoff"
+BUILD_2_STEP = "local-build-2"
+#: Why ``--publish`` is refused by name (as Project 18's 3.1 · 6 has it).
+PUBLISH_REFUSED = (
+    "--publish is refused: a run uploads every finished build itself, after "
+    "verifying and staging it, and makes it the release's current build when "
+    "its verification report allows it; leave the option out, or pass "
+    "--checks promotion=skip to upload it without making it current."
+)
 #: Where the commands after a review stop put a run's first build and its
 #: review on the operator's machine: outside every git checkout, since the
 #: drafter refuses to write into one and the survey files must never be
@@ -689,18 +705,42 @@ def _is_ancestor(ancestor: str, descendant: str) -> bool:
     return checked.returncode == 0
 
 
-def _build_1_commit(state_path: Path) -> str | None:
-    """The commit the local-area build's state file records for its first
-    build, ``None`` without one."""
+def _state_steps(state_path: Path) -> dict:
+    """The steps a build's state file records, empty without any."""
 
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return {}
     steps = state.get("steps") if isinstance(state, dict) else None
-    record = steps.get(BUILD_1_FOLDER) if isinstance(steps, dict) else None
-    commit = record.get("commit") if isinstance(record, dict) else None
+    return steps if isinstance(steps, dict) else {}
+
+
+def _step_field(steps: Mapping, step: str, field: str) -> object:
+    record = steps.get(step)
+    return record.get(field) if isinstance(record, dict) else None
+
+
+def _build_1_commit(state_path: Path) -> str | None:
+    """The commit the local-area build's state file records for its first
+    build, ``None`` without one."""
+
+    commit = _step_field(_state_steps(state_path), BUILD_1_STEP, "commit")
     return commit if isinstance(commit, str) and SHA.match(commit) else None
+
+
+def _continued_build_1(state_path: Path, commit: str) -> str | None:
+    """The first build's commit, when a launch at ``commit`` goes on in the
+    run whose state file this is: its first build stopped for the review, and
+    its second build has not started, or runs at ``commit``. ``None``
+    otherwise."""
+
+    steps = _state_steps(state_path)
+    if not isinstance(steps.get(REVIEW_STOP_STEP), dict):
+        return None
+    if _step_field(steps, BUILD_2_STEP, "checkout_commit") not in (None, commit):
+        return None
+    return _build_1_commit(state_path)
 
 
 def run_folder(
@@ -715,13 +755,15 @@ def run_folder(
     keeps its files.
 
     The national build's is always its commit's (``build_folder``). The
-    local-area build's second build runs at a later commit, the one that holds
-    the review, in its first build's folder (``local_cut_paths`` in
-    ``tools/run_uk_cut.py``): of the label's folders, the one whose state
-    records a first build at ``commit`` or at an ancestor of it, when there
-    is exactly one; the commit's own folder otherwise, where the build itself
-    starts or refuses. ``is_ancestor`` defaults to git in the container's
-    clone (``_is_ancestor``).
+    local-area build's second build runs at a later commit, the sign-off's
+    head, in its first build's folder, as ``local_cut_paths`` in
+    ``tools/run_uk_cut.py`` finds it. Of the label's folders, it is the one
+    whose name ends in its first build's commit, whose first build stopped
+    for the review, whose second build has not started or runs at
+    ``commit`` (``_continued_build_1``), and whose first build's commit is
+    ``commit`` or an ancestor of it. With none, or with more than one, which
+    the build refuses, the commit's own folder. ``is_ancestor`` defaults to
+    git in the container's clone (``_is_ancestor``).
     """
 
     own = build_folder(work, commit, label)
@@ -733,8 +775,10 @@ def run_folder(
     matches = [
         folder
         for folder in sorted(cuts.iterdir())
-        if name.fullmatch(folder.name)
-        and (first := _build_1_commit(folder / "state.json")) is not None
+        if folder.is_dir()
+        and name.fullmatch(folder.name)
+        and (first := _continued_build_1(folder / "state.json", commit)) is not None
+        and first[:9] == folder.name[-9:]
         and (first == commit or descends(first, commit))
     ]
     return matches[0] if len(matches) == 1 else own
@@ -773,7 +817,6 @@ def launch_command(
     label: str,
     *,
     build: str,
-    publish: bool = False,
     options: Sequence[str] = (),
 ) -> str:
     """The paid launch of ``build`` of ``commit`` named ``label``."""
@@ -792,7 +835,6 @@ def launch_command(
             "--label",
             label,
             "--run",
-            *(["--publish"] if publish else []),
             *options,
         ]
     )
@@ -804,7 +846,6 @@ def how_to_go_on(
     label: str,
     *,
     build: str,
-    publish: bool = False,
     container_started_at: str | None = None,
     given_options: Sequence[str] = (),
 ) -> str:
@@ -833,7 +874,6 @@ def how_to_go_on(
         commit,
         label,
         build=build,
-        publish=publish,
         options=[*_kept_options(given_options), *restart],
     )
     stopped = (
@@ -872,16 +912,21 @@ def after_review_stop(
     """What to do after the local-area build of ``commit`` stopped for a
     person's review of its first build (REVIEW_STOP_EXIT_CODE).
 
-    Copy the first build to the operator's machine, draft the review there,
-    put its folder on the volume, and launch again at the commit on main that
-    holds the review, with a review date the operator picks in the range the
-    draft printed. That launch keeps this one's ``--checks``; its
+    Copy the first build to the operator's machine, draft the review there in
+    a checkout of the first build's commit, open its pull request from a
+    branch of that commit, put the draft on the volume, and, once the pull
+    request has merged with a merge commit, launch again at the sign-off's
+    head commit (docs/uk-dense-release-assembly-runbook-762.md, "The sign-off
+    PR"), with a review date the operator picks in the range the draft
+    printed. That launch keeps this one's ``--checks``; its
     ``--gate-review-date`` is the new review's. The commands name the run
-    folder the build used (``run_folder``), which a launch at a later commit
-    shares with the first build.
+    folder the build used (``run_folder``), which a launch at the sign-off's
+    head shares with the first build.
     """
 
-    run = run_folder(BUILDS["local"], work, commit, label).name
+    folder = run_folder(BUILDS["local"], work, commit, label)
+    run = folder.name
+    first = _build_1_commit(folder / "state.json") or commit
     review = f"{OPERATOR_REVIEW_FOLDER}/{run}"
     build_1 = f"{review}/{BUILD_1_FOLDER}"
     signoff = f"{review}/{REVIEW_FOLDER}"
@@ -906,11 +951,11 @@ def after_review_stop(
             "1. Copy the first build to your machine, outside every git checkout:",
             f"  mkdir -p {review}",
             f"  modal volume get {VOLUME_NAME} {on_volume}/{BUILD_1_FOLDER} {review}",
-            "2. Draft the review with these folders, in a checkout whose "
-            "uk/checks.json matches the first build's (the drafter refuses "
-            "another), and open its pull request "
-            '(docs/national-build-runbook.md, "The UK local-area build on '
-            'Modal"):',
+            "2. In a checkout of the first build's commit, "
+            f"{first}, draft the review with these folders, then commit "
+            "its patch on a branch from that commit and open its pull request "
+            '(docs/uk-dense-release-assembly-runbook-762.md, "The sign-off '
+            'PR"):',
             "  uv run --no-sync python tools/draft_uk_dense_signoff.py "
             f"--run-dir {build_1} --approved-by <login> --approved-on "
             f"<YYYY-MM-DD> --gate-clock <review date> --out {signoff}",
@@ -918,9 +963,11 @@ def after_review_stop(
             f"review left there, if any (modal volume rm -r {VOLUME_NAME} "
             f"{on_volume}/{REVIEW_FOLDER}):",
             f"  modal volume put {VOLUME_NAME} {signoff} {on_volume}/{REVIEW_FOLDER}",
-            "3. Once the pull request has merged, launch again at its commit on "
-            "main, with the review date you gave the drafter, or another in "
-            "the range the draft printed:",
+            "3. Merge the pull request with a merge commit, which keeps its "
+            "head commit in main's history. Then launch again at that head "
+            "commit, the sign-off's head, not at the merge commit, with the "
+            "review date you gave the drafter, or another in the range the "
+            "draft printed:",
             f"  {launch}",
         ]
     )
@@ -942,7 +989,7 @@ def _container_options(build: Build) -> dict:
 
 
 def _build_in_container(
-    build: str, commit: str, label: str, *, publish: bool, extra: Sequence[str]
+    build: str, commit: str, label: str, extra: Sequence[str]
 ) -> tuple[int, str | None]:
     """Clone at ``commit``, sync, check the volume, and run ``build`` with its
     state on the volume for at most BUILD_TIME_LIMIT_SECONDS.
@@ -993,8 +1040,6 @@ def _build_in_container(
         "--require-collector-record",
         *extra,
     ]
-    if publish:
-        argv.append("--publish")
     told = None
     try:
         code = _run_build(argv, env, deadline)
@@ -1004,7 +1049,6 @@ def _build_in_container(
                 commit,
                 label,
                 build=build,
-                publish=publish,
                 container_started_at=started_at,
                 given_options=extra,
             )
@@ -1022,13 +1066,11 @@ SECRETS = _secrets()
 
 
 @app.function(**_container_options(BUILDS["national"]))
-def cut(
-    commit: str, label: str, publish: bool, extra: list[str]
-) -> tuple[int, str | None]:
+def cut(commit: str, label: str, extra: list[str]) -> tuple[int, str | None]:
     """The national build, ``tools/run_uk_cut.py all``
     (``_build_in_container``)."""
 
-    return _build_in_container("national", commit, label, publish=publish, extra=extra)
+    return _build_in_container("national", commit, label, extra)
 
 
 @app.function(**_container_options(BUILDS["local"]))
@@ -1036,7 +1078,7 @@ def cut_local(commit: str, label: str, extra: list[str]) -> tuple[int, str | Non
     """The local-area build, ``tools/run_uk_cut.py local``
     (``_build_in_container``)."""
 
-    return _build_in_container("local", commit, label, publish=False, extra=extra)
+    return _build_in_container("local", commit, label, extra)
 
 
 def container_summary(build: str) -> str:
@@ -1086,7 +1128,7 @@ def refuse_other_builds_options(build: str, given: Iterable[str]) -> None:
         )
 
 
-def plan(commit: str, label: str, *, build: str, publish: bool = False) -> list[str]:
+def plan(commit: str, label: str, *, build: str) -> list[str]:
     """Check a build's commit and label, print the plan, and name missing
     credentials.
 
@@ -1125,7 +1167,7 @@ def plan(commit: str, label: str, *, build: str, publish: bool = False) -> list[
     missing = [] if os.environ.get(CREDENTIAL) else [CREDENTIAL]
     print(
         f"{entry.name} build (tools/run_uk_cut.py {entry.command}) of {label} at "
-        f"{commit[:9]} on Modal; publish={publish}; "
+        f"{commit[:9]} on Modal; "
         f"work dir {VOLUME_NAME}:{WORK}; emitter microcosm-emitter>={image_minimum}; "
         f"missing credentials: {missing or 'none'}"
     )
@@ -1177,6 +1219,8 @@ def main(
                 else ""
             )
         )
+    if publish:
+        raise SystemExit(PUBLISH_REFUSED + " Nothing was built.")
     flags = [
         option
         for option, given in (
@@ -1195,12 +1239,10 @@ def main(
         )
         if given
     ]
-    refuse_other_builds_options(
-        build, [*(["--publish"] if publish else []), *flags, *valued]
-    )
+    refuse_other_builds_options(build, [*flags, *valued])
     if gate_review_date:
         _review_date(gate_review_date)
-    missing = plan(commit, label, build=build, publish=publish)
+    missing = plan(commit, label, build=build)
     if missing:
         raise SystemExit(
             f"give {', '.join(missing)} to this command (VAR=… modal run …), "
@@ -1214,7 +1256,7 @@ def main(
     if build == "local":
         code, told = cut_local.remote(commit, label, extra)
     else:
-        code, told = cut.remote(commit, label, publish, extra)
+        code, told = cut.remote(commit, label, extra)
     if told is not None:
         print(told, flush=True)
     raise SystemExit(code)
@@ -1225,17 +1267,22 @@ if __name__ == "__main__":
     parser.add_argument("--build", required=True, choices=sorted(BUILDS))
     parser.add_argument("--commit", required=True)
     parser.add_argument("--label", required=True)
-    parser.add_argument("--publish", action="store_true")
+    parser.add_argument(
+        "--checks",
+        default="",
+        help="tools/run_uk_cut.py's --checks values, in one quoted argument",
+    )
+    parser.add_argument("--publish", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
     if options.publish:
-        refuse_other_builds_options(options.build, ["--publish"])
-    plan(options.commit, options.label, build=options.build, publish=options.publish)
+        parser.error(PUBLISH_REFUSED)
+    plan(options.commit, options.label, build=options.build)
     print(
         "Plan only. To build (paid): "
         + launch_command(
             options.commit,
             options.label,
             build=options.build,
-            publish=options.publish,
+            options=["--checks", options.checks] if options.checks else [],
         )
     )
