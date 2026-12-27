@@ -1,0 +1,45 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  standin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [{"name": "level-dec", "of": "level dec"}, {"name": "level-n1", "of": "level n1"}, {"name": "level-don", "of": "level don"}, {"name": "high-dec", "of": "high dec"}, {"name": "high-n1", "of": "high n1"}, {"name": "high-don", "of": "high don"}, {"name": "state-dec", "of": "state dec"}, {"name": "state-n1", "of": "state n1"}, {"name": "state-don", "of": "state don"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1671db23e9be4385b6fbdf8463066ae32ede49d2
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: surface
+          path: ${{ runner.temp }}/given/surface
+          run-id: 52053833166
+          github-token: ${{ github.token }}
+      - run: bash .github/us-read/run.sh standin ${{ matrix.part.of }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-standin-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 30
