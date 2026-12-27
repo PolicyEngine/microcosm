@@ -1951,6 +1951,7 @@ def _after_the_dense_release(
             "check_sparse_target_loss_multipliers",
             "link_target_frame",
             "dry_run_outcome",
+            "sparse_settings",
         ],
     )
     script += (
@@ -2113,10 +2114,11 @@ def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> Non
     # the real run, hashes them as before.
     real_run = source[source.index("# Real run.") :]
     calls = [line for line in real_run.splitlines() if line.strip() == "verify_inputs"]
-    assert calls == ["  verify_inputs", "  verify_inputs", "    verify_inputs"]
+    assert calls == ["  verify_inputs", "  verify_inputs", "      verify_inputs"]
     sparse = source.index("# --- 6c. The sparse national build")
     assert (
-        source.index('  if [ "$CERTIFY_ONLY" = 1 ]; then\n    verify_inputs\n') > sparse
+        source.index('    if [ "$CERTIFY_ONLY" = 1 ]; then\n      verify_inputs\n')
+        > sparse
     )
 
 
