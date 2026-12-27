@@ -1,0 +1,94 @@
+name: US file reader (test copy)
+
+# Test-only branches named us-read-*: read one public file. Never merged.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "4"
+
+jobs:
+  score:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [{"name": "d00", "run": "52129798309", "blocks": "0 1"}, {"name": "d02", "run": "52129798309", "blocks": "2 3"}, {"name": "d04", "run": "52129798309", "blocks": "4 5"}, {"name": "d06", "run": "52129798309", "blocks": "6 7"}, {"name": "d08", "run": "52129798309", "blocks": "8 9"}, {"name": "d10", "run": "52129798309", "blocks": "10 11"}, {"name": "d12", "run": "52129798309", "blocks": "12 13"}, {"name": "d14", "run": "52129798309", "blocks": "14 15"}, {"name": "d16", "run": "52129798309", "blocks": "16 17"}, {"name": "d18", "run": "52129798309", "blocks": "18 19"}, {"name": "d20", "run": "52129798309", "blocks": "20 21"}, {"name": "d22", "run": "52129798309", "blocks": "22 23"}, {"name": "d24", "run": "52129798309", "blocks": "24 25"}, {"name": "d26", "run": "52129798309", "blocks": "26 27"}, {"name": "d28", "run": "52129798309", "blocks": "28 29"}, {"name": "d30", "run": "52129798309", "blocks": "30 31"}, {"name": "d32", "run": "52129798309", "blocks": "32 33"}, {"name": "d34", "run": "52129798309", "blocks": "34 35"}, {"name": "d36", "run": "52129798309", "blocks": "36 37"}, {"name": "d38", "run": "52129798309", "blocks": "38 39"}, {"name": "d40", "run": "52129798309", "blocks": "40 41"}, {"name": "d42", "run": "52129798309", "blocks": "42 43"}, {"name": "d44", "run": "52129798309", "blocks": "44 45"}, {"name": "d46", "run": "52129798309", "blocks": "46 47"}, {"name": "d48", "run": "52129798309", "blocks": "48 49"}, {"name": "d50", "run": "52129798309", "blocks": "50 51"}, {"name": "d52", "run": "52129798309", "blocks": "52 53"}, {"name": "d54", "run": "52129798309", "blocks": "54 55"}, {"name": "d56", "run": "52129798309", "blocks": "56 57"}, {"name": "d58", "run": "52129798309", "blocks": "58 59"}, {"name": "d60", "run": "52129798309", "blocks": "60 61"}, {"name": "d62", "run": "52129798309", "blocks": "62 63"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: blocks
+          path: ${{ runner.temp }}/blocks
+          run-id: ${{ matrix.part.run }}
+          github-token: ${{ github.token }}
+      - run: bash .github/us-read/score.sh ${{ matrix.part.blocks }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cash-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 3
+
+  solve:
+    needs: score
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [{"name": "tanf-target-dec", "of": "tanf-target dec"}, {"name": "tanf-draw-dec", "of": "tanf-draw dec"}, {"name": "tanf-draw-level-dec", "of": "tanf-draw-level dec"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1671db23e9be4385b6fbdf8463066ae32ede49d2
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: cd tree && uv sync --quiet --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: surface
+          path: ${{ runner.temp }}/given/surface
+          run-id: 52053833166
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: traits-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/given/traits
+          run-id: 52158694295
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cash-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/given/tanf
+      - run: bash .github/us-read/run.sh ${{ matrix.part.of }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-${{ matrix.part.name }}
+          path: ${{ runner.temp }}/sealed/
+          retention-days: 30
