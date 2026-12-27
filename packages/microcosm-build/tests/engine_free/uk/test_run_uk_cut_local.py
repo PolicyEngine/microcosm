@@ -1,0 +1,1008 @@
+"""``run_uk_cut.py local``: the UK local-area build from its inputs to upload.
+
+Every tool the command runs is replaced by :class:`FakeLocal` on the
+``Runner.execute`` seam, which writes what each tool writes; the reference
+comes from the stand-in Hub. Nothing here builds anything.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from tools import draft_uk_dense_signoff as drafter
+from tools import run_uk_cut as cut
+
+LABEL = "test"
+COMMIT = "a" * 40
+LATER_COMMIT = "b" * 40
+REFERENCE_BUILD = "uk-local-candidate-f100-s42-20261201T000000Z-0123abcd"
+#: Each fake build's attempt ID and Logbook row digest, by build number.
+ATTEMPT = {
+    1: "uk-local-candidate-f100-s42-20261227T000000Z-aaaa1111",
+    2: "uk-local-candidate-f100-s42-20261228T000000Z-bbbb2222",
+}
+ROW = {1: "1" * 64, 2: "2" * 64}
+#: The verification time the fake verification records, as the run ID shows it.
+VERIFIED_AT = "20261228T120000Z"
+REVIEW_DATE = "2026-12-27"
+GATE_CLOCK = "2026-12-28"
+STEM = cut.LOCAL_CANDIDATE_NAME
+PARTS = ("calibration", "national", "local", "local_diagnostic")
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _option(argv: list[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def _build_number(folder: Path) -> int:
+    return int(folder.name.rsplit("-", 1)[-1])
+
+
+class FakeLocal:
+    """Stands in for every tool ``local`` runs: writes what each one writes.
+
+    ``blocking`` holds each build's blocking check failures, by build number;
+    a build in ``no_report`` stops before its full gate report, as one
+    refused at ``national.preflight`` does. ``build_verdict`` is the build
+    group's verdict the fake verification reports, and ``current`` whether
+    the fake upload made the build current.
+    """
+
+    def __init__(
+        self,
+        paths: cut.CutPaths,
+        *,
+        blocking: dict[int, list[str]] | None = None,
+        no_report: tuple[int, ...] = (),
+        build_verdict: str = "passed",
+        current: bool = True,
+    ) -> None:
+        self.paths = paths
+        self.blocking = blocking or {}
+        self.no_report = set(no_report)
+        self.build_verdict = build_verdict
+        self.current = current
+        self.calls: list[str] = []
+        self.argv: dict[str, list[str]] = {}
+        #: The run IDs the fake staging staged, and the builds it uploaded.
+        self.staged: set[str] = set()
+        self.published: list[str] = []
+
+    def __call__(
+        self, argv: list[str], cwd: Path, log_path: Path, env: dict[str, str]
+    ) -> int:
+        tool = argv[2] if argv[1] == "-m" else Path(argv[1]).name
+        if tool == "build_uk_full.py":
+            step = f"local-build-{_build_number(Path(_option(argv, '--out')))}"
+        elif tool == "preflight_uk_local_release_candidate.py":
+            step = (
+                "local-env-preflight"
+                if "--env" in argv
+                else "local-candidate-preflight"
+            )
+        else:
+            step = {
+                "build_uk_oa_ladder_artifact.py": "ladder",
+                "build_uk_frs_spine.py": "dense-spine",
+                "draft_uk_dense_signoff.py": "local-signoff-verify",
+                "assemble_uk_dense_release_dir.py": "local-assembly",
+                "microcosm.build.build_verification": "verify",
+                "microcosm.build.build_folder_staging": "stage",
+                "microcosm.build.release_publication": "upload",
+            }[tool]
+        self.calls.append(step)
+        self.argv[step] = argv
+        if step.startswith("local-build-"):
+            return self.local_build(argv)
+        return getattr(self, step.replace("-", "_"))(argv, log_path)
+
+    def ladder(self, argv, log_path) -> int:
+        out = Path(_option(argv, "--out"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"ladder")
+        out.with_suffix(".summary.json").write_text(
+            json.dumps({"output_sha256": _sha(b"ladder")})
+        )
+        return 0
+
+    def dense_spine(self, argv, log_path) -> int:
+        h5 = Path(_option(argv, "--spine-h5"))
+        h5.write_bytes(b"dense spine")
+        h5.with_name(h5.name + ".sha256").write_text(
+            f"{_sha(b'dense spine')}  {h5.name}\n"
+        )
+        h5.with_suffix(".build.json").write_text("{}")
+        h5.with_suffix(".spine_gates.json").write_text("{}")
+        h5.with_suffix(".spine.check_results.json").write_text(
+            json.dumps(
+                {"parts": [{"part": "spine", "finished": True, "stopped_at": None}]}
+            )
+        )
+        return 0
+
+    def local_env_preflight(self, argv, log_path) -> int:
+        return 0
+
+    def local_build(self, argv) -> int:
+        out = Path(_option(argv, "--out"))
+        number = _build_number(out)
+        # The command never builds into a stopped attempt's folder.
+        assert not out.exists() or not any(out.iterdir()), out
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "build.json").write_text("{}")
+        spool = out / "logbook-spool"
+        spool.mkdir()
+        (spool / f"{ROW[number]}.json").write_text(
+            json.dumps({"row_digest": ROW[number], "build_id": ATTEMPT[number]})
+        )
+        if number in self.no_report:
+            return 1
+        blocking = list(self.blocking.get(number, ()))
+        (out / cut.LOCAL_GATE_REPORT_NAME).write_text(
+            json.dumps(
+                {
+                    "enforcement": {
+                        "enforced_blocking": blocking,
+                        "unenforced_release_failures": [],
+                    }
+                }
+            )
+        )
+        dataset = out / f"{STEM}.h5"
+        dataset.write_bytes(f"local build {number}".encode())
+        for part in PARTS:
+            (out / f"{STEM}.{part}.check_results.json").write_text("{}")
+        (out / "rowwise_candidate_manifest.json").write_text(
+            json.dumps(
+                {
+                    "outputs": {
+                        "dataset": {
+                            "path": str(dataset),
+                            "sha256": _sha(dataset.read_bytes()),
+                        }
+                    }
+                }
+            )
+        )
+        return 1 if blocking else 0
+
+    def local_signoff_verify(self, argv, log_path) -> int:
+        out = Path(_option(argv, "--out"))
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "signoff_verify.json").write_text(
+            json.dumps({"ok": True, "build_2": {"run_dir": _option(argv, "--verify")}})
+        )
+        return 0
+
+    def local_candidate_preflight(self, argv, log_path) -> int:
+        candidate = Path(_option(argv, "--candidate-dir"))
+        (candidate / "local_release.check_results.json").write_text("{}")
+        return 0
+
+    def local_assembly(self, argv, log_path) -> int:
+        candidate = Path(_option(argv, "--candidate-dir"))
+        release_dir = Path(_option(argv, "--out-dir")) / cut.LOCAL_RELEASE_ID
+        release_dir.mkdir(parents=True)
+        (release_dir / "release_manifest.json").write_text("{}")
+        log_path.write_text(
+            "assembling...\n"
+            + json.dumps(
+                {
+                    "release_id": cut.LOCAL_RELEASE_ID,
+                    "release": cut.LOCAL_RELEASE_ID,
+                    "build": ATTEMPT[_build_number(candidate)],
+                    "release_dir": str(release_dir),
+                    "dataset": {
+                        "path": str(candidate / "microcosm_uk_2024_25_dense.h5"),
+                        "sha256": "f" * 64,
+                    },
+                    "warnings": [],
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    def _build_in(self, release_dir: Path) -> str:
+        summary = json.loads(self.paths.local_assembly_summary.read_text())
+        assert Path(summary["release_dir"]) == release_dir
+        return summary["build"]
+
+    def verify(self, argv, log_path) -> int:
+        release_dir = Path(argv[3])
+        passed = self.build_verdict == "passed"
+        (release_dir / "verification_report.json").write_text(
+            json.dumps(
+                {
+                    "release": cut.LOCAL_RELEASE_ID,
+                    "build": self._build_in(release_dir),
+                    "verified_at": "2026-12-28T12:00:00Z",
+                    "verdict": "passed" if passed else "failed",
+                    "release_candidate": True,
+                    "groups": {
+                        "build": {"verdict": self.build_verdict},
+                        "promotion": {"verdict": "passed"},
+                    },
+                }
+            )
+        )
+        return 0 if passed else 1
+
+    def stage(self, argv, log_path) -> int:
+        self.staged.add(f"{self._build_in(Path(argv[3]))}-v{VERIFIED_AT}")
+        return 0
+
+    def upload(self, argv, log_path) -> int:
+        build = self._build_in(Path(argv[3]))
+        self.published.append(build)
+        log_path.write_text(
+            json.dumps({"build": build, "published": True, "current": self.current})
+        )
+        return 0
+
+
+def _stub_evidence(reference, h5_path, output_dir):
+    from test_support.microcosm_build.uk_cut_reference import stub_reference_evidence
+
+    return stub_reference_evidence(reference, h5_path, output_dir)
+
+
+def _dense_reference_hub(tmp_path):
+    """The stand-in Hub, whose UK local-area release's current build is
+    :data:`REFERENCE_BUILD`."""
+
+    from test_support.microcosm_build.uk_cut_reference import (
+        UK_DENSE_RELEASE,
+        UKReferenceHub,
+    )
+
+    hub = UKReferenceHub(tmp_path / "hub-root")
+    hub.publish(UK_DENSE_RELEASE, REFERENCE_BUILD, dataset=b"current local build")
+    return hub
+
+
+def _paths(tmp_path: Path, commit: str = COMMIT) -> cut.CutPaths:
+    return cut.CutPaths(tmp_path / "work", LABEL, commit)
+
+
+@pytest.fixture
+def local_run(tmp_path, monkeypatch, capsys):
+    """Run ``local`` on the fake tools: ``local_run(*options, fake=...)``
+    returns the exit code and what the command printed.
+
+    The preflight passes; the staging and upload done-checks read the fake's
+    own record of what it staged and uploaded.
+    """
+
+    hub = _dense_reference_hub(tmp_path)
+    sources = {source.key: source for source in cut.load_input_sources()}
+    fakes: list[FakeLocal] = []
+    monkeypatch.setattr(cut, "local_preflight", lambda args, paths: [])
+
+    def default_run_id(folder):
+        report = json.loads((Path(folder) / "verification_report.json").read_text())
+        return f"{report['build']}-v{VERIFIED_AT}"
+
+    monkeypatch.setattr(cut, "_default_staged_run_id", default_run_id)
+    monkeypatch.setattr(
+        cut,
+        "_staged_report_state",
+        lambda folder, *, run_id: (
+            "same_report" if run_id in fakes[-1].staged else "absent"
+        ),
+    )
+    monkeypatch.setattr(
+        cut,
+        "build_published",
+        lambda build, *, release, hub_download=None: build in fakes[-1].published,
+    )
+
+    def run(*options, fake: FakeLocal, paths: cut.CutPaths | None = None):
+        fakes.append(fake)
+        paths = fake.paths if paths is None else paths
+        args = cut._parse(
+            [
+                "local",
+                "--label",
+                LABEL,
+                "--work-dir",
+                str(paths.work_dir),
+                *options,
+            ]
+        )
+        runner = cut.Runner(
+            paths=paths,
+            sources=sources,
+            python="py",
+            execute=fake,
+            log=lambda _: None,
+        )
+        capsys.readouterr()
+        code = cut.local_command(
+            args,
+            paths,
+            sources,
+            runner=runner,
+            hub_download=hub,
+            write_evidence=_stub_evidence,
+        )
+        captured = capsys.readouterr()
+        return code, captured.out + captured.err
+
+    run.hub = hub
+    return run
+
+
+def _write_signoff_receipt(
+    paths: cut.CutPaths,
+    *,
+    registers: dict | None = None,
+    signable: bool = True,
+    full_gate_report: str | None = None,
+) -> Path:
+    """A draft receipt in the run folder's sign-off folder, as the drafter
+    writes it from build 1."""
+
+    report = paths.local_build(1) / cut.LOCAL_GATE_REPORT_NAME
+    receipt = paths.local_signoff / "signoff_draft.json"
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    receipt.write_text(
+        json.dumps(
+            {
+                "schema": "microcosm.uk.dense-signoff-draft.v1",
+                "build_1": {
+                    "run_dir": str(paths.local_build(1)),
+                    "attempt_id": ATTEMPT[1],
+                    "sha256": {
+                        "full_gate_report": full_gate_report
+                        or _sha(report.read_bytes())
+                    },
+                },
+                "window": {"gate_clock": GATE_CLOCK},
+                "gate_clock_range": [REVIEW_DATE, None],
+                "signable": signable,
+                "registers": registers or {},
+            }
+        )
+    )
+    return receipt
+
+
+def _committed_key(gate_id: str) -> str:
+    """An entry this checkout's register for ``gate_id`` holds."""
+
+    spec = next(spec for spec in drafter.REGISTERS if spec.gate_id == gate_id)
+    return next(iter(json.loads(spec.path.read_text())[spec.block]))
+
+
+def _empty_register() -> dict:
+    return {"add": [], "renew": [], "remove": [], "rescope": []}
+
+
+# --------------------------------------------------------------------------- #
+# Every step, in order, each once                                              #
+# --------------------------------------------------------------------------- #
+
+WITHOUT_A_SIGNOFF = [
+    "ladder",
+    "dense-spine",
+    "local-env-preflight",
+    "local-build-1",
+    "local-candidate-preflight",
+    "local-assembly",
+    "verify",
+    "stage",
+    "upload",
+]
+
+
+def test_local_runs_every_step_in_order_without_a_signoff(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths)
+
+    code, printed = local_run("--review-date", REVIEW_DATE, fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == WITHOUT_A_SIGNOFF
+    # The reference is the UK local-area release's current build, kept in
+    # the run folder.
+    assert cut.reference_done(paths, release=cut.LOCAL_RELEASE_ID)[0]
+    build_1 = fake.argv["local-build-1"]
+    assert build_1[:2] == ["py", str(cut.REPO_ROOT / "tools/build_uk_full.py")]
+    assert _option(build_1, "--release-role") == "dense"
+    assert "--release-candidate" in build_1
+    assert _option(build_1, "--input-h5") == str(paths.dense_spine_h5)
+    assert _option(build_1, "--input-sha256") == _sha(b"dense spine")
+    assert _option(build_1, "--ladder") == str(paths.ladder)
+    assert _option(build_1, "--ladder-sha256") == _sha(b"ladder")
+    assert _option(build_1, "--seed") == "42"
+    assert _option(build_1, "--input-mass-reference") == str(
+        paths.local_reference_dir / "input_mass_reference.json"
+    )
+    assert _option(build_1, "--reference-surface") == str(
+        paths.local_reference_dir / "reference_surface.json"
+    )
+    assert _option(build_1, "--review-date") == REVIEW_DATE
+    assert _option(build_1, "--graph-store") == str(paths.local_graph_store)
+    assert _option(build_1, "--out") == str(paths.local_build(1))
+    for flag in (
+        "--spine-support-ew",
+        "--spine-support-scotland",
+        "--spine-support-ni",
+    ):
+        assert Path(_option(build_1, flag)).parent == (
+            paths.inputs / cut.CONDITIONED_SUPPORTS_DIRECTORY
+        )
+    for flag in ("--gate-review-date", "--require-solve-reuse"):
+        assert flag not in build_1
+    ladder = fake.argv["ladder"]
+    assert _option(ladder, "--out") == str(paths.ladder)
+    assert _option(ladder, "--cache-dir") == str(
+        paths.work_dir / "cache" / "uk-geography"
+    )
+    environment = fake.argv["local-env-preflight"]
+    assert _option(environment, "--pins") == str(paths.local_pins)
+    pins = dict(token.split("=", 1) for token in paths.local_pins.read_text().split())
+    assert pins["spine"] == _sha(b"dense spine")
+    assert pins["ladder"] == _sha(b"ladder")
+    assert _option(fake.argv["local-candidate-preflight"], "--candidate-dir") == str(
+        paths.local_build(1)
+    )
+    assembly = fake.argv["local-assembly"]
+    assert _option(assembly, "--candidate-dir") == str(paths.local_build(1))
+    assert _option(assembly, "--spine-h5") == str(paths.dense_spine_h5)
+    assert _option(assembly, "--out-dir") == str(paths.cut / "releases")
+    state = json.loads(paths.state.read_text())["steps"]["local-build-1"]
+    assert state["commit"] == COMMIT
+    assert state["review_date"] == REVIEW_DATE
+
+
+def test_each_step_is_skipped_when_done(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths)
+    assert local_run(fake=fake)[0] == 0
+    fake.calls.clear()
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == []
+
+
+def test_local_ends_in_verify_stage_and_upload(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths)
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    release_dir = paths.local_release_dir
+    final = paths.local_build(1)
+    verify = fake.argv["verify"]
+    assert verify[:4] == [
+        "py",
+        "-m",
+        "microcosm.build.build_verification",
+        str(release_dir),
+    ]
+    assert _option(verify, "--artifact-root") == str(final)
+    parts = [
+        Path(verify[index + 1])
+        for index, flag in enumerate(verify)
+        if flag == "--part-results"
+    ]
+    assert parts == [
+        *(final / f"{STEM}.{part}.check_results.json" for part in PARTS),
+        final / "local_release.check_results.json",
+        paths.dense_spine_h5.with_suffix(".spine.check_results.json"),
+    ]
+    stage = fake.argv["stage"]
+    assert stage[:4] == [
+        "py",
+        "-m",
+        "microcosm.build.build_folder_staging",
+        str(release_dir),
+    ]
+    assert _option(stage, "--artifact-root") == str(final)
+    upload = fake.argv["upload"]
+    assert upload[:4] == ["py", "-m", cut.PUBLISHER_MODULE, str(release_dir)]
+    assert _option(upload, "--repo-id") == cut.PUBLISH_REPO
+    assert _option(upload, "--artifact-root") == str(final)
+    assert "--make-current" not in upload and "--promote" not in upload
+    assert fake.published == [ATTEMPT[1]]
+
+
+def test_an_upload_that_is_not_made_current_exits_5(tmp_path, local_run):
+    fake = FakeLocal(_paths(tmp_path), current=False)
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 5, printed
+    assert fake.published == [ATTEMPT[1]]
+
+
+def test_a_failed_local_report_is_staged_and_not_uploaded(tmp_path, local_run):
+    fake = FakeLocal(_paths(tmp_path), build_verdict="failed")
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 3, printed
+    assert fake.calls[-2:] == ["verify", "stage"]
+    assert "upload" not in fake.calls and fake.published == []
+
+
+def test_the_local_stage_step_stages_under_the_default_run_id(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths)
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    assert "--run-id" not in fake.argv["stage"]
+    run_id = f"{ATTEMPT[1]}-v{VERIFIED_AT}"
+    assert fake.staged == {run_id}
+    state = json.loads(paths.state.read_text())["steps"]["stage"]
+    assert state["staged_run_id"] == run_id
+
+
+def test_no_staging_skips_only_the_stage_step(tmp_path, local_run):
+    fake = FakeLocal(_paths(tmp_path))
+
+    code, printed = local_run("--no-staging", fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == [step for step in WITHOUT_A_SIGNOFF if step != "stage"]
+
+
+def test_checks_reach_the_verification(tmp_path, local_run):
+    fake = FakeLocal(_paths(tmp_path))
+
+    code, printed = local_run("--checks", "promotion=report", fake=fake)
+
+    assert code == 0, printed
+    verify = fake.argv["verify"]
+    assert verify[verify.index("--checks") :][:2] == ["--checks", "promotion=report"]
+
+
+def test_a_build_mode_other_than_enforce_is_refused():
+    with pytest.raises(SystemExit):
+        cut._parse(["local", "--label", LABEL, "--checks", "report"])
+
+
+# --------------------------------------------------------------------------- #
+# The sign-off between the two builds                                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_signable_failures_stop_for_the_signoff(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit", "uk_target_fit"]})
+
+    code, printed = local_run(fake=fake)
+
+    assert code == cut.SIGNOFF_EXIT_CODE == 6, printed
+    assert fake.calls == WITHOUT_A_SIGNOFF[:4]
+    assert "tools/draft_uk_dense_signoff.py" in printed
+    assert f"--run-dir {paths.local_build(1)}" in printed
+    assert f"--out {paths.local_signoff}" in printed
+    assert "uk_local_target_fit" in printed and "uk_target_fit" in printed
+
+
+def test_unsignable_failures_stop_the_build(tmp_path, local_run):
+    fake = FakeLocal(
+        _paths(tmp_path),
+        blocking={1: ["uk_local_target_fit", "uk_local_weight_ratio"]},
+    )
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 1, printed
+    assert fake.calls == WITHOUT_A_SIGNOFF[:4]
+    assert "uk_local_weight_ratio" in printed
+    assert "draft_uk_dense_signoff.py" not in printed
+
+
+def test_a_build_1_without_its_gate_report_stops_with_exit_1(tmp_path, local_run):
+    fake = FakeLocal(_paths(tmp_path), no_report=(1,))
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 1, printed
+    assert fake.calls == WITHOUT_A_SIGNOFF[:4]
+    assert cut.LOCAL_GATE_REPORT_NAME in printed
+
+
+def test_a_rerun_after_the_signoff_runs_build_2_and_its_check(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    committed = _committed_key("uk_local_target_fit")
+    _write_signoff_receipt(
+        paths,
+        registers={
+            "uk_local_target_fit": {
+                **_empty_register(),
+                "add": [committed],
+            }
+        },
+    )
+    fake.calls.clear()
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == [
+        "local-build-2",
+        "local-signoff-verify",
+        "local-candidate-preflight",
+        "local-assembly",
+        "verify",
+        "stage",
+        "upload",
+    ]
+    build_1, build_2 = (
+        json.loads(paths.state.read_text())["steps"]["local-build-1"]["argv"],
+        fake.argv["local-build-2"],
+    )
+    # Build 2 repeats build 1 with the same review date and graph store, at
+    # a new folder, chained on build 1's Logbook row.
+    assert _option(build_2, "--review-date") == _option(build_1, "--review-date")
+    assert _option(build_2, "--graph-store") == _option(build_1, "--graph-store")
+    assert _option(build_2, "--out") == str(paths.local_build(2))
+    assert _option(build_2, "--logbook-prev-row-digest") == ROW[1]
+    assert _option(build_2, "--gate-review-date") == GATE_CLOCK
+    assert "--require-solve-reuse" in build_2
+    verify = fake.argv["local-signoff-verify"]
+    assert _option(verify, "--verify") == str(paths.local_build(2))
+    assert _option(verify, "--build-1") == str(paths.local_build(1))
+    assert _option(verify, "--draft-receipt") == str(
+        paths.local_signoff / "signoff_draft.json"
+    )
+    assert _option(fake.argv["local-assembly"], "--candidate-dir") == str(
+        paths.local_build(2)
+    )
+    assert fake.published == [ATTEMPT[2]]
+
+
+def test_the_gate_review_date_option_overrides_the_drafts(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_area_support"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    _write_signoff_receipt(paths)
+
+    code, printed = local_run("--gate-review-date", "2026-12-29", fake=fake)
+
+    assert code == 0, printed
+    assert _option(fake.argv["local-build-2"], "--gate-review-date") == "2026-12-29"
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    ["missing", "uncommitted entries", "not signable", "another build 1"],
+)
+def test_a_rerun_before_the_signoff_merges_stops_again(tmp_path, local_run, receipt):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    if receipt == "uncommitted entries":
+        _write_signoff_receipt(
+            paths,
+            registers={
+                "uk_local_target_fit": {
+                    **_empty_register(),
+                    "add": ["age_structure/NOT_AN_AREA/age/20_30"],
+                }
+            },
+        )
+    elif receipt == "not signable":
+        _write_signoff_receipt(paths, signable=False)
+    elif receipt == "another build 1":
+        _write_signoff_receipt(paths, full_gate_report="0" * 64)
+    fake.calls.clear()
+
+    code, printed = local_run(fake=fake)
+
+    assert code == cut.SIGNOFF_EXIT_CODE, printed
+    assert fake.calls == []
+    assert "draft_uk_dense_signoff.py" in printed
+    expected = {
+        "missing": "no draft receipt",
+        "uncommitted entries": "drafted entries not committed",
+        "not signable": "not signable",
+        "another build 1": "another build 1",
+    }[receipt]
+    assert expected in printed
+
+
+def test_a_rerun_at_a_later_commit_uses_build_1s_folder(tmp_path):
+    work = tmp_path / "work"
+    earlier = cut.CutPaths(work, LABEL, COMMIT)
+    earlier.cut.mkdir(parents=True)
+    earlier.state.write_text(
+        json.dumps({"steps": {"local-build-1": {"commit": COMMIT}}})
+    )
+    # A folder of another label is never taken.
+    other = cut.CutPaths(work, "other", COMMIT)
+    other.cut.mkdir(parents=True)
+    other.state.write_text(json.dumps({"steps": {"local-build-1": {"commit": COMMIT}}}))
+
+    def descends(ancestor: str, descendant: str) -> bool:
+        return (ancestor, descendant) in {(COMMIT, LATER_COMMIT), (COMMIT, COMMIT)}
+
+    found = cut.local_cut_paths(work, LABEL, LATER_COMMIT, is_ancestor=descends)
+    assert found.cut == earlier.cut
+    # A commit that does not descend from build 1's starts a new folder.
+    fresh = cut.local_cut_paths(work, LABEL, "c" * 40, is_ancestor=descends)
+    assert fresh.cut == cut.CutPaths(work, LABEL, "c" * 40).cut
+
+
+def test_two_folders_build_1_ran_in_stop_the_rerun(tmp_path):
+    work = tmp_path / "work"
+    for commit in (COMMIT, "d" * 40):
+        folder = cut.CutPaths(work, LABEL, commit)
+        folder.cut.mkdir(parents=True)
+        folder.state.write_text(
+            json.dumps({"steps": {"local-build-1": {"commit": commit}}})
+        )
+
+    with pytest.raises(cut.CutError, match="two run folders|more than one"):
+        cut.local_cut_paths(
+            work, LABEL, LATER_COMMIT, is_ancestor=lambda ancestor, descendant: True
+        )
+
+
+def test_re_resolve_reference_is_refused_with_local():
+    with pytest.raises(SystemExit):
+        cut._parse(["local", "--label", LABEL, "--re-resolve-reference"])
+
+
+# --------------------------------------------------------------------------- #
+# The reference                                                                #
+# --------------------------------------------------------------------------- #
+
+
+def test_the_local_reference_is_the_dense_releases_current_build(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths)
+
+    assert local_run(fake=fake)[0] == 0
+
+    reference = cut.read_uk_cut_reference(
+        paths.local_reference_dir / cut.UK_CUT_REFERENCE_RECORD_NAME
+    )
+    assert (reference.release, reference.build) == (
+        cut.LOCAL_RELEASE_ID,
+        REFERENCE_BUILD,
+    )
+    assert (paths.local_reference_dir / reference.filename).read_bytes() == (
+        b"current local build"
+    )
+    # The national reference folder is not touched.
+    assert not paths.reference_dir.exists()
+    state = json.loads(paths.state.read_text())["steps"]["local-reference"]
+    assert state["status"] == "done" and state["reference"] == reference.label
+    # A promotion after the fetch moves nothing in this run.
+    local_run.hub.publish(
+        cut.LOCAL_RELEASE_ID, "uk-local-candidate-later", dataset=b"newer"
+    )
+    assert (
+        cut.run_reference(
+            cut.Runner(paths=paths, sources={}, log=lambda _: None),
+            release=cut.LOCAL_RELEASE_ID,
+            hub_download=local_run.hub,
+            write_evidence=_stub_evidence,
+        ).build
+        == REFERENCE_BUILD
+    )
+
+
+# --------------------------------------------------------------------------- #
+# A build stopped from outside                                                 #
+# --------------------------------------------------------------------------- #
+
+
+def _stopped_attempt(folder: Path, *rows: str) -> None:
+    """What a build killed part-way leaves: its own files, and the Logbook
+    rows it spooled, if any."""
+
+    folder.mkdir(parents=True)
+    (folder / "failure.json").write_text("{}")
+    if rows:
+        (folder / "logbook-spool").mkdir()
+        for row in rows:
+            (folder / "logbook-spool" / f"{row}.json").write_text("{}")
+
+
+def _record_build_1(paths: cut.CutPaths, **fields) -> None:
+    runner = cut.Runner(paths=paths, sources={}, log=lambda _: None)
+    runner.record(
+        "local-build-1",
+        status="running",
+        commit=COMMIT,
+        review_date=REVIEW_DATE,
+        graph_store=str(paths.local_graph_store),
+        **fields,
+    )
+
+
+def _through_the_spine(paths: cut.CutPaths, local_run) -> FakeLocal:
+    """A run whose steps before build 1 are done: its build 1, stopped
+    before its gate report, is removed again."""
+
+    fake = FakeLocal(paths, no_report=(1,))
+    assert local_run(fake=fake)[0] == 1
+    shutil.rmtree(paths.local_build(1))
+    return fake
+
+
+def test_a_stopped_build_1_is_refused_without_retry(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = _through_the_spine(paths, local_run)
+    _stopped_attempt(paths.local_build(1))
+    fake.calls.clear()
+
+    with pytest.raises(cut.CutError, match="--retry-local-build"):
+        local_run(fake=FakeLocal(paths))
+
+    assert (paths.local_build(1) / "failure.json").is_file()
+    assert not list(paths.cut.glob("local-build-1.failed-*"))
+
+
+def test_retry_moves_build_1_aside_and_chains_its_logbook_row(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    _through_the_spine(paths, local_run)
+    stopped_row = "9" * 64
+    _stopped_attempt(paths.local_build(1), stopped_row)
+    _record_build_1(paths, review_date="2026-12-20")
+    fake = FakeLocal(paths)
+
+    code, printed = local_run("--retry-local-build", fake=fake)
+
+    assert code == 0, printed
+    (aside,) = paths.cut.glob("local-build-1.failed-*")
+    assert (aside / "failure.json").is_file()
+    assert (aside / "logbook-spool" / f"{stopped_row}.json").is_file()
+    build_1 = fake.argv["local-build-1"]
+    assert _option(build_1, "--logbook-prev-row-digest") == stopped_row
+    # The retry repeats the stopped attempt's review date and graph store.
+    assert _option(build_1, "--review-date") == "2026-12-20"
+    assert _option(build_1, "--graph-store") == str(paths.local_graph_store)
+
+
+def test_a_review_date_other_than_build_1s_is_refused(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    _through_the_spine(paths, local_run)
+    _record_build_1(paths, review_date="2026-12-20")
+
+    with pytest.raises(cut.CutError, match="2026-12-20"):
+        local_run("--review-date", REVIEW_DATE, fake=FakeLocal(paths))
+
+
+def test_a_retry_of_a_build_1_that_spooled_no_row_keeps_its_predecessor(
+    tmp_path, local_run
+):
+    paths = _paths(tmp_path)
+    _through_the_spine(paths, local_run)
+    _stopped_attempt(paths.local_build(1))
+    _record_build_1(paths, logbook_prev_row_digest="7" * 64)
+    fake = FakeLocal(paths)
+
+    code, printed = local_run("--retry-local-build", fake=fake)
+
+    assert code == 0, printed
+    assert _option(fake.argv["local-build-1"], "--logbook-prev-row-digest") == "7" * 64
+
+
+def test_retry_moves_build_2_aside(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, blocking={1: ["uk_local_target_fit"]})
+    assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
+    _write_signoff_receipt(paths)
+    _stopped_attempt(paths.local_build(2))
+
+    with pytest.raises(cut.CutError, match="--retry-local-build"):
+        local_run(fake=fake)
+    fake.calls.clear()
+    code, printed = local_run("--retry-local-build", fake=fake)
+
+    assert code == 0, printed
+    (aside,) = paths.cut.glob("local-build-2.failed-*")
+    assert (aside / "failure.json").is_file()
+    build_2 = fake.argv["local-build-2"]
+    # The stopped build 2 spooled no row, so build 1's is still the tail.
+    assert _option(build_2, "--logbook-prev-row-digest") == ROW[1]
+    assert _option(build_2, "--out") == str(paths.local_build(2))
+
+
+def test_a_spool_with_two_rows_stops_the_retry(tmp_path, local_run):
+    paths = _paths(tmp_path)
+    _through_the_spine(paths, local_run)
+    rows = ("8" * 64, "9" * 64)
+    _stopped_attempt(paths.local_build(1), *rows)
+    fake = FakeLocal(paths)
+
+    with pytest.raises(cut.CutError) as refused:
+        local_run("--retry-local-build", fake=fake)
+
+    assert all(row in str(refused.value) for row in rows)
+    assert "local-build-1" not in fake.calls
+    assert (paths.local_build(1) / "failure.json").is_file()
+
+
+# --------------------------------------------------------------------------- #
+# A finished build assembles without a staging override                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_a_finished_local_area_build_assembles_without_allow_missing_staging(
+    tmp_path, monkeypatch, capsys, fake_telemetry_emitters
+):
+    """The build stages its run files but not its own bundle, and still
+    records its staging delivery, which the assembler requires: the folder
+    assembles without ``--allow-missing-staging``."""
+
+    pytest.importorskip("tables")
+    import pandas as pd
+
+    from microcosm.build.gates import area_support_gate
+    from microcosm.build.uk_runtime import full_build_cli as build_cli
+    from microcosm.build.uk_runtime.battery_bindings import uk_area_support_floors
+    from test_support.microcosm_build import uk_full_build_cli as harness
+    from tools import assemble_uk_dense_release_dir as assembler
+
+    # As the assembler's own test of a graph-built candidate sets it up: every
+    # synthetic area is below the floors under a reviewed exclusion.
+    support = pd.read_csv(io.BytesIO(harness.SUPPORT_CSV))
+    support_gate = area_support_gate(
+        support,
+        area_roster={
+            level: tuple(rows["area_code"])
+            for level, rows in support.groupby("geography_level")
+        },
+        geography_levels=("constituency", "local_authority"),
+        reviewed_exclusions={
+            f"{row.geography_level}/{row.area_code}": {"reason": "synthetic review"}
+            for row in support.itertuples(index=False)
+        },
+        **uk_area_support_floors(),
+    )
+    monkeypatch.setattr(harness, "AREA_SUPPORT_DETAILS", dict(support_gate.details))
+    hub = harness._remote_hub(monkeypatch)
+    monkeypatch.setattr(build_cli, "git_commit", lambda: "b" * 40)
+    monkeypatch.setattr(build_cli, "git_dirty", lambda: False)
+    status, candidate = harness.run_dense_main(
+        tmp_path, monkeypatch, "--release-candidate", staging=None
+    )
+    assert status == 0
+    (client,) = [emitter.client for emitter in fake_telemetry_emitters]
+    assert client.bundle_requests == []
+    assert hub.commits == []
+    manifest = json.loads((candidate / "rowwise_candidate_manifest.json").read_text())
+    assert manifest["staging_delivery"]["mode"] == "local_and_remote"
+    assert "staged_dataset" not in manifest
+    capsys.readouterr()
+
+    code = assembler.main(
+        [
+            "--candidate-dir",
+            str(candidate),
+            "--spine-h5",
+            str(tmp_path / "spine.h5"),
+            "--out-dir",
+            str(tmp_path / "releases"),
+        ]
+    )
+
+    assert code == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert "publish_command" not in summary and "promote_command" not in summary

@@ -519,6 +519,12 @@ SELECTION = {
 }
 
 
+#: The ``failed`` of a dense build blocked by one signable local check: a
+#: build that stages its own bundle, since a finished build leaves staging to
+#: ``run_uk_cut.py local``'s ``stage`` step.
+BLOCKED_AT_AREA_SUPPORT = (("uk_local_area_support", "ESS 42.3 < 50"),)
+
+
 def failure_lines(failed) -> dict[str, str]:
     """Gate ids to fail with their failure line.
 
