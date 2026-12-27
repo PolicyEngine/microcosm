@@ -1,0 +1,1396 @@
+{
+  "tax_year": 2023,
+  "historic_table_2_sha256": "d1f7c8901fcefb2c46f5dd14f22715b7c8513794ce7b9ea6a6a947f1c548668f",
+  "table_1_4_sha256": "b6c1f87fbb5533417e195f6938538e5de09b6a0825a6a54346bf9363a18d96af",
+  "national_losses_thousands": {
+    "BO9": 53570273,
+    "BS9": 168884100,
+    "BW9": 89543715,
+    "AI9": 153441387
+  },
+  "national_returns": {
+    "rental": 9177090,
+    "partnership_scorp": 9590010,
+    "business": 30691060
+  },
+  "formula": "Allocate national losses by the state's share of returns. Multiply the absolute target by the sum of net and twice those losses, then divide by the absolute net. Use 2023 dollars and return counts.",
+  "rows": [
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ak.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "AK",
+      "net": 197593000,
+      "returns": 25440,
+      "losses": 148503255.94714665,
+      "ratio": 2.5031226404492735
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.al.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "AL",
+      "net": 489351000,
+      "returns": 91360,
+      "losses": 533304145.5711996,
+      "ratio": 3.1796385235595706
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ar.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "AR",
+      "net": 443318000,
+      "returns": 84140,
+      "losses": 491158174.34720594,
+      "ratio": 3.2158278001218354
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.az.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "AZ",
+      "net": 1302099000,
+      "returns": 164830,
+      "losses": 962177345.824221,
+      "ratio": 2.477886621254177
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ca.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "CA",
+      "net": 14267679000,
+      "returns": 1304820,
+      "losses": 7616746007.270279,
+      "ratio": 2.0676923706049566
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.co.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "CO",
+      "net": 2753400000,
+      "returns": 223430,
+      "losses": 1304248525.0106516,
+      "ratio": 1.9473730841945607
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ct.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "CT",
+      "net": 275507000,
+      "returns": 99210,
+      "losses": 579127673.8410542,
+      "ratio": 5.204086820596603
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.dc.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "DC",
+      "net": 413477000,
+      "returns": 18310,
+      "losses": 106882650.01541883,
+      "ratio": 1.5169944157252704
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.de.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "DE",
+      "net": 99283000,
+      "returns": 21010,
+      "losses": 122643608.7833943,
+      "ratio": 3.4705862792903983
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.fl.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "FL",
+      "net": 2216558000,
+      "returns": 532660,
+      "losses": 3109345295.314746,
+      "ratio": 3.8055618624143794
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ga.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "GA",
+      "net": 650856000,
+      "returns": 206360,
+      "losses": 1204604241.2442288,
+      "ratio": 4.701599866158501
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.hi.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "HI",
+      "net": 453467000,
+      "returns": 60460,
+      "losses": 352928728.5599248,
+      "ratio": 2.5565795462952092
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ia.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "IA",
+      "net": 1739449000,
+      "returns": 112470,
+      "losses": 656531493.5682226,
+      "ratio": 1.754872943751984
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.id.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "ID",
+      "net": 625738000,
+      "returns": 59580,
+      "losses": 347791823.47999203,
+      "ratio": 2.111621232784303
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.il.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "IL",
+      "net": 1074175000,
+      "returns": 336290,
+      "losses": 1963056601.512026,
+      "ratio": 4.655003330950778
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.in.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "IN",
+      "net": 1008752000,
+      "returns": 143360,
+      "losses": 836848536.6581346,
+      "ratio": 2.659175965268241
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ks.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "KS",
+      "net": 775679000,
+      "returns": 99640,
+      "losses": 581637752.4596577,
+      "ratio": 2.4996867324232257
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ky.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "KY",
+      "net": 496242000,
+      "returns": 90570,
+      "losses": 528692605.7835327,
+      "ratio": 3.1307854062474867
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.la.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "LA",
+      "net": 1278843000,
+      "returns": 125780,
+      "losses": 734227182.9022053,
+      "ratio": 2.1482678998160143
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ma.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MA",
+      "net": 1037633000,
+      "returns": 228390,
+      "losses": 1333201990.0066361,
+      "ratio": 3.5696985157693253
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.md.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MD",
+      "net": 338108000,
+      "returns": 137190,
+      "losses": 800831827.1772425,
+      "ratio": 5.737136223793832
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.me.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "ME",
+      "net": 269135000,
+      "returns": 42870,
+      "losses": 250249000.88263273,
+      "ratio": 2.859654083509263
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mi.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MI",
+      "net": 1565432000,
+      "returns": 207960,
+      "losses": 1213944068.6622884,
+      "ratio": 2.55093810355517
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mn.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MN",
+      "net": 1791869000,
+      "returns": 159460,
+      "losses": 930830550.0523586,
+      "ratio": 2.0389493317339142
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mo.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MO",
+      "net": 814360000,
+      "returns": 134040,
+      "losses": 782444041.9479377,
+      "ratio": 2.921617078314106
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ms.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MS",
+      "net": 285364000,
+      "returns": 55580,
+      "losses": 324442254.9348432,
+      "ratio": 3.273883565795568
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mt.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "MT",
+      "net": 653416000,
+      "returns": 52080,
+      "losses": 304011382.45783794,
+      "ratio": 1.9305293487084427
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nc.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NC",
+      "net": 1372367000,
+      "returns": 246630,
+      "losses": 1439676022.5725148,
+      "ratio": 3.098091869846061
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nd.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "ND",
+      "net": 1644340000,
+      "returns": 50080,
+      "losses": 292336598.1852635,
+      "ratio": 1.355567094621871
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ne.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NE",
+      "net": 789175000,
+      "returns": 65450,
+      "losses": 382057315.31999797,
+      "ratio": 1.9682448514461255
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nh.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NH",
+      "net": 308791000,
+      "returns": 38690,
+      "losses": 225848701.7529522,
+      "ratio": 2.462793292245902
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nj.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NJ",
+      "net": 141045000,
+      "returns": 256710,
+      "losses": 1498516935.30629,
+      "ratio": 22.24877784120373
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nm.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NM",
+      "net": 768152000,
+      "returns": 56050,
+      "losses": 327185829.23889816,
+      "ratio": 1.8518778294892109
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nv.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NV",
+      "net": 798327000,
+      "returns": 80040,
+      "losses": 467224866.5884284,
+      "ratio": 2.1705099954991587
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ny.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "NY",
+      "net": -167875000,
+      "returns": 537070,
+      "losses": 3135088194.635772,
+      "ratio": 36.35026888620428
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.oh.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "OH",
+      "net": 2397453000,
+      "returns": 289330,
+      "losses": 1688932666.7919788,
+      "ratio": 2.4089391256404014
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ok.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "OK",
+      "net": 2140820000,
+      "returns": 154110,
+      "losses": 899600502.1232221,
+      "ratio": 1.8404261003944489
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.or.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "OR",
+      "net": 1413264000,
+      "returns": 135880,
+      "losses": 793184843.4787062,
+      "ratio": 2.122486447654092
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.pa.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "PA",
+      "net": 3044754000,
+      "returns": 370120,
+      "losses": 2160535577.4826226,
+      "ratio": 2.419185640273482
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ri.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "RI",
+      "net": 85899000,
+      "returns": 37290,
+      "losses": 217676352.76215008,
+      "ratio": 6.068192941993506
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.sc.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "SC",
+      "net": 642275000,
+      "returns": 107410,
+      "losses": 626994289.3586093,
+      "ratio": 2.952416922217459
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.sd.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "SD",
+      "net": 845784000,
+      "returns": 41560,
+      "losses": 242602017.1840965,
+      "ratio": 1.5736736972657237
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.tn.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "TN",
+      "net": 1440782000,
+      "returns": 158420,
+      "losses": 924759662.2306199,
+      "ratio": 2.283691304070456
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.tx.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "TX",
+      "net": 16100278000,
+      "returns": 834970,
+      "losses": 4874047312.035732,
+      "ratio": 1.6054612612323504
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ut.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "UT",
+      "net": 470945000,
+      "returns": 85240,
+      "losses": 497579305.69712186,
+      "ratio": 3.1131100476578872
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.va.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "VA",
+      "net": 1019755000,
+      "returns": 219060,
+      "losses": 1278739121.3750763,
+      "ratio": 3.50793400645268
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.vt.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "VT",
+      "net": 142983000,
+      "returns": 22780,
+      "losses": 132975792.86462267,
+      "ratio": 2.8600224203523865
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wa.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "WA",
+      "net": 2235559000,
+      "returns": 234490,
+      "losses": 1368810082.0379882,
+      "ratio": 2.224579697550356
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wi.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "WI",
+      "net": 1458753000,
+      "returns": 174830,
+      "losses": 1020551267.187093,
+      "ratio": 2.3992105136196367
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wv.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "WV",
+      "net": 805170000,
+      "returns": 56620,
+      "losses": 330513142.7565819,
+      "ratio": 1.8209772911474147
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wy.all.rental_royalty_income_amount",
+      "kind": "rental",
+      "state": "WY",
+      "net": 434281000,
+      "returns": 24570,
+      "losses": 143424724.78857678,
+      "ratio": 1.6605157710725396
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ak.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "AK",
+      "net": 2166875000,
+      "returns": 20030,
+      "losses": 539760556.5009838,
+      "ratio": 1.4981926105575851
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.al.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "AL",
+      "net": 12666555000,
+      "returns": 102360,
+      "losses": 2758356992.6830106,
+      "ratio": 1.4355338910513569
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ar.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "AR",
+      "net": 5753345000,
+      "returns": 74630,
+      "losses": 2011099866.7832463,
+      "ratio": 1.6991062996511581
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.az.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "AZ",
+      "net": 19881843000,
+      "returns": 190970,
+      "losses": 5146184397.1539135,
+      "ratio": 1.517676796578055
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ca.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "CA",
+      "net": 126932453000,
+      "returns": 1193080,
+      "losses": 32150650262.116516,
+      "ratio": 1.50657888510382
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.co.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "CO",
+      "net": 20821132000,
+      "returns": 241730,
+      "losses": 6514044898.80094,
+      "ratio": 1.6257147688993028
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ct.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "CT",
+      "net": 11407643000,
+      "returns": 101690,
+      "losses": 2740302096.3846755,
+      "ratio": 1.4804326531580057
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.dc.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "DC",
+      "net": 3370229000,
+      "returns": 16920,
+      "losses": 455953500.5490088,
+      "ratio": 1.2705771628865627
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.de.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "DE",
+      "net": 2425090000,
+      "returns": 24820,
+      "losses": 668839591.2308747,
+      "ratio": 1.5515998096820114
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.fl.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "FL",
+      "net": 102845267000,
+      "returns": 986970,
+      "losses": 26596479103.83305,
+      "ratio": 1.5172134776767716
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ga.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "GA",
+      "net": 28807031000,
+      "returns": 289660,
+      "losses": 7805643674.292311,
+      "ratio": 1.541926286974337
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.hi.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "HI",
+      "net": 2594186000,
+      "returns": 35240,
+      "losses": 949633650.079614,
+      "ratio": 1.7321245663029667
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ia.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "IA",
+      "net": 8537912000,
+      "returns": 104980,
+      "losses": 2828959721.491427,
+      "ratio": 1.6626818644866395
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.id.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "ID",
+      "net": 6762113000,
+      "returns": 74630,
+      "losses": 2011099866.7832463,
+      "ratio": 1.5948140372050115
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.il.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "IL",
+      "net": 35405804000,
+      "returns": 399410,
+      "losses": 10763143478.38532,
+      "ratio": 1.6079875196950941
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.in.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "IN",
+      "net": 18563505000,
+      "returns": 163300,
+      "losses": 4400544127.639074,
+      "ratio": 1.4741070317958893
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ks.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "KS",
+      "net": 8583273000,
+      "returns": 87750,
+      "losses": 2364652462.953636,
+      "ratio": 1.5509908546433595
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ky.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "KY",
+      "net": 8979449000,
+      "returns": 98760,
+      "losses": 2661345609.5874767,
+      "ratio": 1.5927636783921768
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.la.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "LA",
+      "net": 10917568000,
+      "returns": 105240,
+      "losses": 2835966099.1594377,
+      "ratio": 1.519523413851773
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ma.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MA",
+      "net": 29984170000,
+      "returns": 196850,
+      "losses": 5304636322.876618,
+      "ratio": 1.3538291253602563
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.md.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MD",
+      "net": 17722669000,
+      "returns": 158940,
+      "losses": 4283052563.6678166,
+      "ratio": 1.4833417092727756
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.me.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "ME",
+      "net": 3482373000,
+      "returns": 41150,
+      "losses": 1108894003.994782,
+      "ratio": 1.6368611311854198
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mi.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MI",
+      "net": 29093831000,
+      "returns": 244670,
+      "losses": 6593270861.6622925,
+      "ratio": 1.453241847844809
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mn.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MN",
+      "net": 18485050000,
+      "returns": 184480,
+      "losses": 4971294431.517798,
+      "ratio": 1.537871894478814
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mo.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MO",
+      "net": 17890248000,
+      "returns": 155020,
+      "losses": 4177417946.5193467,
+      "ratio": 1.467005034979878
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ms.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MS",
+      "net": 5318847000,
+      "returns": 55640,
+      "losses": 1499364820.9543056,
+      "ratio": 1.563793175834652
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mt.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "MT",
+      "net": 4405831000,
+      "returns": 53390,
+      "losses": 1438732706.519597,
+      "ratio": 1.653103900952895
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nc.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NC",
+      "net": 24269769000,
+      "returns": 271270,
+      "losses": 7310077192.312625,
+      "ratio": 1.6024018763683021
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nd.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "ND",
+      "net": 3662835000,
+      "returns": 29800,
+      "losses": 803038671.1796963,
+      "ratio": 1.4384793042436779
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ne.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NE",
+      "net": 6849518000,
+      "returns": 73510,
+      "losses": 1980918547.597969,
+      "ratio": 1.5784110787351662
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nh.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NH",
+      "net": 3455058000,
+      "returns": 34680,
+      "losses": 934542990.4869756,
+      "ratio": 1.5409709420142734
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nj.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NJ",
+      "net": 30592090000,
+      "returns": 286910,
+      "losses": 7731537756.649889,
+      "ratio": 1.505459924879267
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nm.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NM",
+      "net": 3270432000,
+      "returns": 42500,
+      "losses": 1145273272.6556072,
+      "ratio": 1.70038042231461
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nv.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NV",
+      "net": 13278166000,
+      "returns": 87960,
+      "losses": 2370311460.3008757,
+      "ratio": 1.3570239233793095
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ny.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "NY",
+      "net": 58772249000,
+      "returns": 614260,
+      "losses": 16552836716.739607,
+      "ratio": 1.563287503826495
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.oh.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "OH",
+      "net": 27521040000,
+      "returns": 262270,
+      "losses": 7067548734.573791,
+      "ratio": 1.5136105855428277
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ok.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "OK",
+      "net": 9607978000,
+      "returns": 105410,
+      "losses": 2840547192.25006,
+      "ratio": 1.5912892790241735
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.or.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "OR",
+      "net": 11005945000,
+      "returns": 127120,
+      "losses": 3425579727.5289598,
+      "ratio": 1.622496246806423
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.pa.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "PA",
+      "net": 31076140000,
+      "returns": 317160,
+      "losses": 8546702850.716527,
+      "ratio": 1.5500491921272415
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ri.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "RI",
+      "net": 2621582000,
+      "returns": 28850,
+      "losses": 777438445.0850416,
+      "ratio": 1.5931063343317444
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.sc.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "SC",
+      "net": 13863120000,
+      "returns": 132290,
+      "losses": 3564898852.6967125,
+      "ratio": 1.5142996457791194
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.sd.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "SD",
+      "net": 4639624000,
+      "returns": 40150,
+      "losses": 1081946397.579356,
+      "ratio": 1.4663939998497104
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.tn.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "TN",
+      "net": 15204338000,
+      "returns": 142940,
+      "losses": 3851890861.021,
+      "ratio": 1.5066831401697331
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.tx.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "TX",
+      "net": 82556051000,
+      "returns": 728370,
+      "losses": 19627828084.803875,
+      "ratio": 1.4755030757177054
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ut.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "UT",
+      "net": 12481707000,
+      "returns": 146660,
+      "losses": 3952135956.886385,
+      "ratio": 1.6332685035606724
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.va.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "VA",
+      "net": 26175371000,
+      "returns": 232110,
+      "losses": 6254808925.084541,
+      "ratio": 1.4779155890538889
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.vt.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "VT",
+      "net": 1630758000,
+      "returns": 21040,
+      "losses": 566977638.9805641,
+      "ratio": 1.695354723362466
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wa.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "WA",
+      "net": 21700398000,
+      "returns": 227260,
+      "losses": 6124113033.969725,
+      "ratio": 1.5644240289021174
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wi.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "WI",
+      "net": 17827785000,
+      "returns": 152390,
+      "losses": 4106545741.646776,
+      "ratio": 1.460690516701517
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wv.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "WV",
+      "net": 1913729000,
+      "returns": 26180,
+      "losses": 705488335.955854,
+      "ratio": 1.7372917857814287
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wy.all.partnership_scorp_income_amount",
+      "kind": "partnership_scorp",
+      "state": "WY",
+      "net": 2158519000,
+      "returns": 26260,
+      "losses": 707644144.4690882,
+      "ratio": 1.6556756224699325
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ak.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "AK",
+      "net": 923178000,
+      "returns": 59750,
+      "losses": 298722913.8794815,
+      "ratio": 1.6471621158205276
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.al.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "AL",
+      "net": 3891087000,
+      "returns": 425240,
+      "losses": 2126007228.420263,
+      "ratio": 2.0927574882906823
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ar.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "AR",
+      "net": 2268108000,
+      "returns": 245390,
+      "losses": 1226838758.7763343,
+      "ratio": 2.081816878893187
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.az.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "AZ",
+      "net": 7411839000,
+      "returns": 604770,
+      "losses": 3023575843.1279335,
+      "ratio": 1.8158773667717103
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ca.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "CA",
+      "net": 52942841000,
+      "returns": 3615260,
+      "losses": 18074661115.178818,
+      "ratio": 1.6827990630566583
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.co.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "CO",
+      "net": 8963431000,
+      "returns": 586590,
+      "losses": 2932684084.5617585,
+      "ratio": 1.6543664104876266
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ct.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "CT",
+      "net": 7705198000,
+      "returns": 336990,
+      "losses": 1684797234.2802758,
+      "ratio": 1.437314455587066
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.dc.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "DC",
+      "net": 1311098000,
+      "returns": 68760,
+      "losses": 343768829.4285046,
+      "ratio": 1.524398373620438
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.de.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "DE",
+      "net": 979199000,
+      "returns": 80730,
+      "losses": 403613403.13791704,
+      "ratio": 1.8243746228047966
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.fl.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "FL",
+      "net": 23114422000,
+      "returns": 2868720,
+      "losses": 14342299539.821693,
+      "ratio": 2.2409827543878618
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ga.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "GA",
+      "net": 5903731000,
+      "returns": 1275900,
+      "losses": 6378921603.662435,
+      "ratio": 3.1609797613280257
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.hi.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "HI",
+      "net": 1922965000,
+      "returns": 118110,
+      "losses": 590496457.879591,
+      "ratio": 1.6141520598446575
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ia.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "IA",
+      "net": 2785473000,
+      "returns": 222220,
+      "losses": 1110999262.297881,
+      "ratio": 1.7977095899316784
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.id.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "ID",
+      "net": 1928295000,
+      "returns": 154470,
+      "losses": 772279975.0119416,
+      "ratio": 1.8009977467264515
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.il.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "IL",
+      "net": 12283812000,
+      "returns": 1052220,
+      "losses": 5260623003.2178755,
+      "ratio": 1.8565131089954612
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.in.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "IN",
+      "net": 5979045000,
+      "returns": 484130,
+      "losses": 2420430532.1585503,
+      "ratio": 1.80963783753377
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ks.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "KS",
+      "net": 3153966000,
+      "returns": 216780,
+      "losses": 1083801728.3814895,
+      "ratio": 1.6872627849390194
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ky.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "KY",
+      "net": 3978133000,
+      "returns": 330230,
+      "losses": 1651000298.751819,
+      "ratio": 1.830037758291047
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.la.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "LA",
+      "net": 2435755000,
+      "returns": 461920,
+      "losses": 2309390600.488872,
+      "ratio": 2.896242110137409
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ma.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MA",
+      "net": 13853495000,
+      "returns": 626060,
+      "losses": 3130016191.8558693,
+      "ratio": 1.4518738689198458
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.md.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MD",
+      "net": 7115324000,
+      "returns": 694390,
+      "losses": 3471635216.213777,
+      "ratio": 1.9758192926179545
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.me.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "ME",
+      "net": 2009620000,
+      "returns": 121650,
+      "losses": 608194853.1119486,
+      "ratio": 1.6052834397666709
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mi.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MI",
+      "net": 9612117000,
+      "returns": 805900,
+      "losses": 4029134666.03304,
+      "ratio": 1.8383449069612947
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mn.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MN",
+      "net": 6516589000,
+      "returns": 445170,
+      "losses": 2225648193.669101,
+      "ratio": 1.6830715252010222
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mo.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MO",
+      "net": 5792737000,
+      "returns": 480460,
+      "losses": 2402082195.858338,
+      "ratio": 1.8293427427685176
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ms.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MS",
+      "net": 1677485000,
+      "returns": 277110,
+      "losses": 1385424379.3329394,
+      "ratio": 2.651787502520665
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.mt.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "MT",
+      "net": 1470599000,
+      "returns": 97890,
+      "losses": 489405624.09476894,
+      "ratio": 1.6655867766736805
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nc.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NC",
+      "net": 11015164000,
+      "returns": 957670,
+      "losses": 4787915865.020303,
+      "ratio": 1.869331743952301
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nd.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "ND",
+      "net": 804083000,
+      "returns": 56630,
+      "losses": 283124328.250963,
+      "ratio": 1.7042166747735321
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ne.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NE",
+      "net": 1710469000,
+      "returns": 146760,
+      "losses": 733733470.1414679,
+      "ratio": 1.857932497042002
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nh.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NH",
+      "net": 3441483000,
+      "returns": 115050,
+      "losses": 575197845.0516208,
+      "ratio": 1.3342732450235093
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nj.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NJ",
+      "net": 15892501000,
+      "returns": 894620,
+      "losses": 4472694447.110657,
+      "ratio": 1.5628685437377863
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nm.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NM",
+      "net": 1825217000,
+      "returns": 147640,
+      "losses": 738133071.2161783,
+      "ratio": 1.8088167831180384
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.nv.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NV",
+      "net": 3174143000,
+      "returns": 295700,
+      "losses": 1478365952.0361955,
+      "ratio": 1.9315055761735975
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ny.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "NY",
+      "net": 31775176000,
+      "returns": 1852260,
+      "losses": 9260460325.730684,
+      "ratio": 1.5828738966374682
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.oh.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "OH",
+      "net": 12573926000,
+      "returns": 895310,
+      "losses": 4476144134.316964,
+      "ratio": 1.7119723997607372
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ok.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "OK",
+      "net": 3130628000,
+      "returns": 319920,
+      "losses": 1599454972.5242465,
+      "ratio": 2.021810941781806
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.or.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "OR",
+      "net": 5316022000,
+      "returns": 325170,
+      "losses": 1625702592.5722344,
+      "ratio": 1.611623726377443
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.pa.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "PA",
+      "net": 15868204000,
+      "returns": 927580,
+      "losses": 4637479505.545263,
+      "ratio": 1.5844996075857436
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ri.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "RI",
+      "net": 1535371000,
+      "returns": 93730,
+      "losses": 468607509.9234109,
+      "ratio": 1.6104159970761607
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.sc.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "SC",
+      "net": 4916171000,
+      "returns": 479020,
+      "losses": 2394882848.6451755,
+      "ratio": 1.9742878547736342
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.sd.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "SD",
+      "net": 1018375000,
+      "returns": 70000,
+      "losses": 349968267.30650556,
+      "ratio": 1.6873072636435607
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.tn.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "TN",
+      "net": 13555311000,
+      "returns": 684340,
+      "losses": 3421389772.1219144,
+      "ratio": 1.504804319446734
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.tx.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "TX",
+      "net": 28916907000,
+      "returns": 3336180,
+      "losses": 16679387628.894539,
+      "ratio": 2.1536080002535916
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.ut.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "UT",
+      "net": 2331506000,
+      "returns": 269570,
+      "losses": 1347727797.397353,
+      "ratio": 2.156100646875756
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.va.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "VA",
+      "net": 9783479000,
+      "returns": 802640,
+      "losses": 4012836143.869909,
+      "ratio": 1.820329075959566
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.vt.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "VT",
+      "net": 1122641000,
+      "returns": 60630,
+      "losses": 303122514.95419186,
+      "ratio": 1.5400168263125824
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wa.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "WA",
+      "net": 9735429000,
+      "returns": 551140,
+      "losses": 2755450154.9043922,
+      "ratio": 1.5660665092220163
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wi.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "WI",
+      "net": 6146950000,
+      "returns": 395370,
+      "losses": 1976670769.2139013,
+      "ratio": 1.6431387173196144
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wv.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "WV",
+      "net": 1260913000,
+      "returns": 95620,
+      "losses": 478056653.1406866,
+      "ratio": 1.7582706390380407
+    },
+    {
+      "name": "irs_soi.ty2023.historic_table_2.state_broad.wy.all.schedule_c_income_amount",
+      "kind": "business",
+      "state": "WY",
+      "net": 685178000,
+      "returns": 48740,
+      "losses": 243677904.97884402,
+      "ratio": 1.7112835058301465
+    }
+  ]
+}
