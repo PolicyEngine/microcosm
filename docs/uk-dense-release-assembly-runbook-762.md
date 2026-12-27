@@ -74,30 +74,46 @@ from the report's `enforcement` block. If any of them is outside the three
 that [a sign-off](#sign-gate-only-failures-between-builds-microcosm1301) can
 exclude (`uk_target_fit`, `uk_local_target_fit`, `uk_local_area_support`),
 it names them and exits 1: the solve has to change, and a new run builds
-again. Otherwise it prints the drafter's command for build 1, with
+again. A failed `uk_input_mass_parity` also exits 1, though the sign-off PR
+signs its entries by hand: `local` doesn't run build 2 after such a
+sign-off, so continue by hand from
+[Second build](#second-build-reuse-the-first-builds-solve-microcosm1301).
+Otherwise it prints the drafter's command for build 1, with
 `--out <run folder>/local-signoff`, and exits 6. A person drafts and reviews
 the sign-off and merges its PR (branched from build 1's commit and merged
 with a merge commit, as "The sign-off PR" says). Then, from a checkout of the
 sign-off's head (the PR's last commit, which the merge keeps in main's
 history), run the same `local` command. That commit differs from build 1's
 only by the sign-off, so build 2 can reuse build 1's solve, and it descends
-from build 1's, so `local` continues build 1's run folder: the one of the
-label whose `state.json` records build 1 at a commit the checkout descends
-from (two such folders are refused). It runs build 2
-only once the draft receipt is in `local-signoff/`, says the failures are
-signable, was drafted from this build 1's report, and the checkout's
-registers hold every drafted entry (the drafter's own check,
+from build 1's, so `local` continues build 1's run folder, and says so. That
+folder is the one of the label whose `state.json` records that build 1
+stopped for a sign-off at a commit the checkout descends from; once its
+build 2 has started, only at the commit build 2 runs at. Two such folders
+are refused. Any other later commit starts its own run folder.
+
+`local` runs build 2 only once the draft receipt is in `local-signoff/`, says
+the failures are signable, was drafted from this build 1's report, and the
+checkout's registers hold every drafted entry (the drafter's own check,
 `draft_receipt_problems`); otherwise it prints what is missing and exits 6
-again. Build 2's gate clock is the one the draft receipt planned, or
-`--gate-review-date`.
+again. Once build 2 is done, it no longer checks the receipt. Build 2's
+`--gate-review-date`, the date its checks compare the registers' approval
+windows with, is the one the draft receipt planned, or `--gate-review-date`.
+
+To give up a run that waits for a sign-off (the sign-off is declined, say),
+start the next build with another `--label`, or move the run folder aside;
+otherwise every later commit of the label continues it until its build 2
+starts.
 
 **Retries.** A build stopped part-way leaves its folder; `local` refuses to
 build over it, and `--retry-local-build` moves it aside as
-`local-build-<n>.failed-<time>/`. The stopped attempt's Logbook row, if it
-spooled one, is the retry's predecessor; with none, the predecessor the
-attempt was given. A folder holding two rows is refused before anything
-moves: pass the tail as `--logbook-prev-row-digest` after moving it aside by
-hand. `--retry-spine` does the same for the spine.
+`local-build-<n>.failed-<time>/`. Each attempt chains on the run's last
+Logbook row: the stopped attempt's row, if it wrote one into its
+`logbook-spool/`; else the predecessor the last attempt of that build was
+given; else, for build 2, build 1's row. `--logbook-prev-row-digest` names
+build 1's first predecessor; a rerun that repeats it changes nothing. A
+folder holding two rows is refused before anything moves: move it aside by
+hand and pass the last row as `--logbook-prev-row-digest`, which then names
+the next attempt's predecessor. `--retry-spine` does the same for the spine.
 
 **Exit codes.**
 
@@ -114,7 +130,9 @@ hand. `--retry-spine` does the same for the spine.
 `enforce`; `--checks promotion=skip` uploads the build without making it
 current), and `--no-staging` skips the `stage` step. `local` refuses
 `--publish`, `--re-resolve-reference`, `--reference-build`,
-`--retry-national`, `--previous-h5` and `--spine-telemetry`.
+`--retry-national`, `--previous-h5` and `--spine-telemetry`, and a run
+folder that holds a national run's steps (`all` with the same label at the
+same commit).
 
 ## Prerequisites
 

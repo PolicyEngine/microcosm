@@ -107,6 +107,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any, Protocol
 
 from microcosm.build import host_resources
@@ -2779,11 +2780,11 @@ def local_cut_paths(
     than build 1's, whose folder name it doesn't have. So the folder is the
     one of this label whose ``state.json`` records ``local-build-1`` at a
     commit ``head`` descends from, and records that build 1 stopped for a
-    sign-off (``local-signoff``); once that run has uploaded, only at the
-    commit its build 2 ran at. Any other later commit, which also descends
-    from build 1's, starts its own folder, as for ``all``. With none, the
-    folder of ``head``. Two such folders are refused: which build 1 the
-    rerun continues is the operator's choice.
+    sign-off (``local-signoff``); once that run's build 2 has started, only
+    at the commit build 2 runs at. Any other later commit, which also
+    descends from build 1's, starts its own folder, as for ``all``. With
+    none, the folder of ``head``. Two such folders are refused: which build
+    1 the rerun continues is the operator's choice.
     """
 
     pattern = re.compile(rf"{re.escape(label)}-[0-9a-f]{{9}}")
@@ -2797,14 +2798,14 @@ def local_cut_paths(
         build_1 = steps.get("local-build-1")
         commit = build_1.get("commit") if isinstance(build_1, Mapping) else None
         build_2 = steps.get("local-build-2")
-        build_2 = build_2 if isinstance(build_2, Mapping) else {}
-        upload = steps.get("upload")
-        uploaded = isinstance(upload, Mapping) and upload.get("status") == "done"
+        build_2_commit = (
+            build_2.get("checkout_commit") if isinstance(build_2, Mapping) else None
+        )
         if (
             isinstance(commit, str)
             and commit[:9] == folder.name[-9:]
             and isinstance(steps.get("local-signoff"), Mapping)
-            and (not uploaded or build_2.get("checkout_commit") == head)
+            and build_2_commit in (None, head)
             and is_ancestor(commit, head)
         ):
             found.append((folder, commit))
@@ -2834,7 +2835,7 @@ def _is_ancestor(ancestor: str, descendant: str) -> bool:
     )
 
 
-def _signoff_drafter():
+def _signoff_drafter() -> ModuleType:
     """``tools/draft_uk_dense_signoff.py``, loaded once by its path."""
 
     name = "draft_uk_dense_signoff"
@@ -3076,7 +3077,15 @@ def local_build_done(paths: CutPaths, number: int) -> tuple[bool, str]:
 
 
 def _move_aside(runner: Runner, step: str, folder: Path) -> None:
-    aside = folder.with_name(f"{folder.name}.failed-{datetime.now(UTC):%Y%m%dT%H%M%SZ}")
+    """Rename a stopped attempt's folder to ``<name>.failed-<UTC time>``, with
+    a counter when an attempt stopped in the same second was moved already."""
+
+    stamp = f"{folder.name}.failed-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
+    aside = folder.with_name(stamp)
+    counter = 2
+    while aside.exists():
+        aside = folder.with_name(f"{stamp}-{counter}")
+        counter += 1
     folder.rename(aside)
     runner.log(f"[{step}] moved the stopped attempt to {aside}")
 
@@ -3095,16 +3104,33 @@ def run_local_build(
 
     Build 1 records its review date, graph store and Logbook predecessor
     when it starts, so a retry repeats them and build 2 reuses its solve. A
-    folder holding a stopped attempt is moved aside only with ``retry``; the
-    attempt's Logbook row, if it spooled one, is the next attempt's
-    predecessor. Build 1 exits 1 when its checks block it, which is an
-    outcome of the run; build 2 must pass.
+    folder holding a stopped attempt is moved aside only with ``retry``.
+
+    Each attempt chains on the run's last Logbook row: the stopped
+    attempt's row, if it wrote one; else the predecessor the last attempt
+    of this build was given; else, for build 2, build 1's row. A rerun is
+    the same command, so a ``logbook_prev_row_digest`` equal to the one the
+    run's first build 1 was given changes nothing after that; another value
+    is the operator's choice of the tail (after moving a folder with two
+    rows aside by hand), and is used.
+
+    Build 1 exits 1 when its checks block it, which is an outcome of the
+    run; build 2 must pass.
     """
 
     paths = runner.paths
     step = f"local-build-{number}"
     folder = paths.local_build(number)
-    recorded_1 = runner.state()["steps"].get("local-build-1", {})
+    steps = runner.state()["steps"]
+    recorded_1 = steps.get("local-build-1", {})
+    recorded = steps.get(step, {})
+    # What the run's first build 1 was given: a rerun repeats it.
+    given = recorded_1.get("logbook_prev_row_digest_given", logbook_prev_row_digest)
+    deliberate = logbook_prev_row_digest is not None and (
+        "logbook_prev_row_digest_given" not in recorded_1
+        or logbook_prev_row_digest != given
+    )
+    chosen = logbook_prev_row_digest if deliberate else None
     if number == 1:
         recorded_date = recorded_1.get("review_date")
         if review_date and recorded_date and review_date != recorded_date:
@@ -3113,15 +3139,13 @@ def run_local_build(
                 "repeat it, so drop --review-date or pass that date."
             )
         review_date = review_date or recorded_date or date.today().isoformat()
-        predecessor = logbook_prev_row_digest or recorded_1.get(
-            "logbook_prev_row_digest"
-        )
+        predecessor = chosen or recorded.get("logbook_prev_row_digest")
     else:
         review_date = recorded_1.get("review_date")
         rows_1 = logbook_rows(paths.local_build(1))
         if not review_date or len(rows_1) != 1:
             raise CutError("build 2 needs build 1's review date and Logbook row.")
-        predecessor = logbook_prev_row_digest or rows_1[0]
+        predecessor = chosen or recorded.get("logbook_prev_row_digest") or rows_1[0]
     done, detail = local_build_done(paths, number)
     if done:
         runner.log(f"[{step}] done: {detail}")
@@ -3135,7 +3159,7 @@ def run_local_build(
             )
         if len(rows) > 1:
             raise CutError(
-                f"{folder} spooled {len(rows)} Logbook rows ({', '.join(rows)}): "
+                f"{folder} holds {len(rows)} Logbook rows ({', '.join(rows)}): "
                 "which one ends the chain is the operator's call, so pass it as "
                 "--logbook-prev-row-digest after moving the folder aside."
             )
@@ -3150,6 +3174,7 @@ def run_local_build(
         review_date=review_date,
         graph_store=str(graph_store),
         logbook_prev_row_digest=predecessor,
+        logbook_prev_row_digest_given=given,
         gate_review_date=gate_review_date,
     )
     runner.run(
@@ -3179,7 +3204,7 @@ def signoff_command(paths: CutPaths) -> str:
         "uv run --no-sync python tools/draft_uk_dense_signoff.py "
         f"--run-dir {shlex.quote(str(paths.local_build(1)))} "
         "--approved-by <reviewer> --approved-on <YYYY-MM-DD> "
-        "--gate-clock <planned build-2 gate clock> "
+        "--gate-clock <build 2's check date, YYYY-MM-DD> "
         f"--out {shlex.quote(str(paths.local_signoff))}"
     )
 
@@ -3327,14 +3352,18 @@ def local_release_folder(paths: CutPaths, final: Path) -> ReleaseFolder:
     )
 
 
+#: Steps only ``all`` records: a run folder holding one is a national run's.
+NATIONAL_RUN_STEPS = ("spine", "national")
+
+
 def local_command(
     args: argparse.Namespace,
     paths: CutPaths,
     sources: Mapping[str, InputSource],
     *,
     runner: Runner | None = None,
-    hub_download=None,
-    write_evidence=write_uk_cut_reference_evidence,
+    hub_download: Callable[..., str] | None = None,
+    write_evidence: Callable[..., Any] = write_uk_cut_reference_evidence,
     head: str | None = None,
 ) -> int:
     """The UK local-area build from its inputs to upload; each step is
@@ -3346,6 +3375,20 @@ def local_command(
     a build 1 without its report, or a failure no sign-off can exclude.
     """
 
+    recorded_steps = (_read_json(paths.state) or {}).get("steps") or {}
+    national = [step for step in NATIONAL_RUN_STEPS if step in recorded_steps]
+    if national:
+        raise CutError(
+            f"{paths.cut} holds a national run's steps ({', '.join(national)}), "
+            "and local records its verify, stage and upload steps under the "
+            "same names: use another --label."
+        )
+    if head is not None and head != paths.commit:
+        print(
+            f"continuing {paths.cut}: its build 1 ran at {paths.commit[:9]} and "
+            "stopped for a sign-off. To start a new build at this commit "
+            "instead, use another --label, or move that folder aside."
+        )
     print("preflight:")
     if not _print_checks(local_preflight(args, paths)):
         print("Preflight failed; nothing was built.")
@@ -3378,19 +3421,37 @@ def local_command(
         unsignable = [name for name in failing if name not in drafter.SIGNABLE_GATES]
         if unsignable:
             print(
-                f"build 1 failed {', '.join(unsignable)}, which no sign-off can "
-                "exclude: the solve has to change, and a new run builds again."
+                f"build 1 failed {', '.join(unsignable)}. local stops for a "
+                "sign-off only when every failure is one of "
+                f"{', '.join(sorted(drafter.SIGNABLE_GATES))}:"
             )
+            for name in unsignable:
+                if name in drafter.HAND_SIGNED_GATES:
+                    print(
+                        f"  {name}: {drafter.HAND_SIGNED_GATES[name]} in the "
+                        "sign-off PR, and local does not run the second build "
+                        "after that; continue by hand from the section 'Second "
+                        "build' of docs/uk-dense-release-assembly-runbook-762.md."
+                    )
+                else:
+                    print(
+                        f"  {name}: no sign-off can exclude it, so the solve has "
+                        "to change, and a new run builds again."
+                    )
             return 1
         runner.record("local-signoff", failing=failing)
-        problems = signoff_problems(paths)
+        # Build 2 already stood on the sign-off; its own check is recorded.
+        build_2_done, _ = local_build_done(paths, 2)
+        problems = [] if build_2_done else signoff_problems(paths)
         if problems:
             print(
                 f"build 1 failed {', '.join(failing)}, which a sign-off can "
                 "exclude. Review the failures, draft the sign-off and merge its "
                 "PR with a merge commit; then run local again from a checkout of "
                 "the sign-off's head:\n"
-                f"  {signoff_command(paths)}"
+                f"  {signoff_command(paths)}\n"
+                "To give this run up instead, use another --label for the next "
+                f"build, or move {paths.cut} aside."
             )
             for problem in problems:
                 print(f"  not yet: {problem}")
@@ -3547,10 +3608,11 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         help=(
             "the national build's Logbook predecessor (default: a new chain); "
             "the certification always chains on the build's own row. With "
-            "local, the predecessor of the build it runs, when another dense "
-            "attempt was recorded since: by default build 1's first attempt "
-            "starts a new chain, a retry chains on the stopped attempt's row, "
-            "and build 2 on build 1's"
+            "local, build 1's predecessor when another dense attempt was "
+            "recorded since (default: a new chain); every later attempt chains "
+            "on the run's last row, so repeating the value on a rerun changes "
+            "nothing, and another value names the last row after a folder with "
+            "two rows was moved aside by hand"
         ),
     )
     parser.add_argument(
@@ -3565,8 +3627,9 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         "--gate-review-date",
         type=_iso_date,
         help=(
-            "local: build 2's gate clock (default: the one the sign-off's "
-            "draft receipt planned)"
+            "local: build 2's --gate-review-date, the date its checks compare "
+            "the registers' approval windows with (default: the one the "
+            "sign-off's draft receipt planned)"
         ),
     )
     parser.add_argument(
@@ -3574,6 +3637,14 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         action="store_true",
         help=(
             "local: move a stopped build 1 or build 2 attempt aside and run it again"
+        ),
+    )
+    parser.add_argument(
+        "--spine-telemetry",
+        action="store_true",
+        help=(
+            "upload the spine's staged run files to the staging repository "
+            "(default: keep them on this machine)"
         ),
     )
     parser.add_argument(
@@ -3595,14 +3666,6 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         help="skip the stage step; the build still uploads when its report allows",
     )
     parser.add_argument(
-        "--spine-telemetry",
-        action="store_true",
-        help=(
-            "upload the spine's staged run files to the staging repository "
-            "(default: keep them on this machine)"
-        ),
-    )
-    parser.add_argument(
         "--publish",
         action="store_true",
         help=(
@@ -3611,6 +3674,21 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         ),
     )
     args = parser.parse_args(argv)
+    if args.checks:
+        from microcosm.build.build_verification import parse_check_group_modes
+
+        try:
+            modes = parse_check_group_modes(args.checks)
+        except ValueError as error:
+            parser.error(str(error))
+        if modes.build not in (None, "enforce"):
+            parser.error(
+                f"--checks {' '.join(args.checks)}: UK builds always enforce "
+                "their build checks, so the build mode is enforce; only the "
+                "promotion mode can be report or skip."
+            )
+    if (args.reservation_tool is None) != (args.reservation_caller is None):
+        parser.error("--reservation-tool and --reservation-caller go together.")
     if args.command == "local":
         refused = [
             option
@@ -3637,28 +3715,11 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
                 ("--review-date", args.review_date is not None),
                 ("--gate-review-date", args.gate_review_date is not None),
                 ("--retry-local-build", args.retry_local_build),
-                ("--checks", bool(args.checks)),
-                ("--no-staging", args.no_staging),
             )
             if given
         ]
         if local_only:
             parser.error(f"{', '.join(local_only)} go with local only.")
-    if args.checks:
-        from microcosm.build.build_verification import parse_check_group_modes
-
-        try:
-            modes = parse_check_group_modes(args.checks)
-        except ValueError as error:
-            parser.error(str(error))
-        if modes.build not in (None, "enforce"):
-            parser.error(
-                f"--checks {' '.join(args.checks)}: UK builds always enforce "
-                "their build checks, so the build mode is enforce; only the "
-                "promotion mode can be report or skip."
-            )
-    if (args.reservation_tool is None) != (args.reservation_caller is None):
-        parser.error("--reservation-tool and --reservation-caller go together.")
     if args.min_free_gb is None:
         args.min_free_gb = (
             DENSE_SPINE_MIN_FREE_GB
