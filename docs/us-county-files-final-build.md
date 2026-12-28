@@ -290,7 +290,7 @@ clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
 clean && r2 --stage calibrate
 r2 --stage qa
 r2 --stage finalize
-clean && r2 --stage package --out "$RUN/release"
+clean && r2 --stage package --out "$RUN/release" --no-staging
 ```
 
 - Materialize refuses a staging made on another engine in its first
@@ -371,6 +371,13 @@ clean && r2 --stage package --out "$RUN/release"
   benefits, target against fitted, beside the composition's figures for each
   state. Both are informational and never graded; `spine_qa.json` records the
   sha256 of each.
+- Package stages its run's files to the staging repository unless it is
+  given `--no-staging`, as here: by hand, the machine's Hugging Face
+  credential is not the builder's. Route A's `local-package` stage runs it
+  under the builder's token and stages them (`tools/route_a/README.md`, "The
+  US local-area build"). `package_result.json` names no publication command;
+  the commands that verify, stage and upload the build are in [the Modal
+  runbook](us-modal-stage-runbook.md).
 - One stage per process, so a stop resumes at its stage.
 - `r2` and `clean` are shell functions, so the block runs the same in bash
   and zsh, the macOS default shell.

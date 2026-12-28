@@ -1284,7 +1284,11 @@ fi
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
 C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMIT $COMMIT not found after git fetch origin"
 PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}") || fail "PREFLIGHT_COMMIT $PREFLIGHT_COMMIT not found"
-LC=$(git -C "$MAIN" rev-parse --verify --quiet "${LOCAL_COMMIT:-$C}^{commit}") || fail "LOCAL_COMMIT $LOCAL_COMMIT not found after git fetch origin"
+# LOCAL_COMMIT is read only by a run that builds the local-area build.
+LC=$C
+if [ "$LOCAL_AREA" = 1 ]; then
+  LC=$(git -C "$MAIN" rev-parse --verify --quiet "${LOCAL_COMMIT:-$C}^{commit}") || fail "LOCAL_COMMIT $LOCAL_COMMIT not found after git fetch origin"
+fi
 refuse_bad_release_args
 # Certifying an accepted build reads none of the raw inputs, which the build
 # verified when it ran, so they are not hashed again (microcosm#1585 item 11,
@@ -2438,14 +2442,6 @@ fi
 PUB_VERDICT=$(grep -E '^\{"valid"' "$RUN/publisher-preflight-sup/run.log" | tail -1)
 log "publisher --preflight-only: $PUB_VERDICT"
 
-# --- 8a. The dense build and the US local-area build (tracker task 3.1 · 9;
-# local_area.sh): the dense build is certified, verified with its promotion
-# group skipped, staged and uploaded without being made current; once it is
-# uploaded, the local-area build reads it as its donor and ends in its own
-# verify, stage-bundle and upload stages. ---
-run_dense_build_stages
-run_local_area_stages
-
 # --- 9. Hand-off. ---
 STATE="done"; [ "$PF_BLOCKED" = 1 ] && STATE=blocked
 OUTF=$RUN_ROOT/ROUTE_A_DONE.json; [ "$STATE" = blocked ] && OUTF=$RUN_ROOT/ROUTE_A_BLOCKED.json
@@ -2506,7 +2502,15 @@ json.dump({
     ),
 }, open(out, "w"), indent=1)
 EOF
-record_dense_and_local_area "$OUTF"
+
+# --- 9a. The dense build and the US local-area build (tracker task 3.1 · 9;
+# local_area.sh), once the national builds' hand-off is written, so a run
+# that stops in them keeps it: the dense build is certified, verified with
+# its promotion group skipped, staged and uploaded without being made
+# current; once it is uploaded, the local-area build reads it as its donor
+# and ends in its own verify, stage-bundle and upload stages. Each group's
+# results are added to the hand-off as it ends. ---
+run_dense_and_local_area_stages "$OUTF"
 # The national outcome, then the local-area build's: the run exits with the
 # worse of them, in the order 3, 4, 5, 0 (local_area.sh).
 if [ "$STATE" = blocked ]; then

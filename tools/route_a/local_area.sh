@@ -40,6 +40,18 @@ REVIEW_EXIT_CODE=6
 #: the runbook section that says how a ruling is added.
 REVIEWED_FILL_REGISTER=packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_reviewed_fill_consumers.yaml
 REVIEWED_FILL_RUNBOOK="section 3 of docs/us-county-files-final-build.md"
+#: The local-area tools: for each, the sources whose code declares its
+#: parser's options (R1's command, tools/build_us_acs_multispine_base.py,
+#: runs the legacy file's parser; both build tools add host_resources'
+#: options, and the local-area tool the county module's), and the options the
+#: driver passes it, which the commit check asks each tool at its commit to
+#: declare.
+LOCAL_STAGING_SOURCES="tools/_legacy/build_us_acs_multispine_base.py packages/microcosm-build/src/microcosm/build/host_resources.py"
+LOCAL_STAGING_FLAGS="--base-h5 --donor-release-manifest --puma-ladder --out-h5 --summary"
+LOCAL_FILLS_CHECK_SOURCES=tools/check_us_acs_local_reviewed_fills.py
+LOCAL_FILLS_CHECK_FLAGS="--staging-summary --out"
+LOCAL_RELEASE_SOURCES="tools/build_us_acs_local_release.py tools/us_acs_local_county_surface.py packages/microcosm-build/src/microcosm/build/host_resources.py"
+LOCAL_RELEASE_FLAGS="--stage --staging-h5 --staging-summary --checkpoint-dir --ladder --out-h5 --checks --feed --feed-sha256 --donor-snap-take-up --out --no-staging"
 
 # What the stages found, for the hand-off record and the exit code. A stage
 # that does not run leaves its value empty, and *_NOT_RUN says why.
@@ -57,6 +69,12 @@ LOCAL_REPORT=
 LOCAL_STAGED_RUN_ID=
 LOCAL_UPLOADED=0
 LOCAL_MADE_CURRENT=0
+#: Why the dense and local-area stages had not finished when the hand-off
+#: record was last written, or empty once they have: the record is written
+#: before they run, so a run that stops in them keeps it.
+LOCAL_STOPPED=
+#: The hand-off record the dense and local-area stages add their results to.
+HAND_OFF_RECORD=
 #: The local-area build's outcome, read as Route A's exit code (3, 5 or 0),
 #: once local-verify ran; empty before.
 LOCAL_EXIT=
@@ -83,16 +101,17 @@ read_local_area_settings() {
       *) echo "LOCAL_PUMA_LADDER must be an absolute path, not '$LOCAL_PUMA_LADDER'" >&2; exit 64 ;;
     esac
   fi
-  local word
+  local word previous=''
   for word in $LOCAL_STAGING_ARGS; do
     case "${word%%=*}" in
-      --base-h5|--donor-release-manifest|--source-manifest|--out-h5|--summary|--puma-ladder)
+      --base-h5|--donor-release-manifest|--out-h5|--summary|--puma-ladder)
         echo "LOCAL_STAGING_ARGS may not carry $word: the driver sets it (the dense build is the donor; LOCAL_PUMA_LADDER is the ladder)" >&2; exit 64 ;;
-      --allow-*)
+      --allow-*|--max-households)
         echo "LOCAL_STAGING_ARGS may not carry $word: a staging made with it cannot be released (docs/us-county-files-final-build.md, step 1)" >&2; exit 64 ;;
     esac
   done
   for word in $LOCAL_RELEASE_ARGS; do
+    [ "$previous" = --sample-fraction ] && refuse_a_local_area_sample "$word"
     case "${word%%=*}" in
       --stage|--staging-h5|--staging-summary|--checkpoint-dir|--ladder|--out-h5|--out|\
       --feed|--feed-sha256|--donor-snap-take-up|--no-staging)
@@ -101,8 +120,23 @@ read_local_area_settings() {
         echo "LOCAL_RELEASE_ARGS may not carry $word: set ROUTE_A_CHECKS, which passes --checks to the local-area build too" >&2; exit 64 ;;
       --allow-dirty)
         echo "LOCAL_RELEASE_ARGS may not carry $word: the local-area build runs in a clean worktree of LOCAL_COMMIT" >&2; exit 64 ;;
+      --allow-*)
+        echo "LOCAL_RELEASE_ARGS may not carry $word: a build made with it cannot be released" >&2; exit 64 ;;
+      --donor-h5|--donor-build-manifest|--donor-release-manifest|--donor-calibration-diagnostics)
+        echo "LOCAL_RELEASE_ARGS may not carry $word: staging records the dense build's files, and materialize reads them there" >&2; exit 64 ;;
+      --sample-fraction)
+        case "$word" in *=*) refuse_a_local_area_sample "${word#*=}" ;; esac ;;
     esac
+    previous=$word
   done
+}
+
+# Exits 64 unless the local-area tool's --sample-fraction $1 is 1, the whole
+# staging: package refuses a build of a household sample.
+refuse_a_local_area_sample() {  # $1 = the fraction
+  [[ "$1" =~ ^1(\.0*)?$ ]] && return 0
+  echo "LOCAL_RELEASE_ARGS may not carry --sample-fraction $1: a build of a sample of the staging's households cannot be released" >&2
+  exit 64
 }
 
 # The local-area build's input file, a row of route_a.sh's input_rows, for
@@ -144,6 +178,7 @@ check_local_commit() {  # $1 = full build sha, $2 = local-area ref; adds to COMM
   fi
   lfull=$(git -C "$MAIN" rev-parse --verify --quiet "$ref^{commit}") || {
     COMMIT_BLOCKERS+=("local-area commit $ref (LOCAL_COMMIT) does not exist locally after git fetch origin"); return; }
+  check_local_area_tools "$full" "$lfull"
   if [ "$lfull" = "$full" ]; then
     COMMIT_NOTES+=("the local-area build runs at the build commit $full")
     return
@@ -175,6 +210,38 @@ check_local_commit() {  # $1 = full build sha, $2 = local-area ref; adds to COMM
   else
     COMMIT_NOTES+=("uv.lock locks policyengine-us $build_engine at both the build commit and the local-area commit")
   fi
+}
+
+# Whether each local-area tool, at the commit it runs at (the staging tool
+# at the build commit $1, the others at LOCAL_COMMIT $2), declares every
+# option the driver passes it and every option LOCAL_STAGING_ARGS or
+# LOCAL_RELEASE_ARGS gives it. An option it does not declare is a blocker:
+# argparse would refuse it days into the run, or read an abbreviation as
+# one of the driver's own options. A tool's sources are read as one.
+check_local_area_tools() {  # $1 = full build sha, $2 = full local-area sha; adds to COMMIT_NOTES/COMMIT_BLOCKERS
+  local tool commit sources flags extra word source_path source text missing
+  for tool in staging fills-check release; do
+    case "$tool" in
+      staging) commit=$1 sources=$LOCAL_STAGING_SOURCES flags=$LOCAL_STAGING_FLAGS extra=$LOCAL_STAGING_ARGS ;;
+      fills-check) commit=$2 sources=$LOCAL_FILLS_CHECK_SOURCES flags=$LOCAL_FILLS_CHECK_FLAGS extra='' ;;
+      release) commit=$2 sources=$LOCAL_RELEASE_SOURCES flags=$LOCAL_RELEASE_FLAGS extra=$LOCAL_RELEASE_ARGS ;;
+    esac
+    for word in $extra; do
+      case "$word" in --*) flags="$flags $word" ;; esac
+    done
+    text=''
+    for source_path in $sources; do
+      source=$(git -C "$MAIN" show "$commit:$source_path" 2>/dev/null) || {
+        COMMIT_BLOCKERS+=("the local-area build's $source_path does not exist at $commit"); continue 2; }
+      text="$text$source"$'\n'
+    done
+    # shellcheck disable=SC2086 # flags are a whitespace-separated option list
+    if missing=$(printf '%s' "$text" | "$PYTHON" "$SCRIPT_DIR/check_flags.py" $flags 2>&1); then
+      COMMIT_NOTES+=("${sources%% *} at $commit declares every option the driver passes it")
+    else
+      COMMIT_BLOCKERS+=("${sources%% *} at $commit does not declare: ${missing##*declare: }")
+    fi
+  done
 }
 
 # LW: the worktree of LOCAL_COMMIT ($LC), where the reviewed-fill check and
@@ -234,7 +301,7 @@ release_folder_build() {  # $1 = the release folder
 # certified sparse build refuses, so this finds them only after a rebuild
 # that followed a sparse build set aside before its certification.
 set_aside_stages_of_another_dense_build() {
-  local recorded aside stage set_aside=
+  local recorded aside stage state set_aside=
   recorded=$(cat "$RUN/dense-build.id" 2>/dev/null) || recorded=
   if [ -n "$recorded" ] && [ "$recorded" != "$DENSE_RID" ]; then
     aside=set-aside-$(date +%s)
@@ -250,6 +317,14 @@ set_aside_stages_of_another_dense_build() {
       mv "$RUN/local" "$RUN/local.$aside" || fail "could not set aside $RUN/local, the local-area build on the dense build $recorded"
       set_aside="$set_aside local"
     fi
+    # The package's telemetry run holds the earlier build's files, and
+    # local-stage-bundle refuses another build under it.
+    for state in local-package.run_id local-package.staging; do
+      if [ -e "$RUN/$state" ]; then
+        mv "$RUN/$state" "$RUN/$state.$aside" || fail "could not set aside $RUN/$state, the local-area package's run on the dense build $recorded"
+        set_aside="$set_aside $state"
+      fi
+    done
     log "dense build: the stages after it read the dense build $recorded, not $DENSE_RID; set aside$set_aside (.$aside)"
   fi
   echo "$DENSE_RID" > "$RUN/dense-build.id" || fail "could not record the dense build in $RUN/dense-build.id"
@@ -282,7 +357,6 @@ dense_verify_command() {
 # with the dense build's values, so those commands build the dense build's,
 # and the sparse build's values stay for the hand-off.
 run_dense_build_stages() {
-  DENSE_REL_DIR=$DENSE_REL_OUT/releases/$REL_RELEASE
   if [ "$LOCAL_AREA" != 1 ]; then
     DENSE_NOT_RUN="LOCAL_AREA=0"
     log "dense build: not certified, verified, staged or uploaded (LOCAL_AREA=0)"
@@ -293,6 +367,7 @@ run_dense_build_stages() {
     log "dense build: not certified, verified, staged or uploaded: its release stage exited $DENSE_REL_RC, so it is no local-area donor; no local-area build"
     return 0
   fi
+  DENSE_REL_DIR=$DENSE_REL_OUT/releases/$REL_RELEASE
   # shellcheck disable=SC2034 # read by certify_command, stage_bundle_command and upload_command
   local REL_OUT=$DENSE_REL_OUT REL_DIR=$DENSE_REL_DIR BUILD_FAILED_GATES=0 STAGED_RUN_ID=''
   local -a CERTIFY_ARGV=() STAGE_BUNDLE_ARGV=() UPLOAD_ARGV=()
@@ -352,6 +427,7 @@ run_dense_build_stages() {
   hub_state=$(release_upload_state "$build" "$REL_RELEASE") || fail "cannot read whether $US_RELEASE_REPO's releases.json lists the dense build $build"
   read -r DENSE_UPLOADED DENSE_MADE_CURRENT <<<"$hub_state"
   [ "$DENSE_UPLOADED" = 1 ] || fail "dense-upload accepted but $US_RELEASE_REPO's releases.json does not list the dense build $build"
+  [ "$DENSE_MADE_CURRENT" = 1 ] && fail "$US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, which its upload should never make it (its report's promotion group was skipped): check which build should be current before anything reads the release"
   log "dense-upload: the dense build $build uploaded to $US_RELEASE_REPO; current build: $DENSE_MADE_CURRENT"
 }
 
@@ -452,6 +528,8 @@ EOF
 ) || kind=unreadable
   case "$kind" in
     register)
+      LOCAL_STOPPED="stopped for a reviewed-fill ruling: read $report"
+      record_dense_and_local_area "$HAND_OFF_RECORD"
       log "REVIEW NEEDED: the reviewed-fill check refused fills the register has no ruling for; read $report. Add each ruling to $REVIEWED_FILL_REGISTER as $REVIEWED_FILL_RUNBOOK says, merge it, then rerun this driver with LOCAL_COMMIT set to that pushed commit: the run goes on in $RUN, keeping every stage that finished"
       exit "$REVIEW_EXIT_CODE" ;;
     staging)
@@ -511,10 +589,16 @@ EOF
   for step in $LOCAL_RELEASE_STEPS; do
     stage=local-$step
     keep_only_at_local_commit "$stage"
+    if [ "$step" = package ] && [ "$ROUTE_A_STAGING" = 1 ] && stage_done "$stage" \
+        && [ "$(cat "$RUN/local-package.staging" 2>/dev/null)" = 0 ]; then
+      fail "local-package ran with ROUTE_A_STAGING=0, so it staged no run, and local-stage-bundle would stage its release folder under a run that holds none of the package's files: rerun with ROUTE_A_STAGING=0, or set aside $RUN/local-package-sup and the local-verify, local-stage-bundle and local-upload stages' to package again with staging"
+    fi
     stage_done "$stage" && continue
     env_json=$BUILD_ENV
     if [ "$step" = package ]; then
       local_package_run_id choose
+      echo "$ROUTE_A_STAGING" > "$RUN/local-package.staging" \
+        || fail "could not record the package's staging setting in $RUN/local-package.staging"
       if [ "$ROUTE_A_STAGING" = 1 ]; then
         env_json="{\"PYTHONUNBUFFERED\": \"1\", \"MICROCOSM_TELEMETRY_RUN_ID\": \"$LOCAL_RUN_ID\"}"
       fi
@@ -591,17 +675,36 @@ EOF
   if [ "$LOCAL_MADE_CURRENT" = 1 ]; then LOCAL_EXIT=0; else LOCAL_EXIT=5; fi
 }
 
+# The dense build's stages, then the local-area build's, after the national
+# builds' hand-off record $1 is written. Each group's results are added to
+# the record as it ends; until then the record's local_area.stopped says
+# which group had not finished, so a run that stops in one (a failed stage,
+# or the review stop) leaves the national builds' record, with what the
+# dense build's stages did.
+run_dense_and_local_area_stages() {  # $1 = the hand-off record
+  HAND_OFF_RECORD=$1
+  LOCAL_STOPPED="the run had not finished the dense build's stages"
+  record_dense_and_local_area "$HAND_OFF_RECORD"
+  run_dense_build_stages
+  LOCAL_STOPPED="the run had not finished the local-area stages"
+  record_dense_and_local_area "$HAND_OFF_RECORD"
+  run_local_area_stages
+  LOCAL_STOPPED=
+  record_dense_and_local_area "$HAND_OFF_RECORD"
+}
+
 # Adds the dense build's stage results to the hand-off record $1's
 # dense_build entry, and the local-area build's as local_area.
 record_dense_and_local_area() {  # $1 = the hand-off record
   "$PY" - "$1" "$DENSE_NOT_RUN" "$DENSE_VERDICT" "$DENSE_REPORT" "$DENSE_STAGED_RUN_ID" \
     "$DENSE_UPLOADED" "$DENSE_MADE_CURRENT" "$LOCAL_NOT_RUN" "$LOCAL_BUILD" "${LC:-$C}" \
-    "$LOCAL_VERDICT" "$LOCAL_REPORT" "$LOCAL_STAGED_RUN_ID" "$LOCAL_UPLOADED" "$LOCAL_MADE_CURRENT" <<'EOF' \
+    "$LOCAL_VERDICT" "$LOCAL_REPORT" "$LOCAL_STAGED_RUN_ID" "$LOCAL_UPLOADED" "$LOCAL_MADE_CURRENT" \
+    "$LOCAL_STOPPED" <<'EOF' \
     || fail "cannot add the dense and local-area builds to the hand-off record $1"
 import hashlib, json, sys
 (out, dense_not_run, dense_verdict, dense_report, dense_staged, dense_uploaded,
  dense_current, local_not_run, local_build, local_commit, local_verdict, local_report,
- local_staged, local_uploaded, local_current) = sys.argv[1:]
+ local_staged, local_uploaded, local_current, stopped) = sys.argv[1:]
 
 
 def report(path):
@@ -632,6 +735,7 @@ done["local_area"] = {
     "uploaded": local_uploaded == "1",
     "made_current": local_current == "1",
     "not_run": local_not_run or None,
+    "stopped": stopped or None,
 }
 with open(out, "w", encoding="utf-8") as handle:
     json.dump(done, handle, indent=1)

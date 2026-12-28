@@ -847,15 +847,21 @@ build, with `--forced-reason "<why>"` where the report does not allow it
 (the root README's "Releasing & alerts", and
 [automatic promotion](../../docs/automatic-promotion.md)).
 
-The `dense_build` entry also records its stages' results: its report's
-`verdict`, `report` (path and SHA-256), `staged_run_id`, `uploaded` and
-`made_current` (always false), each null or false when its stages did not
-run. `local_area` records the local-area build: `build`, `local_commit`,
-`verdict`, `report`, `staged_run_id`, `uploaded`, `made_current`, and
-`not_run`, why its stages did not run, or null. After the local-area build
-the exit code is the worse of the national build's and the local-area
-build's, each read as above, in the order 3, 4, 5, 0. A stop for a
-reviewed-fill ruling writes no hand-off file and exits 6.
+The hand-off file is written before the dense build's stages and the
+local-area build's run, and each group's results are added to it as the
+group ends, so a run that stops in them (a failed stage, or the stop for a
+reviewed-fill ruling) keeps the national builds' hand-off. The `dense_build`
+entry records its stages' results: its report's `verdict`, `report` (path
+and SHA-256), `staged_run_id`, `uploaded` and `made_current` (always false:
+a dense build its upload made current stops the run), each null or false
+when its stages did not run. `local_area` records the local-area build:
+`build`, `local_commit`, `verdict`, `report`, `staged_run_id`, `uploaded`,
+`made_current`, `not_run`, why its stages did not run, or null, and
+`stopped`, null once both groups ended, or else which group had not
+finished, or the reviewed-fill check's report the run stopped for. After the
+local-area build the exit code is the worse of the national build's and the
+local-area build's, each read as above, in the order 3, 4, 5, 0. A stop for
+a reviewed-fill ruling exits 6.
 
 ## Published run's release argv
 
@@ -1102,9 +1108,22 @@ package step's telemetry run, `LOCAL_RUN_ID`
 chosen when it first starts at a `LOCAL_COMMIT` and kept in
 `<run>/local-package.run_id`, and an earlier package's `<run>/local/out` is
 set aside before package runs again, since package refuses an existing
-release folder. When the dense build is built again under a new ID
-(`--rebuild` before certification), every `dense-` and `local-` stage, and
-`<run>/local`, is set aside (`<run>/dense-build.id`).
+release folder. A package that ran with `ROUTE_A_STAGING=0` staged no run,
+so a rerun with staging on stops before `local-stage-bundle` until its
+`local-package` stage and the stages after it are set aside. When the dense
+build is built again under a new ID (`--rebuild` before certification),
+every `dense-` and `local-` stage, `<run>/local` and the package's stored
+run are set aside (`<run>/dense-build.id`).
+
+The driver refuses, at its start, `LOCAL_STAGING_ARGS` and
+`LOCAL_RELEASE_ARGS` that carry an option it sets, or one that keeps the
+build from being a release: an `--allow-` option, `--max-households`, a
+`--sample-fraction` below 1, or the donor options, since staging records the
+dense build's files. The commit check reads each local-area tool at the
+commit it runs at (the staging tool at `COMMIT`, the others at
+`LOCAL_COMMIT`) and blocks the run when its parser does not declare an
+option the driver or those settings pass, such as an abbreviation argparse
+would expand to another option.
 
 Route A does not run the runbook's county AGI support check: materialize
 applies the same minimum-support moves and refuses the counties that check

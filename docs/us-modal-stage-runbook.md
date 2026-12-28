@@ -73,11 +73,13 @@ uv run microcosm-publish-release-build "$REL" \
 ```
 
 The US release repository is the local-area release's `hf_repo` in the dataset
-registry (`microcosm.data.registry`). Uploading does not make the build the
-release's current build; promoting it is a separate reviewed step
-(`microcosm-publish-release-build "$REL" --repo-id <US release repository>
---promote`). For a certified national build, see "Certifying a US national
-build on Modal".
+registry (`microcosm.data.registry`). The upload makes the build the release's
+current build when its verification report's promotion group passed, and
+leaves it not current otherwise. A build it left not current is made current
+with `microcosm-publish-release-build "$REL" --repo-id <US release repository>
+--promote`, adding `--forced-reason "<why>"` where the report does not allow
+it ([automatic promotion](automatic-promotion.md)). For a certified national
+build, see "Certifying a US national build on Modal".
 
 ## How a run works
 

@@ -15243,7 +15243,7 @@ def do_package(
         "local-stage-bundle and local-upload stages verify, stage and upload "
         "it; by hand, microcosm-verify-release-build, "
         "microcosm-stage-release-build and microcosm-publish-release-build do "
-        "(docs/us-county-files-final-build.md)."
+        "(docs/us-modal-stage-runbook.md gives the commands)."
     )
     return result
 
