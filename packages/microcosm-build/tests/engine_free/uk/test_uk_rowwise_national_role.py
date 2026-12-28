@@ -644,21 +644,26 @@ def test_uk_national_role_records_each_step_s_memory_and_cpu_figures(
     block = record["stage_resource_use"]
     assert block["memory_measure"] == "footprint"
     recorded = block["stages"]
-    # Rewritten after the dataset's staging step, the last step the national
-    # role starts, has ended: the record holds every step, the first write's
-    # and the ones after it.
+    # Rewritten after the build record's step, the last step a finished
+    # national attempt starts, has ended: the record holds every step, the
+    # first write's and the ones after it. The attempt stages no bundle of
+    # its own (tracker task 3.1 · 6).
     assert recorded == ended
-    assert recorded[-1]["stage_id"] == "dataset_staging"
-    assert "build_record_creation" in [entry["stage_id"] for entry in recorded]
+    assert recorded[-1]["stage_id"] == "build_record_creation"
+    assert "dataset_staging" not in [entry["stage_id"] for entry in recorded]
     assert block["run_tree_peak_footprint_bytes"] >= max(
         entry["tree_peak_footprint_bytes"] for entry in recorded
     )
     figures = out / "build" / "stage-resource-use" / f"{record['build_id']}.json"
     assert json.loads(figures.read_text()) == ended
-    # The figures file is no file of the published bundle.
-    _sums_verify(out)
-    sums = (out / "build" / "sha256sums.txt").read_text()
-    assert "stage-resource-use" not in sums and record["build_id"] + ".json" not in sums
+    # The figures file is no file of a staged bundle: the manifest, whose
+    # outputs a bundle holds, does not register it.
+    manifest = json.loads((out / "build" / builder.MANIFEST_FILENAME).read_text())
+    registered = [str(entry.get("path", "")) for entry in manifest["outputs"].values()]
+    assert not [path for path in registered if "stage-resource-use" in path]
+    assert not [
+        path for path in registered if path.endswith(record["build_id"] + ".json")
+    ]
 
 
 def test_uk_national_role_keeps_a_failed_step_s_figures_without_an_emitter(
