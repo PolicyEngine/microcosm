@@ -2760,10 +2760,26 @@ def test_base_gains_level_is_optional_and_restricted(name: str, level: str) -> N
         plan_lib.parse_plan(data)
 
 
-def test_check_refuses_a_base_parser_without_gains_level(app, monkeypatch) -> None:
-    # This checkout predates --puf-gains-level. Check the actual parser,
-    # including a control without the option, without running the build.
-    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(ROOT))
+@pytest.mark.parametrize("knows_the_flag", [False, True])
+def test_check_refuses_a_base_parser_without_gains_level(
+    app, monkeypatch, tmp_path, knows_the_flag: bool
+) -> None:
+    # A stand-in for the plan's commit, whose base program may predate the
+    # flag. The check runs that commit's own parser on the planned argv.
+    script = tmp_path / plan_lib.TOOLS[base_plan_data()["tool"]].script
+    script.parent.mkdir(parents=True)
+    flag = 'parser.add_argument("--puf-gains-level")' if knows_the_flag else "pass"
+    script.write_text(
+        "import argparse\n\n\n"
+        "def _parse_args(argv):\n"
+        "    parser = argparse.ArgumentParser()\n"
+        f"    {flag}\n"
+        "    known, rest = parser.parse_known_args(argv)\n"
+        '    if "--puf-gains-level" in rest:\n'
+        '        parser.error("unrecognized arguments: --puf-gains-level")\n'
+        "    return known\n"
+    )
+    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
 
     def check(options):
         plan = plan_lib.parse_plan(base_plan_data(options=options))
@@ -2771,9 +2787,9 @@ def test_check_refuses_a_base_parser_without_gains_level(app, monkeypatch) -> No
         return app._parse_check(plan, [sys.executable, *argv[1:]], dict(os.environ))
 
     assert check({})["returncode"] == 0
-    refused = check({"puf_gains_level": "rest_of_tax_file"})
-    assert refused["returncode"] == 2
-    assert "--puf-gains-level" in refused["stderr_tail"]
+    answer = check({"puf_gains_level": "rest_of_tax_file"})
+    assert answer["returncode"] == (0 if knows_the_flag else 2), answer
+    assert ("--puf-gains-level" in answer["stderr_tail"]) is not knows_the_flag
 
 
 @pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
