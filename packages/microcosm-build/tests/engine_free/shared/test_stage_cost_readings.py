@@ -1468,6 +1468,82 @@ def test_a_run_with_a_household_limit_is_skipped() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Modal runs recorded before threads were left out (tracker task 5.2 · 3)
+# ---------------------------------------------------------------------------
+
+#: What ``materialize`` of ``us-steps-sample-local-area-15dab735d``, a Modal
+#: run of 25 December 2026 at sample fraction 0.04 (tracker task 4.2 · 4),
+#: sent when it ended. gVisor, which runs Modal's containers, listed each
+#: worker's threads as children of the build process, and the recorder then
+#: read each of them as a process: the tree peak counts each worker once for
+#: each of its threads.
+MODAL_MATERIALIZE_FIGURES = _figures(
+    tree=802_722_066_432,
+    main=10_660_839_424,
+    child=4_466_307_072,
+    cpu_user=8544.78,
+    cpu_system=2003.15,
+    wall=5534.517,
+)
+
+
+def _materialize_run(environment: dict[str, object], **figures: object) -> dict:
+    """A local-area release build at sample fraction 0.04 whose one stage,
+    ``materialize``, ends with :data:`MODAL_MATERIALIZE_FIGURES` and
+    ``figures``, on ``environment``'s machine."""
+    events = (
+        _Events()
+        .stage("materialize", "started", 0)
+        .stage(
+            "materialize",
+            "completed",
+            5_535,
+            **MODAL_MATERIALIZE_FIGURES,
+            **figures,
+        )
+    )
+    return _local_run(
+        events,
+        environment=environment,
+        resource_plan={"schema_version": 1, "sample": {"fraction": 0.04}},
+    )
+
+
+def test_a_modal_run_recorded_before_threads_were_left_out_is_skipped() -> None:
+    """Since ac7dd7c76 the recorder's Linux process list keeps only
+    processes, and each stage's figures say so (``linux_threads_left_out``).
+    A Modal run whose figures do not say so gives no readings; one whose
+    figures say so is read, and so is a run off Modal without the field."""
+    for recorded_before in (
+        _materialize_run(LINUX),
+        _materialize_run(LINUX, linux_threads_left_out=False),
+    ):
+        skipped = readings_from_run(recorded_before)
+        assert skipped.readings == ()
+        assert skipped.skipped is not None
+        assert "ac7dd7c76" in skipped.skipped
+        assert "Modal container" in skipped.skipped
+
+    recorded_after = readings_from_run(
+        _materialize_run(LINUX, linux_threads_left_out=True)
+    )
+    assert recorded_after.skipped is None
+    keyed = _only(recorded_after.readings, "materialize")
+    assert keyed.key.sample_fraction == 0.04
+    assert (keyed.reading.tree_peak.bytes, keyed.reading.tree_peak.source) == (
+        802_722_066_432,
+        "stage_end_figures",
+    )
+
+    # A Mac, and a Linux machine outside Modal, list only processes, so their
+    # runs are read whatever commit recorded them.
+    for off_modal in (DARWIN, {**LINUX, "kind": "local"}):
+        result = readings_from_run(_materialize_run(off_modal))
+        assert result.skipped is None
+        assert len(result.readings) == 1
+
+
+# ---------------------------------------------------------------------------
 # Runs that are not a whole build, and UK builds (tracker task 3.2 · 1)
 # ---------------------------------------------------------------------------
 
