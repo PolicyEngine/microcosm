@@ -143,7 +143,10 @@ dropped the other three:
   that microcosm#1186 fixed where a national base is built. Where the donor
   H5 marks its PUF-support rows, materialize runs the per-record check of
   `tools/check_us_donor_social_security.py` (microcosm#2111), and the
-  limitation drops when it passes. Where the H5 marks none, it drops when at
+  limitation drops when it passes. Marks that cannot be resolved (an
+  assembled table without its source IDs, a channel value that is neither
+  role) count as marks: the check cannot run, and the limitation stays.
+  Where the H5 marks none, it drops when at
   least 77.9% of the donor's weighted people aged 65 and over receive Social
   Security in the model. That is the share who reported it on the CPS among
   the PUF-support records of the national default whose reporters were
@@ -167,10 +170,18 @@ Materialize reads the donor from the staging summary's `base` block: the H5
 at the path R1 recorded, and the release manifest R1 recorded, with the
 build manifest and `calibration_diagnostics.json` beside it, and SOI's two
 counts from `--feed`. A file that is not on the machine leaves the figures it
-gives unmeasured, and materialize prints why. A file that is there but is not
-what R1 recorded stops materialize: an H5 whose bytes are not R1's digest, or
-a manifest whose microdata digest is not it. The check results keep only
-counts, shares and weighted totals over the whole donor.
+gives unmeasured, and so does a value the donor cannot give: a missing value
+in a column a figure sums, a repeated household ID, a band recorded without
+its target. Materialize prints why, the stage records it as its reason, and
+the register's reason repeats it. A file that is there but cannot be read, or
+is not what R1 recorded, stops materialize: an H5 whose bytes are not R1's
+digest, or a manifest whose microdata digest is not it. Under `--checks skip`,
+which records no outcome, materialize does not read the donor, and all five
+limitations stay. The check results keep counts of records, weighted counts
+and totals, and shares, over the whole donor, its support roles and its
+primary PUF copies, and figures the donor's manifests and calibration
+diagnostics record. They hold no record ID or row value, and no weighted
+total of the erased reporters.
 
 ## 4. Steps
 

@@ -6,8 +6,7 @@ the release: the aged SSI take-up band (microcosm#507), the
 ``miscellaneous_income`` loss side (microcosm#393), the tip-return count, a
 sparse donor selection, and the microcosm#1178 erasure of CPS-reported Social
 Security. A person used to rule on each by hand for every new donor
-(``REVIEWED_DONOR_LINEAGES``, microcosm#1661). This module measures them
-instead (tracker task 3.1 · 8):
+(microcosm#1661). This module measures them instead (tracker task 3.1 · 8):
 
 - :func:`read_donor_build` reads the donor a staging summary names: its H5,
   verified against the digest staging recorded, and the release manifest,
@@ -17,10 +16,14 @@ instead (tracker task 3.1 · 8):
 - The five checks grade the figures against the thresholds of
   ``us/checks.json``. Each check's entry is ``diagnostic``, so it never stops a
   build: a limitation whose check does not pass stays in the release's
-  register, with :func:`donor_limitation_reason` as its reason.
+  register, with :func:`donor_limitation_reason` as its reason. A figure that
+  could not be measured reaches its check as the reason it was not, and the
+  check records ``evidence_absent`` with that reason.
 
-Every figure is a count, a weighted total or a share over the whole build. No
-record ID and no row's value is read out.
+Every figure is a count of records, a weighted count or total, or a share,
+over the whole build, a support role or the primary PUF copies, or a figure
+the donor's manifests and calibration diagnostics record. No record ID and no
+row's value is read out.
 """
 
 from __future__ import annotations
@@ -38,7 +41,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.gate_battery import EvidenceAbsent
 from microcosm.build.gates import GateResult
+from microcosm.build.us_runtime.social_security_erasure_check import (
+    US_SOCIAL_SECURITY_COMPONENTS,
+)
 from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE,
 )
@@ -114,18 +121,21 @@ _TIPS_TARGET_MARK = "form_w2_social_security_tips"
 #: (``fraction_within_10pct``).
 _DIAGNOSTICS_BAND = 0.10
 
-_SOCIAL_SECURITY_COMPONENTS = (
-    "social_security_retirement",
-    "social_security_disability",
-    "social_security_dependents",
-    "social_security_survivors",
-)
+_SOCIAL_SECURITY_COMPONENTS = US_SOCIAL_SECURITY_COMPONENTS
 _REPORTED = "SS_VAL"
 _AGED_MINIMUM = 65
 _ASEC_ROLE = "asec"
 _PUF_ROLE = "puf_tax_detail"
 _PRIMARY_PUF_CLONE = 1
 _SUPPORT_CLONE_INDEX = "person_support_clone_index"
+
+#: The key of the artifact materialize hands a stage whose figures were not
+#: measured: why they were not.
+NOT_MEASURED = "not_measured"
+#: Rows read at a time from a table-format H5 table: pandas reads every column
+#: of the rows it selects, so a whole national person table would be held at
+#: once.
+_TABLE_READ_ROWS = 100_000
 
 _HOUSEHOLD_COLUMNS = ("household_id", "household_weight")
 _PERSON_COLUMNS = (
@@ -222,7 +232,12 @@ def _read_table(
     present = [column for column in wanted if column in stored_of]
     columns = [stored_of[column] for column in present]
     if store.get_storer(key).is_table:
-        table = store.select(key, columns=columns)
+        chunks = list(store.select(key, columns=columns, chunksize=_TABLE_READ_ROWS))
+        table = (
+            pd.concat(chunks, ignore_index=True)
+            if chunks
+            else store.select(key, columns=columns)
+        )
     else:
         table = pd.DataFrame(FixedFrameTableReader(store, key).read_columns(columns))
     table = table.reset_index(drop=True)
@@ -493,6 +508,19 @@ class DonorLimitationFigures:
     figures: Mapping[str, Mapping[str, Any]]
     unmeasured: Mapping[str, str]
 
+    def artifacts(self) -> dict[str, Mapping[str, Any]]:
+        """What materialize hands each stage, by evidence name: its figures,
+        or ``{NOT_MEASURED: why}``."""
+
+        return {
+            evidence: (
+                self.figures[evidence]
+                if evidence in self.figures
+                else {NOT_MEASURED: self.unmeasured[evidence]}
+            )
+            for evidence in DONOR_LIMITATION_EVIDENCE.values()
+        }
+
 
 def _plain(value: Any) -> Any:
     """``value`` as plain JSON: a saved stage rebuilds its outcomes exactly
@@ -511,6 +539,14 @@ def _plain(value: Any) -> Any:
     if value is None or isinstance(value, str):
         return value
     raise TypeError(f"{type(value).__name__} is not a donor figure.")
+
+
+def _is_number(value: Any) -> bool:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 
 def _relative(value: float, reference: float) -> float | None:
@@ -571,8 +607,16 @@ def _ssi_aged_band(donor: DonorBuild) -> tuple[dict | None, str]:
                     continue
                 if band.get("age_band") != _SSI_AGED_BAND:
                     continue
-                recipients = float(band["selected_recipient_weight"])
-                target = float(band["target"])
+                recipients = band.get("selected_recipient_weight")
+                target = band.get("target")
+                if not all(_is_number(value) for value in (recipients, target)):
+                    return None, (
+                        f"The donor's {source} records its {_SSI_AGED_BAND} band "
+                        f"under {_SSI_GATE} without a number for its recipients "
+                        "or its target."
+                    )
+                recipients = float(recipients)
+                target = float(target)
                 return {
                     "source": f"{source}, {_SSI_GATE}, band {_SSI_AGED_BAND}",
                     "band_is": treatment.removesuffix("_bands"),
@@ -755,15 +799,23 @@ def _erasure_check(person: pd.DataFrame, household: pd.DataFrame) -> dict:
         result = us_social_security_erasure_check(person, weights)
     except ErasureCheckError as error:
         return {"status": "error", "why": str(error)}
+    primary = result["primary_puf_copies"]
+    checked: dict[str, Any] = {"status": result["status"]}
+    if result["status"] == "inconclusive":
+        undetermined = primary["undetermined_reporters"]["records"]
+        checked["why"] = (
+            f"{undetermined} reporters on primary PUF copies are undetermined."
+            if undetermined
+            else "No primary PUF copy reports Social Security."
+        )
     return {
-        "status": result["status"],
+        **checked,
         "erased_reporters": {
             role: tallies["erased_reporters"]["records"]
             for role, tallies in result["by_support_role"].items()
         },
         "primary_puf_copies": {
-            group: tally["records"]
-            for group, tally in result["primary_puf_copies"].items()
+            group: tally["records"] for group, tally in primary.items()
         },
     }
 
@@ -803,19 +855,25 @@ def _social_security(
             weights, aged, reported, modelled, everyone
         )
     }
-    roles = None
-    if has_support_role_metadata(person, entity="person"):
-        try:
-            roles = support_role_series(person, entity="person").to_numpy(dtype=object)
-        except ValueError:
-            # The resolver's message can quote stored values: not passed on.
-            figures["support_roles_note"] = (
-                "The donor H5's support-role metadata is incomplete or inconsistent."
-            )
-    else:
+    if not has_support_role_metadata(person, entity="person"):
         figures["support_roles_note"] = "The donor H5 marks no PUF-support rows."
-    figures["support_roles_marked"] = roles is not None
-    if roles is None:
+        figures["support_roles_marked"] = False
+        return figures
+    # The H5 marks its support roles, so the per-record check decides, even
+    # when the marks cannot be resolved (support_provenance: a table that has
+    # lost its provenance never takes the path of a table without it).
+    figures["support_roles_marked"] = True
+    try:
+        roles = support_role_series(person, entity="person").to_numpy(dtype=object)
+    except ValueError:
+        # The resolver's message can quote stored values: not passed on.
+        figures["erasure_check"] = {
+            "status": "error",
+            "why": (
+                "The donor H5's support-role metadata is incomplete or "
+                "inconsistent, so the per-record check cannot run."
+            ),
+        }
         return figures
     figures["by_support_role"] = {
         role: _social_security_group(weights, aged, reported, modelled, roles == role)
@@ -840,7 +898,9 @@ def donor_limitation_figures(
     A figure needs its parts: the aged SSI band and the dataset selection a
     manifest that records them; the loss side and the tip-return count the
     H5's person columns and SOI's count; Social Security the H5's person
-    columns. Without one, the figure is left out and ``unmeasured`` says why.
+    columns. Without one, or when its values cannot be used (a missing value,
+    a repeated household ID), the figure is left out and ``unmeasured`` says
+    why.
     """
 
     figures: dict[str, Mapping[str, Any]] = {}
@@ -870,38 +930,50 @@ def donor_limitation_figures(
             _missing(donor.person, ("person_household_id",), entity="person")
         )
         if why is None:
-            weights = _person_weights(donor.household, donor.person)
-        else:
+            try:
+                weights = _person_weights(donor.household, donor.person)
+            except DonorReadError as error:
+                why = str(error)
+        if why is not None:
             for evidence in (_MISCELLANEOUS_LOSS, _TIP_RETURNS, _SOCIAL_SECURITY):
                 unmeasured[evidence] = why
 
     if weights is not None:
         person = donor.person
-        why = _missing(
-            person, ("person_tax_unit_id", "miscellaneous_income"), entity="person"
-        ) or soi.not_read.get("loss_returns")
-        if why:
-            unmeasured[_MISCELLANEOUS_LOSS] = why
-        else:
-            figures[_MISCELLANEOUS_LOSS] = _miscellaneous_loss(person, weights, soi)
-        why = _missing(
-            person, ("person_tax_unit_id", "tip_income"), entity="person"
-        ) or soi.not_read.get("tip_returns")
-        if why:
-            unmeasured[_TIP_RETURNS] = why
-        else:
-            figures[_TIP_RETURNS] = _tip_returns(
-                person, weights, soi, donor.diagnostics
-            )
-        why = _missing(
-            person, ("age", _REPORTED, *_SOCIAL_SECURITY_COMPONENTS), entity="person"
-        )
-        if why:
-            unmeasured[_SOCIAL_SECURITY] = why
-        else:
-            figures[_SOCIAL_SECURITY] = _social_security(
-                person, donor.household, weights
-            )
+        for evidence, why, measure in (
+            (
+                _MISCELLANEOUS_LOSS,
+                _missing(
+                    person,
+                    ("person_tax_unit_id", "miscellaneous_income"),
+                    entity="person",
+                )
+                or soi.not_read.get("loss_returns"),
+                lambda: _miscellaneous_loss(person, weights, soi),
+            ),
+            (
+                _TIP_RETURNS,
+                _missing(person, ("person_tax_unit_id", "tip_income"), entity="person")
+                or soi.not_read.get("tip_returns"),
+                lambda: _tip_returns(person, weights, soi, donor.diagnostics),
+            ),
+            (
+                _SOCIAL_SECURITY,
+                _missing(
+                    person,
+                    ("age", _REPORTED, *_SOCIAL_SECURITY_COMPONENTS),
+                    entity="person",
+                ),
+                lambda: _social_security(person, donor.household, weights),
+            ),
+        ):
+            if why:
+                unmeasured[evidence] = why
+                continue
+            try:
+                figures[evidence] = measure()
+            except DonorReadError as error:
+                unmeasured[evidence] = str(error)
 
     ordered = {
         evidence: _plain(figures[evidence])
@@ -944,6 +1016,15 @@ def _verdict(
     )
 
 
+def _measured(figures: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``figures``, or :class:`EvidenceAbsent` with the reason materialize
+    gives when it could not measure them."""
+
+    if NOT_MEASURED in figures:
+        raise EvidenceAbsent(f"not measured: {figures[NOT_MEASURED]}")
+    return figures
+
+
 def _figure(figures: Mapping[str, Any], key: str) -> float:
     value = figures.get(key)
     if isinstance(value, bool) or not isinstance(value, int | float):
@@ -956,6 +1037,7 @@ def donor_aged_ssi_check(figures: Mapping[str, Any]) -> GateResult:
     recipients aged 65 and over fall short of SSA's count by more than the
     SSI take-up delivery tolerance (5%). The check passes when they do not."""
 
+    figures = _measured(figures)
     tolerance = US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE
     recipients = _figure(figures, "recipients_aged_65_and_over")
     ssa = _figure(figures, "ssa_count")
@@ -982,6 +1064,7 @@ def donor_miscellaneous_loss_check(
     whose ``miscellaneous_income`` nets a loss are more than
     ``loss_return_ratio_ceiling`` times SOI's loss returns."""
 
+    figures = _measured(figures)
     weighted = _figure(figures, "weighted_tax_units_with_a_net_loss")
     soi = _figure(figures, "soi_loss_returns")
     ratio = weighted / soi if soi else None
@@ -1007,6 +1090,7 @@ def donor_tip_returns_check(
     tips fall short of SOI's Form W-2 Box 7 returns by more than
     ``relative_shortfall_tolerance``."""
 
+    figures = _measured(figures)
     weighted = _figure(figures, "weighted_tax_units_with_tips")
     soi = _figure(figures, "soi_tip_returns")
     shortfall = (soi - weighted) / soi if soi else None
@@ -1029,6 +1113,7 @@ def donor_dense_selection_check(figures: Mapping[str, Any]) -> GateResult:
     """The sparse-selection limitation holds for a donor whose manifest
     records a sparse default dataset; the check passes on a dense one."""
 
+    figures = _measured(figures)
     sparse = figures.get("sparse")
     if not isinstance(sparse, bool):
         raise ValueError("The donor figures do not say whether it is sparse.")
@@ -1055,6 +1140,7 @@ def donor_social_security_check(
     PUF-support records (77.9%).
     """
 
+    figures = _measured(figures)
     threshold = {"aged_receipt_share_floor": aged_receipt_share_floor}
     if figures.get("support_roles_marked") is True:
         check = figures.get("erasure_check")
@@ -1092,53 +1178,63 @@ def donor_social_security_check(
 # -- the register's reasons ------------------------------------------------
 
 
-def _count(value: float) -> str:
-    return f"{round(value):,}"
+#: How a reason gives a figure the donor's files do not record.
+_NOT_READ = "not read"
 
 
-def _millions(value: float) -> str:
-    return f"{value / 1e6:.2f}M"
+def _count(value: float | None) -> str:
+    return f"{round(value):,}" if _is_number(value) else _NOT_READ
 
 
-def _billions(value: float) -> str:
+def _millions(value: float | None) -> str:
+    return f"{value / 1e6:.2f}M" if _is_number(value) else _NOT_READ
+
+
+def _billions(value: float | None) -> str:
+    if not _is_number(value):
+        return _NOT_READ
     return f"{'-' if value < 0 else ''}${abs(value) / 1e9:.2f}B"
 
 
 def _percent(value: float | None) -> str:
-    return "not read" if value is None else f"{value * 100:+.1f}%"
+    return f"{value * 100:+.1f}%" if _is_number(value) else _NOT_READ
 
 
 def _share(value: float | None) -> str:
-    return "not read" if value is None else f"{value * 100:.1f}%"
+    return f"{value * 100:.1f}%" if _is_number(value) else _NOT_READ
 
 
 def _ssi_reason(figures: Mapping[str, Any]) -> str:
     return (
         "The donor's aged SSI band falls short of SSA's count (microcosm#507): "
-        f"{_count(figures['recipients_aged_65_and_over'])} weighted recipients "
-        f"aged 65 and over against {_count(figures['ssa_count'])} "
+        f"{_count(figures.get('recipients_aged_65_and_over'))} weighted recipients "
+        f"aged 65 and over against {_count(figures.get('ssa_count'))} "
         f"({_percent(figures.get('relative_difference'))}). Donor rows enter "
         "this artifact as they are."
     )
 
 
 def _miscellaneous_reason(figures: Mapping[str, Any]) -> str:
+    times = figures.get("times_soi_loss_returns")
+    against = f"{times:.1f} times SOI's" if _is_number(times) else "against SOI's"
     return (
         "The donor's miscellaneous_income loss side remains distorted "
         "(microcosm#393, open): "
-        f"{_millions(figures['weighted_tax_units_with_a_net_loss'])} weighted "
-        f"tax units carry a net loss, {figures['times_soi_loss_returns']:.1f} "
-        f"times SOI's {_count(figures['soi_loss_returns'])} "
-        f"TY{figures['soi_tax_year']} loss returns before aging, and the column "
-        f"nets {_billions(figures['weighted_net_total'])}. The QRF transfer "
-        "replicates the donor distribution onto the ACS spine."
+        f"{_millions(figures.get('weighted_tax_units_with_a_net_loss'))} weighted "
+        f"tax units carry a net loss, {against} "
+        f"{_count(figures.get('soi_loss_returns'))} "
+        f"TY{figures.get('soi_tax_year')} loss returns before aging, and the "
+        f"column nets {_billions(figures.get('weighted_net_total'))}. The QRF "
+        "transfer replicates the donor distribution onto the ACS spine."
     )
 
 
 def _tips_reason(figures: Mapping[str, Any]) -> str:
     amount = figures.get("amount_target")
     clause = ""
-    if isinstance(amount, Mapping):
+    if isinstance(amount, Mapping) and all(
+        _is_number(amount.get(key)) for key in ("final_estimate", "target")
+    ):
         compared = (
             f"({_billions(amount['final_estimate'])} against "
             f"{_billions(amount['target'])})"
@@ -1152,8 +1248,9 @@ def _tips_reason(figures: Mapping[str, Any]) -> str:
         )
     return (
         "The donor under-carries tip-return counts: "
-        f"{_millions(figures['weighted_tax_units_with_tips'])} weighted tax units "
-        f"carry tips against SOI's {_millions(figures['soi_tip_returns'])} Form "
+        f"{_millions(figures.get('weighted_tax_units_with_tips'))} weighted tax "
+        f"units carry tips against SOI's {_millions(figures.get('soi_tip_returns'))} "
+        "Form "
         f"W-2 Box 7 returns ({_percent(figures.get('relative_difference'))})"
         f"{clause}. Tip columns transfer from the donor, so the deficit rides "
         "this artifact too."
@@ -1188,7 +1285,19 @@ def _social_security_reason(figures: Mapping[str, Any]) -> str:
         if erased is not None and reporters is not None
         else ""
     )
-    status = (figures.get("erasure_check") or {}).get("status")
+    check = figures.get("erasure_check")
+    check = check if isinstance(check, Mapping) else {}
+    status = check.get("status")
+    if status is not None and status != "fail":
+        why = check.get("why")
+        return (
+            "The per-record check of the donor's PUF-support rows could not "
+            "decide whether the donor keeps its CPS reporters' Social Security "
+            "(microcosm#1178): "
+            f"it gives {status!r}"
+            f"{f' ({why})' if why else ''}. The limitation stays until a check "
+            "passes. Donor rows enter this artifact as they are."
+        )
     checked = (
         f" The per-record check on its PUF-support rows gives {status!r}."
         if status is not None
@@ -1246,9 +1355,11 @@ def donor_limitation_reason(limitation_id: str, outcome: Any) -> str | None:
     """The register's reason for ``limitation_id``, from its check's outcome.
 
     ``None`` when the check passed: the limitation leaves the register. A
-    failed check's reason gives the figures it measured. A check that
+    failed check's reason gives the figures it measured, or, for a check
+    that raised before it could compare them, its failure. A check that
     measured nothing, or that the run recorded no outcome for (``outcome``
-    ``None``), keeps the limitation with a reason saying it was not measured.
+    ``None``), keeps the limitation with a reason saying it was not measured,
+    and why.
     """
 
     from microcosm.build.gate_battery import GateStatus
@@ -1264,7 +1375,17 @@ def donor_limitation_reason(limitation_id: str, outcome: Any) -> str | None:
     if outcome.status is GateStatus.PASSED:
         return None
     if outcome.status is GateStatus.FAILED and outcome.result is not None:
-        return _FAILED_REASONS[limitation_id](outcome.result.details["figures"])
+        figures = outcome.result.details.get("figures")
+        if isinstance(figures, Mapping):
+            try:
+                return _FAILED_REASONS[limitation_id](figures)
+            except (KeyError, TypeError, ValueError):
+                pass
+        failures = "; ".join(outcome.result.failures) or "no failure recorded"
+        return (
+            f"The donor's limitation is kept: the check of {measures} could not "
+            f"be evaluated ({failures})."
+        )
     return (
         f"The donor's limitation is kept as not measured: the check of "
         f"{measures} gave {outcome.status.value} ({outcome.reason})."

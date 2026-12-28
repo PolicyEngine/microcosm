@@ -35,7 +35,8 @@ inconclusive, and 2 when the file is refused or cannot be checked, so a script
 can gate on it. The check registers nothing. The ACS-local release tool runs the
 same check at materialize on its donor, when the donor's H5 marks its
 PUF-support rows, and keeps the inherited erasure in its register unless the
-check passes.
+check passes. Marks that cannot be resolved, which this command refuses, keep
+the erasure there too.
 
     uv run python tools/check_us_donor_social_security.py populace_us_2024.h5 \
         --out donor-social-security.json

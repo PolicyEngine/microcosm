@@ -4926,9 +4926,12 @@ def _measure_donor_limitations(args, staging_summary: dict) -> None:
 
     Reads the donor's H5, manifests and calibration diagnostics and SOI's two
     counts in ``--feed``, and runs each stage on its figures. Each entry is
-    diagnostic, so no outcome stops the step; a stage whose figures could not
-    be measured records ``evidence_absent``, and why is printed. Exits when
-    the donor is here but is not what staging recorded.
+    diagnostic, so no outcome stops the step. A figure that could not be
+    measured (a file not on this machine, a count the feed lacks, a value the
+    donor does not record) reaches its stage as the reason, which its check
+    records as ``evidence_absent`` and which is printed. Exits when a donor
+    file is here but cannot be read, or is not what staging recorded. Under
+    ``--checks skip``, which records no outcome, the donor is not read.
     """
 
     from microcosm.build.us_runtime.donor_limitations import (
@@ -4938,21 +4941,25 @@ def _measure_donor_limitations(args, staging_summary: dict) -> None:
         soi_reference_counts,
     )
 
-    try:
-        donor = read_donor_build(
-            staging_summary.get("base"), consumer=_DONOR_LIMITATIONS_CONSUMER
-        )
-        soi = soi_reference_counts(county_surface.feed_path(args.feed))
-        measured = donor_limitation_figures(donor, soi)
-    except DonorReadError as error:
-        raise SystemExit(f"Cannot measure the donor's limitations: {error}") from None
-    for name, why in measured.unmeasured.items():
-        log(f"donor limitations: {name} not measured: {why}")
+    artifacts: dict = {}
+    if current_check_run(US_LOCAL_PART).mode != "skip":
+        try:
+            donor = read_donor_build(
+                staging_summary.get("base"), consumer=_DONOR_LIMITATIONS_CONSUMER
+            )
+            soi = soi_reference_counts(county_surface.feed_path(args.feed))
+            measured = donor_limitation_figures(donor, soi)
+        except DonorReadError as error:
+            raise SystemExit(
+                f"Cannot measure the donor's limitations: {error}"
+            ) from None
+        for name, why in measured.unmeasured.items():
+            log(f"donor limitations: {name} not measured: {why}")
+        artifacts = measured.artifacts()
 
     def evidence(name: str) -> EvidenceContext:
-        figures = measured.figures
         return EvidenceContext(
-            artifacts={name: figures[name]} if name in figures else {}
+            artifacts={name: artifacts[name]} if name in artifacts else {}
         )
 
     _local_stage("local.donor_aged_ssi", evidence("donor_aged_ssi_band"))
