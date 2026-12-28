@@ -2020,7 +2020,13 @@ def test_the_register_keeps_each_limitation_whose_check_did_not_pass(outcome) ->
     if outcome in ("passed", "failed"):
         outcomes = donor_outcomes(_donor_figures(outcome))
     elif outcome == "evidence_absent":
-        outcomes = donor_outcomes({})
+        # What materialize hands a stage whose figures it could not measure.
+        outcomes = donor_outcomes(
+            {
+                evidence: {"not_measured": f"{evidence} was not read."}
+                for evidence in DONOR_LIMITATION_EVIDENCE.values()
+            }
+        )
     else:
         outcomes = {}
     staging_summary = {
@@ -2051,8 +2057,9 @@ def test_the_register_keeps_each_limitation_whose_check_did_not_pass(outcome) ->
                 assert figure in reason, (limitation, figure)
         elif outcome == "evidence_absent":
             assert "not measured" in reason, limitation
-            assert f"missing evidence: {DONOR_LIMITATION_EVIDENCE[entry_id]}" in (
-                reason
+            assert (
+                f"(not measured: {DONOR_LIMITATION_EVIDENCE[entry_id]} was not read)."
+                in reason
             ), limitation
         else:
             assert "not measured" in reason, limitation

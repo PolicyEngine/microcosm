@@ -468,3 +468,47 @@ def test_an_undecided_per_record_check_is_not_reported_as_an_erasure(status) -> 
     assert repr(status) in reason
     if status == "error":
         assert "No primary PUF copy." in reason
+
+
+def test_a_failed_per_record_check_names_what_it_found() -> None:
+    """The per-record check fails on erased reporters in either role and on
+    short primary PUF copies; the reason gives those counts, not the
+    PUF-support erased count alone, which can be 0 (review round 2, bug 1)."""
+
+    module = _module()
+    figures = dict(DONOR_REVIEWS["16_december"]["donor_social_security"])
+    figures["erasure_check"] = {
+        "status": "fail",
+        "erased_reporters": {"asec": 3, "puf_tax_detail": 0},
+        "primary_puf_copies": {
+            "reporters": 10,
+            "short_reporters": 2,
+            "undetermined_reporters": 0,
+        },
+    }
+
+    reason = module.donor_limitation_reason(
+        _SOCIAL_SECURITY,
+        _failed("us_local_donor_social_security", figures=figures),
+    )
+
+    assert "3 ASEC and 0 PUF-support CPS reporters" in reason
+    assert "2 reporters on primary PUF copies fall short" in reason
+    assert "of its 74,883 PUF-support CPS reporters" not in reason
+    assert "on its PUF-support rows" not in reason
+
+
+def test_an_explanation_ends_its_sentence_once() -> None:
+    module = _module()
+    figures = dict(DONOR_REVIEWS["16_december"]["donor_social_security"])
+    figures["erasure_check"] = {
+        "status": "inconclusive",
+        "why": "No primary PUF copy reports Social Security.",
+    }
+
+    reason = module.donor_limitation_reason(
+        _SOCIAL_SECURITY,
+        _failed("us_local_donor_social_security", figures=figures),
+    )
+
+    assert "(No primary PUF copy reports Social Security)." in reason
