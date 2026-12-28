@@ -1033,6 +1033,11 @@ def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> Non
         # A graph file the build registers that is no Orrery input.
         "execution.evidence.json": None,
     }
+    expected_keys = {
+        "graph.schema.json": "orrery_schema",
+        "graph.execution.json": "orrery_execution_overlay",
+        upstream: f"orrery_upstream_{'c' * 64}",
+    }
     manifest_path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     for name in roles:
@@ -1053,11 +1058,16 @@ def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> Non
     release_dir = out / UK_DENSE_RELEASE_ID
     release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
     listed = {entry["path"]: entry for entry in release_manifest["artifacts"].values()}
+    keys = {entry["path"]: key for key, entry in release_manifest["artifacts"].items()}
     sums = (release_dir / "sha256sums.txt").read_text()
     for name, role in roles.items():
         if role is None:
             assert name not in listed and not (release_dir / name).exists()
             continue
+        # The design's keys, which the release contract's orrery_input rule
+        # (3.1 · 6) accepts; the role comes from the file name.
+        assert keys[name] == expected_keys[name]
+        assert listed[name]["kind"] == "orrery_input"
         assert listed[name]["role"] == role
         assert listed[name]["sha256"] == _sha(candidate / name)
         assert (release_dir / name).read_bytes() == (candidate / name).read_bytes()
