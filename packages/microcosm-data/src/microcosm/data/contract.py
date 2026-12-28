@@ -234,11 +234,10 @@ CALIBRATION_DIAGNOSTICS_FILE_ROLE = "calibration_diagnostics"
 CALIBRATION_WEIGHTS_FILE_ROLE = "calibration_weights"
 #: The kind of a release artifact that is one of its build's Orrery inputs:
 #: the graph schema, the execution overlay and each upstream file they link.
-#: It is listed under the key the build's own manifest registers it under,
-#: ``orrery/<file name>``, with that file name as its path, and takes the
-#: role a staged bundle gives the file (:func:`orrery_input_role`), so the
-#: emitter submits the build's inputs to the collector as one
-#: ``orrery-inputs`` submission. The roles repeat
+#: Its role comes from its bare file name (:func:`orrery_input_role`), the
+#: role a staged bundle gives the same file, so the emitter submits the
+#: build's inputs to the collector as one ``orrery-inputs`` submission and
+#: several upstream files share ``orrery_upstream``. The roles repeat
 #: ``microcosm_emitter_interface.submissions``'s, as
 #: ``microcosm.build.staging_dataset.output_role`` gives them.
 ORRERY_INPUT_ARTIFACT_KIND = "orrery_input"
@@ -450,33 +449,34 @@ def _refuse_unregistered_uk_local_release(release_dir: Path, release_id: str) ->
         )
 
 
-def release_artifact_role(key: str, kind: object) -> str:
+def release_artifact_role(key: str, kind: object, path: object = None) -> str:
     """The role a build folder's manifest records for one artifact.
 
     The microdata is ``dataset``, the calibration weights are
-    ``calibration_weights`` and an Orrery input takes its file's role
-    (:func:`orrery_input_role`); every other artifact's role is its key, so
-    the calibration diagnostics keep ``calibration_diagnostics``.
+    ``calibration_weights`` and an Orrery input takes the role of its file,
+    the bare file name ``path`` (:func:`orrery_input_role`); every other
+    artifact's role is its key, so the calibration diagnostics keep
+    ``calibration_diagnostics``. An Orrery input whose file is none of the
+    three takes its key, and the contract refuses it.
     """
     if kind == "microdata":
         return DATASET_FILE_ROLE
     if kind == "calibration":
         return CALIBRATION_WEIGHTS_FILE_ROLE
     if kind == ORRERY_INPUT_ARTIFACT_KIND:
-        return orrery_input_role(key) or key
+        return orrery_input_role(path) or key
     return key
 
 
-def orrery_input_role(key: str) -> str | None:
-    """The role of the Orrery input listed under ``key``, or ``None``.
+def orrery_input_role(name: object) -> str | None:
+    """The role of the Orrery input in the file ``name``, or ``None``.
 
-    ``key`` is ``orrery/graph.schema.json`` (``orrery_schema``),
-    ``orrery/graph.execution.json`` (``execution_overlay``) or
-    ``orrery/upstream-<sha256>.json`` (``orrery_upstream``); any other key
-    lists no Orrery input.
+    ``name`` is a bare file name: ``graph.schema.json`` gives
+    ``orrery_schema``, ``graph.execution.json`` ``execution_overlay`` and
+    ``upstream-<sha256>.json`` ``orrery_upstream``; any other name is no
+    Orrery input.
     """
-    name = str(key).removeprefix("orrery/")
-    if name == str(key):
+    if not isinstance(name, str):
         return None
     if name in _ORRERY_INPUT_FILE_ROLES:
         return _ORRERY_INPUT_FILE_ROLES[name]
@@ -2036,18 +2036,17 @@ def _check_build_folder_artifacts(artifacts: Mapping, failures: list[str]) -> No
                 f"release_manifest.json artifact {key!r} path {path!r} must be a "
                 "bare file name in the build's folder."
             )
-        if entry.get("kind") == ORRERY_INPUT_ARTIFACT_KIND and (
-            orrery_input_role(str(key)) is None
-            or path != str(key).removeprefix("orrery/")
+        if (
+            entry.get("kind") == ORRERY_INPUT_ARTIFACT_KIND
+            and orrery_input_role(path) is None
         ):
             failures.append(
-                f"release_manifest.json artifact {key!r} is an Orrery input, "
-                "which is listed as orrery/<file name> with that file name as "
-                "its path, for graph.schema.json, graph.execution.json or an "
-                "upstream-<sha256>.json file."
+                f"release_manifest.json artifact {key!r} is an Orrery input, but "
+                f"its file {path!r} is not graph.schema.json, graph.execution.json "
+                "or an upstream-<sha256>.json file."
             )
         role = entry.get("role")
-        expected_role = release_artifact_role(str(key), entry.get("kind"))
+        expected_role = release_artifact_role(str(key), entry.get("kind"), path)
         if role and role != expected_role:
             failures.append(
                 f"release_manifest.json artifact {key!r} role is {role!r}, not "

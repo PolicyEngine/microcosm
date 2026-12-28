@@ -22,10 +22,11 @@ The release manifest also lists the build's Orrery inputs: its graph schema,
 its execution overlay and each upstream file they link, which the build's own
 manifest (``--candidate-manifest-json``, ``rowwise_candidate_manifest.json``)
 registers under ``orrery/`` and which lie beside it. Each is copied into the
-release folder and listed under its key with the role a staged bundle gives it
-(``microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND``), so the driver's
-stage step and the upload hand them to the emitter, which submits them to the
-collector. A finished build stages no bundle of its own, so this is how its
+release folder and listed, under ``orrery_schema``, ``orrery_execution_overlay``
+or ``orrery_upstream_<sha256>``, as an artifact of kind ``orrery_input``
+(``microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND``) with the role a
+staged bundle gives its file, so the driver's stage step and the upload hand
+them to the emitter, which submits them to the collector. A finished build stages no bundle of its own, so this is how its
 inputs reach the collector; a build whose graph step registered nothing lists
 none.
 
@@ -502,14 +503,15 @@ class _OrreryInput(NamedTuple):
 def _orrery_inputs(
     candidate_manifest_path: Path, *, attempt_id: str, candidate_sha256: str
 ) -> dict[str, _OrreryInput]:
-    """The build's Orrery inputs, by the key its candidate manifest gives each.
+    """The build's Orrery inputs, by their release-manifest keys.
 
     The manifest must be this build's: its ``build_id`` is the attempt and
-    its dataset the candidate. Each ``orrery/`` output that is an Orrery
+    its dataset the candidate. Each ``orrery/`` output whose file is an Orrery
     input (``microcosm.data.contract.orrery_input_role``: the schema, the
     overlay and each upstream file) must lie beside the manifest with the
-    bytes it records; the evidence files it also registers there are not
-    inputs the collector takes, and are left out.
+    bytes it records, and an upstream file must be named for its SHA-256; the
+    evidence files it also registers there are not inputs the collector
+    takes, and are left out.
     """
 
     manifest = _load_json(candidate_manifest_path, label="--candidate-manifest-json")
@@ -528,9 +530,10 @@ def _orrery_inputs(
     directory = candidate_manifest_path.parent
     inputs: dict[str, _OrreryInput] = {}
     for key, entry in outputs.items():
-        if orrery_input_role(key) is None:
-            continue
         name = key.removeprefix("orrery/")
+        role = orrery_input_role(name)
+        if name == key or role is None:
+            continue
         recorded = _mapping(entry, f"candidate manifest outputs[{key!r}]")
         source = directory / name
         if not source.is_file():
@@ -544,7 +547,19 @@ def _orrery_inputs(
                 f"error: {name} has SHA-256 {digest}, but the candidate manifest "
                 f"records {recorded.get('sha256')!r} for {key!r}"
             )
-        inputs[key] = _OrreryInput(source, name, digest)
+        if name == "graph.schema.json":
+            release_key = "orrery_schema"
+        elif name == "graph.execution.json":
+            release_key = "orrery_execution_overlay"
+        else:
+            named = name.removeprefix("upstream-").removesuffix(".json")
+            if named != digest:
+                raise SystemExit(
+                    f"error: the build's Orrery input {name} is not named for "
+                    f"its SHA-256 {digest}"
+                )
+            release_key = f"orrery_upstream_{digest}"
+        inputs[release_key] = _OrreryInput(source, name, digest)
     return inputs
 
 
@@ -659,7 +674,7 @@ def uk_national_release_manifests(
             "path": path,
             "repo_id": _REPO_ID,
             "sha256": sha256,
-            "role": release_artifact_role(key, kind),
+            "role": release_artifact_role(key, kind, path),
         }
 
     release_manifest = {

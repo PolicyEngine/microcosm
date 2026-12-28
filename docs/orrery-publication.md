@@ -54,10 +54,12 @@ A finished national build sends its inputs through its release instead
 schema, the overlay and each upstream file that the build's manifest
 (`rowwise_candidate_manifest.json`) registers under `orrery/` as release
 artifacts of kind `orrery_input`
-(`microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND`), under the same keys
-and with the roles above, and copies them into the release folder. The
-assembler checks each file's bytes against the build's manifest, and refuses
-a manifest of another build or candidate. The driver's `stage` step stages
+(`microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND`), under the keys
+`orrery_schema`, `orrery_execution_overlay` and `orrery_upstream_<sha256>`,
+with their bare file names as paths and the roles above, and copies them into
+the release folder. The assembler checks each file's bytes against the
+build's manifest and each upstream file's against its name, and refuses a
+manifest of another build or candidate. The driver's `stage` step stages
 exactly the files the release manifest lists, so the emitter submits the
 inputs as one `orrery-inputs` submission naming the release and the build.
 The `upload` step publishes them with the rest of the build folder into the
