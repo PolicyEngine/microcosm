@@ -1471,9 +1471,9 @@ def test_a_run_with_a_household_limit_is_skipped() -> None:
 # Modal runs recorded before threads were left out (tracker task 5.2 · 3)
 # ---------------------------------------------------------------------------
 
-#: What ``materialize`` of ``us-steps-sample-local-area-15dab735d``, a Modal
-#: run of 25 December 2026 at sample fraction 0.04 (tracker task 4.2 · 4),
-#: sent when it ended. gVisor, which runs Modal's containers, listed each
+#: What ``materialize`` sent when it ended in
+#: ``us-steps-sample-local-area-15dab735d.materialize``, a Modal run of
+#: 25 December 2026 at sample fraction 0.04 (tracker task 4.2 · 4). gVisor, which runs Modal's containers, listed each
 #: worker's threads as children of the build process, and the recorder then
 #: read each of them as a process: the tree peak counts each worker once for
 #: each of its threads.

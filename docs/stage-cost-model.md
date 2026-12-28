@@ -348,6 +348,25 @@ The calibration reports `nodes_reused` when its graph's steps end, in an event
 that ends a step it sent no start for. A step that ends without a start gives
 no reading.
 
+### Modal runs recorded before threads were left out
+
+Tracker task 5.2 · 3. A run in a Modal container (its machine's `kind` is
+`modal_container`) is skipped, after the checks above, when one of its
+completed stages ended with the build's figures but without
+`linux_threads_left_out` set to `true`. gVisor, which runs Modal's
+containers, lists each worker's threads as children of the build process, and
+before commit `ac7dd7c76` the recorder read each of them as a process, so its
+memory and CPU totals count each worker once for each of its threads. Since
+then every stage's figures carry `linux_threads_left_out`. The four Modal
+runs of tracker task 4.2 · 4 on 25 December 2026 were recorded before then.
+The local-area release's three, `us-steps-sample-local-area-15dab735d` with
+`.materialize`, `.calibrate` and `.qa` added, are skipped for this reason
+(`materialize` recorded an 802,722,066,432-byte tree peak). The staging run,
+`us-steps-sample-staging-15dab735d.all`, is still skipped for its `-sample-`
+run ID, since that check comes first. A Modal run that sent only heartbeats
+is read, since the emitter reads each process once, and so is a run on a Mac
+or on a Linux machine outside Modal, whatever its commit.
+
 ## What the packaged model holds
 
 146 entries, all of US builds. Every reading comes from one 18-core, 128 GiB

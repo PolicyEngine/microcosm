@@ -415,7 +415,12 @@ A US national build and its certification are two steps (microcosm#1585 item
   `one_worker_peak` (tracker task 3.1 · 2). They also record the tree's
   CPU time during the stage (`tree_cpu_user_seconds`,
   `tree_cpu_system_seconds`), the number of footprint readings
-  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
+  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). Each
+  stage's figures also carry `linux_threads_left_out`, always `true`, which
+  says that the Linux process list left out the threads that gVisor, which
+  runs Modal's containers, lists as children (tracker task 5.2 · 3), so that
+  a reader can tell figures recorded before commit `ac7dd7c76`, which count
+  each such worker once for each of its threads. The
   event that ends each stage carries these figures, and a running stage sends
   them so far every 60 seconds. The tool ends each stage itself to attach
   them, so the emitter records every stage end's `stage_span.closed_by` as
