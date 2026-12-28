@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -1459,6 +1460,108 @@ def test_a_stop_for_the_review_says_how_to_bring_its_files_back_and_go_on(
     assert "head commit" in told
     # Why the build stopped, and which checks failed, are in its own message.
     assert "modal app logs" in told
+    # That message's drafter command names the container's folders.
+    assert "use the one in step 2" in told
+    # A second stop of the same first build finds its copy already there.
+    assert "skip this step" in told
+    # The delete names the earlier review's folder, and nothing else.
+    assert told.count("modal volume rm") == 1
+    assert f"modal volume rm -r microcosm-uk-cuts cuts/{run}/local-signoff)" in told
+
+
+def test_the_review_stops_drafter_command_is_one_the_drafter_takes(
+    monkeypatch, tmp_path
+):
+    """The printed drafter command, with its placeholders filled in, parses
+    with tools/draft_uk_dense_signoff.py's own parser, and names the copied
+    first build and the review's folder."""
+
+    from tools import draft_uk_dense_signoff
+
+    module, _ = _load_app(monkeypatch)
+    commit = "a" * 40
+    _review_stop_container(monkeypatch, tmp_path, module, commit)
+    _, told = _ended(_local_function(module)(commit, "t", []))
+    drafter = next(
+        line for line in told.splitlines() if "draft_uk_dense_signoff.py" in line
+    )
+    for placeholder, value in (
+        ("<login>", "a-reviewer"),
+        ("<YYYY-MM-DD>", "2026-12-28"),
+        ("<review date>", "2026-12-28"),
+    ):
+        drafter = drafter.replace(placeholder, value)
+    assert not re.search(r"<[^<>]+>", drafter)
+    words = shlex.split(drafter)
+    arguments = words[words.index("tools/draft_uk_dense_signoff.py") + 1 :]
+    parsed = draft_uk_dense_signoff.parse_args(arguments)
+    review = Path(f"~/microcosm-uk-review/t-{commit[:9]}")
+    assert parsed.run_dir == review / "local-build-1"
+    assert parsed.out == review / "local-signoff"
+    assert parsed.gate_clock == "2026-12-28"
+
+
+def test_a_review_stop_in_a_retried_build_2_names_build_1s_folder(
+    monkeypatch, tmp_path
+):
+    """With --retry-local-build, a run whose build 2 started at another commit
+    is continued (local_cut_paths's retry), so a stop for the review names
+    that run's folder."""
+
+    module, _ = _load_app(monkeypatch)
+    build_1_commit, earlier_review, review_commit = "a" * 40, "c" * 40, "b" * 40
+    _build_state(
+        tmp_path,
+        build_1_commit,
+        "t",
+        {
+            "local-build-1": {"status": "done", "commit": build_1_commit},
+            "local-signoff": {"failing": ["uk_local_target_fit"]},
+            "local-build-2": {"status": "failed", "checkout_commit": earlier_review},
+        },
+    )
+    monkeypatch.setattr(
+        module, "_is_ancestor", lambda ancestor, descendant: True, raising=False
+    )
+    told = module.after_review_stop(
+        tmp_path, review_commit, "t", given_options=["--retry-local-build"]
+    )
+    assert f"cuts/t-{build_1_commit[:9]}/local-build-1" in told
+    assert build_1_commit in told
+
+
+def test_the_git_check_reads_which_commit_descends_from_which(monkeypatch, tmp_path):
+    """_is_ancestor asks git in the container's clone; here, a clone of two
+    commits."""
+
+    module, _ = _load_app(monkeypatch)
+    clone = tmp_path / "clone"
+    clone.mkdir()
+
+    def git(*arguments):
+        return subprocess.run(
+            ["git", "-C", str(clone), *arguments],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "GIT_AUTHOR_NAME": "test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            },
+        ).stdout.strip()
+
+    git("init", "--quiet")
+    git("commit", "--quiet", "--allow-empty", "-m", "first")
+    first = git("rev-parse", "HEAD")
+    git("commit", "--quiet", "--allow-empty", "-m", "second")
+    second = git("rev-parse", "HEAD")
+    monkeypatch.setattr(module, "CHECKOUT", str(clone))
+    assert module._is_ancestor(first, second) is True
+    assert module._is_ancestor(first, first) is True
+    assert module._is_ancestor(second, first) is False
 
 
 def test_the_launch_after_the_review_keeps_the_checks(monkeypatch, tmp_path):
@@ -1789,6 +1892,27 @@ def test_a_gate_review_date_that_is_not_a_date_is_refused(monkeypatch, date):
     assert isinstance(refusal, str) and "YYYY-MM-DD" in refusal
 
 
+def test_a_gate_review_date_later_than_today_is_refused(monkeypatch):
+    """The build refuses a --gate-review-date later than the container's
+    date, which is UTC, so the launch does before anything starts."""
+
+    tomorrow = (datetime.now(UTC).date() + timedelta(days=1)).isoformat()
+    national, local, refusal = _launch_recording_both(
+        monkeypatch, "local", gate_review_date=tomorrow
+    )
+    assert (national, local) == ([], [])
+    assert isinstance(refusal, str) and "later than today" in refusal
+
+
+def test_todays_gate_review_date_is_taken(monkeypatch):
+    today = datetime.now(UTC).date().isoformat()
+    national, local, code = _launch_recording_both(
+        monkeypatch, "local", gate_review_date=today
+    )
+    assert code == 0
+    assert (national, local) == ([], [("a" * 40, "t", ["--gate-review-date", today])])
+
+
 def _container_price(us_plan, hours=1.0, memory_mib=CONTAINER_MEMORY_MIB):
     """List price of a container of 8 cores and ``memory_mib`` for ``hours``,
     from the US runner's rates."""
@@ -1974,6 +2098,19 @@ def test_every_option_a_build_gets_is_one_its_command_takes(
     parsed = run_uk_cut._parse(container.recorded_build()["argv"])
     assert parsed.command == _builds(module)[build].command
     assert parsed.require_collector_record is True
+
+
+def test_the_national_command_refuses_publish_as_the_launch_does(capsys):
+    """The launch refuses --publish because, from Project 18's 3.1 · 6 on,
+    run_uk_cut.py uploads every finished build itself. Without that, a
+    national build launched here would end without uploading."""
+
+    from tools import run_uk_cut
+
+    with pytest.raises(SystemExit) as refused:
+        run_uk_cut._parse(["all", "--label", "t", "--publish"])
+    assert refused.value.code == 2
+    assert "--publish is refused" in capsys.readouterr().err
 
 
 def test_the_review_stop_is_the_local_commands_own_exit_code(monkeypatch):
