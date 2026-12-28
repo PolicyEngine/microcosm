@@ -588,16 +588,22 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    aside and builds again on the same base; a rerun without it refuses
    changed settings, except the sparse settings, which build only the sparse
    build again. A change to code needs a new build at a new commit.
-5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
+5. **Probe** (about 10 hours for a 25,827-household sample of a
+   352,932-household export, 2 October 2026; a sparse build's probe has not
+   been timed; optional): `bash tools/route_a/route_a.sh --probe`
    samples about 7% of the sparse build's export households and runs certification's own
    checks after export on the sample, certifying nothing
    ([Probing an export on a household subsample](us-release-build-rule.md#probing-an-export-on-a-household-subsample)).
-   It shows what certification would find before its two days start.
+   It shows what certification would find before certification starts.
    Success: `ROUTE A PROBED` in `route_a.log`, and
    `run-<12-character commit>/probe/report/probe_report.json` with every stage
    `completed` in `summary.stage_status`.
-6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
-   once the release's owner agrees. On the same `RUN_ROOT` the driver skips
+6. **Certify** (not yet timed for a sparse build; a dense build of 345,942
+   households, `populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z`, took
+   8.0 hours on the 128 GiB, 18-core build Mac with 8 workers on 16 December
+   2026, not counting 2.3 hours when the Mac was asleep):
+   `bash tools/route_a/route_a.sh --certify`, once the release's owner agrees.
+   On the same `RUN_ROOT` the driver skips
    the accepted stages and runs `tools/certify_build.py` on the sparse build's folder
    ([Certifying the build](#certifying-the-build-both-countries)), at the
    tier `ROUTE_A_CERTIFY_TIER` names: `certified`, the default, or

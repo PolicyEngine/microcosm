@@ -34,7 +34,8 @@
 # --rebuild    sets the accepted builds aside (they stay on disk) and builds
 #              both releases again on the accepted base, under new build IDs.
 # --probe      probes the accepted sparse build on a 5% household sample with
-#              certification's own post-export checks (about 10 hours), and
+#              certification's own post-export checks (about 10 hours for a
+#              sample of a 352,932-household export, 2 October 2026), and
 #              stops. It certifies nothing.
 # --certify    runs every stage, certification included; accepted stages are
 #              skipped, so after a build it certifies the sparse build.
@@ -2266,9 +2267,12 @@ fi
 # --- 6b. The probe, with --probe only: certification's post-export checks
 # on a 5% household sample of the written H5 (tools/sample_us_export_households.py,
 # tools/probe_us_post_export.py; the release build rule's "Probing an export
-# on a household subsample"), in about 10 hours where certification takes
-# about 48. Its verdicts are diagnostics: it certifies nothing. Its files
-# stay in $RUN/probe and its logs in the stages' directories. ---
+# on a household subsample"), in about 10 hours for a sample of a
+# 352,932-household export (2 October 2026), where a dense build's
+# certification took 8.0 hours on the build Mac (16 December 2026); neither
+# has been timed for a sparse build. Its verdicts are diagnostics: it
+# certifies nothing. Its files stay in $RUN/probe and its logs in the
+# stages' directories. ---
 if [ "$MODE" = probe ]; then
   probe_commands "$BUILD_FAILED_GATES"
   if ! stage_done probe-sample; then

@@ -2030,12 +2030,14 @@ The figures below are estimates, except the base's time, which was measured on
 | Certification | 10 to 18 h | $55 to $96 |
 | Together | 14 to 25 h | $72 to $125 |
 
-The certification estimate comes from the one of 16 December 2026, which took
-8.0 hours with 8 workers on the Mac. On Modal the worker planner starts 15 for
+The certification estimate comes from the one of 16 December 2026, of a dense
+build of 345,942 households, which took 8.0 hours with 8 workers on the Mac. A
+sparse build's certification has not been timed. On Modal the worker planner
+starts 15 for
 a build made with batches of up to 2,000 households, as Route A's are, and two
 stages have taken 2.2 to 3.9 times as long there as on the Mac
 (microcosm#1645). For a build made with batches of 5,000, the build program's
-default, the planner starts 11, so certification takes longer than the
+default, the planner starts 10, so certification takes longer than the
 estimate. One that runs until the container's limit costs about $123. Set
 `max_wall_seconds` in the plan to stop it earlier.
 
