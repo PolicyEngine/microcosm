@@ -25303,8 +25303,10 @@ def test_the_build_marks_its_out_incomplete_until_its_record_is_written() -> Non
 
 def test_certification_records_each_gate_failure_before_its_tier_decides() -> None:
     """Every failure certification finds is added to the build's register
-    before the certified tier refuses it or the evidence tier checks its
-    owner, and the certified tier refuses a failed source-coverage gate
+    before the certified tier refuses it, in enforce mode, or the evidence
+    tier checks its owner; in report mode the certified tier records it and
+    certifies the build (tracker task 3.1 · 6). The certified tier refuses a
+    failed source-coverage gate
     before either manifest is written (review of #1681); the smoke is a
     diagnostic and refuses nothing (microcosm#2088). Read by structure, not line numbers, so a refusal moved out of
     its tier's branch fails here (review of #1676)."""
@@ -25319,6 +25321,9 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
             ast.get_source_segment(source, node) or ""
         )
 
+    enforcing_certified_tier = ast.unparse(
+        ast.parse("not args.evidence_release and not report_mode").body[0]
+    )
     branches = [
         (block, index, statement)
         for node in ast.walk(certify_fn)
@@ -25326,7 +25331,7 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
         if isinstance(block := getattr(node, field, None), list)
         for index, statement in enumerate(block)
         if isinstance(statement, ast.If)
-        and ast.unparse(statement.test) == "not args.evidence_release"
+        and ast.unparse(statement.test) == enforcing_certified_tier
         and any(refuses(child) for child in statement.body)
     ]
     # Source coverage and a stale count-calibrated take-up column. The smoke
