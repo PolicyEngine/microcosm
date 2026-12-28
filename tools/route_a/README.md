@@ -983,7 +983,9 @@ as the standard formula does.
 
 The sparse build is kept for the dense build and the sparse settings it was
 made with, which the driver records as the sparse release starts
-(`<run>/sparse-release.settings`). To make another sparse build from a
+(`<run>/sparse-release.settings`). The settings are compared as numbers: the
+driver reads each number in its plain form, so `10` and `10.0` are the same
+weight cap, and `=4.0` and `=4` the same loss weight. To make another sparse build from a
 finished run, set another `SPARSE_HOUSEHOLDS`, `SPARSE_MAX_WEIGHT_RATIO` or
 `SPARSE_TARGET_LOSS_MULTIPLIERS` in `route_a.env`, then rerun the driver on
 the same `RUN_ROOT` and commit. Set them in the settings file, not in one

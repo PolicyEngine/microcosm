@@ -272,7 +272,8 @@ case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2;
 # number above 1, and space-separated NAME@PERIOD=MULTIPLIER entries, each a
 # row name of the dense build's calibration diagnostics. A rerun on the same
 # RUN_ROOT with other sparse settings builds the sparse release again and
-# keeps the dense build. --sample makes no sparse build, and --probe reads the
+# keeps the dense build. The settings are compared as numbers: each number is
+# read in its plain form, so 10 and 10.0 are the same weight cap. --sample makes no sparse build, and --probe reads the
 # accepted one, so neither needs the count.
 for retired in SPARSE_CUT_FROM_RUN SPARSE_CUT_HOUSEHOLDS SPARSE_CUT_MAX_WEIGHT_RATIO \
     SPARSE_CUT_TARGET_LOSS_MULTIPLIERS SPARSE_CUT_RUN_ROOT; do
@@ -298,15 +299,27 @@ for word in $RELEASE_EXTRA_ARGS; do
       exit 64 ;;
   esac
 done
+# A decimal number, checked as ^[0-9]+([.][0-9]+)?$, in its plain form: no
+# leading zero before its point, no trailing zero after it, and no point
+# when nothing follows it.
+plain_number() {  # $1 = the number
+  local whole=${1%%.*} fraction=
+  case "$1" in *.*) fraction=${1#*.} ;; esac
+  whole=${whole#"${whole%%[!0]*}"}
+  [ -n "$whole" ] || whole=0
+  while [ "${fraction%0}" != "$fraction" ]; do fraction=${fraction%0}; done
+  if [ -n "$fraction" ]; then printf '%s.%s\n' "$whole" "$fraction"; else printf '%s\n' "$whole"; fi
+}
 if [ -n "$SPARSE_MAX_WEIGHT_RATIO" ]; then
   if ! [[ $SPARSE_MAX_WEIGHT_RATIO =~ ^[0-9]+([.][0-9]+)?$ ]] \
       || ! awk -v ratio="$SPARSE_MAX_WEIGHT_RATIO" 'BEGIN { exit !(ratio + 0 > 1) }'; then
     echo "SPARSE_MAX_WEIGHT_RATIO must be a number above 1, not '$SPARSE_MAX_WEIGHT_RATIO'" >&2
     exit 64
   fi
+  SPARSE_MAX_WEIGHT_RATIO=$(plain_number "$SPARSE_MAX_WEIGHT_RATIO")
 fi
 # Checks SPARSE_TARGET_LOSS_MULTIPLIERS' entries and prints them sorted on
-# one line, then the calibration diagnostics their names were checked
+# one line, each multiplier in its plain form (as plain_number writes it), then the calibration diagnostics their names were checked
 # against: those of the dense build in $1 when it is given and has them,
 # otherwise none (an empty second line).
 check_sparse_target_loss_multipliers() {  # $1 = the dense build's directory or empty, $2 = the entries
@@ -318,6 +331,7 @@ import sys
 
 dense, entries = sys.argv[1], sys.argv[2].split()
 names = []
+plain_entries = []
 for entry in entries:
     name, _, value = entry.rpartition("=")
     if (
@@ -332,6 +346,9 @@ for entry in entries:
     if name in names:
         sys.exit(f"SPARSE_TARGET_LOSS_MULTIPLIERS: {name!r} is named twice")
     names.append(name)
+    whole, _, fraction = value.partition(".")
+    whole, fraction = whole.lstrip("0") or "0", fraction.rstrip("0")
+    plain_entries.append(f"{name}={whole}.{fraction}" if fraction else f"{name}={whole}")
 checked = ""
 for relative in ("build/calibration_diagnostics.json", "calibration_diagnostics.json"):
     path = os.path.join(dense, relative)
@@ -350,7 +367,7 @@ for relative in ("build/calibration_diagnostics.json", "calibration_diagnostics.
             )
         checked = path
     break
-print(" ".join(sorted(entries)))
+print(" ".join(sorted(plain_entries)))
 print(checked)
 EOF
 }
