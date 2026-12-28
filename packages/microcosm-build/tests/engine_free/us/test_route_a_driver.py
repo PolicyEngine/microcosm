@@ -2769,6 +2769,7 @@ def _rerun_guard(
         f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
     )
     script += helpers + _function("stage_ran") + "\n" + _function("release_ran") + "\n"
+    script += _function("rebuild_advice") + "\n"
     script += "release_command() { RELEASE_ARGV=(/w/python -B release.py --seed 0); }\n"
     script += "release_inputs_key() { printf '%s\\n' \"$KEY_NOW\"; }\n"
     script += source[start:end] + "echo PASSED\n"
