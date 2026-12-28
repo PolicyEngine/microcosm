@@ -3079,7 +3079,8 @@ def _run_all_steps(
     )
     imputed = with_us_retirement_distribution_inputs(
         imputed,
-        seed=args.seed,
+        # This step draws with its own number, the build's plus one.
+        seed=args.seed + 1,
         time_period=args.target_year,
         # This is the one ownership boundary where the head's and spouse's
         # copied ASEC leaves are replaced on the newly created PUF support. A
@@ -4745,7 +4746,8 @@ def _post_qrf_frame_stage(
     elif stage == "retirement_distributions_post_clone":
         frame = with_us_retirement_distribution_inputs(
             frame,
-            seed=args.seed,
+            # The same number as in the single-process run above.
+            seed=args.seed + 1,
             time_period=args.target_year,
             # Resuming this named base-builder stage is equivalent to crossing
             # the live post-clone ownership boundary above.
