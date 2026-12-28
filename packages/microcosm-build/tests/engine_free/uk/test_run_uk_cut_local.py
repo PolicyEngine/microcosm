@@ -59,7 +59,9 @@ class FakeLocal:
     whether the fake upload made the build current. With
     ``collector_accepts`` false, the collector has no record of a build the
     upload made current, so an upload with ``--require-collector-record``
-    exits 3, as the publisher does.
+    exits 3, as the publisher does. ``upload_exits`` gives the codes the
+    first uploads exit with after they list the build, as a publisher whose
+    check after the hand-over failed exits 1.
     """
 
     def __init__(
@@ -72,6 +74,7 @@ class FakeLocal:
         build_verdict: str = "passed",
         current: bool = True,
         collector_accepts: bool = True,
+        upload_exits: tuple[int, ...] = (),
     ) -> None:
         self.paths = paths
         self.blocking = blocking or {}
@@ -80,6 +83,7 @@ class FakeLocal:
         self.build_verdict = build_verdict
         self.current = current
         self.collector_accepts = collector_accepts
+        self.upload_exits = list(upload_exits)
         self.calls: list[str] = []
         self.argv: dict[str, list[str]] = {}
         #: The run IDs the fake staging staged, and the builds it uploaded.
@@ -273,7 +277,11 @@ class FakeLocal:
         return 0
 
     def upload(self, argv, log_path) -> int:
-        self.published.append(self._build_in(Path(argv[3])))
+        build = self._build_in(Path(argv[3]))
+        if build not in self.published:
+            self.published.append(build)
+        if self.upload_exits:
+            return self.upload_exits.pop(0)
         if (
             "--require-collector-record" in argv
             and self.current
@@ -589,6 +597,53 @@ def test_a_current_build_the_collector_has_no_record_of_stops_the_run(
     assert fake.calls == []
 
 
+def test_a_listed_build_whose_upload_failed_is_uploaded_again(tmp_path, local_run):
+    """The publisher listed the build, then its check after the hand-over
+    failed (exit 1): a resumed run doesn't take the upload as done, so the
+    publisher checks it again and, with --require-collector-record, the
+    collector's record of it, as 3.1 · 6's national upload does."""
+
+    fake = FakeLocal(_paths(tmp_path), collector_accepts=False, upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run("--require-collector-record", fake=fake)
+    assert fake.published == [ATTEMPT[1]]
+    fake.calls.clear()
+
+    with pytest.raises(cut.CutError, match="collector hasn't accepted"):
+        local_run("--require-collector-record", fake=fake)
+
+    assert fake.calls == ["upload"]
+
+
+def test_a_listed_build_whose_upload_was_stopped_is_uploaded_again(tmp_path, local_run):
+    """A Modal run's time limit stopped the publisher while it waited for the
+    collector: the step records no exit code, and a resumed run uploads
+    again rather than finish with exit 0."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths)
+    assert local_run("--require-collector-record", fake=fake)[0] == 0
+    runner = cut.Runner(paths=paths, sources={}, log=lambda _: None)
+    runner.record("upload", status="running", exit_code=None)
+    fake.collector_accepts = False
+    fake.calls.clear()
+
+    with pytest.raises(cut.CutError, match="collector hasn't accepted"):
+        local_run("--require-collector-record", fake=fake)
+
+    assert fake.calls == ["upload"]
+
+
+def test_a_releases_record_that_cannot_be_read_refuses_the_run():
+    def unreadable(**kwargs):
+        raise OSError("connection reset")
+
+    with pytest.raises(cut.CutError, match="cannot read"):
+        cut.release_upload_state(
+            ATTEMPT[1], release=cut.LOCAL_RELEASE_ID, hub_download=unreadable
+        )
+
+
 def test_a_current_build_with_its_collector_record_finishes(tmp_path, local_run):
     fake = FakeLocal(_paths(tmp_path))
 
@@ -704,16 +759,29 @@ def test_unsignable_failures_stop_the_build(tmp_path, local_run):
 
 
 def test_a_rerun_after_a_signoff_of_a_hand_signed_failure_runs_build_2(
-    tmp_path, local_run
+    tmp_path, monkeypatch, local_run
 ):
     """The drafter drafts no input-mass entries, so its receipt drafts none
-    for ``uk_input_mass_parity``; build 2 runs once the receipt is in place."""
+    for ``uk_input_mass_parity``: build 2 runs once the receipt is in place
+    and the input-mass register differs from the one build 1 stopped with,
+    which the sign-off PR changes by hand. Until then the rerun stops again,
+    even at build 1's own commit."""
 
+    register = tmp_path / "input_mass_reviewed_exclusions.json"
+    register.write_text("{}")
+    monkeypatch.setattr(cut._signoff_drafter(), "INPUT_MASS_REGISTER", register)
     paths = _paths(tmp_path)
     fake = FakeLocal(paths, blocking={1: ["uk_input_mass_parity"]})
     assert local_run(fake=fake)[0] == cut.SIGNOFF_EXIT_CODE
     _write_signoff_receipt(paths)
     fake.calls.clear()
+
+    early, printed = local_run(fake=fake)
+
+    assert early == cut.SIGNOFF_EXIT_CODE, printed
+    assert "local-build-2" not in fake.calls
+    assert f"not yet: {register} is unchanged" in printed
+    register.write_text('{"signed": "by hand"}')
 
     code, printed = local_run(fake=fake)
 
@@ -1245,6 +1313,38 @@ def test_a_tail_named_on_a_retry_is_repeated_by_the_rerun_after_the_signoff(
     _write_signoff_receipt(paths)
 
     code, printed = local_run("--logbook-prev-row-digest", tail, fake=fake)
+
+    assert code == 0, printed
+    assert _option(fake.argv["local-build-2"], "--logbook-prev-row-digest") == ROW[1]
+
+
+def test_the_first_tail_repeated_after_a_retry_named_another_is_no_new_choice(
+    tmp_path, local_run
+):
+    """The first run names tail X; its stopped build 1 attempt is moved aside
+    by hand and the retry names tail Y. Rerunning the first command, with X,
+    after the sign-off repeats a value given before, so build 2 chains on
+    build 1's row, not on X, which an attempt started with X may already
+    have chained a row on."""
+
+    paths = _paths(tmp_path)
+    signoff = ["uk_local_target_fit"]
+    first_tail, retry_tail = "7" * 64, "9" * 64
+    with pytest.raises(cut.CutError, match="local-build-1 exited 137"):
+        local_run(
+            "--logbook-prev-row-digest", first_tail, fake=FakeLocal(paths, killed=(1,))
+        )
+    folder = paths.local_build(1)
+    folder.rename(folder.with_name(f"{folder.name}.moved-by-hand"))
+    fake = FakeLocal(paths, blocking={1: signoff})
+    retried = local_run("--logbook-prev-row-digest", retry_tail, fake=fake)
+    assert retried[0] == cut.SIGNOFF_EXIT_CODE, retried[1]
+    assert (
+        _option(fake.argv["local-build-1"], "--logbook-prev-row-digest") == retry_tail
+    )
+    _write_signoff_receipt(paths)
+
+    code, printed = local_run("--logbook-prev-row-digest", first_tail, fake=fake)
 
     assert code == 0, printed
     assert _option(fake.argv["local-build-2"], "--logbook-prev-row-digest") == ROW[1]
