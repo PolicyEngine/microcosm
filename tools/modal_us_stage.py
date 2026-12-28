@@ -908,45 +908,54 @@ def check_stage(plan_data: dict) -> dict:
 class _Refusal(plan_lib.PlanError):
     """A check stopped an attempt before it staged anything.
 
-    The run's lock, its state after the wait for that lock, its budget, the
-    work disk, the hash seed, or the collector token. The attempt record is
-    finished, so nothing is charged.
+    The image's clone (its commit, its branch on the remote, the tool and the
+    pinned files it reads), the run's lock, its state after the wait for that
+    lock, its budget, the work disk, the hash seed, or the collector token.
+    The attempt record is finished, so nothing is charged.
     """
 
 
 def _run_stage(plan_data: dict) -> dict:
     container_started = time.time()
     plan = plan_lib.parse_plan(plan_data)
-    git = _git_state(plan)
-    if not all(
-        git[key]
-        for key in (
-            "head_matches_plan",
-            "tree_clean",
-            "branch_verified",
-            "tool_present",
-            "tree_files_verified",
-        )
-    ):
-        raise plan_lib.PlanError(f"image clone does not match the plan: {git}")
 
     runs_volume.reload()
 
     # 1. Refuse a foreign or missing predecessor before recording an attempt.
+    #    The check reads only the runs volume, so it runs before the record.
     _, problems = _state_problems(plan)
     if problems:
         raise plan_lib.PlanError("; ".join(problems))
 
-    # 2. Record this attempt. The heartbeat runs until the final record, so the
-    #    lock wait, staging, the tool, hashing and mirroring are all charged
-    #    if preemption cuts the attempt short. Any exception from here on
-    #    leaves the attempt unfinished (charged) with outcome "error"; only a
-    #    receipt or a refusal before staging (_Refusal) finishes it.
+    # 2. Record this attempt before the image's clone is checked against the
+    #    plan: that check fetches the plan's branch, which can take minutes,
+    #    and a second launch of the run in that time must find this record at
+    #    its lock (step 3), wait and refuse. The heartbeat runs until the
+    #    final record, so the branch check, the lock wait, staging, the tool,
+    #    hashing and mirroring are all charged if preemption cuts the attempt
+    #    short. Any exception from here on leaves the attempt unfinished
+    #    (charged) with outcome "error"; only a receipt or a refusal before
+    #    staging (_Refusal) finishes it.
     plan_sha256 = plan_lib.plan_digest(plan_data)
     attempt = _Attempt(plan, plan_sha256, container_started)
     attempt.write()
     attempt.start()
     try:
+        # 2b. The image's clone: the plan's commit, clean, on the plan's
+        #     branch on the remote, with the tool and the pinned files it
+        #     reads. A clone that does not match is refused before staging.
+        git = _git_state(plan)
+        if not all(
+            git[key]
+            for key in (
+                "head_matches_plan",
+                "tree_clean",
+                "branch_verified",
+                "tool_present",
+                "tree_files_verified",
+            )
+        ):
+            raise _Refusal(f"image clone does not match the plan: {git}")
         return _attempt_stage(plan, plan_data, plan_sha256, attempt, git)
     except _Refusal as refusal:
         attempt.end(
@@ -1006,9 +1015,12 @@ def _attempt_stage(
     if problems:
         raise _Refusal("; ".join(problems))
 
-    # 4. Charge the attempts of this plan that never finished to its budget.
+    # 4. Charge the attempts of this plan that started before this one and
+    #    never finished to its budget. A later attempt is not this one's to
+    #    charge: while it runs it refuses itself at the lock and ends
+    #    finished, and one that died is charged by any launch after it.
     prior_attempts = plan_lib.unfinished_attempts(
-        attempt.records(), plan, plan_sha256, exclude=attempt.attempt_id
+        attempt.records(), plan, plan_sha256, before=attempt.attempt_id
     )
     budget_seconds = plan_lib.remaining_wall_seconds(plan, prior_attempts)
     if budget_seconds is not None and budget_seconds < plan_lib.MIN_ATTEMPT_SECONDS:
@@ -1410,8 +1422,10 @@ def main(run: bool = False, spawn: bool = False) -> None:
     client's exit code. A COMPLETED or FAILED stage writes a receipt under
     ``runs/<run_id>/receipts/``. A refusal or an exception writes only an
     attempt record under ``runs/<run_id>/attempts/``, with ``outcome``
-    ``refused`` or ``error``. A plan rejected before its attempt record
-    (``_run_stage``) writes nothing. A killed container leaves an attempt
+    ``refused`` or ``error``. A plan that does not parse, or whose run's
+    state refuses the stage (``_run_stage``), writes nothing; an image clone
+    that does not match the plan writes a ``refused`` record. A killed
+    container leaves an attempt
     record whose ``last_seen_epoch`` stops advancing.
     ``modal.FunctionCall.from_id(<id>).get()``, run with the modal tool's
     interpreter, blocks until the call ends. It returns the receipt
