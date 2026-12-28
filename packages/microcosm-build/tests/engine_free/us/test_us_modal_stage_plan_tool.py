@@ -447,6 +447,23 @@ def test_package_argv_adds_release_root_and_bool_flags() -> None:
     assert "--allow-partial-geography" in argv
     assert "--resume" not in argv
     assert "--allow-dirty" not in argv
+    # The container has no Hugging Face credential, so the package step
+    # stages nothing on Modal (tracker task 3.1 · 9).
+    assert "--no-staging" in argv
+
+
+def test_all_argv_does_not_stage() -> None:
+    """``all`` ends in the package step, which stages its run's files unless
+    told not to; a Modal container has no Hugging Face credential, so the
+    runner passes ``--no-staging``, and no plan may name it. The stages
+    before package stage nothing and get no such flag (tracker task 3.1 · 9)."""
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(_plan_data("all")))
+    assert "--no-staging" in argv
+    assert "--no-staging" in plan_lib.US_ACS_LOCAL_RELEASE.owned_flags
+    for stage in ("materialize", "calibrate", "qa", "finalize"):
+        assert "--no-staging" not in plan_lib.planned_argv(
+            plan_lib.parse_plan(_plan_data(stage))
+        )
 
 
 @pytest.mark.parametrize("stage", ["finalize", "package"])
