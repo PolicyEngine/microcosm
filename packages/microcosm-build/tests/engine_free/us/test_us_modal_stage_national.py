@@ -69,7 +69,7 @@ DENSE_OPTIONS = {
     "maximum_microsim_batch_size": 2000,
     "dense_default_dataset": True,
 }
-#: The options of a sparse build, as ``tools/route_a/sparse_cut.sh`` passes them.
+#: The options of a sparse build, as Route A's sparse release passes them.
 SPARSE_OPTIONS = {
     "release_id": RELEASE_ID,
     "target_surface": "national_state",
@@ -418,7 +418,7 @@ def test_a_sample_plan_passes_the_build_s_own_parser(name: str, tmp_path: Path) 
         ({"dense_default_dataset": False}, "exactly one of"),
         ({"l0_target_records": 57_000}, "exactly one of"),
         ({"scf_education_debt": True}, "scf_2025_summary_dta"),
-        # Route A's rule for a sparse build (sparse_cut.sh). The build would
+        # Route A's rule for a sparse build (SPARSE_MAX_WEIGHT_RATIO). The build would
         # refuse some of these, but only after it has compiled its targets.
         ({"max_weight_ratio": 1.0}, "max_weight_ratio.*above 1"),
         ({"max_weight_ratio": -10.0}, "max_weight_ratio.*above 1"),

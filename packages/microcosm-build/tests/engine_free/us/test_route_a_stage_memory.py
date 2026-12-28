@@ -53,6 +53,8 @@ NO_POOLED_STAGE = (
     "preflight-base",
     "release-dry-run",
     "release",
+    "sparse-release-dry-run",
+    "sparse-release",
     "probe-sample",
     "preflight-release",
     "verify",
@@ -230,7 +232,8 @@ def test_a_stage_that_runs_no_pooled_stage_waits_for_no_memory(
 
 def test_a_pooled_stage_of_a_stage_s_run_makes_it_wait(capsys, monkeypatch) -> None:
     """A pooled stage the planner adds to a run, such as the release's, makes
-    the stage that starts that run wait for it, with no change here."""
+    the stage that starts that run wait for it, with no change here: the
+    dense release's stage and the sparse one's, which runs the same tool."""
     stage_memory = _stage_memory()
     planner = stage_memory.load_build_modules(REPOSITORY).pool_planner
     release_stage = dataclasses.replace(
@@ -257,7 +260,17 @@ def test_a_pooled_stage_of_a_stage_s_run_makes_it_wait(capsys, monkeypatch) -> N
         + release_stage.interim_worker_peak_bytes["up_to_2000"]
     )
     assert out == f"{interim}\n"
+    assert (
+        _run(
+            capsys,
+            "admission",
+            "sparse-release",
+            "--release-args=--maximum-microsim-batch-size 2000",
+        )[1]
+        == f"{interim}\n"
+    )
     assert _run(capsys, "admission", "release-dry-run")[1] == "0\n"
+    assert _run(capsys, "admission", "sparse-release-dry-run")[1] == "0\n"
 
 
 def test_a_serial_setting_waits_for_the_parent_alone(capsys, tmp_path: Path) -> None:

@@ -432,12 +432,14 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     # run_driver_settings runs a copy of the driver from tmp_path, its
     # SCRIPT_DIR, so the flag checker goes beside it.
     shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
+    # --l0-target-records is the sparse release's household count, which a
+    # full build passes (tracker task 3.1 · 5).
     release_flags = (
         "--base-h5 --ledger-facts --ledger-facts-sha256 "
         "--ssi-take-up-prior-weight-basis "
         "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract "
         "--export-input-mass-reference-record --checks --out "
-        "--release-id --checkpoint-root --seed --no-staging"
+        "--release-id --checkpoint-root --seed --no-staging --l0-target-records"
     ).split()
 
     def parser(flags: list[str]) -> str:
