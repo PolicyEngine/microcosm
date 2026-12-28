@@ -1286,7 +1286,7 @@ C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMI
 PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}") || fail "PREFLIGHT_COMMIT $PREFLIGHT_COMMIT not found"
 # LOCAL_COMMIT is read only by a run that builds the local-area build.
 LC=$C
-if [ "$LOCAL_AREA" = 1 ]; then
+if local_area_builds; then
   LC=$(git -C "$MAIN" rev-parse --verify --quiet "${LOCAL_COMMIT:-$C}^{commit}") || fail "LOCAL_COMMIT $LOCAL_COMMIT not found after git fetch origin"
 fi
 refuse_bad_release_args

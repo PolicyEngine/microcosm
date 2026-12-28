@@ -87,6 +87,14 @@ LOCAL_EXIT=
 # other options) and LOCAL_RELEASE_ARGS (R2's other options, given to each of
 # its steps). An option the driver sets, or one that would keep the build from
 # being a release, is refused. Exits 64 on a setting it refuses.
+# Whether this run builds the local-area build: LOCAL_AREA=1 in a run that
+# builds, or in its dry run (--resolve). A probe or sample run ends before
+# the dense build's stages, so it reads no LOCAL_COMMIT and makes no
+# worktree of it.
+local_area_builds() {
+  [ "$LOCAL_AREA" = 1 ] && { [ "$MODE" = run ] || [ "$MODE" = resolve ]; }
+}
+
 read_local_area_settings() {
   : "${LOCAL_AREA:=1}" "${LOCAL_COMMIT:=}" "${LOCAL_PUMA_LADDER:=}"
   : "${LOCAL_STAGING_ARGS:=}" "${LOCAL_RELEASE_ARGS:=}"
@@ -94,7 +102,7 @@ read_local_area_settings() {
     0|1) ;;
     *) echo "LOCAL_AREA must be 0 or 1" >&2; exit 64 ;;
   esac
-  if [ "$LOCAL_AREA" = 1 ] && { [ "$MODE" = run ] || [ "$MODE" = resolve ]; }; then
+  if local_area_builds; then
     case "$LOCAL_PUMA_LADDER" in
       /*) ;;
       "") echo "set LOCAL_PUMA_LADDER in $ROUTE_A_ENV to the absolute path of the PUMA ladder the local-area build reads (docs/us-county-files-final-build.md, section 2), or LOCAL_AREA=0 to end the run after its national builds" >&2; exit 64 ;;
@@ -176,6 +184,10 @@ check_local_commit() {  # $1 = full build sha, $2 = local-area ref; adds to COMM
     COMMIT_NOTES+=("LOCAL_AREA=0: no local-area build, so LOCAL_COMMIT is not read")
     return
   fi
+  if ! local_area_builds; then
+    COMMIT_NOTES+=("a $MODE run builds no local-area build, so LOCAL_COMMIT is not read")
+    return
+  fi
   lfull=$(git -C "$MAIN" rev-parse --verify --quiet "$ref^{commit}") || {
     COMMIT_BLOCKERS+=("local-area commit $ref (LOCAL_COMMIT) does not exist locally after git fetch origin"); return; }
   check_local_area_tools "$full" "$lfull"
@@ -250,7 +262,7 @@ check_local_area_tools() {  # $1 = full build sha, $2 = full local-area sha; add
 prepare_local_area_worktree() {
   local console_script
   LW=$W
-  [ "$LOCAL_AREA" = 1 ] || return 0
+  local_area_builds || return 0
   if [ "$LC" != "$C" ]; then
     ensure_worktree "$LC"
     LW=$WT
@@ -394,6 +406,7 @@ run_dense_build_stages() {
   verdicts=$(report_verdicts "$DENSE_REPORT") || fail "cannot read the verdicts of $DENSE_REPORT"
   read -r build_verdict candidate DENSE_VERDICT <<<"$verdicts"
   log "dense-verify: $DENSE_VERDICT (build group $build_verdict, promotion group skipped); report $DENSE_REPORT"
+  update_hand_off
   if [ "$ROUTE_A_STAGING" = 1 ]; then
     if ! stage_done dense-stage-bundle; then
       stage_bundle_command
@@ -405,6 +418,7 @@ run_dense_build_stages() {
     fi
     DENSE_STAGED_RUN_ID=$STAGED_RUN_ID
     log "dense-stage-bundle: staged $DENSE_REL_DIR under run $DENSE_STAGED_RUN_ID"
+    update_hand_off
   else
     log "dense-stage-bundle: not run (ROUTE_A_STAGING=0)"
   fi
@@ -426,8 +440,13 @@ run_dense_build_stages() {
   build=$(release_folder_build "$DENSE_REL_DIR") || fail "cannot read the build ID from $DENSE_REL_DIR/release_manifest.json"
   hub_state=$(release_upload_state "$build" "$REL_RELEASE") || fail "cannot read whether $US_RELEASE_REPO's releases.json lists the dense build $build"
   read -r DENSE_UPLOADED DENSE_MADE_CURRENT <<<"$hub_state"
+  update_hand_off
   [ "$DENSE_UPLOADED" = 1 ] || fail "dense-upload accepted but $US_RELEASE_REPO's releases.json does not list the dense build $build"
-  [ "$DENSE_MADE_CURRENT" = 1 ] && fail "$US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, which its upload should never make it (its report's promotion group was skipped): check which build should be current before anything reads the release"
+  if [ "$DENSE_MADE_CURRENT" = 1 ]; then
+    LOCAL_STOPPED="the run stopped: $US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, so the sparse build is no longer its current build"
+    update_hand_off
+    fail "$US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, which its upload should never make it (its report's promotion group was skipped): check which build should be current before anything reads the release"
+  fi
   log "dense-upload: the dense build $build uploaded to $US_RELEASE_REPO; current build: $DENSE_MADE_CURRENT"
 }
 
@@ -445,6 +464,23 @@ keep_only_at_local_commit() {  # $1 = stage
     log "$1: ran at ${recorded:-an unrecorded commit}, not LOCAL_COMMIT $LC; runs again"
   fi
   echo "$LC" > "$RUN/$1.local_commit" || fail "could not record LOCAL_COMMIT in $RUN/$1.local_commit"
+}
+
+# Stops the run when stage $1, kept from an earlier run, ran with other
+# settings than $2, those it would run with now, as the national stages
+# refuse a kept release run whose options changed (release_ran): the steps
+# after it would otherwise run with the new settings on its output. A stage
+# that is to run records $2 as it starts; one kept from before the driver
+# recorded settings is kept.
+refuse_changed_local_settings() {  # $1 = stage, $2 = its settings
+  local recorded
+  if stage_done "$1"; then
+    [ -f "$RUN/$1.settings" ] || return 0
+    recorded=$(cat "$RUN/$1.settings") || fail "cannot read $RUN/$1.settings"
+    [ "$recorded" = "$2" ] && return 0
+    fail "$1 ran with other settings than this run's: it ran with $recorded, and this run has $2. Restore those settings, or set aside $RUN/$1-sup and the local-area stages after it to build them again with these"
+  fi
+  printf '%s\n' "$2" > "$RUN/$1.settings" || fail "could not record $1's settings in $RUN/$1.settings"
 }
 
 # LOCAL_RUN_ID: the telemetry run local-package reports and stages under,
@@ -529,7 +565,7 @@ EOF
   case "$kind" in
     register)
       LOCAL_STOPPED="stopped for a reviewed-fill ruling: read $report"
-      record_dense_and_local_area "$HAND_OFF_RECORD"
+      update_hand_off
       log "REVIEW NEEDED: the reviewed-fill check refused fills the register has no ruling for; read $report. Add each ruling to $REVIEWED_FILL_REGISTER as $REVIEWED_FILL_RUNBOOK says, merge it, then rerun this driver with LOCAL_COMMIT set to that pushed commit: the run goes on in $RUN, keeping every stage that finished"
       exit "$REVIEW_EXIT_CODE" ;;
     staging)
@@ -574,6 +610,8 @@ EOF
   # the ACS rows. It reads public files and may fetch them, so it runs online
   # without credentials, as the probe does; the peak limits are the
   # runbook's (docs/us-county-files-final-build.md, step 1).
+  refuse_changed_local_settings local-staging \
+    "LOCAL_STAGING_ARGS=$LOCAL_STAGING_ARGS LOCAL_PUMA_LADDER=$LOCAL_PUMA_LADDER"
   if ! stage_done local-staging; then
     # shellcheck disable=SC2086 # LOCAL_STAGING_ARGS is split into words, as RELEASE_EXTRA_ARGS is
     write_config local-staging 45 43200 500000 "$W" \
@@ -593,6 +631,8 @@ EOF
         && [ "$(cat "$RUN/local-package.staging" 2>/dev/null)" = 0 ]; then
       fail "local-package ran with ROUTE_A_STAGING=0, so it staged no run, and local-stage-bundle would stage its release folder under a run that holds none of the package's files: rerun with ROUTE_A_STAGING=0, or set aside $RUN/local-package-sup and the local-verify, local-stage-bundle and local-upload stages' to package again with staging"
     fi
+    refuse_changed_local_settings "$stage" \
+      "LOCAL_RELEASE_ARGS=$LOCAL_RELEASE_ARGS LOCAL_PUMA_LADDER=$LOCAL_PUMA_LADDER ROUTE_A_BUILD_CHECKS=$ROUTE_A_BUILD_CHECKS"
     stage_done "$stage" && continue
     env_json=$BUILD_ENV
     if [ "$step" = package ]; then
@@ -623,6 +663,7 @@ EOF
   [ -f "$LOCAL_REL_DIR/release_manifest.json" ] || fail "local-package accepted but $LOCAL_REL_DIR/release_manifest.json is missing"
   LOCAL_BUILD=$(release_folder_build "$LOCAL_REL_DIR") || fail "cannot read the build ID from $LOCAL_REL_DIR/release_manifest.json"
   LOCAL_REPORT=$LOCAL_REL_DIR/verification_report.json
+  update_hand_off
   keep_only_at_local_commit local-verify
   if ! stage_done local-verify; then
     # The local part's check results: the tool writes them beside its
@@ -641,6 +682,7 @@ EOF
   verdicts=$(report_verdicts "$LOCAL_REPORT") || fail "cannot read the verdicts of $LOCAL_REPORT"
   read -r build_verdict candidate LOCAL_VERDICT <<<"$verdicts"
   log "local-verify: $LOCAL_VERDICT (build group $build_verdict); report $LOCAL_REPORT"
+  update_hand_off
   if [ "$ROUTE_A_STAGING" = 1 ]; then
     keep_only_at_local_commit local-stage-bundle
     if ! stage_done local-stage-bundle; then
@@ -652,6 +694,7 @@ EOF
     fi
     LOCAL_STAGED_RUN_ID=$LOCAL_RUN_ID
     log "local-stage-bundle: staged $LOCAL_REL_DIR under run $LOCAL_STAGED_RUN_ID"
+    update_hand_off
   else
     log "local-stage-bundle: not run (ROUTE_A_STAGING=0)"
   fi
@@ -670,6 +713,7 @@ EOF
   hub_state=$(release_upload_state "$LOCAL_BUILD" "$US_LOCAL_RELEASE") \
     || fail "cannot read whether $US_RELEASE_REPO's releases.json lists the local-area build $LOCAL_BUILD"
   read -r LOCAL_UPLOADED LOCAL_MADE_CURRENT <<<"$hub_state"
+  update_hand_off
   [ "$LOCAL_UPLOADED" = 1 ] || fail "local-upload accepted but $US_RELEASE_REPO's releases.json does not list the local-area build $LOCAL_BUILD"
   log "local-upload: the local-area build $LOCAL_BUILD uploaded to $US_RELEASE_REPO; current build: $LOCAL_MADE_CURRENT"
   if [ "$LOCAL_MADE_CURRENT" = 1 ]; then LOCAL_EXIT=0; else LOCAL_EXIT=5; fi
@@ -684,12 +728,21 @@ EOF
 run_dense_and_local_area_stages() {  # $1 = the hand-off record
   HAND_OFF_RECORD=$1
   LOCAL_STOPPED="the run had not finished the dense build's stages"
-  record_dense_and_local_area "$HAND_OFF_RECORD"
+  update_hand_off
   run_dense_build_stages
   LOCAL_STOPPED="the run had not finished the local-area stages"
-  record_dense_and_local_area "$HAND_OFF_RECORD"
+  update_hand_off
   run_local_area_stages
   LOCAL_STOPPED=
+  update_hand_off
+}
+
+# Writes what the dense and local-area stages found so far into the hand-off
+# record, once run_dense_and_local_area_stages has named it. The stages call
+# it as each result is known, so a run that stops in a stage keeps the
+# results of those before it.
+update_hand_off() {
+  [ -n "$HAND_OFF_RECORD" ] || return 0
   record_dense_and_local_area "$HAND_OFF_RECORD"
 }
 
@@ -722,8 +775,11 @@ done["dense_build"].update(
         "report": report(dense_report if dense_verdict else ""),
         "staged_run_id": dense_staged or None,
         "uploaded": dense_uploaded == "1",
-        # Its report's promotion group is skipped, so it is never made current.
+        # Its report's promotion group is skipped, so its upload never makes
+        # it current; a releases.json that names it current stops the run.
         "made_current": dense_current == "1",
+        # Why its stages did not run, or stopped before its upload.
+        "not_run": dense_not_run or None,
     }
 )
 done["local_area"] = {

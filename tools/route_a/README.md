@@ -114,10 +114,10 @@ All machine locations come from the settings file:
 | `SPARSE_MAX_WEIGHT_RATIO` | Optional: a number above 1, passed to the sparse release as `--max-weight-ratio` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Unset, `RELEASE_EXTRA_ARGS`'s cap holds, or the release tool's default of 5. |
 | `SPARSE_TARGET_LOSS_MULTIPLIERS` | Optional: space-separated `NAME@PERIOD=MULTIPLIER` entries, each passed to the sparse release as `--target-loss-multiplier` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Each multiplier is a positive number, no name twice, and each name a row name of the dense build's calibration diagnostics, checked before the sparse release starts. |
 | `LOCAL_AREA` | `1`, the default, or `0`. At `1` a run that builds goes on after its sparse build's upload with the dense build's stages and the US local-area build (see "The US local-area build"); at `0` it ends after its national builds. |
-| `LOCAL_PUMA_LADDER` | The PUMA ladder (`us_puma_ladder_2020.npz`) both local-area tools read, an absolute path; required by a run that builds (and `--resolve`) when `LOCAL_AREA=1`, and checked with the run's other inputs at its start. |
+| `LOCAL_PUMA_LADDER` | The PUMA ladder (`us_puma_ladder_2020.npz`) both local-area tools read, an absolute path; required by a run that builds (and `--resolve`) when `LOCAL_AREA=1`, and checked with the run's other inputs at its start (a rerun that only certifies skips that check) and again as the local-area stages start. |
 | `LOCAL_COMMIT` | Optional: the pushed commit the reviewed-fill check and the local-area tool's steps run at, in a worktree of their own; the build commit by default. The commit check holds it to the build commit's rule (on an origin branch, and reachable from `origin/main` unless `REQUIRE_ON_MAIN=0`), and requires that it descends from the build commit and that its `uv.lock` locks the same policyengine-us. The run directory stays `run-<build commit>`. Set it after a stop for a reviewed-fill ruling. |
-| `LOCAL_STAGING_ARGS` | `tools/build_us_acs_multispine_base.py`'s other options (the runbook's step 1), split into words as `RELEASE_EXTRA_ARGS` is. The driver sets `--base-h5`, `--donor-release-manifest`, `--puma-ladder`, `--out-h5` and `--summary`, and refuses them, `--source-manifest` and any `--allow-` option here. |
-| `LOCAL_RELEASE_ARGS` | `tools/build_us_acs_local_release.py`'s other options (the runbook's step 3), given to each of its steps. The driver sets `--stage`, `--staging-h5`, `--staging-summary`, `--checkpoint-dir`, `--ladder`, `--out-h5`, `--out`, `--feed`, `--feed-sha256`, `--donor-snap-take-up`, `--checks` (the build mode) and `--no-staging`, and refuses them and `--allow-dirty` here. |
+| `LOCAL_STAGING_ARGS` | `tools/build_us_acs_multispine_base.py`'s other options (the runbook's step 1), split into words as `RELEASE_EXTRA_ARGS` is. The driver sets `--base-h5`, `--donor-release-manifest`, `--puma-ladder`, `--out-h5` and `--summary`, and refuses them, any `--allow-` option and `--max-households` here. |
+| `LOCAL_RELEASE_ARGS` | `tools/build_us_acs_local_release.py`'s other options (the runbook's step 3), given to each of its steps. The driver sets `--stage`, `--staging-h5`, `--staging-summary`, `--checkpoint-dir`, `--ladder`, `--out-h5`, `--out`, `--feed`, `--feed-sha256`, `--donor-snap-take-up`, `--checks` (the build mode) and `--no-staging`, and refuses them here, with any `--allow-` option, a `--sample-fraction` other than 1, and the donor options (`--donor-h5`, `--donor-release-manifest`, `--donor-build-manifest`, `--donor-calibration-diagnostics`), since staging records the dense build's files. |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
 the driver from a checkout of it: the driver loads itself and its helpers
@@ -848,13 +848,15 @@ build, with `--forced-reason "<why>"` where the report does not allow it
 [automatic promotion](../../docs/automatic-promotion.md)).
 
 The hand-off file is written before the dense build's stages and the
-local-area build's run, and each group's results are added to it as the
-group ends, so a run that stops in them (a failed stage, or the stop for a
-reviewed-fill ruling) keeps the national builds' hand-off. The `dense_build`
-entry records its stages' results: its report's `verdict`, `report` (path
-and SHA-256), `staged_run_id`, `uploaded` and `made_current` (always false:
-a dense build its upload made current stops the run), each null or false
-when its stages did not run. `local_area` records the local-area build:
+local-area build's run, and each stage's results are added to it as they are
+known, so a run that stops in them (a failed stage, or the stop for a
+reviewed-fill ruling) keeps the national builds' hand-off and what the
+stages before the stop found. The `dense_build` entry records its stages'
+results: its report's `verdict`, `report` (path and SHA-256),
+`staged_run_id`, `uploaded`, `made_current` (false: a dense build its upload
+made current stops the run, which `local_area.stopped` then says), each null
+or false when its stages did not run, and `not_run`, why its stages did not
+run or stopped before its upload, or null. `local_area` records the local-area build:
 `build`, `local_commit`, `verdict`, `report`, `staged_run_id`, `uploaded`,
 `made_current`, `not_run`, why its stages did not run, or null, and
 `stopped`, null once both groups ended, or else which group had not
@@ -1108,7 +1110,13 @@ package step's telemetry run, `LOCAL_RUN_ID`
 chosen when it first starts at a `LOCAL_COMMIT` and kept in
 `<run>/local-package.run_id`, and an earlier package's `<run>/local/out` is
 set aside before package runs again, since package refuses an existing
-release folder. A package that ran with `ROUTE_A_STAGING=0` staged no run,
+release folder. A stage kept from an earlier run records the settings it
+ran with (`<run>/<stage>.settings`): `LOCAL_STAGING_ARGS` and
+`LOCAL_PUMA_LADDER` for `local-staging`, and `LOCAL_RELEASE_ARGS`,
+`LOCAL_PUMA_LADDER` and the build mode for the local-area tool's steps. A
+rerun with others stops before any stage, as one whose release command
+changed does, until the settings are restored or the stage and those after
+it are set aside. A package that ran with `ROUTE_A_STAGING=0` staged no run,
 so a rerun with staging on stops before `local-stage-bundle` until its
 `local-package` stage and the stages after it are set aside. When the dense
 build is built again under a new ID (`--rebuild` before certification),
@@ -1123,7 +1131,8 @@ dense build's files. The commit check reads each local-area tool at the
 commit it runs at (the staging tool at `COMMIT`, the others at
 `LOCAL_COMMIT`) and blocks the run when its parser does not declare an
 option the driver or those settings pass, such as an abbreviation argparse
-would expand to another option.
+would expand to another option. A `--probe` or `--sample` run ends before
+the dense build's stages, so it reads no `LOCAL_COMMIT`.
 
 Route A does not run the runbook's county AGI support check: materialize
 applies the same minimum-support moves and refuses the counties that check
