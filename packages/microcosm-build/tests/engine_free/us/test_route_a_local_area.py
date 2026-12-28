@@ -164,6 +164,8 @@ elif command == "microcosm-stage-release-build":
     print(json.dumps({"mode": "staged"}))
 elif command == "microcosm-publish-release-build":
     build = build_of(arguments[0])
+    if build in settings["failing_uploads"]:
+        sys.exit(f"the fixture fails the upload of {build}")
     report = settings["reports"][build]
     current = (
         report["groups"]["promotion"]["verdict"] == "passed"
@@ -257,6 +259,9 @@ def _local_area_run(
     dense_build: str = _DENSE_BUILD,
     failing_steps: tuple[str, ...] = (),
     made_current_builds: tuple[str, ...] = (),
+    failing_uploads: tuple[str, ...] = (),
+    staging_args: str = "--period 2024 --seed 0",
+    release_args: str = _LOCAL_RELEASE_ARGS,
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the end of the sparse release (tracker task 3.1 ·
     5) to its end, with the driver's own stage commands, token wrapper and
@@ -267,9 +272,12 @@ def _local_area_run(
     commit's when it is the build commit. A second call on the same
     ``tmp_path`` reruns the driver on the same run directory, keeping every
     stage that finished. ``failing_steps`` are the local-area tool's steps
-    whose fake exits 1, and ``made_current_builds`` the builds whose fake
-    upload makes them current whatever their report says. Returns the run,
-    its run root and this run's calls in order."""
+    whose fake exits 1, ``made_current_builds`` the builds whose fake
+    upload makes them current whatever their report says, and
+    ``failing_uploads`` the builds whose fake upload exits 1.
+    ``staging_args`` and ``release_args`` are LOCAL_STAGING_ARGS and
+    LOCAL_RELEASE_ARGS. Returns the run, its run root and this run's calls in
+    order."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index("REL_RELEASE=microcosm-us-2024-national\n")
     fixture = tmp_path / "fixture"
@@ -328,6 +336,7 @@ def _local_area_run(
                 "fills_report": fills_report or {"passed": True, "refusals": []},
                 "failing_steps": list(failing_steps),
                 "made_current_builds": list(made_current_builds),
+                "failing_uploads": list(failing_uploads),
             }
         )
     )
@@ -369,8 +378,8 @@ def _local_area_run(
         "LW": str(local_worktree),
         "LOCAL_AREA": local_area,
         "LOCAL_PUMA_LADDER": str(ladder),
-        "LOCAL_STAGING_ARGS": "--period 2024 --seed 0",
-        "LOCAL_RELEASE_ARGS": _LOCAL_RELEASE_ARGS,
+        "LOCAL_STAGING_ARGS": staging_args,
+        "LOCAL_RELEASE_ARGS": release_args,
         "UV": _UV,
         "TOKEN_WRAPPER": str(ROUTE_A_TOOLS / "with_hf_token.sh"),
         "AGENT_SECRET": str(secret),
@@ -1003,6 +1012,9 @@ def test_a_changed_local_commit_reruns_from_materialize(tmp_path: Path) -> None:
     assert calls == []
 
 
+#: The options host_resources adds to both build tools' parsers, through
+#: module constants.
+_RESOURCE_OPTIONS = ("--memory-budget", "--max-cores")
 #: The local-area tools of the throwaway repository's commits, each with
 #: the options it declares: the driver's, and those the tests' settings pass.
 _FIXTURE_TOOLS = {
@@ -1025,6 +1037,16 @@ _FIXTURE_TOOLS = {
 
 def _declaring(options: str) -> str:
     return "".join(f"parser.add_argument({option!r})\n" for option in options.split())
+
+
+def _declaring_by_constants(options: str) -> str:
+    """Declarations through module constants, as host_resources makes them."""
+    names = [f"OPTION_{index}" for index in range(len(options.split()))]
+    constants = "".join(
+        f"{name}: Final = {option!r}\n"
+        for name, option in zip(names, options.split(), strict=True)
+    )
+    return constants + "".join(f"parser.add_argument({name})\n" for name in names)
 
 
 def _git_repository(tmp_path: Path) -> tuple[Path, dict[str, str]]:
@@ -1070,6 +1092,8 @@ def _git_repository(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
     run("init", "-q")
     tools = {tool: _declaring(options) for tool, options in _FIXTURE_TOOLS.items()}
+    resources = "packages/microcosm-build/src/microcosm/build/host_resources.py"
+    tools[resources] = _declaring_by_constants(_FIXTURE_TOOLS[resources])
     root = commit({"uv.lock": lock("1.0.0"), "README": "root\n", **tools}, "root")
     build = commit({"README": "build\n"}, "build")
     ruling = commit({_REGISTER: "ruling\n"}, "ruling")
@@ -1083,7 +1107,12 @@ def _git_repository(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     return main, {"build": build, "ruling": ruling, "engine": engine, "beside": beside}
 
 
-def _commit_check(tmp_path: Path, local_commit: str, **settings: str) -> list[str]:
+def _commit_check(
+    tmp_path: Path,
+    local_commit: str,
+    arguments: tuple[str, ...] = (),
+    **settings: str,
+) -> list[str]:
     main, commits = _git_repository(tmp_path)
     # run_driver_settings runs a copy of the driver from tmp_path, its
     # SCRIPT_DIR, so the option checker the check calls goes beside it.
@@ -1096,6 +1125,7 @@ def _commit_check(tmp_path: Path, local_commit: str, **settings: str) -> list[st
 for x in ${COMMIT_NOTES[@]+"${COMMIT_NOTES[@]}"}; do printf 'NOTE %s\\n' "$x"; done
 for x in ${COMMIT_BLOCKERS[@]+"${COMMIT_BLOCKERS[@]}"}; do printf 'BLOCKER %s\\n' "$x"; done
 """,
+        arguments,
     )
     assert result.returncode == 0, result.stderr.decode()
     return [
@@ -1255,6 +1285,13 @@ def test_the_readme_and_example_document_the_local_area_build() -> None:
         assert f"| `{setting}` |" in readme
     for stage in _DENSE_STAGES + _LOCAL_STAGES:
         assert f"`{stage}`" in readme
+    # The settings rows name what the driver refuses (review round 2).
+    [staging_row] = re.findall(r"\| `LOCAL_STAGING_ARGS` \|[^|]*\|", readme)
+    assert "`--source-manifest`" not in staging_row
+    assert "`--max-households`" in staging_row
+    [release_row] = re.findall(r"\| `LOCAL_RELEASE_ARGS` \|[^|]*\|", readme)
+    for refused in ("`--allow-`", "`--sample-fraction`", "`--donor-h5`"):
+        assert refused in release_row
     assert "`local_area.sh`" in readme
     example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
     assert ': "${LOCAL_AREA:=1}"' in example
@@ -1307,9 +1344,16 @@ def test_a_dense_build_made_current_stops_the_run(tmp_path: Path) -> None:
     assert "local-staging" not in _stages(root)
     hand_off = _hand_off(root)
     assert hand_off["uploaded"] is True
-    assert hand_off["local_area"]["stopped"] == (
-        "the run had not finished the dense build's stages"
-    )
+    # What the dense build's stages did is recorded as each ends, so the
+    # hand-off says the dense build was uploaded and made current, and that
+    # the sparse build is no longer current (review round 2).
+    assert hand_off["dense_build"]["verdict"] == "failed"
+    assert hand_off["dense_build"]["uploaded"] is True
+    assert hand_off["dense_build"]["made_current"] is True
+    stopped = hand_off["local_area"]["stopped"]
+    assert stopped.startswith("the run stopped: ")
+    assert _DENSE_BUILD in stopped
+    assert "the sparse build is no longer its current build" in stopped
 
 
 def test_a_blocked_run_whose_report_does_not_allow_its_upload_exits_3(
@@ -1377,18 +1421,20 @@ def test_a_run_without_the_local_area_build_resolves_no_local_commit(
     end = source.index("refuse_bad_release_args\n", start)
     helpers = source[source.index("log() {") : source.index("free_bytes() {")]
 
-    def resolve(local_area: str) -> subprocess.CompletedProcess[str]:
+    def resolve(local_area: str, mode: str = "run") -> subprocess.CompletedProcess[str]:
         settings = {
             "MAIN": str(main),
             "C": commits["build"],
+            "MODE": mode,
             "LOCAL_AREA": local_area,
             "LOCAL_COMMIT": "0" * 40,
             "RUN_ROOT": str(tmp_path),
-            "LOG": str(tmp_path / f"route_a-{local_area}.log"),
+            "LOG": str(tmp_path / f"route_a-{local_area}-{mode}.log"),
         }
         script = "set -u\n" + "".join(
             f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
         )
+        script += f". {shlex.quote(str(ROUTE_A_TOOLS / 'local_area.sh'))}\n"
         script += helpers + source[start:end] + 'echo "LC=$LC"\n'
         return subprocess.run(
             ["bash", "-c", script], capture_output=True, text=True, timeout=30
@@ -1400,6 +1446,11 @@ def test_a_run_without_the_local_area_build_resolves_no_local_commit(
     with_build = resolve("1")
     assert with_build.returncode == 1, _output(with_build)
     assert "LOCAL_COMMIT " + "0" * 40 + " not found" in with_build.stdout
+    # A probe or sample run reaches no local-area stage (review round 2).
+    for mode in ("probe", "sample"):
+        probe = resolve("1", mode)
+        assert probe.returncode == 0, _output(probe)
+        assert f"LC={commits['build']}" in probe.stdout
 
 
 def _example_options(setting: str) -> list[str]:
@@ -1412,7 +1463,8 @@ def _example_options(setting: str) -> list[str]:
 def test_the_local_area_tools_declare_every_option_the_driver_passes() -> None:
     """The real staging tool, reviewed-fill check and local-area tool declare
     every option the driver passes them, and those the example's settings
-    carry, as the commit check asks of the run's commits (review round 1)."""
+    carry, and host_resources' options, which both build tools accept, as
+    the commit check asks of the run's commits (review rounds 1 and 2)."""
     constants = subprocess.run(
         [
             "bash",
@@ -1429,9 +1481,13 @@ def test_the_local_area_tools_declare_every_option_the_driver_passes() -> None:
     assert constants.returncode == 0, _output(constants)
     lines = constants.stdout.splitlines()
     tools = {
-        lines[0]: lines[1].split() + _example_options("LOCAL_STAGING_ARGS"),
+        lines[0]: lines[1].split()
+        + _example_options("LOCAL_STAGING_ARGS")
+        + list(_RESOURCE_OPTIONS),
         lines[2]: lines[3].split(),
-        lines[4]: lines[5].split() + _example_options("LOCAL_RELEASE_ARGS"),
+        lines[4]: lines[5].split()
+        + _example_options("LOCAL_RELEASE_ARGS")
+        + list(_RESOURCE_OPTIONS),
     }
     repository = ROUTE_A_TOOLS.parents[1]
     for sources, flags in tools.items():
@@ -1485,3 +1541,129 @@ def test_the_commit_check_refuses_an_option_the_local_area_tools_do_not_declare(
     [blocker] = [line for line in refused if line.startswith("BLOCKER")]
     assert blocker.startswith("BLOCKER ")
     assert blocker.endswith(f"does not declare: {undeclared}")
+
+
+def test_the_flag_checker_reads_options_named_by_constants() -> None:
+    """An option declared through a module constant, as host_resources
+    declares --memory-budget and --max-cores, counts as declared; a constant
+    no add_argument call passes declares nothing (review round 2)."""
+    source = (
+        "from typing import Final\n"
+        'MEMORY_BUDGET_OPTION: Final = "--memory-budget"\n'
+        'MAX_CORES_OPTION = "--max-cores"\n'
+        'UNRELATED = "--not-declared"\n'
+        "def add_resource_arguments(parser):\n"
+        "    parser.add_argument(MEMORY_BUDGET_OPTION, type=str)\n"
+        "    parser.add_argument(MAX_CORES_OPTION)\n"
+    )
+
+    def check(*flags: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(ROUTE_A_TOOLS / "check_flags.py"), *flags],
+            input=source,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    declared = check("--memory-budget", "--max-cores=6")
+    assert declared.returncode == 0, _output(declared)
+    undeclared = check("--memory-budget", "--not-declared")
+    assert undeclared.returncode == 1
+    assert undeclared.stderr.strip().endswith("does not declare: --not-declared")
+
+
+def test_the_commit_check_accepts_the_resource_options(tmp_path: Path) -> None:
+    """--memory-budget and --max-cores, which host_resources declares
+    through module constants, pass the commit check in either local-area
+    setting (review round 2)."""
+    lines = _commit_check(
+        tmp_path,
+        "ruling",
+        LOCAL_PUMA_LADDER="/fixture/ladder",
+        LOCAL_STAGING_ARGS="--memory-budget 64G --period 2024",
+        LOCAL_RELEASE_ARGS="--max-cores 6 --families snap",
+    )
+    local_area_tools = [
+        line for line in lines if any(tool in line for tool in _FIXTURE_TOOLS)
+    ]
+    assert not [line for line in local_area_tools if line.startswith("BLOCKER")]
+    assert (
+        len([line for line in local_area_tools if "declares every option" in line]) == 3
+    )
+
+
+def test_a_probe_run_does_not_check_the_local_commit(tmp_path: Path) -> None:
+    """A probe run reaches no local-area stage, so the commit check reads
+    neither LOCAL_COMMIT nor the local-area tools (review round 2)."""
+    lines = _commit_check(
+        tmp_path,
+        "ruling",
+        ("--probe",),
+        LOCAL_PUMA_LADDER="/fixture/ladder",
+        LOCAL_RELEASE_ARGS="--chec report",
+    )
+    assert (
+        "NOTE a probe run builds no local-area build, so LOCAL_COMMIT is not read"
+        in lines
+    )
+    assert not [line for line in lines if "local-area" in line and "BLOCKER" in line]
+    assert not [line for line in lines if any(tool in line for tool in _FIXTURE_TOOLS)]
+
+
+def test_a_failed_local_upload_keeps_the_local_area_results(tmp_path: Path) -> None:
+    """A local-area upload that fails stops the run (exit 1) with the
+    local-area build, its report, verdict and staged run in the hand-off,
+    since each result is recorded as its stage ends (review round 2)."""
+    result, root, _ = _local_area_run(tmp_path, failing_uploads=(_LOCAL_BUILD,))
+    assert result.returncode == 1, _output(result)
+    assert "local-upload" in (root / "ROUTE_A_FAILED").read_text()
+    local = _hand_off(root)["local_area"]
+    assert local["build"] == _LOCAL_BUILD
+    assert local["verdict"] == "passed"
+    assert local["report"] is not None
+    assert local["staged_run_id"]
+    assert local["uploaded"] is False
+    assert local["stopped"] == "the run had not finished the local-area stages"
+
+
+@pytest.mark.parametrize(
+    ("run", "not_run"),
+    [
+        ({"local_area": "0"}, "LOCAL_AREA=0"),
+        ({"blocked": "1"}, "the release-gate preflights were blocked"),
+    ],
+)
+def test_the_hand_off_says_why_the_dense_build_was_not_uploaded(
+    tmp_path: Path, run: dict, not_run: str
+) -> None:
+    """The dense build's entry says why its stages did not run, or stopped
+    before its upload (review round 2)."""
+    _, root, _ = _local_area_run(tmp_path, **run)
+    name = "ROUTE_A_BLOCKED.json" if run.get("blocked") == "1" else "ROUTE_A_DONE.json"
+    assert _hand_off(root, name)["dense_build"]["not_run"] == not_run
+
+
+@pytest.mark.parametrize(
+    ("changed", "stage"),
+    [
+        ({"staging_args": "--period 2024 --seed 1"}, "local-staging"),
+        ({"release_args": "--families snap,medicaid --seed 1"}, "local-materialize"),
+    ],
+)
+def test_changed_local_area_settings_stop_a_rerun(
+    tmp_path: Path, changed: dict, stage: str
+) -> None:
+    """A stage kept from an earlier run with other LOCAL_STAGING_ARGS or
+    LOCAL_RELEASE_ARGS stops the rerun (exit 1) before any stage, as a kept
+    national release run with other options does, so one build never mixes
+    steps run with two settings (review round 2)."""
+    first, root, _ = _local_area_run(tmp_path, failing_steps=("calibrate",))
+    assert first.returncode == 1, _output(first)
+    again, root, calls = _local_area_run(tmp_path, **changed)
+    assert again.returncode == 1, _output(again)
+    failure = (root / "ROUTE_A_FAILED").read_text()
+    assert f"{stage} ran with other settings" in failure
+    assert not _calls_of(calls, "build_us_acs_local_release.py")
+    same, root, _ = _local_area_run(tmp_path)
+    assert same.returncode == 0, _output(same)

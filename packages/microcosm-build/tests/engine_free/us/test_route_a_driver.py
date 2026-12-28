@@ -3915,6 +3915,7 @@ def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
         "staged_run_id": None,
         "uploaded": False,
         "made_current": False,
+        "not_run": "LOCAL_AREA=0",
     }
     assert hand_off["local_area"]["build"] is None
     assert hand_off["local_area"]["uploaded"] is False
