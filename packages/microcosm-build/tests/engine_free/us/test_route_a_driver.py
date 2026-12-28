@@ -4940,6 +4940,7 @@ def _release_stages(
     script += "".join(
         _function(name) + "\n"
         for name in (
+            "dry_run_outcome",
             "certify_command",
             "verify_command",
             "stage_bundle_command",
