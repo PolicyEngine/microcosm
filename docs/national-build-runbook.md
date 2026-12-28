@@ -604,16 +604,22 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    ends with `ROUTE_A_DONE.json` (or `ROUTE_A_BLOCKED.json`), which records
    the verification report's verdict, the staged run, and whether the build
    was uploaded and made the release's current build. Exit 0: the build is
-   the release's current build. Exit 5: uploaded and not made current; its
-   report's promotion group did not pass, and `promote_command` in the hand-off
-   makes it current with a reason (none is printed when `REFERENCE_BUILD`
-   pinned the comparison). Exit 3: not uploaded, because the sparse build
+   the release's current build. Exit 5: uploaded and not made current. When
+   its report's promotion group did not pass, `promote_command` in the
+   hand-off makes it current with a reason (none is printed when
+   `REFERENCE_BUILD` pinned the comparison); when the group passed and the
+   upload kept it (`releases.json` unreadable, the current build changed
+   after verification, or waived outcomes), the hand-off's `next` gives the
+   upload's reason and what to do. Exit 3: not uploaded, because the sparse build
    failed one of its checks (it is certified with `--checks report`,
    verified, staged with its failed report unless `ROUTE_A_STAGING=0`, and
    keeps its dataset and record; a dense build that failed its checks does
    not stop the sparse one) or its checks were skipped
    (`ROUTE_A_CHECKS=skip`, which stops after the sparse build with
-   `ROUTE_A_BUILT.json`). Exit 4: the release-gate preflight is
+   `ROUTE_A_BUILT.json`; its base's checks were skipped too, so a build to
+   ship is built again under a fresh `RUN_ROOT` without `BASE_FROM_RUN`, and
+   a run with stricter checks on the same `RUN_ROOT` stops at its start).
+   Exit 4: the release-gate preflight is
    blocked; the build is verified and, unless `ROUTE_A_STAGING=0`, staged;
    it is not uploaded. Before any
    stage, the run checks that the builder's token can write the US staging

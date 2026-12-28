@@ -235,17 +235,13 @@ REFERENCE_RESOLVER_FLAGS="--output-dir${REFERENCE_BUILD:+ --build}"
 # targets again only when the frame's identity no longer matches (README,
 # "Building on another run's base").
 : "${BASE_FROM_RUN:=}"
-if [ -n "${BASE_FROM_RUN:-}" ]; then
-  case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
-  [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
-  [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
-  # The mode the base's checks ran in: the value of the last --checks in the
-  # base command its supervisor recorded in COMMAND.json, as argparse reads it,
-  # or enforce when the command has none. The command may start with a
-  # launcher (with_hf_token.sh and its helper, or env without the token
-  # variables), so the whole command is searched.
-  recorded_checks_mode() {
-    "$PYTHON" -I - "$1" <<'PY'
+# The mode the base's checks ran in: the value of the last --checks in the
+# base command its supervisor recorded in COMMAND.json, as argparse reads it,
+# or enforce when the command has none. The command may start with a
+# launcher (with_hf_token.sh and its helper, or env without the token
+# variables), so the whole command is searched.
+recorded_checks_mode() {
+  "$PYTHON" -I - "$1" <<'PY'
 import json
 import sys
 
@@ -267,7 +263,11 @@ for index, token in enumerate(argv):
         mode = token.split("=", 1)[1]
 print(mode)
 PY
-  }
+}
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
+  [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
+  [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
   BASE_FROM_CHECKS=$(recorded_checks_mode "$BASE_FROM_RUN/base-sup/COMMAND.json" 2>&1) \
     || { echo "BASE_FROM_RUN $BASE_FROM_RUN: $BASE_FROM_CHECKS" >&2; exit 64; }
   # A base whose checks were relaxed is used only by a run whose checks are
@@ -1178,6 +1178,23 @@ rebuild_advice() {
   fi
 }
 
+# A base this RUN_ROOT accepted is built on again only under the rule
+# BASE_FROM_RUN follows: a base whose checks were relaxed is used only by a
+# run whose build mode is relaxed the same way. A run whose build mode is
+# stricter would certify a build whose verification takes the least strict
+# mode of its parts, the base's, and fails its build group, so it would not be
+# uploaded; --rebuild keeps the base, so the run stops at its start (review
+# round 3 of tracker task 3.1 · 6).
+refuse_a_relaxed_accepted_base() {  # $1 = the run directory
+  local base_checks
+  [ -f "$1/base-sup/ACCEPTED" ] || return 0
+  base_checks=$(recorded_checks_mode "$1/base-sup/COMMAND.json" 2>&1) \
+    || fail "the base accepted in $1: $base_checks"
+  if [ "$base_checks" != enforce ] && [ "$base_checks" != "$ROUTE_A_BUILD_CHECKS" ]; then
+    fail "the base accepted in $1 was built with --checks $base_checks, and this run's build mode is $ROUTE_A_BUILD_CHECKS: rerun with build mode $base_checks (ROUTE_A_CHECKS), or build again with these checks under a fresh RUN_ROOT without BASE_FROM_RUN (--rebuild keeps the base)"
+  fi
+}
+
 verify_command() {
   local -a parts=() candidates=()
   local part
@@ -1433,6 +1450,11 @@ fi
 C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMIT $COMMIT not found after git fetch origin"
 PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}") || fail "PREFLIGHT_COMMIT $PREFLIGHT_COMMIT not found"
 refuse_bad_release_args
+# A run that builds on its RUN_ROOT's own accepted base checks the base's mode
+# first; one on BASE_FROM_RUN was checked as the settings were read.
+if [ "$MODE" = run ] && [ -z "${BASE_FROM_RUN:-}" ]; then
+  refuse_a_relaxed_accepted_base "$RUN_ROOT/run-${C:0:12}"
+fi
 # A run on accepted builds goes on to certify, verify, stage and upload the
 # sparse build, which read none of the raw inputs the builds verified when
 # they ran, so they are not hashed again (microcosm#1585 item 11, PR 4a):
@@ -2497,9 +2519,10 @@ json.dump({
         "is never certified, verified, staged or uploaded: certification "
         "refuses a build whose checks were skipped. Its H5 and record are "
         "kept, so it can be evaluated, or probed with --probe. To ship a "
-        "build, build both builds again with their checks: rerun this driver "
-        "with --rebuild and ROUTE_A_CHECKS=enforce or report on the same "
-        "RUN_ROOT."
+        "build, build it again with its checks under a fresh RUN_ROOT, with "
+        "ROUTE_A_CHECKS=enforce or report and without BASE_FROM_RUN: this "
+        "run's base was built with its checks skipped, so a run that checks "
+        "its build does not build on it, and --rebuild keeps the base."
     ),
 }, open(out, "w"), indent=1)
 EOF
@@ -2627,7 +2650,7 @@ fi
   "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" "$STAGED_TEXT" "$RUN" "$SPARSE_BUILT_HOUSEHOLDS" \
   "$SPARSE_KEPT_HOUSEHOLDS" "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" \
   <<'EOF' || fail "cannot write the hand-off record $OUTF"
-import hashlib, json, os, shlex, sys
+import hashlib, json, os, re, shlex, sys
 (out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr,
  base_from_run, report_path, staged_run_id, uploaded, made_current, repository,
  reference_build, staged_text, run, households, kept, dense_rid, dense_out,
@@ -2695,6 +2718,32 @@ elif not uploaded:
     )
 elif made_current:
     done["next"] = f"The build is uploaded and is the current build of {release}."
+elif report["groups"]["promotion"].get("verdict") == "passed":
+    # The upload keeps a build whose promotion group passed from becoming
+    # current when releases.json could not be read, when the current build
+    # changed after verification, or when the report lists waived outcomes
+    # (3.1 · 4); its outcome's not_current_reason says which, and what to do
+    # (review round 3 of tracker task 3.1 · 6).
+    upload_log = os.path.join(run, "upload-sup", "run.log")
+    upload_reason = None
+    try:
+        with open(upload_log, encoding="utf-8", errors="replace") as handle:
+            logged = handle.read()
+    except OSError:
+        logged = ""
+    for found in re.finditer(r'^\s*"not_current_reason": (.+?),?$', logged, re.M):
+        try:
+            value = json.loads(found.group(1))
+        except ValueError:
+            continue
+        if isinstance(value, str):
+            upload_reason = value
+    done["next"] = (
+        f"The build is uploaded to {release} and is not its current build, "
+        "though the report's promotion group passed: the upload kept it from "
+        "becoming current"
+        + (f": {upload_reason}." if upload_reason else f"; its log, {upload_log}, says why.")
+    )
 else:
     promotion_verdict = report["groups"]["promotion"].get("verdict")
     done["next"] = (
@@ -2725,7 +2774,7 @@ if [ "$UPLOADED" != 1 ]; then
   exit 3
 fi
 if [ "$MADE_CURRENT" != 1 ]; then
-  log "ROUTE A DONE, NOT CURRENT: build $RID uploaded to $US_RELEASE_REPO; its promotion group did not pass; see $OUTF"
+  log "ROUTE A DONE, NOT CURRENT: build $RID uploaded to $US_RELEASE_REPO and not made current; see next in $OUTF"
   exit 5
 fi
 log "ROUTE A DONE: sparse build $RID ($SPARSE_SIZE) from the dense build $DENSE_RID verified, $STAGED_TEXT, and uploaded; it is the current build of $REL_RELEASE"

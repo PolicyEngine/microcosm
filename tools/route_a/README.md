@@ -58,7 +58,13 @@ results, verified, and staged with its failed report; it is not uploaded,
 and the run exits 3. So is the sparse build of a run whose build mode is
 `report`. A run whose build mode is `skip` is not certified, since
 certification refuses a build whose checks were skipped: it ends after the
-sparse build with `ROUTE_A_BUILT.json` and exits 3. Certifying at a
+sparse build with `ROUTE_A_BUILT.json` and exits 3. Its base was built with
+its checks skipped, and a run builds on a base its `RUN_ROOT` accepted with
+relaxed checks only when its own build mode is the same, as with
+`BASE_FROM_RUN`; it stops at its start otherwise, since verification would
+take the base's mode and fail the build group. `--rebuild` keeps the base,
+so a build to ship from such a run is built again under a fresh `RUN_ROOT`,
+without `BASE_FROM_RUN`. Certifying at a
 later commit, which `tools/certify_build.py` allows when that
 commit changes only tests and their helpers (the root `conftest.py`
 included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
@@ -862,7 +868,12 @@ A build uploaded and not made current also gets a `promote_command`,
 `microcosm-promote-release-build policyengine/populace-us
 microcosm-us-2024-national <build> --forced-reason <reason>`, for a person
 who accepts the promotion group's failures, unless a pinned `REFERENCE_BUILD`
-failed it, which the promotion refuses a forced reason for. The exit code is
+failed it, which the promotion refuses a forced reason for. The upload also
+keeps a build whose promotion group passed from becoming current when
+`releases.json` could not be read, when the current build changed after
+verification, or when the report lists waived outcomes; that build gets no
+`promote_command`, and `next` gives the upload's own `not_current_reason`,
+which says what to do. The exit code is
 4 when blocked, 3 when not uploaded, 5 when uploaded and not current, and 0
 when the build is the release's current build.
 
@@ -1031,7 +1042,8 @@ the same `RUN_ROOT` and commit. Set them in the settings file, not in one
 command's environment: a resumed run reads them again, and with the earlier
 ones it builds, certifies and uploads that sparse build again. The dense
 build stays accepted, and the
-earlier sparse build is set aside (`*.set-aside-<time>`) with every stage that
+earlier sparse build, certified or not, is set aside (`*.set-aside-<time>`)
+with every stage that
 read it (`probe-sample`, `probe`, `certify`, `preflight-release`, `verify`,
 `stage-bundle` and `upload`) and the hand-off files, which stay on disk; its
 build directory stays where it is. Only the sparse stages run again, under a
