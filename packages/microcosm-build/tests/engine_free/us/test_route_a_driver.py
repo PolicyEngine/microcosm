@@ -1977,7 +1977,11 @@ def test_route_a_certifies_a_failed_sparse_build_in_report_mode(
     )
     assert hand_off["release_dry_run"] == "not run (ROUTE_A_CHECKS=skip)"
     assert hand_off["dense_build"]["release_id"] == _DENSE_RID
-    assert "--rebuild" in hand_off["next"]
+    # The base was built with its checks skipped, and --rebuild keeps it, so
+    # a build to ship starts again under a fresh RUN_ROOT (review round 3).
+    assert "rerun this driver with --rebuild" not in hand_off["next"]
+    assert "under a fresh RUN_ROOT" in hand_off["next"]
+    assert "without BASE_FROM_RUN" in hand_off["next"]
     assert "ROUTE_A_CHECKS=enforce or report" in hand_off["next"]
 
 
@@ -4626,6 +4630,67 @@ def test_route_a_refuses_a_base_built_with_relaxed_checks(
 
 
 @pytest.mark.parametrize(
+    ("recorded", "checks", "refused"),
+    [
+        ((), "enforce", False),
+        ((), "skip", False),
+        (("--checks", "report"), "report", False),
+        (("--checks", "report"), "enforce", True),
+        (("--checks", "skip"), "skip", False),
+        (("--checks", "skip"), "enforce", True),
+        (("--checks", "skip"), "report", True),
+        (("--checks", "skip"), "build=enforce promotion=skip", True),
+    ],
+)
+def test_route_a_refuses_a_relaxed_base_its_run_root_accepted(
+    tmp_path: Path, recorded: tuple[str, ...], checks: str, refused: bool
+) -> None:
+    """A run builds on the base its own RUN_ROOT accepted only under the rule
+    BASE_FROM_RUN follows: a base whose checks were relaxed is used only by a
+    run whose build mode is relaxed the same way. Otherwise the run would
+    certify for days a build whose verification takes the base's mode, the
+    least strict, and fails its build group; --rebuild keeps the base, so the
+    run stops at its start (review round 3 of tracker task 3.1 · 6)."""
+    run = _accepted_base_run(
+        tmp_path / "run-root", base_argv=_recorded_base_argv(*recorded)
+    )
+    (tmp_path / "run_root").mkdir()
+    result = run_driver_settings(
+        tmp_path,
+        {"ROUTE_A_CHECKS": checks},
+        f"\nrefuse_a_relaxed_accepted_base {shlex.quote(str(run))}\necho STARTED\n",
+    )
+    output = result.stdout.decode()
+    if not refused:
+        assert result.returncode == 0, output + result.stderr.decode()
+        assert "STARTED" in output
+        return
+    assert result.returncode == 1, output + result.stderr.decode()
+    assert "STARTED" not in output
+    mode = recorded[-1]
+    assert f"was built with --checks {mode}" in output
+    assert "under a fresh RUN_ROOT without BASE_FROM_RUN" in output
+    assert "--rebuild keeps the base" in output
+    assert (tmp_path / "run_root" / "ROUTE_A_FAILED").is_file()
+
+
+def test_route_a_checks_its_own_accepted_base_before_hashing_inputs() -> None:
+    """Every run that builds checks the base its RUN_ROOT accepted before it
+    hashes any input or starts a stage; a run on BASE_FROM_RUN builds on
+    another run's base, which the settings check refuses on the same rule."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    real_run = source[source.index("# Real run.") :]
+    call = (
+        'if [ "$MODE" = run ] && [ -z "${BASE_FROM_RUN:-}" ]; then\n'
+        '  refuse_a_relaxed_accepted_base "$RUN_ROOT/run-${C:0:12}"\n'
+        "fi\n"
+    )
+    assert real_run.count(call) == 1
+    assert real_run.index(call) < real_run.index("CERTIFY_ONLY=0\n")
+    assert real_run.index(call) < real_run.index("  verify_inputs\n")
+
+
+@pytest.mark.parametrize(
     "launcher",
     [
         [str(ROUTE_A_TOOLS / "with_hf_token.sh"), "/earlier/bin/agent-secret"],
@@ -4741,6 +4806,11 @@ elif command == "microcosm-stage-release-build":
     print(json.dumps({"mode": "staged"}))
 elif command == "microcosm-publish-release-build":
     current = settings["report"]["groups"]["promotion"]["verdict"] == "passed"
+    if settings.get("upload_keeps_it_not_current"):
+        current = False
+    if settings.get("upload_reason"):
+        outcome = {"current": current, "not_current_reason": settings["upload_reason"]}
+        print(json.dumps(outcome, indent=2))
     (fixture / "hub.txt").write_text(f"1 {int(current)}\\n")
 """
 
@@ -4795,6 +4865,8 @@ def _release_stages(
     upload_state_fails: bool = False,
     base_check_results: bool = True,
     sparse: dict[str, str] | None = None,
+    upload_keeps_it_not_current: bool = False,
+    upload_reason: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the end of the sparse release (tracker task 3.1 ·
     5) to its end, on a sparse release stage that exited
@@ -4808,7 +4880,11 @@ def _release_stages(
     without ``base_check_results`` the base wrote no check results.
     ``sparse`` replaces the values the sparse block leaves for the hand-offs
     (its household counts and the dense build's ID, folder, gate result and
-    dry run). Returns the run, its run root and the calls in order."""
+    dry run). With ``upload_keeps_it_not_current`` the upload exits 0 and
+    leaves the build not current whatever the report's promotion group says,
+    printing its outcome with ``upload_reason`` as its ``not_current_reason``
+    when one is given. Returns the run, its run root and the calls in
+    order."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index("REL_RELEASE=microcosm-us-2024-national\n")
     fixture = tmp_path / "fixture"
@@ -4850,6 +4926,8 @@ def _release_stages(
                 "build": _BUILD_ID,
                 "report": report or _verification_report(),
                 "stage_error": stage_error,
+                "upload_keeps_it_not_current": upload_keeps_it_not_current,
+                "upload_reason": upload_reason,
             }
         )
     )
@@ -5081,6 +5159,44 @@ def test_a_failed_promotion_group_is_uploaded_and_not_current(tmp_path: Path) ->
         "--forced-reason",
         "<reason>",
     ]
+
+
+def test_a_build_the_upload_kept_from_current_names_the_upload_s_reason(
+    tmp_path: Path,
+) -> None:
+    """The upload can leave a build whose promotion group passed not current
+    (3.1 · 4): when releases.json could not be read, when the current build
+    changed after verification, or when the report lists waived outcomes. The
+    hand-off then names the reason the upload gave, or its log when it gave
+    none, and offers no forced promotion, since no promotion check failed
+    (review round 3 of tracker task 3.1 · 6)."""
+    reason = (
+        "releases.json could not be read (fixture), so the release's current "
+        "build is not known to be the one its verification report compared it "
+        "with; once it can be read, make the build current with "
+        f"microcosm-promote-release-build {_US_RELEASE_REPOSITORY} "
+        f"{_US_NATIONAL_RELEASE} {_BUILD_ID}"
+    )
+    result, run_root, _ = _release_stages(
+        tmp_path / "reason", upload_keeps_it_not_current=True, upload_reason=reason
+    )
+    assert result.returncode == 5, result.stdout + result.stderr
+    done = _done_file(run_root)
+    assert done["uploaded"] is True
+    assert done["made_current"] is False
+    assert "promote_command" not in done
+    assert "did not pass" not in done["next"]
+    assert reason in done["next"]
+    assert "did not pass" not in result.stdout
+
+    unexplained, run_root, _ = _release_stages(
+        tmp_path / "no-reason", upload_keeps_it_not_current=True
+    )
+    assert unexplained.returncode == 5, unexplained.stdout + unexplained.stderr
+    done = _done_file(run_root)
+    assert "promote_command" not in done
+    assert "did not pass" not in done["next"]
+    assert str(run_root / "run-abc" / "upload-sup" / "run.log") in done["next"]
 
 
 def test_a_pinned_reference_prints_no_promote_command(tmp_path: Path) -> None:
