@@ -347,8 +347,8 @@ says so and advises repeating it.
 
 ### Promotion
 
-Publication lists a build without making it current. A build becomes
-current in one of three ways:
+Publication of a release whose builds are not verified lists a build without
+making it current. Such a build becomes current in one of three ways:
 
 - `microcosm-promote-release-build <repository> <release> <build>`
   (`promote_main`, `promote_build`);
@@ -356,6 +356,17 @@ current in one of three ways:
   (`promote_release_build`), which reads only the repository, release and
   build names from the folder's manifest and then calls `promote_build`;
 - `--make-current` at publication.
+
+For a release whose builds are verified (`release_is_verified`), the build's
+verification report decides both instead
+([automatic promotion](automatic-promotion.md)): upload refuses a folder
+whose report is missing, no longer matches its files, is not a release
+candidate's or failed its build group, and makes the build current without
+`--make-current` exactly when the report passed, lists no waived outcome and
+compared the build with the current build `releases.json` names; a
+`--make-current` the report does not allow is refused. A promotion names the
+report's SHA-256 and, without `--forced-reason`, makes current only such a
+build.
 
 `promote_build` refuses a release `publishes_to_build_folder` rejects, any
 `latest*.json` file, and a build `releases.json` does not list or lists as
@@ -374,7 +385,8 @@ what to do (make the previous current build current again), and undoes
 nothing. Making an older build current again is the same promotion.
 
 `--make-current` gets the upload's checks only: it neither downloads the
-build again nor runs `_check_promotion`.
+build again nor runs `_check_promotion`. An upload that makes a verified
+build current runs `_check_promotion` once the Hub's SHA-256 values match.
 
 `microcosm-withdraw-release-build <repository> <release> <build>`
 (`withdraw_release_build`) sets a build's `withdrawn` flag. The emitter
@@ -388,16 +400,18 @@ landed:
 
 | Change | What the emitter submits | What it names |
 | --- | --- | --- |
-| Upload, with or without `--make-current` | the build's calibration diagnostics, both manifests and, when present, `parent_build_manifest.json` and `reform_validation.json` | the uploaded build |
+| Upload, with or without `--make-current` | the build's calibration diagnostics, both manifests and, when present, `parent_build_manifest.json`, `reform_validation.json` and `verification_report.json`; when the upload makes its build current, also the `releases.json` of its commit, as a `releases-record` submission | the uploaded build |
 | Promotion, including making an older build current again | `releases.json` at the commit the receipt reports, as a `releases-record` submission | the release's current build after the change |
 | Withdrawal | `releases.json`, as a `releases-record` submission | the current build it left in place |
 
 The command waits for the collector to accept the submission and prints its
 status. A collector that receives nothing or refuses it is a warning and
 never fails the change. A change that leaves the release with no current
-build sends nothing (`NO_CURRENT_BUILD`). An upload with `--make-current`
-sends no `releases-record` submission: its calibration diagnostics
-submission names the build it made current.
+build sends nothing (`NO_CURRENT_BUILD`). Every `releases-record` submission
+says what the change was (`provenance.promotion`): a publication, a promotion
+or a withdrawal, the build current before it, the withdrawn build, the
+SHA-256 of the verification report a promotion names or a publication adds,
+and the forced reason.
 
 ### Builds certified before `tools/certify_build.py`
 
@@ -926,11 +940,11 @@ Still open:
   failure, and no US tool takes a Logbook disposition from it.
 - **The emitter.** The emitter is the separately installed
   `microcosm-emitter` command; microcosm-build depends only on
-  `microcosm-emitter-interface` (`>=0.18.0,<1`). The adapter,
+  `microcosm-emitter-interface` (`>=0.25.0,<1`). The adapter,
   `microcosm.build.telemetry_emitter`, starts it as the build's child process
   with two modules, telemetry and the Hugging Face hand-over, and never
   starts one older than `MINIMUM_EMITTER_VERSION`, which it reads from
-  `minimum_emitter_version.json` (0.17.0). Commands outside a build
+  `minimum_emitter_version.json` (0.25.0). Commands outside a build
   (`tools/stage_uk_rowwise_candidate.py`, `tools/run_uk_cut.py`,
   `microcosm-publish-release-build`, `microcosm-stage-release-build`) start
   a short-lived emitter with only the Hugging Face module
@@ -1304,7 +1318,7 @@ for the generator's call (including `_write_json`'s and
 contract's required files, certification constants, roles, artifact roles or
 retired fields; the emitter interface's `add_build`, `make_current` or
 `ReleasesRecord.serialize` (the repository requires
-`microcosm-emitter-interface>=0.18.0,<1`); the registry; and the generator's
+`microcosm-emitter-interface>=0.25.0,<1`); the registry; and the generator's
 `WRITERS` table or synthetic inputs. That failure is the freeze working. A
 consumer that vendors the fixtures should pin the SHA-256 of `SHA256SUMS`.
 

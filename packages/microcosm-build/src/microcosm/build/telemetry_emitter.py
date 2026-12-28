@@ -150,12 +150,13 @@ def _packaged_minimum_emitter_version() -> str:
     return version
 
 
-#: The oldest emitter release a build starts: 0.17.0 since 2026-11-19, the
-#: newest release then. It is the first that hands a release's
-#: ``parent_build_manifest.json`` and ``reform_validation.json``, which some
-#: US releases, the UK national release and every BE build have, to the
-#: collector with its ``calibration-diagnostics`` submission. The changelog
-#: of microcosm-emitter says what each earlier release added. A refused emitter costs a build its
+#: The oldest emitter release a build starts: 0.25.0 since 2026-12-27, the
+#: newest release then. It is the first that sends each build's
+#: ``verification_report.json`` and each promotion's details
+#: (``provenance.promotion``) to the collector, and that changes a release's
+#: current build only while it is still the one the change names
+#: (``expected_current_build``). The changelog of microcosm-emitter says what
+#: each earlier release added. A refused emitter costs a build its
 #: hosted telemetry and its staging hand-overs, including the Orrery inputs
 #: in its staged bundle, fails a UK build given ``--staging-read-back``, and
 #: refuses a UK build that asks for remote staging of its dataset bundle

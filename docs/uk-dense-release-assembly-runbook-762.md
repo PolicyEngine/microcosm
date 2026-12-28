@@ -11,8 +11,10 @@ as its own release, never the default one: a constant release id,
 `releases.json`) and an empty `default_datasets` map. Each build is published
 once into its own folder, `releases/microcosm-uk-2024-25-dense/<build>/`,
 through the emitter, and becomes the dense release's current build when its
-verification report allows it (see [§5](#5-verify-stage-and-upload));
-`releases.json` keeps the national release as the repository's default. It
+verification report allows it, at upload or by a later promotion
+(see [§5](#5-verify-stage-and-upload) and
+[automatic promotion](automatic-promotion.md)); `releases.json` keeps the
+national release as the repository's default. It
 is registered as `("uk", 2025, "dense")` in the private repo
 `policyengine/populace-uk-private`. One command,
 [`tools/run_uk_cut.py local`](#run-it-with-run_uk_cutpy-local), runs every
@@ -159,7 +161,7 @@ same commit).
   shippable.
 - For publication: `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by
   `hf auth login`) with write access to `policyengine/populace-uk-private`,
-  and the separately installed `microcosm-emitter` 0.17.0 or later, which the
+  and the separately installed `microcosm-emitter` 0.25.0 or later, which the
   publication command starts as its child process and which uses the token it
   inherits, for the release commit and for submitting the build's calibration
   diagnostics to the collector. These come from your shell.
@@ -846,6 +848,12 @@ existing approvals have not been widened or renewed.
   current build while a `latest*.json` pointer file is in the repository
   (`POINTER_FILES_PRESENT`). Running `local` again after an upload changes
   nothing: the step reads `releases.json`.
+
+A build whose verification report keeps it from becoming current stays
+uploaded and not current (exit 5). To make it current anyway, promote it with
+`microcosm-publish-release-build <release folder> --promote --forced-reason
+"<why>"` ([automatic promotion](automatic-promotion.md)); adding
+`--make-current` to the upload is refused.
 
 Before `verify`, `local` refuses a reference that was withdrawn since it was
 resolved, since the build's input-mass and surface checks read it.
