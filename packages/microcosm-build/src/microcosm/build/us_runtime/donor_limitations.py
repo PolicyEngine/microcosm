@@ -53,6 +53,7 @@ from microcosm.build.us_runtime.ssi_take_up import (
 __all__ = [
     "DONOR_LIMITATION_ENTRIES",
     "DONOR_LIMITATION_EVIDENCE",
+    "NOT_MEASURED",
     "DonorBuild",
     "DonorLimitationFigures",
     "DonorReadError",
@@ -154,9 +155,13 @@ _PERSON_COLUMNS = (
 
 
 class DonorReadError(Exception):
-    """The donor a staging names is present but cannot be read as recorded:
-    its bytes are not the recorded digest, or a file beside it is unreadable.
-    The message names files by name and quotes no stored value."""
+    """The donor a staging names is present but cannot be read as recorded
+    (its bytes are not the recorded digest, or a file beside it is
+    unreadable), or one of its values cannot give a figure (a missing value, a
+    repeated household ID). :func:`read_donor_build` raises the first kind;
+    :func:`donor_limitation_figures` turns the second into an unmeasured
+    figure. The message names files and columns by name and quotes no stored
+    value."""
 
 
 # -- reading the donor -----------------------------------------------------
@@ -1273,6 +1278,12 @@ def _selection_reason(figures: Mapping[str, Any]) -> str:
     )
 
 
+def _in_brackets(why: object) -> str:
+    """`` (why)``, without the explanation's own full stop, or nothing."""
+
+    return f" ({str(why).rstrip('.')})" if why else ""
+
+
 def _social_security_reason(figures: Mapping[str, Any]) -> str:
     group = (figures.get("by_support_role") or {}).get(_PUF_ROLE)
     where = "PUF-support " if group else ""
@@ -1295,14 +1306,32 @@ def _social_security_reason(figures: Mapping[str, Any]) -> str:
             "decide whether the donor keeps its CPS reporters' Social Security "
             "(microcosm#1178): "
             f"it gives {status!r}"
-            f"{f' ({why})' if why else ''}. The limitation stays until a check "
+            f"{_in_brackets(why)}. The limitation stays until a check "
             "passes. Donor rows enter this artifact as they are."
         )
-    checked = (
-        f" The per-record check on its PUF-support rows gives {status!r}."
-        if status is not None
-        else ""
-    )
+    erased_by_role = check.get("erased_reporters")
+    primary = check.get("primary_puf_copies")
+    if (
+        status == "fail"
+        and isinstance(erased_by_role, Mapping)
+        and isinstance(primary, Mapping)
+    ):
+        # The check fails on erased reporters in either role and on short
+        # primary PUF copies: its own counts say which.
+        return (
+            "The donor's per-record Social Security check fails "
+            f"(microcosm#1178): {_count(erased_by_role.get(_ASEC_ROLE))} ASEC and "
+            f"{_count(erased_by_role.get(_PUF_ROLE))} PUF-support CPS reporters "
+            "have no Social Security component, and "
+            f"{_count(primary.get('short_reporters'))} reporters on primary PUF "
+            "copies fall short of their reported amount. "
+            f"{_share(group.get('share_aged_65_and_over_with_modelled_receipt'))} "
+            f"of its weighted {where}people aged 65 and over receive it against "
+            f"{_share(group.get('share_aged_65_and_over_with_cps_reported_receipt'))} "
+            "CPS-reported. Donor rows enter this artifact as they are, and the ACS "
+            "transfer learns the Social Security components from those donor rows."
+        )
+    checked = f" The per-record check gives {status!r}." if status is not None else ""
     return (
         "The donor carries the microcosm#1178 erasure of CPS-reported Social "
         f"Security: {counted}"
@@ -1388,5 +1417,5 @@ def donor_limitation_reason(limitation_id: str, outcome: Any) -> str | None:
         )
     return (
         f"The donor's limitation is kept as not measured: the check of "
-        f"{measures} gave {outcome.status.value} ({outcome.reason})."
+        f"{measures} gave {outcome.status.value}{_in_brackets(outcome.reason)}."
     )

@@ -1851,7 +1851,7 @@ def test_a_donor_whose_manifest_records_neither_its_ssi_band_nor_its_dataset(
     ):
         reason = by_id[limitation]["reason"]
         assert "kept as not measured" in reason, limitation
-        assert f"(not measured: {why})" in reason, limitation
+        assert f"(not measured: {why.rstrip('.')})." in reason, limitation
     # The synthetic donor's 40 weighted loss tax units are 5 times SOI's 8,
     # and its 100 weighted tip tax units fall 75% short of SOI's 400.
     assert (

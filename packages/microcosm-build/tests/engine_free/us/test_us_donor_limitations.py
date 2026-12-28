@@ -467,7 +467,7 @@ def test_an_undecided_per_record_check_is_not_reported_as_an_erasure(status) -> 
     assert "could not decide" in reason
     assert repr(status) in reason
     if status == "error":
-        assert "No primary PUF copy." in reason
+        assert "(No primary PUF copy)." in reason
 
 
 def test_a_failed_per_record_check_names_what_it_found() -> None:
