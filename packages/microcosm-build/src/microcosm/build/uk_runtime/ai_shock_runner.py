@@ -832,17 +832,27 @@ def run_ai_shock_analysis(
             (:func:`~microcosm.build.uk_runtime.ai_exposure.exposure_for_major_group`)
             is used. Persons outside the labour shocks (children, anyone
             without a wage) may be NaN; an eligible employee may not.
-        soc_major_group: Observed FRS major groups (``1000``-``9000``; see
-            :mod:`~microcosm.build.uk_runtime.frs_occupation`), used to derive
+        soc_major_group: Observed major groups, as FRS codes
+            (``1000``-``9000``; see
+            :mod:`~microcosm.build.uk_runtime.frs_occupation`) or as the names
+            in a Microcosm release's ``soc2020_major_group``, used to derive
             exposure — and complementarity, when not supplied — from the
             shipped crosswalk. Without ``occupation_group``, the nine groups
             also allocate the job losses, even when ``exposure`` is given, so
             an eligible employee must then have one.
+
+            Survey data can hold a few employees with no recorded occupation.
+            The run refuses them rather than guess. To keep them, choose their
+            scores and pass ``exposure``, ``complementarity`` and
+            ``occupation_group`` for everyone; a label of their own, such as
+            ``"missing"``, is a valid group.
         occupation_group: One occupation group per person for allocating job
             losses (eq 3.4), of any label type; JR16 uses two-digit
-            occupations. An eligible employee must have one. Without this and
-            ``soc_major_group``, exposure quintiles stand in. In groups with
-            few records, light-weight workers lose jobs more often than heavy
+            occupations, which a Microcosm release carries as
+            ``soc2020_sub_major_group``. Its ``"NONE"`` (no occupation) counts
+            as a label like any other. An eligible employee must have one.
+            Without this and ``soc_major_group``, exposure quintiles stand in.
+            In groups with few records, light-weight workers lose jobs more often than heavy
             ones, though the group's expected loss is right (see
             ``_draw_displaced`` in
             :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios`).
@@ -1049,6 +1059,16 @@ def _attach_exposure_columns(
             scores[coded] = exposure_for_major_group(digits[coded], measure)
             return scores
 
+        if (employed & ~coded).any() and (exposure is None or complementarity is None):
+            # No counts in the message: the rows can be licensed microdata.
+            raise ValueError(
+                "'soc_major_group' is missing or invalid for at least one "
+                "eligible employee (aged 16+ with positive employment_income), "
+                "so the crosswalk has no score for them. To keep them, choose "
+                "their scores and pass 'exposure', 'complementarity' and "
+                "'occupation_group' for everyone; a label of their own, such as "
+                "'missing', is a valid group."
+            )
         if occupation_group is None:
             occupation_group = digits
             groups_defaulted = True

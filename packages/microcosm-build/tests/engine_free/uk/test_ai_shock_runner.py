@@ -548,6 +548,49 @@ def test_a_gap_in_the_defaulted_major_groups_says_what_to_do():
     )
 
 
+def test_an_employee_without_a_major_group_is_told_what_to_pass():
+    """The crosswalk path: no scores of the caller's own."""
+
+    with pytest.raises(ValueError, match="soc_major_group") as error:
+        _run_stand_in(_scenario(), exposure=None, soc_major_group=[2000, np.nan])
+    message = str(error.value)
+    assert "pass 'exposure', 'complementarity' and 'occupation_group'" in message
+    assert "at least one" in message and " 1 " not in message
+
+    # The way out the message names works.
+    result, _ = _run_stand_in(
+        _scenario(),
+        exposure=[0.6, 0.3],
+        complementarity=[0.6, 0.6],
+        occupation_group=["2", "missing"],
+        draw_index=0,
+    )
+    groups = result.shock_summary["employment"]["by_occupation_group"]
+    assert set(groups) == {"2", "missing"}
+
+
+def test_a_microcosm_releases_own_occupation_columns_run():
+    result, _ = _run_stand_in(
+        _scenario(rate=0.1),
+        wages=np.full(40, 100.0),
+        exposure=None,
+        soc_major_group=np.repeat(["ADMINISTRATIVE_AND_SECRETARIAL", "ELEMENTARY"], 20),
+        occupation_group=np.repeat(
+            [
+                "ADMINISTRATIVE",
+                "SECRETARIAL_AND_RELATED",
+                "ELEMENTARY_TRADES_AND_RELATED",
+                "ELEMENTARY_ADMINISTRATION_AND_SERVICE",
+            ],
+            10,
+        ),
+        draw_index=0,
+    )
+    groups = result.shock_summary["employment"]["by_occupation_group"]
+    assert groups["ADMINISTRATIVE"]["job_loss_quota_weighted"] == pytest.approx(2.0)
+    assert groups["ELEMENTARY_TRADES_AND_RELATED"]["job_loss_quota_weighted"] == 0.0
+
+
 def test_own_scores_with_major_groups_use_the_nine_groups():
     result, _ = _run_stand_in(
         _scenario(),
