@@ -814,7 +814,7 @@
             0.45
           ],
           "w2_wages_from_qualified_business": [
-            0.001,
+            0.0004,
             0.35
           ]
         },
@@ -1678,7 +1678,7 @@
             0.45
           ],
           "w2_wages_from_qualified_business": [
-            0.001,
+            0.0004,
             0.35
           ]
         },

@@ -519,6 +519,27 @@ def test_signal_gate_passes_reconciled_nondefault_family() -> None:
     assert all(value == 0 for value in result.details["invariants"].values())
 
 
+@pytest.mark.parametrize("entry", ["us_base_qbi_inputs", "us_national_qbi_inputs"])
+@pytest.mark.parametrize(("holders", "passes"), [(3, False), (4, True), (8, True)])
+def test_signal_gate_stops_a_build_that_loses_most_w2_wage_holders(
+    entry: str, holders: int, passes: bool
+) -> None:
+    """The lower limit is 4 in 10,000 people, in both entries."""
+
+    column = "w2_wages_from_qualified_business"
+    person = _qbi_person(10_000)
+    person[column] = 0.0
+    person.loc[5_000 : 5_000 + holders - 1, column] = 2_000.0
+    frame = with_us_qbi_input_reconciliation(_frame(person))
+    gate = at_declared_thresholds(qbi_inputs_module.us_qbi_inputs_signal_gate, entry)
+
+    result = gate(frame)
+
+    assert result.details["columns"][column]["nonzero_share"] == holders / 10_000
+    assert result.passed is passes, result.failures
+    assert all(failure.startswith(f"{column}:") for failure in result.failures)
+
+
 def test_signal_gate_reports_missing_negative_and_identity_failures() -> None:
     person = _qbi_person()
     person.loc[100, "qualified_bdc_income"] = -1.0

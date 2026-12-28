@@ -82,14 +82,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # (#2105).
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by the W-2 wage share's lower limit (0.001 to 0.0004).
         "gates_manifest_sha256": (
-            "69a79dd65e53aa7ca87b340601e58e3aa1491e8c973a353ba61efe8db3cf58f7"
+            "17620194aff1a819465d5a4925bc9465ebaef9e95ed35c26a8c8d0b2e3e425b6"
         ),
         "policy_sha256": (
-            "98b8d0026600a4607c4783594431de237682f9d19082e40e08add4cff4028e3c"
+            "d6203a8f413c498ac2c6b4030fdbccb37a378010300b6e5c490cb12d23001fdb"
         ),
         "spec_fingerprint": (
-            "95ef0fdfc9a17363418a42cc5764293360649160fe21f146f59753c9898fa5e7"
+            "56b208bd1d987554a72bfc3da997fc013a511265524c97d669efca1642adac15"
         ),
     },
     "pool": {
@@ -155,14 +156,15 @@ PART_PINS: dict[str, dict[str, str]] = {
         # (#2105).
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
+        # Moved by the W-2 wage share's lower limit (0.001 to 0.0004).
         "gates_manifest_sha256": (
-            "3e0b28f8dc3521eb87e03cab750e5c7250c1f4082e1285c0b3f59b07bc074dc3"
+            "11e5ca60b5eb61958c8e463bd31526c513f8e1657754b96903fcc7af03194d12"
         ),
         "policy_sha256": (
-            "698780eabc65bb1645d99d11f58537ab3fb813a9a19d067cac1e0807d825fb91"
+            "2b6ef3a34f6b3d5d3b15dfc24a30bd98f79912a9e1337190baa1c12f5cf55d50"
         ),
         "spec_fingerprint": (
-            "9145bde7d3c9f56b7c1235908ce3339dee9257c99a222d904403a5a9979bc6ea"
+            "fc12716c0e0d455c658cb7e483c7e06c367bd7449bd0a9bb6cb4d61d102e4730"
         ),
     },
     "local": {
