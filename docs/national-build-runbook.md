@@ -449,14 +449,19 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
-The sparse cut of a dense build (microcosm#1928) is one command, with none of
-the steps below between: `bash tools/route_a/sparse_cut.sh`, with
-`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
-`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
-build's commit on the machine that holds the dense run. It builds on that
-run's base and compiled targets, cuts the L0+refit arm to that count,
-certifies the build and runs both preflights, then packs the evidence. See
-"The sparse cut of a dense build" in
+Every US national build makes two release builds on one base. The dense
+build keeps every household and is the run's household file. The sparse
+build, of `SPARSE_HOUSEHOLDS` households, is made after it on the same base
+and compiled targets by the release tool's L0 and refit arm, and is the
+build the run probes, certifies and hands over. To make another sparse build
+from a finished run, set another `SPARSE_HOUSEHOLDS` in `route_a.env` and
+run step 4 again on the same `RUN_ROOT`: the dense build stays, only the
+sparse stages run again, and step 6 then certifies the new sparse build.
+Set it in `route_a.env`, not in one command's environment, since step 6
+reads it again. The separate script
+that made a sparse build from a finished run in a `RUN_ROOT` of its own
+(microcosm#1928) is retired, and its `SPARSE_CUT_*` settings are refused. See
+"The sparse national build" in
 [tools/route_a/README.md](../tools/route_a/README.md).
 
 #### US host
@@ -467,8 +472,8 @@ certifies the build and runs both preflights, then packs the evidence. See
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
 | Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (9.4 GiB at 2,000-household batches: 5.4 GiB and 4.0 GiB, each measured plus 25%) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
 | Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
-| Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
-| Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |
+| Build stages, dense and sparse | each 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release and sparse release configurations |
+| Dry runs of the builds' checks | about 35 minutes each | `route_a.sh` dry-run configurations |
 | Probe | about 21 GiB at peak and 10 hours | `route_a.sh` probe configuration |
 | Certification | 45 GiB of free disk to start; `CERTIFY_WALL_SECONDS` sets its wall-clock cap | `route_a.sh` certify configuration |
 | Disk | about 50 GiB for the base, plus the build's checkpoints | |
@@ -504,6 +509,10 @@ another listed build.
   .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
   ```
 
+- Set `SPARSE_HOUSEHOLDS` to the sparse build's household count, which the
+  release's owner chooses, and `SPARSE_MAX_WEIGHT_RATIO` and
+  `SPARSE_TARGET_LOSS_MULTIPLIERS` when the owner gives them. Without
+  `SPARSE_HOUSEHOLDS`, `--resolve` and a build stop before any stage.
 - Set `MICROCOSM_TELEMETRY_REQUIRED=1`: it makes `--resolve` stop on a missing
   or old emitter before any stage. Without it nothing finds that problem
   until the upload itself, days later: the upload preflight starts no
@@ -562,19 +571,25 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    driver passes the base no allow flag, so a base it builds lists none. The
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
-4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
-   the accepted base, preflight and dry run, and runs calibration, the export
-   and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
-   says which; once the cause is fixed, the same command resumes and skips
-   every accepted stage. Success: `ROUTE A BUILT` in `route_a.log` and
-   `ROUTE_A_BUILT.json` in `RUN_ROOT`, whose `build_dir` is the build folder.
-   Exit 3 is a build that failed one of its checks: it keeps its dataset and
-   record, with `release_gates_failed: true` in `ROUTE_A_BUILT.json`. With
-   changed settings at the same commit, `--rebuild` sets the build aside and
-   builds again on the same base; a rerun without it refuses changed
-   settings. A change to code needs a new build at a new commit.
+4. **Build** (about 7 to 9 hours for the dense build, then the sparse
+   build's dry run and build): `bash tools/route_a/route_a.sh`. It keeps the
+   accepted base, preflight and dry run, and runs calibration, the export and
+   the build's checks, first for the dense build, then for the sparse build.
+   If a stage
+   stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is fixed,
+   the same command resumes and skips every accepted stage. Success:
+   `ROUTE A BUILT` in `route_a.log` and `ROUTE_A_BUILT.json` in `RUN_ROOT`,
+   whose `build_dir` is the sparse build's folder and `dense_build` names the
+   dense build. Exit 3 is a sparse build that failed one of its checks: it
+   keeps its dataset and record, with `release_gates_failed: true` in
+   `ROUTE_A_BUILT.json` (the dense build's result is under `dense_build`,
+   and a dense build that failed its checks does not stop the sparse one).
+   With changed settings at the same commit, `--rebuild` sets both builds
+   aside and builds again on the same base; a rerun without it refuses
+   changed settings, except the sparse settings, which build only the sparse
+   build again. A change to code needs a new build at a new commit.
 5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
-   samples about 7% of the export's households and runs certification's own
+   samples about 7% of the sparse build's export households and runs certification's own
    checks after export on the sample, certifying nothing
    ([Probing an export on a household subsample](us-release-build-rule.md#probing-an-export-on-a-household-subsample)).
    It shows what certification would find before its two days start.
@@ -583,7 +598,7 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `completed` in `summary.stage_status`.
 6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
    once the release's owner agrees. On the same `RUN_ROOT` the driver skips
-   the accepted stages and runs `tools/certify_build.py` on the build folder
+   the accepted stages and runs `tools/certify_build.py` on the sparse build's folder
    ([Certifying the build](#certifying-the-build-both-countries)), at the
    tier `ROUTE_A_CERTIFY_TIER` names: `certified`, the default, or
    `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`. It then runs the
@@ -667,12 +682,14 @@ EOF
 any data file, into one archive and prints its path:
 
 ```bash
-( . tools/route_a/route_a.env && out="$HOME/route-a-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && cd "$RUN_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -print0 | tar -czf "$out" --null -T - && echo "$out" )
+( . tools/route_a/route_a.env && out="$HOME/route-a-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && cd "$RUN_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name '*.settings' -o -name '*.result' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -print0 | tar -czf "$out" --null -T - && echo "$out" )
 ```
 
 It takes the driver's log and records, each stage's configuration,
 supervisor records, log and resource samples, the comparison files, the dry
-run's and the probe's reports, and the build's records and diagnostics
+run's and the probe's reports, what checked each release's settings as it
+started (`*-dry-run.result`), the settings each sparse release started with
+(`sparse-release.settings`), and the build's records and diagnostics
 (`build_record.json` and the files in `build/`, among them
 `calibration_diagnostics.json`). It leaves out the datasets, the calibration
 weights, the checkpoints and `artifacts/`; the PUF-derived files stay on the
