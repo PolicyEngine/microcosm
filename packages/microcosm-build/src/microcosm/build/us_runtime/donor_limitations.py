@@ -174,8 +174,8 @@ class DonorBuild:
     ``household`` and ``person`` hold the columns the figures read (the four
     Social Security amounts under their build names), or ``None`` when the H5
     is not here. A manifest or the diagnostics is ``None`` when it is not
-    here. ``not_read`` says why, by part: ``h5``, ``manifest`` or
-    ``diagnostics``.
+    here. ``not_read`` says why, by part: ``h5``, ``manifest``,
+    ``build_manifest`` or ``diagnostics``.
     """
 
     h5_sha256: str | None
@@ -298,22 +298,56 @@ def _microdata_sha256(release: Mapping[str, Any], *, name: str) -> object:
     return microdata[0].get("sha256")
 
 
-def read_donor_build(base: Mapping[str, Any] | None, *, consumer: str) -> DonorBuild:
+def _given(path: Path | None, *, what: str) -> Path | None:
+    """A donor file given in place of the recorded one: it must be there."""
+
+    if path is None:
+        return None
+    path = Path(path)
+    if not path.is_file():
+        raise DonorReadError(f"The donor {what} given, {path.name}, is not a file.")
+    return path
+
+
+def read_donor_build(
+    base: Mapping[str, Any] | None,
+    *,
+    consumer: str,
+    h5: Path | None = None,
+    release_manifest: Path | None = None,
+    build_manifest: Path | None = None,
+    calibration_diagnostics: Path | None = None,
+) -> DonorBuild:
     """Read the donor that a staging summary's ``base`` block names.
 
     The block is staging's record of its donor: the H5's ``path`` and
     ``sha256``, and its ``donor_release``, whose ``manifest_path`` names the
     release manifest; the build manifest and calibration diagnostics are read
-    from beside it. A file that is not on this machine leaves the figures it
-    gives unmeasured. A file that is here but is not what staging recorded is
-    refused: an H5 whose bytes are not the recorded digest (after the refusal
-    check on denied pool files), a manifest whose microdata digest is not it,
-    and an unreadable file.
+    from beside it. Each file given (``h5``, ``release_manifest``,
+    ``build_manifest``, ``calibration_diagnostics``) is read in place of the
+    recorded one, for a run whose files are elsewhere: a Modal container, or
+    a release manifest from the Hugging Face cache, which staging recorded
+    as the cache's content-named file. A given file is checked as the
+    recorded one is, and must be there.
+
+    A recorded file that is not on this machine leaves the figures it gives
+    unmeasured; ``not_read`` says why, by part (``h5``, ``manifest``,
+    ``build_manifest``, ``diagnostics``). A file that is here but is not what
+    staging recorded is refused: an H5 whose bytes are not the recorded
+    digest (after the refusal check on denied pool files), a manifest whose
+    microdata digest is not it, a build manifest whose dataset digest is not
+    it, and an unreadable file.
 
     Raises:
-        DonorReadError: As above.
+        DonorReadError: As above, and for a given file that is not there.
     """
 
+    h5 = _given(h5, what="H5")
+    release_manifest = _given(release_manifest, what=RELEASE_MANIFEST)
+    build_manifest = _given(build_manifest, what=BUILD_MANIFEST)
+    calibration_diagnostics = _given(
+        calibration_diagnostics, what=CALIBRATION_DIAGNOSTICS
+    )
     if base is None:
         why = "The staging summary records no donor base."
         return DonorBuild(
@@ -323,7 +357,9 @@ def read_donor_build(base: Mapping[str, Any] | None, *, consumer: str) -> DonorB
             None,
             None,
             None,
-            MappingProxyType(dict.fromkeys(("h5", "manifest", "diagnostics"), why)),
+            MappingProxyType(
+                dict.fromkeys(("h5", "manifest", "build_manifest", "diagnostics"), why)
+            ),
         )
     if not isinstance(base, Mapping):
         raise DonorReadError("The staging summary's donor base is not an object.")
@@ -338,7 +374,8 @@ def read_donor_build(base: Mapping[str, Any] | None, *, consumer: str) -> DonorB
         return recorded
 
     h5_sha256 = household = person = None
-    h5 = Path(str(base["path"])) if base.get("path") else None
+    if h5 is None and base.get("path"):
+        h5 = Path(str(base["path"]))
     if h5 is None:
         not_read["h5"] = "The staging summary names no donor H5."
     elif not h5.is_file():
@@ -349,25 +386,24 @@ def read_donor_build(base: Mapping[str, Any] | None, *, consumer: str) -> DonorB
         )
 
     release = build = diagnostics = None
-    donor_release = base.get("donor_release")
-    manifest_path = (
-        donor_release.get("manifest_path")
-        if isinstance(donor_release, Mapping)
-        else None
-    )
-    if not manifest_path:
+    if release_manifest is None:
+        donor_release = base.get("donor_release")
+        recorded_manifest = (
+            donor_release.get("manifest_path")
+            if isinstance(donor_release, Mapping)
+            else None
+        )
+        release_manifest = Path(str(recorded_manifest)) if recorded_manifest else None
+    if release_manifest is None:
         not_read["manifest"] = (
             "The staging summary names no release manifest for its donor."
         )
-        not_read["diagnostics"] = not_read["manifest"]
-    elif not Path(str(manifest_path)).is_file():
+    elif not release_manifest.is_file():
         not_read["manifest"] = (
-            f"The donor's {Path(str(manifest_path)).name} is not on this machine."
+            f"The donor's {release_manifest.name} is not on this machine."
         )
-        not_read["diagnostics"] = not_read["manifest"]
     else:
-        folder = Path(str(manifest_path)).parent
-        release = _read_json_object(Path(str(manifest_path)), what="release manifest")
+        release = _read_json_object(release_manifest, what="release manifest")
         named = _microdata_sha256(release, name="release manifest")
         if named != require_recorded():
             raise DonorReadError(
@@ -375,28 +411,39 @@ def read_donor_build(base: Mapping[str, Any] | None, *, consumer: str) -> DonorB
                 f"{named!r} for its microdata artifact; the staging summary "
                 f"records {recorded}."
             )
-        build_path = folder / BUILD_MANIFEST
-        if build_path.is_file():
-            build = _read_json_object(build_path, what="build manifest")
-            dataset = build.get("dataset")
-            dataset_sha256 = (
-                dataset.get("sha256") if isinstance(dataset, Mapping) else None
+    beside = None if release is None else release_manifest.parent
+
+    if build_manifest is None and beside is not None:
+        build_manifest = beside / BUILD_MANIFEST
+    if build_manifest is not None and build_manifest.is_file():
+        build = _read_json_object(build_manifest, what="build manifest")
+        dataset = build.get("dataset")
+        dataset_sha256 = dataset.get("sha256") if isinstance(dataset, Mapping) else None
+        if dataset_sha256 is not None and dataset_sha256 != require_recorded():
+            raise DonorReadError(
+                f"The donor's {BUILD_MANIFEST} records sha256 "
+                f"{dataset_sha256!r} for its dataset; the staging summary "
+                f"records {recorded}."
             )
-            if dataset_sha256 is not None and dataset_sha256 != recorded:
-                raise DonorReadError(
-                    f"The donor's {BUILD_MANIFEST} records sha256 "
-                    f"{dataset_sha256!r} for its dataset; the staging summary "
-                    f"records {recorded}."
-                )
-        diagnostics_path = folder / CALIBRATION_DIAGNOSTICS
-        if diagnostics_path.is_file():
-            diagnostics = _read_json_object(
-                diagnostics_path, what="calibration diagnostics"
-            )
-        else:
-            not_read["diagnostics"] = (
-                f"The donor's {CALIBRATION_DIAGNOSTICS} is not on this machine."
-            )
+    else:
+        not_read["build_manifest"] = (
+            f"The donor's {BUILD_MANIFEST} is not beside its release manifest."
+            if beside is not None
+            else not_read["manifest"]
+        )
+
+    if calibration_diagnostics is None and beside is not None:
+        calibration_diagnostics = beside / CALIBRATION_DIAGNOSTICS
+    if calibration_diagnostics is not None and calibration_diagnostics.is_file():
+        diagnostics = _read_json_object(
+            calibration_diagnostics, what="calibration diagnostics"
+        )
+    else:
+        not_read["diagnostics"] = (
+            f"The donor's {CALIBRATION_DIAGNOSTICS} is not beside its release manifest."
+            if beside is not None
+            else not_read["manifest"]
+        )
     return DonorBuild(
         h5_sha256=h5_sha256,
         household=household,
@@ -607,7 +654,7 @@ def _ssi_aged_band(donor: DonorBuild) -> tuple[dict | None, str]:
         details = gate.get("details")
         for treatment in ("enforced_bands", "fenced_bands"):
             bands = details.get(treatment) if isinstance(details, Mapping) else None
-            for band in bands or ():
+            for band in bands if isinstance(bands, list) else ():
                 if not isinstance(band, Mapping):
                     continue
                 if band.get("age_band") != _SSI_AGED_BAND:
@@ -1245,7 +1292,9 @@ def _tips_reason(figures: Mapping[str, Any]) -> str:
             f"{_billions(amount['target'])})"
         )
         error = amount.get("relative_error")
-        within = isinstance(error, int | float) and abs(error) <= _DIAGNOSTICS_BAND
+        if not _is_number(error) and amount["target"]:
+            error = amount["final_estimate"] / amount["target"] - 1.0
+        within = _is_number(error) and abs(error) <= _DIAGNOSTICS_BAND
         clause = (
             f", while the tips amount is calibrated {compared}"
             if within
@@ -1330,6 +1379,20 @@ def _social_security_reason(figures: Mapping[str, Any]) -> str:
             f"{_share(group.get('share_aged_65_and_over_with_cps_reported_receipt'))} "
             "CPS-reported. Donor rows enter this artifact as they are, and the ACS "
             "transfer learns the Social Security components from those donor rows."
+        )
+    if status is None and erased == 0 and reporters is not None:
+        # Without role marks the check compares the modelled share with the
+        # floor; a donor whose reporters all keep a component can still fall
+        # below it, as when its CPS-reported share is itself below it.
+        return (
+            "The donor's CPS reporters keep a Social Security component "
+            f"(0 of its {_count(reporters)} {where}CPS reporters have none), but "
+            f"{_share(group.get('share_aged_65_and_over_with_modelled_receipt'))} "
+            f"of its weighted {where}people aged 65 and over receive it against "
+            f"{_share(group.get('share_aged_65_and_over_with_cps_reported_receipt'))} "
+            "CPS-reported, below the share its check requires, so the "
+            "microcosm#1178 erasure is not shown absent. Donor rows enter this "
+            "artifact as they are."
         )
     checked = f" The per-record check gives {status!r}." if status is not None else ""
     return (

@@ -4924,8 +4924,11 @@ def _measure_donor_limitations(args, staging_summary: dict) -> None:
     """Run the five donor-limitation stages of us/checks.json on the donor
     the staging summary names (tracker task 3.1 · 8).
 
-    Reads the donor's H5, manifests and calibration diagnostics and SOI's two
-    counts in ``--feed``, and runs each stage on its figures. Each entry is
+    Reads the donor's H5, manifests and calibration diagnostics (where
+    staging recorded them, or where ``--donor-h5``,
+    ``--donor-release-manifest``, ``--donor-build-manifest`` and
+    ``--donor-calibration-diagnostics`` say) and SOI's two counts in
+    ``--feed``, and runs each stage on its figures. Each entry is
     diagnostic, so no outcome stops the step. A figure that could not be
     measured (a file not on this machine, a count the feed lacks, a value the
     donor does not record) reaches its stage as the reason, which its check
@@ -4945,7 +4948,12 @@ def _measure_donor_limitations(args, staging_summary: dict) -> None:
     if current_check_run(US_LOCAL_PART).mode != "skip":
         try:
             donor = read_donor_build(
-                staging_summary.get("base"), consumer=_DONOR_LIMITATIONS_CONSUMER
+                staging_summary.get("base"),
+                consumer=_DONOR_LIMITATIONS_CONSUMER,
+                h5=args.donor_h5,
+                release_manifest=args.donor_release_manifest,
+                build_manifest=args.donor_build_manifest,
+                calibration_diagnostics=args.donor_calibration_diagnostics,
             )
             soi = soi_reference_counts(county_surface.feed_path(args.feed))
             measured = donor_limitation_figures(donor, soi)
@@ -4955,6 +4963,9 @@ def _measure_donor_limitations(args, staging_summary: dict) -> None:
             ) from None
         for name, why in measured.unmeasured.items():
             log(f"donor limitations: {name} not measured: {why}")
+        for part in ("build_manifest", "diagnostics"):
+            if part in donor.not_read:
+                log(f"donor limitations: {part} not read: {donor.not_read[part]}")
         artifacts = measured.artifacts()
 
     def evidence(name: str) -> EvidenceContext:
@@ -15210,6 +15221,34 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "receipt records the file's sha256 (microcosm#1712 part B)."
         ),
     )
+    # Materialize measures the donor's inherited limitations from its files
+    # (tracker task 3.1 · 8). Staging records where they were; a run whose
+    # files are elsewhere (a Modal container, a release manifest from the
+    # Hugging Face cache) names them here. Each is checked as the recorded
+    # one is.
+    for flag, what in (
+        ("--donor-h5", "The donor's H5, in place of the path staging recorded"),
+        (
+            "--donor-release-manifest",
+            "The donor's release_manifest.json, in place of the path staging recorded",
+        ),
+        (
+            "--donor-build-manifest",
+            "The donor's build_manifest.json, in place of the one beside its "
+            "release manifest",
+        ),
+        (
+            "--donor-calibration-diagnostics",
+            "The donor's calibration_diagnostics.json, in place of the one "
+            "beside its release manifest",
+        ),
+    ):
+        parser.add_argument(
+            flag,
+            type=Path,
+            default=None,
+            help=f"{what}. Materialize reads it to measure the donor's limitations.",
+        )
     parser.add_argument(
         "--ladder",
         type=Path,

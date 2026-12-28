@@ -169,8 +169,16 @@ dropped the other three:
 Materialize reads the donor from the staging summary's `base` block: the H5
 at the path R1 recorded, and the release manifest R1 recorded, with the
 build manifest and `calibration_diagnostics.json` beside it, and SOI's two
-counts from `--feed`. A file that is not on the machine leaves the figures it
-gives unmeasured, and so does a value the donor cannot give: a missing value
+counts from `--feed`. Where the files are not at those paths, materialize
+takes them from `--donor-h5`, `--donor-release-manifest`,
+`--donor-build-manifest` and `--donor-calibration-diagnostics`, and checks
+each as it checks the recorded one. A Modal run needs them, because R1
+recorded its own container's paths, and so does a run whose release manifest
+came from the Hugging Face cache: R1 records the cache's content-named file,
+which has nothing beside it, and materialize prints that it found no build
+manifest or calibration diagnostics there. A file that is not on the machine
+leaves the figures it gives unmeasured, and so does a value the donor cannot
+give: a missing value
 in a column a figure sums, a repeated household ID, a band recorded without
 its target. Materialize prints why, the stage records it as its reason, and
 the register's reason repeats it. A file that is there but cannot be read, or
@@ -190,7 +198,9 @@ step 3 can also run on Modal, each from a plan that takes the same settings:
 see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 A Modal build may skip the AGI check, because materialize makes it too. It may
 not skip step 2's check of the reviewed fills, which runs on your machine
-before materialize.
+before materialize. A Modal materialize measures the donor's limitations only
+from the donor files its plan gives as inputs (section 3); without them,
+finalize keeps all five as not measured.
 
 ### Step 1: R1, the staging (about 2 hours)
 
