@@ -1835,17 +1835,23 @@ def test_a_donor_whose_manifest_records_neither_its_ssi_band_nor_its_dataset(
             {"base": base, "reviewed_limitations": []},
             {"effective_sample_size": 1.0, "ess_fraction": 0.5},
             {},
-            donor_outcomes=donor_outcomes(measured.figures),
+            donor_outcomes=donor_outcomes(measured.artifacts()),
         )
     }
 
-    for limitation, evidence in (
-        ("ssi_aged_band_collapse_inherited", "donor_aged_ssi_band"),
-        ("donor_sparse_selection_training_set", "donor_dataset_selection"),
+    for limitation, why in (
+        (
+            "ssi_aged_band_collapse_inherited",
+            "No donor manifest records a 65_plus band under ssi_take_up_delivery.",
+        ),
+        (
+            "donor_sparse_selection_training_set",
+            "No donor manifest records whether its default dataset is sparse.",
+        ),
     ):
         reason = by_id[limitation]["reason"]
-        assert "not measured" in reason, limitation
-        assert f"missing evidence: {evidence}" in reason, limitation
+        assert "kept as not measured" in reason, limitation
+        assert f"(not measured: {why})" in reason, limitation
     # The synthetic donor's 40 weighted loss tax units are 5 times SOI's 8,
     # and its 100 weighted tip tax units fall 75% short of SOI's 400.
     assert (
@@ -14704,7 +14710,11 @@ def test_materialize_records_the_donor_limitations_in_its_saved_stages(
         assert outcome["criticality"] == "diagnostic", entry_id
         assert outcome["blocking"] is False, entry_id
         if outcome["status"] == "evidence_absent":
-            assert outcome["reason"] == "missing evidence: donor_tip_returns"
+            # The stage records why its figures were not measured.
+            assert outcome["reason"] == (
+                "not measured: The feed has no row for SOI Form W-2 Box 7 "
+                "number of returns."
+            )
             continue
         assert outcome["details"]["figures"], entry_id
         assert outcome["details"]["threshold"], entry_id

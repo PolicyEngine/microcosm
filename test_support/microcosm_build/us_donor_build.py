@@ -364,11 +364,13 @@ def grade_donor_entry(entry_id: str, figures: Mapping[str, Mapping]):
 
 def donor_outcomes(figures: Mapping[str, Mapping]) -> dict:
     """Each of the five entries' outcome on ``figures``, by entry ID, as the
-    check run records it: passed or failed by its verdict, and
-    ``evidence_absent``, with the battery's reason, where ``figures`` has no
+    check run records it: passed or failed by its verdict; ``evidence_absent``
+    with the check's reason where ``figures`` gives materialize's reason a
+    figure was not measured (``DonorLimitationFigures.artifacts``); and
+    ``evidence_absent`` with the battery's reason where ``figures`` has no
     mapping for its evidence."""
 
-    from microcosm.build.gate_battery import GateOutcome, GateStatus
+    from microcosm.build.gate_battery import EvidenceAbsent, GateOutcome, GateStatus
     from microcosm.build.us_runtime.battery_bindings import us_part_manifest
     from microcosm.build.us_runtime.donor_limitations import (
         DONOR_LIMITATION_ENTRIES,
@@ -386,7 +388,15 @@ def donor_outcomes(figures: Mapping[str, Mapping]) -> dict:
                 reason=f"missing evidence: {evidence}",
             )
             continue
-        verdict = grade_donor_entry(entry_id, figures)
+        try:
+            verdict = grade_donor_entry(entry_id, figures)
+        except EvidenceAbsent as absent:
+            outcomes[entry_id] = GateOutcome(
+                entry=entries[entry_id],
+                status=GateStatus.EVIDENCE_ABSENT,
+                reason=absent.reason,
+            )
+            continue
         outcomes[entry_id] = GateOutcome(
             entry=entries[entry_id],
             status=GateStatus.PASSED if verdict.passed else GateStatus.FAILED,

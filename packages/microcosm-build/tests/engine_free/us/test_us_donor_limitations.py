@@ -243,3 +243,228 @@ def test_what_the_donor_does_not_record_is_not_measured(tmp_path) -> None:
     assert "donor_aged_ssi_band" in unrecorded.unmeasured
     assert "donor_dataset_selection" in unrecorded.unmeasured
     assert "donor_miscellaneous_loss" in unrecorded.figures
+
+
+@pytest.mark.parametrize(
+    "entry_id",
+    [
+        "us_local_donor_aged_ssi",
+        "us_local_donor_miscellaneous_loss",
+        "us_local_donor_tip_returns",
+        "us_local_donor_sparse_selection",
+        "us_local_donor_social_security",
+    ],
+)
+def test_a_figure_not_measured_is_absent_evidence_that_says_why(entry_id) -> None:
+    """Materialize hands a stage whose figures were not measured the reason
+    they were not; its check records ``evidence_absent`` with that reason, so
+    the register can say why (review round 1, bug 1)."""
+
+    from microcosm.build.gate_battery import EvidenceAbsent
+
+    evidence = _module().DONOR_LIMITATION_EVIDENCE[entry_id]
+    why = "The donor H5 microcosm_us_2024.h5 is not on this machine."
+
+    with pytest.raises(EvidenceAbsent) as absent:
+        grade_donor_entry(entry_id, {evidence: {"not_measured": why}})
+
+    assert absent.value.reason == f"not measured: {why}"
+
+
+@requires_pytables
+def test_each_figure_materialize_hands_its_stage_is_measured_or_says_why(
+    tmp_path,
+) -> None:
+    module = _module()
+    base = write_donor_build(tmp_path / "build", delivery_gate=False)
+    soi = module.soi_reference_counts(write_soi_feed(tmp_path / "consumer_facts.jsonl"))
+    measured = module.donor_limitation_figures(
+        module.read_donor_build(base, consumer="test"), soi
+    )
+
+    artifacts = measured.artifacts()
+
+    assert set(artifacts) == set(module.DONOR_LIMITATION_EVIDENCE.values())
+    assert artifacts["donor_aged_ssi_band"] == {
+        "not_measured": (
+            "No donor manifest records a 65_plus band under ssi_take_up_delivery."
+        )
+    }
+    assert (
+        artifacts["donor_miscellaneous_loss"]
+        == (measured.figures["donor_miscellaneous_loss"])
+    )
+
+
+@requires_pytables
+def test_invalid_support_role_marks_leave_the_decision_to_the_per_record_check(
+    tmp_path,
+) -> None:
+    """An H5 that marks support roles it cannot resolve (here a spine-record ID
+    without the source ID an assembled table needs) is not graded by the
+    build-wide share: the per-record check cannot run, and the Social Security
+    limitation stays (review round 1, bug 2)."""
+
+    module = _module()
+    people = donor_people().assign(person_spine_source_id=range(8))
+    base = write_donor_build(tmp_path / "build", people=people)
+    soi = module.soi_reference_counts(write_soi_feed(tmp_path / "consumer_facts.jsonl"))
+    figures = module.donor_limitation_figures(
+        module.read_donor_build(base, consumer="test"), soi
+    ).figures["donor_social_security"]
+
+    # Every weighted person aged 65 and over receives it, above the floor.
+    assert figures["build_wide"]["share_aged_65_and_over_with_modelled_receipt"] == 1.0
+    assert figures["support_roles_marked"] is True
+    assert figures["erasure_check"]["status"] == "error"
+    assert "support-role" in figures["erasure_check"]["why"]
+    assert (
+        grade_donor_entry(
+            "us_local_donor_social_security", {"donor_social_security": figures}
+        ).passed
+        is False
+    )
+
+
+@requires_pytables
+def test_a_figure_whose_values_cannot_be_used_is_not_measured(tmp_path) -> None:
+    """A missing tip_income value, or a manifest band without its target,
+    leaves that one figure unmeasured, with why; it does not stop materialize
+    (review round 1, bug 5)."""
+
+    import json
+
+    module = _module()
+    people = donor_people()
+    people.loc[2, "tip_income"] = float("nan")
+    base = write_donor_build(tmp_path / "build", people=people)
+    manifest_path = base["donor_release"]["manifest_path"]
+    manifest = json.loads(open(manifest_path, encoding="utf-8").read())
+    for band in manifest["ssi_take_up_delivery"]["details"]["enforced_bands"]:
+        del band["target"]
+    with open(manifest_path, "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle)
+    base["donor_release"]["sha256"] = base["sha256"]
+    soi = module.soi_reference_counts(write_soi_feed(tmp_path / "consumer_facts.jsonl"))
+
+    measured = module.donor_limitation_figures(
+        module.read_donor_build(base, consumer="test"), soi
+    )
+
+    assert "tip_income" in measured.unmeasured["donor_tip_returns"]
+    assert "65_plus" in measured.unmeasured["donor_aged_ssi_band"]
+    assert {
+        "donor_miscellaneous_loss",
+        "donor_dataset_selection",
+        "donor_social_security",
+    } <= set(measured.figures)
+
+
+@requires_pytables
+def test_a_fixed_format_donor_storing_build_names_gives_the_same_figures(
+    tmp_path,
+) -> None:
+    """Release files store their tables in either pandas format, and a donor
+    written before the rename stores the four Social Security amounts under
+    their build names: both read as the table-format donor does."""
+
+    from test_support.microcosm_build.us_donor_build import donor_households
+
+    module = _module()
+    table_base = write_donor_build(tmp_path / "table")
+    fixed_base = write_donor_build(tmp_path / "fixed")
+    people = donor_people().rename(columns=lambda name: name.removesuffix("_reported"))
+    fixed_h5 = fixed_base["path"]
+    with pd.HDFStore(fixed_h5, mode="w") as store:
+        store.put("household", donor_households(), format="fixed")
+        store.put("person", people, format="fixed")
+    fixed_base = {**fixed_base, "path": fixed_h5, "donor_release": None}
+    fixed_base["sha256"] = hashlib.sha256(open(fixed_h5, "rb").read()).hexdigest()
+    table_base = {**table_base, "donor_release": None}
+    soi = module.soi_reference_counts(write_soi_feed(tmp_path / "consumer_facts.jsonl"))
+
+    def figures(base):
+        return dict(
+            module.donor_limitation_figures(
+                module.read_donor_build(base, consumer="test"), soi
+            ).figures
+        )
+
+    assert figures(fixed_base) == figures(table_base)
+    assert set(figures(fixed_base)) == {
+        "donor_miscellaneous_loss",
+        "donor_tip_returns",
+        "donor_social_security",
+    }
+
+
+def _failed(entry_id: str, *, figures=None, failures=("a failure",)):
+    from microcosm.build.gate_battery import GateOutcome, GateStatus
+    from microcosm.build.gates import GateResult
+    from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+
+    (entry,) = (
+        entry for entry in us_part_manifest("local").gates if entry.id == entry_id
+    )
+    details = (
+        {"evaluation_error": {"type": "ValueError"}}
+        if figures is None
+        else {"figures": figures}
+    )
+    return GateOutcome(
+        entry=entry,
+        status=GateStatus.FAILED,
+        result=GateResult(
+            name=entry.gate, passed=False, failures=failures, details=details
+        ),
+    )
+
+
+def test_a_check_that_could_not_be_evaluated_keeps_its_limitation() -> None:
+    """A check that raised fails with no figures; finalize keeps the
+    limitation with the failure, and a figure the reason formats that is
+    missing does not stop it (review round 1, bug 3)."""
+
+    module = _module()
+    error = "Gate evaluation failed closed with ValueError: no number"
+    unevaluated = module.donor_limitation_reason(
+        _SSI, _failed("us_local_donor_aged_ssi", failures=(error,))
+    )
+    misc = dict(DONOR_REVIEWS["16_december"]["donor_miscellaneous_loss"])
+    misc.update(soi_loss_returns=0.0, times_soi_loss_returns=None)
+    tips = dict(DONOR_REVIEWS["16_december"]["donor_tip_returns"])
+    tips["amount_target"] = {"name": "tips.amount", "target": None}
+
+    assert "could not be evaluated" in unevaluated
+    assert error in unevaluated
+    for limitation, entry_id, figures in (
+        (_MISC, "us_local_donor_miscellaneous_loss", misc),
+        (_TIPS, "us_local_donor_tip_returns", tips),
+    ):
+        reason = module.donor_limitation_reason(
+            limitation, _failed(entry_id, figures=figures)
+        )
+        assert isinstance(reason, str) and reason, limitation
+
+
+@pytest.mark.parametrize("status", ["inconclusive", "error"])
+def test_an_undecided_per_record_check_is_not_reported_as_an_erasure(status) -> None:
+    """When the per-record check cannot decide, the Social Security
+    limitation stays, and its reason says the check could not decide, with
+    the check's own explanation; it does not say the donor carries the
+    erasure (review round 1, bug 4)."""
+
+    module = _module()
+    figures = dict(DONOR_REVIEWS["16_december"]["donor_social_security"])
+    figures["erasure_check"] = {"status": status, "why": "No primary PUF copy."}
+
+    reason = module.donor_limitation_reason(
+        _SOCIAL_SECURITY,
+        _failed("us_local_donor_social_security", figures=figures),
+    )
+
+    assert "carries the microcosm#1178 erasure" not in reason
+    assert "could not decide" in reason
+    assert repr(status) in reason
+    if status == "error":
+        assert "No primary PUF copy." in reason
