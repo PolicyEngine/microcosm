@@ -473,7 +473,11 @@ publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`, and withdrawing one is
+call to the same command with `--promote`, except that for the four releases
+whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`) the build's verification report decides at
+upload whether the build becomes current, and a promotion needs
+`--forced-reason` where the report does not allow it
+([automatic promotion](automatic-promotion.md)); withdrawing one is
 `microcosm-withdraw-release-build <repository> <release> <build>`, which sets
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
@@ -533,7 +537,8 @@ a local-area build elsewhere.
 It needs no signing key, checks at its start that `HF_TOKEN` can write the
 UK release and staging repositories, and ends every run in verification,
 staging and upload (`microcosm-publish-release-build`, which makes the build
-current when its verification report allows); `--publish` is refused
+current when its verification report allows,
+[automatic promotion](automatic-promotion.md)); `--publish` is refused
 (tracker task 3.1 · 6). It does not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A

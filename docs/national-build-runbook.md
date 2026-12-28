@@ -208,36 +208,27 @@ the build Mac is busy, short of disk or asleep. The container:
   were taken from in the download cache `cache/`, and every step's outputs in
   the build folder.
 
-Anthony Volk decided on 2026-12-24 that our terms for these files cover
-Modal. Only people who may read the UK survey files may open the licensed
-inputs and what is built from them, so the command runs only in the Modal
-environment `microcosm-uk`: a part of the workspace with its own apps, logs,
-secrets and volumes, which only the people named in it can open. It refuses a
-launch without `--env microcosm-uk`, and sends that launch no token. Three
-things move to Modal with a run:
+All of PolicyEngine is licensed to use the UK survey files, and only
+PolicyEngine can sign in to PolicyEngine's Modal workspace, so the build may
+run in any of the workspace's environments and needs no restricted one
+(Anthony Volk, 2026-12-27). Our terms for these files cover Modal (Anthony
+Volk, 2026-12-24).
+
+Without `--env`, `modal run` uses the environment your `modal` command is set
+to. Each environment has its own `microcosm-uk-cuts` volume, so launch a build
+again in the environment you first launched it in: in another one it would
+start from the beginning. If you launch with `--env <name>`, add the same
+`--env <name>` to every later launch of that build, right after `modal run`
+(Modal refuses it after the file name), and to every `modal volume` command
+below.
+
+Three things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
   secret keeps it.
 - The licensed inputs, the archives they come from, and every output, on the
-  volume in that environment.
-- The app and its image, built from the pushed commit. The app and its logs
-  are in that environment.
-
-**Making the environment.** A workspace owner or manager makes it once, open
-to nobody, then names each person who may read the UK survey files, as they
-are named in the workspace:
-
-```bash
-modal environment create --restricted --default-role no-access microcosm-uk
-modal environment roles update microcosm-uk <workspace member> --role contributor  # each person
-modal environment roles list microcosm-uk                                          # the list
-```
-
-The workspace's owners and managers can open every environment, whatever its
-list says, so each of them must be a person who may read the UK files too.
-Compare the list with the people who may read
-`policyengine/policyengine-uk-data-private` on Hugging Face whenever someone
-joins or leaves either.
+  volume.
+- The app and its image, built from the pushed commit.
 
 **Time and price.** The container has 8 cores and no more, 96 GiB of memory
 and up to 24 hours, on a machine Modal does not interrupt, which Modal bills at
@@ -256,12 +247,11 @@ exits 74.
 
 Planning contacts no Modal service and sends nothing. `modal run` creates the
 app before its entry point can refuse, so the token is attached only when
-`MICROCOSM_UK_CUT_MODAL_RUN=1` is set and the launch names `--env
-microcosm-uk`:
+`MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
 
 ```bash
 python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run  # paid
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run  # paid
 ```
 
 `--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
@@ -270,29 +260,29 @@ build, as on a Mac.
 **When the build reaches its time limit.** The build gets 23.5 of the
 container's 24 hours. Then the container sends SIGTERM to the build's process
 group, gives its steps up to a minute to record their end, and sends SIGKILL
-to what is left. It prints in its own log (`modal app logs --env microcosm-uk
-<app ID>`) the launch that goes on, saves the volume, and exits 75. The
-telemetry emitter runs in a session of its own and ends by itself once the
-build has. The launch it prints has the option the step left unfinished needs
-(`--retry-spine`, `--retry-national` or `--re-resolve-reference`), or none for
-a step that starts again by itself. A step an earlier launch left marked
-running counts only when this launch was given its option and did not run
-the step: then that option is passed on. A stop while the certify step assembles
-the release prints first what it had assembled: the release folder
+to what is left. It prints in its own log (`modal app logs <app ID>`) the
+launch that goes on, saves the volume, and exits 75. The telemetry emitter
+runs in a session of its own and ends by itself once the build has. The launch
+it prints has the option the step left unfinished needs (`--retry-spine`,
+`--retry-national` or `--re-resolve-reference`), or none for a step that
+starts again by itself. A step an earlier launch left marked running counts
+only when this launch was given its option and did not run the step: then that
+option is passed on. A stop while the certify step assembles the release
+prints first what it had assembled: the release folder
 `releases/microcosm-uk-2024-25-national` and the calibration weights in
 `artifacts/`, as they exist, each as a path on the volume. Certification
-refuses to write over them. The volume is a version 1 volume, on which
-`modal volume cp -r` fails, so copy each to a new folder on the Mac, and
-delete it from the volume only once the copy has succeeded. Then launch as
-printed:
+refuses to write over them. The volume is a version 1 volume, on which `modal
+volume cp -r` fails, so copy each to a new folder on the Mac, and delete it
+from the volume only once the copy has succeeded, with the commands below.
+Then launch as printed, with the same `--env <name>` if you gave one.
 
 ```bash
 mkdir <local folder>
-modal volume get --env microcosm-uk microcosm-uk-cuts <printed path> <local folder> \
-  && modal volume rm --env microcosm-uk -r microcosm-uk-cuts <printed path>
+modal volume get microcosm-uk-cuts <printed path> <local folder> \
+  && modal volume rm -r microcosm-uk-cuts <printed path>
 ```
 
-**At the end.** The volume keeps the licensed inputs, the archives in
+**At the end.** The volume keeps the inputs, the archives in
 `cache/` and the build until someone deletes them. Once the build is
 certified, verified, staged and, when its report's build group passed,
 uploaded:
@@ -312,7 +302,7 @@ uploaded:
    build=cuts/<label>-<sha9>
    mkdir -p ~/microcosm-uk-work/$build
    for item in releases artifacts build diagnostics logs state.json build_record.json assemble_summary.json cut_receipt.json; do
-     modal volume get --env microcosm-uk microcosm-uk-cuts $build/$item ~/microcosm-uk-work/$build
+     modal volume get microcosm-uk-cuts $build/$item ~/microcosm-uk-work/$build
    done
    ```
 
@@ -320,20 +310,17 @@ uploaded:
    folder's `release_manifest.json` lists (`shasum -a 256`) with the one it
    records, then run the upload preflight on the copy (step 2).
 3. Only then delete the build folder from the volume:
-   `modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts/<label>-<sha9>`.
+   `modal volume rm -r microcosm-uk-cuts cuts/<label>-<sha9>`.
    Each launch at another commit or with another label made a build folder of
    its own beside it, with its own spine and comparison build: list them with
-   `modal volume ls --env microcosm-uk microcosm-uk-cuts cuts`, and delete
-   each one no longer needed the same way. The verified inputs in `inputs/`
-   and the survey archives in `cache/` can stay there for the next build.
-   When none is planned, delete `cuts`, `inputs` and `cache` the same way
-   (`modal volume rm --env microcosm-uk -r microcosm-uk-cuts cuts`, then
-   `inputs` and `cache`), so no licensed file is left on Modal.
+   `modal volume ls microcosm-uk-cuts cuts`, and delete each one no longer
+   needed the same way. The verified inputs in `inputs/` and the survey
+   archives in `cache/` can stay there for the next build.
 
 Read a run's receipt:
 
 ```bash
-modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
+modal volume get microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 ```
 
 #### UK inputs
@@ -853,21 +840,33 @@ no longer publishes them
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts --preflight-only
 
-# upload, without making the build current
+# upload; a verified build becomes current when its report allows it
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts
 
-# later, after review: make the uploaded build current
+# later, after review: make an uploaded build current; a build whose report
+# kept it from becoming current needs --forced-reason "<why>"
 uv run microcosm-promote-release-build <repository> <release> <build>
 ```
+
+A national build is verified: `microcosm-verify-release-build` writes its
+verification report into the release folder before upload, and the report
+decides whether upload takes the build and whether it becomes current
+([automatic promotion](automatic-promotion.md)). Upload refuses a folder
+without a report, one whose files changed since, one whose report is not a
+release candidate's, and one whose build checks failed or were skipped. It
+makes the build current in the same change when the report passed, lists no
+waived outcome, and compared the build with the release's current build,
+which `releases.json` still names; otherwise it uploads it only, and
+`not_current_reason` in its output says why.
 
 The repository is `policyengine/populace-us` for the US and
 `policyengine/populace-uk-private` for the UK. Both builders upload the
 build themselves at the end of every run whose verification report's build
 group passed, with the builder's own token (Route A's `upload` stage and
 `tools/run_uk_cut.py`'s `upload` step; tracker task 3.1 · 6), so the
-commands above are for a build uploaded by hand. A rerun uploads nothing once
-`releases.json` lists the build.
+commands above are for a build uploaded by hand. A rerun whose upload
+finished uploads nothing again.
 
 Upload a UK build from a checkout at the build's own commit. A UK build
 that finished before a change to its parts' checks merged is also certified
@@ -939,23 +938,33 @@ environment with the build's versions, returns the promoted build, for the
 releases the dataset registry names (none is a BE release); for every other
 release it checks that `releases.json` names the build as current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
-directory.
+directory. For a verified build, promotion names the build's report and,
+without `--forced-reason "<why>"`, makes current only a build whose report
+passed, lists no waived outcome, and compared it with the release's current
+build; no reason passes failed or skipped build checks, or a comparison with
+a build pinned with `--reference-build`
+([automatic promotion](automatic-promotion.md#forced-promotion)).
 
 **The collector.** Every change to `releases.json` that leaves the release
 with a current build tells the collector (a change that leaves none sends
 nothing, `NO_CURRENT_BUILD`): an
-upload submits the build's calibration diagnostics and its manifests, which
-name the build it made current with `--make-current`; a promotion, including
-one that makes an older build current again (there is no separate rollback
-command), and a withdrawal
+upload submits the build's calibration diagnostics, its manifests and its
+verification report, and an upload that makes the build current submits
+`releases.json` too; a promotion, including one that makes an older build
+current again (there is no separate rollback command), and a withdrawal
 (`microcosm-withdraw-release-build <repository> <release> <build>`, which
 refuses the current build and never changes it) submit `releases.json`
-naming the release's current build after the change. The
+naming the release's current build after the change. Each `releases.json`
+submission says which kind of change it was, the build current before it,
+the verification report's SHA-256 and any forced reason. The
 command waits for the collector to accept the submission and prints its
 status; a collector that receives nothing or turns it down is a warning and
 never fails the change. Upload with `--make-current` makes the build current
 without the `load` check a promotion runs after the change, and
-in the same commit; use it only when the release's owner has agreed.
+in the same commit; use it only when the release's owner has agreed. For a
+verified build the report decides instead: an upload that makes the build
+current runs the `load` check too, and `--make-current` is refused when the
+report does not allow it.
 
 **A build whose certification refused at its final checks.** Its build
 manifest has no `build_checks` record, so upload runs the release contract

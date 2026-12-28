@@ -813,7 +813,9 @@ preflights were blocked) records the release and build ID, the candidate
 paths and preflight verdicts, the verification report's verdict, its path
 and SHA-256 (`report`), the run it was staged under (`staged_run_id`, null
 when staging is off), whether the build was uploaded (`uploaded`) and made
-the release's current build (`made_current`), and what to do next (`next`).
+the release's current build (`made_current`; see
+[automatic promotion](../../docs/automatic-promotion.md)), and what to do
+next (`next`).
 A build uploaded and not made current also gets a `promote_command`,
 `microcosm-promote-release-build policyengine/populace-us
 microcosm-us-2024-national <build> --forced-reason <reason>`, for a person

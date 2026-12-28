@@ -6,13 +6,10 @@ lock with the ``uk`` extra, and runs the same one command with its work
 directory on the ``microcosm-uk-cuts`` Modal volume, so fetched inputs and
 every step's outputs survive the container and a rerun resumes.
 
-The app and its volume are in the Modal environment ``microcosm-uk``
-(``UK_ENVIRONMENT``): a part of the workspace with its own apps, logs,
-secrets and volumes, which only the people named in it can open, and the
-workspace's owners and managers. The volume holds the UK Data Service survey
-files and everything built from them, so a launch in any other environment is
-refused and gets no token. Anthony Volk decided on 2026-12-24 that our terms
-for these files cover Modal (``docs/national-build-runbook.md``).
+The volume holds the UK Data Service survey files and everything built from
+them. All of PolicyEngine is licensed to use those files, and only
+PolicyEngine can sign in to its Modal workspace, so a build runs in any of the
+workspace's environments (``docs/national-build-runbook.md``).
 
 The build hands its uploads to the separately installed ``microcosm-emitter``
 (microcosm#1410, #1460), which the runner's preflight starts to check write
@@ -43,14 +40,14 @@ prints the container's size and price)::
 
 ``modal run`` creates the app before its entrypoint runs, so it attaches the
 credentials only when ``MICROCOSM_UK_CUT_MODAL_RUN=1`` says the run is
-deliberate and ``--env microcosm-uk`` names the environment, and the
-entrypoint refuses a launch without either, or without ``--run``. Run (paid).
+deliberate, and the entrypoint refuses a launch without it, or without
+``--run``. Run (paid).
 ``HF_TOKEN``, the one credential a build needs, goes to Modal as an ephemeral
 secret for this run only: Modal holds it for the run, but no named secret
 keeps it::
 
-    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run
-    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach --env microcosm-uk tools/modal_uk_cut.py --commit <sha> --label sat24 --run --checks promotion=skip
+    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run
+    MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run --checks promotion=skip
 
 Every finished build is verified, staged and uploaded, and made the
 release's current build when its verification report allows it;
@@ -65,9 +62,9 @@ sends it again from a build machine.
 ``--retry-spine``, ``--retry-national`` and ``--re-resolve-reference`` go on
 to the build, which refuses to start an unfinished step again without them.
 
-Read a finished run's receipt::
+Read a finished run's receipt (with the launch's ``--env``, if it had one)::
 
-    modal volume get --env microcosm-uk microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
+    modal volume get microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 """
 
 from __future__ import annotations
@@ -88,16 +85,6 @@ import modal
 
 APP_NAME = "microcosm-uk-cut"
 VOLUME_NAME = "microcosm-uk-cuts"
-#: The Modal environment the app and its volume are in. It is made with
-#: ``modal environment create --restricted``, so only the people named in it
-#: can open its apps, logs, secrets and volumes, and the workspace's owners and
-#: managers always can (``docs/national-build-runbook.md``).
-UK_ENVIRONMENT = "microcosm-uk"
-#: Where ``modal run --env <name>`` puts the environment on the operator's
-#: machine before it loads this file (``ensure_env`` in Modal's
-#: ``_environments``). A profile's own environment doesn't set it, so only a
-#: launch that names the environment passes.
-MODAL_ENVIRONMENT_VARIABLE = "MODAL_ENVIRONMENT"
 WORK = "/work"
 REPO_URL = "https://github.com/PolicyEngine/microcosm.git"
 CHECKOUT = "/microcosm"
@@ -349,21 +336,12 @@ def _release_order(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def launched_in_uk_environment() -> bool:
-    """Whether ``modal run`` was given ``--env microcosm-uk`` on this machine."""
-
-    return os.environ.get(MODAL_ENVIRONMENT_VARIABLE) == UK_ENVIRONMENT
-
-
 def _secrets() -> list[modal.Secret]:
-    # The launcher attaches the credential only to a deliberate run in the UK
-    # environment: modal run sends the app's secrets before the entrypoint can
-    # refuse. Only the launcher checks: in the container the environment
-    # carries the same values the launcher passed, so the dependency lists
-    # agree.
-    if modal.is_local() and not (
-        os.environ.get(RUN_OPT_IN) == "1" and launched_in_uk_environment()
-    ):
+    # The launcher attaches the credential only to a deliberate run: modal run
+    # sends the app's secrets before the entrypoint can refuse. In the
+    # container the environment carries the same values the launcher passed, so
+    # the dependency lists agree.
+    if modal.is_local() and os.environ.get(RUN_OPT_IN) != "1":
         return []
     token = os.environ.get(CREDENTIAL)
     return [modal.Secret.from_dict({CREDENTIAL: token})] if token else []
@@ -403,9 +381,7 @@ def _image() -> modal.Image:
 
 image = _image()
 app = modal.App(APP_NAME)
-volume = modal.Volume.from_name(
-    VOLUME_NAME, environment_name=UK_ENVIRONMENT, create_if_missing=True
-)
+volume = modal.Volume.from_name(VOLUME_NAME, create_if_missing=True)
 
 
 def _sh(argv: list[str], **kwargs) -> None:
@@ -601,8 +577,6 @@ def launch_command(
             "modal",
             "run",
             "--detach",
-            "--env",
-            UK_ENVIRONMENT,
             "tools/modal_uk_cut.py",
             "--commit",
             commit,
@@ -631,7 +605,8 @@ def how_to_go_on(
     launch's unfinished step (``_unfinished_step``), and of ``given_options``,
     the options this launch was given, those for such steps it did not run
     are passed on. After a stop in the certification's assembly, first the files
-    certification refuses to write over, which a person moves aside.
+    certification refuses to write over, which a person moves aside. The volume
+    is the launch's own environment's, so the text says to use that again.
     """
 
     work = Path(work)
@@ -648,8 +623,10 @@ def how_to_go_on(
         f"The build reached its time limit of {BUILD_TIME_LIMIT_SECONDS / 3600:g} "
         "hours "
         + (f"in its step {step!r}" if step else "while none of its steps ran")
-        + f". Its files are on the volume {VOLUME_NAME} in the Modal environment "
-        f"{UK_ENVIRONMENT}."
+        + f". Its files are on the volume {VOLUME_NAME}, in the Modal environment "
+        "this launch ran in. If you launched with --env, add the same --env to "
+        "the launch below, before the file name, and to each modal volume "
+        "command: in another environment the build would start from the beginning."
     )
     if step == "certify":
         assembled = [
@@ -759,14 +736,12 @@ def _hourly_usd() -> float:
 
 
 def container_summary() -> str:
-    """The environment, the container's size and its price, as ``plan`` prints them."""
+    """The container's size and its price, as ``plan`` prints them."""
 
     memory_gib = CONTAINER_MEMORY_MIB // 1024
     hourly = _hourly_usd()
     extra_gib_hour = MEMORY_USD_PER_GIB_SECOND * 3600 * NONPREEMPTIBLE_PRICE_MULTIPLIER
     return (
-        f"Modal environment {UK_ENVIRONMENT}, which only the people named in it "
-        "can open\n"
         f"container: {CONTAINER_CORES:g} cores and no more, {memory_gib} GiB, up to "
         f"{TIMEOUT_SECONDS // 3600} hours on a machine Modal does not interrupt; "
         f"the build stops after {BUILD_TIME_LIMIT_SECONDS / 3600:g} hours\n"
@@ -834,31 +809,20 @@ def main(
     re_resolve_reference: bool = False,
 ) -> None:
     opted_in = os.environ.get(RUN_OPT_IN) == "1"
-    in_uk_environment = launched_in_uk_environment()
     if publish:
         raise SystemExit(PUBLISH_REFUSED + " Nothing was built.")
     if not run or not opted_in:
         raise SystemExit(
             "modal run is only for a deliberate, paid run: set "
-            f"{RUN_OPT_IN}=1, pass --run and launch with --env {UK_ENVIRONMENT}. "
-            "To plan, run "
+            f"{RUN_OPT_IN}=1 and pass --run. To plan, run "
             "`python tools/modal_uk_cut.py --commit <sha> --label <label>`, "
             "which contacts no Modal service."
             + (
                 f" The credentials in this environment were already sent to "
                 f"Modal ({RUN_OPT_IN}=1); nothing was built."
-                if opted_in and in_uk_environment
+                if opted_in
                 else ""
             )
-        )
-    if not in_uk_environment:
-        launched = os.environ.get(MODAL_ENVIRONMENT_VARIABLE)
-        raise SystemExit(
-            f"UK builds run only in the Modal environment {UK_ENVIRONMENT}, "
-            "which only the people named in it can open, and this launch "
-            + (f"is in {launched!r}" if launched else "names no environment")
-            + f": pass --env {UK_ENVIRONMENT} to modal run. No credential was "
-            "sent to Modal; nothing was built."
         )
     check_values = checks.split()
     missing = plan(commit, label, checks=check_values)

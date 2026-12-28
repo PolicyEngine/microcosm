@@ -1863,7 +1863,10 @@ def test_a_withdrawn_build_cannot_be_made_current() -> None:
 
     promotion = release_publication._hand_over(
         PromoteBuild(
-            repository=UK_REPO_ID, release=UK_NATIONAL_RELEASE_ID, build=UK_OTHER_BUILD
+            repository=UK_REPO_ID,
+            release=UK_NATIONAL_RELEASE_ID,
+            build=UK_OTHER_BUILD,
+            expected_current_build=UK_EARLIER_BUILD,
         ),
         client=client,
         wait_seconds=0,
@@ -1975,6 +1978,7 @@ def test_a_promotion_of_an_unlisted_build_is_explained_as_unpublished() -> None:
             repository=UK_REPO_ID,
             release=UK_NATIONAL_RELEASE_ID,
             build="uk-frs-calibration-attempt-20260101T000000Z-00000000",
+            expected_current_build=UK_EARLIER_BUILD,
         ),
         client=client,
         wait_seconds=0,
