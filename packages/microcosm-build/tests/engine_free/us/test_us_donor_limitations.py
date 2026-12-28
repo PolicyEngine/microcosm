@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -512,3 +513,126 @@ def test_an_explanation_ends_its_sentence_once() -> None:
     )
 
     assert "(No primary PUF copy reports Social Security)." in reason
+
+
+@requires_pytables
+def test_donor_files_given_replace_the_recorded_paths(tmp_path) -> None:
+    """Each donor file given replaces the path staging recorded, or the one
+    beside the release manifest, and is checked as the recorded one is: a
+    given file that is not there, or an H5 of another digest, is refused."""
+
+    import json
+
+    module = _module()
+    base = write_donor_build(tmp_path / "build")
+    given = tmp_path / "given"
+    (tmp_path / "build").rename(given)
+    (given / "build_manifest.json").write_text(
+        json.dumps({"dataset": {"sha256": base["sha256"]}}), encoding="utf-8"
+    )
+    other = write_donor_build(
+        tmp_path / "other", people=donor_people().assign(age=30.0)
+    )
+
+    donor = module.read_donor_build(
+        base,
+        consumer="test",
+        h5=given / "microcosm_us_2024.h5",
+        release_manifest=given / "release_manifest.json",
+        build_manifest=given / "build_manifest.json",
+        calibration_diagnostics=given / "calibration_diagnostics.json",
+    )
+
+    assert donor.h5_sha256 == base["sha256"]
+    assert donor.release_manifest["build"] == base["donor_release"]["build"]
+    assert donor.build_manifest == {"dataset": {"sha256": base["sha256"]}}
+    assert donor.diagnostics is not None
+    assert dict(donor.not_read) == {}
+    with pytest.raises(module.DonorReadError, match="absent.json"):
+        module.read_donor_build(
+            base, consumer="test", build_manifest=tmp_path / "absent.json"
+        )
+    with pytest.raises(module.DonorReadError, match="sha256"):
+        module.read_donor_build(base, consumer="test", h5=Path(other["path"]))
+
+
+@requires_pytables
+def test_files_missing_beside_the_release_manifest_are_noted(tmp_path) -> None:
+    """A release manifest read from the Hugging Face cache resolves into its
+    folder of content-named files, where nothing lies beside it: that is
+    noted, so materialize can print it (review round 3)."""
+
+    module = _module()
+    base = write_donor_build(tmp_path / "build")
+    (tmp_path / "build" / "calibration_diagnostics.json").unlink()
+
+    donor = module.read_donor_build(base, consumer="test")
+
+    assert "build_manifest.json" in donor.not_read["build_manifest"]
+    assert "calibration_diagnostics.json" in donor.not_read["diagnostics"]
+
+
+def test_a_failed_floor_without_an_erased_reporter_is_not_called_an_erasure() -> None:
+    """Without role marks the check compares the modelled share of people
+    aged 65 and over with the floor. A donor whose reporters all keep a
+    component can still fall below it; its reason does not say it carries
+    the erasure (review round 3)."""
+
+    module = _module()
+    group = {
+        "person_records": 200,
+        "weighted_people_aged_65_and_over": 1000.0,
+        "share_aged_65_and_over_with_modelled_receipt": 0.70,
+        "share_aged_65_and_over_with_cps_reported_receipt": 0.70,
+        "cps_reporters": {"records": 100, "weighted": 700.0},
+        "erased_reporters": {"records": 0},
+    }
+    figures = {
+        "build_wide": group,
+        "support_roles_note": "The donor H5 marks no PUF-support rows.",
+        "support_roles_marked": False,
+    }
+
+    reason = module.donor_limitation_reason(
+        _SOCIAL_SECURITY,
+        _failed("us_local_donor_social_security", figures=figures),
+    )
+
+    assert "carries the microcosm#1178 erasure" not in reason
+    assert "0 of its 100 CPS reporters" in reason
+    assert "not shown absent" in reason
+
+
+@requires_pytables
+def test_a_band_list_that_is_not_a_list_is_not_measured(tmp_path) -> None:
+    import json
+
+    module = _module()
+    base = write_donor_build(tmp_path / "build")
+    manifest_path = Path(base["donor_release"]["manifest_path"])
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["ssi_take_up_delivery"]["details"]["enforced_bands"] = 7
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    measured = module.donor_limitation_figures(
+        module.read_donor_build(base, consumer="test"),
+        module.soi_reference_counts(write_soi_feed(tmp_path / "facts.jsonl")),
+    )
+
+    assert "65_plus" in measured.unmeasured["donor_aged_ssi_band"]
+
+
+def test_a_tips_amount_without_its_relative_error_is_compared_by_its_figures() -> None:
+    module = _module()
+    tips = dict(DONOR_REVIEWS["27_november"]["donor_tip_returns"])
+    tips["amount_target"] = {
+        "name": "tips.amount",
+        "target": 28.28e9,
+        "final_estimate": 28.29e9,
+    }
+
+    reason = module.donor_limitation_reason(
+        _TIPS, _failed("us_local_donor_tip_returns", figures=tips)
+    )
+
+    assert "while the tips amount is calibrated ($28.29B against $28.28B)" in reason

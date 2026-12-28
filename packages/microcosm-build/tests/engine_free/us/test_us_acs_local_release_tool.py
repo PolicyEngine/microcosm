@@ -14501,6 +14501,7 @@ def _run_materialize_for_outputs(
     *,
     settings: tuple[float, str, bool, int] | None = None,
     prepare=None,
+    extra_argv: tuple[str, ...] = (),
 ) -> dict:
     """Run ``do_materialize`` on the staging fixture with the stand-in engines.
 
@@ -14508,7 +14509,8 @@ def _run_materialize_for_outputs(
     household AGI the county AGI pass handed to minimum support.
     ``settings`` replaces the configuration's fraction, workers setting,
     county setting and ``--hh-chunk``; ``prepare`` is called with the loaded
-    tool just before ``do_materialize`` runs.
+    tool just before ``do_materialize`` runs; ``extra_argv`` is added to its
+    command.
     """
 
     from microcosm.build import stage_cost_model
@@ -14563,7 +14565,7 @@ def _run_materialize_for_outputs(
     else:
         admin_surface = _state_admin_surface(module)
         argv += ["--geographies", "state,cd"]
-    args = module._parse_args(argv)
+    args = module._parse_args([*argv, *extra_argv])
     monkeypatch.setattr(module, "state_admin_surface", admin_surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
@@ -14669,6 +14671,65 @@ def _staging_naming_a_donor(fixture: Path, directory: Path, base: dict) -> Path:
 
 
 @requires_pytables
+def test_materialize_reads_donor_files_given_where_staging_did_not_record_them(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """A Modal run, or a release manifest from the Hugging Face cache, has the
+    donor's files somewhere other than where staging recorded them. The four
+    donor flags name them, and materialize measures the same outcomes it
+    measures where the files were recorded (review round 3)."""
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        DONOR_LIMITATION_ENTRIES,
+    )
+
+    base = write_donor_build(tmp_path / "donor")
+    staging = _staging_naming_a_donor(materialize_staging, tmp_path / "staging", base)
+    write_soi_feed(staging.parent / "facts.jsonl", tips=False)
+    given = tmp_path / "given"
+    (tmp_path / "donor").rename(given)
+    (given / "build_manifest.json").write_text(
+        json.dumps({"dataset": {"sha256": base["sha256"]}}), encoding="utf-8"
+    )
+    checkpoint = tmp_path / "checkpoint"
+    _run_materialize_for_outputs(
+        monkeypatch,
+        staging,
+        checkpoint,
+        "f025",
+        extra_argv=(
+            "--donor-h5",
+            str(given / Path(base["path"]).name),
+            "--donor-release-manifest",
+            str(given / "release_manifest.json"),
+            "--donor-build-manifest",
+            str(given / "build_manifest.json"),
+            "--donor-calibration-diagnostics",
+            str(given / "calibration_diagnostics.json"),
+        ),
+    )
+
+    module = _load_tool_module()
+    saved = json.loads(
+        (
+            checkpoint / module.STEP_CHECK_RESULTS_DIRECTORY / "materialize.json"
+        ).read_text()
+    )
+    (part,) = saved["parts"]
+    outcomes = {
+        outcome["entry"]: outcome["status"]
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+    assert {entry: outcomes[entry] for entry in DONOR_LIMITATION_ENTRIES.values()} == {
+        "us_local_donor_aged_ssi": "passed",
+        "us_local_donor_miscellaneous_loss": "failed",
+        "us_local_donor_tip_returns": "evidence_absent",
+        "us_local_donor_sparse_selection": "passed",
+        "us_local_donor_social_security": "passed",
+    }
+
+
 def test_materialize_records_the_donor_limitations_in_its_saved_stages(
     materialize_staging, monkeypatch, tmp_path
 ) -> None:
