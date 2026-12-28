@@ -49,6 +49,9 @@ from microcosm.build.us_runtime.social_security_erasure_check import (
 from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE,
 )
+from microcosm.build.us_runtime.support_provenance import (
+    support_role_metadata_columns,
+)
 
 __all__ = [
     "DONOR_LIMITATION_ENTRIES",
@@ -147,10 +150,9 @@ _PERSON_COLUMNS = (
     *_SOCIAL_SECURITY_COMPONENTS,
     "miscellaneous_income",
     "tip_income",
-    "person_support_channel",
-    _SUPPORT_CLONE_INDEX,
-    "person_source_id",
-    "person_spine_source_id",
+    # Every column support-role resolution reads, from the module that owns
+    # support provenance.
+    *support_role_metadata_columns("person"),
 )
 
 
