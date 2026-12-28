@@ -1258,15 +1258,18 @@ def _compared_current_build(
 ) -> str | None:
     """The current build the promotion part's comparison read, from its
     outcome's ``details.current_build``, or None when it read none (for
-    example ``evidence_absent``, for a release with no current build).
+    example ``evidence_absent``, for a release with no current build) or the
+    part's mode is ``skip``.
 
     Raises:
-        ValueError: If a comparison that passed names no current build, so a
-            report that doesn't say what it was compared with is never read
-            as one compared with no current build.
+        ValueError: If a comparison that passed names no current build, or a
+            promotion part that ran records no comparison outcome in its
+            ``<part>.current_build`` stage or one marked ``not_applicable``,
+            so a report that doesn't say what it was compared with is never
+            read as one compared with no current build (task 3.1 · 6).
     """
     for part in check_results.parts:
-        if part.part != promotion_part:
+        if part.part != promotion_part or part.run.mode == "skip":
             continue
         for stage in part.stages:
             if stage.stage != f"{part.part}.current_build":
@@ -1274,6 +1277,14 @@ def _compared_current_build(
             for outcome in stage.outcomes:
                 if not outcome.entry.endswith("_current_build_comparison"):
                     continue
+                if outcome.status == "not_applicable":
+                    raise ValueError(
+                        f"{where}check_results.json's {outcome.entry} is "
+                        f"not_applicable, but its part {part.part} ran in mode "
+                        f"{part.run.mode}, so the report doesn't say which "
+                        "current build the build was compared with; verify the "
+                        "build again"
+                    )
                 current = outcome.details.get("current_build")
                 if isinstance(current, str) and current:
                     return current
@@ -1285,6 +1296,13 @@ def _compared_current_build(
                         "microcosm-verify-release-build that records it"
                     )
                 return None
+        raise ValueError(
+            f"{where}check_results.json's {part.part} part ran in mode "
+            f"{part.run.mode}, but its {part.part}.current_build stage records "
+            "no *_current_build_comparison outcome, so the report doesn't say "
+            "which current build the build was compared with; verify the build "
+            "again"
+        )
     return None
 
 
@@ -1535,18 +1553,13 @@ def _current_build_changed(
 ) -> str | None:
     """Why a verified build may not become current because the release's
     current build is no longer the one its report compared it with, or
-    None. A promotion of the build that is current already is refused too
-    (upload keeps such a build current before it asks), with a message that
-    says so."""
-    if compared == current:
+    None. The build that is current already passes, whatever its report
+    compared it with: promoting it again changes nothing on the Hub and sends
+    its ``releases-record`` to the collector again (task 3.1 · 6), and upload
+    keeps such a build current before it asks."""
+    if compared == current or current == build:
         return None
     compared_text = "no current build" if compared is None else compared
-    if current == build:
-        return (
-            f"build {build} is already the current build of {release}, but its "
-            f"verification report compared it with {compared_text}; give "
-            "--forced-reason to promote it again"
-        )
     current_text = (
         f"{release} now has no current build"
         if current is None
@@ -2209,7 +2222,9 @@ def promote_build(
     SHA-256. Without ``forced_reason`` it promotes only a build whose report
     is a release candidate's, passed, lists no waived outcome, and compared
     the build with the current build ``releases.json`` names, read again
-    after the simulation, just before the hand-over. ``forced_reason``, one
+    after the simulation, just before the hand-over, or that ``releases.json``
+    names as current already: promoting it again changes nothing on the Hub
+    and resends its ``releases-record`` to the collector. ``forced_reason``, one
     line of at most 500 characters, is sent with the promotion; it passes a
     build without a report, a report that is not a release candidate's, a
     promotion group that failed or was skipped, a waived outcome and a
@@ -2958,8 +2973,10 @@ def _run(args: argparse.Namespace) -> int:
             print(
                 f"error: build {outcome.build} of {outcome.release} is uploaded "
                 "and current, but the collector has no record of it: "
-                f"{problem}. Send the record again from a build machine, while "
-                f"releases.json still names the build as current: {resend}",
+                f"{problem}. Send the record again from a build machine, with the "
+                "Hugging Face account that uploaded it (the collector refuses a "
+                "copy another account sends), while releases.json still names "
+                f"the build as current: {resend}",
                 file=sys.stderr,
             )
             return COLLECTOR_RECORD_MISSING_EXIT
