@@ -10,17 +10,22 @@ shocks applied to a person table carrying AI exposure scores —
    ``JobLoss_l = TotalJobLoss * (EMP_l * C_AIOE_l) / sum_l(EMP_l * C_AIOE_l)``.
    C-AIOE is signed, so the group means are first shifted to put the lowest
    at zero, as JR16 does (section 3.3: "shifted such that C-AIOE_MIN = 0").
-   The lowest-scoring group therefore loses no jobs. Displaced individuals are selected *randomly within group*, and summary
-   statistics are averaged over ``n_draws`` random draws (ESRI use 50).
+   The lowest-scoring group therefore loses no jobs. Displaced individuals
+   are selected *randomly within group*, and summary statistics are averaged
+   over ``n_draws`` random draws (ESRI use 50, section 3.4).
 2. **Wage shock** (eq 3.5) — the aggregate wage change is distributed by a
    *separate* complementarity score theta (Pizzinelli et al. 2023), not by
    the exposure score:
    ``WageChange_l = TotalWageChange * theta_l / (sum_l theta_l*EMP_l / sum_l EMP_l)``.
+   JR16 gives every worker in an occupation sector the sector's one factor.
+   This module uses each *person's* theta, so gains vary within a group when
+   the person table's theta does (see :func:`apply_wage_shock`).
 3. **Capital shock** — the return to capital rises (ESRI: 1.005% -> 1.405%,
    a ~+39.8% increase in capital income), applied uniformly to recipients of
    interest/dividend-type income, whether taxed or held in an ISA (see
    :data:`DEFAULT_CAPITAL_COLUMNS`). Rental income is *excluded*, following
-   ESRI.
+   ESRI. It reaches *anyone* with such income, whatever their age or work
+   (see "Who each shock reaches").
 
 This is *scenario analysis*, not causal estimation: parameters are
 calibrated-from-literature anchors the analyst is expected to override (see
@@ -38,15 +43,18 @@ households with non-rental capital income.
 
 Scenario grid for downstream drivers
 ------------------------------------
-JR16's own robustness grid — the intended scenario-grid shape for
-downstream drivers of this module — spans employment displacement of
-1–10% crossed with wage changes of +1–5%, with the +0.4pp capital shock
-always on. Note the grid tops out at 10% displacement; the "high" preset
-below deliberately exceeds it (see the preset notes).
+The default grid in :mod:`~microcosm.build.uk_runtime.ai_shock_runner` has
+50 points: employment displacement of 1–10% crossed with wage changes of
++1–5%, both in whole points, with the +0.4pp capital shock always on. JR16's
+text (section 4.2.3) counts the same 50, but its Figures 4.5–4.7 plot 121:
+they add zero on both axes and half-point wage steps. The default is
+therefore the positive whole-point subset of the plotted grid. That grid tops
+out at 10% displacement; the "high" preset below deliberately exceeds it (see
+the preset notes).
 
-Scope limitation: self-employed excluded
-----------------------------------------
-All shocks operate on *employees only*: the employed mask is
+Who each shock reaches
+----------------------
+**Employment and wage shocks: employees only.** The employed mask is
 ``employment_income > 0`` and ``age >= 16``, so persons whose labour
 income is self-employment income receive no employment or wage shock.
 This mirrors ESRI JR16's treatment, but it is a real scope limitation —
@@ -56,6 +64,14 @@ silent in the microdata. The employment-shock summary therefore reports
 16+ with positive ``self_employment_income`` who fall outside the
 employed mask, so the omitted population is visible to downstream
 consumers.
+
+**Capital shock: everyone with interest or dividend income.** JR16 (section
+3.3.3) raises the return for all households that report such income, and the
+return on savings doesn't depend on the holder's age or job. Self-employed
+adults, people out of work and children with savings are therefore all
+included. The age bands start at 16, so a child's gain is in the overall
+change but in no band: the capital summary reports that amount as
+``weighted_capital_income_change_outside_age_bands``.
 
 Displaced-worker contract
 -------------------------
@@ -98,14 +114,17 @@ quintiles are used as pseudo-groups if absent), a person-weight column, and
 the capital income columns to be scaled.
 
 Determinism: the only randomness is the within-group selection of displaced
-workers, seeded per draw from ``(scenario.seed, draw_index)`` (the repo
-forbids unseeded randomness in builds). Wage and capital shocks are fully
+workers: the order, seeded per draw from ``(scenario.seed, draw_index)``, and
+whether the worker whose weight crosses the quota goes, seeded from
+``(scenario.seed, draw_index, 1)`` (the repo forbids unseeded randomness in
+builds). Wage and capital shocks are fully
 deterministic.
 """
 
 from __future__ import annotations
 
 import warnings
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -172,11 +191,14 @@ class ShockScenario:
             in the same units (ESRI central: +0.4pp), so
             ``capital_uplift = capital_return_increase / base_capital_return``
             (~+39.8% capital income at the ESRI anchors).
-        youth_displacement_multiplier: Relative within-group selection
-            probability for 16-24 year olds versus older workers. 1.0
+        youth_displacement_multiplier: Relative within-group sampling
+            intensity for 16-24 year olds versus older workers. 1.0
             reproduces ESRI's age-neutral random selection; >1 encodes
-            seniority-biased displacement. Group-level job-loss totals from
-            eq 3.4 are preserved either way.
+            seniority-biased displacement. It is not the ratio of the two
+            job-loss risks: workers are drawn without replacement, so the
+            realised ratio falls towards 1 as a group's quota nears its
+            employment. Group-level job-loss totals from eq 3.4 are
+            preserved either way.
         n_draws: Number of random within-group selection draws averaged in
             the employment-shock summary (ESRI use 50).
         seed: Base seed; draw ``d`` uses generator seed ``(seed, d)``. Same
@@ -223,19 +245,24 @@ class ShockScenario:
         return self.capital_return_increase / self.base_capital_return
 
 
-#: Klein Teeselink (2025, SSRN 5516798) finds that highly AI-exposed firms
-#: cut total employment by -4.5% and junior employment by -5.8%. The ratio
-#: 5.8 / 4.5 ~= 1.29 is a UK-evidence-calibrated value for
-#: ``youth_displacement_multiplier`` (juniors displaced ~1.3x as intensely
-#: as workers overall). The default presets keep the multiplier at 1.0 —
-#: pure ESRI replication with age-neutral within-group selection — and the
-#: ``"central_youth_tilted"`` preset applies this calibration.
+#: An *illustrative* sampling intensity for ``youth_displacement_multiplier``.
+#: Klein Teeselink (2025, SSRN 5516798) finds that highly AI-exposed UK firms
+#: cut total employment by 4.5% and junior employment by 5.8%; the value is
+#: the ratio 5.8 / 4.5 ~= 1.289. It is not an estimate of the multiplier:
+#:
+#: * the study compares junior positions with *all* positions, while the
+#:   multiplier compares 16-24 year olds with older workers;
+#: * a sampling intensity does not fix the ratio of job-loss risks (see
+#:   :class:`ShockScenario`), so results need not show a 1.289 ratio.
+#:
+#: The default presets keep the multiplier at 1.0 — pure ESRI replication with
+#: age-neutral within-group selection — and the ``"central_youth_tilted"``
+#: preset applies this value.
 KLEIN_TEESELINK_YOUTH_MULTIPLIER = 5.8 / 4.5
 
 #: Scenario presets — calibrated-from-literature anchors, not estimates;
-#: analysts should override them. JR16's own robustness grid (employment
-#: 1-10% x wages +1-5%, +0.4pp capital always on) is the intended
-#: scenario-grid shape for downstream drivers.
+#: analysts should override them. For a grid around them, see "Scenario grid
+#: for downstream drivers" in the module docstring.
 #:
 #: Central: 7% job loss and +2.6pp wages, the Briggs & Kodnani (2023)
 #: anchors adopted by ESRI JR16 (Doorley, O'Connor, O'Shea & Tuda 2026,
@@ -279,8 +306,8 @@ PRESETS: dict[str, ShockScenario] = {
         wage_uplift=0.04,
         capital_return_increase=0.008,
     ),
-    # Central parameters with the Klein Teeselink (2025) UK-evidence
-    # youth calibration (~1.29x) applied; see
+    # Central parameters with an illustrative youth sampling intensity
+    # (~1.289) from Klein Teeselink (2025); see
     # KLEIN_TEESELINK_YOUTH_MULTIPLIER above.
     "central_youth_tilted": ShockScenario(
         name="central_youth_tilted",
@@ -304,11 +331,22 @@ def age_band_label(age: float, age_bands: AgeBands = AGE_BANDS) -> str:
     return "under_16"
 
 
+def rank_tolerance(n_records: int) -> float:
+    """Rounding error to allow for in a cumulative weight share.
+
+    Shares that should land exactly on a quantile boundary miss it by the
+    rounding of an ``n_records``-term sum. The allowance scales with that sum
+    and stays far below any real record's share.
+    """
+
+    return 4.0 * float(np.finfo(float).eps) * max(n_records, 1)
+
+
 def apply_employment_shock(
     frame_or_df: Any,
     scenario: ShockScenario,
     *,
-    weight_column: str = DEFAULT_WEIGHT_COLUMN,
+    weight_column: str | None = None,
     draw_index: int = 0,
     age_bands: AgeBands = AGE_BANDS,
     youth_band: tuple[int, int] = YOUTH_BAND,
@@ -321,7 +359,10 @@ def apply_employment_shock(
     so that the lowest group mean is zero (equal means spread the loss in
     proportion to employment), then
     displaced individuals are selected randomly within each group until the
-    group's weighted quota is met. Summary statistics are averaged over
+    group's weighted quota is met. The worker whose weight crosses the quota
+    goes with probability equal to the part of the quota left over their
+    weight, so each group's expected loss equals its quota even when the quota
+    is smaller than one worker. Summary statistics are averaged over
     ``scenario.n_draws`` seeded draws; the returned table is the single
     realisation ``draw_index`` (for downstream tax-benefit simulation).
 
@@ -331,7 +372,11 @@ def apply_employment_shock(
     is the downstream simulation's contract, not this function's.
 
     If ``occupation_group`` is absent, weighted exposure quintiles of the
-    employed serve as pseudo-groups.
+    employed serve as pseudo-groups. Tied scores share a quintile.
+
+    ``weight_column`` names a person column to weight by. By default a
+    ``Frame`` is weighted by its own resolved weights, whatever columns its
+    person table holds, and a DataFrame by its ``person_weight`` column.
 
     Every eligible employee needs a finite exposure score (and an occupation
     group where the column is present); a missing one is refused, because a
@@ -353,76 +398,21 @@ def apply_employment_shock(
         mask, who receive no shock (see the module docstring).
     """
 
-    persons = _person_table(frame_or_df, weight_column)
-    _require_columns(
-        persons, (AGE_COLUMN, EXPOSURE_COLUMN, EMPLOYMENT_INCOME_COLUMN, weight_column)
+    selection = _select_displaced(
+        frame_or_df, scenario, weight_column=weight_column, youth_band=youth_band
     )
-    if not 0 <= draw_index < scenario.n_draws:
-        raise ValueError(
-            f"draw_index must be in [0, {scenario.n_draws}), got {draw_index}."
-        )
-    shocked = persons.copy()
-    if PRE_SHOCK_EMPLOYMENT_INCOME_COLUMN not in shocked.columns:
-        shocked[PRE_SHOCK_EMPLOYMENT_INCOME_COLUMN] = shocked[
-            EMPLOYMENT_INCOME_COLUMN
-        ].astype(float)
-    shocked[DISPLACED_COLUMN] = False
-
-    employed = _employed_mask(shocked).to_numpy()
-    weights = shocked[weight_column].to_numpy(dtype=float)
-    age = shocked[AGE_COLUMN].to_numpy(dtype=float)
-    exposure = shocked[EXPOSURE_COLUMN].to_numpy(dtype=float)
-    require_finite_for_employees(exposure, employed, EXPOSURE_COLUMN)
-    groups = _occupation_groups(shocked, exposure, weights, employed)
-    quotas = _group_job_loss_quotas(
-        exposure, groups, weights, employed, scenario.displacement_rate
+    return (
+        _realise_draw(selection, draw_index),
+        _employment_summary(selection, scenario, age_bands)
+        | {"returned_draw": draw_index},
     )
-
-    draws = [
-        _draw_displaced(
-            employed=employed,
-            weights=weights,
-            age=age,
-            groups=groups,
-            quotas=quotas,
-            youth_multiplier=scenario.youth_displacement_multiplier,
-            youth_band=youth_band,
-            rng=np.random.default_rng(np.random.SeedSequence((scenario.seed, draw))),
-        )
-        for draw in range(scenario.n_draws)
-    ]
-    displaced = draws[draw_index]
-    shocked.loc[displaced, DISPLACED_COLUMN] = True
-    shocked.loc[displaced, EMPLOYMENT_INCOME_COLUMN] = 0.0
-
-    employed_weight = float(weights[employed].sum())
-    summary = {
-        "shock": "employment",
-        "scenario": scenario.name,
-        "displacement_rate": scenario.displacement_rate,
-        "youth_displacement_multiplier": scenario.youth_displacement_multiplier,
-        "n_draws": scenario.n_draws,
-        "returned_draw": draw_index,
-        "employed_weighted": employed_weight,
-        "displaced_count": float(np.mean([d.sum() for d in draws])),
-        "displaced_weighted": float(np.mean([weights[d].sum() for d in draws])),
-        "displaced_weighted_share": _safe_share(
-            float(np.mean([weights[d].sum() for d in draws])), employed_weight
-        ),
-        "excluded_self_employed_weighted": _excluded_self_employed_weighted(
-            shocked, employed, weights, age
-        ),
-        "by_occupation_group": _group_summary(draws, quotas, groups, weights, employed),
-        "by_age_band": _age_band_summary(draws, age, weights, employed, age_bands),
-    }
-    return shocked, summary
 
 
 def apply_wage_shock(
     frame_or_df: Any,
     scenario: ShockScenario,
     *,
-    weight_column: str = DEFAULT_WEIGHT_COLUMN,
+    weight_column: str | None = None,
     age_bands: AgeBands = AGE_BANDS,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Uplift wages of non-displaced workers by complementarity (eq 3.5).
@@ -435,6 +425,15 @@ def apply_wage_shock(
     AI-complementary workers gain more. Note this deliberately uses the
     complementarity score, *not* the exposure score that drives job loss.
 
+    **Gains can differ within an occupation group.** JR16's eq 3.5 gives one
+    factor per two-digit sector, from the sector's mean theta. Here the factor
+    comes from each person's own score, so two workers in one group gain
+    differently when their scores differ (for example, scores from their
+    four-digit occupations). That keeps the detail the scores hold, and the
+    aggregate uplift is the same. For JR16's version, give everyone in a group
+    the group's employment-weighted mean theta; the runner's major-group
+    lookup already does so for the nine groups.
+
     If ``ai_complementarity`` is absent (or non-positive on average), a
     uniform uplift is applied and a warning is emitted.
 
@@ -446,7 +445,7 @@ def apply_wage_shock(
         wage-bill changes.
     """
 
-    persons = _person_table(frame_or_df, weight_column)
+    persons, weight_column = _person_table(frame_or_df, weight_column)
     _require_columns(persons, (AGE_COLUMN, EMPLOYMENT_INCOME_COLUMN, weight_column))
     shocked = persons.copy()
     if DISPLACED_COLUMN not in shocked.columns:
@@ -497,7 +496,7 @@ def apply_capital_shock(
     scenario: ShockScenario,
     *,
     capital_columns: tuple[str, ...] = DEFAULT_CAPITAL_COLUMNS,
-    weight_column: str = DEFAULT_WEIGHT_COLUMN,
+    weight_column: str | None = None,
     age_bands: AgeBands = AGE_BANDS,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Scale interest/dividend-type income by the return-to-capital gain.
@@ -508,12 +507,17 @@ def apply_capital_shock(
     ~= +39.8%). Rental income is excluded by default, following ESRI. It is
     an error if none of the columns are present. Fully deterministic.
 
+    Unlike the labour shocks, this one has no eligibility test: children,
+    self-employed adults and people out of work gain on the income they hold
+    (see "Who each shock reaches" in the module docstring).
+
     Returns:
         ``(shocked, summary)`` with the weighted capital-income change
-        overall and per age band.
+        overall, per age band, and for people in none of the bands (under-16s
+        by default).
     """
 
-    persons = _person_table(frame_or_df, weight_column)
+    persons, weight_column = _person_table(frame_or_df, weight_column)
     _require_columns(persons, (AGE_COLUMN, weight_column))
     present = tuple(column for column in capital_columns if column in persons.columns)
     if not present:
@@ -530,6 +534,8 @@ def apply_capital_shock(
         change += before * scenario.capital_uplift
 
     age = shocked[AGE_COLUMN].to_numpy(dtype=float)
+    bands = _age_band_masks(age, age_bands)
+    outside = ~np.logical_or.reduce([band for _, band in bands])
     summary = {
         "shock": "capital",
         "scenario": scenario.name,
@@ -538,11 +544,14 @@ def apply_capital_shock(
         "capital_uplift": scenario.capital_uplift,
         "capital_columns": list(present),
         "weighted_capital_income_change": float((weights * change).sum()),
+        "weighted_capital_income_change_outside_age_bands": float(
+            (weights * change)[outside].sum()
+        ),
         "by_age_band": {
             label: {
                 "weighted_capital_income_change": float((weights * change)[band].sum()),
             }
-            for label, band in _age_band_masks(age, age_bands)
+            for label, band in bands
         },
     }
     return shocked, summary
@@ -553,7 +562,7 @@ def run_scenario(
     scenario: ShockScenario | str,
     *,
     capital_columns: tuple[str, ...] = DEFAULT_CAPITAL_COLUMNS,
-    weight_column: str = DEFAULT_WEIGHT_COLUMN,
+    weight_column: str | None = None,
     seed: int | None = None,
     draw_index: int = 0,
     age_bands: AgeBands = AGE_BANDS,
@@ -573,7 +582,8 @@ def run_scenario(
             ``"central_youth_tilted"``).
         capital_columns: Capital income columns to scale (rent excluded by
             default, following ESRI).
-        weight_column: Person-weight column name.
+        weight_column: Person column to weight by. By default a ``Frame``'s own
+            weights, or a DataFrame's ``person_weight`` column.
         seed: Optional override of the scenario base seed.
         draw_index: Which employment-shock draw the returned table realises.
         age_bands: Reporting age bands for every shock summary
@@ -588,6 +598,55 @@ def run_scenario(
         scenario parameters.
     """
 
+    return next(
+        run_scenario_draws(
+            frame_or_df,
+            scenario,
+            draw_indices=(draw_index,),
+            capital_columns=capital_columns,
+            weight_column=weight_column,
+            seed=seed,
+            age_bands=age_bands,
+            youth_band=youth_band,
+        )
+    )
+
+
+def run_scenario_draws(
+    frame_or_df: Any,
+    scenario: ShockScenario | str,
+    *,
+    draw_indices: Sequence[int] | None = None,
+    capital_columns: tuple[str, ...] = DEFAULT_CAPITAL_COLUMNS,
+    weight_column: str | None = None,
+    seed: int | None = None,
+    age_bands: AgeBands = AGE_BANDS,
+    youth_band: tuple[int, int] = YOUTH_BAND,
+) -> Iterator[tuple[pd.DataFrame, dict[str, Any]]]:
+    """Yield :func:`run_scenario`'s result for each draw in turn.
+
+    For callers that must average something nonlinear in the person table, such
+    as a tax-benefit simulation, over draws. The draws are selected once, so
+    this is much cheaper than calling :func:`run_scenario` per draw.
+
+    Args:
+        frame_or_df: As in :func:`run_scenario`.
+        scenario: As in :func:`run_scenario`.
+        draw_indices: The draws to realise. By default all
+            ``scenario.n_draws`` of them, or only draw 0 when the scenario
+            displaces nobody, since every draw is then the same.
+        capital_columns: As in :func:`run_scenario`.
+        weight_column: As in :func:`run_scenario`.
+        seed: As in :func:`run_scenario`.
+        age_bands: As in :func:`run_scenario`.
+        youth_band: As in :func:`run_scenario`.
+
+    Yields:
+        ``(shocked, summary)`` per draw. The employment summary is averaged
+        over all draws and is the same each time, apart from
+        ``returned_draw``; the wage summary describes that one draw.
+    """
+
     if isinstance(scenario, str):
         try:
             scenario = PRESETS[scenario]
@@ -598,41 +657,47 @@ def run_scenario(
     if seed is not None:
         scenario = replace(scenario, seed=seed)
 
-    shocked, employment_summary = apply_employment_shock(
-        frame_or_df,
-        scenario,
-        weight_column=weight_column,
-        draw_index=draw_index,
-        age_bands=age_bands,
-        youth_band=youth_band,
+    selection = _select_displaced(
+        frame_or_df, scenario, weight_column=weight_column, youth_band=youth_band
     )
-    shocked, wage_summary = apply_wage_shock(
-        shocked, scenario, weight_column=weight_column, age_bands=age_bands
-    )
-    shocked, capital_summary = apply_capital_shock(
-        shocked,
-        scenario,
-        capital_columns=capital_columns,
-        weight_column=weight_column,
-        age_bands=age_bands,
-    )
-    summary = {
-        "scenario": scenario.name,
-        "parameters": {
-            "displacement_rate": scenario.displacement_rate,
-            "wage_uplift": scenario.wage_uplift,
-            "base_capital_return": scenario.base_capital_return,
-            "capital_return_increase": scenario.capital_return_increase,
-            "capital_uplift": scenario.capital_uplift,
-            "youth_displacement_multiplier": scenario.youth_displacement_multiplier,
-            "n_draws": scenario.n_draws,
-            "seed": scenario.seed,
-        },
-        "employment": employment_summary,
-        "wage": wage_summary,
-        "capital": capital_summary,
-    }
-    return shocked, summary
+    employment_summary = _employment_summary(selection, scenario, age_bands)
+    if draw_indices is None:
+        draw_indices = range(scenario.n_draws) if selection.quotas else (0,)
+    for draw_index in draw_indices:
+        shocked, wage_summary = apply_wage_shock(
+            _realise_draw(selection, draw_index),
+            scenario,
+            weight_column=selection.weight_column,
+            age_bands=age_bands,
+        )
+        shocked, capital_summary = apply_capital_shock(
+            shocked,
+            scenario,
+            capital_columns=capital_columns,
+            weight_column=selection.weight_column,
+            age_bands=age_bands,
+        )
+        yield (
+            shocked,
+            {
+                "scenario": scenario.name,
+                "parameters": {
+                    "displacement_rate": scenario.displacement_rate,
+                    "wage_uplift": scenario.wage_uplift,
+                    "base_capital_return": scenario.base_capital_return,
+                    "capital_return_increase": scenario.capital_return_increase,
+                    "capital_uplift": scenario.capital_uplift,
+                    "youth_displacement_multiplier": (
+                        scenario.youth_displacement_multiplier
+                    ),
+                    "n_draws": scenario.n_draws,
+                    "seed": scenario.seed,
+                },
+                "employment": employment_summary | {"returned_draw": draw_index},
+                "wage": wage_summary,
+                "capital": capital_summary,
+            },
+        )
 
 
 # ----------------------------------------------------------------------
@@ -640,21 +705,142 @@ def run_scenario(
 # ----------------------------------------------------------------------
 
 
-def _person_table(frame_or_df: Any, weight_column: str) -> pd.DataFrame:
-    """Normalise the input to a person DataFrame carrying ``weight_column``."""
+@dataclass(frozen=True)
+class _Selection:
+    """The employment shock's inputs and every draw's displaced mask."""
+
+    persons: pd.DataFrame
+    weight_column: str
+    employed: np.ndarray
+    weights: np.ndarray
+    age: np.ndarray
+    groups: np.ndarray
+    quotas: dict[str, float]
+    draws: list[np.ndarray]
+
+
+def _select_displaced(
+    frame_or_df: Any,
+    scenario: ShockScenario,
+    *,
+    weight_column: str | None,
+    youth_band: tuple[int, int],
+) -> _Selection:
+    """Allocate the eq 3.4 quotas and select the displaced in every draw."""
+
+    persons, weight_column = _person_table(frame_or_df, weight_column)
+    _require_columns(
+        persons, (AGE_COLUMN, EXPOSURE_COLUMN, EMPLOYMENT_INCOME_COLUMN, weight_column)
+    )
+    employed = _employed_mask(persons).to_numpy()
+    weights = persons[weight_column].to_numpy(dtype=float)
+    age = persons[AGE_COLUMN].to_numpy(dtype=float)
+    exposure = persons[EXPOSURE_COLUMN].to_numpy(dtype=float)
+    require_finite_for_employees(exposure, employed, EXPOSURE_COLUMN)
+    groups = _occupation_groups(persons, exposure, weights, employed)
+    quotas = _group_job_loss_quotas(
+        exposure, groups, weights, employed, scenario.displacement_rate
+    )
+    draws = [
+        _draw_displaced(
+            employed=employed,
+            weights=weights,
+            age=age,
+            groups=groups,
+            quotas=quotas,
+            youth_multiplier=scenario.youth_displacement_multiplier,
+            youth_band=youth_band,
+            rng=np.random.default_rng(np.random.SeedSequence((scenario.seed, draw))),
+            boundary_rng=np.random.default_rng(
+                np.random.SeedSequence((scenario.seed, draw, 1))
+            ),
+        )
+        for draw in range(scenario.n_draws)
+    ]
+    return _Selection(
+        persons=persons,
+        weight_column=weight_column,
+        employed=employed,
+        weights=weights,
+        age=age,
+        groups=groups,
+        quotas=quotas,
+        draws=draws,
+    )
+
+
+def _realise_draw(selection: _Selection, draw_index: int) -> pd.DataFrame:
+    """A copy of the person table with draw ``draw_index``'s jobs lost."""
+
+    if not 0 <= draw_index < len(selection.draws):
+        raise ValueError(
+            f"draw_index must be in [0, {len(selection.draws)}), got {draw_index}."
+        )
+    shocked = selection.persons.copy()
+    if PRE_SHOCK_EMPLOYMENT_INCOME_COLUMN not in shocked.columns:
+        shocked[PRE_SHOCK_EMPLOYMENT_INCOME_COLUMN] = shocked[
+            EMPLOYMENT_INCOME_COLUMN
+        ].astype(float)
+    displaced = selection.draws[draw_index]
+    shocked[DISPLACED_COLUMN] = False
+    shocked.loc[displaced, DISPLACED_COLUMN] = True
+    shocked.loc[displaced, EMPLOYMENT_INCOME_COLUMN] = 0.0
+    return shocked
+
+
+def _employment_summary(
+    selection: _Selection, scenario: ShockScenario, age_bands: AgeBands
+) -> dict[str, Any]:
+    """Draw-averaged summary of the employment shock."""
+
+    employed, weights = selection.employed, selection.weights
+    draws, age, groups = selection.draws, selection.age, selection.groups
+    employed_weight = float(weights[employed].sum())
+    displaced_weight = float(np.mean([weights[d].sum() for d in draws]))
+    return {
+        "shock": "employment",
+        "scenario": scenario.name,
+        "displacement_rate": scenario.displacement_rate,
+        "youth_displacement_multiplier": scenario.youth_displacement_multiplier,
+        "n_draws": scenario.n_draws,
+        "employed_weighted": employed_weight,
+        "displaced_count": float(np.mean([d.sum() for d in draws])),
+        "displaced_weighted": displaced_weight,
+        "displaced_weighted_share": _safe_share(displaced_weight, employed_weight),
+        "excluded_self_employed_weighted": _excluded_self_employed_weighted(
+            selection.persons, employed, weights, age
+        ),
+        "by_occupation_group": _group_summary(
+            draws, selection.quotas, groups, weights, employed
+        ),
+        "by_age_band": _age_band_summary(draws, age, weights, employed, age_bands),
+    }
+
+
+def _person_table(
+    frame_or_df: Any, weight_column: str | None
+) -> tuple[pd.DataFrame, str]:
+    """The input's person table and the name of its weight column.
+
+    A ``Frame``'s own weights are the default and go into the
+    ``person_weight`` column of the copy, replacing any column of that name:
+    such a column may be stale. A person column is used only when the caller
+    names it, and it must then exist.
+    """
 
     if isinstance(frame_or_df, pd.DataFrame):
-        return frame_or_df
+        return frame_or_df, weight_column or DEFAULT_WEIGHT_COLUMN
     person = getattr(frame_or_df, "person", None)
     resolve_weights = getattr(frame_or_df, "resolve_weights", None)
     if isinstance(person, pd.DataFrame) and callable(resolve_weights):
         table = person.copy()
-        if weight_column not in table.columns:
+        if weight_column is None:
+            weight_column = DEFAULT_WEIGHT_COLUMN
             person_entity = frame_or_df.schema.person_entity
             table[weight_column] = np.asarray(
                 resolve_weights(person_entity).values, dtype=float
             )
-        return table
+        return table, weight_column
     raise TypeError(
         "frame_or_df must be a pandas DataFrame or a microcosm Frame, got "
         f"{type(frame_or_df).__name__}."
@@ -747,26 +933,29 @@ def _occupation_groups(
 
     Uses the ``occupation_group`` column when present; otherwise weighted
     exposure quintiles of the employed serve as pseudo-groups (labelled
-    ``exposure_q1`` ... ``exposure_q5``). Persons outside the employed mask
+    ``exposure_q1`` ... ``exposure_q5``). Each quintile includes its upper
+    boundary, so equal scores share a group and a group may be empty: the
+    lowest score never lands in a higher quintile because of ties. Persons outside the employed mask
     get an empty label.
     """
 
     groups = np.full(len(persons), "", dtype=object)
     if OCCUPATION_GROUP_COLUMN in persons.columns:
         column = persons[OCCUPATION_GROUP_COLUMN]
-        missing = int((column.isna().to_numpy() & employed).sum())
-        if missing:
+        # No counts in the message: the rows can be licensed microdata.
+        if (column.isna().to_numpy() & employed).any():
             raise ValueError(
-                f"{OCCUPATION_GROUP_COLUMN!r} is missing for {missing} eligible "
-                "employee(s) (aged 16+ with positive employment_income)."
+                f"{OCCUPATION_GROUP_COLUMN!r} is missing for at least one eligible "
+                "employee (aged 16+ with positive employment_income)."
             )
         groups[employed] = column.astype(str).to_numpy(dtype=object)[employed]
         return groups
     if not employed.any():
         return groups
     interior = np.arange(1, N_FALLBACK_EXPOSURE_GROUPS) / N_FALLBACK_EXPOSURE_GROUPS
+    interior = interior - rank_tolerance(int(employed.sum()))
     edges = _weighted_quantiles(exposure[employed], weights[employed], interior)
-    indices = np.searchsorted(edges, exposure[employed], side="right")
+    indices = np.searchsorted(edges, exposure[employed], side="left")
     groups[employed] = [f"exposure_q{index + 1}" for index in indices]
     return groups
 
@@ -844,15 +1033,32 @@ def _draw_displaced(
     youth_multiplier: float,
     youth_band: tuple[int, int],
     rng: np.random.Generator,
+    boundary_rng: np.random.Generator,
 ) -> np.ndarray:
     """One random within-group selection meeting each group's weighted quota.
 
     Selection order within a group is a weighted random permutation
     (Efraimidis-Spirakis keys) with ``youth_band`` workers' selection
     intensity scaled by ``youth_multiplier``; persons are taken in order
-    until the cumulative weight is as close as possible to the group's
-    quota. With ``youth_multiplier == 1`` this is ESRI's uniform random
-    selection.
+    until their weight reaches the group's quota. The person who crosses it
+    goes with probability ``(quota left) / (their weight)``, so the group's
+    expected loss is exactly its quota. Rounding to the nearer side instead
+    would lose nobody in every group whose quota is under half a worker.
+    With ``youth_multiplier == 1`` this is ESRI's uniform random selection.
+
+    **Limit in small groups.** The rule is right for a group's total, not for
+    each worker. When a quota is about the size of one worker's weight,
+    light-weight workers go more often than heavy ones: with weights 1 and 9
+    and a quota of 1, they go in about 50% and 5.5% of draws, against the 10%
+    that equal risk would give. The gap fades as groups grow. It matters most
+    for fine groups, such as two-digit occupations with few records. A
+    possible fix is systematic sampling from a random start: lay the shuffled
+    workers' weights round a circle, take a stretch as long as the quota from
+    a random point, and let a partly covered worker go with probability equal
+    to the share covered. Each worker's chance is then quota / group weight.
+
+    ``rng`` sets the order and ``boundary_rng`` the crossing worker, so the
+    order does not depend on how the quota falls.
     """
 
     displaced = np.zeros(len(weights), dtype=bool)
@@ -870,11 +1076,13 @@ def _draw_displaced(
         order = candidates[np.argsort(keys, kind="stable")]
         cumulative = np.cumsum(weights[order])
         cut = int(np.searchsorted(cumulative, quota, side="left"))
+        chance = boundary_rng.random()
         if cut < len(order):
-            # Include the boundary person only if that lands closer to the
-            # quota than stopping short of it.
             below = cumulative[cut - 1] if cut > 0 else 0.0
-            if abs(cumulative[cut] - quota) <= abs(quota - below):
+            probability = (quota - below) / weights[order[cut]]
+            # A quota that is a whole number of workers must not lose one to
+            # rounding in the sums.
+            if chance < probability or probability > 1.0 - 1e-9:
                 cut += 1
         displaced[order[:cut]] = True
     return displaced

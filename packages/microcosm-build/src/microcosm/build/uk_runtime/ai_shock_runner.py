@@ -15,10 +15,20 @@ the ``uk`` extra, JSON/CSV writers):
    coding, normalised with
    :func:`~microcosm.build.uk_runtime.frs_occupation.frs_major_group_to_digit`).
 3. Run scenarios — the :data:`~microcosm.build.uk_runtime.ai_shock_scenarios.PRESETS`
-   and/or the ESRI JR16 robustness grid (:func:`build_scenario_grid`:
+   and/or a 50-point grid on ESRI JR16's axes (:func:`build_scenario_grid`:
    employment loss 1-10% crossed with wage +1-5%, the +0.4pp capital-return
    shock always on) — through
-   :func:`~microcosm.build.uk_runtime.ai_shock_scenarios.run_scenario`.
+   :func:`~microcosm.build.uk_runtime.ai_shock_scenarios.run_scenario_draws`.
+
+   **Groups.** Job losses are allocated across the ``occupation_group`` given
+   to the runner. JR16 uses two-digit occupations; the FRS file holds only
+   the nine major groups, so those are used when they are all there is. Scores
+   given without any group fall back to exposure quintiles.
+
+   **Draws.** Who loses a job is random within a group, and JR16 (section
+   3.4) averages its *results* over 50 draws. So steps 4 and 5 run once per
+   draw and the outcomes are averaged, one tax-benefit simulation per draw. A
+   single draw can be asked for by index. Results and exports say which.
 4. Write the shocked person table back into a fresh ``policyengine_uk``
    Simulation with ``set_input``: ``employment_income`` (zero for displaced,
    complementarity-graded uplift for the rest) and every stream in
@@ -51,12 +61,18 @@ the ``uk`` extra, JSON/CSV writers):
    award, and records in the result whether the status input was accepted
    (``employment_status_applied``); benefit-exhaustion nuances beyond that
    are a documented scope limitation.
-5. Compute deltas versus baseline: Exchequer cost (change in ``gov_balance``),
-   poverty rates (BHC and AHC, as the installed PE-UK model exposes them),
-   and the Gini of equivalised household disposable income — overall, by
-   baseline income decile (the true JR16 replication view: deciles are fixed
-   at their baseline assignment), and by age band (the extension, using
-   :data:`~microcosm.build.uk_runtime.ai_shock_scenarios.AGE_BANDS`).
+5. Compute deltas versus baseline.
+
+   * **Overall only:** Exchequer cost (change in ``gov_balance``), poverty
+     rates (BHC and AHC, as the installed PE-UK model exposes them), and the
+     Gini of equivalised household disposable income.
+   * **By baseline income decile and by age band:** mean equivalised household
+     income before and after, its change, and the weighted population. There
+     is no fiscal, poverty or Gini split by decile or age. Decile rows are the
+     JR16 replication view, with deciles fixed at their baseline assignment;
+     age rows are the extension, using
+     :data:`~microcosm.build.uk_runtime.ai_shock_scenarios.AGE_BANDS`, and
+     leave out under-16s.
 
 Everything summary-mathematical (:func:`gini`, :func:`weighted_mean`,
 :func:`decile_ids`, :func:`decile_deltas`, :func:`age_band_deltas`,
@@ -69,7 +85,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
@@ -82,12 +98,14 @@ from microcosm.build.uk_runtime.ai_shock_scenarios import (
     DEFAULT_WEIGHT_COLUMN,
     DISPLACED_COLUMN,
     EMPLOYMENT_INCOME_COLUMN,
+    OCCUPATION_GROUP_COLUMN,
     PRESETS,
     SELF_EMPLOYMENT_INCOME_COLUMN,
     ShockScenario,
     _employed_mask,
+    rank_tolerance,
     require_finite_for_employees,
-    run_scenario,
+    run_scenario_draws,
 )
 from microcosm.build.uk_runtime.weekly_annualisation import WEEKS_IN_YEAR
 
@@ -128,8 +146,10 @@ def _load_uk_dataset(path: str | Path) -> Any:
     return UKSingleYearDataset(file_path=str(path))
 
 
-#: JR16 robustness grid margins: employment displacement 1-10% crossed with
-#: wage changes of +1-5%; the +0.4pp return-to-capital shock is always on.
+#: Default grid margins: employment displacement 1-10% crossed with wage
+#: changes of +1-5%, in whole points; the +0.4pp return-to-capital shock is
+#: always on. JR16's text counts these 50, but its Figures 4.5-4.7 plot 121:
+#: 0-10% by 0-5% in half points, zero axes included.
 GRID_DISPLACEMENT_RATES = tuple(rate / 100 for rate in range(1, 11))
 GRID_WAGE_UPLIFTS = tuple(uplift / 100 for uplift in range(1, 6))
 GRID_CAPITAL_RETURN_INCREASE = 0.004
@@ -228,7 +248,9 @@ def decile_ids(
 
     Each record is placed by the lower edge of its cumulative weighted-income
     rank (so a heavy record spanning several decile boundaries reports in the
-    lowest decile it touches). This is the *baseline* assignment used for the
+    lowest decile it touches). A rank within rounding error of a boundary
+    counts as on it, so scaling every weight by one factor changes nothing.
+    This is the *baseline* assignment used for the
     JR16 replication view — the shocked deltas are reported within these
     fixed deciles.
 
@@ -250,6 +272,7 @@ def decile_ids(
     cumulative = np.cumsum(weights[order])
     lower_edge = (cumulative - weights[order]) / cumulative[-1]
     interior = np.arange(1, n_quantiles) / n_quantiles
+    lower_edge = lower_edge + rank_tolerance(len(income))
     bands = np.searchsorted(interior, lower_edge, side="right") + 1
     out = np.empty(len(income), dtype=int)
     out[order] = bands
@@ -258,7 +281,11 @@ def decile_ids(
 
 @dataclass(frozen=True)
 class DecileDelta:
-    """Per-baseline-income-decile change in mean equivalised income."""
+    """Per-baseline-income-decile change in mean equivalised income.
+
+    Incomes only: fiscal, poverty and Gini changes are overall results, on
+    :class:`ScenarioResult`.
+    """
 
     decile: int
     baseline_mean_income: float
@@ -269,7 +296,11 @@ class DecileDelta:
 
 @dataclass(frozen=True)
 class AgeBandDelta:
-    """Per-age-band change in mean equivalised income (the JR16 extension)."""
+    """Per-age-band change in mean equivalised income (the JR16 extension).
+
+    Incomes only, as for :class:`DecileDelta`. The income is the household's,
+    so a band also moves with the jobs of the people its members live with.
+    """
 
     age_band: str
     baseline_mean_income: float
@@ -356,10 +387,14 @@ def build_scenario_grid(
     seed: int = 0,
     youth_displacement_multiplier: float = 1.0,
 ) -> tuple[ShockScenario, ...]:
-    """The ESRI JR16 robustness grid as :class:`ShockScenario` objects.
+    """A scenario grid on ESRI JR16's axes as :class:`ShockScenario` objects.
 
-    Defaults reproduce JR16's own grid: employment displacement 1-10%
-    crossed with wage changes +1-5%, the +0.4pp capital shock always on.
+    The 50 defaults are the positive whole-point subset of the grid JR16
+    plots: employment displacement 1-10% crossed with wage changes +1-5%, the
+    +0.4pp capital shock always on. JR16's Figures 4.5-4.7 show 121 points,
+    because they add zero on both axes and half-point wage steps. For those,
+    pass ``displacement_rates=[d / 100 for d in range(11)]`` and
+    ``wage_uplifts=[w / 200 for w in range(11)]``.
     Scenario names encode the point, e.g. ``"grid_emp7pct_wage2.6pct"``.
     """
 
@@ -392,7 +427,8 @@ class PopulationMetrics:
     """One simulation's headline distributional metrics.
 
     ``poverty_rate_bhc``/``poverty_rate_ahc`` are None where the installed
-    PolicyEngine-UK model does not expose the corresponding poverty flag.
+    PolicyEngine-UK model does not define the corresponding poverty flag. Any
+    other failure to calculate one is raised.
     """
 
     gov_balance: float
@@ -407,6 +443,14 @@ class ScenarioResult:
 
     ``exchequer_cost`` is ``baseline.gov_balance - shocked.gov_balance``: a
     positive number is a cost to the Exchequer.
+
+    ``draw_index`` is None when the shocked outcomes are averaged over random
+    selection draws, and the draw's number when they come from that draw
+    alone. ``n_draws_simulated`` counts the simulations behind them (one when
+    the scenario displaces nobody, since all draws are then the same). An
+    averaged Gini or poverty rate is the mean of the draws' values, not the
+    value for an average population. ``employment_status_applied`` is False
+    only where the installed model has no such input.
     """
 
     scenario: str
@@ -423,6 +467,14 @@ class ScenarioResult:
     by_age_band: tuple[AgeBandDelta, ...]
     employment_status_applied: bool
     shock_summary: Mapping[str, Any]
+    draw_index: int | None
+    n_draws_simulated: int
+
+    @property
+    def draw_label(self) -> str:
+        """``"average"``, or the single draw's number, as exports show it."""
+
+        return "average" if self.draw_index is None else str(self.draw_index)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable dict (round-trips via
@@ -432,9 +484,19 @@ class ScenarioResult:
 
 
 def scenario_result_from_dict(payload: Mapping[str, Any]) -> ScenarioResult:
-    """Rebuild a :class:`ScenarioResult` from :meth:`ScenarioResult.to_dict`."""
+    """Rebuild a :class:`ScenarioResult` from :meth:`ScenarioResult.to_dict`.
+
+    A payload written before results named their draw is a single draw, whose
+    number its employment summary holds.
+    """
 
     data = dict(payload)
+    if "draw_index" not in data:
+        employment = data["shock_summary"].get("employment", {})
+        data |= {
+            "draw_index": employment.get("returned_draw", 0),
+            "n_draws_simulated": 1,
+        }
     data["baseline"] = PopulationMetrics(**data["baseline"])
     data["shocked"] = PopulationMetrics(**data["shocked"])
     data["by_decile"] = tuple(DecileDelta(**row) for row in data["by_decile"])
@@ -446,6 +508,8 @@ def _overall_rows(results: Sequence[ScenarioResult]) -> list[dict[str, Any]]:
     return [
         {
             "scenario": result.scenario,
+            "draw": result.draw_label,
+            "n_draws_simulated": result.n_draws_simulated,
             "displacement_rate": result.displacement_rate,
             "wage_uplift": result.wage_uplift,
             "capital_return_increase": result.capital_return_increase,
@@ -481,6 +545,10 @@ def write_grid_csv(
 ) -> dict[str, Path]:
     """Write overall / by-decile / by-age-band CSVs.
 
+    Every row's ``draw`` is ``average`` or the number of the single draw. The
+    decile and age files hold incomes only; fiscal, poverty and Gini changes
+    are in the overall file.
+
     Returns the written paths keyed ``overall``, ``by_decile``,
     ``by_age_band``.
     """
@@ -495,14 +563,14 @@ def write_grid_csv(
     pd.DataFrame(_overall_rows(results)).to_csv(paths["overall"], index=False)
     pd.DataFrame(
         [
-            {"scenario": result.scenario, **asdict(row)}
+            {"scenario": result.scenario, "draw": result.draw_label, **asdict(row)}
             for result in results
             for row in result.by_decile
         ]
     ).to_csv(paths["by_decile"], index=False)
     pd.DataFrame(
         [
-            {"scenario": result.scenario, **asdict(row)}
+            {"scenario": result.scenario, "draw": result.draw_label, **asdict(row)}
             for result in results
             for row in result.by_age_band
         ]
@@ -548,16 +616,20 @@ def _calculate(sim: Any, variable: str, period: int | str, map_to: str) -> np.nd
     return _values(sim.calculate(variable, period=period, map_to=map_to)).astype(float)
 
 
-def _try_poverty_rate(
+def _has_variable(sim: Any, variable: str) -> bool:
+    """Whether the simulation's model defines ``variable``."""
+
+    return variable in sim.tax_benefit_system.variables
+
+
+def _poverty_rate(
     sim: Any, variable: str, period: int | str, weights: np.ndarray
 ) -> float | None:
     """Person-weighted poverty rate, or None if the model lacks the flag."""
 
-    try:
-        flags = _calculate(sim, variable, period, "person")
-    except Exception:
+    if not _has_variable(sim, variable):
         return None
-    return weighted_mean(flags, weights)
+    return weighted_mean(_calculate(sim, variable, period, "person"), weights)
 
 
 def _population_metrics(
@@ -578,12 +650,8 @@ def _population_metrics(
     equivalised_person = _calculate(sim, "equiv_household_net_income", period, "person")
     metrics = PopulationMetrics(
         gov_balance=gov_balance,
-        poverty_rate_bhc=_try_poverty_rate(
-            sim, "in_poverty_bhc", period, person_weights
-        ),
-        poverty_rate_ahc=_try_poverty_rate(
-            sim, "in_poverty_ahc", period, person_weights
-        ),
+        poverty_rate_bhc=_poverty_rate(sim, "in_poverty_bhc", period, person_weights),
+        poverty_rate_ahc=_poverty_rate(sim, "in_poverty_ahc", period, person_weights),
         gini_equivalised_income=gini(equivalised_household, household_weights),
     )
     return metrics, equivalised_person
@@ -656,16 +724,17 @@ def _apply_shocked_inputs(
     sim: Any,
     persons: pd.DataFrame,
     shocked: pd.DataFrame,
-    status: np.ndarray,
+    status: np.ndarray | None,
     period: int | str,
 ) -> bool:
     """Write the shocked person table into ``sim`` via ``set_input``.
 
     Sets the income inputs, clears the displaced persons' lost-job inputs
-    (:func:`lost_job_inputs`), then attempts their ``employment_status``
+    (:func:`lost_job_inputs`), then sets their ``employment_status``
     (PE-UK's employment-status input enum; ``status`` holds the baseline
-    members). Returns whether the status input was accepted — see the module
-    docstring's expressibility note.
+    members, or None where the model has no such variable). Returns whether
+    the model has the status input — see the module docstring's
+    expressibility note. An error while setting it is raised.
     """
 
     for column in SHOCKED_INPUT_COLUMNS:
@@ -673,7 +742,7 @@ def _apply_shocked_inputs(
             sim.set_input(column, period, shocked[column].to_numpy(dtype=float))
     displaced = shocked[DISPLACED_COLUMN].to_numpy(dtype=bool)
     if not displaced.any():
-        return True
+        return status is not None
     job_inputs = lost_job_inputs(persons, displaced)
     for column, values in job_inputs.items():
         # The engine works out repayments from pay unless the data report them.
@@ -684,22 +753,51 @@ def _apply_shocked_inputs(
             continue
         if not np.array_equal(values, persons[column].to_numpy(dtype=float)):
             sim.set_input(column, period, values)
-    try:
-        sim.set_input(
-            "employment_status",
-            period,
-            status_after_lost_job(
-                status,
-                displaced=displaced,
-                self_employment_income=persons[
-                    SELF_EMPLOYMENT_INCOME_COLUMN
-                ].to_numpy(),
-                hours_worked=job_inputs[HOURS_COLUMN],
-            ),
-        )
-        return True
-    except Exception:
+    if status is None:
         return False
+    sim.set_input(
+        "employment_status",
+        period,
+        status_after_lost_job(
+            status,
+            displaced=displaced,
+            self_employment_income=persons[SELF_EMPLOYMENT_INCOME_COLUMN].to_numpy(),
+            hours_worked=job_inputs[HOURS_COLUMN],
+        ),
+    )
+    return True
+
+
+def _mean_metrics(metrics: Sequence[PopulationMetrics]) -> PopulationMetrics:
+    """Field-by-field mean; None where the model lacks the measure."""
+
+    means = {}
+    for field in fields(PopulationMetrics):
+        values = [getattr(item, field.name) for item in metrics]
+        means[field.name] = None if None in values else float(np.mean(values))
+    return PopulationMetrics(**means)
+
+
+def _mean_wage_summary(summaries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The wage shock's summary with its amounts averaged over draws.
+
+    The recipients are the people who keep their jobs, so counts and amounts
+    differ by draw. A flag is set if any draw set it.
+    """
+
+    first = summaries[0]
+    out: dict[str, Any] = {}
+    for key, value in first.items():
+        values = [summary[key] for summary in summaries]
+        if isinstance(value, Mapping):
+            out[key] = _mean_wage_summary(values)
+        elif isinstance(value, bool):
+            out[key] = any(values)
+        elif isinstance(value, str):
+            out[key] = value
+        else:
+            out[key] = float(np.mean(values))
+    return out
 
 
 def run_ai_shock_analysis(
@@ -708,12 +806,19 @@ def run_ai_shock_analysis(
     *,
     exposure: Sequence[float] | np.ndarray | pd.Series | None = None,
     soc_major_group: Sequence[float] | np.ndarray | pd.Series | None = None,
+    occupation_group: Sequence[Any] | np.ndarray | pd.Series | None = None,
     complementarity: Sequence[float] | np.ndarray | pd.Series | None = None,
     period: int | str | None = None,
-    draw_index: int = 0,
+    draw_index: int | None = None,
     simulation_factory: Callable[[Any], Any] | None = None,
 ) -> ScenarioResult:
     """Run one AI shock scenario end-to-end against a UK H5 dataset.
+
+    By default the shocked population is simulated once for each of the
+    scenario's ``n_draws`` selection draws and the outcomes are averaged, as
+    JR16 does (section 3.4). That is ``n_draws`` tax-benefit simulations (50
+    in the presets and the grid) plus the baseline. Pass ``draw_index`` for a
+    quick look at one draw, or a scenario with fewer draws.
 
     Args:
         dataset: A ``UKSingleYearDataset`` (or its H5 path; loaded via
@@ -727,16 +832,36 @@ def run_ai_shock_analysis(
             (:func:`~microcosm.build.uk_runtime.ai_exposure.exposure_for_major_group`)
             is used. Persons outside the labour shocks (children, anyone
             without a wage) may be NaN; an eligible employee may not.
-        soc_major_group: Observed FRS major groups (``1000``-``9000``; see
-            :mod:`~microcosm.build.uk_runtime.frs_occupation`), used to derive
+        soc_major_group: Observed major groups, as FRS codes
+            (``1000``-``9000``; see
+            :mod:`~microcosm.build.uk_runtime.frs_occupation`) or as the names
+            in a Microcosm release's ``soc2020_major_group``, used to derive
             exposure — and complementarity, when not supplied — from the
-            shipped crosswalk.
+            shipped crosswalk. Without ``occupation_group``, the nine groups
+            also allocate the job losses, even when ``exposure`` is given, so
+            an eligible employee must then have one.
+
+            Survey data can hold a few employees with no recorded occupation.
+            The run refuses them rather than guess. To keep them, choose their
+            scores and pass ``exposure``, ``complementarity`` and
+            ``occupation_group`` for everyone; a label of their own, such as
+            ``"missing"``, is a valid group.
+        occupation_group: One occupation group per person for allocating job
+            losses (eq 3.4), of any label type; JR16 uses two-digit
+            occupations, which a Microcosm release carries as
+            ``soc2020_sub_major_group``. Its ``"NONE"`` (no occupation) counts
+            as a label like any other. An eligible employee must have one.
+            Without this and ``soc_major_group``, exposure quintiles stand in.
+            In groups with few records, light-weight workers lose jobs more often than heavy
+            ones, though the group's expected loss is right (see
+            ``_draw_displaced`` in
+            :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios`).
         complementarity: Optional per-person theta for the eq 3.5 wage
             distribution; the scenario falls back per
             :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios`.
         period: Simulation period; inferred from the dataset when omitted.
-        draw_index: Which employment-shock draw the shocked simulation
-            realises.
+        draw_index: Simulate this employment-shock draw alone. None (the
+            default) averages the outcomes over all draws.
         simulation_factory: Override for tests; defaults to
             ``policyengine_uk.Microsimulation``.
 
@@ -766,6 +891,7 @@ def run_ai_shock_analysis(
         persons,
         exposure=exposure,
         soc_major_group=soc_major_group,
+        occupation_group=occupation_group,
         complementarity=complementarity,
     )
 
@@ -777,24 +903,41 @@ def run_ai_shock_analysis(
     )
     age = persons["age"].to_numpy(dtype=float)
 
-    shocked_table, shock_summary = run_scenario(
-        persons, scenario, draw_index=draw_index
+    status = (
+        _values(baseline_sim.calculate("employment_status", period=run_period))
+        if _has_variable(baseline_sim, "employment_status")
+        else None
     )
 
-    shocked_sim = factory(dataset_obj)
-    employment_status_applied = _apply_shocked_inputs(
-        shocked_sim,
+    draw_metrics: list[PopulationMetrics] = []
+    wage_summaries: list[dict[str, Any]] = []
+    # Deciles and age bands are fixed at baseline and their rows are means, so
+    # averaging each person's income first gives the average of the rows.
+    income_sum = np.zeros(len(persons))
+    for shocked_table, shock_summary in run_scenario_draws(
         persons,
-        shocked_table,
-        _values(baseline_sim.calculate("employment_status", period=run_period)),
-        run_period,
-    )
-    shocked_metrics, shocked_equivalised = _population_metrics(
-        shocked_sim,
-        run_period,
-        person_weights=person_weights,
-        household_weights=household_weights,
-    )
+        scenario,
+        draw_indices=None if draw_index is None else (draw_index,),
+    ):
+        shocked_sim = factory(dataset_obj)
+        employment_status_applied = _apply_shocked_inputs(
+            shocked_sim, persons, shocked_table, status, run_period
+        )
+        metrics, equivalised = _population_metrics(
+            shocked_sim,
+            run_period,
+            person_weights=person_weights,
+            household_weights=household_weights,
+        )
+        draw_metrics.append(metrics)
+        wage_summaries.append(shock_summary["wage"])
+        income_sum += equivalised
+    n_simulated = len(draw_metrics)
+    shocked_metrics = _mean_metrics(draw_metrics)
+    shocked_equivalised = income_sum / n_simulated
+    if draw_index is None:
+        shock_summary["employment"]["returned_draw"] = None
+        shock_summary["wage"] = _mean_wage_summary(wage_summaries)
 
     scenario_name = str(shock_summary["scenario"])
     parameters = shock_summary["parameters"]
@@ -822,6 +965,8 @@ def run_ai_shock_analysis(
         ),
         employment_status_applied=employment_status_applied,
         shock_summary=shock_summary,
+        draw_index=draw_index,
+        n_draws_simulated=n_simulated,
     )
 
 
@@ -832,10 +977,15 @@ def run_grid(
     output_dir: str | Path | None = None,
     **kwargs: Any,
 ) -> tuple[ScenarioResult, ...]:
-    """Run many scenarios (default: presets plus the JR16 robustness grid).
+    """Run many scenarios (default: presets plus :func:`build_scenario_grid`).
 
     Loads the dataset once and forwards ``kwargs`` (exposure attachment,
     period, factory, ...) to :func:`run_ai_shock_analysis` per scenario.
+
+    Outcomes are averaged over each scenario's draws, so the default run is
+    54 scenarios of 50 simulations each. Pass ``draw_index`` for one draw per
+    scenario, or scenarios with fewer ``n_draws``.
+
     With ``output_dir`` set, writes the JSON and CSV outputs via
     :func:`write_grid_json` / :func:`write_grid_csv`.
     """
@@ -876,8 +1026,13 @@ def _attach_exposure_columns(
     exposure: Any,
     soc_major_group: Any,
     complementarity: Any,
+    occupation_group: Any = None,
 ) -> pd.DataFrame:
-    """Attach ``ai_exposure`` (and ``ai_complementarity`` when derivable)."""
+    """Attach the scores and, where known, the groups that allocate losses.
+
+    Adds ``ai_exposure``, ``ai_complementarity`` when derivable, and
+    ``occupation_group`` from the argument or else from the major groups.
+    """
 
     persons = persons.copy()
     if exposure is None and soc_major_group is None:
@@ -889,6 +1044,7 @@ def _attach_exposure_columns(
     if exposure is not None:
         persons["ai_exposure"] = np.asarray(exposure, dtype=float)
     employed = _employed_mask(persons).to_numpy()
+    groups_defaulted = False
     if soc_major_group is not None:
         from microcosm.build.uk_runtime.ai_exposure import exposure_for_major_group
         from microcosm.build.uk_runtime.frs_occupation import frs_major_group_to_digit
@@ -903,15 +1059,40 @@ def _attach_exposure_columns(
             scores[coded] = exposure_for_major_group(digits[coded], measure)
             return scores
 
+        if (employed & ~coded).any() and (exposure is None or complementarity is None):
+            # No counts in the message: the rows can be licensed microdata.
+            raise ValueError(
+                "'soc_major_group' is missing or invalid for at least one "
+                "eligible employee (aged 16+ with positive employment_income), "
+                "so the crosswalk has no score for them. To keep them, choose "
+                "their scores and pass 'exposure', 'complementarity' and "
+                "'occupation_group' for everyone; a label of their own, such as "
+                "'missing', is a valid group."
+            )
+        if occupation_group is None:
+            occupation_group = digits
+            groups_defaulted = True
         if exposure is None:
             persons["ai_exposure"] = lookup("c_aioe")
         if complementarity is None:
             persons["ai_complementarity"] = lookup("complementarity")
     if complementarity is not None:
         persons["ai_complementarity"] = np.asarray(complementarity, dtype=float)
+    if occupation_group is not None:
+        persons[OCCUPATION_GROUP_COLUMN] = np.asarray(occupation_group)
     for column in ("ai_exposure", "ai_complementarity"):
         if column in persons.columns:
             require_finite_for_employees(
                 persons[column].to_numpy(dtype=float), employed, column
             )
+    if groups_defaulted and (employed & ~coded).any():
+        # No counts in the message: the rows can be licensed microdata.
+        raise ValueError(
+            "'soc_major_group' allocates the job losses when no "
+            "'occupation_group' is passed, and it is missing or invalid for at "
+            "least one eligible employee (aged 16+ with positive "
+            "employment_income). Pass 'occupation_group', or leave out "
+            "'soc_major_group' to use exposure quintiles (then pass "
+            "'complementarity' too, if wage gains should follow it)."
+        )
     return persons

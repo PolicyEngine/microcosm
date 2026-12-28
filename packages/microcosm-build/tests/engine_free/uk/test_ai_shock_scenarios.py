@@ -16,6 +16,7 @@ from microcosm.build.uk_runtime.ai_shock_scenarios import (
     apply_employment_shock,
     apply_wage_shock,
     run_scenario,
+    run_scenario_draws,
 )
 
 N_PERSONS = 12_000
@@ -548,8 +549,9 @@ class TestMissingScores:
 
     def test_missing_employee_group_is_refused(self):
         persons = _workers([1.0] * 4, groups=["a", "a", "b", None])
-        with pytest.raises(ValueError, match="occupation_group"):
+        with pytest.raises(ValueError, match="occupation_group") as error:
             apply_employment_shock(persons, scenario())
+        assert "at least one" in str(error.value)
 
     @pytest.mark.parametrize("groups", [None, ["a"] * 50 + ["b"] * 50 + [None]])
     def test_child_without_a_score_stays_in_the_table(self, groups):
@@ -583,3 +585,149 @@ def test_capital_shock_covers_every_non_rent_capital_stream():
         shocked, _ = apply_capital_shock(persons, scenario())
         assert shocked[stream].iloc[0] == pytest.approx(1_405.0)
         assert shocked["property_income"].iloc[0] == 1_005.0
+
+
+def test_capital_shock_reports_what_falls_outside_the_adult_bands():
+    persons = _workers([1.0, 1.0, 1.0], savings_interest_income=[1_005.0] * 3)
+    persons["age"] = [8.0, 40.0, 70.0]
+    # Neither the child nor the self-employed adult has a wage.
+    persons["employment_income"] = [0.0, 0.0, 30_000.0]
+    persons["person_weight"] = [2.0, 1.0, 1.0]
+
+    shocked, summary = apply_capital_shock(persons, scenario())
+
+    assert shocked["savings_interest_income"].tolist() == pytest.approx([1_405.0] * 3)
+    outside = summary["weighted_capital_income_change_outside_age_bands"]
+    assert outside == pytest.approx(800.0)
+    banded = sum(
+        band["weighted_capital_income_change"]
+        for band in summary["by_age_band"].values()
+    )
+    assert banded + outside == pytest.approx(summary["weighted_capital_income_change"])
+
+
+class TestExposureQuintileTies:
+    """A quintile includes its upper boundary, so ties stay together below."""
+
+    def test_unexposed_majority_is_not_in_the_top_quintile(self):
+        persons = _workers([0.0] * 80 + [1.0] * 20)
+        for draw in range(5):
+            shocked, summary = apply_employment_shock(
+                persons, scenario(), draw_index=draw
+            )
+            assert not shocked[DISPLACED_COLUMN].iloc[:80].any()
+        groups = summary["by_occupation_group"]
+        assert groups["exposure_q1"]["employed_weighted"] == 80.0
+        assert groups["exposure_q5"]["employed_weighted"] == 20.0
+        assert groups["exposure_q5"]["job_loss_quota_weighted"] == pytest.approx(7.0)
+
+    @pytest.mark.parametrize("weight", [1.0, 0.33, 0.1, 1.7, 1234.567])
+    def test_five_equally_frequent_scores_fill_five_quintiles(self, weight):
+        persons = _workers(
+            np.repeat([0.0, 0.1, 0.2, 0.3, 0.4], 20), weights=np.full(100, weight)
+        )
+        _, summary = apply_employment_shock(persons, scenario())
+        employed = {
+            label: row["employed_weighted"]
+            for label, row in summary["by_occupation_group"].items()
+        }
+        assert employed == pytest.approx(
+            {f"exposure_q{i}": 20 * weight for i in range(1, 6)}
+        )
+
+
+class TestSmallGroups:
+    def test_quotas_under_half_a_worker_still_lose_jobs_on_average(self):
+        # 19 groups of five score 1 and one scores 0: each quota is 7/19.
+        persons = _workers(
+            np.repeat([1.0] * 19 + [0.0], 5),
+            groups=np.repeat([f"g{i:02}" for i in range(20)], 5),
+        )
+        _, summary = apply_employment_shock(persons, scenario(n_draws=2_000))
+        # A draw's total has standard deviation sqrt(19 p (1 - p)) = 2.1, so
+        # the mean of 2,000 has 0.047.
+        assert summary["displaced_weighted"] == pytest.approx(7.0, abs=0.2)
+
+    def test_expected_loss_is_the_quota_with_unequal_weights(self):
+        persons = _workers(
+            [1.0] * 4 + [0.0] * 4,
+            groups=["a"] * 4 + ["b"] * 4,
+            weights=[1.0, 2.0, 5.0, 12.0] * 2,
+        )
+        _, summary = apply_employment_shock(
+            persons, scenario(displacement_rate=0.1, n_draws=4_000)
+        )
+        # The total is 4 of 40; a draw loses at most 16, so 0.3 is over 4
+        # standard errors.
+        assert summary["displaced_weighted"] == pytest.approx(4.0, abs=0.3)
+
+    @pytest.mark.parametrize("weight", [1.0, 0.1, 0.33])
+    def test_a_whole_number_of_workers_is_met_in_every_draw(self, weight):
+        persons = _workers(
+            [1.0] * 100, groups=["a"] * 100, weights=np.full(100, weight)
+        )
+        for draw in range(10):
+            shocked, _ = apply_employment_shock(persons, scenario(), draw_index=draw)
+            assert shocked[DISPLACED_COLUMN].sum() == 7
+
+
+class TestFrameWeights:
+    """A Frame may hold a ``person_weight`` column only beside typed person
+    weights, so that is the case where the two can disagree."""
+
+    @staticmethod
+    def _frame():
+        from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+
+        persons = _workers([1.0, 0.0], groups=["a", "b"], weights=[1.0, 1.0])
+        persons["person_id"] = persons["person_household_id"] = [0, 1]
+        return Frame(
+            tables={
+                "person": persons,
+                "household": pd.DataFrame({"household_id": [0, 1]}),
+            },
+            schema=EntitySchema(group_entities=("household",)),
+            weights={"person": Weights(np.array([2.0, 8.0]), WeightKind.CALIBRATED)},
+        )
+
+    def test_the_frames_own_weights_are_the_default(self):
+        shocked, summary = run_scenario(self._frame(), scenario())
+        assert summary["employment"]["employed_weighted"] == 10.0
+        assert summary["wage"]["weighted_wage_bill_change"] > 0.0
+        assert shocked["person_weight"].tolist() == [2.0, 8.0]
+
+    def test_a_column_is_used_when_the_caller_names_it(self):
+        _, summary = apply_employment_shock(
+            self._frame(), scenario(), weight_column="person_weight"
+        )
+        assert summary["employed_weighted"] == 2.0
+
+    def test_a_named_column_must_exist(self):
+        with pytest.raises(ValueError, match="other_weight"):
+            apply_employment_shock(
+                self._frame(), scenario(), weight_column="other_weight"
+            )
+
+
+class TestScenarioDraws:
+    def test_each_draw_matches_run_scenario(self):
+        persons = synthetic_persons(n=600)
+        draws = list(run_scenario_draws(persons, scenario(n_draws=3)))
+        assert len(draws) == 3
+        for index, (shocked, summary) in enumerate(draws):
+            expected, expected_summary = run_scenario(
+                persons, scenario(n_draws=3), draw_index=index
+            )
+            pd.testing.assert_frame_equal(shocked, expected)
+            assert summary == expected_summary
+            assert summary["employment"]["returned_draw"] == index
+
+    def test_nobody_displaced_needs_one_draw(self):
+        persons = synthetic_persons(n=600)
+        assert (
+            len(list(run_scenario_draws(persons, scenario(displacement_rate=0)))) == 1
+        )
+
+    def test_draw_index_out_of_range_is_refused(self):
+        with pytest.raises(ValueError, match="draw_index"):
+            run_scenario(synthetic_persons(n=50), scenario(), draw_index=10)

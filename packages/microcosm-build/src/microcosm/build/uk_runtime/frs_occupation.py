@@ -46,6 +46,21 @@ stage on the single-year dataset before any cloning/enhancement; carrying
 ``soc_major_group`` through the clone step (or exporting a clone→original
 mapping) is an upstream follow-up.
 
+Microcosm releases carry their own occupation
+---------------------------------------------
+A Microcosm UK release renumbers its people, so its ``person_id`` does not
+correspond to the FRS keys: any match is accidental and the group it brings is
+someone else's. :func:`soc_major_group_for_persons` refuses that join when the
+table has the ``person_source_id`` column such releases carry. Joining on
+``person_source_id`` instead is not a substitute, because the build redraws
+the occupation of the rows whose incomes come from the SPI. Use the release's
+own person columns:
+
+* ``soc2020_major_group`` (the engine's names, such as ``PROFESSIONAL``) as the
+  runner's ``soc_major_group``; :func:`frs_major_group_to_digit` reads them.
+* ``soc2020_sub_major_group`` as the runner's ``occupation_group``, to allocate
+  job losses across two-digit groups as ESRI JR16 does.
+
 Missingness contract
 --------------------
 * Children have no ``adult.tab`` row, so they receive NaN.
@@ -87,6 +102,7 @@ import pandas as pd
 from microcosm.build.plan import DonorSpec, Stage
 from microcosm.build.uk_runtime.ai_shock_scenarios import _employed_mask
 from microcosm.build.uk_runtime.exposure_imputation import SOC_MAJOR_GROUP_COLUMN
+from microcosm.build.uk_runtime.occupation_constants import UK_SOC2020_MAJOR_GROUPS
 from microcosm.frame import Frame
 
 __all__ = [
@@ -133,6 +149,9 @@ FRS_OCCUPATION_DONOR = DonorSpec(
 )
 
 _EMPLOYEES_MISSING_KEY = "employees_missing_soc"
+
+#: The person column that marks a renumbered Microcosm table.
+_SOURCE_ID_COLUMN = "person_source_id"
 
 
 def load_frs_adult_table(
@@ -211,14 +230,24 @@ def soc_major_group_for_persons(
         for either reason.
 
     Raises:
-        ValueError: On missing columns, duplicated adult person IDs, or —
-            when both tables are non-empty — zero matches, which means the
-            person table does not carry the single-year ID convention this
-            join keys on (see the module docstring).
+        ValueError: On missing columns, duplicated adult person IDs, a join
+            on the ``person_id`` of a renumbered Microcosm table (one with
+            ``person_source_id``), or — when both tables are non-empty — zero
+            matches, which means the person table does not carry the
+            single-year ID convention this join keys on (see the module
+            docstring).
     """
 
     if person_id_column not in person.columns:
         raise ValueError(f"person table is missing {person_id_column!r}.")
+    if person_id_column == "person_id" and _SOURCE_ID_COLUMN in person.columns:
+        raise ValueError(
+            f"The person table has {_SOURCE_ID_COLUMN!r}, so its 'person_id' was "
+            "renumbered and does not correspond to the FRS keys: any match would "
+            "be accidental. Use the occupation the Microcosm release carries, "
+            "'soc2020_major_group' and 'soc2020_sub_major_group' (see the module "
+            "docstring)."
+        )
     if FRS_ADULT_SOC_COLUMN not in adult.columns:
         raise ValueError(f"adult table is missing {FRS_ADULT_SOC_COLUMN!r}.")
 
@@ -263,14 +292,24 @@ def soc_major_group_for_persons(
 
 
 def frs_major_group_to_digit(codes: Any) -> np.ndarray:
-    """Normalise FRS ``1000``-``9000`` major-group codes to ``"1"``-``"9"``.
+    """Normalise major groups to ``"1"``-``"9"``.
+
+    Accepts the FRS ``1000``-``9000`` codes and the engine's
+    ``soc2020_major_group`` names (``"PROFESSIONAL"``, or the enum member),
+    which Microcosm releases carry.
 
     The 1-digit strings are what
     :func:`microcosm.build.uk_runtime.ai_exposure.exposure_for_major_group`
-    indexes its major-group table by. Invalid/missing codes become ``None``.
+    indexes its major-group table by. Invalid or missing codes, and the
+    engine's ``"NONE"``, become ``None``.
     """
 
-    values = pd.to_numeric(pd.Series(np.asarray(codes)), errors="coerce")
+    raw = pd.Series(np.asarray(codes))
+    values = pd.to_numeric(raw, errors="coerce")
+    if not pd.api.types.is_numeric_dtype(raw):
+        named = {name: code * 1000 for code, name in UK_SOC2020_MAJOR_GROUPS.items()}
+        names = raw.map(lambda code: named.get(str(getattr(code, "name", code))))
+        values = values.astype(float).fillna(names.astype(float))
     digits = values.where(values.isin(VALID_SOC_MAJOR_GROUPS)) / 1000
     return np.array(
         [None if pd.isna(value) else str(int(value)) for value in digits],

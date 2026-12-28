@@ -15,10 +15,15 @@ the published release (the raw workbooks/API pulls live outside the repo):
   ``45-54``/``55-64``/``65+`` (plus the ``16+`` roll-up), matching the
   :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios` reporting bands.
   ``NM_17_1`` table ``T01`` only publishes 16-19/20-24/25-34/35-49/50-64/65+,
-  which cannot be reconciled with that scheme, so the age bands are derived
-  by summing the five-year bands of the companion APS dataset ``NM_170_1``
-  (labour market status by age, ``C_ECOPUK11`` = Employed, all persons);
-  its marginals agree exactly with ``T01`` where the schemes coincide. The
+  which cannot be reconciled with that scheme, so the age bands come from the
+  companion APS dataset ``NM_170_1`` (labour market status by age,
+  ``C_ECOPUK11`` = Employed, all persons). ``16-24``, ``65+`` and ``16+`` are
+  its published totals; the other four are sums of two of its five-year bands.
+  Nomis rounds every published count to the nearest hundred, so a sum can miss
+  the total it stands for. Against ``T01`` for January to December 2025,
+  ``65+``, ``16+`` and ``16-24`` agree exactly, and ``25-34`` is 100 lower
+  (7,624,500 against 7,624,600). The six bands also sum to 100 less than
+  ``16+``. The values are kept as summed. The
   APS publishes no occupation-by-age cross-tabulation, so the two margins
   are declared as independent target families. Tidy columns: ``soc_code``,
   ``soc_title``, ``employment``, ``period``, ``geography`` (occupation) and
@@ -81,6 +86,10 @@ APS_NOMIS_AGE_SOURCE = (
 
 #: The all-ages roll-up band published alongside the disjoint APS age bands.
 APS_TOTAL_AGE_BAND = "16+"
+
+#: Age bands NM_170_1 publishes as they are; the packaged CSV's other bands
+#: are sums of two five-year bands.
+APS_PUBLISHED_AGE_TOTALS = frozenset({"16-24", "65+", APS_TOTAL_AGE_BAND})
 
 #: Filenames of the tidy CSVs committed under
 #: ``microcosm/build/uk_runtime/occupation_targets_data``.
@@ -320,9 +329,10 @@ def aps_age_band_employment_targets(
 
     The band scheme is ``16-24``/``25-34``/``35-44``/``45-54``/``55-64``/
     ``65+`` — the same reporting bands used by
-    :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios` — derived by summing
-    the NM_170_1 five-year bands (see the module docstring for why NM_17_1
-    table T01 cannot supply this scheme directly). The APS publishes no
+    :mod:`~microcosm.build.uk_runtime.ai_shock_scenarios` — from NM_170_1's
+    totals for ``16-24`` and ``65+`` and sums of its five-year bands for the
+    rest (see the module docstring for why NM_17_1 table T01 cannot supply
+    this scheme directly, and for the rounding gaps). The APS publishes no
     occupation-by-age cross-tabulation, so this age margin complements
     :func:`aps_occupation_employment_targets` as an independent family. The
     published ``16+`` roll-up duplicates the sum of the disjoint bands (up to
@@ -340,7 +350,7 @@ def aps_age_band_employment_targets(
         The compiled build: one ``person``-entity target per usable band,
         measured by the prepared indicator column
         ``employment/age/<band>`` (band with ``-`` as ``_`` and ``+`` as
-        ``plus``, e.g. ``employment/age/16_19``, ``employment/age/65plus``).
+        ``plus``, e.g. ``employment/age/16_24``, ``employment/age/65plus``).
 
     Raises:
         ValueError: If the CSV is missing required columns or has no rows.
@@ -403,8 +413,13 @@ def aps_age_band_employment_targets(
                 source=_aps_row_source(
                     source,
                     row,
-                    "employment by age, NM_170_1 five-year bands summed to "
-                    f"the ai_shock_scenarios reporting bands, {period}",
+                    "employment by age, "
+                    + (
+                        "NM_170_1 published total"
+                        if age_band in APS_PUBLISHED_AGE_TOTALS
+                        else "sum of two NM_170_1 five-year bands"
+                    )
+                    + f", {period}",
                 )
                 + f"; in employment, aged {age_band}",
             )

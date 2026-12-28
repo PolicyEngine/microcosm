@@ -17,6 +17,7 @@ PolicyEngine-UK H5 when both are available locally.
 from __future__ import annotations
 
 import os
+from enum import Enum
 
 import numpy as np
 import pandas as pd
@@ -33,6 +34,10 @@ from microcosm.build.uk_runtime.frs_occupation import (
     frs_person_ids,
     load_frs_adult_table,
     soc_major_group_for_persons,
+)
+from microcosm.build.uk_runtime.occupation_constants import (
+    UK_SOC2020_MAJOR_GROUPS,
+    UK_SOC2020_NO_OCCUPATION,
 )
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 
@@ -171,6 +176,22 @@ def test_zero_match_raises_instead_of_all_nan():
         soc_major_group_for_persons(person, _fake_adult())
 
 
+def test_a_renumbered_microcosm_table_is_refused():
+    """Its new IDs can equal an FRS composite by accident, for someone else."""
+
+    person = _fake_person().assign(person_source_id=[20001, 20002, 10001, 10002])
+    with pytest.raises(ValueError, match="soc2020_major_group"):
+        soc_major_group_for_persons(person, _fake_adult())
+    with pytest.raises(ValueError, match="soc2020_major_group"):
+        attach_soc_major_group(_frame(person), _fake_adult())
+
+    # Naming the source ID is the caller's explicit choice.
+    values, _ = soc_major_group_for_persons(
+        person, _fake_adult(), person_id_column="person_source_id"
+    )
+    assert values.tolist()[2:] == [2000.0, 9000.0]
+
+
 def test_load_frs_adult_table_reads_tab_delimited(tmp_path):
     path = tmp_path / "adult.tab"
     _fake_adult().assign(EXTRA=1).to_csv(path, sep="\t", index=False)
@@ -189,6 +210,18 @@ def test_load_frs_adult_table_missing_column(tmp_path):
 def test_frs_major_group_to_digit():
     digits = frs_major_group_to_digit([1000, 9000, -1, np.nan, 4000])
     assert digits.tolist() == ["1", "9", None, None, "4"]
+
+
+@pytest.mark.parametrize("dtype", [object, "string", "category"])
+def test_frs_major_group_to_digit_reads_the_engine_names(dtype):
+    names = [*UK_SOC2020_MAJOR_GROUPS.values(), UK_SOC2020_NO_OCCUPATION]
+    digits = frs_major_group_to_digit(pd.Series(names, dtype=dtype))
+    assert digits.tolist() == [*"123456789", None]
+
+
+def test_frs_major_group_to_digit_reads_enum_members():
+    group = Enum("group", {"PROFESSIONAL": "Professional", "NONE": "None"})
+    assert frs_major_group_to_digit(list(group)).tolist() == ["2", None]
 
 
 def test_attach_soc_major_group_on_frame():
