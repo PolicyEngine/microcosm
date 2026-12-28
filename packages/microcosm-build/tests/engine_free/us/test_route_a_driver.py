@@ -1815,7 +1815,11 @@ run_stage() {
     release|sparse-release)
       out=$("$PY" -c 'import json, sys; a = json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--out") + 1])' "$dir/COMMAND.json")
       mkdir -p "$out"
-      echo '{}' > "$out/build_record.json"
+      if [ "$1" = sparse-release ] && [ -n "${SPARSE_BUILD_RECORD-}" ]; then
+        printf '%s\n' "$SPARSE_BUILD_RECORD" > "$out/build_record.json"
+      else
+        echo '{}' > "$out/build_record.json"
+      fi
       ;;
   esac
 }
@@ -1852,6 +1856,8 @@ def _after_the_dense_release(
     stop_before_release: str = "0",
     recorded_dense_extra_args: str | None = None,
     dense_files: dict[str, str] | None = None,
+    sparse_build_record: str = "",
+    before: str = "",
     after: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the driver from the dense release stage's acceptance to the certify
@@ -1868,8 +1874,10 @@ def _after_the_dense_release(
     ``dry_run`` ROUTE_A_DRY_RUN, ``households``, ``ratio`` and
     ``multipliers`` the three sparse settings, ``certify_only`` CERTIFY_ONLY
     (a run that hashed no input at its start; checking them prints
-    VERIFIED_INPUTS), ``stop_before_release`` STOP_BEFORE_RELEASE, and
-    ``after`` shell run once the section has. The stages that were
+    VERIFIED_INPUTS), ``stop_before_release`` STOP_BEFORE_RELEASE,
+    ``sparse_build_record`` the text of the build record the sparse release
+    stage writes (``{}`` when empty), ``before`` shell run before the
+    section, and ``after`` shell run once it has. The stages that were
     configured and ran are listed in ``<run>/stages.txt``."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
@@ -1924,6 +1932,7 @@ def _after_the_dense_release(
         "SPARSE_MAX_WEIGHT_RATIO": ratio,
         "SPARSE_TARGET_LOSS_MULTIPLIERS": multipliers,
         "STAGE_RC_sparse_release": str(sparse_returncode),
+        "SPARSE_BUILD_RECORD": sparse_build_record,
         "STAGES": str(run / "stages.txt"),
         "LOG": str(run_root / "route_a.log"),
         "MODE": "run",
@@ -1972,7 +1981,7 @@ def _after_the_dense_release(
         'open(sys.argv[1], "w"))\' "$RUN/release-sup/COMMAND.json" '
         '"${RELEASE_ARGV[@]}"\n'
     )
-    script += source[start:end]
+    script += before + source[start:end]
     script += "echo REACHED_THE_CERTIFY_STAGE\n" + after
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=60
@@ -4010,6 +4019,118 @@ def test_the_hand_off_names_the_dry_run_that_checked_the_sparse_build(
     assert handed_over["release_dry_run"] == "not run (ROUTE_A_DRY_RUN=0)"
 
 
+def test_the_hand_off_names_how_many_households_the_sparse_build_kept(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the release tool's search for the household count can
+    end elsewhere, so the hand-off and its log report the count asked for
+    (sparse_households) beside the count the build record says the H5 holds
+    (sparse_households_kept), or none when the record names none."""
+    record = {"manifest": {"default_dataset": {"n_exported_households": 57198}}}
+    kept, root = _after_the_dense_release(
+        tmp_path / "a", sparse_build_record=json.dumps(record)
+    )
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    handed_over = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert handed_over["sparse_households"] == 57240
+    assert handed_over["sparse_households_kept"] == 57198
+    assert "57240 households asked for, 57198 kept" in kept.stdout
+
+    unnamed, root = _after_the_dense_release(tmp_path / "b")
+    assert unnamed.returncode == 0, unnamed.stdout + unnamed.stderr
+    handed_over = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+    assert handed_over["sparse_households"] == 57240
+    assert handed_over["sparse_households_kept"] is None
+    assert "57240 households asked for; its build record names no count kept" in (
+        unnamed.stdout
+    )
+
+
+def test_a_sparse_build_that_cannot_be_set_aside_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: when the earlier sparse build cannot be moved aside,
+    the run stops before it records the new sparse settings, so the next run
+    still finds the earlier build made for other settings, and builds the new
+    one once the move works."""
+    first, root = _after_the_dense_release(tmp_path, certify="0")
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    (run / "stages.txt").unlink()
+    refusing_move = (
+        "mv() {\n"
+        '  case "$1" in */sparse-release-sup) echo "mv: refused" >&2; return 1 ;; esac\n'
+        '  command mv "$@"\n'
+        "}\n"
+    )
+    stopped, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="60000", before=refusing_move
+    )
+    assert stopped.returncode == 1, stopped.stdout + stopped.stderr
+    assert "could not set aside" in stopped.stdout
+    assert "ran sparse-release" not in _stages(root)
+    assert "households=57240 " in (run / "sparse-release.settings").read_text()
+
+    (run / "stages.txt").unlink()
+    again, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="60000"
+    )
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    assert _option(_recorded_argv(root, "sparse-release"), "--l0-target-records") == (
+        "60000"
+    )
+
+
+def test_a_sparse_build_from_another_dense_build_is_made_again(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the sparse build is kept only for the dense build it was
+    made from, as recorded in sparse-release.settings; with the same sparse
+    settings, a sparse build recorded as made from another dense build is set
+    aside and made again."""
+    first, root = _after_the_dense_release(tmp_path, certify="0")
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    old = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    settings = run / "sparse-release.settings"
+    settings.write_text(
+        settings.read_text().replace(
+            f"dense_build={_DENSE_RID}", "dense_build=populace-us-2024-another"
+        )
+    )
+    (run / "stages.txt").unlink()
+    again, _ = _after_the_dense_release(tmp_path, release_pending="0")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    [aside] = run.glob("sparse-release-sup.set-aside-*")
+    assert old in (aside / "COMMAND.json").read_text()
+    assert f"dense_build={_DENSE_RID}\n" in settings.read_text()
+
+
+def test_a_sparse_release_stops_when_the_dense_builds_inputs_changed(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the sparse release reads the dense build's inputs, so a
+    run whose release inputs digest differs from the one the dense build was
+    made with stops before the sparse release, and sets nothing aside."""
+    first, root = _after_the_dense_release(tmp_path, certify="0")
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    (run / "release-inputs.key").write_text("inputs-0\n")
+    (run / "stages.txt").unlink()
+    changed, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="100000"
+    )
+    assert changed.returncode == 1, changed.stdout + changed.stderr
+    assert (
+        "was built from other release inputs than the sparse release would read now"
+        in (changed.stdout)
+    )
+    assert "ran sparse-release" not in _stages(root)
+    assert not list(run.glob("*.set-aside-*"))
+
+
 def test_a_stop_before_the_sparse_release_keeps_the_earlier_sparse_build(
     tmp_path: Path,
 ) -> None:
@@ -4171,6 +4292,20 @@ def test_a_sparse_release_sets_aside_the_stages_another_build_left(
             "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS is retired",
         ),
         ({"SPARSE_CUT_RUN_ROOT": "/runs/sparse"}, (), "SPARSE_CUT_RUN_ROOT is retired"),
+        # The first release is the dense build, of every household: a
+        # household count in its arguments would make it a sparse one.
+        (
+            {
+                "RELEASE_EXTRA_ARGS": "--target-surface national_state --l0-target-records 40000"
+            },
+            (),
+            "RELEASE_EXTRA_ARGS may not carry --l0-target-records",
+        ),
+        (
+            {"RELEASE_EXTRA_ARGS": "--l0-target-records=40000"},
+            (),
+            "RELEASE_EXTRA_ARGS may not carry --l0-target-records",
+        ),
     ],
 )
 def test_sparse_households_is_required(
