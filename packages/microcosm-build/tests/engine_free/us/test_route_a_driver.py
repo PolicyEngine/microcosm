@@ -4367,6 +4367,44 @@ def test_the_sparse_loss_weights_are_sorted_once_read(tmp_path: Path) -> None:
     assert f"WEIGHTS=b@2024=2 {_INCOME_TAX_ROW}=4\n" in result.stdout.decode()
 
 
+@pytest.mark.parametrize(
+    ("ratio", "multipliers", "read_as"),
+    [
+        ("10", "b@2024=2", "max_weight_ratio=10 target_loss_multipliers=b@2024=2"),
+        (
+            "10.0",
+            "b@2024=2.0",
+            "max_weight_ratio=10 target_loss_multipliers=b@2024=2",
+        ),
+        (
+            "010.50",
+            f"b@2024=02.250 {_INCOME_TAX_ROW}=4.00",
+            "max_weight_ratio=10.5 target_loss_multipliers="
+            f"b@2024=2.25 {_INCOME_TAX_ROW}=4",
+        ),
+    ],
+)
+def test_the_sparse_settings_are_compared_as_numbers(
+    tmp_path: Path, ratio: str, multipliers: str, read_as: str
+) -> None:
+    """The sparse settings a sparse build was made with are compared as
+    numbers: each number is read in its plain form, which sparse_settings
+    records, so 10 and 10.0 are the same weight cap and a rerun keeps the
+    sparse build made with either (the coordinator's answer to Vahid's review
+    of #2412)."""
+    result = run_driver_settings(
+        tmp_path,
+        {
+            "SPARSE_MAX_WEIGHT_RATIO": ratio,
+            "SPARSE_TARGET_LOSS_MULTIPLIERS": multipliers,
+        },
+        '\necho "KEY=max_weight_ratio=$SPARSE_MAX_WEIGHT_RATIO '
+        'target_loss_multipliers=$SPARSE_TARGET_LOSS_MULTIPLIERS"\n',
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert f"KEY={read_as}\n" in result.stdout.decode()
+
+
 def test_the_readme_documents_the_sparse_build_and_another_runs_base() -> None:
     readme = " ".join((ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8").split())
     assert "## Building on another run's base" in readme
