@@ -463,8 +463,18 @@ def test_an_unknown_stage_is_refused(capsys) -> None:
 
 
 def test_the_command_knows_every_stage_the_driver_configures() -> None:
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    configured = set(re.findall(r"write_config ([a-z][a-z-]*) ", source))
+    """Every stage route_a.sh and its local_area.sh configure, with the
+    local-area tool's steps, which local_area.sh configures in a loop
+    (tracker task 3.1 · 9)."""
+    configured: set[str] = set()
+    for script in ("route_a.sh", "local_area.sh"):
+        source = (ROUTE_A_TOOLS / script).read_text(encoding="utf-8")
+        configured |= set(re.findall(r"write_config ([a-z][a-z-]*) ", source))
+    local_area = (ROUTE_A_TOOLS / "local_area.sh").read_text(encoding="utf-8")
+    [steps] = re.findall(r'^LOCAL_RELEASE_STEPS="([a-z ]+)"$', local_area, re.M)
+    assert re.search(r"^    stage=local-\$step$", local_area, re.M)
+    assert 'write_config "$stage" ' in local_area
+    configured |= {f"local-{step}" for step in steps.split()}
     assert configured == set(_stage_memory().STAGES)
 
 
