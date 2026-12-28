@@ -276,7 +276,8 @@ def _local_area_run(
     upload makes them current whatever their report says, and
     ``failing_uploads`` the builds whose fake upload exits 1.
     ``staging_args`` and ``release_args`` are LOCAL_STAGING_ARGS and
-    LOCAL_RELEASE_ARGS. Returns the run, its run root and this run's calls in
+    LOCAL_RELEASE_ARGS. ``run_stage`` keeps a stage whose supervisor result
+    (``RESULT.json``) accepts it, as the driver's does. Returns the run, its run root and this run's calls in
     order."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index("REL_RELEASE=microcosm-us-2024-national\n")
@@ -422,6 +423,9 @@ def _local_area_run(
         "}\n"
         "run_stage() {\n"
         "  local name=$1 accept=$2 dir=$RUN/$1-sup rc\n"
+        '  if rc=$(result_accepted "$dir" "$accept"); then\n'
+        '    echo "returncode=$rc fixture" > "$dir/ACCEPTED"; return 0\n'
+        "  fi\n"
         '  mkdir -p "$dir"\n'
         '  echo "$name" >> "$RUN/stages-run.txt"\n'
         '  "$PY" -c \'import json, os, subprocess, sys\n'
@@ -1295,6 +1299,12 @@ def test_the_readme_and_example_document_the_local_area_build() -> None:
     assert "`local_area.sh`" in readme
     example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
     assert ': "${LOCAL_AREA:=1}"' in example
+    # The driver refuses every fraction but 1 (review round 3).
+    assert "--sample-fraction` other than 1" in readme
+    assert "below 1" not in readme
+    assert "--sample-fraction other than 1" in " ".join(
+        line.lstrip("# ") for line in example.splitlines()
+    )
     for setting in (
         "LOCAL_PUMA_LADDER",
         "LOCAL_COMMIT",
@@ -1354,6 +1364,18 @@ def test_a_dense_build_made_current_stops_the_run(tmp_path: Path) -> None:
     assert stopped.startswith("the run stopped: ")
     assert _DENSE_BUILD in stopped
     assert "the sparse build is no longer its current build" in stopped
+
+    # When the sparse build was not made current, the hand-off does not say
+    # it no longer is (review round 3).
+    not_current, root, _ = _local_area_run(
+        tmp_path / "sparse-not-current",
+        sparse_report=_report(promotion="failed"),
+        made_current_builds=(_DENSE_BUILD,),
+    )
+    assert not_current.returncode == 1, _output(not_current)
+    stopped = _hand_off(root)["local_area"]["stopped"]
+    assert _DENSE_BUILD in stopped
+    assert "no longer" not in stopped
 
 
 def test_a_blocked_run_whose_report_does_not_allow_its_upload_exits_3(
@@ -1421,15 +1443,18 @@ def test_a_run_without_the_local_area_build_resolves_no_local_commit(
     end = source.index("refuse_bad_release_args\n", start)
     helpers = source[source.index("log() {") : source.index("free_bytes() {")]
 
-    def resolve(local_area: str, mode: str = "run") -> subprocess.CompletedProcess[str]:
+    def resolve(
+        local_area: str, mode: str = "run", checks: str = "enforce"
+    ) -> subprocess.CompletedProcess[str]:
         settings = {
             "MAIN": str(main),
             "C": commits["build"],
             "MODE": mode,
+            "ROUTE_A_BUILD_CHECKS": checks,
             "LOCAL_AREA": local_area,
             "LOCAL_COMMIT": "0" * 40,
             "RUN_ROOT": str(tmp_path),
-            "LOG": str(tmp_path / f"route_a-{local_area}-{mode}.log"),
+            "LOG": str(tmp_path / f"route_a-{local_area}-{mode}-{checks}.log"),
         }
         script = "set -u\n" + "".join(
             f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
@@ -1451,6 +1476,11 @@ def test_a_run_without_the_local_area_build_resolves_no_local_commit(
         probe = resolve("1", mode)
         assert probe.returncode == 0, _output(probe)
         assert f"LC={commits['build']}" in probe.stdout
+    # Nor does a run whose checks are skipped, which ends after its sparse
+    # build (review round 3).
+    skipped = resolve("1", "run", "skip")
+    assert skipped.returncode == 0, _output(skipped)
+    assert f"LC={commits['build']}" in skipped.stdout
 
 
 def _example_options(setting: str) -> list[str]:
@@ -1667,3 +1697,131 @@ def test_changed_local_area_settings_stop_a_rerun(
     assert not _calls_of(calls, "build_us_acs_local_release.py")
     same, root, _ = _local_area_run(tmp_path)
     assert same.returncode == 0, _output(same)
+
+
+def test_a_stage_an_earlier_supervisor_finished_keeps_its_settings(
+    tmp_path: Path,
+) -> None:
+    """A local-area step that the supervisor of a stopped driver finished,
+    with no driver's acceptance, is kept as the driver's own is: a rerun
+    with other LOCAL_RELEASE_ARGS stops before it, and its recorded settings
+    stay those it ran with; a rerun with the same settings keeps it (review
+    round 3)."""
+    first, root, _ = _local_area_run(tmp_path, failing_steps=("calibrate",))
+    assert first.returncode == 1, _output(first)
+    run = root / "run-abc"
+    _as_an_earlier_supervisor_left_it(run / "local-materialize-sup")
+    recorded = (run / "local-materialize.settings").read_text()
+    again, root, calls = _local_area_run(
+        tmp_path, release_args="--families snap,medicaid --seed 1"
+    )
+    assert again.returncode == 1, _output(again)
+    assert (
+        "local-materialize ran with other settings"
+        in (root / "ROUTE_A_FAILED").read_text()
+    )
+    assert (run / "local-materialize.settings").read_text() == recorded
+    assert not _calls_of(calls, "build_us_acs_local_release.py")
+    same, root, calls = _local_area_run(tmp_path)
+    assert same.returncode == 0, _output(same)
+    steps = [
+        call["argv"][call["argv"].index("--stage") + 1]
+        for call in _calls_of(calls, "build_us_acs_local_release.py")
+    ]
+    assert "materialize" not in steps
+    assert "calibrate" in steps
+
+
+def test_a_package_an_earlier_supervisor_finished_without_staging_is_not_staged(
+    tmp_path: Path,
+) -> None:
+    """A package the supervisor of a stopped driver finished with
+    ROUTE_A_STAGING=0 staged no run, so a rerun with staging on stops before
+    local-stage-bundle, as for a package the driver accepted, and the
+    recorded staging setting stays 0 (review round 3)."""
+    first, root, _ = _local_area_run(tmp_path, staging="0")
+    assert first.returncode == 0, _output(first)
+    run = root / "run-abc"
+    _as_an_earlier_supervisor_left_it(run / "local-package-sup")
+    again, root, calls = _local_area_run(tmp_path, staging="1")
+    assert again.returncode == 1, _output(again)
+    assert (
+        "local-package ran with ROUTE_A_STAGING=0"
+        in (root / "ROUTE_A_FAILED").read_text()
+    )
+    assert (run / "local-package.staging").read_text().strip() == "0"
+
+
+def _as_an_earlier_supervisor_left_it(stage_dir: Path) -> None:
+    """Leave a stage the driver accepted as the supervisor of a stopped
+    driver leaves one: its result, without the driver's ACCEPTED file."""
+    (stage_dir / "ACCEPTED").unlink()
+    (stage_dir / "RESULT.json").write_text(
+        json.dumps({"refusal": None, "returncode": 0}, indent=1), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    ("run", "words"),
+    [
+        ({}, ("is uploaded and is the current build of microcosm-us-2024-local",)),
+        (
+            {"local_report": _report(promotion="failed")},
+            ("is not its current build", "verification_report.json"),
+        ),
+        (
+            {"local_report": _report(build="failed")},
+            ("was verified and not uploaded", "blocking entries"),
+        ),
+        ({"local_area": "0"}, ("No local-area build: LOCAL_AREA=0",)),
+    ],
+)
+def test_the_hand_off_says_what_to_do_about_the_local_area_build(
+    tmp_path: Path, run: dict, words: tuple[str, ...]
+) -> None:
+    """The hand-off's local_area entry has its own next, as the national
+    build's has (review round 3)."""
+    _, root, _ = _local_area_run(tmp_path, **run)
+    next_step = _hand_off(root)["local_area"]["next"]
+    for word in words:
+        assert word in next_step
+
+
+def test_the_flag_checker_reads_only_module_constants() -> None:
+    """Only a name assigned an option string at a module's top level
+    declares through add_argument: one a function assigns does not (review
+    round 3)."""
+    source = (
+        'MODULE_OPTION = "--module-option"\n'
+        "def build(parser):\n"
+        '    flag = "--function-option"\n'
+        "    parser.add_argument(MODULE_OPTION)\n"
+        "def other(parser, flag):\n"
+        "    parser.add_argument(flag)\n"
+    )
+    checked = subprocess.run(
+        [
+            sys.executable,
+            str(ROUTE_A_TOOLS / "check_flags.py"),
+            "--module-option",
+            "--function-option",
+        ],
+        input=source,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert checked.returncode == 1
+    assert checked.stderr.strip().endswith("does not declare: --function-option")
+
+
+def test_a_run_whose_checks_are_skipped_needs_no_ladder(tmp_path: Path) -> None:
+    """A run whose checks are skipped ends after its sparse build, so it
+    needs no LOCAL_PUMA_LADDER (review round 3)."""
+    result = run_driver_settings(
+        tmp_path,
+        {"LOCAL_AREA": "1", "ROUTE_A_CHECKS": "skip"},
+        "\necho SETTINGS_READ\n",
+    )
+    assert result.returncode == 0, result.stdout.decode() + result.stderr.decode()
+    assert b"SETTINGS_READ" in result.stdout
