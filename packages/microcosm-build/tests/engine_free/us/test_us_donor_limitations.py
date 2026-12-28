@@ -3,9 +3,10 @@
 
 ``microcosm.build.us_runtime.donor_limitations`` reads the national donor a
 staging run names, measures the five limitations a person used to rule on by
-hand (``REVIEWED_DONOR_LINEAGES``), and grades each against a threshold of
-``us/checks.json``. These tests use the figures the two reviews recorded, and
-a synthetic donor build folder, H5 and feed, so no country engine is imported.
+hand in the tool's list of reviewed donors, and grades each against a
+threshold of ``us/checks.json``. These tests use the figures the two reviews
+recorded, and a synthetic donor build folder, H5 and feed, so no country
+engine is imported.
 """
 
 from __future__ import annotations

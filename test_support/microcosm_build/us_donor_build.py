@@ -297,9 +297,10 @@ NOVEMBER_27_BUILD = "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"
 DECEMBER_16_BUILD = "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z"
 
 #: The figures each review recorded. 27 November: the local-area tool's
-#: ``REVIEWED_DONOR_LINEAGES`` entry and comments at 2bd58a14c; its H5 marks
-#: no PUF-support row, so its Social Security was measured build-wide, 83.2%
-#: of weighted people aged 65 and over receiving it. 16 December:
+#: entry for it in its list of reviewed donors, and its comments, at
+#: 2bd58a14c; its H5 marks no PUF-support row, so its Social Security was
+#: measured build-wide, 83.2% of weighted people aged 65 and over receiving
+#: it. 16 December:
 #: microcosm#2164's entry and comments; its H5 marks its PUF-support rows and
 #: passes the per-record check (86.4% against 80.0% CPS-reported, none of
 #: 74,883 reporters erased). Where a review gives a rounded figure, the value
