@@ -2157,6 +2157,9 @@ US_NATIONAL_CERTIFICATION = ToolSpec(
             # build that needs one is certified by hand, not from a plan.
             "--allow-missing-staging",
             "--allow-incomplete-reform-validation",
+            # A plan certifies with --checks enforce, the default; certifying
+            # a failed build in report mode is Route A's (tracker task 3.1 · 6).
+            "--checks",
         }
     ),
     argv_builder=_us_national_certification_argv,
