@@ -636,3 +636,20 @@ def test_a_tips_amount_without_its_relative_error_is_compared_by_its_figures() -
     )
 
     assert "while the tips amount is calibrated ($28.29B against $28.28B)" in reason
+
+
+def test_the_support_role_columns_come_from_the_provenance_module() -> None:
+    """The donor read names no source column itself: the module that owns
+    support provenance lists every column role resolution reads, an
+    assembled table's spine ID included, so the reader loads them all."""
+
+    from microcosm.build.us_runtime.support_provenance import (
+        support_role_metadata_columns,
+    )
+
+    assert support_role_metadata_columns("person") == (
+        "person_support_channel",
+        "person_support_clone_index",
+        "person_source_id",
+        "person_spine_source_id",
+    )
