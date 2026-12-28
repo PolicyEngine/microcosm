@@ -2607,10 +2607,16 @@ def release_upload_state(
 
     if hub_download is None:
         from huggingface_hub import hf_hub_download as hub_download
-    path = hub_download(
-        repo_id=PUBLISH_REPO, filename=RELEASES_RECORD_PATH, repo_type="dataset"
-    )
-    listed = parse_releases_record(Path(path).read_bytes()).releases.get(release)
+    try:
+        path = hub_download(
+            repo_id=PUBLISH_REPO, filename=RELEASES_RECORD_PATH, repo_type="dataset"
+        )
+        record = parse_releases_record(Path(path).read_bytes())
+    except Exception as error:  # the Hub's 404/401, a dropped connection
+        raise CutError(
+            f"cannot read {PUBLISH_REPO}'s {RELEASES_RECORD_PATH}: {error}"
+        ) from error
+    listed = record.releases.get(release)
     if listed is None:
         return False, False
     return build in listed.builds, listed.current == build
@@ -2751,17 +2757,26 @@ def run_release_upload(
     submission: the build stays uploaded and current, the step is done, and
     the outcome says ``collector_record_accepted: False``, as it does again
     for a resumed run whose upload step ended so.
+
+    The step is done only when ``releases.json`` lists the build and the
+    upload step finished with an accepted code, as 3.1 · 6's national
+    upload is. A build listed after an upload that stopped (a Modal run's
+    time limit, while it waited for the collector) or failed (its check
+    after the hand-over) goes to the upload command again, which checks it
+    again and, with ``require_collector_record``, the collector's record of
+    it.
     """
 
     uploaded, current = release_upload_state(
         build, release=target.release, hub_download=hub_download
     )
-    if uploaded:
+    recorded = runner.state()["steps"].get("upload", {})
+    if uploaded and recorded.get("status") == "done":
         runner.log(
             f"[upload] done: releases.json lists {build}"
             + (" as the release's current build" if current else "")
         )
-        code = runner.state()["steps"].get("upload", {}).get("exit_code")
+        code = recorded.get("exit_code")
     else:
         code = runner.run(
             "upload",
@@ -3178,10 +3193,11 @@ def run_local_build(
     Each attempt chains on the run's last Logbook row: the stopped
     attempt's row, if it wrote one; else the predecessor the last attempt
     of this build was given; else, for build 2, build 1's row. A rerun is
-    the same command, so a ``logbook_prev_row_digest`` equal to the one the
-    run's last attempt was started with changes nothing; another value is
-    the operator's choice of the tail (after moving a folder with two rows
-    aside by hand), and is used, and becomes the value a rerun repeats.
+    the same command, so a ``logbook_prev_row_digest`` that any attempt of
+    the run was started with changes nothing: an attempt started with it
+    may have chained a row on it. A value no attempt was given is the
+    operator's choice of the tail (after moving a folder with two rows aside
+    by hand), and is used, and joins the values a rerun repeats.
 
     Build 1 exits 1 when its checks block it, which is an outcome of the
     run; build 2 must pass.
@@ -3193,25 +3209,20 @@ def run_local_build(
     steps = runner.state()["steps"]
     recorded_1 = steps.get("local-build-1", {})
     recorded = steps.get(step, {})
-    # The value the run's last attempt was started with: a rerun repeats it.
-    last_start = next(
-        (
-            record
-            for record in (steps.get("local-build-2", {}), recorded_1)
-            if "logbook_prev_row_digest_given" in record
-        ),
-        None,
+    # Every value the run's attempts were started with: a rerun repeats one.
+    given = sorted(
+        {
+            value
+            for record in (recorded_1, steps.get("local-build-2", {}))
+            for value in record.get("logbook_prev_row_digests_given", ())
+        }
     )
-    deliberate = logbook_prev_row_digest is not None and (
-        last_start is None
-        or logbook_prev_row_digest != last_start["logbook_prev_row_digest_given"]
+    deliberate = (
+        logbook_prev_row_digest is not None and logbook_prev_row_digest not in given
     )
     chosen = logbook_prev_row_digest if deliberate else None
-    given = (
-        logbook_prev_row_digest
-        if deliberate or last_start is None
-        else last_start["logbook_prev_row_digest_given"]
-    )
+    if deliberate:
+        given = sorted({*given, logbook_prev_row_digest})
     if number == 1:
         recorded_date = recorded_1.get("review_date")
         if review_date and recorded_date and review_date != recorded_date:
@@ -3255,7 +3266,7 @@ def run_local_build(
         review_date=review_date,
         graph_store=str(graph_store),
         logbook_prev_row_digest=predecessor,
-        logbook_prev_row_digest_given=given,
+        logbook_prev_row_digests_given=given,
         gate_review_date=gate_review_date,
     )
     runner.run(
@@ -3305,6 +3316,34 @@ def signoff_problems(paths: CutPaths) -> list[str]:
     if report_sha256 != _sha256_or_none(paths.local_build(1) / LOCAL_GATE_REPORT_NAME):
         return ["the draft receipt was drafted from another build 1"]
     return _signoff_drafter().draft_receipt_problems(receipt, repo_root=REPO_ROOT)
+
+
+def hand_signed_problems(runner: Runner, hand_signed: Sequence[str]) -> list[str]:
+    """Why the checkout doesn't yet hold the hand-signed entries for build
+    1's hand-signed failures (empty: build 2 may run).
+
+    The drafter's receipt drafts none of them, so its check finds nothing
+    to wait for. The input-mass register's SHA-256 is recorded the first
+    time the run stops for the sign-off; until the checkout's register
+    differs from it, the sign-off PR hasn't signed the entries, and build 2
+    would fail the same check.
+    """
+
+    drafter = _signoff_drafter()
+    if drafter.INPUT_MASS_GATE not in hand_signed:
+        return []
+    register = Path(drafter.INPUT_MASS_REGISTER)
+    digest = _sha256_or_none(register)
+    recorded = runner.state()["steps"].get("local-signoff", {})
+    if "input_mass_register_sha256" not in recorded:
+        runner.record("local-signoff", input_mass_register_sha256=digest)
+        recorded = {"input_mass_register_sha256": digest}
+    if digest == recorded["input_mass_register_sha256"]:
+        return [
+            f"{register} is unchanged since build 1 stopped: the sign-off PR "
+            f"signs {drafter.INPUT_MASS_GATE}'s entries in it by hand"
+        ]
+    return []
 
 
 def run_local_signoff_verify(runner: Runner) -> None:
@@ -3514,6 +3553,8 @@ def local_command(
         # Build 2 already stood on the sign-off; its own check is recorded.
         build_2_done, _ = local_build_done(paths, 2)
         problems = [] if build_2_done else signoff_problems(paths)
+        if not build_2_done:
+            problems += hand_signed_problems(runner, hand_signed)
         if problems:
             print(
                 f"build 1 failed {', '.join(failing)}, which a sign-off can "
@@ -3697,9 +3738,9 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
             "the certification always chains on the build's own row. With "
             "local, build 1's predecessor when another dense attempt was "
             "recorded since (default: a new chain); every later attempt chains "
-            "on the run's last row, so repeating the value on a rerun changes "
-            "nothing, and another value names the last row after a folder with "
-            "two rows was moved aside by hand"
+            "on the run's last row, so a rerun that repeats a value any attempt "
+            "of the run was given changes nothing, and a new value names the "
+            "last row after a folder with two rows was moved aside by hand"
         ),
     )
     parser.add_argument(

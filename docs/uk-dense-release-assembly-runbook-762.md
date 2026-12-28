@@ -78,7 +78,10 @@ contract's `_UK_GATE_BATTERY_INPUT_MASS_EVIDENCE_SHA256` re-pin, it names
 them and exits 1: the solve has to change, and a new run builds again.
 Otherwise it prints the drafter's command for build 1, with
 `--out <run folder>/local-signoff`, names each hand-signed check the PR must
-sign, and exits 6. A person drafts and reviews
+sign, and exits 6. For `uk_input_mass_parity` it records the input-mass
+register's SHA-256 the first time it stops, and a rerun stops again with exit
+6 while the checkout's register is unchanged, since the drafter's receipt
+drafts none of its entries. A person drafts and reviews
 the sign-off and merges its PR (branched from build 1's commit and merged
 with a merge commit, as "The sign-off PR" says). Then, from a checkout of the
 sign-off's head (the PR's last commit, which the merge keeps in main's
@@ -112,11 +115,13 @@ build over it, and `--retry-local-build` moves it aside as
 Logbook row: the stopped attempt's row, if it wrote one into its
 `logbook-spool/`; else the predecessor the last attempt of that build was
 given; else, for build 2, build 1's row. `--logbook-prev-row-digest` names
-build 1's first predecessor; a rerun that repeats the value the run's last
-attempt was started with changes nothing. A folder holding two rows is
+build 1's first predecessor; a rerun that repeats a value any attempt of
+the run was started with changes nothing, since that attempt may have chained
+a row on it. A folder holding two rows is
 refused before anything moves: move it aside by hand and pass the last row
 as `--logbook-prev-row-digest`, which then names the next attempt's
-predecessor and is the value later reruns of the same command repeat. `--retry-spine` does the same for the spine.
+predecessor and joins the values later reruns of the same command may
+repeat. `--retry-spine` does the same for the spine.
 
 **Exit codes.**
 
