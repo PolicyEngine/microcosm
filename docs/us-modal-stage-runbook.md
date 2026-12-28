@@ -2544,8 +2544,8 @@ running attempt, and the new one refuses; a record that did not move
 belongs to a dead one, and the new attempt starts. A restart after
 preemption can therefore spend up to 4.5 more minutes. There is no
 override: a dead attempt stops blocking after one wait, and a running one
-must not be raced. From the commit of issue #2363's fix, an attempt writes its
-first record before it fetches and checks the plan's branch, so a second
+must not be raced. Since the fix for issue #2363, an attempt writes its first
+record before it fetches and checks the plan's branch, so a second
 launch finds the first at its lock check, waits 270 seconds and refuses. A
 launch from a checkout without that fix writes its record only after the
 branch check. The refused launch is still billed for its own branch check and
