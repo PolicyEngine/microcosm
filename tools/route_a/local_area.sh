@@ -88,11 +88,14 @@ LOCAL_EXIT=
 # its steps). An option the driver sets, or one that would keep the build from
 # being a release, is refused. Exits 64 on a setting it refuses.
 # Whether this run builds the local-area build: LOCAL_AREA=1 in a run that
-# builds, or in its dry run (--resolve). A probe or sample run ends before
-# the dense build's stages, so it reads no LOCAL_COMMIT and makes no
+# builds, or in its dry run (--resolve), whose build checks are not skipped.
+# A probe or sample run, and a run whose checks are skipped
+# (ROUTE_A_CHECKS=skip, which ends at its sparse build's record), end before
+# the dense build's stages, so they read no LOCAL_COMMIT and make no
 # worktree of it.
 local_area_builds() {
-  [ "$LOCAL_AREA" = 1 ] && { [ "$MODE" = run ] || [ "$MODE" = resolve ]; }
+  [ "$LOCAL_AREA" = 1 ] && { [ "$MODE" = run ] || [ "$MODE" = resolve ]; } \
+    && [ "${ROUTE_A_BUILD_CHECKS:-}" != skip ]
 }
 
 read_local_area_settings() {
@@ -185,7 +188,11 @@ check_local_commit() {  # $1 = full build sha, $2 = local-area ref; adds to COMM
     return
   fi
   if ! local_area_builds; then
-    COMMIT_NOTES+=("a $MODE run builds no local-area build, so LOCAL_COMMIT is not read")
+    if [ "$MODE" = probe ] || [ "$MODE" = sample ]; then
+      COMMIT_NOTES+=("a $MODE run builds no local-area build, so LOCAL_COMMIT is not read")
+    else
+      COMMIT_NOTES+=("a run whose build checks are skipped builds no local-area build, so LOCAL_COMMIT is not read")
+    fi
     return
   fi
   lfull=$(git -C "$MAIN" rev-parse --verify --quiet "$ref^{commit}") || {
@@ -443,7 +450,9 @@ run_dense_build_stages() {
   update_hand_off
   [ "$DENSE_UPLOADED" = 1 ] || fail "dense-upload accepted but $US_RELEASE_REPO's releases.json does not list the dense build $build"
   if [ "$DENSE_MADE_CURRENT" = 1 ]; then
-    LOCAL_STOPPED="the run stopped: $US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, so the sparse build is no longer its current build"
+    LOCAL_STOPPED="the run stopped: $US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, which its upload must never make it"
+    # MADE_CURRENT is the sparse build's (route_a.sh's section 8).
+    [ "${MADE_CURRENT:-0}" = 1 ] && LOCAL_STOPPED="$LOCAL_STOPPED, so the sparse build is no longer its current build"
     update_hand_off
     fail "$US_RELEASE_REPO's releases.json names the dense build $build the current build of $REL_RELEASE, which its upload should never make it (its report's promotion group was skipped): check which build should be current before anything reads the release"
   fi
@@ -471,10 +480,14 @@ keep_only_at_local_commit() {  # $1 = stage
 # refuse a kept release run whose options changed (release_ran): the steps
 # after it would otherwise run with the new settings on its output. A stage
 # that is to run records $2 as it starts; one kept from before the driver
-# recorded settings is kept.
+# recorded settings is kept. A kept stage is one the driver accepted, or one
+# the supervisor of a stopped driver finished (stage_kept).
 refuse_changed_local_settings() {  # $1 = stage, $2 = its settings
   local recorded
-  if stage_done "$1"; then
+  # A stage the supervisor of a stopped driver finished is kept as the
+  # driver's own is (run_stage accepts its result), so it is compared too.
+  wait_prior_supervisor "$1"
+  if stage_kept "$1" 0; then
     [ -f "$RUN/$1.settings" ] || return 0
     recorded=$(cat "$RUN/$1.settings") || fail "cannot read $RUN/$1.settings"
     [ "$recorded" = "$2" ] && return 0
@@ -627,7 +640,10 @@ EOF
   for step in $LOCAL_RELEASE_STEPS; do
     stage=local-$step
     keep_only_at_local_commit "$stage"
-    if [ "$step" = package ] && [ "$ROUTE_A_STAGING" = 1 ] && stage_done "$stage" \
+    # A package the supervisor of a stopped driver finished is kept as the
+    # driver's own is, so its staging setting is checked too.
+    wait_prior_supervisor "$stage"
+    if [ "$step" = package ] && [ "$ROUTE_A_STAGING" = 1 ] && stage_kept "$stage" 0 \
         && [ "$(cat "$RUN/local-package.staging" 2>/dev/null)" = 0 ]; then
       fail "local-package ran with ROUTE_A_STAGING=0, so it staged no run, and local-stage-bundle would stage its release folder under a run that holds none of the package's files: rerun with ROUTE_A_STAGING=0, or set aside $RUN/local-package-sup and the local-verify, local-stage-bundle and local-upload stages' to package again with staging"
     fi
@@ -637,8 +653,12 @@ EOF
     env_json=$BUILD_ENV
     if [ "$step" = package ]; then
       local_package_run_id choose
-      echo "$ROUTE_A_STAGING" > "$RUN/local-package.staging" \
-        || fail "could not record the package's staging setting in $RUN/local-package.staging"
+      # Recorded as package starts: a package an earlier supervisor finished
+      # keeps the setting it ran with.
+      if ! stage_kept "$stage" 0; then
+        echo "$ROUTE_A_STAGING" > "$RUN/local-package.staging" \
+          || fail "could not record the package's staging setting in $RUN/local-package.staging"
+      fi
       if [ "$ROUTE_A_STAGING" = 1 ]; then
         env_json="{\"PYTHONUNBUFFERED\": \"1\", \"MICROCOSM_TELEMETRY_RUN_ID\": \"$LOCAL_RUN_ID\"}"
       fi
@@ -752,12 +772,13 @@ record_dense_and_local_area() {  # $1 = the hand-off record
   "$PY" - "$1" "$DENSE_NOT_RUN" "$DENSE_VERDICT" "$DENSE_REPORT" "$DENSE_STAGED_RUN_ID" \
     "$DENSE_UPLOADED" "$DENSE_MADE_CURRENT" "$LOCAL_NOT_RUN" "$LOCAL_BUILD" "${LC:-$C}" \
     "$LOCAL_VERDICT" "$LOCAL_REPORT" "$LOCAL_STAGED_RUN_ID" "$LOCAL_UPLOADED" "$LOCAL_MADE_CURRENT" \
-    "$LOCAL_STOPPED" <<'EOF' \
+    "$LOCAL_STOPPED" "$US_LOCAL_RELEASE" "${RUN:-}/local-upload-sup/run.log" <<'EOF' \
     || fail "cannot add the dense and local-area builds to the hand-off record $1"
 import hashlib, json, sys
 (out, dense_not_run, dense_verdict, dense_report, dense_staged, dense_uploaded,
  dense_current, local_not_run, local_build, local_commit, local_verdict, local_report,
- local_staged, local_uploaded, local_current, stopped) = sys.argv[1:]
+ local_staged, local_uploaded, local_current, stopped, local_release,
+ upload_log) = sys.argv[1:]
 
 
 def report(path):
@@ -766,6 +787,32 @@ def report(path):
     with open(path, "rb") as handle:
         return {"path": path, "sha256": hashlib.sha256(handle.read()).hexdigest()}
 
+
+# What to do about the local-area build, as the national build's next
+# says for it; none while its stages have not ended, which stopped says.
+if stopped:
+    local_next = None
+elif local_not_run:
+    local_next = f"No local-area build: {local_not_run}."
+elif local_uploaded == "1" and local_current == "1":
+    local_next = (
+        f"The local-area build {local_build} is uploaded and is the current "
+        f"build of {local_release}."
+    )
+elif local_uploaded == "1":
+    local_next = (
+        f"The local-area build {local_build} is uploaded to {local_release} "
+        f"and is not its current build: its report, {local_report}, and the "
+        f"local-upload log, {upload_log}, say why."
+    )
+elif local_verdict:
+    local_next = (
+        f"The local-area build {local_build} was verified and not uploaded: "
+        "its report's build group failed, or it is no release candidate, and "
+        f"the report's blocking entries, in {local_report}, name the failures."
+    )
+else:
+    local_next = None
 
 with open(out, encoding="utf-8") as handle:
     done = json.load(handle)
@@ -792,6 +839,7 @@ done["local_area"] = {
     "made_current": local_current == "1",
     "not_run": local_not_run or None,
     "stopped": stopped or None,
+    "next": local_next,
 }
 with open(out, "w", encoding="utf-8") as handle:
     json.dump(done, handle, indent=1)

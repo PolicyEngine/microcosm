@@ -269,8 +269,9 @@ case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2;
 # every run that builds makes a sparse build of SPARSE_HOUSEHOLDS households
 # on the same base and compiled target frame, with the release tool's L0 and
 # refit arm (--l0-target-records), and certifies that build. The dense build
-# is the run's household file: it is neither probed nor certified, and
-# nothing publishes it.
+# is the run's household file: it is never probed, and with LOCAL_AREA=1 the
+# stages of local_area.sh certify, verify, stage and upload it, never made
+# current, as the local-area build's donor (tracker task 3.1 · 9).
 # SPARSE_MAX_WEIGHT_RATIO and SPARSE_TARGET_LOSS_MULTIPLIERS, when set, take
 # the place of the dense release's --max-weight-ratio and
 # --target-loss-multiplier options (the tool's cap is 5 without either): a
@@ -2091,7 +2092,8 @@ fi
 # it runs whether or not the dense build passed its release gates. From here
 # on RID, REL_OUT and REL_DIR name the sparse build, which the probe,
 # certification, the preflights and the hand-offs read; the dense build is
-# the run's household file, named beside it and never certified. ---
+# the run's household file, named beside it, which local_area.sh's stages
+# certify after the national hand-off. ---
 DENSE_RID=$RID
 DENSE_REL_OUT=$REL_OUT
 DENSE_REL_CKPT=$REL_CKPT
@@ -2271,7 +2273,7 @@ BUILD_FAILED_GATES=0
 if [ "$DENSE_BUILD_FAILED_GATES" = 1 ]; then
   log "dense build $DENSE_RID at $DENSE_REL_OUT failed its release gates (exit $DENSE_REL_RC); it is the run's household file, kept and not certified"
 else
-  log "dense build $DENSE_RID at $DENSE_REL_OUT: the run's household file, not certified"
+  log "dense build $DENSE_RID at $DENSE_REL_OUT: the run's household file; the local-area stages certify it after the national hand-off when LOCAL_AREA=1"
 fi
 if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
   REL_RELEASE=microcosm-us-2024-evidence

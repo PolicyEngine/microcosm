@@ -860,7 +860,9 @@ run or stopped before its upload, or null. `local_area` records the local-area b
 `build`, `local_commit`, `verdict`, `report`, `staged_run_id`, `uploaded`,
 `made_current`, `not_run`, why its stages did not run, or null, and
 `stopped`, null once both groups ended, or else which group had not
-finished, or the reviewed-fill check's report the run stopped for. After the
+finished, or the reviewed-fill check's report the run stopped for, and
+`next`, what to do about the local-area build once its stages ended (the
+hand-off's own `next` and `promote_command` stay the sparse build's). After the
 local-area build the exit code is the worse of the national build's and the
 local-area build's, each read as above, in the order 3, 4, 5, 0. A stop for
 a reviewed-fill ruling exits 6.
@@ -1126,7 +1128,7 @@ run are set aside (`<run>/dense-build.id`).
 The driver refuses, at its start, `LOCAL_STAGING_ARGS` and
 `LOCAL_RELEASE_ARGS` that carry an option it sets, or one that keeps the
 build from being a release: an `--allow-` option, `--max-households`, a
-`--sample-fraction` below 1, or the donor options, since staging records the
+`--sample-fraction` other than 1, or the donor options, since staging records the
 dense build's files. The commit check reads each local-area tool at the
 commit it runs at (the staging tool at `COMMIT`, the others at
 `LOCAL_COMMIT`) and blocks the run when its parser does not declare an

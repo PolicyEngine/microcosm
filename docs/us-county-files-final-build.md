@@ -12,7 +12,9 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 
 Route A runs this build itself after its national builds, unless
 `LOCAL_AREA=0`, with the run's own dense build, uploaded and never made
-current, as its donor: steps 1 to 3 as its `local-` stages, then
+current, as its donor: step 1, step 2's reviewed-fill check (not its county
+AGI support check, whose minimum-support moves materialize makes itself) and
+step 3 as its `local-` stages, then
 verification, staging and upload of the release ("The US local-area build"
 in [the driver's README](../tools/route_a/README.md#the-us-local-area-build)).
 This runbook is the same build by hand, on a national build a person picks.

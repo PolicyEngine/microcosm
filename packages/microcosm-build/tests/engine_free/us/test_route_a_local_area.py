@@ -652,6 +652,10 @@ def test_the_local_area_build_ends_in_verify_stage_and_upload(tmp_path: Path) ->
         "made_current": True,
         "not_run": None,
         "stopped": None,
+        "next": (
+            f"The local-area build {_LOCAL_BUILD} is uploaded and is the current "
+            "build of microcosm-us-2024-local."
+        ),
     }
 
 

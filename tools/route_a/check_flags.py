@@ -16,13 +16,14 @@ import sys
 from collections.abc import Iterable
 
 
-def option_constants(tree: ast.AST) -> dict[str, set[str]]:
-    """The names the source assigns an option string to, such as
-    host_resources' ``MAX_CORES_OPTION: Final = "--max-cores"``, each with
-    every option it is assigned (a name two modules assign differently has
-    both)."""
+def option_constants(tree: ast.Module) -> dict[str, set[str]]:
+    """The names the source assigns an option string to at its top level,
+    such as host_resources' ``MAX_CORES_OPTION: Final = "--max-cores"``,
+    each with every option it is assigned (a name two modules assign
+    differently has both). A name a function or class assigns is not read:
+    the same name can hold another option elsewhere."""
     constants: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
+    for node in tree.body:
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
@@ -49,7 +50,7 @@ def declared_flags(source: str, *, function: str | None = None) -> set[str]:
     With ``function``, only the ``add_argument`` calls inside that function
     count; a source without it declares nothing.
     """
-    tree: ast.AST = ast.parse(source)
+    tree = ast.parse(source)
     constants = option_constants(tree)
     if function is not None:
         scopes = [
