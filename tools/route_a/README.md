@@ -53,7 +53,8 @@ the packages' sources), changelog fragments and the standing register, is
 done by hand from a checkout of that commit; the driver certifies in the
 build's own worktree.
 
-The driver, `supervise.py`, `sample_series.py`, `check_flags.py`,
+The driver, `local_area.sh` (its dense build and local-area stages, which
+it sources), `supervise.py`, `sample_series.py`, `check_flags.py`,
 `check_registry_pins.py` and `with_hf_token.sh` live together here. The driver, supervisor and sampler
 originated in the off-repository Route A tooling. The release and certify
 stages enable staging telemetry by default; `ROUTE_A_STAGING=0` restores
@@ -112,6 +113,11 @@ All machine locations come from the settings file:
 | `SPARSE_HOUSEHOLDS` | The household count of the sparse build, a whole number above 0, passed to the sparse release as `--l0-target-records`. Required by a run that builds, `--certify`, `--rebuild` and `--resolve` included; `--sample` and `--probe` need none. Without it the driver stops before any stage. `RELEASE_EXTRA_ARGS` may not carry `--l0-target-records`, which would make the first release, the dense build of every household, a sparse one. |
 | `SPARSE_MAX_WEIGHT_RATIO` | Optional: a number above 1, passed to the sparse release as `--max-weight-ratio` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Unset, `RELEASE_EXTRA_ARGS`'s cap holds, or the release tool's default of 5. |
 | `SPARSE_TARGET_LOSS_MULTIPLIERS` | Optional: space-separated `NAME@PERIOD=MULTIPLIER` entries, each passed to the sparse release as `--target-loss-multiplier` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Each multiplier is a positive number, no name twice, and each name a row name of the dense build's calibration diagnostics, checked before the sparse release starts. |
+| `LOCAL_AREA` | `1`, the default, or `0`. At `1` a run that builds goes on after its sparse build's upload with the dense build's stages and the US local-area build (see "The US local-area build"); at `0` it ends after its national builds. |
+| `LOCAL_PUMA_LADDER` | The PUMA ladder (`us_puma_ladder_2020.npz`) both local-area tools read, an absolute path; required by a run that builds (and `--resolve`) when `LOCAL_AREA=1`, and checked with the run's other inputs at its start. |
+| `LOCAL_COMMIT` | Optional: the pushed commit the reviewed-fill check and the local-area tool's steps run at, in a worktree of their own; the build commit by default. The commit check holds it to the build commit's rule (on an origin branch, and reachable from `origin/main` unless `REQUIRE_ON_MAIN=0`), and requires that it descends from the build commit and that its `uv.lock` locks the same policyengine-us. The run directory stays `run-<build commit>`. Set it after a stop for a reviewed-fill ruling. |
+| `LOCAL_STAGING_ARGS` | `tools/build_us_acs_multispine_base.py`'s other options (the runbook's step 1), split into words as `RELEASE_EXTRA_ARGS` is. The driver sets `--base-h5`, `--donor-release-manifest`, `--puma-ladder`, `--out-h5` and `--summary`, and refuses them, `--source-manifest` and any `--allow-` option here. |
+| `LOCAL_RELEASE_ARGS` | `tools/build_us_acs_local_release.py`'s other options (the runbook's step 3), given to each of its steps. The driver sets `--stage`, `--staging-h5`, `--staging-summary`, `--checkpoint-dir`, `--ladder`, `--out-h5`, `--out`, `--feed`, `--feed-sha256`, `--donor-snap-take-up`, `--checks` (the build mode) and `--no-staging`, and refuses them and `--allow-dirty` here. |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
 the driver from a checkout of it: the driver loads itself and its helpers
@@ -618,6 +624,16 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | `probe-sample`, `probe` | With `--probe` only, on an accepted sparse build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
 | `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2, and 1 too with `ROUTE_A_CHECKS=report`, when it runs with `--checks report`. Certification is refused with `ROUTE_A_CHECKS=skip`, so it never runs then. |
 | `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), simulates a sample of the build in a throwaway `uv` environment with the build's model and policyengine-core versions (the stage passes the driver's `UV`, and the environment installs those packages from PyPI), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
+| `dense-certify` | With `LOCAL_AREA=1`, when the dense release stage exited 0 (and the build mode is not `skip`, which ends the run before): `certify` on the dense build, `<run>/release-out/<dense build ID>`, into `microcosm-us-2024-national`, with the same launcher and options. Requires exit 0 and the dense build's release manifest. Planned by the pool planner as `certify` is. |
+| `dense-verify` | `verify` on the dense build's release folder, with the base's, the dense release's and its certification's part files, and `--checks promotion=skip`, so its report's verdict is failed and the upload never makes it current. Accepts 0 and 1. No preflight runs on the dense build. |
+| `dense-stage-bundle` | Unless `ROUTE_A_STAGING=0`: `stage-bundle` on the dense build's release folder, under the dense release stage's telemetry run. Runs whatever the dense report says. |
+| `dense-upload` | When the dense report's build group passed, it is a release candidate and the preflights were not blocked: `upload` on the dense build's release folder. Never makes it current. |
+| `local-staging` | When the sparse build's report passed its build group (whatever its promotion group says) and `dense-upload` uploaded the dense build: `tools/build_us_acs_multispine_base.py --base-h5 <the dense build's H5, from its build record> --donor-release-manifest <the dense build's release manifest> --puma-ladder <LOCAL_PUMA_LADDER> --out-h5 <run>/local/acs_multispine_staging.h5 --summary <run>/local/acs_multispine_staging.summary.json` and `LOCAL_STAGING_ARGS`, at the build commit, online without the HF credential variables (it may fetch public donor files), with the runbook's peak limits (`POPULACE_ACS_POOL_PEAK_LIMIT_BYTES` and `POPULACE_STAGING_EXPORT_PEAK_LIMIT_BYTES`, 100000000000). Requires exit 0. |
+| `local-fills-check` | At `LOCAL_COMMIT`, offline without credentials: `tools/check_us_acs_local_reviewed_fills.py --staging-summary <that summary> --out <run>/local/reviewed_fills_precheck.json`. Exit 0 goes on. Exit 2 with only the register's refusals stops the run for a person's review with exit 6; exit 2 with a refusal of the staging itself stops it with exit 1. Either way the check runs again on the next run. |
+| `local-materialize`, `local-calibrate`, `local-qa`, `local-finalize`, `local-package` | At `LOCAL_COMMIT`: `tools/build_us_acs_local_release.py --stage <step> --staging-h5 ... --staging-summary ... --checkpoint-dir <run>/local/checkpoints --ladder <LOCAL_PUMA_LADDER> --out-h5 <run>/local/populace_us_2024_acs_local.h5 --checks <build mode>` and `LOCAL_RELEASE_ARGS`; materialize adds `--feed <FEED> --feed-sha256 <FEED_SHA> --donor-snap-take-up <the dense build's us_snap_state_take_up.json>`, package `--out <run>/local/out`. Every step but package runs offline without credentials. With `ROUTE_A_STAGING=1` package runs with the builder's token and `MICROCOSM_TELEMETRY_RUN_ID=<LOCAL_RUN_ID>`, and stages its run's files under that ID; with `ROUTE_A_STAGING=0` it runs as the others do, with `--no-staging`. Each requires exit 0. A stage that ran at another `LOCAL_COMMIT` runs again. |
+| `local-verify` | At `LOCAL_COMMIT`: `microcosm-verify-release-build <run>/local/out/releases/microcosm-us-2024-local --artifact-root <run>/local/out --part-results <run>/local/checkpoints/check_results.json --checks promotion=<promotion mode>`. Accepts 0 and 1. |
+| `local-stage-bundle` | Unless `ROUTE_A_STAGING=0`: `microcosm-stage-release-build` on that folder with `--run-id <LOCAL_RUN_ID>`, so the bundle and the package step's run share an ID. Requires exit 0. |
+| `local-upload` | When the local-area report's build group passed and it is a release candidate: `microcosm-publish-release-build` on that folder with `--repo-id policyengine/populace-us`, as `upload` does. Requires exit 0. |
 
 Both gate preflights and the publisher preflight remove the HF credential
 variables and Slack webhook variables, set `POPULACE_RELEASE_ENV=/dev/null` and
@@ -831,6 +847,16 @@ build, with `--forced-reason "<why>"` where the report does not allow it
 (the root README's "Releasing & alerts", and
 [automatic promotion](../../docs/automatic-promotion.md)).
 
+The `dense_build` entry also records its stages' results: its report's
+`verdict`, `report` (path and SHA-256), `staged_run_id`, `uploaded` and
+`made_current` (always false), each null or false when its stages did not
+run. `local_area` records the local-area build: `build`, `local_commit`,
+`verdict`, `report`, `staged_run_id`, `uploaded`, `made_current`, and
+`not_run`, why its stages did not run, or null. After the local-area build
+the exit code is the worse of the national build's and the local-area
+build's, each read as above, in the order 3, 4, 5, 0. A stop for a
+reviewed-fill ruling writes no hand-off file and exits 6.
+
 ## Published run's release argv
 
 The following preserves the argv order and values in the historical
@@ -1033,6 +1059,56 @@ cannot carry it.
 The L0+refit arm enforces both adult SSI recipient bands (18-64 and 65+), as
 the `--exact-k` arm does: the release tool no longer has the
 `--fence-ssi-adult-bands` option that let it ship misses of them.
+
+## The US local-area build
+
+With `LOCAL_AREA=1`, the default, a run that builds goes on after its sparse
+build's upload (tracker task 3.1 · 9). The stages are in `local_area.sh`,
+which `route_a.sh` sources; [the County Files runbook](../../docs/us-county-files-final-build.md)
+is the same build run by hand.
+
+1. The dense build, when its release stage exited 0: `dense-certify`,
+   `dense-verify` (promotion group skipped), `dense-stage-bundle` and, when
+   its report's build group passed as a release candidate's and the
+   preflights were not blocked, `dense-upload`, into
+   `microcosm-us-2024-national` without making it current. The dense build
+   is the local-area build's donor, and the local-area release names it as a
+   published build.
+2. The local-area build, when the sparse build's report passed its build
+   group, whatever its promotion group says, and `dense-upload` exited 0:
+   `local-staging` (R1) at the build commit, `local-fills-check`, then the
+   local-area tool's five steps, `local-verify`, `local-stage-bundle` and
+   `local-upload`, at `LOCAL_COMMIT`, all in `<run>/local`. The donor's
+   inherited limitations are measured at materialize, so a new dense build
+   needs no review.
+
+A fill the reviewed-fill register has no ruling for stops the run at
+`local-fills-check` with exit 6 and a log line, `REVIEW NEEDED`, naming the
+check's report (`<run>/local/reviewed_fills_precheck.json`), the register
+(`packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_reviewed_fill_consumers.yaml`)
+and section 3 of the runbook. Add the ruling, merge it, then rerun the
+driver on the same `RUN_ROOT` with `LOCAL_COMMIT` set to that pushed commit
+(and `COMMIT` unchanged): every finished stage is kept, and the check and
+the stages from `local-materialize` on run in `LOCAL_COMMIT`'s worktree. A
+refusal of the staging itself (a null in a never-default column, a staging
+made on another engine) fails the stage instead, with exit 1: the staging
+runs at the build commit, so only a run at a new `COMMIT` builds it again.
+
+The stages from `local-fills-check` on record the `LOCAL_COMMIT` they ran
+at (`<run>/<stage>.local_commit`), so a rerun at another `LOCAL_COMMIT` sets
+them aside and runs them again, from the check on; the staging is kept. The
+package step's telemetry run, `LOCAL_RUN_ID`
+(`us-acs-local-release-<build commit's first 12 characters>-<UTC time>`), is
+chosen when it first starts at a `LOCAL_COMMIT` and kept in
+`<run>/local-package.run_id`, and an earlier package's `<run>/local/out` is
+set aside before package runs again, since package refuses an existing
+release folder. When the dense build is built again under a new ID
+(`--rebuild` before certification), every `dense-` and `local-` stage, and
+`<run>/local`, is set aside (`<run>/dense-build.id`).
+
+Route A does not run the runbook's county AGI support check: materialize
+applies the same minimum-support moves and refuses the counties that check
+would name.
 
 ## Staging and the Build progress tab
 

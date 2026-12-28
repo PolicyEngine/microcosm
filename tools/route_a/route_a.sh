@@ -65,6 +65,11 @@ SUP=$SCRIPT_DIR/supervise.py
 STAGE_MEMORY=$SCRIPT_DIR/stage_memory.py
 SAMPLER=$SCRIPT_DIR/sample_series.py
 TOKEN_WRAPPER=$SCRIPT_DIR/with_hf_token.sh
+# The dense build's stages and the US local-area build after the national
+# builds (tracker task 3.1 · 9): functions and constants only. The lint
+# test checks it as a file of its own.
+# shellcheck source=/dev/null
+. "$SCRIPT_DIR/local_area.sh"
 GIB=1073741824
 
 MODE=run
@@ -375,6 +380,8 @@ if [ -n "$SPARSE_TARGET_LOSS_MULTIPLIERS" ]; then
   SPARSE_CHECKED=$(check_sparse_target_loss_multipliers "" "$SPARSE_TARGET_LOSS_MULTIPLIERS") || exit 64
   SPARSE_TARGET_LOSS_MULTIPLIERS=$(printf '%s\n' "$SPARSE_CHECKED" | sed -n 1p)
 fi
+# The US local-area build's settings (local_area.sh; tracker task 3.1 · 9).
+read_local_area_settings
 # uv sync takes the newest installed CPython unless told otherwise, and the
 # lock's torch wheels stop at cp314; a fresh worktree on 3.15 fails to sync.
 : "${UV_SYNC_PYTHON:=3.14}"
@@ -515,6 +522,7 @@ BUILT_FAILED_GATES_RC=3
 input_rows() {
   [ -n "${BASE_FROM_RUN:-}" ] || base_input_rows
   release_input_rows
+  local_area_input_rows
 }
 
 base_input_rows() {
@@ -710,7 +718,7 @@ check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry cla
        COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//"$nl"/ | }") ;;
   esac
 }
-check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
+check_commit() {  # $1 = build ref, $2 = preflight ref, $3 = local-area ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
   local ref=$1 pref=$2 full branches tok missing=
   COMMIT_BLOCKERS=(); COMMIT_NOTES=()
   full=$(git -C "$MAIN" rev-parse --verify --quiet "$ref^{commit}") || {
@@ -747,6 +755,8 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       COMMIT_NOTES+=("build commit $full is not on origin/main (REQUIRE_ON_MAIN=0: PR-tree receipt run)")
     fi
   fi
+  # LOCAL_COMMIT, where the local-area build continues (local_area.sh).
+  [ -z "${3:-}" ] || check_local_commit "$full" "$3"
   if git -C "$MAIN" show "$full:$FEED_PIN_REL" 2>/dev/null | grep -q "\"facts_sha256\": \"$FEED_SHA\""; then
     COMMIT_NOTES+=("us/chronicle_feed.json at $full pins facts_sha256 $FEED_SHA")
   else
@@ -1238,7 +1248,7 @@ if [ "$MODE" = resolve ]; then
   [ "$FETCH_OK" = 1 ] || { echo "git fetch origin failed" >&2; exit 1; }
   log "resolve: build ref $REF ($(git -C "$MAIN" rev-parse --short=12 "$REF" 2>/dev/null)), preflight ref $PREF"
   verify_inputs
-  check_commit "$REF" "$PREF"
+  check_commit "$REF" "$PREF" "${LOCAL_COMMIT:-$REF}"
   report_resolution "$REF"
   report_reference
   log "free disk $(( $(free_bytes) / GIB )) GiB; chain: $(grep -E '^[0-9-]{10} [0-9:]{8} ' "$CHAIN_LOG" | tail -1)"
@@ -1274,6 +1284,7 @@ fi
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
 C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMIT $COMMIT not found after git fetch origin"
 PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}") || fail "PREFLIGHT_COMMIT $PREFLIGHT_COMMIT not found"
+LC=$(git -C "$MAIN" rev-parse --verify --quiet "${LOCAL_COMMIT:-$C}^{commit}") || fail "LOCAL_COMMIT $LOCAL_COMMIT not found after git fetch origin"
 refuse_bad_release_args
 # Certifying an accepted build reads none of the raw inputs, which the build
 # verified when it ran, so they are not hashed again (microcosm#1585 item 11,
@@ -1300,7 +1311,7 @@ if [ "$CERTIFY_ONLY" = 1 ]; then
 else
   verify_inputs
 fi
-check_commit "$C" "$PC"
+check_commit "$C" "$PC" "$LC"
 report_resolution "$C"
 [ ${#INPUT_PROBLEMS[@]} = 0 ] || fail "input problems (see above)"
 [ ${#COMMIT_BLOCKERS[@]} = 0 ] || fail "commit blockers (see above)"
@@ -1370,6 +1381,7 @@ CROSSWALK_ACTUAL=$(sha_of "$W/$CROSSWALK_REL") || fail "could not read $W/$CROSS
 PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-us"))')
 [ -x "$W/.venv/bin/microcosm-publish-release-build" ] || fail "no microcosm-publish-release-build in $W/.venv"
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
+prepare_local_area_worktree
 # The pool planner plans every pooled stage this run will start, now, before
 # the first stage: the run is refused here when the planner refuses one
 # (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept, or an
@@ -1429,6 +1441,12 @@ if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] \
       && [ -f "$SPARSE_ACCEPTED_OUT/build_record.json" ]; then
     RUN_BUILD_RECORD=(--build-record "$SPARSE_ACCEPTED_OUT/build_record.json")
   fi
+fi
+# The dense build's certification (local_area.sh), at the batch size the
+# release args give, which both builds record.
+if [ "$MODE" = run ] && [ "${LOCAL_AREA:-0}" = 1 ] && [ "$ROUTE_A_BUILD_CHECKS" != skip ] \
+    && stage_will_start dense-certify 0; then
+  RUN_STAGES+=(dense-certify)
 fi
 RUN_PLANS=$("$PY" "$STAGE_MEMORY" --build-worktree "$W" check ${RUN_STAGES[@]+"${RUN_STAGES[@]}"} \
   --release-args="$RELEASE_EXTRA_ARGS" ${RUN_BUILD_RECORD[@]+"${RUN_BUILD_RECORD[@]}"} 2>&1) \
@@ -1498,7 +1516,7 @@ AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Op
 # planner plans them, at most the memory budget; 0 for any other stage.
 # Certification is planned at the batch size its build recorded.
 stage_memory_bytes() {  # $1 stage
-  if [ "$1" = certify ]; then
+  if [ "$1" = certify ] || [ "$1" = dense-certify ]; then
     "$PY" "$STAGE_MEMORY" --build-worktree "$W" admission "$1" --release-args="$RELEASE_EXTRA_ARGS" \
       --build-record "$REL_OUT/build_record.json"
   else
@@ -2420,7 +2438,15 @@ fi
 PUB_VERDICT=$(grep -E '^\{"valid"' "$RUN/publisher-preflight-sup/run.log" | tail -1)
 log "publisher --preflight-only: $PUB_VERDICT"
 
-# --- 9. Hand-off. Nothing was published. ---
+# --- 8a. The dense build and the US local-area build (tracker task 3.1 · 9;
+# local_area.sh): the dense build is certified, verified with its promotion
+# group skipped, staged and uploaded without being made current; once it is
+# uploaded, the local-area build reads it as its donor and ends in its own
+# verify, stage-bundle and upload stages. ---
+run_dense_build_stages
+run_local_area_stages
+
+# --- 9. Hand-off. ---
 STATE="done"; [ "$PF_BLOCKED" = 1 ] && STATE=blocked
 OUTF=$RUN_ROOT/ROUTE_A_DONE.json; [ "$STATE" = blocked ] && OUTF=$RUN_ROOT/ROUTE_A_BLOCKED.json
 PFB=BLOCKED; PFR=BLOCKED
@@ -2463,7 +2489,8 @@ json.dump({
     "publisher_preflight_only": pub,
     "publish_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--artifact-root", art]),
     "promote_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--promote"]),
-    # The run's household file: never probed, certified or published.
+    # The run's household file: never probed. The local_area.sh stages
+    # certify, verify, stage and upload it, and add their results here.
     "dense_build": {
         "release_id": dense_rid,
         "build_dir": dense_out,
@@ -2479,12 +2506,19 @@ json.dump({
     ),
 }, open(out, "w"), indent=1)
 EOF
+record_dense_and_local_area "$OUTF"
+# The national outcome, then the local-area build's: the run exits with the
+# worse of them, in the order 3, 4, 5, 0 (local_area.sh).
 if [ "$STATE" = blocked ]; then
   log "ROUTE A BLOCKED: base and release candidate built, release-gate preflight needs the new-lineage mode; nothing published"
-  exit 4
-fi
-if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
-  log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, certified at the evidence tier, its failures owned, and checked by both preflights; nothing published (Max's call)"
+  NATIONAL_EXIT=4
 else
-  log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, passed the release tool's gates and both preflights; nothing published (Max's call)"
+  if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
+    log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, certified at the evidence tier, its failures owned, and checked by both preflights; nothing published (Max's call)"
+  else
+    log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, passed the release tool's gates and both preflights; nothing published (Max's call)"
+  fi
+  NATIONAL_EXIT=0
 fi
+log_local_area_outcome
+exit "$(worse_exit_code "$NATIONAL_EXIT" "$LOCAL_EXIT")"

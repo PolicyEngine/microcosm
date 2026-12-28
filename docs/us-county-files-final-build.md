@@ -10,6 +10,13 @@ no `--allow-default-donor-column`, and a published donor manifest.
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
 
+Route A runs this build itself after its national builds, unless
+`LOCAL_AREA=0`, with the run's own dense build, uploaded and never made
+current, as its donor: steps 1 to 3 as its `local-` stages, then
+verification, staging and upload of the release ("The US local-area build"
+in [the driver's README](../tools/route_a/README.md#the-us-local-area-build)).
+This runbook is the same build by hand, on a national build a person picks.
+
 ## 1. Host and checkout
 
 - Memory: 128 GiB. Peaks on the 5 December build, on the national built at
@@ -110,6 +117,14 @@ national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
   refuses the staging without it, and finalize does again. R1 and
   materialize do not need it, so for another national donor they can run
   while its evidence is reviewed.
+
+In a Route A run the reviewed-fill check runs before materialize, at
+`LOCAL_COMMIT`. A fill the register has no ruling for stops the run with
+exit 6, naming the check's report: add the ruling to
+`packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_reviewed_fill_consumers.yaml`,
+merge it, and rerun the driver on the same `RUN_ROOT` with `LOCAL_COMMIT`
+set to that pushed commit. The run keeps every finished stage and runs the
+check, and the steps from materialize on, at that commit.
 
 ### The donor's lineage review
 
