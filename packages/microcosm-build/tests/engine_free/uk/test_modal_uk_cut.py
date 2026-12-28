@@ -407,7 +407,9 @@ def test_a_deliberate_run_launches_in_any_environment(monkeypatch, environment):
     with pytest.raises(SystemExit) as ended:
         module.main("a" * 40, "t", run=True)
     assert ended.value.code == 0
-    assert launched == [("a" * 40, "t", False, [])]
+    # The build gets the launch's --checks values (none here) in place of
+    # the retired publish switch (tracker task 3.1 · 6).
+    assert launched == [("a" * 40, "t", [], [])]
 
 
 def test_the_container_attaches_the_launchers_secrets_without_the_opt_in(monkeypatch):
@@ -904,7 +906,7 @@ def test_the_way_to_go_on_says_to_launch_in_the_same_environment(
     )
     if assembled:
         paths.release_dir.mkdir(parents=True)
-    text = _how_to_go_on(module)(tmp_path, commit, "t", publish=False)
+    text = _how_to_go_on(module)(tmp_path, commit, "t")
     # Modal refuses an --env after the file name.
     advice = (
         "If you launched with --env, add the same --env to the launch below, "

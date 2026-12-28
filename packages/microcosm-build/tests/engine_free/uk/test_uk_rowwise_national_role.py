@@ -554,10 +554,13 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
     assert manifest["releasable"] is False
     assert manifest["release_posture"]["calibration_seam_gates_passed"] is True
     assert manifest["release_posture"]["shippable_by"] == "tools/certify_build.py"
-    assert manifest["staged_dataset"]["status"] == "skipped"
+    # A finished attempt stages no bundle of its own: the UK driver's stage
+    # step stages it with its verification report (tracker task 3.1 · 6).
+    assert "staged_dataset" not in manifest
     assert manifest["staging_delivery"] == record["staging_delivery"]
     assert manifest["graph"]["readback"]["passed"] is True
-    _sums_verify(out)
+    # Only staging the bundle writes its sums file.
+    assert not (out / "build" / "sha256sums.txt").exists()
 
     bundle = validate_v2_bundle(out / "build" / "staging", run_id)
     run_manifest = bundle["run_manifest"]
@@ -576,14 +579,14 @@ def test_uk_national_role_builds_through_the_graph_and_stages_locally(
         "release_check_evaluation",
         "candidate_h5_creation",
         "build_record_creation",
-        "dataset_staging",
         "complete",
     } <= stage_ids
+    assert "dataset_staging" not in stage_ids
+    # The run lists no diagnostics of its own: staging the bundle attached
+    # the fit summary, and the driver's staged bundle now carries the build's
+    # diagnostics under a run ID of its own (tracker task 3.1 · 6).
     artifacts = out / "build" / "staging" / "runs" / run_id / "artifacts"
-    fit_summary = json.loads((artifacts / "fit_summary.json").read_text())
-    assert fit_summary["build_kind"] == "uk_national_calibrated_candidate"
-    assert fit_summary["fit_by_family"]["local"] == {}
-    assert "dwp_universal_credit" in fit_summary["fit_by_family"]["national"]
+    assert not (artifacts / "fit_summary.json").exists()
 
     rows = load_spool_rows(out / "build" / "logbook-spool")
     assert len(rows) == 1
@@ -808,9 +811,12 @@ def test_uk_national_role_records_doctrine_overrides(monkeypatch, tmp_path):
     assert operations["configuration"]["doctrine"]["target_loss_cap"] == 4.0
 
 
-def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
+def test_uk_national_role_publishes_telemetry_and_leaves_the_bundle_to_the_driver(
     monkeypatch, tmp_path
 ):
+    """A finished national build publishes its staging run's files and
+    stages no bundle of its own: the UK driver's stage step stages the build
+    folder with its verification report (tracker task 3.1 · 6)."""
     pytest.importorskip("tables")
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
@@ -833,8 +839,6 @@ def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
             "progress.json",
             "events.ndjson",
             "calibration_progress.json",
-            "artifacts/fit_summary.json",
-            "artifacts/staged_dataset.json",
         )
     )
     remote_progress = json.loads(
@@ -852,26 +856,23 @@ def test_uk_national_role_publishes_telemetry_and_the_bundle_to_the_hub(
     assert delivery["upload_successes"] == delivery["upload_attempts"] > 0
     assert delivery["last_error_code"] is None
 
-    assert len(hub.commits) == 1
-    commit = hub.commits[0]
-    assert commit["repo_id"] == UK_STAGING_REPOSITORY
-    expected = {Path(entry["path"]).name for entry in manifest["outputs"].values()} | {
-        builder.MANIFEST_FILENAME,
-        "staged_manifest.json",
-        "sha256sums.txt",
-    }
-    assert commit["paths"] == sorted(f"staged/{run_id}/{name}" for name in expected)
-    assert "microcosm_uk_2024_25.h5" in expected and "build_record.json" in expected
-    staged = manifest["staged_dataset"]
-    assert staged["status"] == "uploaded"
-    assert staged["repository"] == UK_STAGING_REPOSITORY
-    assert staged["prefix"] == f"staged/{run_id}"
-    remote_h5 = hub.files[
-        (UK_STAGING_REPOSITORY, f"staged/{run_id}/microcosm_uk_2024_25.h5")
-    ]
-    assert remote_h5 == (out / "artifacts" / "microcosm_uk_2024_25.h5").read_bytes()
+    assert hub.commits == []
+    assert uk_staging_paths(hub, "staged") == []
+    assert "staged_dataset" not in manifest
     record = json.loads((out / "build_record.json").read_text())
     assert record["staging_delivery"] == delivery
+
+
+def _as_an_earlier_commit_built_it(monkeypatch) -> None:
+    """Make the build stage every finished national attempt itself, as
+    builds of commits before tracker task 3.1 · 6 did, for the re-stage
+    command's handling of such a build's own hand-over."""
+
+    from microcosm.build.uk_runtime import full_build_cli
+
+    monkeypatch.setattr(
+        full_build_cli, "_national_attempt_stages_its_own_bundle", lambda outcome: True
+    )
 
 
 def test_uk_national_role_leaves_a_build_record_the_emitter_did_not_copy(
@@ -880,8 +881,11 @@ def test_uk_national_role_leaves_a_build_record_the_emitter_did_not_copy(
     """The build record is a bundle file: when the emitter will upload it
     from disk, it keeps its handed-over bytes, without the final staging
     receipt, and the manifest keeps the digest of those bytes; the manifest,
-    which the emitter copied, still gains the delivery records."""
+    which the emitter copied, still gains the delivery records. The build
+    stages its own bundle as an earlier commit's build did; a build now
+    does so only for an attempt its checks stopped."""
     pytest.importorskip("tables")
+    _as_an_earlier_commit_built_it(monkeypatch)
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
     hub = candidate._FakeHub()
@@ -907,9 +911,12 @@ def test_uk_national_role_leaves_a_build_record_the_emitter_did_not_copy(
 
 
 def _national_build(monkeypatch, tmp_path, hub, *extra, **client_options):
-    """A remote national build; returns its builder and output directory.
+    """A remote national build that staged its own bundle, as builds of
+    commits before tracker task 3.1 · 6 did; returns its builder and output
+    directory.
 
     ``extra`` are more of the build's arguments."""
+    _as_an_earlier_commit_built_it(monkeypatch)
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
     share_fake_hub(monkeypatch, hub, **client_options)
@@ -2067,9 +2074,7 @@ def test_uk_national_role_records_an_evaluation_error_without_failing(
     assert "the comparison with the reference failed" in capsys.readouterr().err
 
 
-def test_uk_national_role_evaluates_after_staging_the_bundle(
-    monkeypatch, tmp_path, capsys
-):
+def test_uk_national_role_evaluates_before_it_completes(monkeypatch, tmp_path, capsys):
     pytest.importorskip("tables")
     builder = candidate._load_builder_module()
     input_h5, _registry, _artifact, _pin = _national_inputs(monkeypatch, tmp_path)
@@ -2101,12 +2106,8 @@ def test_uk_national_role_evaluates_after_staging_the_bundle(
     assert manifest["outputs"]["score_receipt"]["sha256"] == _sha(
         out / "build" / "score_vs_reference.json"
     )
-    # The receipt is listed in the local sums beside the record and manifest.
-    _sums_verify(out)
-    assert any(
-        line.endswith("  score_vs_reference.json")
-        for line in (out / "build" / "sha256sums.txt").read_text().splitlines()
-    )
+    # Only staging the bundle writes its sums file, so none lists the receipt.
+    assert not (out / "build" / "sha256sums.txt").exists()
     bundle = validate_v2_bundle(out / "build" / "staging", run_id)
     assert bundle["progress"]["status"] == "completed"
     events = [
@@ -2118,9 +2119,10 @@ def test_uk_national_role_evaluates_after_staging_the_bundle(
         ("reference_evaluation", "started"),
         ("reference_evaluation", "completed"),
     ]
-    # The evaluation ran after the bundle was staged, before completion.
+    # The evaluation ran before completion; a finished attempt stages no
+    # bundle of its own (tracker task 3.1 · 6).
     stage_ids = [event["stage_id"] for event in bundle["events"]]
-    assert stage_ids.index("dataset_staging") < stage_ids.index("reference_evaluation")
+    assert "dataset_staging" not in stage_ids
     assert stage_ids.index("reference_evaluation") < stage_ids.index("complete")
     artifacts = out / "build" / "staging" / "runs" / run_id / "artifacts"
     staged_receipt = json.loads((artifacts / "score_vs_reference.json").read_text())

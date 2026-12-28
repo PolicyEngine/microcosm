@@ -4252,6 +4252,20 @@ def _execute_national_build(
     return 0
 
 
+def _national_attempt_stages_its_own_bundle(outcome: RunOutcome) -> bool:
+    """Whether a national attempt with ``outcome`` stages its own bundle.
+
+    Only an attempt its checks stopped does (tracker task 3.1 · 6): a finished
+    attempt is staged once, by the UK driver's ``stage`` step, with its
+    verification report. Builds of earlier commits staged every finished
+    attempt themselves; the re-stage command
+    (``tools/stage_uk_rowwise_candidate.py``) still reads those builds' own
+    hand-overs.
+    """
+
+    return outcome is RunOutcome.BLOCKED
+
+
 def _close_national_attempt(
     args: argparse.Namespace,
     attempt: dict,
@@ -4293,7 +4307,7 @@ def _close_national_attempt(
         append_phase(state, "published")
         args._gate_report = record["gate_report"]
         staged: StagedBundleHandOver | None = None
-        if classified.outcome is RunOutcome.BLOCKED:
+        if _national_attempt_stages_its_own_bundle(classified.outcome):
             staged = stage_dataset(
                 args,
                 manifest=manifest,

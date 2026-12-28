@@ -837,7 +837,9 @@ def _release_start(
         "LOG": str(run.parent / "route_a.log"),
         "RELEASE_PENDING": pending,
         "ROUTE_A_DRY_RUN": dry_run,
-        "ROUTE_A_CHECKS": "enforce",
+        # The build mode the driver reads from ROUTE_A_CHECKS before this
+        # section runs (tracker task 3.1 · 6).
+        "ROUTE_A_BUILD_CHECKS": "enforce",
         "BUILT_FAILED_GATES_RC": "3",
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()

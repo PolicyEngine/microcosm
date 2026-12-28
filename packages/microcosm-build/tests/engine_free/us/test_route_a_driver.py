@@ -2681,8 +2681,9 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
     tmp_path: Path,
 ) -> None:
     """Every build is certified at its commit later, so check_commit checks
-    the certification tool and parser whatever the tier, and with no flag to
-    check (review of #1681), and the dry-run and probe tools when they run."""
+    the certification tool and parser (review of #1681), whose parser must
+    declare --checks, which every certification is given (tracker task
+    3.1 · 6), and the dry-run and probe tools when they run."""
 
     # run_driver_settings runs a copy of the driver from tmp_path, its
     # SCRIPT_DIR, so the flag checker the checks call goes beside it.
@@ -2699,7 +2700,7 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
         assert result.returncode == 0, result.stderr.decode()
         return result.stdout.decode().splitlines()
 
-    release = "def _certify_parser():\n    pass\n"
+    release = "def _certify_parser():\n    parser.add_argument('--checks')\n"
     complete = {
         "tools/certify_build.py": "",
         "tools/build_us_fiscal_refresh_release.py": release,
@@ -2727,6 +2728,20 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
     assert any(
         line.startswith("BLOCKER") and "certification parser at" in line
         for line in no_parser
+    )
+    without_checks = lines(
+        {
+            **complete,
+            "tools/build_us_fiscal_refresh_release.py": (
+                "def _certify_parser():\n    pass\n"
+            ),
+        }
+    )
+    assert any(
+        line.startswith("BLOCKER")
+        and "certification parser at" in line
+        and "(--checks)" in line
+        for line in without_checks
     )
     without_dry_run = {
         key: value

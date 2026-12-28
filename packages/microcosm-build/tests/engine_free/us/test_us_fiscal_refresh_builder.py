@@ -22171,7 +22171,9 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     A build has no tier: no branch of _main() (the build body under the #563
     telemetry wrapper) tests --evidence-release, and no owner is resolved
     there. In certification, every 'Release gates failed' raise must be
-    conditioned on the certified tier (the conversion sites), the all-green
+    conditioned on the certified tier in enforce mode (the conversion sites:
+    report mode records the failures and certifies the build, tracker task
+    3.1 · 6), the all-green
     evidence refusal must sit before the manifest write, and _build_manifests
     must receive the owned failure record."""
     import ast
@@ -22215,7 +22217,20 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     # and each of its release-gate raises is a conversion site.
     certify_fn = _builder_function(builder, "_certify_us_build")
     parents = _parents(certify_fn)
-    certified_guard_tests = {"not args.evidence_release"}
+    certified_guard_tests = {
+        ast.unparse(ast.parse("not args.evidence_release and not report_mode").body[0])
+    }
+    # Report mode is certification's --checks report, and never the evidence
+    # tier's.
+    [report_mode_assignment] = [
+        node
+        for node in ast.walk(certify_fn)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "report_mode"
+    ]
+    assert ast.unparse(report_mode_assignment.value) == (
+        "certification.checks == 'report' and (not args.evidence_release)"
+    )
     certify_raises = [
         node
         for node in ast.walk(certify_fn)
