@@ -1322,8 +1322,19 @@ def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
     )
     with pytest.raises(plan_lib.PlanError, match="does not match the plan"):
         app._run_stage(base_plan_data())
-    # Refused before an attempt was recorded: nothing charged, nothing staged.
-    assert not (tmp_path / "runs").exists()
+    # Refused after the attempt's first record and before staging: the record
+    # is finished, so nothing is charged, and nothing was staged.
+    run_dir = tmp_path / "runs" / plan_lib.parse_plan(base_plan_data()).run_id
+    records = [
+        json.loads(record_path.read_text())
+        for record_path in (run_dir / "attempts").glob("*.json")
+    ]
+    assert [(item["outcome"], item["finished"]) for item in records] == [
+        ("refused", True)
+    ]
+    assert "image clone does not match the plan" in records[0]["note"]
+    assert not (run_dir / "state").exists()
+    assert not (run_dir / "receipts").exists()
 
 
 def test_the_clone_is_unverified_when_its_commit_pins_another_facts_file(
