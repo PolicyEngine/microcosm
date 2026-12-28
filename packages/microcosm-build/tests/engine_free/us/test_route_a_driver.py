@@ -3879,6 +3879,8 @@ def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
         rel_out,
         {
             "SPARSE_BUILT_HOUSEHOLDS": "57240",
+            "SPARSE_KEPT_HOUSEHOLDS": "57198",
+            "SPARSE_SIZE": "57240 households asked for, 57198 kept",
             "DENSE_RID": _DENSE_RID,
             "DENSE_REL_OUT": str(dense_out),
             "DENSE_BUILD_FAILED_GATES": "1",
@@ -3889,6 +3891,7 @@ def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
     hand_off = json.loads((root / "ROUTE_A_DONE.json").read_text())
     assert hand_off["release_build"] == "sparse"
     assert hand_off["sparse_households"] == 57240
+    assert hand_off["sparse_households_kept"] == 57198
     assert hand_off["release_id"] == "sparse-1"
     assert hand_off["build"] == "sparse-1"
     assert hand_off["release_dir"] == str(

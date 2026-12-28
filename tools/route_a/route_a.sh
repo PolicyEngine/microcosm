@@ -289,6 +289,15 @@ elif [ "$MODE" = run ] || [ "$MODE" = resolve ]; then
   echo "set SPARSE_HOUSEHOLDS in $ROUTE_A_ENV: the household count of the sparse national build every run makes after its dense one, and certifies" >&2
   exit 64
 fi
+# The first release is the dense build, of every household; a household count
+# in its arguments would make it a sparse build named as the dense one.
+for word in $RELEASE_EXTRA_ARGS; do
+  case "$word" in
+    --l0-target-records|--l0-target-records=*)
+      echo "RELEASE_EXTRA_ARGS may not carry --l0-target-records: the first release is the dense build, of every household; SPARSE_HOUSEHOLDS sets the sparse build's count" >&2
+      exit 64 ;;
+  esac
+done
 if [ -n "$SPARSE_MAX_WEIGHT_RATIO" ]; then
   if ! [[ $SPARSE_MAX_WEIGHT_RATIO =~ ^[0-9]+([.][0-9]+)?$ ]] \
       || ! awk -v ratio="$SPARSE_MAX_WEIGHT_RATIO" 'BEGIN { exit !(ratio + 0 > 1) }'; then
@@ -1637,7 +1646,8 @@ if [ "$REBUILD" = 1 ]; then
   # the one the dense release compiles or keeps now.
   for sparse_frame in "$RUN"/sparse-*-checkpoints/target_frame_checkpoint.h5; do
     if [ -e "$sparse_frame" ]; then
-      mv "$sparse_frame" "$sparse_frame.$aside"
+      mv "$sparse_frame" "$sparse_frame.$aside" \
+        || fail "--rebuild: could not set aside $sparse_frame, the earlier dense release's target frame; set aside so far:${set_aside:- nothing}"
       set_aside="$set_aside ${sparse_frame#"$RUN"/}"
     fi
   done
@@ -2106,7 +2116,8 @@ if [ "$MODE" != probe ]; then
         || fail "cannot digest the sparse release settings"
       if { stage_done sparse-release-dry-run || result_accepted "$RUN/sparse-release-dry-run-sup" "0 2" >/dev/null; } \
           && [ "$(cat "$RUN/sparse-release-dry-run.key" 2>/dev/null)" != "$SPARSE_DRY_KEY" ]; then
-        mv "$RUN/sparse-release-dry-run-sup" "$RUN/sparse-release-dry-run-sup.stale-$(date +%s)"
+        mv "$RUN/sparse-release-dry-run-sup" "$RUN/sparse-release-dry-run-sup.stale-$(date +%s)" \
+          || fail "could not set aside $RUN/sparse-release-dry-run-sup, which checked other sparse release settings"
         log "sparse-release-dry-run: the sparse release settings changed since it ran; dry-running them again"
       fi
       if ! stage_done sparse-release-dry-run; then
@@ -2145,20 +2156,30 @@ if [ "$MODE" != probe ]; then
     done
     # Every earlier supervisor is waited for before anything moves, so a run
     # stopped while it waits leaves the earlier sparse build's stages
-    # together, and the next run sets them aside as this one would.
+    # together, and the next run sets them aside as this one would. A move
+    # that fails stops the run before the new settings are recorded, so the
+    # next run still finds the earlier build made for other settings.
     for stage in $SPARSE_SET_ASIDE_STAGES; do wait_prior_supervisor "$stage"; done
     set_aside=
     for stage in $SPARSE_SET_ASIDE_STAGES; do
       if [ -e "$RUN/$stage-sup" ]; then
-        mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
+        mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside" \
+          || fail "could not set aside $RUN/$stage-sup, which read the earlier sparse build; set aside so far:${set_aside:- nothing}"
+        set_aside="$set_aside $stage-sup"
       fi
     done
-    if [ -e "$RUN/probe" ]; then mv "$RUN/probe" "$RUN/probe.$aside"; set_aside="$set_aside probe"; fi
+    if [ -e "$RUN/probe" ]; then
+      mv "$RUN/probe" "$RUN/probe.$aside" \
+        || fail "could not set aside $RUN/probe, which read the earlier sparse build; set aside so far:${set_aside:- nothing}"
+      set_aside="$set_aside probe"
+    fi
     for hand_off in ROUTE_A_BUILT.json ROUTE_A_DONE.json ROUTE_A_BLOCKED.json; do
       if [ -e "$RUN_ROOT/$hand_off" ] \
           && "$PY" -I -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).get("build_commit") != sys.argv[2])' \
             "$RUN_ROOT/$hand_off" "$C" 2>/dev/null; then
-        mv "$RUN_ROOT/$hand_off" "$RUN/$hand_off.$aside"; set_aside="$set_aside $hand_off"
+        mv "$RUN_ROOT/$hand_off" "$RUN/$hand_off.$aside" \
+          || fail "could not set aside $RUN_ROOT/$hand_off, which names the earlier sparse build; set aside so far:${set_aside:- nothing}"
+        set_aside="$set_aside $hand_off"
       fi
     done
     if [ "$SPARSE_STALE" = 1 ]; then
@@ -2192,6 +2213,19 @@ REL_OUT=$(accepted_release_id sparse-release --out) || fail "cannot read the spa
 SPARSE_BUILT_HOUSEHOLDS=$(accepted_release_id sparse-release --l0-target-records) \
   || fail "cannot read the sparse build's household count from sparse-release-sup/COMMAND.json"
 [ -f "$REL_OUT/build_record.json" ] || fail "sparse release accepted but $REL_OUT/build_record.json is missing"
+# The count asked for is a target: the release tool's search can end at
+# another, and no check compares them. The build record names the households
+# its H5 holds (manifest.default_dataset.n_exported_households).
+SPARSE_KEPT_HOUSEHOLDS=$("$PY" -I -c '
+import json, sys
+record = json.load(open(sys.argv[1]))
+count = ((record.get("manifest") or {}).get("default_dataset") or {}).get("n_exported_households")
+print("" if count is None else int(count))' "$REL_OUT/build_record.json" 2>/dev/null) || SPARSE_KEPT_HOUSEHOLDS=
+if [ -n "$SPARSE_KEPT_HOUSEHOLDS" ]; then
+  SPARSE_SIZE="$SPARSE_BUILT_HOUSEHOLDS households asked for, $SPARSE_KEPT_HOUSEHOLDS kept"
+else
+  SPARSE_SIZE="$SPARSE_BUILT_HOUSEHOLDS households asked for; its build record names no count kept"
+fi
 REL_RC=$(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\) .*/\1/p' "$RUN/sparse-release-sup/ACCEPTED")
 BUILD_FAILED_GATES=0
 [ "$REL_RC" = "$BUILT_FAILED_GATES_RC" ] && BUILD_FAILED_GATES=1
@@ -2244,11 +2278,11 @@ if [ "$ROUTE_A_CERTIFY" != 1 ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_BUILT.json" "$C" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_OUT" \
     "$(if [ "$ROUTE_A_CHECKS" = skip ]; then echo "not run (ROUTE_A_CHECKS=skip)"; else cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED; fi)" \
     "$BUILD_FAILED_GATES" "$(cat "$RUN/sparse-release-dry-run.result" 2>/dev/null || dry_run_outcome sparse-release-dry-run)" \
-    "${BASE_FROM_RUN:-}" "$SPARSE_BUILT_HOUSEHOLDS" \
+    "${BASE_FROM_RUN:-}" "$SPARSE_BUILT_HOUSEHOLDS" "$SPARSE_KEPT_HOUSEHOLDS" \
     "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" <<'EOF'
 import json, sys
 (out, commit, peus, base_h5, base_sha, rid, rel_out, pfb, failed, dry, base_from_run, households,
- dense_rid, dense_out, dense_failed, dense_dry) = sys.argv[1:]
+ kept, dense_rid, dense_out, dense_failed, dense_dry) = sys.argv[1:]
 failed = failed == "1"
 json.dump({
     "state": "built",
@@ -2259,10 +2293,12 @@ json.dump({
     "base_h5": base_h5,
     "base_sha256": base_sha,
     "base_from_run": base_from_run or None,
-    # The build certification reads: the sparse build, of sparse_households
-    # households, on the dense build's base and target frame.
+    # The build certification reads: the sparse build, on the dense build's
+    # base and target frame. sparse_households is the count asked for;
+    # sparse_households_kept the count its build record says its H5 holds.
     "release_build": "sparse",
     "sparse_households": int(households),
+    "sparse_households_kept": int(kept) if kept else None,
     "release_id": rid,
     "build_dir": rel_out,
     "build_record": rel_out + "/build_record.json",
@@ -2299,14 +2335,14 @@ json.dump({
 }, open(out, "w"), indent=1)
 EOF
   if [ "$BUILD_FAILED_GATES" = 1 ]; then
-    log "ROUTE A BUILT, RELEASE GATES FAILED: sparse build $RID ($SPARSE_BUILT_HOUSEHOLDS households) at $REL_OUT, from the dense build $DENSE_RID; kept; certifiable only at the evidence tier; nothing published"
+    log "ROUTE A BUILT, RELEASE GATES FAILED: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; kept; certifiable only at the evidence tier; nothing published"
     exit 3
   fi
   if [ "$PF_BLOCKED" = 1 ]; then
-    log "ROUTE A BUILT, BLOCKED: sparse build $RID ($SPARSE_BUILT_HOUSEHOLDS households) at $REL_OUT, from the dense build $DENSE_RID; the release-gate preflight needs the new-lineage mode; not certified; nothing published"
+    log "ROUTE A BUILT, BLOCKED: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; the release-gate preflight needs the new-lineage mode; not certified; nothing published"
     exit 4
   fi
-  log "ROUTE A BUILT: sparse build $RID ($SPARSE_BUILT_HOUSEHOLDS households) at $REL_OUT, from the dense build $DENSE_RID; not certified (rerun with --probe to probe it, --certify to certify it); nothing published"
+  log "ROUTE A BUILT: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; not certified (rerun with --probe to probe it, --certify to certify it); nothing published"
   exit 0
 fi
 if [ "$BUILD_FAILED_GATES" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" != evidence ]; then
@@ -2376,10 +2412,10 @@ if [ "$PF_BLOCKED" = 0 ]; then
 fi
 "$PY" - "$OUTF" "$STATE" "$C" "$PC" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_DIR" "$REL_OUT/artifacts" \
   "$PFB" "$PFR" "$PUB_VERDICT" "$ROUTE_A_CERTIFY_TIER" "${BASE_FROM_RUN:-}" "$SPARSE_BUILT_HOUSEHOLDS" \
-  "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" <<'EOF'
+  "$SPARSE_KEPT_HOUSEHOLDS" "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" <<'EOF'
 import json, os, shlex, sys
 (out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr, pub, tier, base_from_run,
- households, dense_rid, dense_out, dense_failed, dense_dry) = sys.argv[1:]
+ households, kept, dense_rid, dense_out, dense_failed, dense_dry) = sys.argv[1:]
 # The build certification published: the build ID, with an -evidence- segment
 # at the evidence tier (microcosm#1585 item 11).
 published = json.load(open(os.path.join(rel_dir, "release_manifest.json"))).get("build")
@@ -2393,10 +2429,12 @@ json.dump({
     "base_h5": base_h5,
     "base_sha256": base_sha,
     "base_from_run": base_from_run or None,
-    # The certified build: the sparse build, of sparse_households households,
-    # on the dense build's base and target frame.
+    # The certified build: the sparse build, on the dense build's base and
+    # target frame. sparse_households is the count asked for;
+    # sparse_households_kept the count its build record says its H5 holds.
     "release_build": "sparse",
     "sparse_households": int(households),
+    "sparse_households_kept": int(kept) if kept else None,
     "release_id": rid,
     "tier": tier,
     "release": release,
@@ -2429,7 +2467,7 @@ if [ "$STATE" = blocked ]; then
   exit 4
 fi
 if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
-  log "ROUTE A DONE: release candidate $RID, the sparse build of $SPARSE_BUILT_HOUSEHOLDS households from the dense build $DENSE_RID, certified at the evidence tier, its failures owned, and checked by both preflights; nothing published (Max's call)"
+  log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, certified at the evidence tier, its failures owned, and checked by both preflights; nothing published (Max's call)"
 else
-  log "ROUTE A DONE: release candidate $RID, the sparse build of $SPARSE_BUILT_HOUSEHOLDS households from the dense build $DENSE_RID, passed the release tool's gates and both preflights; nothing published (Max's call)"
+  log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, passed the release tool's gates and both preflights; nothing published (Max's call)"
 fi

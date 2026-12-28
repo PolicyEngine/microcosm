@@ -109,7 +109,7 @@ All machine locations come from the settings file:
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
 | `ROUTE_A_CHECKS` | How the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The `release-dry-run` stage runs only at `enforce`. At `report` the `preflight-base` and `preflight-release` stages run with `--checks report` and also accept exit 1; at `skip` neither runs, and `--certify` is refused. At `report`, `--certify` is refused at the certified tier (`ROUTE_A_CERTIFY_TIER=certified`, the default): the build's checks, or its base's, may have failed without stopping it, so only the evidence tier certifies it. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
 | `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
-| `SPARSE_HOUSEHOLDS` | The household count of the sparse build, a whole number above 0, passed to the sparse release as `--l0-target-records`. Required by a run that builds, `--certify`, `--rebuild` and `--resolve` included; `--sample` and `--probe` need none. Without it the driver stops before any stage. |
+| `SPARSE_HOUSEHOLDS` | The household count of the sparse build, a whole number above 0, passed to the sparse release as `--l0-target-records`. Required by a run that builds, `--certify`, `--rebuild` and `--resolve` included; `--sample` and `--probe` need none. Without it the driver stops before any stage. `RELEASE_EXTRA_ARGS` may not carry `--l0-target-records`, which would make the first release, the dense build of every household, a sparse one. |
 | `SPARSE_MAX_WEIGHT_RATIO` | Optional: a number above 1, passed to the sparse release as `--max-weight-ratio` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Unset, `RELEASE_EXTRA_ARGS`'s cap holds, or the release tool's default of 5. |
 | `SPARSE_TARGET_LOSS_MULTIPLIERS` | Optional: space-separated `NAME@PERIOD=MULTIPLIER` entries, each passed to the sparse release as `--target-loss-multiplier` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Each multiplier is a positive number, no name twice, and each name a row name of the dense build's calibration diagnostics, checked before the sparse release starts. |
 
@@ -809,8 +809,10 @@ sparse settings sets only the sparse build aside (see "The sparse national
 build"). With
 `PRUNE_BASE_CHECKPOINTS=1`, base `*.frame.h5` files are removed after hashing the
 finished H5. A run without `--certify` ends with `ROUTE_A_BUILT.json`, which
-records the sparse build (`release_build: "sparse"`, `sparse_households`), its
-directory and record, whether its release gates failed, its dry run and the
+records the sparse build (`release_build: "sparse"`; `sparse_households`,
+the count asked for, and `sparse_households_kept`, the count its build
+record says its H5 holds, `manifest.default_dataset.n_exported_households`,
+or `null` when the record names none), its directory and record, whether its release gates failed, its dry run and the
 base preflight's verdict, names the dense build under `dense_build` (its ID,
 directory, record, whether its release gates failed and its dry run), and
 says how to certify the sparse build. A failed
@@ -819,8 +821,8 @@ never the build. Once certification is accepted the driver removes
 `ROUTE_A_BUILT.json`, and the hand-off file written at the end
 (`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) records the tier, the release
 and the published build ID, the candidate paths and preflight verdicts, the
-sparse build as the release build (`release_build`, `sparse_households`)
-and the dense build under `dense_build`, as `ROUTE_A_BUILT.json` does, plus
+sparse build as the release build (`release_build`, `sparse_households`,
+`sparse_households_kept`) and the dense build under `dense_build`, as `ROUTE_A_BUILT.json` does, plus
 two manual commands the driver never runs: `publish_command` publishes the
 build through the emitter into its folder of the release certification chose,
 and `promote_command` then makes it that release's current build (the root
@@ -1014,6 +1016,8 @@ count within 5%, in at most 10 selection solves, or the search ends at the
 closest count it reached; the refit then calibrates the households kept. The
 release takes the count the search ends at: the 5% band is where the search
 stops early, not a gate, and certification judges the fit, not the count.
+So the hand-offs and the driver's last log message give both counts, the one
+asked for and the one kept.
 `default_dataset.l0_budget_search` in the build's `build_record.json` lists
 each penalty tried and the households it kept, and its `stopped_on` says why
 the search stopped. Under mass conservation and a weight cap of c, the kept
