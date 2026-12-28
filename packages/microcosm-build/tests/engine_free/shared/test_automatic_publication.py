@@ -683,20 +683,44 @@ def test_a_promoted_report_whose_digests_differ_is_refused(
 # --- Review round 2 ---------------------------------------------------------
 
 
-def test_promoting_the_current_build_again_says_it_is_current(
+def test_promoting_the_current_build_again_needs_no_reason(
     tmp_path, monkeypatch
 ) -> None:
-    """The rule stays (task 3.1 · 6 relaxes it); the refusal says what is
-    true: the build is current already."""
+    """A build ``releases.json`` names as current already is promoted again
+    without ``--forced-reason``, naming its report and itself as the current
+    build it expects, so a person can resend the ``releases-record`` of a
+    build whose record the collector didn't accept (task 3.1 · 6). The
+    emitter finds ``releases.json`` unchanged and commits nothing."""
     client = _promote(tmp_path, monkeypatch, current=BUILD)
+    report = tmp_path / RELEASE / "verification_report.json"
 
-    with pytest.raises(ValueError) as refusal:
+    outcome = release_publication.promote_build(
+        REPOSITORY, RELEASE, BUILD, client=client
+    )
+
+    (promotion,) = client.release_requests
+    assert promotion.expected_current_build == BUILD
+    assert promotion.verification_report_sha256 == _sha256(report.read_bytes())
+    assert promotion.forced_reason is None
+    assert outcome.current and outcome.succeeded
+
+
+@pytest.mark.parametrize(
+    "verification",
+    [{"promotion": "failed"}, {"waived": "promotion"}, {"release_candidate": False}],
+    ids=["failed_promotion_group", "waived_outcome", "not_a_release_candidate"],
+)
+def test_promoting_the_current_build_again_keeps_the_report_s_other_rules(
+    tmp_path, monkeypatch, verification
+) -> None:
+    """Only the compared-current-build rule is relaxed for a build that is
+    current already: a report that didn't pass, lists a waived outcome or is
+    not a release candidate's still needs a reason."""
+    client = _promote(tmp_path, monkeypatch, current=BUILD, **verification)
+
+    with pytest.raises(ValueError, match="--forced-reason"):
         release_publication.promote_build(REPOSITORY, RELEASE, BUILD, client=client)
 
-    assert f"build {BUILD} is already the current build of {RELEASE}" in str(
-        refusal.value
-    )
-    assert "is now" not in str(refusal.value)
     assert client.release_requests == []
 
 
@@ -955,6 +979,86 @@ def test_a_promotion_whose_passed_comparison_names_no_current_build_is_refused(
 
     assert "us_national_current_build_comparison" in str(refusal.value)
     assert client.release_requests == []
+
+
+def _remove_the_comparison(check_results: dict[str, Any]) -> None:
+    """Drop the promotion part's comparison outcome, and its stage once it
+    holds no other outcome."""
+    for part in check_results["parts"]:
+        for stage in part["stages"]:
+            stage["outcomes"] = [
+                outcome
+                for outcome in stage["outcomes"]
+                if not outcome["entry"].endswith("_current_build_comparison")
+            ]
+        part["stages"] = [stage for stage in part["stages"] if stage["outcomes"]]
+
+
+def _mark_the_comparison_not_applicable(check_results: dict[str, Any]) -> None:
+    """Mark the comparison outcome ``not_applicable``, which the model
+    allows only with a reason and no details."""
+    for part in check_results["parts"]:
+        for stage in part["stages"]:
+            for outcome in stage["outcomes"]:
+                if outcome["entry"].endswith("_current_build_comparison"):
+                    outcome["status"] = "not_applicable"
+                    outcome["reason"] = "the comparison does not apply"
+                    outcome["details"] = {}
+
+
+#: Promotion checks that ran, but whose comparison with the current build
+#: says nothing: no outcome, or one marked ``not_applicable``.
+_COMPARISONS_THAT_SAY_NOTHING = pytest.mark.parametrize(
+    "edit",
+    [_remove_the_comparison, _mark_the_comparison_not_applicable],
+    ids=["no_comparison", "not_applicable"],
+)
+
+
+@_COMPARISONS_THAT_SAY_NOTHING
+def test_an_upload_whose_promotion_part_has_no_comparison_is_refused(
+    tmp_path, monkeypatch, edit
+) -> None:
+    """With ``releases.json`` naming no current build, such a report would
+    otherwise read as compared with no current build and make the build
+    current (task 3.1 · 6)."""
+    release_dir = _publish(tmp_path, monkeypatch, current=None)
+    verify_folder(release_dir, compared_current_build=CURRENT)
+    edit_check_results(release_dir, edit)
+    client = _client(BUILD)
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.publish_release_build(release_dir, client=client)
+
+    assert "_current_build_comparison" in str(refusal.value)
+    assert "verify the build again" in str(refusal.value)
+    assert client.release_requests == []
+
+
+@_COMPARISONS_THAT_SAY_NOTHING
+def test_a_promotion_whose_promotion_part_has_no_comparison_is_refused(
+    tmp_path, monkeypatch, edit
+) -> None:
+    client = _promote(tmp_path, monkeypatch, current=None, edit=edit)
+
+    with pytest.raises(ValueError) as refusal:
+        release_publication.promote_build(
+            REPOSITORY, RELEASE, BUILD, client=client, forced_reason=REASON
+        )
+
+    assert "_current_build_comparison" in str(refusal.value)
+    assert client.release_requests == []
+
+
+def test_a_skipped_promotion_part_needs_no_comparison(tmp_path, monkeypatch) -> None:
+    """A promotion part whose mode is ``skip`` records no outcome: the build
+    is uploaded without becoming current, as before."""
+    release_dir = _publish(tmp_path, monkeypatch, current=None)
+    verify_folder(release_dir, compared_current_build=CURRENT, promotion="skipped")
+
+    reason = _uploaded_only(release_dir, _client(None))
+
+    assert "promotion group" in reason
 
 
 # --- The current build each change expects ---------------------------------
