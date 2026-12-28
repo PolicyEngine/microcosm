@@ -38,7 +38,7 @@ three kinds of input, registered under `orrery/` in a dataset bundle or by
 name in a failed build's evidence bundle. The hand-over names the build for
 the collector (see [UK staging operations](uk-staging-operations.md#staged-datasets)),
 so the emitter submits the inputs as one `orrery-inputs` submission once the
-bundle's Hugging Face commit lands.
+bundle's Hugging Face commit lands. This is unchanged since microcosm#1590.
 
 A finished UK local-area build (the dense release,
 `microcosm-uk-2024-25-dense`) doesn't stage its own bundle: an attempt its
@@ -54,7 +54,7 @@ file name names. The `stage` step (`microcosm-stage-release-build`) hands them
 to the emitter with those roles, and the hand-over names the release and the
 build, so the emitter submits them as one `orrery-inputs` submission. They are
 also uploaded with the build's folder into the UK release repository, which
-is private. The build's other graph files stay in its build folder. This is unchanged since microcosm#1590.
+is private. The build's other graph files stay in its build folder.
 Every emitter a build or the re-stage command starts has its collector
 submissions on (`telemetry_emitter.COLLECTOR_SUBMISSIONS`, from emitter
 0.15.0), and the build waits for the collector to accept the bundle's
