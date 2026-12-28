@@ -1103,30 +1103,45 @@ GiB is billed as it is used, at about $0.024 a GiB an hour.
 **Time and price.** The build took about 11.6 hours on a Mac: 2 hours 14
 minutes for the dense spine (9 December 2026), 8 hours 32 minutes for the
 first build and 50 minutes for the second (19 December). Modal took 2.2 to 3.9
-times a Mac's time on US stages (microcosm#1645), so expect 26 to 45 hours on
-Modal. A launch runs the build for at most 23.5 hours. The dense spine and the
-first build take 10.8 hours on the Mac, so 23.7 to 42 hours on Modal, more
-than one launch even at 2.2 times: expect two launches before the review and
-one after it, and more when a stopped first build starts again. A run whose
-first build needs no review takes one launch fewer. The container costs $4.20
-an hour at Modal's list prices, at most $100.82 for one launch: expect $107 to
-$190, and at most $302 for three whole launches. A first build that the time
-limit or `modal app stop` ends is paid for again when it starts again. The
-plan prints the container's figures.
+times a Mac's time on US stages (microcosm#1645), so expect 26 to 45 hours of
+work on Modal. A launch runs the build for at most 23.5 hours. The dense spine
+and the first build take 10.8 hours on the Mac, so 23.7 to 42 hours on Modal,
+more than one launch even at 2.2 times: expect two launches before the review
+and one after it. A launch that goes on reuses the steps the build finished,
+which the run folder's graph store keeps, but not a solve that was stopped,
+which starts again from its beginning. Above about 2.9 times the Mac's time,
+the dense spine and the solve can't both end in the first launch. A solve
+stopped when it starts, as the next section says, loses little; one the time
+limit cuts off loses up to 15 hours, $62, at 3.9 times. At 3.9 times the
+second launch also has only about an hour left after its solve, so the first
+build needs a third launch before the review: four launches in all. A run
+whose first build needs no review takes one launch fewer. The container costs
+$4.20 an hour at Modal's list prices, at most $100.82 for one launch: expect
+$107 to $190, about $250 with a solve the time limit cut off, and at most $403
+for four whole launches. The plan prints the container's figures.
 
 **The solve has to end within one launch.** The first build's solve is its
 longest step: 5 hours 45 minutes on the Mac, so 12.7 to 22.4 hours on Modal.
 A solve can't be saved halfway: one that the time limit stops starts again
 from its beginning at the next launch. If Modal is more than 4.1 times slower
-than the Mac, the solve can't end within a launch's 23.5 hours at all. About
-half an hour after the solve starts, read its pace from the run's record in
-the telemetry collector: each forwarded `calibration_epoch` event gives the
-epoch the solve has reached (`epoch`) of its total (`epochs`), with the
-event's time. If at that pace the solve would end after this launch's 23.5
-hours, stop the app (`modal app stop <app ID>`) and launch again with
+than the Mac, the solve can't end within a launch's 23.5 hours at all. Check
+twice, from the run's record in the telemetry collector, whose forwarded
+`calibration_epoch` events give the epoch the solve has reached (`epoch`) of
+its total (`epochs`), with each event's time:
+
+1. When the solve starts (its first `calibration_epoch` event), divide the
+   dense spine's hours on Modal by its 2.23 hours on the Mac. If 5.75 hours
+   times that is more than the hours left in this launch, stop then.
+2. About half an hour later, if at the solve's pace it would end after this
+   launch's 23.5 hours, stop then.
+
+To stop, stop the app (`modal app stop <app ID>`) and launch again with
 `--retry-local-build`, and with this launch's `--checks` and
 `--gate-review-date`. The next launch starts the first build again at once,
-so its solve has nearly all of that launch's 23.5 hours.
+reusing the steps it finished, so its solve has nearly all of that launch's
+23.5 hours. Modal saves the volume every few seconds while the build runs,
+and again when the container shuts down (Modal's guide to volumes), so the
+stop keeps those steps. No run of this build has shown it yet.
 
 **When a launch reaches its time limit.** The container prints the launch that
 goes on, as for the national build. It keeps this launch's `--checks` and
@@ -1163,11 +1178,15 @@ stops again with exit 6, its `not yet:` sentences say why, such as a draft
 missing from the volume or one drafted from another first build. Until its
 second build starts, the waiting run takes over every later local-area launch
 of its label at a descendant of its first build's commit. To give it up
-instead, launch the next build with another `--label`.
+instead, launch the next build with another `--label`. That message's own
+drafter command names the container's folders (`/work/cuts/...`): use the
+printed one above.
 
 1. Copy the first build to a folder outside every git checkout: the drafter
    refuses to write into one, and nothing built from the survey files may be
-   committed.
+   committed. After a later stop, skip this step if you copied this first
+   build before and it hasn't run again since. If it has, delete your copy
+   first: `modal volume get` refuses to write over files already there.
 2. Draft the review in a checkout of the first build's commit, which the
    printed text names: the drafter refuses a checkout whose `uk/checks.json`
    differs from the first build's. Commit its patch on a branch from that
@@ -1181,7 +1200,8 @@ instead, launch the next build with another `--label`.
    `main`'s history. Launch at that head commit, the sign-off's head, not at
    the merge commit: the second build reuses the first build's solve, which
    other changes merged since could invalidate. Give the review date you gave
-   the drafter or another in the range the draft printed, and the first
+   the drafter or another in the range the draft printed, not later than
+   today in UTC, which the build and the launch refuse, and the first
    launch's `--checks`: the printed launch keeps them. The build goes on in
    the first build's run folder: of the label's folders, the one whose name
    ends in its first build's commit, whose first build stopped for the

@@ -968,11 +968,15 @@ def after_review_stop(
             "The build's own message, earlier in the container's log (modal app "
             "logs <app ID>), names the checks that failed, those the sign-off "
             "PR signs by hand, and why a later launch stopped again (not yet: "
-            "...). Until its second build starts, this run takes over every "
+            "...). Its drafter command names the container's folders: use the "
+            "one in step 2. Until its second build starts, this run takes over every "
             "later local-area launch of this label at a descendant of its "
             "first build's commit; to give it up instead, launch the next "
             "build with another --label.",
-            "1. Copy the first build to your machine, outside every git checkout:",
+            "1. Copy the first build to your machine, outside every git checkout "
+            "(skip this step if you copied this first build after an earlier "
+            "stop and it hasn't run again since; delete your copy first if it "
+            "has, since modal volume get refuses to write over files already there):",
             f"  mkdir -p {review}",
             f"  modal volume get {VOLUME_NAME} {on_volume}/{BUILD_1_FOLDER} {review}",
             "2. In a checkout of the first build's commit, "
@@ -991,7 +995,8 @@ def after_review_stop(
             "head commit in main's history. Then launch again at that head "
             "commit, the sign-off's head, not at the merge commit, with the "
             "review date you gave the drafter, or another in the range the "
-            "draft printed:",
+            "draft printed and not later than today (UTC), which the build "
+            "refuses:",
             f"  {launch}",
         ]
     )
@@ -1200,10 +1205,12 @@ def plan(commit: str, label: str, *, build: str) -> list[str]:
 
 
 def _review_date(given: str) -> None:
-    """Refuse a ``--gate-review-date`` that is not a date as YYYY-MM-DD."""
+    """Refuse a ``--gate-review-date`` that is not a date as YYYY-MM-DD, or
+    that is later than today's date in the container, which is UTC: the
+    build refuses a review date that hasn't come yet."""
 
     try:
-        date.fromisoformat(given)
+        review_date = date.fromisoformat(given)
     except ValueError:
         given_is_a_date = False
     else:
@@ -1212,6 +1219,12 @@ def _review_date(given: str) -> None:
         raise SystemExit(
             f"--gate-review-date must be a date as YYYY-MM-DD, not {given!r}; "
             "nothing was built."
+        )
+    today = datetime.now(UTC).date()
+    if review_date > today:
+        raise SystemExit(
+            f"--gate-review-date {given} is later than today ({today}, UTC), "
+            "which the build refuses; nothing was built."
         )
 
 
