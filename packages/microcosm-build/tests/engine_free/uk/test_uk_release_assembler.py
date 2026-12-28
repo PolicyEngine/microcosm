@@ -848,6 +848,16 @@ def test_assembled_release_has_the_release_contract_golden_shape(
 _ORRERY_EVIDENCE_INDEX = "execution.evidence.json"
 
 
+def _orrery_input_key(name: str) -> str:
+    """The release manifest's key for the Orrery input in file ``name``."""
+
+    if name == "graph.schema.json":
+        return "orrery_schema"
+    if name == "graph.execution.json":
+        return "orrery_execution_overlay"
+    return "orrery_upstream_" + name.removeprefix("upstream-").removesuffix(".json")
+
+
 def _register_orrery_inputs(assembler_inputs) -> dict[str, bytes]:
     """Write a finished build's Orrery files beside its candidate manifest
     and register each under orrery/, as the graph step does
@@ -903,10 +913,10 @@ def test_a_finished_build_lists_its_orrery_inputs(
     listed = {
         key: entry
         for key, entry in manifest["artifacts"].items()
-        if key.startswith("orrery/")
+        if entry["kind"] == "orrery_input"
     }
     assert listed == {
-        f"orrery/{name}": {
+        _orrery_input_key(name): {
             "kind": "orrery_input",
             "path": name,
             "repo_id": driver._REPO_ID,
@@ -964,6 +974,7 @@ def test_a_build_without_orrery_inputs_lists_none(assembler_inputs, capsys) -> N
         ("another_candidate", "candidate bytes vs the candidate manifest"),
         ("changed_bytes", "graph.schema.json has SHA-256"),
         ("missing_file", "graph.execution.json, which the candidate manifest"),
+        ("misnamed_upstream", "is not named for its SHA-256"),
     ],
 )
 def test_assemble_refuses_a_candidate_manifest_that_is_not_this_build_s(
@@ -978,6 +989,15 @@ def test_assemble_refuses_a_candidate_manifest_that_is_not_this_build_s(
         manifest["outputs"]["dataset"]["sha256"] = "0" * 64
     elif change == "changed_bytes":
         (manifest_path.parent / "graph.schema.json").write_bytes(b"{}\n")
+    elif change == "misnamed_upstream":
+        body = b'{"upstream": "misnamed"}\n'
+        name = f"upstream-{'0' * 64}.json"
+        (manifest_path.parent / name).write_bytes(body)
+        manifest["outputs"][f"orrery/{name}"] = {
+            "path": f"/published/build/{name}",
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "bytes": len(body),
+        }
     else:
         (manifest_path.parent / "graph.execution.json").unlink()
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
