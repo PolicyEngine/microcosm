@@ -351,6 +351,14 @@ def _run_check(
         ({"ROUTE_A_CERTIFY": "1"}, ["base", *DENSE, *SPARSE, "certify"]),
         # A sample run makes no sparse build.
         ({"MODE": "sample"}, DENSE),
+        # A run that goes on into the local-area build certifies the dense
+        # build too (tracker task 3.1 · 9), unless its build mode is skip.
+        ({"LOCAL_AREA": "1"}, ["base", *DENSE, *SPARSE, "certify", "dense-certify"]),
+        (
+            {"LOCAL_AREA": "1", "ROUTE_A_BUILD_CHECKS": "skip"},
+            ["base", "release", "sparse-release"],
+        ),
+        ({"LOCAL_AREA": "1", "MODE": "sample"}, DENSE),
     ],
 )
 def test_the_driver_plans_every_pooled_stage_the_run_will_start(

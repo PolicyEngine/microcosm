@@ -3819,13 +3819,18 @@ def _hand_off_section(
         "PUB_VERDICT": '{"valid": true}',
         "ROUTE_A_CERTIFY_TIER": "certified",
         "LOG": str(run_root / "route_a.log"),
+        # The local-area build is off (tracker task 3.1 · 9): the hand-off
+        # still records the dense build's stages and the local-area build
+        # as not run.
+        "LOCAL_AREA": "0",
         **dense,
     }
     helpers = source[source.index("log() {") : source.index("free_bytes() {")]
     script = "set -u\n" + "".join(
         f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
     )
-    script += helpers + source[start:]
+    script += helpers + f". {shlex.quote(str(ROUTE_A_TOOLS / 'local_area.sh'))}\n"
+    script += source[start:]
     result = subprocess.run(
         ["bash", "-c", script], capture_output=True, text=True, timeout=30
     )
@@ -3903,7 +3908,16 @@ def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
         "build_record": f"{dense_out}/build_record.json",
         "release_gates_failed": True,
         "release_dry_run": "returncode=2 2026-12-27 10:00:00",
+        # Its certification, verification, staging and upload did not run
+        # (tracker task 3.1 · 9), so they record no result.
+        "verdict": None,
+        "report": None,
+        "staged_run_id": None,
+        "uploaded": False,
+        "made_current": False,
     }
+    assert hand_off["local_area"]["build"] is None
+    assert hand_off["local_area"]["uploaded"] is False
 
 
 def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
