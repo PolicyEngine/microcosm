@@ -12,8 +12,10 @@ median time and a sha256 of those five columns::
     uv run --no-sync python tools/measure_acs_relationship_columns.py --households 200000 --seed 0 --repeats 3
 
 Run it on two commits with the same arguments: equal digests mean the two
-commits' functions return the same five columns, with the same names, dtypes
-and values in the same row order. The 21 December 2026 measurement of the
+commits' functions return the same dtype and the same values, row by row, in
+each of the five columns. The digest reads the five columns by name, so it
+does not cover their order in the returned table or the table's other columns
+and index; ``test_us_acs_relationship_columns.py`` compares whole tables. The 21 December 2026 measurement of the
 per-household loop that microcosm#2428 replaced took 82.5 s of CPU time for
 200,000 households of this mix:
 
@@ -51,6 +53,8 @@ RELATIONSHIP_COLUMNS = ("A_MARITL", "A_SPOUSE", "PEPAR1", "PEPAR2", "A_EXPRRP")
 GROUP_QUARTERS_SHARE = 0.03
 SPOUSE_SHARE = 0.5
 MAX_HOUSEHOLD_SIZE = 5
+#: Written out, not read from ``acs_pums``, so that the command also runs with
+#: the module of a commit from before microcosm#2428, which lacks the constant.
 GROUP_QUARTERS_RELATIONSHIPS = np.array([37, 38], dtype=np.int64)
 
 #: Codes of household members other than the reference person and a spouse,
@@ -118,7 +122,7 @@ def synthetic_person_table(household_count: int, seed: int) -> pd.DataFrame:
 
 
 def relationship_columns_digest(result: pd.DataFrame) -> str:
-    """sha256 of the five columns' names, dtypes and values, in row order."""
+    """sha256 of each of the five columns' name, dtype and values, in row order."""
 
     digest = hashlib.sha256()
     for column in RELATIONSHIP_COLUMNS:

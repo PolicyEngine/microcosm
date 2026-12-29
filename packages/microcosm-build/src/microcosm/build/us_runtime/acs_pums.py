@@ -634,9 +634,9 @@ def _with_structural_columns(person: pd.DataFrame) -> pd.DataFrame:
     refused = wrong_reference_count | several_spouses | unmarried_spouse_pair
     if refused.any():
         household = int(np.argmax(refused))
-        # Iterating the labels yields Python scalars, as groupby's keys are, so
-        # an ID prints as 7, not np.int64(7).
-        household_id = next(iter(household_labels[household : household + 1]))
+        household_id = next(
+            iter(_groupby_keys(household_labels)[household : household + 1])
+        )
         if wrong_reference_count[household]:
             raise ValueError(
                 "ACS housing-unit household must contain exactly one "
@@ -690,6 +690,21 @@ def _with_structural_columns(person: pd.DataFrame) -> pd.DataFrame:
     result["PEPAR2"] = np.where(is_child, row_spouse_line, 0).astype(np.int64)
     result["A_EXPRRP"] = cps_relationship.astype(np.int64)
     return result
+
+
+def _groupby_keys(labels: pd.Index) -> pd.Index:
+    """``pd.factorize``'s labels as ``groupby`` gives them as keys.
+
+    For labels of object dtype, groupby infers a numeric or Boolean dtype when
+    every label allows one. Iterating an index of a NumPy dtype yields Python
+    scalars, so a household ID prints as 7, not np.int64(7).
+    """
+
+    if labels.dtype == object:
+        inferred = pd.Index(labels.tolist())
+        if inferred.dtype.kind in "iufb":
+            return inferred
+    return labels
 
 
 def _code_lookup(codes: dict[int, int]) -> np.ndarray:
