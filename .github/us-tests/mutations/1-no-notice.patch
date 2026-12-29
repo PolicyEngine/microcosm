@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: certifying says that it compares nothing
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -2246,7 +2246,6 @@
+       SPARSE_PENDING=0
+     elif sparse_release_built_from_these; then
+       SPARSE_PENDING=0
+-      [ "$ROUTE_A_CERTIFY" != 1 ] || log "release settings: an accepted build that this run keeps is certified without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
+     else
+       SPARSE_STALE=1
+     fi

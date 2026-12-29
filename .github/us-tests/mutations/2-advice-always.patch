@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_route_a_driver.py
+# rule: the advice comes only where the settings file names other settings
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1266,7 +1266,7 @@
+     REBUILD_ADVICE="build with these in another run root (RUN_ROOT)"
+     # With 0 the driver goes by sparse-release.settings alone, so it builds the
+     # sparse build again only where that file names other settings than these.
+-    [ "$arm" != sparse ] || sparse_release_built_from_these || REBUILD_ADVICE="set RELEASE_MUST_MATCH=0 to build only the sparse build again with these, $REBUILD_ADVICE"
++    [ "$arm" != sparse ] || REBUILD_ADVICE="set RELEASE_MUST_MATCH=0 to build only the sparse build again with these, $REBUILD_ADVICE"
+   else
+     REBUILD_ADVICE="rerun with --rebuild to build again with these"
+   fi
