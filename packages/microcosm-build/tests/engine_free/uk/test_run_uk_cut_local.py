@@ -61,13 +61,16 @@ class FakeLocal:
     upload made current, so an upload with ``--require-collector-record``
     exits 3, as the publisher does. ``upload_exits`` gives the codes the
     first uploads exit with after they list the build, as a publisher whose
-    check after the hand-over failed exits 1.
+    check after the hand-over failed exits 1. With ``lists_uploads`` false,
+    an upload exits as it otherwise would but ``releases.json`` doesn't
+    list the build.
 
     The fake verification records the modes ``--checks`` names in its
     report's groups, and a skipped promotion group fails, as
-    ``microcosm-verify-release-build`` reports it. The fake upload makes a
-    build current only when the report it uploaded passed, as the
-    publisher does.
+    ``microcosm-verify-release-build`` reports it. Each report it writes
+    carries its own count, so it differs from the last, as a real report's
+    ``verified_at`` makes it differ. The fake upload makes a build current
+    only when the report it uploaded passed, as the publisher does.
     """
 
     def __init__(
@@ -81,6 +84,7 @@ class FakeLocal:
         current: bool = True,
         collector_accepts: bool = True,
         upload_exits: tuple[int, ...] = (),
+        lists_uploads: bool = True,
     ) -> None:
         self.paths = paths
         self.blocking = blocking or {}
@@ -90,6 +94,7 @@ class FakeLocal:
         self.current = current
         self.collector_accepts = collector_accepts
         self.upload_exits = list(upload_exits)
+        self.lists_uploads = lists_uploads
         self.calls: list[str] = []
         self.argv: dict[str, list[str]] = {}
         #: The run IDs the fake staging staged, and the builds it uploaded.
@@ -97,6 +102,8 @@ class FakeLocal:
         self.published: list[str] = []
         #: The verdict of the report each build was uploaded with.
         self.uploaded_verdicts: dict[str, str] = {}
+        #: How many reports the fake verification has written.
+        self.verifications = 0
 
     def __call__(
         self, argv: list[str], cwd: Path, log_path: Path, env: dict[str, str]
@@ -253,11 +260,13 @@ class FakeLocal:
         modes = parse_check_group_modes(checks)
         promotion_verdict = "failed" if modes.promotion == "skip" else "passed"
         passed = self.build_verdict == "passed" and promotion_verdict == "passed"
+        self.verifications += 1
         report = json.dumps(
             {
                 "release": cut.LOCAL_RELEASE_ID,
                 "build": build,
                 "verified_at": "2026-12-28T12:00:00Z",
+                "fixture_verification": self.verifications,
                 "verdict": "passed" if passed else "failed",
                 "release_candidate": True,
                 "groups": {
@@ -298,7 +307,7 @@ class FakeLocal:
     def upload(self, argv, log_path) -> int:
         release_dir = Path(argv[3])
         build = self._build_in(release_dir)
-        if build not in self.published:
+        if self.lists_uploads and build not in self.published:
             self.published.append(build)
         report = json.loads((release_dir / "verification_report.json").read_text())
         self.uploaded_verdicts[build] = report["verdict"]
@@ -659,6 +668,57 @@ def test_a_listed_build_whose_upload_was_stopped_is_uploaded_again(tmp_path, loc
     assert fake.calls == ["upload"]
 
 
+def test_an_upload_that_leaves_the_build_unlisted_is_recorded_as_failed(
+    tmp_path, local_run
+):
+    """The upload exited 0, but ``releases.json`` doesn't list the build:
+    the run stops and the upload step is recorded as failed, as ``all``'s
+    is, so a rerun that then finds the build listed runs the upload again,
+    which checks it again, rather than take it as done."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, lists_uploads=False)
+    with pytest.raises(cut.CutError) as stopped:
+        local_run(fake=fake)
+    assert "upload exited 0, but releases.json does not list" in str(stopped.value)
+    upload_step = json.loads(paths.state.read_text())["steps"]["upload"]
+    assert upload_step["status"] == "failed"
+    # A later read of releases.json lists the build.
+    fake.lists_uploads = True
+    fake.published.append(ATTEMPT[1])
+    fake.calls.clear()
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == ["upload"]
+
+
+def test_an_unexpected_error_reading_the_staged_folder_refuses_the_run(
+    tmp_path, local_run, monkeypatch
+):
+    """The stage step's done check reads ``staged/<run ID>/``. An error
+    other than the staged folder's own refusal stops the run as a refusal
+    (``CutError``, which the command prints as ``REFUSED:`` with exit 2),
+    as ``all``'s stage step does, rather than with a traceback."""
+
+    from microcosm.build import build_folder_staging
+
+    def unreadable(folder, *, run_id, repository=None):
+        raise RuntimeError("an unexpected answer from the Hub")
+
+    monkeypatch.setattr(build_folder_staging, "staged_report_state", unreadable)
+    fake = FakeLocal(_paths(tmp_path))
+
+    with pytest.raises(Exception) as stopped:
+        local_run(fake=fake)
+
+    assert isinstance(stopped.value, cut.CutError), repr(stopped.value)
+    assert "cannot read staged/" in str(stopped.value)
+    assert "an unexpected answer from the Hub" in str(stopped.value)
+    assert "stage" not in fake.calls and fake.published == []
+
+
 def test_a_releases_record_that_cannot_be_read_refuses_the_run():
     def unreadable(**kwargs):
         raise OSError("connection reset")
@@ -825,11 +885,90 @@ def test_a_verification_that_writes_no_report_does_not_reuse_the_earlier_one(
     fake.calls.clear()
     fake.verify = lambda argv, log_path: 1
 
-    with pytest.raises(cut.CutError, match="verify finished, but"):
+    with pytest.raises(cut.CutError, match="wrote no new verification report"):
         local_run("--checks", "promotion=skip", fake=fake)
 
     assert fake.calls == ["verify"]
     assert fake.published == []
+
+
+def test_a_rerun_whose_part_results_changed_verifies_again(tmp_path, local_run):
+    """Run 1's upload failed before the publisher listed the build, and a
+    part file of check results changed since run 1 verified the folder. The
+    folder's report doesn't stand for the part file the rerun gives, so the
+    rerun verifies again, as ``all`` does, and uploads the new report."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run(fake=fake)
+    fake.published.clear()
+    fake.uploaded_verdicts.clear()
+    fake.calls.clear()
+    part = paths.local_build(1) / f"{STEM}.calibration.check_results.json"
+    part.write_text('{"changed": true}')
+
+    code, printed = local_run(fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == ["verify", "upload"]
+    assert fake.verifications == 2
+
+
+def test_a_changed_part_file_on_a_listed_build_is_refused(tmp_path, local_run):
+    """The publisher listed the build, then its check after the hand-over
+    failed. A part file changed since, so the folder's report no longer
+    stands for what the rerun gives verification; the listed build keeps
+    the report it was uploaded with, so the rerun is refused and nothing
+    runs."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run(fake=fake)
+    fake.calls.clear()
+    part = paths.local_build(1) / f"{STEM}.calibration.check_results.json"
+    part.write_text('{"changed": true}')
+
+    with pytest.raises(cut.CutError, match="already uploaded") as stopped:
+        local_run(fake=fake)
+
+    assert "changed since it was verified" in str(stopped.value)
+    assert fake.calls == []
+
+
+def test_the_local_preflight_checks_write_access_to_the_local_area_release(
+    tmp_path, monkeypatch
+):
+    """``local`` uploads to the local-area release, so its preflight asks
+    the emitter for write access to that release's repositories."""
+
+    asked: list[str] = []
+
+    def hub_checks(release=cut.RELEASE_ID):
+        asked.append(release)
+        return []
+
+    passing = cut.Check("stand-in", True, "passes")
+    monkeypatch.setattr(cut, "hub_checks", hub_checks)
+    for name in ("git_checks", "environment_checks", "host_checks"):
+        monkeypatch.setattr(cut, name, lambda *arguments, **options: [])
+    for name in ("register_expiry_check", "memory_check", "contract_pin_check"):
+        monkeypatch.setattr(cut, name, lambda *arguments, **options: passing)
+    args = cut._parse(
+        [
+            "local",
+            "--label",
+            LABEL,
+            "--work-dir",
+            str(tmp_path / "work"),
+            "--skip-surface-check",
+        ]
+    )
+
+    cut.local_preflight(args, _paths(tmp_path))
+
+    assert asked == [cut.LOCAL_RELEASE_ID]
 
 
 def test_a_build_mode_other_than_enforce_is_refused():
