@@ -4771,6 +4771,8 @@ def test_a_strict_rerun_refuses_other_sparse_settings(
     assert not list(run.glob("*.set-aside-*"))
     again = _strict_run(tmp_path, base, env=env)
     assert _certified(again, built=False) == release
+    # Compared and kept, so nothing says that the settings weren't compared.
+    assert "without comparing RELEASE_EXTRA_ARGS" not in again.stdout
 
 
 @pytest.mark.parametrize(
@@ -5026,7 +5028,8 @@ def test_a_strict_rerun_refuses_a_release_it_cannot_compare(
         (run / name).write_text(text)
     refused = _strict_run(tmp_path, dense, env=env)
     _assert_refused_by_the_driver(refused, reason)
-    # The sparse settings are the same, so a run at 0 would keep this build.
+    # None of these is another sparse setting, so nothing advises a run at 0,
+    # which would keep the build wherever its settings file is intact.
     assert "RELEASE_MUST_MATCH=0" not in refused.stdout
 
 
