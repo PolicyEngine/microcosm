@@ -126,9 +126,9 @@
     "person": {
       "employment_income": {
         "awaits": [
-          "Max's answer to d4552. The map would read precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 workers by daily-wage class, 2025-Q1, euros a day)"
+          "be.earnings.map, which reads precal_references rows rsz_employed_workers_by_daily_wage_class__* (RSZ/ONSS T17 workers by daily-wage class, 2025-Q1, euros a day) after calibration"
         ],
-        "reason": "pending_d4552, choice 18: pay ranks from raw donor dollars and is never converted at the rate or aged. Until d4552 is answered no node reads it, and it stays in raw US dollars."
+        "reason": "adopted_d4552, choice 18: pay ranks from raw donor dollars and is never converted at the rate or aged. be.earnings.map replaces those dollars with euros of 2025, after calibration."
       }
     }
   },

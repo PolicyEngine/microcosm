@@ -1170,7 +1170,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # take-up contract gains the Part D low-income subsidy flag and names
         # the new version, and the 2.247.2 lock, which changes only that
         # version. pool_h5 and agreement are unchanged each time.
-        "manifest": "5c922717c4d200166f68b560a9c6c9c777e7007ad0b7621713b8afee3e4d6521",
+        # Saying where California's children are in CHIP moves it again: the
+        # take-up contract it binds changed its wording. pool_h5 and agreement
+        # are unchanged.
+        "manifest": "c9496f00ef6576e6c89f36fff95267923e227ab8969d11edd7f37d0041b57d88",
     }
 
 
@@ -1254,6 +1257,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         ),
     )
     expected_destinations = {destination for pair in pairs for destination in pair} | {
+        "checks",
         "config_authority",
         "logbook_prev_row_digest",
         "clone_attachment_fraction",
@@ -1271,6 +1275,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         for destination in expected_destinations
         - {
             "checkpoint_root",
+            "checks",
             "config_authority",
             "logbook_prev_row_digest",
             "clone_attachment_fraction",
@@ -1299,6 +1304,10 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         "constants_adapter",
     )
     assert actions["logbook_prev_row_digest"].default is None
+    # 2.1 · 4: the pool's check run's mode; it takes no skip.
+    assert actions["checks"].option_strings == ["--checks"]
+    assert actions["checks"].default == "enforce"
+    assert tuple(actions["checks"].choices) == ("enforce", "report")
     for path_destination, sha_destination in pairs:
         assert actions[path_destination].type is Path
         assert actions[sha_destination].type is pool_tool._sha256_argument
@@ -1931,7 +1940,12 @@ def test_production_pool_wires_source_preparation_into_clone_stage(
 ) -> None:
     source = inspect.getsource(pool_tool.build_multispine_pool)
 
-    assert "prepare_multispine_source_inputs_for_clone" in source
+    # The pool calls the preparation through _prepare_pool_clone_inputs,
+    # which runs the hours-worked stage in the pool's --checks mode (2.1 · 4).
+    assert "_prepare_pool_clone_inputs" in source
+    assert "prepare_multispine_source_inputs_for_clone" in inspect.getsource(
+        pool_tool._prepare_pool_clone_inputs
+    )
     assert "prepare_clone=prepare_clone_operator" in source
 
 

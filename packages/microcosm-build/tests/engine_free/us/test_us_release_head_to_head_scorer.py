@@ -296,7 +296,7 @@ def test_a_chunk_holds_the_targets_of_at_most_one_reform(monkeypatch) -> None:
     """Materializing a chunk builds one reformed tax-benefit system for each
     tax-expenditure reform among its targets, about 0.45 GB each that the
     engine keeps registered until the slice is scored, so one chunk holding
-    all 11 would not fit a worker's 6 GiB (microcosm#1889). A chunk still ends
+    all 11 would not fit a worker's cap (microcosm#1889). A chunk still ends
     at ``MATERIALIZE_SCORE_CHUNK_SPECS`` targets."""
 
     module = _load_head_to_head_module()
@@ -439,9 +439,10 @@ class _TrackedFrame(Frame):
 
 
 def test_the_parent_holds_no_build_frame_while_its_workers_score(monkeypatch) -> None:
-    """US certification plans 6 GiB for the certifying process while workers
-    score, so it keeps no national build's frame once the workers can read
-    the build's slices from their files (microcosm#1889)."""
+    """US certification's plan counts the certifying process and the workers,
+    not the scoring tool's process, so that process keeps no national build's
+    frame once the workers can read the build's slices from their files
+    (microcosm#1889)."""
 
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)
@@ -1517,6 +1518,15 @@ def test_fixture_end_to_end_is_deterministic_and_shares_one_path(
     assert counts["candidate_lower_count"] == 0
     assert comparison["terminal_battery"]["head_to_head_comparable"] is False
     assert comparison["no_threshold_applied"] is True
+    # Both artifacts miss m_income by more than 100% (13.0 and 14.6) and
+    # n_flagged by a sixth, so each has the one row past the cap.
+    for role in ("incumbent", "candidate"):
+        assert payload_one["artifacts"][role]["fiscal"]["past_cap_count"] == 1
+    census = comparison["past_cap_census"]
+    assert census["incumbent_past_cap_count"] == 1
+    assert census["candidate_past_cap_count"] == 1
+    assert census["both_past_cap_count"] == 1
+    assert census["candidate_only_targets"] == census["incumbent_only_targets"] == []
 
     first = module.write_scorecard(payload_one, tmp_path / "one" / "scorecard")
     second = module.write_scorecard(payload_two, tmp_path / "two" / "scorecard")
@@ -1525,6 +1535,7 @@ def test_fixture_end_to_end_is_deterministic_and_shares_one_path(
     markdown = first[1].read_text()
     assert "US release replacement scorecard" in markdown
     assert "empty ACS side" in markdown
+    assert "Targets past the cap: incumbent 1, candidate 1, both 1." in markdown
 
 
 def test_render_markdown_without_recorded_soi_population(monkeypatch) -> None:
@@ -2040,6 +2051,10 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
                     {
                         "name": name,
                         "period": 2024,
+                        "family": "fixture_family",
+                        "target": 100.0,
+                        "actual": 100.0 * (1.0 + error),
+                        "target_loss_scale": 100.0,
                         "absolute_relative_error": abs(error),
                         "target_loss_weight": float(name != "d"),
                     }
@@ -2092,6 +2107,214 @@ def test_the_comparison_payload_keeps_the_us_scorecard_names() -> None:
         "lower_absolute_relative_error": "incumbent",
     }
     assert payload["terminal_battery"]["head_to_head_comparable"] is True
+
+
+def _past_cap_rows(module, actuals: dict[str, float], targets: dict[str, float]):
+    """One artifact's scored rows, as ``score_loaded_artifact`` builds them."""
+
+    registry = TargetRegistry(
+        [
+            TargetSpec(
+                name=name,
+                entity="household",
+                value=targets[name],
+                measure=f"m_{name}",
+                period=2024,
+                source="fixture",
+                family="fixture_family",
+            )
+            for name in actuals
+        ],
+        country="us",
+    )
+    target_values = np.asarray(list(targets.values()), dtype=np.float64)
+    return module._fiscal_rows_and_aggregate(
+        yardstick=_fixture_yardstick(module, registry),
+        estimates=np.asarray(list(actuals.values()), dtype=np.float64),
+        targets=target_values,
+        scales=np.maximum(np.abs(target_values), 1.0),
+    )
+
+
+#: Each row's target, incumbent actual and candidate actual, by what the
+#: scorecard says of it.
+_PAST_CAP_FIXTURE = {
+    "inside_both": (100.0, 150.0, 190.0),
+    # A miss of exactly 100% is not past the cap: its gradient is not zero.
+    "at_the_cap": (100.0, 150.0, 200.0),
+    # Neither in the order of their misses nor in that of their names.
+    "candidate_near_tie": (100.0, 90.0, 350.0),
+    "candidate_near": (100.0, 90.0, 350.0),
+    "candidate_with_the_worst": (100.0, 147.0, 654.0),
+    "incumbent_only": (100.0, 456.7, 100.1),
+    "past_both": (100.0, 456.7, 546.5),
+    # The scale is max(|target|, 1): this row misses by 0.9, not by 180%.
+    "small_target": (0.5, 0.5, 1.4),
+}
+
+
+def _past_cap_artifacts(module) -> tuple[dict, dict]:
+    targets = {name: row[0] for name, row in _PAST_CAP_FIXTURE.items()}
+    artifacts = []
+    for column in (1, 2):
+        rows, aggregate = _past_cap_rows(
+            module,
+            {name: row[column] for name, row in _PAST_CAP_FIXTURE.items()},
+            targets,
+        )
+        artifacts.append(
+            {
+                "fiscal": {"targets": rows, **aggregate},
+                "terminal_battery": {"status": "inapplicable"},
+            }
+        )
+    return artifacts[0], artifacts[1]
+
+
+def test_the_comparison_lists_the_rows_only_one_artifact_leaves_past_the_cap() -> None:
+    """The capped loss counts a 101% miss and a 554% miss the same, so the
+    scorecard names the rows an artifact wrote off (microcosm#492)."""
+
+    module = _load_head_to_head_module()
+    incumbent, candidate = _past_cap_artifacts(module)
+
+    census = module._comparison_payload(incumbent, candidate)["past_cap_census"]
+
+    assert census["target_loss_cap"] == module.release.US_FISCAL_TARGET_LOSS_CAP
+    assert census["incumbent_past_cap_count"] == 2
+    assert census["candidate_past_cap_count"] == 4
+    assert census["both_past_cap_count"] == 1
+    assert census["candidate_only_count"] == 3
+    assert census["incumbent_only_count"] == 1
+    # Worst first, ties by name.
+    assert [row["name"] for row in census["candidate_only_targets"]] == [
+        "candidate_with_the_worst",
+        "candidate_near",
+        "candidate_near_tie",
+    ]
+    assert census["candidate_only_targets"][0] == {
+        "name": "candidate_with_the_worst",
+        "period": 2024,
+        "family": "fixture_family",
+        "candidate_scaled_absolute_error": pytest.approx(5.54),
+        "incumbent_scaled_absolute_error": pytest.approx(0.47),
+    }
+    assert census["incumbent_only_targets"] == [
+        {
+            "name": "incumbent_only",
+            "period": 2024,
+            "family": "fixture_family",
+            "incumbent_scaled_absolute_error": pytest.approx(3.567),
+            "candidate_scaled_absolute_error": pytest.approx(0.001),
+        }
+    ]
+    for role, artifact in (("incumbent", incumbent), ("candidate", candidate)):
+        count = census[f"{role}_past_cap_count"]
+        assert count == artifact["fiscal"]["past_cap_count"]
+        assert count == (census["both_past_cap_count"] + census[f"{role}_only_count"])
+
+
+def test_the_past_cap_census_swaps_with_its_artifacts() -> None:
+    module = _load_head_to_head_module()
+    incumbent, candidate = _past_cap_artifacts(module)
+    census = module._comparison_payload(incumbent, candidate)["past_cap_census"]
+    swapped = module._comparison_payload(candidate, incumbent)["past_cap_census"]
+
+    def renamed(value):
+        if isinstance(value, dict):
+            names = {"incumbent": "candidate", "candidate": "incumbent"}
+            return {
+                "_".join(names.get(part, part) for part in key.split("_")): (
+                    renamed(item)
+                )
+                for key, item in value.items()
+            }
+        return [renamed(item) for item in value] if isinstance(value, list) else value
+
+    assert renamed(census) == swapped
+
+
+def test_the_markdown_lists_each_artifacts_rows_past_the_cap(monkeypatch) -> None:
+    module = _load_head_to_head_module()
+    incumbent, candidate = _past_cap_artifacts(module)
+    census = module._comparison_payload(incumbent, candidate)["past_cap_census"]
+    monkeypatch.setattr(module, "MARKDOWN_WORST_TARGET_ROWS", 2)
+
+    markdown = "\n".join(module._past_cap_markdown_section(census))
+
+    assert "Targets past the cap: incumbent 2, candidate 4, both 1." in markdown
+    assert "### Past the cap for the candidate only: 3" in markdown
+    assert (
+        "| candidate_with_the_worst@2024 | fixture_family | 5.54 | 0.47 |" in markdown
+    )
+    assert "| candidate_near@2024 |" in markdown
+    assert "candidate_near_tie" not in markdown
+    assert "1 more in the JSON twin." in markdown
+    assert "### Past the cap for the incumbent only: 1" in markdown
+    assert "| incumbent_only@2024 | fixture_family | 3.567 | 0.001 |" in markdown
+
+    census["incumbent_only_targets"] = []
+    assert "\n".join(module._past_cap_markdown_section(census)).endswith(
+        "### Past the cap for the incumbent only: 0\n\nNone."
+    )
+
+
+def test_a_scaled_miss_reads_on_its_own_side_of_the_cap() -> None:
+    """Eight decimals would show both of these misses as the cap itself."""
+
+    module = _load_head_to_head_module()
+    artifacts = []
+    for actual in (2.0, 2.000000001):
+        rows, aggregate = _past_cap_rows(module, {"close": actual}, {"close": 1.0})
+        artifacts.append(
+            {
+                "fiscal": {"targets": rows, **aggregate},
+                "terminal_battery": {"status": "inapplicable"},
+            }
+        )
+    census = module._comparison_payload(*artifacts)["past_cap_census"]
+
+    markdown = "\n".join(module._past_cap_markdown_section(census))
+
+    miss = repr(2.000000001 - 1.0)
+    assert f"| close@2024 | fixture_family | {miss} | 1 |" in markdown
+    assert module._markdown_scaled_miss(0.9999999999, 1.0) == "0.9999999999"
+    assert module._markdown_scaled_miss(1.0, 1.0) == "1"
+    assert module._markdown_scaled_miss(5.54, 1.0) == "5.54"
+
+
+def test_render_markdown_of_a_scorecard_from_before_the_past_cap_census(
+    monkeypatch,
+) -> None:
+    module = _load_head_to_head_module()
+    artifact = _fixture_artifact(module, sha256="a" * 64, measure_values=(100, 300))
+    payload = _score_loaded_as_incumbent(module, monkeypatch, artifact)
+    payload["comparison"] = module._comparison_payload(*_past_cap_artifacts(module))
+
+    now = module.render_markdown(payload)
+    del payload["artifacts"]["incumbent"]["fiscal"]["past_cap_count"]
+    del payload["comparison"]["past_cap_census"]
+    before = module.render_markdown(payload)
+
+    assert "| unrecorded |" in before
+    assert "| unrecorded |" not in now
+    assert "## Targets past the loss cap" in now
+    assert "## Targets past the loss cap" not in before
+    assert "## Raw head-to-head comparison" in before
+
+    # The previous all-row format has no training or zero-weight counts.
+    fiscal = payload["artifacts"]["incumbent"]["fiscal"]
+    del fiscal["training_target_count"]
+    del fiscal["zero_weight_target_count"]
+    del fiscal["zero_weight_fraction_within_10pct"]
+    counts = payload["comparison"]["per_target_absolute_relative_error"]
+    del counts["target_count"]
+    del counts["zero_weight"]
+    legacy = module.render_markdown(payload)
+    assert "Per-target absolute relative error" in legacy
+    assert "zero-weight rows, the candidate" not in legacy
+    hit_rate = module._markdown_number(fiscal["fraction_within_10pct"])
+    assert f"| unrecorded | {hit_rate} |" in legacy
 
 
 @pytest.mark.parametrize(

@@ -130,7 +130,7 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        'e5c0985a95eefc809b86035d3faa26b942c52bbb0ba8925112868f435e109bfb'
+        '4581513b96b60ada0cc505767a383a7122dcace94750af087a42c72e47c14e45'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
@@ -170,6 +170,9 @@ LEGACY_RESOURCE_PATHS = (
     "puf_aggregate_record_disaggregation.json",
     # The PUF donor's declared aging to the build year (microcosm#1248).
     "puf_donor_aging.json",
+    # The reviewed receipts of the national QRF tail concentration check, keyed
+    # by the SHA-256 of the base dataset they were measured on (microcosm#2285).
+    "qrf_tail_reviewed_exclusions.json",
     "release_input_coverage_manifest.json",
     "soca_capital_gain_distribution_shares.json",
     "soi_baseline_levels.json",

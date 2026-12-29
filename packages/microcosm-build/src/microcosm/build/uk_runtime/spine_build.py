@@ -266,10 +266,12 @@ from microcosm.build.uk_runtime.spine_geography import (
     UKSPICopyAreasStageTransform,
 )
 from microcosm.build.uk_runtime.spine_memory_floor import (
+    UK_MULTI_CLONE_SPINE_MEASURED_PEAK,
     UK_MULTI_CLONE_SPINE_MEMORY_OPTION,
     UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
     uk_spine_memory_floor_applies,
     uk_spine_memory_floor_check,
+    uk_spine_recipe_text,
 )
 from microcosm.build.uk_runtime.spine_posture import roster_failures, spec_roster
 from microcosm.build.uk_runtime.spine_private_rent import UKPrivateRentStageTransform
@@ -568,7 +570,12 @@ def _require_memory_floor(args: argparse.Namespace) -> None:
 
     Held before any input is read, on the spine build's own command and on a
     dense build's spine request (microcosm#1815). The refusal names the
-    figure, its source and the floor; it reads no data.
+    figure, its source and the floor; it reads no data. A spine of more
+    survey years or more copies than the build the floor was measured on isn't
+    refused for that, because nobody has measured what it needs on today's
+    code: the build says so on standard error. Years times copies is not the
+    test, because it doesn't predict the peak: one year at 15 copies peaked
+    above 3 years at 5.
     """
 
     if not uk_spine_memory_floor_applies(
@@ -577,6 +584,20 @@ def _require_memory_floor(args: argparse.Namespace) -> None:
         synthetic=args.synthetic_fixture_dir is not None,
     ):
         return
+    measured = UK_MULTI_CLONE_SPINE_MEASURED_PEAK
+    survey_years = len(_frs_pool(args).vintages)
+    if (
+        survey_years > measured.survey_years
+        or args.n_clones > measured.household_copies
+    ):
+        print(
+            f"The default memory floor, {UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB:g} GiB, "
+            f"was measured on a spine of {measured.recipe}. This spine has more "
+            "survey years or more copies, "
+            f"{uk_spine_recipe_text(survey_years, args.n_clones)}, and may need more "
+            "memory.",
+            file=sys.stderr,
+        )
     floor = getattr(args, "min_memory_gib", UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB)
     verdict = uk_spine_memory_floor_check(floor)
     if not verdict.passed:
@@ -699,7 +720,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "The memory floor in GiB of a full-sample spine of more than one "
             f"geographic clone (default {UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB:g}, "
-            "above the 15-clone spine's measured peak; 0 for none). The build "
+            "above the measured peak of a spine of "
+            f"{UK_MULTI_CLONE_SPINE_MEASURED_PEAK.recipe}; 0 for none). The build "
             "refuses, before it reads any input, a host or container that may "
             "use less (microcosm#1815). A one-clone spine, a sampled rung and "
             "the synthetic fixture are not held to it."

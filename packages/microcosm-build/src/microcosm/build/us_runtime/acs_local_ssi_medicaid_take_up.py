@@ -82,10 +82,11 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   child falls outside the measured (Medicaid-eligible) anchor mass only when
   the family's income is above the state's Medicaid limit for children.
   Children in Medicaid-expansion CHIP are below it, and nearly every state
-  has some. In the states with no separate child CHIP in the engine
-  (``m_chip_state_fips`` in ``us/fiscal_target_registers.json`` and Rhode
-  Island), which Oregon joins in policyengine-us 2.239.23, every CHIP child
-  is one, except in California's county program, whose children are above it.
+  has some. In the states with no statewide separate CHIP program for
+  children in the engine (``m_chip_state_fips`` in
+  ``us/fiscal_target_registers.json`` and Rhode Island), which Oregon joins in
+  policyengine-us 2.239.23, every CHIP child is one, except in California's
+  county program, whose children are above it.
   The ledger has no child/adult split of the Medicaid counts to stratify
   against.
 - **Draws** come from seeded blake2b uniforms on the donor stages' streams,

@@ -1,1 +1,0 @@
-When the US build splits a tax unit's drawn Social Security total by type and neither the head nor the spouse reported a type, it now uses the weighted mix of types that heads and spouses reported in the survey. Before, each of the four types took a quarter. Pensions already worked this way.

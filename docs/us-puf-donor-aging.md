@@ -288,13 +288,20 @@ The fiscal refresh reads the temporary column to set person premiums and
 removes it before export. The engine computes the deduction from those
 premiums and the holder's earnings limit.
 
-### Rent and royalties in the national base
+### Rent, royalties and farm rent in the national base
 
 Before the pin, the build compares the weighted share of PUF copies with
 rental gains to the donor share and repeats the comparison for losses.
 Where the share is higher, it keeps returns in a seeded order until their
 household weights reach the donor share of the arm's total weight. The
 pin then sets the amount per carrier of each sign.
+
+Farm rent (`farm_rent_income`, Schedule E line 40) takes the same step in a
+seeded order of its own, so neither output's order depends on the other's.
+The order doesn't look at the amounts. A return that loses its farm rent
+keeps its `farm_rent_income_would_be_qualified` flag, which has no effect
+without an amount. The survey half has no farm rent, so the rest of this
+section is about `rental_income` alone.
 
 Before the capital gains tail adds copies, each survey tax unit and its
 copy share the survey unit's income decile. Adjacent deciles form a group
@@ -317,6 +324,63 @@ reported amounts. If a sign has no mapped carriers, the pin records that
 it cannot set a level for that sign.
 The `survey_rental_map` record gives the seed and salts, grouped deciles,
 weighted carriers by sign, donor rates and pin receipts without dollar levels.
+Its `farm_rent_income` entry gives farm rent's donor rates and its weighted
+carriers by sign before and after the step.
+
+### Capital gains after the tail in the national base
+
+The bounds and the pin read the whole tax file, its largest gains included.
+The capital gains tail then copies the returns above its cutoff for the whole
+country, so with those levels alone the file holds their gains twice: once
+spread over the ordinary PUF copies and once in the tail copies.
+
+The national base therefore levels the ordinary copies again, right after the
+tail adds its copies and inside the same stage. The reference is the tax file
+without the returns that the tail copied. A return that the tail skipped,
+because its filing status has too few recipients, stays in the reference; the
+ordinary copies hold half of the country's households, so they bring back
+about half of its gains, spread below the cutoff.
+
+The step takes the tail's five columns: short-term and long-term gains,
+collectibles, capital gain distributions reported without Schedule D, and
+unrecaptured section 1250 gains. For each column and sign:
+
+1. Where more copies hold the amount than the reference's share of returns, the
+   build takes it off the excess in a seeded order, as for rental income. The
+   order is one for all five columns and doesn't look at the amounts. Copies
+   that hold collectibles or section 1250 gains keep their long-term gain
+   first, because those gains are parts of it.
+2. It scales the amounts to the reference's average per carrier. The
+   recipient-share and quantile bounds, read on the reference, hold after the
+   scaling, and short-term plus long-term gains stay below the tail's cutoff.
+   What a bound takes off goes to the carriers below theirs, so the leg keeps
+   its total. The record says how much is missing if every carrier is at its
+   bound.
+
+The tail chooses its recipients before this step, on the gains that the pin
+left, so its copies don't depend on the step. Weights, the survey half,
+dependents' own gains and every other column stay as they are. The tail scales
+by households and the donor counts returns, so the copies hold less than the
+donor's gains above the cutoff; this step doesn't change that.
+
+Losses follow the same rule, and with it the file holds less of them than the
+donor does. The survey half holds none, because the ASEC amount behind its gains
+(`CAP_VAL`) is never negative, and finalization leaves the ordinary copies no
+long-term losses. The step also takes the copied returns' short-term losses off
+the ordinary copies, so the file's short-term losses end lower than under
+`whole_tax_file`.
+
+`--puf-gains-level whole_tax_file` turns the step off and leaves the gains as
+the pin set them. The default is `rest_of_tax_file`. Route A passes a level that
+its `PUF_GAINS_LEVEL` names, and a Modal plan one that its `puf_gains_level`
+option names.
+The pool builder doesn't take the step. The tail manifest has schema version 3
+and an `ordinary_copies` section where the step ran, and version 2 without the
+section where it didn't. Under both settings the stage's record gives the setting
+(`gains_level`) and `gains_by_half`: for the survey half, the ordinary copies,
+the tail copies and the whole file, the gains and losses, the weighted returns
+with each, the dollars and records above the cutoff, and how many records hold
+half of those dollars.
 
 ## Receipts
 

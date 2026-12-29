@@ -2,7 +2,7 @@
   "country": "be",
   "schema_version": 2,
   "reference_set": "holdout",
-  "description": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Income tax, worker contributions and net mixed income wait for their Belgian measures. The five household-account rows have no planned measure yet. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
+  "description": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions are parked until the pinned facts hold ONSS's 2025 figure. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
   "allowed_value_operations": [
     "identity",
     "rolled_forward_by_ratio"
@@ -95,21 +95,20 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "eurostat_d51a_c1_individual_income_tax",
-        "activation_status": "requires_holdout_measure",
+        "activation_status": "active",
         "criticality": "diagnostic",
         "measure_kind": "rules_output",
         "publisher": "Eurostat",
         "target_role": "validation",
         "reference_set": "holdout",
         "method_card_row": "BE-MC5",
-        "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, evaluated on the transported frame after calibration, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552.",
+        "method_card_status": "session_reviewed_pr2338",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). W3: needs a pinned rulespec-be binding for be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, evaluated on the transported frame after calibration, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552.",
+      "notes": "Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). be.rules.individual_income_tax writes the measure after calibration, from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, and be.evidence.work_income_holdouts compares the total. The rule covers work income only and assesses each person alone.",
       "period_match_policy": "exact"
     },
     {
@@ -145,7 +144,7 @@
         "reference_set": "holdout",
         "method_card_row": "BE-MC6",
         "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. W3: needs a pinned rulespec-be binding for be/regulations/social_security/workers/employee_contributions.yaml, evaluated on the transported frame after calibration, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552.",
+        "parking_reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row stays parked because the pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure forward. ONSS's 2025 figure follows in its own change.",
         "ageing": "rolled_forward_by_ratio",
         "ageing_pair": "fpb_t11_actual_social_contributions",
         "ageing_source": "FPB Economic Outlook 2026-2031, June 2026 annex",
@@ -153,7 +152,7 @@
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. W3: needs a pinned rulespec-be binding for be/regulations/social_security/workers/employee_contributions.yaml, evaluated on the transported frame after calibration, and the euro inputs it reads. be.money.normalize converts the donor's other money once at the donor-year rate (choice 19). Pay has no producer: it waits for Max's answer to d4552.",
+      "notes": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row stays parked because the pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure forward. ONSS's 2025 figure follows in its own change.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -218,21 +217,20 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "fpb_net_mixed_income",
-        "activation_status": "requires_work_income_comparison",
+        "activation_status": "active",
         "criticality": "diagnostic",
         "measure_kind": "prepared_column",
         "publisher": "Federal Planning Bureau",
         "target_role": "validation",
         "reference_set": "holdout",
         "method_card_row": "BE-MC3",
-        "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. No node writes this column yet. be.money.normalize converts and ages its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap. The row waits for the node that adds the parts and the node that compares the total.",
+        "method_card_status": "session_reviewed_pr2338",
         "ageing": "none: observation for the target year",
         "source_period": "2025",
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. No node writes this column yet. be.money.normalize converts and ages its two parts, non-farm and farm profit (choices 10, 20 and M4). FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap. The row waits for the node that adds the parts and the node that compares the total.",
+      "notes": "Held out of calibration; compared, never fitted. be.money.normalize converts and ages the two parts, non-farm and farm profit (choices 10, 20 and M4). be.encode.work adds them, and be.evidence.work_income_holdouts compares the total. FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap.",
       "period_match_policy": "exact"
     },
     {
@@ -566,7 +564,7 @@
         "reference_set": "holdout",
         "method_card_row": "BE-MC5",
         "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. No producer: employer and self-employed contributions are not bound (W3).",
+        "parking_reason": "Held out of calibration; compared, never fitted. No producer: employer contributions are not bound (W3), and no node adds contributions up by household.",
         "ageing_target_equals": "FPB's 2025 observed level of the pair's row: the base equals its denominator",
         "ageing": "rolled_forward_by_ratio",
         "ageing_pair": "fpb_t11_social_contributions",
@@ -575,7 +573,7 @@
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. No producer: employer and self-employed contributions are not bound (W3).",
+      "notes": "Held out of calibration; compared, never fitted. No producer: employer contributions are not bound (W3), and no node adds contributions up by household.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -666,7 +664,7 @@
         "reference_set": "holdout",
         "method_card_row": "BE-MC5",
         "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. No producer: needs the PIT binding (W3) aggregated to households.",
+        "parking_reason": "Held out of calibration; compared, never fitted. No producer: no node adds income tax up by household (W3).",
         "ageing_target_equals": "FPB's 2025 observed level of the pair's row: the base equals its denominator",
         "ageing": "rolled_forward_by_ratio",
         "ageing_pair": "fpb_t11_current_taxes_on_income_and_wealth",
@@ -675,7 +673,7 @@
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. No producer: needs the PIT binding (W3) aggregated to households.",
+      "notes": "Held out of calibration; compared, never fitted. No producer: no node adds income tax up by household (W3).",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {

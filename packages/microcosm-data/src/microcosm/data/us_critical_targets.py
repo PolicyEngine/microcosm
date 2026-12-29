@@ -4,6 +4,13 @@ The US release builder and the publication contract are two independent gates
 over the same calibration diagnostics. Keeping their requirement values in
 one dependency-light module makes it impossible for a release build to pass a
 weaker hand-copied register than the publisher later enforces (microcosm#462).
+
+Each requirement's ``allow_incumbent_improvement`` and the cap
+``US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR`` are read only by the
+publication contract, and only for a build made before 2.1 · 5, whose
+calibration diagnostics hold an earlier release's critical-target rows. The
+builder reads neither: since 2.1 · 5 it holds every critical target to its own
+tolerance.
 """
 
 from __future__ import annotations

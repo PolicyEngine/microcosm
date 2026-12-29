@@ -202,7 +202,7 @@ def test_removing_identity_claim_leaves_selection_fields_unclaimed(
 ) -> None:
     claims = tuple(claim for claim in default_usage_claims() if claim.id != "selection")
 
-    with pytest.raises(FieldUsageError, match=r"88 unclaimed normative field"):
+    with pytest.raises(FieldUsageError, match=r"87 unclaimed normative field"):
         build_field_usage_ledger(
             resolved_us,
             compiled=compiled_us,

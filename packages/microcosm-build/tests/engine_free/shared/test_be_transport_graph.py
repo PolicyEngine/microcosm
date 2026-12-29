@@ -21,6 +21,7 @@ from microcosm.build.transport.compose import (
     transport_endpoints,
 )
 from microcosm.graph import Owned, compile_graph
+from test_support.microcosm_build.be_pay_off import turn_pay_off
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -93,7 +94,7 @@ def test_calibration_bindings_match_the_adopted_statbel_cells():
     )
 
 
-def test_solver_settings_copy_nz_after_uniform_design_weights():
+def test_solver_settings_are_the_reviewed_engineering_values():
     settings = _read("calibration_settings")
     assert set(settings) == {
         "version",
@@ -111,7 +112,7 @@ def test_solver_settings_copy_nz_after_uniform_design_weights():
     assert "d3517" in reference_method_card["note"]
     assert {name: settings[name] for name in settings["reasons"]} == {
         "epochs": 3000,
-        "learning_rate": 0.15,
+        "learning_rate": 0.02,
         "mass": "free",
         "max_weight_ratio": 4,
         "weight_anchor": "design",
@@ -131,6 +132,8 @@ def test_solver_settings_copy_nz_after_uniform_design_weights():
         if any(item["entity"] == entity for item in row.get("inputs", ()))
         # The normalizer is the one node that reads rent.
         and (row["id"], column) != (builder.MONEY_NORMALIZER, "rent")
+        # Each named reader of pay may read its own columns, and no other.
+        and (entity, column) not in builder.MONEY_READERS.get(row["id"], ())
     ],
 )
 def test_builder_refuses_money_inputs(node_id, entity, column):
@@ -474,23 +477,38 @@ def _validate_bindings(graph, bindings, closure, receipts):
     builder.validate_other_bindings(graph, bindings, closure)
 
 
-def test_packaged_bindings_are_all_family_benefits(packaged_documents):
+def test_packaged_bindings_are_family_benefits_and_four_income_rules(
+    packaged_documents,
+):
     _, bindings, _, _ = packaged_documents
     assert len(builder.family_benefit_bindings(bindings)) == 11
-    assert builder.other_bindings(bindings) == []
+    assert [row["id"] for row in builder.other_bindings(bindings)] == [
+        "worker_contributions",
+        "self_employed_contributions",
+        "individual_income_tax",
+        "low_income_credit",
+    ]
+    assert len(bindings["bindings"]) == 15
     _validate_bindings(*packaged_documents)
 
 
 def test_other_binding_leaves_family_nodes_unchanged(toy_documents, packaged_documents):
     _, bindings, closure, _ = toy_documents
     graph, family, _, _ = packaged_documents
-    assert builder.family_benefit_bindings(bindings) == family["bindings"]
-    assert builder.other_bindings(bindings) == [bindings["bindings"][-1]]
+    packaged = builder.family_benefit_bindings(family)
+    assert builder.family_benefit_bindings(bindings) == packaged
+    assert builder.other_bindings(bindings) == [
+        *builder.other_bindings(family),
+        bindings["bindings"][-1],
+    ]
     generated = builder.family_benefit_rule_nodes(
         bindings, closure, _read("concept_mapping")
     )
+    ids = {row["id"] for row in packaged}
     assert list(generated) == [
-        row for row in graph["nodes"] if row["id"] == _ENCODER or "rules_binding" in row
+        row
+        for row in graph["nodes"]
+        if row["id"] == _ENCODER or row.get("rules_binding") in ids
     ]
     _validate_bindings(*toy_documents)
 
@@ -622,9 +640,17 @@ def test_other_binding_requires_matching_rules_node(toy_documents, changes):
         builder.validate_other_bindings(graph, bindings, closure)
 
 
+def _give_toy_its_own_year(bindings):
+    """The income rules share the label 2025, so a fault there would name them."""
+    bindings["bindings"][-1]["period"] = "2024"
+    bindings["periods"]["2024"] = builder.calendar_period("2024")
+
+
 def test_other_binding_requires_declared_period(toy_documents):
     graph, bindings, closure, _ = toy_documents
-    del bindings["periods"]["2025"]
+    _give_toy_its_own_year(bindings)
+    builder.validate_other_bindings(graph, bindings, closure)
+    del bindings["periods"]["2024"]
     with pytest.raises(ValueError, match=_TOY):
         builder.validate_other_bindings(graph, bindings, closure)
 
@@ -800,9 +826,16 @@ def test_only_the_birth_year_cutoffs_move_with_the_year(year, cutoffs):
 
 
 def _move_family(bindings, label):
-    """Declare this period under its own label and point every binding at it."""
-    bindings["periods"] = {label: builder.calendar_period(label)}
-    for row in bindings["bindings"]:
+    """Declare this period under its own label and point the family bindings at it.
+
+    The income bindings keep their own year.
+    """
+    others = {row["period"] for row in builder.other_bindings(bindings)}
+    bindings["periods"] = {
+        name: period for name, period in bindings["periods"].items() if name in others
+    }
+    bindings["periods"][label] = builder.calendar_period(label)
+    for row in builder.family_benefit_bindings(bindings):
         row["period"] = label
 
 
@@ -936,9 +969,9 @@ _YEAR_FILES = (
 )
 
 
-def _year_documents(year=2025, label="2025-09"):
+def _year_documents(year=2025, label="2025-09", read=_read):
     """The four files that state the policy year, moved to this year and month."""
-    documents = {name: _read(name) for name in _YEAR_FILES}
+    documents = {name: read(name) for name in _YEAR_FILES}
     documents["money_normalization"]["target_period"] = year
     for row in documents["target_references"]["target_references"]:
         row["period"] = year
@@ -970,10 +1003,19 @@ def test_documents_refuse_a_package_without_family_bindings(monkeypatch):
         builder.documents()
 
 
-def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
-    packaged = packaged_documents[0]
+def test_income_rules_refuse_another_policy_year(monkeypatch):
+    """Their law is 2025's, so a 2026 build needs new bindings first."""
     monkeypatch.setattr(builder, "policy_year", lambda: 2026)
-    documents = _year_documents(2026, "2026-01")
+    _replace_documents(monkeypatch, _year_documents(2026, "2026-01"))
+    with pytest.raises(ValueError, match="Income bindings must run for 2026"):
+        builder.documents()
+
+
+def test_documents_follow_the_policy_year(monkeypatch, tmp_path):
+    turn_pay_off(monkeypatch, tmp_path)
+    packaged = json.loads(json.dumps(builder.documents()["transport_graph.json"]))
+    monkeypatch.setattr(builder, "policy_year", lambda: 2026)
+    documents = _year_documents(2026, "2026-01", builder.read)
     # The one money factor ends in 2025, so a 2026 build needs money it doesn't
     # age. The next test shows the packaged file refused.
     documents["money_normalization"] = {
@@ -997,9 +1039,10 @@ def test_documents_follow_the_policy_year(packaged_documents, monkeypatch):
     builder.check_family_benefit_geography(graph)
 
 
-def test_money_aged_to_another_year_is_refused(monkeypatch):
+def test_money_aged_to_another_year_is_refused(monkeypatch, tmp_path):
+    turn_pay_off(monkeypatch, tmp_path)
     monkeypatch.setattr(builder, "policy_year", lambda: 2026)
-    _replace_documents(monkeypatch, _year_documents(2026, "2026-01"))
+    _replace_documents(monkeypatch, _year_documents(2026, "2026-01", builder.read))
     with pytest.raises(ValueError, match="ages money to 2025, not the declared"):
         builder.documents()
     graph, money = _read("transport_graph"), _read("money_normalization")
@@ -1943,15 +1986,17 @@ def test_rule_dates_refuse(label, rule_dates):
 
 
 def test_one_rule_date_error_lists_every_binding(packaged_documents):
+    """Only the family bindings move, so the income ones stay out of the error."""
     bindings = deepcopy(packaged_documents[1])
     _move_family(bindings, "2019-01")
+    assert {row["period"] for row in builder.other_bindings(bindings)} == {"2025"}
     with pytest.raises(ValueError) as error:
         builder.check_rule_dates(bindings)
     assert {
         row["id"] for row in bindings["bindings"] if row["id"] in str(error.value)
     } == {
         row["id"]
-        for row in bindings["bindings"]
+        for row in builder.family_benefit_bindings(bindings)
         if row["rule_dates"]["first_day"] > "2019-01-01"
     }
 
@@ -1960,14 +2005,15 @@ def test_one_rule_date_error_lists_every_binding(packaged_documents):
     "period",
     [
         {"kind": "calendar_year", "start": "2031-01-01", "end": "2031-12-31"},
-        {"kind": "calendar_year", "start": "2025-01-01", "end": "2025-01-31"},
-        {"kind": "calendar_month", "start": "2025-01-01", "end": "2025-12-31"},
+        {"kind": "calendar_year", "start": "2024-01-01", "end": "2024-01-31"},
+        {"kind": "calendar_month", "start": "2024-01-01", "end": "2024-12-31"},
     ],
     ids=["start", "end", "kind"],
 )
 def test_other_binding_period_matches_its_label(toy_documents, period):
     graph, bindings, closure, _ = toy_documents
-    bindings["periods"]["2025"] = period
+    _give_toy_its_own_year(bindings)
+    bindings["periods"]["2024"] = period
     with pytest.raises(ValueError, match=rf"{_TOY}.*match its label"):
         builder.validate_other_bindings(graph, bindings, closure)
 
@@ -2297,9 +2343,13 @@ def _add_other_binding_without_node(bindings, closure, toy):
     ids=["family", "other", "closure", "rule-dates"],
 )
 def test_generator_runs_every_binding_check(
-    packaged_documents, toy_documents, monkeypatch, mutate, message
+    packaged_documents, toy_documents, monkeypatch, tmp_path, mutate, message
 ):
     _, bindings, closure, _ = deepcopy(packaged_documents)
+    if mutate is _add_other_binding_without_node:
+        # With pay on, the builder makes a node for every other binding.
+        off = turn_pay_off(monkeypatch, tmp_path)
+        bindings, closure = off["axiom_rules_bindings"], off["axiom_input_closure"]
     mutate(bindings, closure, toy_documents)
     changed = {"axiom_rules_bindings": bindings, "axiom_input_closure": closure}
     _replace_documents(monkeypatch, changed)
@@ -2442,6 +2492,11 @@ def test_composes_through_export_with_test_receipt():
             Owned("person", "sex", "string"),
             Owned("person", "education_enrollment", "string"),
             Owned("person", "take_up_seed", "float64"),
+            # Pay, and what else be.encode.work reads for the income rules.
+            Owned("person", "employment_income", "float64"),
+            Owned("person", "has_disability", "bool"),
+            Owned("person", "parent_1_person_id", "Int64"),
+            Owned("person", "parent_2_person_id", "Int64"),
             Owned("household", "source_household_id", "int64"),
             Owned("family_benefit_unit", "family_benefit_unit_head_person_id", "int64"),
             *(
@@ -2471,12 +2526,19 @@ def test_composes_through_export_with_test_receipt():
     assert calibrate.weights.mass == "free"
     settings = _read("calibration_settings")
     assert calibrate.params == {name: settings[name] for name in settings["reasons"]}
+    income = {row["id"] for row in bindings if "views" not in row}
+    assert (len(income), len(bindings)) == (4, 15)
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"
-        assert rules.params["period"] == "2025-09"
         assert rules.params["engine_ref"] == config.engine_refs[binding["id"]]
         assert {output.column for output in rules.outputs} == set(binding["variables"])
+        if binding["id"] in income:
+            assert rules.params["period"] == "2025"
+            assert "views" not in binding
+            assert "be.encode.work" in compiled.predecessors[rules.id]
+            continue
+        assert rules.params["period"] == "2025-09"
         assert "be.family_benefits.closure" in compiled.predecessors[rules.id]
         assert binding["views"][0]["selector"]["column"] in rules.inputs[0].columns
     assert graph.node("be.evidence.input_closure").params["engine_refs"] == (

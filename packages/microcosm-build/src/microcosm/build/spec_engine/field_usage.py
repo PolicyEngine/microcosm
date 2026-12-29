@@ -26,9 +26,9 @@ from .resolver import (
 )
 from .schemas import load_schema_registry
 
-EXPECTED_AUTHORED_FIELD_COUNT = 34732
-EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 25275
-EXPECTED_CONFIGURATION_FIELD_COUNT = 60007
+EXPECTED_AUTHORED_FIELD_COUNT = 34740
+EXPECTED_RESOLVED_BINDING_FIELD_COUNT = 25311
+EXPECTED_CONFIGURATION_FIELD_COUNT = 60051
 
 
 class FieldUsageError(AssertionError):
@@ -369,7 +369,10 @@ _PINS: dict[str, tuple[int, str]] = {
         1,
         "e6f1851db8754554dcbab4b09ca911a63ddba82fdd9743a7af542f216037bf9d",
     ),
-    "imputation_chaining": (23, 'aeb1d68f2b50b1a4b1c8900d1073982b77acb1db4638905174b7ed7689e79c7d'),
+    "imputation_chaining": (
+        23,
+        "aeb1d68f2b50b1a4b1c8900d1073982b77acb1db4638905174b7ed7689e79c7d",
+    ),
     "imputation_concepts": (
         20,
         "18a2b6f4cd5c6296092e606243d7b7fb2f00fa513dfd7936aafdbb202407b43d",
@@ -425,8 +428,8 @@ _PINS: dict[str, tuple[int, str]] = {
         "3f49902e745368ce8df0ad338a1697b76fd3299d35959977d36a8c09690ffb10",
     ),
     "selection": (
-        88,
-        "b2d4f50fdcc8bfc38646754114fab2df2f67cb1b6dd902ba707e4785d594b3d7",
+        87,
+        "a1e8d271197566eb3cf23b309156c2efb563ae10fe21968a3cfe9b9d827da2db",
     ),
     "source_geography_identity": (
         8,
@@ -461,7 +464,10 @@ _PINS: dict[str, tuple[int, str]] = {
         7,
         "cf0000464013118955571dac2691d4cc1b900c97c6570349b489678cdf937649",
     ),
-    "spine_pipeline_contract": (149, 'd5fff8090243b08536ff764cfcf41a6e4fc49183be0c63799cb3c1c86b7ad5c2'),
+    "spine_pipeline_contract": (
+        149,
+        "d5fff8090243b08536ff764cfcf41a6e4fc49183be0c63799cb3c1c86b7ad5c2",
+    ),
     "spine_sampling": (
         17,
         "29c6c1b3243e178783e7ab139993ba3a9b42d62edd4e9e4e1f3b28688daf2c6d",
@@ -480,7 +486,10 @@ _PINS: dict[str, tuple[int, str]] = {
         "d0de9c71fb388104cbd2fad9889b1eb18dd0b844c7344fd8a75ffda9d3cb9814",
     ),
     "take_up": (421, '4796443aa35a52db4c8a39253e9495aa2ea2da0f386b90958017d3758e393389'),
-    "target_sets": (251, 'ca26ba8db097054f4c2b0212abc467c77ed52249f83393ab0792d85635f7058c'),
+    "target_sets": (
+        251,
+        "ca26ba8db097054f4c2b0212abc467c77ed52249f83393ab0792d85635f7058c",
+    ),
     "vintage_records": (
         120,
         "825b4ab09602353fc4d6c24b6f7654f7582502c7acf963b7ff6c117b07208eb4",

@@ -8,10 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from test_support.microcosm_build.published_target_surfaces import (
-    published_national_build_ids,
-    published_national_target_surfaces,
-)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -45,8 +41,6 @@ def _config_payload(
             "ledger_facts": "ledger",
             "ledger_facts_sha256": "b" * 64,
             "ledger_manifest_sha256": "c" * 64,
-            "incumbent_diagnostics": "incumbent.json",
-            "incumbent_diagnostics_sha256": "d" * 64,
             "target_names_sha256": "e" * 64,
             "target_values_sha256": "f" * 64,
         },
@@ -69,31 +63,6 @@ def _write_config(tmp_path: Path, payload: dict[str, object]) -> Path:
     path = tmp_path / "config.json"
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
-
-
-def _incumbent_diagnostics_json(
-    *, names_sha256: str = "e" * 64, values_sha256: str = "f" * 64
-) -> str:
-    """An earlier release's diagnostics whose full target-set hash matches no
-    recorded value: the launcher compares only target names and values."""
-
-    return json.dumps(
-        {
-            "target_surface": {
-                "sha256": "0" * 64,
-                "names_sha256": names_sha256,
-                "values_sha256": values_sha256,
-            }
-        }
-    )
-
-
-def _pool_manifest_with_eight_households(_, **_kwargs) -> dict[str, object]:
-    return {
-        "publication_run_id": "fixture-publication",
-        "agreement_gate": {"passed": True},
-        "provenance_counts": {"household": {"rows": 8}},
-    }
 
 
 def test_config_requires_explicit_seed_and_ratified_k(tmp_path: Path) -> None:
@@ -132,6 +101,45 @@ def test_config_schema_version_1_is_refused(tmp_path: Path) -> None:
     assert "targets.target_names_sha256" in message
     assert "targets.target_values_sha256" in message
     assert "remove targets.target_surface_sha256" in message
+    # The two hashes come from the current build's diagnostics file, not from
+    # an incumbent diagnostics file the launcher no longer reads.
+    assert "current build's calibration_diagnostics.json" in message
+    assert "incumbent" not in message
+
+
+#: The two keys of an incumbent diagnostics file a config named before the
+#: comparison with the current build moved to promotion.
+_INCUMBENT_KEYS = {
+    "incumbent_diagnostics": "incumbent.json",
+    "incumbent_diagnostics_sha256": "d" * 64,
+}
+
+
+@pytest.mark.parametrize("incumbent_key", sorted(_INCUMBENT_KEYS))
+def test_a_config_naming_incumbent_diagnostics_is_refused(
+    tmp_path: Path, incumbent_key: str
+) -> None:
+    """A config that still names an incumbent diagnostics file is refused with
+    a message naming the key, before the check of the targets' keys."""
+    launcher = _launcher_module()
+    payload = _config_payload()
+    targets = {
+        key: value
+        for key, value in payload["targets"].items()
+        if key not in _INCUMBENT_KEYS
+    }
+    targets[incumbent_key] = _INCUMBENT_KEYS[incumbent_key]
+    payload["targets"] = targets
+
+    with pytest.raises(ValueError) as refusal:
+        launcher._read_config(_write_config(tmp_path, payload))
+
+    message = str(refusal.value)
+    assert f"targets.{incumbent_key}" in message
+    assert "no longer reads an incumbent diagnostics file" in message
+    assert "comparison with the current build is made at promotion" in message
+    assert "delete" in message
+    assert "keys do not match schema" not in message
 
 
 @pytest.mark.parametrize(
@@ -202,13 +210,7 @@ def test_n_resolves_to_realized_pool_size_with_valid_pins(
     manifest = tmp_path / "pool.manifest.json"
     manifest.write_text("fixture", encoding="utf-8")
     (tmp_path / "ledger").mkdir()
-    incumbent = tmp_path / "incumbent.json"
-    incumbent.write_text(
-        _incumbent_diagnostics_json(),
-        encoding="utf-8",
-    )
     payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
-    payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
     config = launcher._read_config(_write_config(tmp_path, payload))
     validated_manifest = {
         "publication_run_id": "fixture-publication",
@@ -235,72 +237,19 @@ def test_n_resolves_to_realized_pool_size_with_valid_pins(
     assert observed_manifest is validated_manifest
 
 
-@pytest.mark.parametrize(
-    ("bad_pin", "message"),
-    (
-        ("incumbent_sha", "Incumbent diagnostics SHA-256 mismatch"),
-        ("target_names", r"names_sha256 differs: recorded 1{64}, incumbent e{64}"),
-        ("target_values", r"values_sha256 differs: recorded 1{64}, incumbent f{64}"),
-        (
-            "incumbent_without_values",
-            r"target_surface\.values_sha256 must be 64 lowercase hexadecimal",
-        ),
-        (
-            "incumbent_with_uppercase_names",
-            r"target_surface\.names_sha256 must be 64 lowercase hexadecimal",
-        ),
-        (
-            "incumbent_with_short_values",
-            r"target_surface\.values_sha256 must be 64 lowercase hexadecimal",
-        ),
-        ("ssi_prior_basis", "prior-weight basis SHA-256 mismatch"),
-    ),
-)
-def test_incumbent_and_target_surface_pins_fail_closed(
+def test_the_ssi_prior_basis_pin_fails_closed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    bad_pin: str,
-    message: str,
 ) -> None:
     launcher = _launcher_module()
     manifest = tmp_path / "pool.manifest.json"
     manifest.write_text("fixture", encoding="utf-8")
     (tmp_path / "ledger").mkdir()
-    incumbent = tmp_path / "incumbent.json"
-    incumbent.write_text(
-        _incumbent_diagnostics_json(),
-        encoding="utf-8",
-    )
     payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
-    payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
     prior_basis = tmp_path / "ssi.json"
     prior_basis.write_text("{}", encoding="utf-8")
-    if bad_pin == "incumbent_sha":
-        payload["targets"]["incumbent_diagnostics_sha256"] = "d" * 64
-    elif bad_pin == "target_names":
-        payload["targets"]["target_names_sha256"] = "1" * 64
-    elif bad_pin == "target_values":
-        payload["targets"]["target_values_sha256"] = "1" * 64
-    elif bad_pin.startswith("incumbent_with"):
-        incumbent_surfaces = {
-            "incumbent_without_values": {"names_sha256": "e" * 64},
-            "incumbent_with_uppercase_names": {
-                "names_sha256": "E" * 64,
-                "values_sha256": "f" * 64,
-            },
-            "incumbent_with_short_values": {
-                "names_sha256": "e" * 64,
-                "values_sha256": "f" * 63,
-            },
-        }
-        incumbent.write_text(
-            json.dumps({"target_surface": incumbent_surfaces[bad_pin]}),
-            encoding="utf-8",
-        )
-        payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
-    else:
-        payload["targets"]["ssi_take_up_prior_weight_basis"] = "ssi.json"
-        payload["targets"]["ssi_take_up_prior_weight_basis_sha256"] = "1" * 64
+    payload["targets"]["ssi_take_up_prior_weight_basis"] = "ssi.json"
+    payload["targets"]["ssi_take_up_prior_weight_basis_sha256"] = "1" * 64
     config = launcher._read_config(_write_config(tmp_path, payload))
     monkeypatch.setattr(
         launcher,
@@ -312,14 +261,11 @@ def test_incumbent_and_target_surface_pins_fail_closed(
         },
     )
 
-    with pytest.raises(ValueError, match=message) as refusal:
+    with pytest.raises(ValueError, match="prior-weight basis SHA-256 mismatch"):
         launcher._validate_pins_and_resolve_k(
             config=config,
             pool_manifest_path=manifest,
         )
-    if bad_pin.startswith(("target_", "incumbent_with")):
-        # A refusal of the earlier release's target hashes names its file.
-        assert str(incumbent) in str(refusal.value)
 
 
 def test_launcher_arguments_are_accepted_by_the_house_builder_parser(
@@ -352,6 +298,9 @@ def test_launcher_arguments_are_accepted_by_the_house_builder_parser(
     assert parsed.no_staging is False
     assert parsed.ssi_take_up_prior_weight_basis == tmp_path / "ssi.json"
     assert parsed.ssi_take_up_prior_weight_basis_sha256 == "1" * 64
+    # Neither tool reads an incumbent diagnostics file.
+    assert not hasattr(parsed, "incumbent_diagnostics")
+    assert not hasattr(parsed, "incumbent_diagnostics_sha256")
 
 
 def test_launcher_delegates_to_house_builder_and_never_publishes(
@@ -388,6 +337,10 @@ def test_launcher_delegates_to_house_builder_and_never_publishes(
     assert captured[captured.index("--seed") + 1] == "17"
     assert captured[captured.index("--frozen-target-names-sha256") + 1] == "e" * 64
     assert captured[captured.index("--frozen-target-values-sha256") + 1] == "f" * 64
+    # The build is compared with the current build at promotion, so the
+    # launcher passes no incumbent diagnostics file.
+    assert "--incumbent-diagnostics" not in captured
+    assert "--incumbent-diagnostics-sha256" not in captured
     assert "--no-staging" not in captured
     assert captured[captured.index("--pool-manifest-sha256") + 1] == _sha256(manifest)
     assert captured[captured.index("--release-id") + 1] == "populace-us-2024-k8-fixture"
@@ -437,14 +390,8 @@ def test_pool_release_id_must_match_authenticated_manifest_identity(
     manifest = tmp_path / "pool.manifest.json"
     manifest.write_text("fixture", encoding="utf-8")
     (tmp_path / "ledger").mkdir()
-    incumbent = tmp_path / "incumbent.json"
-    incumbent.write_text(
-        _incumbent_diagnostics_json(),
-        encoding="utf-8",
-    )
     payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
     payload["pool"]["release_id"] = "invented-pool-release"
-    payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
     config = launcher._read_config(_write_config(tmp_path, payload))
     monkeypatch.setattr(
         launcher,
@@ -549,37 +496,3 @@ def test_the_launcher_passes_an_explicit_staging_opt_out(
         pytest.fail("the launcher cannot pass --no-staging to the build")
 
     assert captured.count("--no-staging") == 1
-
-
-@pytest.mark.parametrize("build", published_national_build_ids())
-def test_published_national_diagnostics_pass_the_launchers_target_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str
-) -> None:
-    """A config recording a published build's target names and values accepts
-    that build's diagnostics file as the earlier release."""
-    launcher = _launcher_module()
-    published_surface = published_national_target_surfaces()[build]
-    manifest = tmp_path / "pool.manifest.json"
-    manifest.write_text("fixture", encoding="utf-8")
-    (tmp_path / "ledger").mkdir()
-    incumbent = tmp_path / "incumbent.json"
-    incumbent.write_text(
-        json.dumps({"target_surface": dict(published_surface)}), encoding="utf-8"
-    )
-    payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
-    payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
-    payload["targets"]["target_names_sha256"] = published_surface["names_sha256"]
-    payload["targets"]["target_values_sha256"] = published_surface["values_sha256"]
-    config = launcher._read_config(_write_config(tmp_path, payload))
-    monkeypatch.setattr(
-        launcher,
-        "load_simulation_ready_us_multispine_pool_manifest",
-        _pool_manifest_with_eight_households,
-    )
-
-    resolved_k, _ = launcher._validate_pins_and_resolve_k(
-        config=config,
-        pool_manifest_path=manifest,
-    )
-
-    assert resolved_k == 8

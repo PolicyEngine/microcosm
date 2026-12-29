@@ -152,11 +152,67 @@ for such a build (step 2).
 
 | File | Written by | What it holds |
 | --- | --- | --- |
-| `build_manifest.json` | US certification; the UK assembly | the code, runtime, dataset and calibration records, the check results, the staging record and `build_checks` (C1, C3) |
+| `build_manifest.json` | US certification; the UK assembly | the code (with each part's policy digest, `code.check_parts`, once the part files exist), runtime, dataset and calibration records, the check results, the staging record and `build_checks` (C1, C3) |
 | `release_manifest.json` | the same | the release, the build, the compatible packages, and every artifact by role and SHA-256 (C1, C2) |
 | `release_certification.json` | US certification; the UK certification | the certification record (C1), listed in the release manifest under the key `release_certification` |
 | the check reports, the reform validation and the comparison report | the build and certification | each named in the record by file name and SHA-256 |
 | `certification_failures.json` | US certification | each failed attempt (kind `microcosm_us_certification_failures`), beside the release folder |
+
+### The Social Security columns in US release files
+
+A US release file's person table stores a person's four Social Security
+amounts as `social_security_retirement_reported`,
+`social_security_disability_reported`, `social_security_survivors_reported`
+and `social_security_dependents_reported`: the inputs policyengine-us reads,
+from which it computes `social_security_retirement` and the other three.
+Microcosm's build code uses the names without `_reported`.
+`microcosm.data.us_stored_names` holds the four pairs. Every build that
+writes a US release file from its frame (the national release, the
+local-area release and the projected years of an annual build), and every
+place that builds a policyengine-us dataset from Microcosm's tables, renames
+the person table's columns with `stored_tables` (or `stored_columns`, or
+`stored_layout` for a record of each table's columns), at the same positions,
+except the local-area release, whose streamed write stores the four renamed
+columns at the end of the person table. A tool that hands a written file to
+policyengine-us as it is (the household measures, the reform validation, the
+release simulation script) passes the file's own names, which policyengine-us
+reads either way. Every reader that hands a release file's tables to build
+code, the local-area staging builder's `--base-h5` reader, the transport donor
+reader and the post-export probe included, renames them back with
+`build_tables` (or `build_columns`). A file written before this rule stores
+the names without `_reported`, and the readers accept it.
+
+A source enrichment (`microcosm.data.h5_enrichment`,
+`microcosm.data.h5_boolean_append`) keeps its parent's names: it copies its
+pinned parent file byte for byte and appends one column, so an enrichment of a
+parent written before this rule stores the names without `_reported`, and its
+own check does not refuse them. The household samplers
+(`tools/sample_us_export_households.py`, `tools/sample_us_base_households.py`)
+write their subsample through the release writer, which stores the
+`_reported` names, and compare it with its source under those names. The
+release schema manifest (`tools/us_release_schema_manifest.py`) lists the four
+pairs as declared renames. The operator's command
+`python -m microcosm.data.stored_inputs` reports what the engine does not
+define, as source enrichment's check does; the four names without `_reported`
+are refused by the two release checks below, not by that command.
+
+The national release's stored-input check (`_stored_input_gate_failures` on
+the export frame, `_written_stored_input_verdict_mismatch` on the written
+file) and the local-area release's `package` stage (`_require_stored_inputs`,
+which calls `require_h5_stored_inputs` with
+`refuse_social_security_build_names=True`) refuse a file that stores one of
+the four names without `_reported` on any table, with a line that names the
+`_reported` column to store (`old_name_failures`). The national check lists
+each such column in its `refused` list, with one failure line each. Source
+enrichment's check leaves that option off.
+
+An annual build's base year is its base build's file, unchanged. Its projected
+years store the `_reported` names, so over a base written before this rule
+the two differ in those four names only. The annual projection checks
+(`_check_native_identity` and `_check_fixed_native_identity` in
+`microcosm.data.annual_projections`) and the annual candidate reader
+(`microcosm.build.us_annual_candidate`) accept that difference, and each
+year's `columns` record names its own file's columns.
 
 ### Other builds
 
@@ -291,8 +347,8 @@ says so and advises repeating it.
 
 ### Promotion
 
-Publication lists a build without making it current. A build becomes
-current in one of three ways:
+Publication of a release whose builds are not verified lists a build without
+making it current. Such a build becomes current in one of three ways:
 
 - `microcosm-promote-release-build <repository> <release> <build>`
   (`promote_main`, `promote_build`);
@@ -300,6 +356,17 @@ current in one of three ways:
   (`promote_release_build`), which reads only the repository, release and
   build names from the folder's manifest and then calls `promote_build`;
 - `--make-current` at publication.
+
+For a release whose builds are verified (`release_is_verified`), the build's
+verification report decides both instead
+([automatic promotion](automatic-promotion.md)): upload refuses a folder
+whose report is missing, no longer matches its files, is not a release
+candidate's or failed its build group, and makes the build current without
+`--make-current` exactly when the report passed, lists no waived outcome and
+compared the build with the current build `releases.json` names; a
+`--make-current` the report does not allow is refused. A promotion names the
+report's SHA-256 and, without `--forced-reason`, makes current only such a
+build.
 
 `promote_build` refuses a release `publishes_to_build_folder` rejects, any
 `latest*.json` file, and a build `releases.json` does not list or lists as
@@ -318,7 +385,8 @@ what to do (make the previous current build current again), and undoes
 nothing. Making an older build current again is the same promotion.
 
 `--make-current` gets the upload's checks only: it neither downloads the
-build again nor runs `_check_promotion`.
+build again nor runs `_check_promotion`. An upload that makes a verified
+build current runs `_check_promotion` once the Hub's SHA-256 values match.
 
 `microcosm-withdraw-release-build <repository> <release> <build>`
 (`withdraw_release_build`) sets a build's `withdrawn` flag. The emitter
@@ -332,16 +400,18 @@ landed:
 
 | Change | What the emitter submits | What it names |
 | --- | --- | --- |
-| Upload, with or without `--make-current` | the build's calibration diagnostics, both manifests and, when present, `parent_build_manifest.json` and `reform_validation.json` | the uploaded build |
+| Upload, with or without `--make-current` | the build's calibration diagnostics, both manifests and, when present, `parent_build_manifest.json`, `reform_validation.json` and `verification_report.json`; when the upload makes its build current, also the `releases.json` of its commit, as a `releases-record` submission | the uploaded build |
 | Promotion, including making an older build current again | `releases.json` at the commit the receipt reports, as a `releases-record` submission | the release's current build after the change |
 | Withdrawal | `releases.json`, as a `releases-record` submission | the current build it left in place |
 
 The command waits for the collector to accept the submission and prints its
 status. A collector that receives nothing or refuses it is a warning and
 never fails the change. A change that leaves the release with no current
-build sends nothing (`NO_CURRENT_BUILD`). An upload with `--make-current`
-sends no `releases-record` submission: its calibration diagnostics
-submission names the build it made current.
+build sends nothing (`NO_CURRENT_BUILD`). Every `releases-record` submission
+says what the change was (`provenance.promotion`): a publication, a promotion
+or a withdrawal, the build current before it, the withdrawn build, the
+SHA-256 of the verification report a promotion names or a publication adds,
+and the forced reason.
 
 ### Builds certified before `tools/certify_build.py`
 
@@ -478,6 +548,67 @@ carry:
   `revision` (`_check_build_folder_artifacts`). `release_artifact_role`
   fixes the role: `dataset` for the microdata, `calibration_weights` for
   the weights, otherwise the artifact's key.
+
+**The check results and the verification report.** A build of the US
+national, US local-area, UK national or UK dense release may ship
+`check_results.json` and `verification_report.json`, listed together in the
+release manifest under the keys `check_results` and `verification_report`
+with kind `diagnostics` (`_ships_check_results_and_report`; one without the
+other is refused). The build manifest's `code` then records `git_commit` and
+`check_parts`: for each part the contract lists for the release
+(`_BUILD_MANIFEST_CHECK_PARTS`), the `run.policy_sha256` that the part's own
+file recorded, which the build's writer copied (US national `national` and
+`national_release`; US local-area `local`; UK national `calibration`,
+`national_feed`, `national` and `national_release`; UK dense `calibration`,
+`national`, `local`, `local_diagnostic` and `local_release`).
+`_check_check_results_and_report` requires that:
+
+- both files parse with `CheckResultsV1` and `VerificationReportV1`
+- the report names the release, the build both manifests name and the
+  release's country, and the check results name that country
+- the report's `build_commit` is the build manifest's `code.git_commit`
+- every part ran under the country's `checks.json`
+- `code.check_parts` names exactly the release's parts, each with the
+  digest its part records in `check_results.json`; a part from another run
+  (the US `base`, `pool` and `release_check_preflight`, the UK `spine`) is
+  compared with nothing
+- the report's `check_results` names `check_results.json` with its SHA-256,
+  and each of its `data_files` is a file the release manifest lists, with
+  the same SHA-256, covering every microdata file and
+  `calibration_diagnostics.json` when the release ships it
+- the build group passed, in the least strict mode of every part but the
+  promotion parts (`least_strict_check_group_mode`), and agrees with those
+  parts' results: each part finished, and the group's `blocking` names
+  exactly the entries whose outcome blocks, the rule the verification
+  command computes the group by
+
+A build that ships them needs none of the older check reports they replace:
+`gate_summary.json` in either local-area release and the UK national build's
+three check reports. The certification record no longer has to name its
+check reports, and the verdict readers of the replaced files are skipped, as
+is the US source coverage's stored verdict; the checks that recompute from
+the data files run either way. Two check reports a US national record names
+stay required, as the task's design keeps them: `us_source_coverage.json`,
+from which `_check_us_fiscal_source_consistency` recomputes, and, with data
+checks, `stored_inputs.json`, which `_check_us_stored_input_evidence` still
+reads, verdict included. A build of either annual release carries its base
+build's two files unchanged, and the contract checks them against the base
+build (`_check_annual_build_s_base_report`): the report must name the base
+release and the build `metadata.annual_projection_base` names, cover the
+copied `check_results.json`, and record that the base's build group passed,
+since an annual build may be assembled from a base folder that was never
+uploaded. The rest of the report, which describes the base build, is not
+checked against the annual build. `release_certification.json` stays required where it is today,
+with its tier, its dataset digest and file name, its UK part digests, spec
+pins and diagnostics digest, its reform validation, its comparison and its
+overrides still checked (the record still supplies the tier, the overrides
+and the comparison, so it must describe the files the folder ships), and so does the UK dense
+`uk_local_gates.json`; release candidacy is required through those files,
+and the report's `release_candidate` is compared with nothing. A US
+local-area build ships neither file: its package step refuses a sample
+build before it writes anything, and the contract has never checked its
+candidacy, with or without the new files. A build that
+lists neither file is checked as before.
 
 A new US build declares exactly one microdata file, its release's
 (`US_RELEASE_DATASET_FILES`; `microcosm_us_2024.h5` for a national build);
@@ -810,11 +941,11 @@ Still open:
   failure, and no US tool takes a Logbook disposition from it.
 - **The emitter.** The emitter is the separately installed
   `microcosm-emitter` command; microcosm-build depends only on
-  `microcosm-emitter-interface` (`>=0.18.0,<1`). The adapter,
+  `microcosm-emitter-interface` (`>=0.25.0,<1`). The adapter,
   `microcosm.build.telemetry_emitter`, starts it as the build's child process
   with two modules, telemetry and the Hugging Face hand-over, and never
   starts one older than `MINIMUM_EMITTER_VERSION`, which it reads from
-  `minimum_emitter_version.json` (0.17.0). Commands outside a build
+  `minimum_emitter_version.json` (0.25.0). Commands outside a build
   (`tools/stage_uk_rowwise_candidate.py`, `tools/run_uk_cut.py`,
   `microcosm-publish-release-build`, `microcosm-stage-release-build`) start
   a short-lived emitter with only the Hugging Face module
@@ -932,8 +1063,9 @@ writes one.
   `(country, year, variant)` to a `DatasetSpec` naming the repository, the
   dataset file, the engine class, the `release` and the
   `staged_bundle_repo`, the repository that receives staged bundles of the
-  release's builds under `staged/<run ID>/` (the US staging repository for
-  US releases, each UK release's own repository for UK ones).
+  release's builds under `staged/<run ID>/` (the country's staging
+  repository, for the US and the UK releases alike; see
+  [staged bundles](staged-bundles.md)).
   `spec_for_release` finds the one entry that names a release. It holds five
   entries:
   - `("uk", 2023, "compact")`: release `populace-uk-2023`, the June 2023
@@ -1187,7 +1319,7 @@ for the generator's call (including `_write_json`'s and
 contract's required files, certification constants, roles, artifact roles or
 retired fields; the emitter interface's `add_build`, `make_current` or
 `ReleasesRecord.serialize` (the repository requires
-`microcosm-emitter-interface>=0.18.0,<1`); the registry; and the generator's
+`microcosm-emitter-interface>=0.25.0,<1`); the registry; and the generator's
 `WRITERS` table or synthetic inputs. That failure is the freeze working. A
 consumer that vendors the fixtures should pin the SHA-256 of `SHA256SUMS`.
 

@@ -36,12 +36,12 @@ def _ran_in(counts, variable: str) -> set[tuple[str, ...]]:
     }
 
 
-def test_core_counts_the_formulas_of_branches_the_engine_emptied(monkeypatch) -> None:
+def _two_households():
+    """An engine with two Texas households, of one adult and of two."""
     from policyengine_us import Simulation
-    from policyengine_us.tools.period_branch import released
 
     people = {"one": ["first"], "two": ["second", "third"]}
-    simulation = Simulation(
+    return Simulation(
         situation={
             "people": {
                 member: {"age": {str(YEAR): 40}}
@@ -59,6 +59,32 @@ def test_core_counts_the_formulas_of_branches_the_engine_emptied(monkeypatch) ->
             },
         }
     )
+
+
+def test_core_counts_a_branch_made_before_the_count() -> None:
+    from policyengine_us.tools.period_branch import released
+
+    simulation = _two_households()
+    attached = simulation.get_branch("attached")
+
+    with record_engine_branches(simulation):
+        with released(attached.temporary_branch("temporary")) as temporary:
+            temporary.calculate(AGGREGATE, YEAR)
+
+        # The engine has emptied the temporary branch. Only the count is left.
+        assert temporary.populations == {}
+        assert _ran_in(simulation._target_materialization_counts, AGGREGATE) == {
+            ("default", "attached", "temporary")
+        }
+        assert engine_known_periods(simulation, POPULATION_AGGREGATE_VARIABLES) == {
+            (AGGREGATE, str(YEAR))
+        }
+
+
+def test_core_counts_the_formulas_of_branches_the_engine_emptied(monkeypatch) -> None:
+    from policyengine_us.tools.period_branch import released
+
+    simulation = _two_households()
 
     def raises_after_the_aggregate(household, period):
         household(AGGREGATE, period)

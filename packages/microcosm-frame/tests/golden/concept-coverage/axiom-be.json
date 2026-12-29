@@ -369,6 +369,16 @@
    },
    {
     "entity": "Person",
+    "module": "be/regulations/social_security/workers/employee_contributions.yaml",
+    "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+   },
+   {
+    "entity": "Person",
+    "module": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+    "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+   },
+   {
+    "entity": "Person",
     "module": "be/statutes/loi/1978/07/03/1978070303/article/30ter.yaml",
     "name": "monthly_brute_remuneration"
    }
@@ -661,7 +671,7 @@
    }
   ]
  },
- "covered_count": 109,
+ "covered_count": 111,
  "covered_inputs": [
   {
    "entity": "Person",
@@ -957,6 +967,16 @@
    "entity": "Person",
    "module": "be/regulations/pensions/workers/retirement_and_survivor.yaml",
    "name": "belgium_worker_pension_age_years"
+  },
+  {
+   "entity": "Person",
+   "module": "be/regulations/social_security/workers/employee_contributions.yaml",
+   "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+  },
+  {
+   "entity": "Person",
+   "module": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+   "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
   },
   {
    "entity": "Person",
@@ -6727,11 +6747,6 @@
   },
   {
    "entity": "Person",
-   "module": "be/regulations/social_security/workers/employee_contributions.yaml",
-   "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
-  },
-  {
-   "entity": "Person",
    "module": "be/regulations/social_security/workers/work_bonus.yaml",
    "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
   },
@@ -6748,11 +6763,6 @@
   {
    "entity": "Person",
    "module": "be/statutes/income_tax/individual/pilot_worker_oracle_pipeline.yaml",
-   "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
-  },
-  {
-   "entity": "Person",
-   "module": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
    "name": "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
   },
   {

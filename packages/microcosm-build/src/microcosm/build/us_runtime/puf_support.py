@@ -795,18 +795,29 @@ def puf_tax_detail_owner_property_tax_carry_identity() -> dict[str, object]:
 _RENTAL_SEED = 26
 _RENTAL_MAP_SALT = "survey_rental_line_26"
 _RENTAL_CARRIER_SALT = "puf_rental_carriers"
+_FARM_RENT_CARRIER_SALT = "puf_farm_rent_carriers"
+# The outputs whose excess carriers the national base removes, each in an order
+# of its own.
+_THINNED_PUF_RENT_SALTS: Mapping[str, str] = {
+    "rental_income": _RENTAL_CARRIER_SALT,
+    "farm_rent_income": _FARM_RENT_CARRIER_SALT,
+}
 _RENTAL_GROUP_MIN_CARRIERS = 50
 
 
 def us_survey_rental_map_identity() -> dict[str, object]:
-    """Describe the national base's two rental assignments."""
+    """Describe the national base's rental map and its two carrier thinnings.
+
+    Version 2 thins farm rent carriers too.
+    """
 
     return {
         "rule": "survey_rental_line_26",
-        "schema_version": 1,
+        "schema_version": 2,
         "seed": _RENTAL_SEED,
         "map_salt": _RENTAL_MAP_SALT,
         "carrier_salt": _RENTAL_CARRIER_SALT,
+        "farm_rent_carrier_salt": _FARM_RENT_CARRIER_SALT,
         "unit": "tax_unit",
         "people": "head_and_spouse",
         "weights": "household_design_weight",
@@ -2287,7 +2298,7 @@ def impute_us_puf_tax_detail_support(
             the complete raw chained draws before any clipping, snapping, or
             finalization. Production callers leave it unset.
         survey_rental_map: Supply the national base's record to thin rental
-            carriers by sign before the donor-level pin.
+            and farm rent carriers by sign before the donor-level pin.
         tail_bound_diagnostics: Optional output sink for the per-target tail-bound
             records produced during finalization. Build callers publish these
             records with the QRF-finalization telemetry.
@@ -2569,8 +2580,8 @@ def finalize_us_puf_tax_detail_predictions(
     carriers, except for the tentative credit. That credit stays on the
     donor grid. The Social Security reconciliation re-splits the four
     components' bounded total by the CPS shares, keeping the total. The national
-    base supplies ``survey_rental_map`` to thin rental carriers separately for
-    gains and losses, without restoring the previous mass. Last, the
+    base supplies ``survey_rental_map`` to thin rental and farm rent carriers
+    separately for gains and losses, without restoring the previous mass. Last, the
     donor-level pin (see :func:`puf_tax_detail_donor_level_pin_identity`)
     skips the tentative credit and multiplies each other amount by one
     factor per sign leg to match the donor's level. It can add or remove
@@ -2839,15 +2850,14 @@ def finalize_us_puf_tax_detail_predictions(
     tables = {
         entity: copy_for_pandas_writes(frame.table(entity)) for entity in frame.entities
     }
-    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_social_security_components(
         predictions,
         tables["person"],
         filers=filers,
         tax_unit_ids=tax_unit_ids,
         requested_components=person_outputs,
-        person_weights=person_weights,
     )
+    person_weights = frame.resolve_weights("person").values
     _reconcile_puf_pension_components(
         predictions,
         tables["person"],
@@ -6019,15 +6029,22 @@ def _thin_puf_rental_carriers(
     donor_values: np.ndarray,
     donor_weights: np.ndarray,
     *,
+    output: str,
     diagnostics: dict[str, object],
+    salt: str | None = None,
+    keep_first: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Mark excess returns in keyed order, independent of the amount drawn."""
+    """Mark excess returns in the output's keyed order, whatever they drew.
+
+    ``salt`` keys the order of an output outside the two rents. Returns marked
+    in ``keep_first`` come before the others in it.
+    """
 
     before = _rental_carriers(values, weights)
     donor = _rental_carriers(donor_values, donor_weights)
     donor_total = float(donor_weights.sum())
     if donor_total <= 0:
-        raise ValueError("rental_income needs positive total donor weight.")
+        raise ValueError(f"{output} needs positive total donor weight.")
     rates = {leg: weight / donor_total for leg, weight in donor.items()}
     removed = np.zeros(len(values), dtype=bool)
     for leg, sign in (("positive", 1), ("negative", -1)):
@@ -6036,10 +6053,12 @@ def _thin_puf_rental_carriers(
             continue
         carriers = np.flatnonzero(sign * values > 0)
         order = keyed_tie_order(
-            np.zeros(len(carriers)),
+            np.zeros(len(carriers))
+            if keep_first is None
+            else np.where(keep_first[carriers], 0.0, 1.0),
             source_ids[carriers],
             seed=_RENTAL_SEED,
-            salt=_RENTAL_CARRIER_SALT,
+            salt=_THINNED_PUF_RENT_SALTS[output] if salt is None else salt,
         )
         ordered = carriers[order]
         # Include the return that crosses the target. A missing donor leg
@@ -6072,8 +6091,8 @@ def _pin_puf_arm_levels_to_donor(
     of a leg is multiplied by that leg's factor from
     :func:`_donor_level_pin_legs`, and every member of a joint unit by the same
     factor, so each value keeps its share of its leg and each holder keeps
-    their share of the unit. The national base first thins excess rental
-    carriers by sign. The pin itself removes only legs the donor lacks.
+    their share of the unit. The national base first thins excess rental and
+    farm rent carriers by sign. The pin itself removes only legs the donor lacks.
     The ASEC arm keeps its survey values here. The national base then maps
     filers' reported rent to line 26. Dependents keep their own survey rent
     on both arms (microcosm#2105). When
@@ -6157,7 +6176,7 @@ def _pin_puf_arm_levels_to_donor(
         else:
             arm_values = row_totals
         unit_factor = np.ones(len(arm_values), dtype=np.float64)
-        if name == "rental_income" and survey_rental_map is not None:
+        if name in _THINNED_PUF_RENT_SALTS and survey_rental_map is not None:
             removed = _thin_puf_rental_carriers(
                 arm_values,
                 tax_unit_weight,
@@ -6166,7 +6185,12 @@ def _pin_puf_arm_levels_to_donor(
                 ].to_numpy(),
                 donor_values,
                 donor_weights,
-                diagnostics=survey_rental_map,
+                output=name,
+                diagnostics=(
+                    survey_rental_map
+                    if name == "rental_income"
+                    else survey_rental_map.setdefault(name, {})
+                ),
             )
             unit_factor[removed] = 0.0
             arm_values[removed] = 0.0
@@ -6651,17 +6675,14 @@ def _reconcile_puf_social_security_components(
     filers: np.ndarray,
     tax_unit_ids: np.ndarray,
     requested_components: Sequence[str],
-    person_weights: np.ndarray | None = None,
 ) -> None:
     """Split each drawn Social Security total among the four benefit types.
 
     The PUF reports one benefit total per return (``E02400``). A unit's total
     follows the types its head and spouse reported in the survey; ``filers``
     marks them. A dependent's benefit is on their own return, so it types no
-    part of this one (microcosm#2105). A unit whose filers reported no type
-    takes the filers' weighted aggregate mix, or the unweighted one when
-    ``person_weights`` is omitted, or a quarter each when no filer reported
-    any type.
+    part of this one (microcosm#2105). Where no filer reported a type, each
+    type takes a quarter.
     """
 
     components = tuple(
@@ -6687,9 +6708,7 @@ def _reconcile_puf_social_security_components(
     shares, has_basis = _tax_unit_component_shares(
         reported, person.loc[filers, "person_tax_unit_id"], tax_unit_ids
     )
-    shares[~has_basis] = _aggregate_component_shares(
-        reported, _filer_weights(person, filers, person_weights)
-    )
+    shares[~has_basis] = 1.0 / len(components)
 
     total = (
         predictions.loc[:, list(components)]

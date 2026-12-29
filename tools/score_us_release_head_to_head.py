@@ -141,6 +141,7 @@ from microcosm.build.worker_pool import (
 )
 from microcosm.calibrate import StoredTargetRows, TargetRegistry, score_targets
 from microcosm.calibrate.solve import relative_error_loss
+from microcosm.calibrate.target_loss_rules import row_cap_census
 from microcosm.frame import US_SCHEMA, Frame
 
 SCHEMA_VERSION = 3
@@ -270,6 +271,10 @@ _CODE_CITATIONS = {
     "fraction_within_10pct": _citations(
         (f"{_CALIBRATE}/solve.py", "CalibrationResult.fraction_within_10pct"),
         (_SCORER_TOOL, "_fiscal_rows_and_aggregate"),
+    ),
+    "past_cap_census": _citations(
+        (f"{_CALIBRATE}/target_loss_rules.py", "row_cap_census"),
+        (_SCORER_TOOL, "_fiscal_rows_and_aggregate", "_past_cap_census"),
     ),
     "loss_attribution": _citations(
         (
@@ -1437,7 +1442,7 @@ def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
     builds one reformed tax-benefit system for each reform among its specs
     (``release._materialize_target_frame_and_rows``), about 0.45 GB each that the
     engine keeps registered until the slice is scored, so a chunk holding all
-    of them would not fit the 6 GiB US certification plans for each
+    of them would not fit the memory cap US certification gives each
     post-export worker (microcosm#1889). A chunk ends before a spec of a
     second reform. No specs give one empty chunk.
     """
@@ -1778,6 +1783,7 @@ def _fiscal_rows_and_aggregate(
     )
     total_weight = float(weights.sum())
     training_hits = measured_hits = 0
+    past_cap = 0
     rows: list[dict[str, object]] = []
     for index, spec in enumerate(specs):
         target = float(targets[index])
@@ -1793,7 +1799,11 @@ def _fiscal_rows_and_aggregate(
             else:
                 measured_hits += 1
         weight_share = weight / total_weight
-        capped_error = min(abs(estimate - target) / scale, cap)
+        scaled_error = abs(estimate - target) / scale
+        capped_error = min(scaled_error, cap)
+        # Strictly past the cap, as the solver's census counts.
+        if scaled_error > cap:
+            past_cap += 1
         rows.append(
             {
                 "name": spec.name,
@@ -1834,6 +1844,7 @@ def _fiscal_rows_and_aggregate(
         "zero_weight_fraction_within_10pct": measured_hits / measured
         if measured
         else None,
+        "past_cap_count": past_cap,
     }
 
 
@@ -2289,8 +2300,8 @@ def score_loaded_artifact(
     )
     if parallel_chunks is not None:
         # The workers read the slices from their files, so this process
-        # keeps no frame of the build while they score: US certification
-        # plans 6 GiB for the certifying process then.
+        # keeps no frame of the build while they score: US certification's
+        # plan counts the certifying process and the workers, not this one.
         del artifact, base_frame
     try:
         for chunk_index, (start, stop) in enumerate(chunk_ranges):
@@ -2442,6 +2453,69 @@ def _battery_status_counts(battery: Mapping[str, object]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def _past_cap_census(
+    incumbent_rows: Sequence[Mapping[str, object]],
+    candidate_rows: Sequence[Mapping[str, object]],
+) -> dict[str, object]:
+    """The rows each artifact leaves past the loss cap (microcosm#492).
+
+    The weighted loss counts every miss past ``US_FISCAL_TARGET_LOSS_CAP`` as
+    the cap, so it cannot show a row an artifact wrote off, or how far off the
+    row is. This lists the rows only one artifact leaves past the cap, worst
+    first, with both artifacts' uncapped scaled misses. The rows are those of
+    both artifacts on one yardstick, in the same order.
+
+    ``calibration_diagnostics.json`` holds the other census: one solve's rows
+    from its starting weights to its final ones. An H5 holds only the final
+    weights, so that one cannot be scored here.
+    """
+
+    cap = float(release.US_FISCAL_TARGET_LOSS_CAP)
+    row_by_label = {f"{row['name']}@{row['period']}": row for row in candidate_rows}
+    targets = [float(row["target"]) for row in candidate_rows]
+    scales = [float(row["target_loss_scale"]) for row in candidate_rows]
+    actuals = {
+        "incumbent": [float(row["actual"]) for row in incumbent_rows],
+        "candidate": [float(row["actual"]) for row in candidate_rows],
+    }
+
+    def from_to(start: str, end: str) -> tuple[dict, list[dict[str, object]]]:
+        """The census from one artifact to the other, and its pushed-out rows."""
+
+        census = row_cap_census(
+            list(row_by_label),
+            targets,
+            actuals[start],
+            actuals[end],
+            scales=scales,
+            caps=[cap] * len(targets),
+        )
+        return census, [
+            {
+                **{
+                    key: row_by_label[pushed["name"]][key]
+                    for key in ("name", "period", "family")
+                },
+                f"{start}_scaled_absolute_error": pushed["init_rel"],
+                f"{end}_scaled_absolute_error": pushed["final_rel"],
+            }
+            for pushed in census["pushed_out_rows"]
+        ]
+
+    census, candidate_only = from_to("incumbent", "candidate")
+    _, incumbent_only = from_to("candidate", "incumbent")
+    return {
+        "target_loss_cap": cap,
+        "incumbent_past_cap_count": census["initial_past_cap"],
+        "candidate_past_cap_count": census["final_past_cap"],
+        "both_past_cap_count": census["frozen"],
+        "candidate_only_count": len(candidate_only),
+        "incumbent_only_count": len(incumbent_only),
+        "candidate_only_targets": candidate_only,
+        "incumbent_only_targets": incumbent_only,
+    }
+
+
 def _comparison_payload(
     incumbent: Mapping[str, object],
     candidate: Mapping[str, object],
@@ -2547,6 +2621,7 @@ def _comparison_payload(
             "zero_weight": counts(False),
             "targets": target_comparisons,
         },
+        "past_cap_census": _past_cap_census(incumbent_rows, candidate_rows),
         "terminal_battery": {
             "head_to_head_comparable": both_computable,
             "incumbent_status": incumbent_battery.get("status"),
@@ -2725,6 +2800,10 @@ def score_head_to_head(
     }
 
 
+def _markdown_count(value: object) -> str:
+    return "unrecorded" if value is None else format(value, ",")
+
+
 def _markdown_number(value: object) -> str:
     if value is None:
         return "—"
@@ -2734,6 +2813,15 @@ def _markdown_number(value: object) -> str:
     if abs(number) >= 1_000_000 or abs(number) < 0.0001:
         return f"{number:.8e}"
     return f"{number:.8f}".rstrip("0").rstrip(".")
+
+
+def _markdown_scaled_miss(value: object, cap: float) -> str:
+    """A scaled miss that reads on the side of the loss cap it is on."""
+
+    text = _markdown_number(value)
+    number, shown = float(value), float(text)
+    same_side = (shown > cap, shown < cap) == (number > cap, number < cap)
+    return text if same_side else repr(number)
 
 
 def _markdown_escape(value: object) -> str:
@@ -2876,6 +2964,53 @@ def _battery_markdown_section(
     return lines
 
 
+def _past_cap_markdown_section(census: Mapping[str, object]) -> list[str]:
+    """The past-cap counts, and the rows only one artifact leaves there."""
+
+    cap = float(census["target_loss_cap"])
+    lines = [
+        "",
+        "## Targets past the loss cap",
+        "",
+        "The weighted loss counts any scaled miss, |actual - target| / "
+        f"max(|target|, 1), above the cap of `{census['target_loss_cap']}` as the "
+        "cap, so a target past it adds the same loss however far off it is. "
+        "Targets past the cap: "
+        f"incumbent {census['incumbent_past_cap_count']:,}, "
+        f"candidate {census['candidate_past_cap_count']:,}, "
+        f"both {census['both_past_cap_count']:,}.",
+    ]
+    for role, other_role in (("candidate", "incumbent"), ("incumbent", "candidate")):
+        rows = census[f"{role}_only_targets"]
+        if not isinstance(rows, list):
+            raise TypeError(f"Scorecard {role}_only_targets must be a list.")
+        lines.extend(["", f"### Past the cap for the {role} only: {len(rows):,}", ""])
+        if not rows:
+            lines.append("None.")
+            continue
+        lines.extend(
+            [
+                f"| target | family | {role} scaled miss | {other_role} scaled miss |",
+                "|---|---|---:|---:|",
+            ]
+        )
+        lines.extend(
+            f"| {_markdown_escape(row['name'])}@{_markdown_escape(row['period'])} | "
+            f"{_markdown_escape(row['family'])} | "
+            f"{_markdown_scaled_miss(row[f'{role}_scaled_absolute_error'], cap)} | "
+            f"{_markdown_scaled_miss(row[f'{other_role}_scaled_absolute_error'], cap)} |"
+            for row in rows[:MARKDOWN_WORST_TARGET_ROWS]
+        )
+        if len(rows) > MARKDOWN_WORST_TARGET_ROWS:
+            lines.extend(
+                [
+                    "",
+                    f"{len(rows) - MARKDOWN_WORST_TARGET_ROWS:,} more in the JSON twin.",
+                ]
+            )
+    return lines
+
+
 def render_markdown(payload: Mapping[str, object]) -> str:
     """Render a deterministic head-to-head Markdown scorecard.
 
@@ -2923,22 +3058,25 @@ def render_markdown(payload: Mapping[str, object]) -> str:
         "",
         "| role | artifact SHA-256 | loader | households | nonzero weights | "
         "weighted loss | training rows | within 10% | zero-weight rows | "
-        "zero-weight within 10% | terminal battery |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|",
+        "zero-weight within 10% | past the loss cap | terminal battery |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     for role, artifact in roles:
         fiscal = artifact["fiscal"]
         battery = artifact["terminal_battery"]
+        # Older scorecards recorded the hit rate across all rows before
+        # separating training and zero-weight rows or counting past-cap rows.
         lines.append(
             f"| {role} | `{artifact['identity']['sha256']}` | "
             f"{_markdown_escape(artifact['loader']['kind'])} | "
             f"{fiscal['household_count']:,} | "
             f"{fiscal['nonzero_household_weight_count']:,} | "
             f"{_markdown_number(fiscal['weighted_loss'])} | "
-            f"{fiscal['training_target_count']:,} | "
+            f"{_markdown_count(fiscal.get('training_target_count'))} | "
             f"{_markdown_number(fiscal['fraction_within_10pct'])} | "
-            f"{fiscal['zero_weight_target_count']:,} | "
-            f"{_markdown_number(fiscal['zero_weight_fraction_within_10pct'])} | "
+            f"{_markdown_count(fiscal.get('zero_weight_target_count'))} | "
+            f"{_markdown_number(fiscal.get('zero_weight_fraction_within_10pct'))} | "
+            f"{_markdown_count(fiscal.get('past_cap_count'))} | "
             f"{_markdown_escape(battery['status'])} |"
         )
     identity = incumbent["identity"]
@@ -2997,6 +3135,11 @@ def render_markdown(payload: Mapping[str, object]) -> str:
     if isinstance(comparison, Mapping):
         loss = comparison["fiscal_weighted_loss"]
         counts = comparison["per_target_absolute_relative_error"]
+        scope = (
+            f"Of {counts['target_count']:,} training rows, absolute"
+            if "zero_weight" in counts
+            else "Per-target absolute"
+        )
         lines.extend(
             [
                 "",
@@ -3009,18 +3152,23 @@ def render_markdown(payload: Mapping[str, object]) -> str:
                 "a lower candidate loss; the owner decides whether the full "
                 "evidence warrants the flip.",
                 "",
-                f"Of {counts['target_count']:,} training rows, absolute relative error "
-                f"is lower for the candidate "
+                f"{scope} relative error is lower for the candidate "
                 f"on {counts['candidate_lower_count']:,} targets, equal on "
                 f"{counts['equal_count']:,}, and lower for the incumbent on "
                 f"{counts['incumbent_lower_count']:,}. No materiality threshold "
                 "is imposed.",
-                f"Of {counts['zero_weight']['target_count']:,} zero-weight rows, "
-                f"the candidate is closer on {counts['zero_weight']['candidate_lower_count']:,}, "
-                f"the incumbent on {counts['zero_weight']['incumbent_lower_count']:,}, "
-                f"and both tie on {counts['zero_weight']['equal_count']:,}.",
             ]
         )
+        if "zero_weight" in counts:
+            measured = counts["zero_weight"]
+            lines.append(
+                f"Of {measured['target_count']:,} zero-weight rows, "
+                f"the candidate is closer on {measured['candidate_lower_count']:,}, "
+                f"the incumbent on {measured['incumbent_lower_count']:,}, "
+                f"and both tie on {measured['equal_count']:,}."
+            )
+        if "past_cap_census" in comparison:
+            lines.extend(_past_cap_markdown_section(comparison["past_cap_census"]))
     for role, artifact in roles:
         fiscal = artifact["fiscal"]
         rows = fiscal["targets"]

@@ -75,7 +75,7 @@ class ConsumerReceipt:
 def _keeps_hash(cls: type) -> type:
     """Compute each value's hash once.
 
-    The index hashes whole environments at every statement, and a local
+    The index used to hash whole environments at every statement, and a local
     function's value holds those of the functions it captures. Hashed afresh
     each time, one long formula took minutes. The kept hash is no field, so
     equality and ``replace`` ignore it. It holds for this process only, so

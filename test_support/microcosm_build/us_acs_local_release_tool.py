@@ -60,9 +60,10 @@ def passing_self_employment_identity(*_args, **_kwargs):
     return GateResult(name="acs_self_employment_identity", passed=True)
 
 
-def _passing_registry():
+def _passing_registry(failing_checks: frozenset[str] = frozenset()):
     """A binding under each check name the ``local`` entries name, with
-    which every entry passes on no evidence."""
+    which every entry passes on no evidence, but the entries of
+    ``failing_checks``, which fail."""
 
     from microcosm.build.gate_battery import FunctionBinding
     from microcosm.build.gates import GateResult
@@ -72,11 +73,13 @@ def _passing_registry():
     keys = frozenset(key for entry in entries for key in entry.parameters)
 
     def passing_binding(check: str) -> FunctionBinding:
-        return FunctionBinding(
-            check,
-            lambda **_: GateResult(name=check, passed=True),
-            parameter_keys=keys,
-        )
+        if check in failing_checks:
+            verdict = GateResult(
+                name=check, passed=False, failures=(f"{check}: stand-in failure",)
+            )
+        else:
+            verdict = GateResult(name=check, passed=True)
+        return FunctionBinding(check, lambda **_: verdict, parameter_keys=keys)
 
     return {
         check: passing_binding(check) for check in {entry.gate for entry in entries}
@@ -88,6 +91,7 @@ def save_passing_local_check_results(
     steps: Iterable[str] = ("materialize", "calibrate", "finalize"),
     *,
     block_v1: bool = False,
+    failing: Iterable[str] = (),
 ) -> None:
     """Save, under ``checkpoint_dir``, the check results ``steps`` save when
     every check they run passes, as each step's process would.
@@ -95,7 +99,8 @@ def save_passing_local_check_results(
     A test that runs a later step on a checkpoint whose earlier steps it never
     ran calls it, since a full build cannot ship without them. ``block_v1`` is
     the staging's location rule: on legacy staging finalize does not run the
-    block location.
+    block location. The entries ``failing`` names fail instead, saved as a
+    ``--checks report`` step saves them.
     """
 
     from microcosm.build.check_run import (
@@ -113,6 +118,9 @@ def save_passing_local_check_results(
 
     conditions = {"staging_location_rule_block_v1": block_v1}
     directory = Path(checkpoint_dir)
+    failing_ids = frozenset(failing)
+    entries = {entry.id: entry for entry in us_part_manifest("local").gates}
+    failing_checks = frozenset(entries[entry_id].gate for entry_id in failing_ids)
     for step in steps:
         with open_check_run(
             us_part_manifest("local"),
@@ -120,9 +128,10 @@ def save_passing_local_check_results(
             release_id=US_LOCAL_RELEASE_ID,
             results_path=directory / CHECK_RESULTS_FILENAME,
             save_path=directory / STEP_CHECK_RESULTS_DIRECTORY / f"{step}.json",
-            registry=_passing_registry(),
+            registry=_passing_registry(failing_checks),
             release_candidate=True,
             conditions=conditions,
+            mode="report" if failing_ids else "enforce",
         ) as check_run:
             finalize = step == "finalize"
             for stage in step_stages(step, conditions):

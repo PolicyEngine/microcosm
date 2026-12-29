@@ -159,6 +159,7 @@ from .money_kernels import (
     MONEY_MINOR_UNITS_REF,
     MONEY_NORMALIZE_REF,
 )
+from .positive_flags import POSITIVE_FLAGS_REF
 from .reference_selection import selection_resources, validate_exemptions
 from .registry import binding_relation_dependencies, binding_view_dependencies
 from .target_kernels import TARGET_COMPILATION_KERNELS
@@ -202,9 +203,11 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "transport.currency@1",
         "transport.quantile_map@1",
         "transport.quantile_map@2",
+        "transport.quantile_map@3",
         MONEY_NORMALIZE_REF,
         "transport.unit_attributes@1",
         "transport.group_columns@1",
+        POSITIVE_FLAGS_REF,
         "concepts.encode@1",
         "concepts.encode_groups@1",
         RULES_ROUTER,
@@ -214,6 +217,7 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "money.annual_transfers@1",
         "measure.combine@1",
         "takeup.assign@1",
+        "takeup.assign_ordered@1",
         "takeup.compare@1",
         "targets.compile@1",
         "calibration.prepare@1",
@@ -243,7 +247,13 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
 MONEY_NORMALIZATION_RESOURCE = "money_normalization"
 #: The only kernels that may produce donor money after CREATE once a spec
 #: declares money normalization.
-_QUANTILE_MAPS = frozenset({"transport.quantile_map@1", "transport.quantile_map@2"})
+_QUANTILE_MAPS = frozenset(
+    {
+        "transport.quantile_map@1",
+        "transport.quantile_map@2",
+        "transport.quantile_map@3",
+    }
+)
 _MONEY_PRODUCERS = frozenset({MONEY_NORMALIZE_REF}) | _QUANTILE_MAPS
 #: Money bridges own new integer columns in their whole population lineage.
 _MONEY_BRIDGES = frozenset({MONEY_MINOR_UNITS_REF, MONEY_ANNUAL_TRANSFERS_REF})
@@ -1383,8 +1393,8 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
     and reads nothing. Otherwise every donor money concept a node reads
     after CREATE needs exactly one producer in its population lineage (its
     own version and each base version): ``money.normalize@1`` for a
-    normalized column, ``transport.quantile_map@1`` or ``@2`` for a
-    quantile-mapped one. The concept's default transport rule is not
+    normalized column, ``transport.quantile_map@1``, ``@2`` or ``@3``
+    for a quantile-mapped one. The concept's default transport rule is not
     consulted. A consumed pending or quantile-mapped column without its
     producer names what it awaits. New destination money outputs are classified separately.
     """
@@ -1426,6 +1436,20 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
         if row.get("kernel") == DONOR_RANGES_REF:
             # The support evidence records the donor's own range before any
             # producer rewrites it; it consumes no money.
+            continue
+        if row.get("kernel") == POSITIVE_FLAGS_REF and all(
+            isinstance(output, Mapping)
+            and output.get("dtype") in {"bool", "boolean"}
+            and not output.get("rewrite")
+            for output in row.get("outputs", ())
+        ):
+            # Its outputs only say whether an amount is above zero, which a
+            # currency or price year does not change. The kernel refuses, when
+            # it runs, to read or write anything else; outputs that are not new
+            # booleans lose the exemption here. No amount leaves it, so it may
+            # read a donor column before its producer. Exempt by name: any
+            # other kernel that could compute the same flag (group_columns@1)
+            # could also pass the amount on.
             continue
         reads = (
             row.get("base")
@@ -1489,8 +1513,8 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
                         message = (
                             f"{name} is produced by {kernel} node "
                             f"{producer.get('id')!r}; only {MONEY_NORMALIZE_REF}, "
-                            "transport.quantile_map@1 or transport.quantile_map@2 "
-                            "may produce it after CREATE"
+                            "transport.quantile_map@3, transport.quantile_map@1 "
+                            "or transport.quantile_map@2 may produce it after CREATE"
                         )
                     elif kernel not in expected:
                         message = (
@@ -1556,6 +1580,7 @@ def _check_single_money_normalization(
         MONEY_NORMALIZE_REF: "normalized",
         "transport.quantile_map@1": "quantile_mapped",
         "transport.quantile_map@2": "quantile_mapped",
+        "transport.quantile_map@3": "quantile_mapped",
     }
     by_id = {node.id: node for node in graph.nodes}
     for (_, entity, column), owner in compiled.owners.items():
@@ -2192,6 +2217,7 @@ _SUPPORT_PRODUCERS = MappingProxyType(
         MONEY_NORMALIZE_REF: "normalized",
         "transport.quantile_map@1": "quantile_mapped",
         "transport.quantile_map@2": "quantile_mapped",
+        "transport.quantile_map@3": "quantile_mapped",
         "transport.currency@1": "currency",
     }
 )

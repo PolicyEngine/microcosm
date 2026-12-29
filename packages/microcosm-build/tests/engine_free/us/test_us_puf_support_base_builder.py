@@ -172,6 +172,7 @@ def _valid_capital_gains_tail_manifest() -> dict[str, object]:
     ]
     manifest: dict[str, object] = {
         "artifact_kind": "populace_puf_capital_gains_tail_transfer",
+        "gains_level": tail_module.PUF_GAINS_LEVEL_WHOLE_TAX_FILE,
         "schema_version": PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
         "stage": PUF_CAPITAL_GAINS_TAIL_STAGE_NAME,
         "boundary": {"tail_record_count": 1},
@@ -648,7 +649,7 @@ class TestBaseBuildWeightsAudit:
             "donor_records_sha256": "donor-sha",
             "assignment_sha256": "assignment-sha",
             "record_count": 2,
-            "boundary": {"quantile": 0.995},
+            "boundary": {"quantile": 0.995, "realized_boundary": 1.5},
             "weight_domain": {"assigned_tail_weight": 4.0},
             "joint_vector_columns": ["short_term_capital_gains"],
             "gift_columns": list(tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS),
@@ -669,10 +670,11 @@ class TestBaseBuildWeightsAudit:
         }
         captured: dict[str, object] = {}
 
-        def fake_transfer(actual_frame, actual_donor, *, seed):
+        def fake_transfer(actual_frame, actual_donor, *, seed, gains_level):
             captured["frame"] = actual_frame
             captured["donor"] = actual_donor
             captured["seed"] = seed
+            captured["gains_level"] = gains_level
             return actual_frame, manifest
 
         def fake_write(path, actual_manifest):
@@ -681,6 +683,11 @@ class TestBaseBuildWeightsAudit:
             return "file-sha"
 
         monkeypatch.setattr(builder, "transfer_puf_capital_gains_tail", fake_transfer)
+        monkeypatch.setattr(
+            builder,
+            "puf_capital_gains_by_half",
+            lambda actual_frame, *, ceiling: {"frame": actual_frame, "at": ceiling},
+        )
         monkeypatch.setattr(
             builder,
             "write_puf_capital_gains_tail_manifest",
@@ -693,6 +700,7 @@ class TestBaseBuildWeightsAudit:
                 checkpoint_dir=checkpoint_dir,
                 target_year=2024,
                 seed=567,
+                puf_gains_level="whole_tax_file",
             ),
             frame,
             donor=donor,
@@ -712,6 +720,7 @@ class TestBaseBuildWeightsAudit:
         assert captured == {
             "frame": frame,
             "seed": 567,
+            "gains_level": "whole_tax_file",
             "paths": expected_paths,
             "manifest": manifest,
         }
@@ -721,7 +730,10 @@ class TestBaseBuildWeightsAudit:
         assert metadata["record_count"] == 2
         for key in ("gift_columns", "gift_assignment_sha256", "gifts"):
             assert metadata[key] == manifest[key]
-        assert metadata["boundary"] == {"quantile": 0.995}
+        assert metadata["boundary"] == manifest["boundary"]
+        assert metadata["gains_level"] == "whole_tax_file"
+        assert metadata["ordinary_copies"] is None
+        assert metadata["gains_by_half"] == {"frame": frame, "at": 1.5}
         assert metadata["tail_concentration_gate"] == {"passed": True}
 
     def test_capital_gains_tail_stage_enforces_five_x_target(
@@ -733,7 +745,7 @@ class TestBaseBuildWeightsAudit:
         monkeypatch.setattr(
             builder,
             "transfer_puf_capital_gains_tail",
-            lambda frame, _donor, *, seed: (
+            lambda frame, _donor, *, seed, gains_level: (
                 frame,
                 {
                     "tail_distribution_receipts": {
@@ -759,6 +771,7 @@ class TestBaseBuildWeightsAudit:
                     checkpoint_dir=None,
                     target_year=2024,
                     seed=567,
+                    puf_gains_level="rest_of_tax_file",
                 ),
                 _minimal_us_frame(),
                 donor=pd.DataFrame({"donor": [1]}),

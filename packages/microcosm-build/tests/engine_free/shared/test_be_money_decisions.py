@@ -64,6 +64,13 @@ def _at(document, path):
     return document
 
 
+def _is_date(value):
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except (TypeError, ValueError):
+        return False
+
+
 def _choices(text):
     """Every choice number in a text: "10, 20 and M4" gives 10, 20 and M4."""
     return re.findall(r"\bM?\d+\b", text)
@@ -252,8 +259,21 @@ def record_problems(money, aging, records, held):
                 problems.append(f"{name}: another fact")
             continue
         if path[0] in _ROSTERS:
-            opened = row.get("open_with")
-            label = f"pending_{opened['card']}" if opened else session
+            opened, ruled = row.get("open_with"), row.get("decision")
+            if opened and ruled:
+                problems.append(f"{name}: open and decided")
+            if ruled and (
+                ruled.get("decided_by") != "Max"
+                or not _is_date(ruled.get("decided_on"))
+            ):
+                problems.append(f"{name}: no ruling by Max")
+            label = (
+                f"pending_{opened['card']}"
+                if opened
+                else f"adopted_{ruled['card']}"
+                if ruled
+                else session
+            )
             cited = _labelled(entry["reason"], label)
             if cited is None:
                 problems.append(f"{name}: wrong label")
@@ -307,14 +327,16 @@ def test_every_money_choice_has_its_decision_record():
     assert records["decided_by"] == "Belgium session"
     assert records["decided_on"] == "2026-12-22"
     assert records["review"]["sha256"] == _REVIEW
-    # Max decides these two, and has decided neither.
+    # Max decided pay. Max decided legal pensions too, but that step isn't built, so
+    # the column stays out and its record stays open.
+    ruled = [row["decision"] for row in records["entries"] if "decision" in row]
+    assert ruled == [{"card": "d4552", "decided_by": "Max", "decided_on": "2026-12-23"}]
     opened = [
         row["open_with"]
         for row in [*records["entries"], *records["left_out"]]
         if "open_with" in row
     ]
     assert opened == [
-        {"card": "d4552", "who": "Max"},
         {"card": "d4553", "who": "Max"},
     ]
     assert [row["column"] for row in records["left_out"]] == [
@@ -367,7 +389,29 @@ def _other_fact(money, aging, records):
 
 def _pay_decided(money, aging, records):
     pay = money["quantile_mapped"]["person"]["employment_income"]
-    pay["reason"] = pay["reason"].replace("pending_d4552", _SESSION)
+    pay["reason"] = pay["reason"].replace("adopted_d4552", _SESSION)
+
+
+def _pay_record(records):
+    return _record(records, "quantile_mapped", "person", "employment_income")
+
+
+def _pay_decided_by_the_session(money, aging, records):
+    _pay_record(records)["decision"]["decided_by"] = "Belgium session"
+
+
+def _pay_decided_on_no_date(money, aging, records):
+    del _pay_record(records)["decision"]["decided_on"]
+
+
+def _pay_decided_and_open(money, aging, records):
+    _pay_record(records)["open_with"] = {"card": "d4552", "who": "Max"}
+
+
+def _pay_still_open(money, aging, records):
+    row = _pay_record(records)
+    del row["decision"]
+    row["open_with"] = {"card": "d4552", "who": "Max"}
 
 
 def _capital_income_cites_m7(money, aging, records):
@@ -535,6 +579,19 @@ _HELD_FILE = "money_normalization_hold_fixed.json"
         ),
         (_other_fact, "index_family_factors.mixed_income: other source facts"),
         (_pay_decided, "quantile_mapped.person.employment_income: wrong label"),
+        (
+            _pay_decided_by_the_session,
+            "quantile_mapped.person.employment_income: no ruling by Max",
+        ),
+        (
+            _pay_decided_on_no_date,
+            "quantile_mapped.person.employment_income: no ruling by Max",
+        ),
+        (
+            _pay_decided_and_open,
+            "quantile_mapped.person.employment_income: open and decided",
+        ),
+        (_pay_still_open, "quantile_mapped.person.employment_income: wrong label"),
         (
             _capital_income_cites_m7,
             "index_family_factors.capital_income: other choices",

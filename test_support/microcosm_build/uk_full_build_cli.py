@@ -1497,4 +1497,22 @@ def _edit_an_output(out):
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True))
 
 
+#: Where the dataset registry stages the UK releases' bundles: the UK staging
+#: repository, which also receives the UK builds' run files under ``runs/``.
+UK_STAGING_REPOSITORY = "policyengine/populace-uk-staging"
+
+
+def uk_staging_paths(hub, folder: str) -> list[str]:
+    """The fake Hub's paths under ``<folder>/`` of the UK staging repository.
+
+    ``folder`` is ``runs`` for a build's run files or ``staged`` for its
+    bundles, which share the repository.
+    """
+    return [
+        path
+        for path in hub.paths(UK_STAGING_REPOSITORY)
+        if path.startswith(f"{folder}/")
+    ]
+
+
 __all__ = [name for name in globals() if not name.startswith("__")]

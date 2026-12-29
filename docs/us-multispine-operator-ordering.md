@@ -26,7 +26,7 @@ sequence.
 | `pre_clone_enrichment` | `derive_us_cps_carried_inputs`; prior-year income, relationships, Medicare take-up, housing, eligibility, pregnancy, WIC, child support, disability benefits, workers compensation, weeks unemployed, childcare, energy subsidy, retirement contribution/distribution, ESI premiums (#454), and immigration operators | The ASEC-only frame, build year and seed; some operators also consume pinned external source tables. The adjacent-year income join and rent draw happen here, before row expansion. Housing can consume the pinned ACS 2022 rent donor when its input gate is not already satisfied. |
 | `clone_feature_extraction` | `clone_us_frame_for_puf_support`; PUF donor extraction; primary-QRF initialization | The already enriched ASEC frame and processed PUF donor arrays. Cloning creates an ASEC copy and a PUF-tax-detail copy and splits weights across them. |
 | `primary_qrf_chain` and `qrf_finalization` | Chained weighted QRF fits and finalization | Predictors on the cloned frame, PUF donor targets, design weights, fit seed, and estimator count. Predictions are assigned to the PUF-detail copy. |
-| PUF tail and derived-detail stages | Transfer of gains and gifts, capital-gain distributions, QBI reconciliation | The cloned, QRF-imputed frame plus PUF donor detail and declared deterministic reconciliation rules. |
+| PUF tail and derived-detail stages | Gains and gifts travel together to the tail copies. The national base then sets ordinary copies' gains from returns left outside the tail. The pool keeps whole-file levels. Capital-gain distributions and QBI reconciliation follow. | The cloned, QRF-imputed frame plus PUF donor detail and declared deterministic reconciliation rules. |
 | post-clone input stages | WIC, housing assistance, prior-year income, child support, disability benefits, workers compensation, weeks unemployed, childcare, adult care, energy subsidy, retirement contributions/distributions, and education inputs | The operated ASEC/PUF-detail frame, source columns, build year, seed, and operator-specific external tables. Prior-year income's second invocation performs the PUF-support QRF from the values derived before cloning; it does not repeat the adjacent-year join. Signal gates run between these mutations. |
 | geography and export | Congressional-district assignment, block-ladder assignment, H5 export | The operated frame, geography artifacts and seeds, followed by the final frame writer. |
 
@@ -209,7 +209,7 @@ us_immigration_composition_gate
    `acs_2024_pums_wagp_age_15_plus` and
    `acs_2024_pums_semp_age_15_plus` rule IDs in its receipt, and leaves raw
    `WAGP`/`SEMP` blanks unchanged. Eligible mapped or raw nulls still fail in
-   [`_require_complete_recipient_predictor_sources`](../packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py#L4307-L4438)
+   [`_require_complete_recipient_predictor_sources`](../packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py#L4372-L4503)
    with the original greppable `missing values before coercion` diagnostic and
    the responsible rule ID. All-child units remain
    recipients with receipted zero earnings predictors; they are not generic
@@ -487,6 +487,11 @@ us_immigration_composition_gate
     frame at `POOL_TIME_PERIOD`. It checks the SSN and immigration labels
     against source evidence, cohort rules and weighted population controls,
     and validates the stored entry clock. Its result is `immigration_composition`.
+    The pool's ASEC rows keep the cards that the immigration stage assigns
+    (`feeds_acs_transfer=True`), because the transfer finds DACA recipients by
+    the permit card. A Route A base writes the permit card's value for green
+    card holders, refugees and the other statuses that allow work; the gate
+    reads both by status.
 11. Only after all three gates run does publication write the nullable H5,
     diagnostics, and readiness manifest. Success, failed gate, and exception
     paths each append a durable Logbook spool row beside the output, with the
@@ -1462,10 +1467,10 @@ The immigration composition gate uses the pool period to derive cohorts
 from ASEC and ACS evidence. It checks the weighted non-citizen share,
 unauthorized population and humanitarian stocks, including explicit zero
 targets. All three gates return `GateResult` records. A failure in any one
-leaves the pool marked `gate_failed`. Fiscal refresh can consume such a pool
-via `--base-h5` only with `--allow-gate-failed-base-pool` and preserves the
-failures in the release receipt. The exact-k `--pool-manifest` path always
-requires a simulation-ready pool.
+leaves the pool marked `gate_failed`. Fiscal refresh reads such a pool via
+`--base-h5` only in a run that does not enforce its checks (`--checks report`
+or `--checks skip`), and preserves the failures in the release receipt. The
+exact-k `--pool-manifest` path always requires a simulation-ready pool.
 
 ## Validation boundary
 

@@ -708,7 +708,7 @@ _RECORDED_OUTPUT_SHA256 = {
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
     # before), and the stand-in reform's effect is a function of its id. And
     # for policyengine-us 2.239.23: two state reforms' descriptions, which
-    # their rows carry (Colorado HB1062's baseline and Kansas HB2629's
+    # their rows carry (Colorado HB1062's reworded baseline and Kansas HB2629's
     # surviving-spouse amount).
     # Every reform row now says whether it is scored only. The four JCT
     # comparisons also carry their scope notes. The IRS rows for the education

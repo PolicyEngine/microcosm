@@ -110,6 +110,8 @@ EXPECTED_HUMANITARIAN_LABELS = (
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
     "retirement_contributions_cps_joint_draw",
     "puf_rental_carriers",
+    "puf_farm_rent_carriers",
+    "puf_ordinary_gains_carriers",
     "survey_rental_line_26",
     "puf_se_health_deduction",
     "immigration_arrival_year_draw",
@@ -130,6 +132,8 @@ AUDITED_SOURCE_BY_SITE = {
     "puf_clone_attachment": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_rental_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_se_health_deduction": "packages/microcosm-build/src/microcosm/build/us_runtime/se_health_placement.py",
+    "puf_farm_rent_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
+    "puf_ordinary_gains_carriers": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_capital_gains_tail.py",
     "survey_rental_line_26": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_support.py",
     "puf_archived_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_source_agi.py",
     "puf_live_aggregate_disaggregation": "packages/microcosm-build/src/microcosm/build/us_runtime/puf_aggregate_records.py",
@@ -682,7 +686,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 85
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 87
     child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
@@ -726,9 +730,20 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # Giving US farm rent the tax file's share of holders by sign moves it again
+    # through puf_support's attested bytes.
+    # Counting the largest US capital gains once moves it again through
+    # puf_capital_gains_tail's and puf_support's. Each fix's new site joins only
+    # legacy-v1.1.
+    # Splitting an untyped US benefit in quarters again moves it again through
+    # puf_support's attested bytes.
+    # Giving the US card type the value that a status allowing work needs moves
+    # it again through immigration's.
+    # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
+    # it again: its bytes change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "1610bf02a802cf86ab0e9b959da7cd5f968a6a44faf7546becbd8c6c663e25dc"
+        == 'b9851bd0ce576d723e9180855f99d09899320e30874f4c16de4f17ee30b0f585'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

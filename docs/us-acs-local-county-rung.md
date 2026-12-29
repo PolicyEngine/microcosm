@@ -162,8 +162,9 @@ Such a row is refused as above. Minimum support gives every county's SOI rows
 support (below), and `tools/check_us_acs_county_agi_support.py` lists, before
 R2, the counties whose AGI row would still be empty. The County Files proof of
 concept (microcosm#1647) dropped such rows with `--county-drop-empty-soi-rows`.
-That flag is removed (microcosm#1661): calibrate, finalize and package refuse a
-run identity that records it, and the checkpoint must be materialized again.
+That flag is removed (microcosm#1661): calibrate, qa, finalize and package
+refuse a run identity that records it, and the checkpoint must be materialized
+again.
 
 Calibration writes schema-3 `county_reliability.json` and a flat
 `county_reliability.csv` next to its calibration outputs, and packaging
@@ -507,11 +508,13 @@ engine/frame dominate the total. Historical full materialization peaked at
 not a county-build benchmark. The implementation does not allocate a dense
 households-by-county-target matrix.
 
-County materialize runs are local. The Modal stage plan
-(`tools/modal_us_stage_plan.py`) has no way to pass `--county-facts`, so its
-check (`check_stage`) refuses a `state_county` materialize before any compute.
-A `--run` that skips that check stages its inputs first and is then refused by
-the release tool's own argument check.
+County materialize runs work on a build machine or on Modal. A Modal plan
+gives the county facts as its `county_facts` input, and the runner passes
+`--county-facts` and `--county-facts-sha256`. The runner's check hands the
+command to the release tool's own parser, which refuses a `state_county`
+materialize without that input, or with a file other than the one
+`us/chronicle_county_facts.json` pins, before any compute. See
+[County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 
 Once a staging frame and ladder on the county facts' boundaries (see
 Connecticut above) are available, set these paths and the two pinned
