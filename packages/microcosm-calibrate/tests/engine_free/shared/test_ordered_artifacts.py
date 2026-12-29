@@ -1,11 +1,19 @@
 """Portable matrix/solution artifacts retain axes and reject corrupt inputs."""
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
 from scipy import sparse
 
-from microcosm.calibrate import CalibrationProblem, Target, build_constraint_matrix
+from microcosm.calibrate import (
+    CalibrationProblem,
+    Target,
+    TargetSet,
+    artifacts,
+    build_constraint_matrix,
+)
 from microcosm.calibrate.artifacts import (
     decode_calibration_result,
     decode_problem,
@@ -193,3 +201,265 @@ def test_compiled_rows_guard_the_axis_without_iterating_the_id_column(monkeypatc
     # A frame on another axis (same length, valid ascending ids) is refused.
     with pytest.raises(ValueError, match="exact ordered entity axis"):
         targets.targets[0].measure(frame_for((10, 30)))
+
+
+HOUSEHOLD_IDS = (10, 20, 30, 40)
+AXIS_REFUSAL = "Compiled contribution requires its exact ordered entity axis."
+
+
+def households_frame(household_ids=HOUSEHOLD_IDS):
+    """Four households with five people; the second household has two."""
+    first, second, third, fourth = household_ids
+    return Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2, 3, 4, 5],
+                    "person_household_id": [first, second, second, third, fourth],
+                    "age": [30.0, 41.0, 12.0, 67.0, 5.0],
+                }
+            ),
+            "household": pd.DataFrame({"household_id": list(household_ids)}),
+        },
+        EntitySchema(group_entities=("household",)),
+        {"household": Weights(np.array([2.0, 3.0, 4.0, 5.0]), WeightKind.IMPORTANCE)},
+        pd.Series(["a", "a", "a", "b", "b"]),
+    )
+
+
+def all_households_count(frame):
+    return np.ones(frame.n("household"))
+
+
+def stored_row_problem():
+    """Rows a stored problem can hold: negative values, a stored zero and a
+    stored negative zero, columns out of order, an empty row and a row of a
+    person-level target, collapsed onto households when it was compiled."""
+    targets = (
+        Target("negative", "household", all_households_count, value=1.0),
+        Target("stored_zero", "household", "money", value=7.0, period=2025),
+        Target("unsorted", "household", all_households_count, value=-0.5),
+        Target("empty", "household", "money", value=0.0),
+        Target("people_age", "person", "age", value=155.0),
+    )
+    matrix = sparse.csr_array(
+        (
+            np.array([-1.5, 2.25, 0.0, -0.0, 7.0, 4.0, -5.0, 0.5, 30.0, 53.0, 67.0]),
+            np.array([0, 2, 1, 2, 3, 3, 0, 1, 0, 1, 2], dtype=np.int64),
+            np.array([0, 2, 5, 8, 8, 11], dtype=np.int64),
+        ),
+        shape=(5, 4),
+    )
+    return CalibrationProblem(
+        matrix,
+        np.array([target.value for target in targets]),
+        tuple(target.row_name for target in targets),
+        Weights(np.array([2.0, 3.0, 4.0, 5.0]), WeightKind.IMPORTANCE),
+        "household",
+        targets,
+    )
+
+
+def problem_from_full_length_rows(full_rows, targets, frame):
+    """The problem ``build_constraint_matrix`` compiles from full-length rows."""
+    data_parts, index_parts, row_starts = [], [], [0]
+    for row in full_rows:
+        held = np.flatnonzero(row)
+        index_parts.append(held.astype(np.int64))
+        data_parts.append(row[held].astype(np.float64))
+        row_starts.append(row_starts[-1] + len(held))
+    matrix = sparse.csr_array(
+        (
+            np.concatenate(data_parts),
+            np.concatenate(index_parts),
+            np.asarray(row_starts, dtype=np.int64),
+        ),
+        shape=(len(full_rows), frame.n("household")),
+    )
+    return CalibrationProblem(
+        matrix,
+        np.asarray([target.value for target in targets], dtype=np.float64),
+        tuple(target.row_name for target in targets),
+        frame.resolve_weights("household"),
+        "household",
+        tuple(targets),
+    )
+
+
+def assert_same_problem_bytes(actual, expected):
+    for name in ("data", "indices", "indptr"):
+        actual_array = getattr(actual.matrix, name)
+        expected_array = getattr(expected.matrix, name)
+        assert actual_array.dtype == expected_array.dtype, name
+        assert actual_array.tobytes() == expected_array.tobytes(), name
+    assert actual.matrix.shape == expected.matrix.shape
+    assert actual.names == expected.names
+    assert actual.target_vector.dtype == expected.target_vector.dtype
+    assert actual.target_vector.tobytes() == expected.target_vector.tobytes()
+    assert actual.skipped == expected.skipped
+
+
+def test_stored_rows_compile_from_their_sparse_entries_with_the_dense_bytes(
+    monkeypatch,
+):
+    """A stored problem's rows compile from their stored entries, never from
+    a full-length row, into the bytes the full-length rows compile to."""
+    frame = households_frame()
+    bound = decode_problem(
+        encode_problem(stored_row_problem(), entity_ids=HOUSEHOLD_IDS)
+    )
+    targets = bound.to_target_set()
+    # SciPy's own densification of the stored rows: the full-length rows.
+    full_rows = bound.problem.matrix.toarray()
+    for index, target in enumerate(targets):
+        row = target.measure(frame)
+        assert row.dtype == np.float64
+        assert row.tobytes() == full_rows[index].tobytes()
+    expected = problem_from_full_length_rows(full_rows, targets, frame)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sparse.csr_array,
+            "toarray",
+            lambda *args, **kwargs: pytest.fail("a stored row was densified"),
+        )
+        compiled = build_constraint_matrix(frame, targets, "household")
+
+    assert_same_problem_bytes(compiled, expected)
+    assert all(
+        actual is declared
+        for actual, declared in zip(compiled.targets, targets, strict=True)
+    )
+    assert encode_problem(compiled, entity_ids=HOUSEHOLD_IDS) == encode_problem(
+        expected, entity_ids=HOUSEHOLD_IDS
+    )
+
+    # A frame whose households differ skips every stored row with the reason
+    # the full-length row gives.
+    other_frame = households_frame((10, 20, 30, 50))
+    households = Target("households", "household", all_households_count, value=4.0)
+    refused = build_constraint_matrix(
+        other_frame, TargetSet([*targets, households]), "household"
+    )
+    full_length_reasons = []
+    for target in targets:
+        with pytest.raises(ValueError) as refusal:
+            target.measure(other_frame)
+        full_length_reasons.append(str(refusal.value))
+    assert full_length_reasons == [AXIS_REFUSAL] * len(targets)
+    assert [skip.reason for skip in refused.skipped] == full_length_reasons
+    assert refused.names == (households.row_name,)
+
+    # A non-finite stored value skips its row with the full-length reason.
+    non_finite_rows = sparse.csr_array(
+        (
+            np.array([1.0, np.nan, np.inf, 2.0, -np.inf]),
+            np.array([0, 2, 1, 2, 3], dtype=np.int64),
+            np.array([0, 2, 5], dtype=np.int64),
+        ),
+        shape=(2, 4),
+    )
+    non_finite_targets = (
+        Target("nan_row", "household", "money", value=1.0),
+        Target("infinite_row", "household", "money", value=2.0),
+    )
+    stored = artifacts.compiled_row_targets(
+        non_finite_targets,
+        non_finite_rows,
+        entity="household",
+        entity_ids=HOUSEHOLD_IDS,
+    )
+    full_length = TargetSet(
+        [
+            replace(target, measure=lambda _frame, row=row: row)
+            for target, row in zip(
+                non_finite_targets, non_finite_rows.toarray(), strict=True
+            )
+        ]
+    )
+    from_stored = build_constraint_matrix(
+        frame, TargetSet([*stored, households]), "household"
+    )
+    from_full_length = build_constraint_matrix(
+        frame, TargetSet([*full_length, households]), "household"
+    )
+    assert [skip.reason for skip in from_stored.skipped] == [
+        skip.reason for skip in from_full_length.skipped
+    ]
+    assert [skip.reason for skip in from_stored.skipped] == [
+        "compiled row has 1 non-finite value(s) (a measure produced NaN/inf on "
+        "the entity).",
+        "compiled row has 2 non-finite value(s) (a measure produced NaN/inf on "
+        "the entity).",
+    ]
+    assert_same_problem_bytes(
+        replace(from_stored, skipped=()), replace(from_full_length, skipped=())
+    )
+
+
+def test_stored_rows_check_the_household_order_once_per_compile(monkeypatch):
+    """One compile reads the household id column once for all its stored
+    rows, beside ``build_constraint_matrix``'s own check of the entity name."""
+    frame = households_frame()
+    source = stored_row_problem()
+    three_rows = CalibrationProblem(
+        source.matrix[:3],
+        source.target_vector[:3],
+        source.names[:3],
+        source.initial_weights,
+        "household",
+        source.targets[:3],
+    )
+    targets = decode_problem(
+        encode_problem(three_rows, entity_ids=HOUSEHOLD_IDS)
+    ).to_target_set()
+    household_reads = []
+    real_table = Frame.table
+
+    def counted_table(self, entity):
+        if entity == "household":
+            household_reads.append(entity)
+        return real_table(self, entity)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Frame, "table", counted_table)
+        build_constraint_matrix(frame, targets, "household")
+        reads_for_three_rows = len(household_reads)
+        household_reads.clear()
+        build_constraint_matrix(frame, TargetSet(targets.targets[:1]), "household")
+        reads_for_one_row = len(household_reads)
+
+    assert reads_for_three_rows == reads_for_one_row == 2
+
+
+def test_compiled_row_targets_refuse_rows_off_their_household_order():
+    """Stored rows need one target per row and one id per column, and compile
+    only on a frame whose households are their ids, in their order."""
+    targets = (
+        Target("first", "household", "money", value=1.0),
+        Target("second", "person", "age", value=2.0),
+    )
+    rows = sparse.csr_array(np.array([[1.0, 0.0, 2.0, 0.0], [0.0, 3.0, 0.0, 4.0]]))
+    with pytest.raises(ValueError, match="2 rows"):
+        artifacts.compiled_row_targets(
+            targets[:1], rows, entity="household", entity_ids=HOUSEHOLD_IDS
+        )
+    with pytest.raises(ValueError, match="4 columns"):
+        artifacts.compiled_row_targets(
+            targets, rows, entity="household", entity_ids=HOUSEHOLD_IDS[:3]
+        )
+
+    stored = artifacts.compiled_row_targets(
+        targets, rows, entity="household", entity_ids=HOUSEHOLD_IDS
+    )
+    assert [target.entity for target in stored] == ["household", "household"]
+    assert [target.filter for target in stored] == [None, None]
+    compiled = build_constraint_matrix(households_frame(), stored, "household")
+    np.testing.assert_array_equal(compiled.matrix.toarray(), rows.toarray())
+    households = Target("households", "household", all_households_count, value=4.0)
+    refused = build_constraint_matrix(
+        households_frame((10, 20, 30, 50)),
+        TargetSet([*stored, households]),
+        "household",
+    )
+    assert [skip.reason for skip in refused.skipped] == [AXIS_REFUSAL, AXIS_REFUSAL]

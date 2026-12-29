@@ -543,3 +543,54 @@ def test_the_compiles_unsupported_report_crosses_the_surface_to_the_parity_gate(
     )
     assert not refused.passed
     assert "changed kind" in refused.failures[0]
+
+
+def test_the_problem_step_builds_its_local_rows_once(
+    target_inputs, toy_ladder, tmp_path, monkeypatch
+):
+    """The problem step compiles its local-area rows from the local-area
+    matrix it builds, and evaluates no local-area target's full-length row."""
+    from microcosm.build.uk_runtime import full_problem
+    from microcosm.calibrate.target import Target
+
+    matrix_builds = []
+    full_length_local_rows = []
+    problem_step_running = False
+    real_problem_step = graph_targets.UKFullProblemKernel.run
+    real_matrix_builder = full_problem.build_uk_rowwise_local_surface_matrix
+    real_constraint_row = Target.constraint_row
+
+    def problem_step(self, context):
+        nonlocal problem_step_running
+        problem_step_running = True
+        try:
+            return real_problem_step(self, context)
+        finally:
+            problem_step_running = False
+
+    def counted_matrix_builder(*args, **kwargs):
+        if problem_step_running:
+            matrix_builds.append(kwargs.get("area_codes_by_grain"))
+        return real_matrix_builder(*args, **kwargs)
+
+    def counted_constraint_row(self, frame):
+        if problem_step_running and "area_code" in self.metadata:
+            full_length_local_rows.append(self.row_name)
+        return real_constraint_row(self, frame)
+
+    monkeypatch.setattr(graph_targets.UKFullProblemKernel, "run", problem_step)
+    monkeypatch.setattr(
+        full_problem, "build_uk_rowwise_local_surface_matrix", counted_matrix_builder
+    )
+    monkeypatch.setattr(Target, "constraint_row", counted_constraint_row)
+    _, ladder_path = toy_ladder
+
+    _, manifest, problem = build(tmp_path, ladder_path, None, n_clones=10)
+
+    assert "uk.full.problem" in manifest.nodes
+    assert any(
+        metadata["materialization"] == "uk_local_surface"
+        for metadata in problem.target_metadata
+    )
+    assert len(matrix_builds) == 1
+    assert full_length_local_rows == []

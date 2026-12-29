@@ -2232,3 +2232,95 @@ def test_no_committed_local_adjudication_is_about_to_lapse() -> None:
         f"{earliest.isoformat()}, in {days_left} day(s); a build binding their "
         "families refuses from the next day."
     )
+
+
+def test_the_full_problem_compiles_local_rows_from_the_surface_matrix_with_the_dense_bytes(
+    monkeypatch,
+) -> None:
+    """The local-area rows compile from the local-area matrix, as stored
+    rows, into the bytes their declarative targets compile to; the problem
+    keeps the prepared targets."""
+    import microcosm.build.uk_runtime.local_rowwise as local_rowwise
+    from microcosm.calibrate.artifacts import encode_problem
+    from microcosm.calibrate.matrix import build_constraint_matrix
+    from microcosm.calibrate.target import Target
+
+    base = _clone_frame(weights=(1.5, 2.0, 0.5))
+    household = base.table("household").copy()
+    household["national/ones"] = 1.0
+    frame = uk_national_frame(
+        person=base.table("person"),
+        benunit=base.table("benunit"),
+        household=household,
+        household_weights=base.weights_for("household").values,
+        time_period="2023",
+        weight_kind=WeightKind.IMPORTANCE,
+    )
+    spec = TargetSpec(
+        name="national/households",
+        entity="household",
+        value=3.0,
+        measure="national/ones",
+        period=0,
+        source="synthetic national fixture",
+        family="national_fixture",
+    )
+    registry = TargetRegistry([spec], country="uk")
+    national = UKRowwiseNationalRows(
+        targets=registry.to_target_set(),
+        registry=registry,
+        families=("national_fixture",),
+    )
+    # A negative value and a negative zero beside the fixture's zero.
+    metrics = _metrics()
+    metrics["tenure/social_rent"] = [1.0, -0.0, -2.5]
+    prepared = local_rowwise.prepare_uk_full_solve(
+        frame,
+        build_uk_rowwise_local_matrix(metrics, _assigned(), _targets()),
+        bound_families=[
+            "census_households/constituency",
+            "tenure/constituency",
+            "national/national_fixture",
+        ],
+        national_rows=national,
+        now=COMMITTED_BINDING_NOW,
+    )
+    expected = build_constraint_matrix(prepared.frame, prepared.target_set, "household")
+    full_length_local_rows = []
+    real_constraint_row = Target.constraint_row
+
+    def counted_constraint_row(self, frame):
+        if "area_code" in self.metadata:
+            full_length_local_rows.append(self.row_name)
+        return real_constraint_row(self, frame)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Target, "constraint_row", counted_constraint_row)
+        compiled = local_rowwise.compile_uk_full_problem(prepared)
+
+    assert full_length_local_rows == []
+    assert expected.matrix.shape == (5, 3)
+    for name in ("data", "indices", "indptr"):
+        compiled_array = getattr(compiled.matrix, name)
+        expected_array = getattr(expected.matrix, name)
+        assert compiled_array.dtype == expected_array.dtype, name
+        assert compiled_array.tobytes() == expected_array.tobytes(), name
+    assert compiled.matrix.shape == expected.matrix.shape
+    assert compiled.names == expected.names
+    assert compiled.target_vector.tobytes() == expected.target_vector.tobytes()
+    assert compiled.initial_weights.kind == expected.initial_weights.kind
+    assert (
+        compiled.initial_weights.values.tobytes()
+        == expected.initial_weights.values.tobytes()
+    )
+    assert compiled.skipped == expected.skipped == ()
+    assert all(
+        actual is declared
+        for actual, declared in zip(
+            compiled.targets, prepared.target_set.targets, strict=True
+        )
+    )
+    household_ids = prepared.problem.household_ids
+    assert encode_problem(compiled, entity_ids=household_ids) == encode_problem(
+        expected, entity_ids=household_ids
+    )
