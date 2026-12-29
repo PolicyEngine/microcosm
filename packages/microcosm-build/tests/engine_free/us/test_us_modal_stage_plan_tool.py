@@ -2287,6 +2287,32 @@ def test_app_run_stage_ends_the_attempt_with_its_outcome(
     assert str(error) in record["note"]
 
 
+def test_a_git_command_failing_in_the_clone_check_leaves_a_charged_record(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The record comes before the clone check, so a git command that exits
+    # nonzero in the image's clone ends like any exception after the record:
+    # outcome "error", unfinished, and charged to the plan's budget.
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path))
+    failure = subprocess.CalledProcessError(128, ["git", "status", "--porcelain"])
+
+    def git_state_that_fails(_plan):
+        raise failure
+
+    monkeypatch.setattr(app, "_git_state", git_state_that_fails)
+    monkeypatch.setattr(
+        app,
+        "_attempt_stage",
+        lambda *_args, **_kwargs: pytest.fail("the attempt went past its clone check"),
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        app._run_stage(_plan_data(max_wall_seconds=600))
+    (path,) = (tmp_path / "runs" / "acs-local-20260923" / "attempts").glob("*.json")
+    record = json.loads(path.read_text())
+    assert (record["outcome"], record["finished"]) == ("error", False)
+    assert record["note"].startswith("CalledProcessError:")
+
+
 # --------------------------------------------------------------------------- #
 # Atomic mirroring and the pulled-state check                                  #
 # --------------------------------------------------------------------------- #
@@ -2997,11 +3023,17 @@ def test_a_second_launch_while_the_first_fetches_its_branch_is_refused(
     assert "has a running attempt" in second_record["note"]
 
 
-def test_an_attempt_is_not_charged_for_a_later_one(fake_runner, tmp_path: Path) -> None:
+def test_an_attempt_is_not_charged_for_a_later_one(
+    fake_runner, tmp_path: Path, monkeypatch
+) -> None:
     # An unfinished record of the same plan that sorts after any attempt the
     # runner makes (its IDs are the container's start time): a later launch
     # in its branch check or its wait at the lock.
     app = fake_runner(_fake_tool())
+    # Costs are rounded to cents; at the list price the stand-in's 2 cores
+    # and 8 GiB cost under a cent for 100 s, so a core-second costs a dollar
+    # here, and the later record's 100 s would add $200.
+    monkeypatch.setattr(plan_lib, "CPU_USD_PER_CORE_SECOND", 1.0)
     data = _fake_plan(max_wall_seconds=600)
     later_attempt_id = "29991231T000000000000Z"
     now = time.time()

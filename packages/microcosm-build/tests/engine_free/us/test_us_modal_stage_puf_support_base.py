@@ -1313,18 +1313,49 @@ def _clone_ok(**overrides) -> dict:
     }
 
 
+def _clone_with_another_crosswalk(plan, clone_root: Path) -> dict:
+    """``_git_state`` of a clone at the plan's commit whose crosswalk differs.
+
+    The keys in ``_git_state``'s order, with the real tree-file row, so the
+    state is as long as the one the runner would record.
+    """
+
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (clone_root / crosswalk).parent.mkdir(parents=True)
+    (clone_root / crosswalk).write_text("another version of the crosswalk\n")
+    tree_files = plan_lib.tree_file_rows(plan.tool, clone_root)
+    branch = plan_lib.branch_verdict(
+        plan.branch,
+        plan.commit,
+        fetch_returncode=0,
+        tip=plan.commit,
+        ancestor_returncode=0,
+    )
+    return {
+        "head": plan.commit,
+        "head_matches_plan": True,
+        "tree_clean": True,
+        "branch_checked_out": plan.branch,
+        **branch,
+        "tool_present": True,
+        "tree_files": tree_files,
+        "tree_files_verified": False,
+    }
+
+
 def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
     app, tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path))
-    monkeypatch.setattr(
-        app, "_git_state", lambda plan: _clone_ok(tree_files_verified=False)
-    )
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path / "runs-volume"))
+    plan = plan_lib.parse_plan(base_plan_data())
+    clone = _clone_with_another_crosswalk(plan, tmp_path / "clone")
+    assert clone["branch_verified"] is True
+    monkeypatch.setattr(app, "_git_state", lambda _plan: clone)
     with pytest.raises(plan_lib.PlanError, match="does not match the plan"):
         app._run_stage(base_plan_data())
     # Refused after the attempt's first record and before staging: the record
     # is finished, so nothing is charged, and nothing was staged.
-    run_dir = tmp_path / "runs" / plan_lib.parse_plan(base_plan_data()).run_id
+    run_dir = tmp_path / "runs-volume" / "runs" / plan.run_id
     records = [
         json.loads(record_path.read_text())
         for record_path in (run_dir / "attempts").glob("*.json")
@@ -1332,7 +1363,12 @@ def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
     assert [(item["outcome"], item["finished"]) for item in records] == [
         ("refused", True)
     ]
-    assert "image clone does not match the plan" in records[0]["note"]
+    # The record keeps only the first ATTEMPT_NOTE_MAX_CHARS of the refusal,
+    # so the failed check and its reason come before the clone's whole state.
+    note = records[0]["note"]
+    assert note.startswith("image clone does not match the plan")
+    assert "tree_files_verified is false" in note
+    assert "cd_vintage_crosswalk: sha256 differs from the registration" in note
     assert not (run_dir / "state").exists()
     assert not (run_dir / "receipts").exists()
 
