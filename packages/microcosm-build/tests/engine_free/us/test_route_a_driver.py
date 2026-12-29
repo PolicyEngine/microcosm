@@ -4850,6 +4850,9 @@ elif command == "microcosm-publish-release-build":
         outcome = {"current": current, "not_current_reason": settings["upload_reason"]}
         print(json.dumps(outcome, indent=2))
     (fixture / "hub.txt").write_text(f"1 {int(current)}\\n")
+    if settings.get("upload_fails_after_listing"):
+        # Its own check after the hand-over failed.
+        sys.exit(1)
 """
 
 
@@ -4906,6 +4909,7 @@ def _release_stages(
     upload_keeps_it_not_current: bool = False,
     upload_reason: str | None = None,
     upload_fails: bool = False,
+    upload_fails_after_listing: bool = False,
     verify_writes_nothing: bool = False,
     release_check_results: str = "{}",
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
@@ -4924,7 +4928,9 @@ def _release_stages(
     dry run). With ``upload_keeps_it_not_current`` the upload exits 0 and
     leaves the build not current whatever the report's promotion group says,
     printing its outcome with ``upload_reason`` as its ``not_current_reason``
-    when one is given. With ``upload_fails`` the upload exits 1; with
+    when one is given. With ``upload_fails`` the upload exits 1, and with
+    ``upload_fails_after_listing`` it exits 1 once releases.json lists the
+    build; with
     ``verify_writes_nothing`` verification exits 1 without writing a report;
     ``release_check_results`` is the release stage's part file. Called again
     on the same ``tmp_path``, it resumes the same run with these settings,
@@ -4974,6 +4980,7 @@ def _release_stages(
                 "upload_keeps_it_not_current": upload_keeps_it_not_current,
                 "upload_reason": upload_reason,
                 "upload_fails": upload_fails,
+                "upload_fails_after_listing": upload_fails_after_listing,
                 "verify_writes_nothing": verify_writes_nothing,
             }
         )
@@ -5476,6 +5483,24 @@ def test_an_uploaded_build_is_not_verified_again(tmp_path: Path) -> None:
     failed = (run_root / "ROUTE_A_FAILED").read_text()
     assert f"build {_BUILD_ID} is already uploaded" in failed
     assert "promotion checks: enforce when verified, skip now" in failed
+
+
+def test_a_listed_build_whose_upload_failed_is_not_verified_again(
+    tmp_path: Path,
+) -> None:
+    """An upload that listed the build in releases.json and then failed its
+    own check has still uploaded it: a run resumed with other checks stops
+    instead of verifying the listed build again, as the UK drivers do
+    (tracker task 3.1 · 7)."""
+    first, _, _ = _release_stages(tmp_path, upload_fails_after_listing=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(tmp_path, promotion_mode="skip")
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 1
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert f"build {_BUILD_ID} is already uploaded" in failed
 
 
 def test_a_verification_that_wrote_no_report_is_not_accepted(tmp_path: Path) -> None:

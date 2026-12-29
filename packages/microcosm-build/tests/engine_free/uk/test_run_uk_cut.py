@@ -1329,6 +1329,28 @@ def test_an_uploaded_build_is_not_verified_again(tmp_path, fake_hub):
     assert fake.calls.count("verify") == 1
 
 
+def test_a_listed_build_whose_upload_failed_is_not_verified_again(tmp_path, fake_hub):
+    """An upload that listed the build in releases.json and then failed its
+    own check has still uploaded it: a run resumed with other checks is
+    refused (exit 2) instead of verifying the listed build again, as the
+    local-area build is (tracker task 3.1 · 7)."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    fake.upload_code = 1
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        _release_steps(runner)
+    assert ASSEMBLED_BUILD in fake.published
+    assert runner.state()["steps"]["upload"]["status"] == "failed"
+
+    with pytest.raises(cut.CutError) as stopped:
+        _release_steps(runner, checks=["promotion=skip"])
+
+    assert f"build {ASSEMBLED_BUILD} is already uploaded" in str(stopped.value)
+    assert fake.calls.count("verify") == 1
+
+
 def test_a_verification_again_that_wrote_no_report_keeps_no_earlier_report(
     tmp_path, fake_hub
 ):

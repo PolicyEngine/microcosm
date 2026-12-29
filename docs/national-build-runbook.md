@@ -109,7 +109,11 @@ uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build, ce
 10. `verify`: `microcosm-verify-release-build` on the release folder, with
     the run's part files of check results, which writes the build's
     verification report; a report that fails is an outcome of the run, not a
-    failed step.
+    failed step. `state.json` records what the step gave verification: the
+    checks modes, each part file's SHA-256 and the report's. A resumed run
+    verifies the folder again when any of them changed, as when it is
+    resumed with other `--checks`, and stops instead when the build is
+    already uploaded; a verification that wrote no new report stops the run.
 11. `stage`: the verified folder staged as one bundle
     (`microcosm-stage-release-build`); `--no-staging` skips it.
 12. `upload`: `microcosm-publish-release-build` (step 2), only when the
@@ -600,7 +604,13 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    build as `dense_build` in the hand-off, and is never certified. If a
    stage stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is
    fixed, the same command resumes and skips every accepted stage, so a
-   failed certification reruns alone and the builds are never rerun. The run
+   failed certification reruns alone and the builds are never rerun. An
+   accepted `verify` stage is kept only while the checks modes and part
+   files the run gives verification are the ones it was given: a run resumed
+   with another promotion mode, or once its blocked preflights ran, verifies
+   the build again. Staging it again under the release stage's run is then
+   refused, and the stop names the command that stages it by hand under
+   another run ID. The run
    ends with `ROUTE_A_DONE.json` (or `ROUTE_A_BLOCKED.json`), which records
    the verification report's verdict, the staged run, and whether the build
    was uploaded and made the release's current build. Exit 0: the build is

@@ -1198,12 +1198,14 @@ refuse_a_relaxed_accepted_base() {  # $1 = the run directory
 verify_command() {
   local -a parts=() candidates=()
   local part
+  VERIFY_PARTS=()
   candidates=("${BASE_H5%/*}/check_results.json" "$REL_OUT/check_results.json"
     "$REL_DIR/national_release.check_results.json")
   [ "${PF_BLOCKED:-0}" = 1 ] || candidates+=("$RUN/preflight-release.check_results.json")
   for part in "${candidates[@]}"; do
     if [ -f "$part" ]; then
       parts+=(--part-results "$part")
+      VERIFY_PARTS+=("$part")
     else
       log "verify: no part file $part; the report reads no check results from it"
     fi
@@ -2579,10 +2581,84 @@ fi
 # build when the report's promotion group passed. A build whose preflights
 # were blocked is verified and staged, not uploaded. ---
 REPORT=$REL_DIR/verification_report.json
+# What this run gives verification and the folder's report: the checks
+# modes, each part file's SHA-256 and the report's
+# (build_verification.verification_record). Given a recorded verification
+# as $1, it prints instead why that verification no longer stands for this
+# run's, or nothing when it does.
+verification_record_now() {  # [$1 = the recorded verification]
+  "$PY" - "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" "${1:-}" \
+    ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"} <<'EOF'
+import json
+import sys
+
+from microcosm.build.build_verification import (
+    verification_record,
+    verification_record_change,
+)
+
+release_dir, checks, recorded_path, *parts = sys.argv[1:]
+current = verification_record(release_dir, part_results=parts, checks=[checks])
+if not recorded_path:
+    print(json.dumps(current, sort_keys=True))
+    sys.exit(0)
+try:
+    with open(recorded_path, encoding="utf-8") as handle:
+        recorded = json.load(handle)
+except (OSError, ValueError):
+    recorded = None
+print(verification_record_change(recorded, current) or "")
+EOF
+}
+report_sha256() {  # the report's SHA-256, or "none"
+  "$PY" -c 'import hashlib, os, sys
+path = sys.argv[1]
+print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else "none")' "$REPORT"
+}
+# The verify stage records what it gave verification once the report is
+# written. A resumed run keeps an accepted verification only while the
+# folder holds that report and the checks modes and part files are the ones
+# it was given; otherwise it sets the stage aside, with the bundle staged
+# with that report, and verifies again, unless the build is already
+# uploaded. A stage that exits without writing a new report is set aside
+# and stops the run, so an earlier report is never taken for this run's
+# (review of tracker task 3.1 · 6).
+VERIFY_RECORD=$RUN/verify-sup/GIVEN.json
+verify_command
+if stage_done verify; then
+  VERIFY_CHANGE=$(verification_record_now "$VERIFY_RECORD") \
+    || fail "verify: cannot compare the accepted verification with this run's: $VERIFY_CHANGE"
+  if [ -n "$VERIFY_CHANGE" ]; then
+    BUILD=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["build"])' "$REL_DIR/release_manifest.json") \
+      || fail "cannot read the build ID from $REL_DIR/release_manifest.json"
+    # Uploaded means releases.json lists the build, whatever the upload stage
+    # recorded: an upload can list it and then fail its own check after the
+    # hand-over (the rule tracker task 3.1 · 7 keeps for the UK drivers).
+    HUB_STATE=$(upload_state "$BUILD") \
+      || fail "cannot read whether $US_RELEASE_REPO's releases.json lists build $BUILD"
+    read -r LISTED _ <<<"$HUB_STATE"
+    [ "$LISTED" != 1 ] \
+      || fail "verify: build $BUILD is already uploaded to $US_RELEASE_REPO, with the verification report its upload carries, so a resumed run does not verify it again; what verification is given changed since: $VERIFY_CHANGE"
+    log "verify: verifying $REL_DIR again: $VERIFY_CHANGE"
+    SET_ASIDE=$(date +%s)
+    mv "$RUN/verify-sup" "$RUN/verify-sup.superseded-$SET_ASIDE"
+    if [ -d "$RUN/stage-bundle-sup" ]; then
+      mv "$RUN/stage-bundle-sup" "$RUN/stage-bundle-sup.superseded-$SET_ASIDE"
+    fi
+  fi
+fi
 if ! stage_done verify; then
-  verify_command
+  REPORT_BEFORE=$(report_sha256) || fail "verify: cannot read $REPORT"
   write_config verify 22 7200 14400 "$W" "$BUILD_ENV" -- "${VERIFY_ARGV[@]}"
   run_stage verify "0 1"
+  REPORT_AFTER=$(report_sha256) || fail "verify: cannot read $REPORT"
+  if [ "$REPORT_AFTER" = none ] || [ "$REPORT_AFTER" = "$REPORT_BEFORE" ]; then
+    VERIFY_SET_ASIDE=$RUN/verify-sup.failed-$(date +%s)
+    mv "$RUN/verify-sup" "$VERIFY_SET_ASIDE"
+    fail "verify exited $(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\).*/\1/p' "$VERIFY_SET_ASIDE/ACCEPTED"), but wrote no new verification report into $REL_DIR, so it is not accepted (a failed token lookup exits 1 as well); log $VERIFY_SET_ASIDE/run.log"
+  fi
+  verification_record_now > "$VERIFY_RECORD" \
+    || fail "verify: cannot record what verification was given in $VERIFY_RECORD"
 fi
 [ -f "$REPORT" ] || fail "verify accepted but $REPORT is missing"
 # Read into a variable first: a read from a here-string succeeds whatever the

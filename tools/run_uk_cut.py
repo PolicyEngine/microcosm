@@ -2415,26 +2415,74 @@ def run_verify(runner: Runner, build: str, *, checks: Sequence[str]) -> dict[str
     """Verify the release folder and return its verification report.
 
     Verification exits 1 when its report fails, having written both files:
-    that is the run's outcome, so the step is done.
+    that is the run's outcome, so the step is done. The step records what it
+    gave verification, and a resumed run keeps the folder's report only
+    while it is the report that verification wrote, for the checks modes
+    and part files the run gives now; otherwise it verifies the folder
+    again, unless the build is already uploaded. A verification that wrote
+    no new report stops the run, so an earlier report is never taken for
+    this run's (review of tracker task 3.1 · 6).
     """
 
+    from microcosm.build import build_verification
+
     paths = runner.paths
+    parts = part_results_files(paths)
+
+    def record_now() -> dict[str, Any]:
+        return build_verification.verification_record(
+            paths.release_dir, part_results=parts, checks=checks
+        )
+
     done, detail = verify_done(paths, build)
+    if done:
+        recorded = runner.state()["steps"].get("verify", {}).get("verification")
+        change = build_verification.verification_record_change(recorded, record_now())
+        if change is not None:
+            _refuse_to_verify_an_uploaded_build_again(build, change)
+            runner.log(f"[verify] verifying {build} again: {change}")
+            done = False
     if done:
         runner.log(f"[verify] done: {detail}")
     else:
-        runner.run(
+        report_before = record_now()["report_sha256"]
+        code = runner.run(
             "verify",
             verify_argv(paths, python=runner.python, checks=checks),
             cwd=paths.cut,
             accepted_codes=(0, 1),
         )
+        written = record_now()
+        if written["report_sha256"] in (None, report_before):
+            runner.record("verify", status="failed")
+            raise CutError(
+                f"verify exited {code}, but wrote no new verification report "
+                f"into {paths.release_dir}; see {paths.logs / 'verify.log'}"
+            )
         done, detail = verify_done(paths, build)
         if not done:
             raise CutError(f"verify finished, but {detail}; see {paths.logs}")
+        runner.record("verify", verification=written)
     report = verification_report(paths)
     assert report is not None
     return report
+
+
+def _refuse_to_verify_an_uploaded_build_again(build: str, change: str) -> None:
+    """An uploaded build carries the report it was uploaded with, so a
+    resumed run whose verification inputs changed since stops instead of
+    writing another (exit 2). Uploaded means ``releases.json`` lists the
+    build, whatever the upload step recorded: an upload can list it and then
+    fail its own check after the hand-over (the rule tracker task 3.1 · 7
+    keeps for the local-area build)."""
+
+    listed, _current = upload_state(build)
+    if listed:
+        raise CutError(
+            f"build {build} is already uploaded, with the verification report "
+            "its upload carries, so a resumed run does not verify it again; "
+            f"what verification is given changed since: {change}"
+        )
 
 
 def run_stage_bundle(runner: Runner) -> str:
@@ -2490,6 +2538,12 @@ def run_upload(
             accepted_codes=(0, 3) if require_collector_record else (0,),
         )
         uploaded, current = upload_state(build)
+        if not uploaded:
+            runner.record("upload", status="failed")
+            raise CutError(
+                f"upload exited {code}, but releases.json does not list {build}; "
+                f"see {paths.logs / 'upload.log'}"
+            )
     outcome: dict[str, Any] = {"uploaded": uploaded, "made_current": current}
     if require_collector_record and code == 3:
         outcome["collector_record_accepted"] = False
