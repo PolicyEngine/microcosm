@@ -4609,9 +4609,14 @@ def _assert_refused_by_the_driver(
 
 
 def _strict_run(
-    tmp_path: Path, base: Path, *, env: dict[str, str]
+    tmp_path: Path,
+    base: Path,
+    *,
+    env: dict[str, str],
+    environment: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Drive Route A through both release stages, stopping before certification.
+    ``env`` holds settings for its file; ``environment`` its process variables.
 
     Exercise the real settings reader, lock, base and release comparisons, and
     the supervisor's result acceptance. Stand-ins supply the commit, the
@@ -4697,7 +4702,7 @@ write_config() {
             "",
         ]
     )
-    result = run_driver_settings(folder, settings, script, ("--certify",))
+    result = run_driver_settings(folder, settings, script, ("--certify",), environment)
     return subprocess.CompletedProcess(
         result.args, result.returncode, result.stdout.decode(), result.stderr.decode()
     )
@@ -5070,14 +5075,16 @@ def test_a_sparse_build_runs_in_a_root_of_any_name(tmp_path: Path, name: str) ->
         tmp_path,
         RUN_ROOT=str(tmp_path / name),
         SPARSE_TARGET_LOSS_MULTIPLIERS="b@2024=2",
-        LC_ALL="C.UTF-8",
     )
-    again = _strict_run(tmp_path, base, env=env)
+    # Linux's pgrep finds a letter outside ASCII only in a UTF-8 locale, which
+    # has to stand in the driver's environment, not in its settings file.
+    locale = {"LC_ALL": "C.UTF-8"}
+    again = _strict_run(tmp_path, base, env=env, environment=locale)
     assert _certified(again, built=False) == release
     [path] = run.glob("release-out/*/build/calibration_diagnostics.json")
     assert f"names checked against {path}" in (run.parent / "route_a.log").read_text()
     with _release_still_running(tmp_path, run):
-        same = _strict_run(tmp_path, base, env=env)
+        same = _strict_run(tmp_path, base, env=env, environment=locale)
         assert "WAITS FOR release" in same.stdout, same.stdout + same.stderr
     unknown, _ = _after_the_dense_release(
         tmp_path / name,
