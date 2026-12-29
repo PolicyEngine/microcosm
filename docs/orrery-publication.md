@@ -47,6 +47,29 @@ section describes. The collector projects the Orrery document from the
 schema and the overlay, validates it, and keeps the graph of a build that
 used licensed microdata, as every UK build does, private.
 
+A finished national build sends its inputs through its release instead
+(tracker task 3.1 · 6). It stages no bundle of its own: the
+`tools/run_uk_cut.py` driver verifies, stages and uploads the release folder.
+`tools/assemble_uk_release_dir.py`, which certification runs, lists the
+schema, the overlay and each upstream file that the build's manifest
+(`rowwise_candidate_manifest.json`) registers under `orrery/` as release
+artifacts of kind `orrery_input`
+(`microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND`), under the keys
+`orrery_schema`, `orrery_execution_overlay` and `orrery_upstream_<sha256>`,
+with their bare file names as paths and the roles above, and copies them into
+the release folder. The assembler checks each file's bytes against the
+build's manifest and each upstream file's against its name, and refuses a
+manifest of another build or candidate. The driver's `stage` step stages
+exactly the files the release manifest lists, so the emitter submits the
+inputs as one `orrery-inputs` submission naming the release and the build.
+The `upload` step publishes them with the rest of the build folder into the
+UK release repository, which is private, and the emitter submits them again
+with the publication. The execution evidence the graph step also registers
+is not listed. An attempt that its checks blocked still stages its own
+bundle, and a failed attempt its graph evidence (`stage_graph_evidence`), as
+before. A national build whose graph step registered nothing lists no Orrery
+input.
+
 A build submits its Orrery inputs only with remote staging: with
 `--staging-local-only`, `--no-staging` or `--no-staged-dataset`, or with
 `HF_HUB_OFFLINE` set, its graph files stay on disk. Nothing is projected

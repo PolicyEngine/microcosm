@@ -56,14 +56,13 @@ ROWS = {
     "onss_worker_personal_contributions": {
         "role": "holdout",
         "label": "worker contributions before the work bonus",
-        "published_as": "ONSS 2024, grown to 2025 by FPB's household social contributions, a wider series",
+        "published_as": "ONSS declared contributions, 2025",
         "overlaps": "13.07% of a pay column shaped by RSZ. ONSS and RSZ are the same office.",
         "caveats": [
             "ONSS counts the contributions that employers declare for the workers it covers. Ours are worked out for residents who have pay. The two groups differ.",
             "One rate for everyone. Civil servants pay about 3.55% on this line, which makes the total too high.",
             "Manual workers whose holiday pay comes through a holiday fund pay on 108% of their pay. Leaving that out makes the total too low.",
             "The special social security contribution is in neither figure. ONSS gives it a line of its own: EUR 1,333.3m in 2025. ONSS's figure also leaves out students' solidarity contributions, civil servants' pension contributions and deductions from double holiday pay.",
-            "ONSS has published 2025, EUR 21,567.4m, but the pinned feed doesn't hold it. It is 0.5% below the grown figure.",
         ],
     },
     "rsz_people_with_pay": {
@@ -132,7 +131,7 @@ TOTALS = {
         "label": "work bonus",
         "caveats": [
             "No part-time fraction applies, so expect it to be too high.",
-            "ONSS publishes a total, EUR 1,684.3m for 2025, but the pinned feed doesn't hold it. ONSS says that series isn't final.",
+            "ONSS publishes a total, EUR 1,684.3m for 2025. The pinned facts hold it by quarter, and no row reads it yet. ONSS says that series isn't final.",
         ],
     },
     "self_employed_contributions": {
@@ -252,6 +251,10 @@ RUNS = {
 }
 
 
+# The caveat of rsz_people_with_pay when be.jobs.choose decides who has pay.
+PEOPLE_WITH_JOBS = "RSZ counts people employed in Belgium on 31 March 2025, wherever they live: 4,133,126. With the job step on, ours are residents only, averaged over 2025's four quarter ends: 4,023,740.5. So expect a ratio near 0.97."
+
+
 def small(group):
     """Whether a group has surveyed people, but too few to publish.
 
@@ -273,11 +276,12 @@ def withhold_linked(held, links):
         held = held | {next(name for name in alone[0] if name not in held)}
 
 
-def comparison_rows(holdouts, diagnostics, person, *, internal=False):
+def comparison_rows(holdouts, diagnostics, person, *, internal=False, jobs=False):
     """Each compared row with its role, label, overlaps and caveats.
 
     ``person`` is the table that was compared. It says how many surveyed people
     are behind each modelled total. ``internal`` withholds nothing.
+    ``jobs`` says whether the build ran with the job step on.
     """
     rows = [{"notice": INTERNAL}] if internal else []
     for role, document in (
@@ -298,6 +302,8 @@ def comparison_rows(holdouts, diagnostics, person, *, internal=False):
                     "ratio": row["ratio"],
                 }
             )
+            if jobs and row["name"] == "rsz_people_with_pay":
+                rows[-1]["caveats"] = [PEOPLE_WITH_JOBS]
             if row["measure"] == TAX:
                 rows[-1]["leaves_out"] = list(TAX_LEAVES_OUT)
             amounts = one_per_person(

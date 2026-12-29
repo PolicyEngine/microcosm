@@ -473,6 +473,23 @@ def test_every_transport_kernel_hashes_each_helper_it_computes_through() -> None
     assert found.met == listed, sorted(found.met ^ listed)
 
 
+@pytest.mark.parametrize(
+    ("ref", "helpers"),
+    [
+        ("takeup.draw@1", {"receipt_contract", "concepts"}),
+        ("measure.prorate@1", set()),
+        ("pensions.boundary@1", set()),
+    ],
+)
+def test_each_pension_kernel_hashes_the_modules_its_code_calls(ref, helpers) -> None:
+    """The draw's numbers depend on the key's spelling and on the hash of a seed."""
+    found = {
+        module.rpartition(".")[2] for module in hashed_modules(transport_kernels()[ref])
+    }
+    assert found >= {"pension_kernels", "column_kernels", "graph_inputs", *helpers}
+    assert found.isdisjoint({"receipt_contract", "concepts"} - helpers)
+
+
 def test_the_core_modules_are_on_every_nodes_path() -> None:
     """Each listed core module is on every node's path, as its reason says:
     the walk from run_graph, which keys, runs and patches every node, meets

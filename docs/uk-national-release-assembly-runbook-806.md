@@ -11,6 +11,14 @@ the calibration attempt id; nothing is tagged.
 Do not run this sequence in PR CI. Calibration, certification, assembly, and
 publication consume licensed data and operator credentials.
 
+`tools/run_uk_cut.py all` runs this whole sequence by itself and ends every
+run in verification, staging and upload, making the build current when its
+verification report allows (tracker task 3.1 · 6; see
+[the national build runbook](national-build-runbook.md#building-a-uk-national-build)).
+It checks before any step that the token can write the UK release and
+staging repositories. This runbook is the same sequence step by step, for a
+build assembled or uploaded by hand.
+
 ## Prerequisites
 
 Before starting, export:
@@ -261,6 +269,7 @@ uv run --no-sync python tools/assemble_uk_release_dir.py \
   --release-cut-gate-json <candidate-dir>/build/microcosm_uk_2024_25.release_cut_gates.json \
   --score-receipt <candidate-dir>/build/score_vs_reference.json \
   --reform-validation-json <candidate-dir>/build/reform_validation.json \
+  --candidate-manifest-json <candidate-dir>/build/rowwise_candidate_manifest.json \
   --out-dir <candidate-dir>/releases
 ```
 
@@ -270,8 +279,10 @@ calibration NPZ lands beside the candidate, in `<candidate-dir>/artifacts/`.
 Both manifests name the release and the build (`release` and `build`), the release manifest records
 `built_at`, `built_with_model_package` and `built_with_core_package` at its
 top level and each file's `role` (`dataset`, `calibration_weights`,
-`calibration_diagnostics`, and each evidence file's key), and no artifact
-pins a revision. The JSON summary records every digest, the release and the
+`calibration_diagnostics`, each evidence file's key, and for the build's
+Orrery inputs, which the release folder holds too, `orrery_schema`,
+`execution_overlay` and `orrery_upstream`), and no artifact pins a revision.
+[UK graph inputs](orrery-publication.md) says how they reach the collector. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
 The release manifest lists `release_certification.json`, `spine_gates.json`,

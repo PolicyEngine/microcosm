@@ -139,6 +139,16 @@ would wait, pending, until the emitter dropped it an hour later. The
 command's own listing of the repository's files uses ``huggingface_hub`` in
 this process, with the credential the emitter reads. Publication sends no Slack alert;
 the dashboard announces changes to ``releases.json``.
+
+Both build drivers (``tools/route_a/route_a.sh`` and ``tools/run_uk_cut.py``)
+stage, upload and promote with the builder's own token, so each stops at its
+start, before any long step, when that token cannot write a repository the
+run will use: :func:`release_write_access_checks`, which Route A runs as
+``microcosm-check-release-write-access`` (:func:`check_write_access_main`).
+It asks one emitter the write-access check above for each release and staging
+repository the registry names for the run's releases, each once, and writes
+nothing; unlike that check, it refuses a write scope the Hub doesn't
+describe, since no upload has proved it yet.
 """
 
 from __future__ import annotations
@@ -148,6 +158,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -174,7 +185,7 @@ from microcosm_emitter_interface.verification_reports import (
     check_forced_reason,
 )
 
-from microcosm.build import release_simulation
+from microcosm.build import release_simulation, telemetry_emitter
 from microcosm.build.build_verification import PROMOTION_PARTS, release_is_verified
 from microcosm.build.collector_submissions import (
     BE_COLLECTOR_COUNTRY_CODE,
@@ -184,6 +195,7 @@ from microcosm.build.collector_submissions import (
     US_COLLECTOR_COUNTRY_CODE,
     CollectorReceipts,
     follow_collector_submissions,
+    releases_record_problem,
 )
 from microcosm.build.release_simulation import SimulationRefusedError, SimulationReport
 from microcosm.build.staging_dataset import hub_offline, write_access_problem
@@ -227,6 +239,7 @@ if TYPE_CHECKING:
     from microcosm.diagnostics import ReportGroupV1
 
 __all__ = [
+    "COLLECTOR_RECORD_MISSING_EXIT",
     "PROMOTION_WAIT_SECONDS",
     "PUBLICATION_WAIT_SECONDS",
     "CheckAfterHandOver",
@@ -234,6 +247,8 @@ __all__ = [
     "ReleaseEmitter",
     "ReleasePublication",
     "VerifiedBuild",
+    "WriteAccessCheck",
+    "check_write_access_main",
     "collector_provenance",
     "main",
     "promote_build",
@@ -241,6 +256,7 @@ __all__ = [
     "promote_release_build",
     "publication_request",
     "publish_release_build",
+    "release_write_access_checks",
     "verified_build",
     "withdraw_main",
     "withdraw_release_build",
@@ -260,6 +276,11 @@ PROMOTION_WAIT_SECONDS = 300.0
 #: How long the withdraw command waits; a withdrawal also changes only
 #: ``releases.json``.
 WITHDRAWAL_WAIT_SECONDS = PROMOTION_WAIT_SECONDS
+#: The exit status of ``microcosm-publish-release-build
+#: --require-collector-record`` when the change made its build current and
+#: the collector had not accepted its ``releases-record`` submission when the
+#: wait ended.
+COLLECTOR_RECORD_MISSING_EXIT = 3
 #: The three release changes a command hands to the emitter.
 type ReleaseChangeKind = Literal["publish", "promote", "withdraw"]
 #: What the emitter's refusal codes mean for the operator, where its own
@@ -1237,15 +1258,18 @@ def _compared_current_build(
 ) -> str | None:
     """The current build the promotion part's comparison read, from its
     outcome's ``details.current_build``, or None when it read none (for
-    example ``evidence_absent``, for a release with no current build).
+    example ``evidence_absent``, for a release with no current build) or the
+    part's mode is ``skip``.
 
     Raises:
-        ValueError: If a comparison that passed names no current build, so a
-            report that doesn't say what it was compared with is never read
-            as one compared with no current build.
+        ValueError: If a comparison that passed names no current build, or a
+            promotion part that ran records no comparison outcome in its
+            ``<part>.current_build`` stage or one marked ``not_applicable``,
+            so a report that doesn't say what it was compared with is never
+            read as one compared with no current build (task 3.1 · 6).
     """
     for part in check_results.parts:
-        if part.part != promotion_part:
+        if part.part != promotion_part or part.run.mode == "skip":
             continue
         for stage in part.stages:
             if stage.stage != f"{part.part}.current_build":
@@ -1253,6 +1277,14 @@ def _compared_current_build(
             for outcome in stage.outcomes:
                 if not outcome.entry.endswith("_current_build_comparison"):
                     continue
+                if outcome.status == "not_applicable":
+                    raise ValueError(
+                        f"{where}check_results.json's {outcome.entry} is "
+                        f"not_applicable, but its part {part.part} ran in mode "
+                        f"{part.run.mode}, so the report doesn't say which "
+                        "current build the build was compared with; verify the "
+                        "build again"
+                    )
                 current = outcome.details.get("current_build")
                 if isinstance(current, str) and current:
                     return current
@@ -1264,6 +1296,13 @@ def _compared_current_build(
                         "microcosm-verify-release-build that records it"
                     )
                 return None
+        raise ValueError(
+            f"{where}check_results.json's {part.part} part ran in mode "
+            f"{part.run.mode}, but its {part.part}.current_build stage records "
+            "no *_current_build_comparison outcome, so the report doesn't say "
+            "which current build the build was compared with; verify the build "
+            "again"
+        )
     return None
 
 
@@ -1514,18 +1553,13 @@ def _current_build_changed(
 ) -> str | None:
     """Why a verified build may not become current because the release's
     current build is no longer the one its report compared it with, or
-    None. A promotion of the build that is current already is refused too
-    (upload keeps such a build current before it asks), with a message that
-    says so."""
-    if compared == current:
+    None. The build that is current already passes, whatever its report
+    compared it with: promoting it again changes nothing on the Hub and sends
+    its ``releases-record`` to the collector again (task 3.1 · 6), and upload
+    keeps such a build current before it asks."""
+    if compared == current or current == build:
         return None
     compared_text = "no current build" if compared is None else compared
-    if current == build:
-        return (
-            f"build {build} is already the current build of {release}, but its "
-            f"verification report compared it with {compared_text}; give "
-            "--forced-reason to promote it again"
-        )
     current_text = (
         f"{release} now has no current build"
         if current is None
@@ -2188,7 +2222,9 @@ def promote_build(
     SHA-256. Without ``forced_reason`` it promotes only a build whose report
     is a release candidate's, passed, lists no waived outcome, and compared
     the build with the current build ``releases.json`` names, read again
-    after the simulation, just before the hand-over. ``forced_reason``, one
+    after the simulation, just before the hand-over, or that ``releases.json``
+    names as current already: promoting it again changes nothing on the Hub
+    and resends its ``releases-record`` to the collector. ``forced_reason``, one
     line of at most 500 characters, is sent with the promotion; it passes a
     build without a report, a report that is not a release candidate's, a
     promotion group that failed or was skipped, a waived outcome and a
@@ -2478,6 +2514,160 @@ def withdraw_main(argv: list[str] | None = None) -> int:
     return 0 if outcome.withdrawn else 1
 
 
+@dataclass(frozen=True)
+class WriteAccessCheck:
+    """One result of the drivers' start check: its name, whether it passed,
+    and what it found."""
+
+    name: str
+    ok: bool
+    detail: str
+
+
+def _error_detail(error: BaseException) -> str:
+    message = " ".join(str(error).split())
+    return (
+        f"{type(error).__name__}: {message[:300]}" if message else type(error).__name__
+    )
+
+
+def _run_repositories(
+    releases: tuple[str, ...], *, staging: bool, upload: bool
+) -> list[str]:
+    """The repositories a run of ``releases`` writes, each once: for each
+    release, its registry entry's release repository when it uploads, then
+    its staging repository when it stages."""
+
+    from microcosm.data import registry
+
+    repositories: list[str] = []
+    for release in releases:
+        spec = registry.spec_for_release(release)
+        for used, repository in (
+            (upload, spec.hf_repo),
+            (staging, spec.staged_bundle_repo),
+        ):
+            if used and repository not in repositories:
+                repositories.append(repository)
+    return repositories
+
+
+def release_write_access_checks(
+    releases: tuple[str, ...] | list[str], *, staging: bool, upload: bool
+) -> list[WriteAccessCheck]:
+    """Whether the builder's own token writes each repository a run uses.
+
+    The repositories are, for each release, its registry entry's ``hf_repo``
+    when the run uploads and its ``staged_bundle_repo`` when it stages, each
+    checked once, in that order; with none, this returns no check and starts
+    nothing. ``HF_TOKEN`` unset fails ``HF_TOKEN``, naming the repositories;
+    an offline Hub (``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE``) fails
+    ``Hugging Face online`` before any emitter starts. Otherwise one emitter
+    (``telemetry_emitter.start_bundle_emitter``, looked up when called) runs
+    the emitter's write-access check for each repository, as check
+    ``write <repository>``, refusing a write scope the Hub doesn't describe,
+    and is closed; an emitter older than the minimum fails each, naming the
+    upgrade command, and an exception fails ``Hugging Face reachable``.
+    Nothing is written: the emitter reads the repository's head and the
+    token's description. Starting it does resume hand-overs that earlier
+    commands on this machine left queued, as every emitter start does.
+    """
+
+    repositories = _run_repositories(tuple(releases), staging=staging, upload=upload)
+    if not repositories:
+        return []
+    if not os.environ.get("HF_TOKEN"):
+        return [
+            WriteAccessCheck(
+                "HF_TOKEN",
+                False,
+                "export HF_TOKEN, the builder's own Hugging Face token, which "
+                "stages, uploads and promotes the build: it must write "
+                + ", ".join(repositories),
+            )
+        ]
+    if hub_offline():
+        return [
+            WriteAccessCheck(
+                "Hugging Face online",
+                False,
+                "unset HF_HUB_OFFLINE and TRANSFORMERS_OFFLINE: the emitter "
+                "could not upload",
+            )
+        ]
+    checks: list[WriteAccessCheck] = []
+    try:
+        emitter = telemetry_emitter.start_bundle_emitter()
+        try:
+            for repository in repositories:
+                problem = write_access_problem(
+                    emitter,
+                    repository,
+                    action="the build's staging and upload",
+                    unread_scope="refuse",
+                )
+                checks.append(
+                    WriteAccessCheck(
+                        f"write {repository}",
+                        problem is None,
+                        problem or "the emitter's write-access check passed",
+                    )
+                )
+        finally:
+            emitter.close()
+    except Exception as error:  # noqa: BLE001 - every failure is a refusal
+        checks.append(
+            WriteAccessCheck("Hugging Face reachable", False, _error_detail(error))
+        )
+    return checks
+
+
+def _check_write_access_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="microcosm-check-release-write-access",
+        description=(
+            "Check, before a build starts, that the builder's own Hugging Face "
+            "token (HF_TOKEN) writes each release and staging repository the "
+            "dataset registry names for the given releases. Writes nothing. "
+            "Exits 0 when every check passed and 1 otherwise."
+        ),
+    )
+    parser.add_argument(
+        "--release",
+        action="append",
+        required=True,
+        help="A release the run builds, as the dataset registry names it.",
+    )
+    parser.add_argument(
+        "--no-staging",
+        action="store_true",
+        help="The run stages nothing: don't check the staging repositories.",
+    )
+    parser.add_argument(
+        "--no-upload",
+        action="store_true",
+        help="The run uploads nothing: don't check the release repositories.",
+    )
+    return parser
+
+
+def check_write_access_main(argv: list[str] | None = None) -> int:
+    """``microcosm-check-release-write-access``: one line per check (``ok`` or
+    ``refused``, its name and what it found); 0 when every check passed."""
+
+    args = _check_write_access_parser().parse_args(argv)
+    try:
+        checks = release_write_access_checks(
+            tuple(args.release), staging=not args.no_staging, upload=not args.no_upload
+        )
+    except ValueError as error:
+        print(f"refused release: {error}")
+        return 1
+    for check in checks:
+        print(f"{'ok' if check.ok else 'refused'} {check.name}: {check.detail}")
+    return 0 if all(check.ok for check in checks) else 1
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="microcosm-publish-release-build",
@@ -2579,6 +2769,18 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--require-collector-record",
+        action="store_true",
+        help=(
+            "When the change makes the build current, exit "
+            f"{COLLECTOR_RECORD_MISSING_EXIT} unless the collector accepted its "
+            "releases-record submission within the wait, naming the command "
+            "that sends the record again from a build machine. For a run whose "
+            "emitter's event queue file is deleted when the run ends, such as "
+            "a UK run on Modal; the build stays uploaded and current."
+        ),
+    )
+    parser.add_argument(
         "--allow-missing-staging",
         action="store_true",
         help=(
@@ -2625,7 +2827,13 @@ def main(argv: list[str] | None = None) -> int:
     handed over, as is a
     ``--make-current`` the report does not allow; an upload the report keeps
     from making its build current exits 0 with ``not_current_reason``
-    (:func:`publish_release_build`).
+    (:func:`publish_release_build`). With
+    ``--require-collector-record``, a change that made its build current
+    exits ``COLLECTOR_RECORD_MISSING_EXIT`` (3) when the collector had not
+    accepted its ``releases-record`` submission when the wait ended, naming
+    ``microcosm-promote-release-build <repository> <release> <build>``, which
+    sends the record again from a build machine while ``releases.json`` still
+    names the build as current; the build stays uploaded and current.
     """
     parser = _parser()
     args = parser.parse_args(argv)
@@ -2749,7 +2957,30 @@ def _run(args: argparse.Namespace) -> int:
             allow_missing_staging=args.allow_missing_staging,
         )
     _print_outcome(outcome)
-    return 0 if outcome.succeeded else 1
+    if not outcome.succeeded:
+        return 1
+    if args.require_collector_record and outcome.wanted_current and outcome.current:
+        problem = releases_record_problem(outcome.collector_receipt)
+        if problem is not None:
+            resend = shlex.join(
+                [
+                    "microcosm-promote-release-build",
+                    outcome.repository,
+                    outcome.release,
+                    outcome.build,
+                ]
+            )
+            print(
+                f"error: build {outcome.build} of {outcome.release} is uploaded "
+                "and current, but the collector has no record of it: "
+                f"{problem}. Send the record again from a build machine, with the "
+                "Hugging Face account that uploaded it (the collector refuses a "
+                "copy another account sends), while releases.json still names "
+                f"the build as current: {resend}",
+                file=sys.stderr,
+            )
+            return COLLECTOR_RECORD_MISSING_EXIT
+    return 0
 
 
 if __name__ == "__main__":  # pragma: no cover
