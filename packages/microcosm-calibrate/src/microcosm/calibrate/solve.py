@@ -635,14 +635,17 @@ def _cached_transpose_product():
 
 
 class _CachedTransposeCSR:
-    """A constant sparse-CSR ``A`` whose transpose is built once.
+    """A constant sparse-CSR ``A`` with its transpose, built once.
 
     The gradient of ``A @ W`` with respect to a dense 2-D ``W`` is ``A.T @ G``.
     Torch's own backward transposes ``A`` to CSC and converts that to CSR on
-    every call; this holds the same conversion's result for the solve's
-    lifetime, one more copy of ``A``'s nonzeros. ``A`` must not change after
-    construction and gets no gradient. It carries the ``shape``, ``layout``
-    and ``@`` that :func:`_apply_constraint` and the solve read.
+    every call; this holds a CSR ``A.T`` for the solve's lifetime, one more
+    copy of ``A``'s nonzeros. :func:`_torch_constraint_matrix` has SciPy build
+    it, with the row pointers, column indices and values that torch's
+    conversion gives, byte for byte, and in less time. ``A`` and ``A.T`` must
+    not change after construction and get no gradient. It carries the
+    ``shape``, ``layout`` and ``@`` that :func:`_apply_constraint` and the
+    solve read.
 
     ``@`` takes only the ``(records, 1)`` column that :func:`_apply_constraint`
     passes to every sparse operator, plain or cached, and returns a
@@ -662,9 +665,9 @@ class _CachedTransposeCSR:
     Anthony accepted that on 2026-12-22 (#2264).
     """
 
-    def __init__(self, matrix: torch.Tensor) -> None:
+    def __init__(self, matrix: torch.Tensor, transpose: torch.Tensor) -> None:
         self.matrix = matrix
-        self.transpose = matrix.t().to_sparse_csr()
+        self.transpose = transpose
         self.shape = matrix.shape
         self.layout = matrix.layout
 
@@ -681,7 +684,7 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor | _CachedTransposeCSR:
     :data:`_SPARSE_DENSITY_CUTOFF` density, the scipy CSR converts directly
     to a torch sparse-CSR tensor and every epoch runs a sparse
     matrix-times-vector product instead; autograd flows to the dense weight
-    operand through a transpose built once (:class:`_CachedTransposeCSR`).
+    operand through a transpose SciPy builds once (:class:`_CachedTransposeCSR`).
     """
 
     import torch
@@ -690,13 +693,20 @@ def _torch_constraint_matrix(matrix) -> torch.Tensor | _CachedTransposeCSR:
     density = (matrix.nnz / cells) if cells else 1.0
     if cells >= _SPARSE_MIN_CELLS and density <= _SPARSE_DENSITY_CUTOFF:
         as_f32 = matrix.astype(np.float32)
+        transpose = as_f32.T.tocsr()
         return _CachedTransposeCSR(
             torch.sparse_csr_tensor(
                 torch.from_numpy(np.asarray(as_f32.indptr, dtype=np.int64)),
                 torch.from_numpy(np.asarray(as_f32.indices, dtype=np.int64)),
                 torch.from_numpy(as_f32.data),
                 size=as_f32.shape,
-            )
+            ),
+            torch.sparse_csr_tensor(
+                torch.from_numpy(np.asarray(transpose.indptr, dtype=np.int64)),
+                torch.from_numpy(np.asarray(transpose.indices, dtype=np.int64)),
+                torch.from_numpy(transpose.data),
+                size=transpose.shape,
+            ),
         )
     return torch.tensor(matrix.toarray(), dtype=torch.float32)
 
@@ -1473,14 +1483,17 @@ def _optimize(
         if max_weight_ratio is not None
         else None
     )
+    # The caps are fixed for the whole solve, so their log is taken once here
+    # for every step's clamp rather than once per clamp.
+    log_upper = None if upper is None else torch.log(upper)
     # Under softmax: the float32 log caps the per-step projection clamps to
     # (float64 copies, so its arithmetic stays float64), and the float64 cap
     # the in-loop receipt measures every realized weight against.
     softmax_log_upper: torch.Tensor | None = None
     softmax_cap: torch.Tensor | None = None
     softmax_max_cap_ratio = 0.0
-    if softmax_mass and upper is not None:
-        softmax_log_upper = torch.log(upper).to(torch.float64)
+    if softmax_mass and log_upper is not None:
+        softmax_log_upper = log_upper.to(torch.float64)
         softmax_cap = torch.tensor(max_weight_ratio * bound_base, dtype=torch.float64)
     if l2_lambda > 0.0:
         # The L2 penalty's reference vector. "initial" divides by each record's
@@ -1593,11 +1606,11 @@ def _optimize(
         # Hard projections, applied to the realized weights every step so the
         # guarantees hold on the returned vector, not just in expectation.
         with torch.no_grad():
-            if upper is not None:
+            if log_upper is not None:
                 # Clamp log-weights so exp(log_w) <= max_weight_ratio*w0. This is
                 # the landmine guard: a rare high-value near-zero-weight record
                 # can never be inflated past its bound.
-                log_w.clamp_(max=torch.log(upper))
+                log_w.clamp_(max=log_upper)
             if conserve_mass:
                 realized = torch.exp(log_w)
                 if gates is not None:
@@ -1605,12 +1618,12 @@ def _optimize(
                 current_total = float(realized.sum().item())
                 if current_total > 0:
                     log_w.add_(float(np.log(total0 / current_total)))
-                    if upper is not None:
+                    if log_upper is not None:
                         # Re-clamp: the rescale may have pushed a record over its
                         # bound. The mass invariant is held within rtol by the
                         # final-vector rescale below; per-step we keep the bound
                         # hard so it can never be violated mid-run.
-                        log_w.clamp_(max=torch.log(upper))
+                        log_w.clamp_(max=log_upper)
 
     gate_open_probabilities: np.ndarray | None = None
     with torch.no_grad():

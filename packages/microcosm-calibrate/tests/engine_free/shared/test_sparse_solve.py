@@ -226,8 +226,8 @@ class TestCachedTranspose:
         JUnit report records how far apart they are.
         """
         plain = _CSR_CASES[case_id]()
-        cached = _CachedTransposeCSR(plain)
         transpose = _scipy_transpose(plain)
+        cached = _CachedTransposeCSR(plain, transpose)
         rng = np.random.default_rng(5)
         start = rng.uniform(0.1, 3.0, plain.shape[1])
         pull = torch.tensor(rng.normal(size=plain.shape[0]), dtype=torch.float32)
@@ -300,14 +300,16 @@ class TestCachedTranspose:
         assert operator.transpose.shape == torch_transpose.shape
 
     def test_backward_multiplies_by_the_stored_transpose(self) -> None:
-        cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
+        plain = _CSR_CASES["empty_row_and_columns"]()
+        cached = _CachedTransposeCSR(plain, _scipy_transpose(plain))
         cached.transpose = 2.0 * cached.transpose
         w = torch.ones(4, requires_grad=True)
         _apply_constraint(cached, w).sum().backward()
         assert w.grad.tolist() == [0.0, 3.0, 2.0, 0.0]
 
     def test_gradients_accumulate_and_a_no_grad_product_records_none(self) -> None:
-        cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
+        plain = _CSR_CASES["empty_row_and_columns"]()
+        cached = _CachedTransposeCSR(plain, _scipy_transpose(plain))
         w = torch.ones(4, requires_grad=True)
         with torch.no_grad():
             assert not _apply_constraint(cached, w).requires_grad
@@ -341,12 +343,12 @@ class TestCachedTranspose:
         monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
         built = []
 
-        def build(matrix):
-            built.append(_CachedTransposeCSR(matrix))
+        def build(matrix, transpose):
+            built.append(_CachedTransposeCSR(matrix, transpose))
             return built[-1]
 
         results = []
-        for operator in (build, lambda matrix: matrix):
+        for operator in (build, lambda matrix, transpose: matrix):
             monkeypatch.setattr(solve_module, "_CachedTransposeCSR", operator)
             results.append(calibrate(frame, targets, epochs=40, seed=0, **options))
         cached, plain = results
