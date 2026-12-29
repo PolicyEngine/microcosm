@@ -1306,12 +1306,12 @@ EOF
 }
 
 # What staged/<run ID $1>/ in the release's staging repository holds,
-# compared with the verified $REL_DIR: absent, same_report (this folder's
-# report) or other_report (this build with another report). The staging
-# command reads the same staged manifest, with the same token, and refuses
-# to stage under a run that holds other_report.
-staged_state() {  # $1 = run ID
-  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "$REL_DIR" "$1" <<'EOF'
+# compared with the verified release folder $2 (by default $REL_DIR): absent,
+# same_report (this folder's report) or other_report (this build with
+# another report). The staging command reads the same staged manifest, with
+# the same token, and refuses to stage under a run that holds other_report.
+staged_state() {  # $1 = run ID, [$2 = the release folder]
+  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "${2:-$REL_DIR}" "$1" <<'EOF'
 import sys
 
 from microcosm.build.build_folder_staging import staged_report_state
@@ -2644,14 +2644,15 @@ fi
 # build when the report's promotion group passed. A build whose preflights
 # were blocked is verified and staged, not uploaded. ---
 REPORT=$REL_DIR/verification_report.json
-# What this run gives verification and the folder's report: the checks
-# modes, each part file's SHA-256 and the report's
-# (build_verification.verification_record). Given a recorded verification
-# as $1, it prints instead why that verification no longer stands for this
-# run's, or nothing when it does.
-verification_record_now() {  # [$1 = the recorded verification]
-  "$PY" - "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" "${1:-}" \
-    ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"} <<'EOF'
+# What a run gives the verification of release folder $1, and the report
+# the folder holds: the checks modes $2, each part file's ($4 on) SHA-256
+# and the report's (build_verification.verification_record). Given a
+# recorded verification as $3, it prints instead why that verification no
+# longer stands for this run's, or nothing when it does. The verify stages
+# of the sparse, dense and local-area builds all keep their verification by
+# it (local_area.sh).
+verification_record_now() {  # $1 = the release folder, $2 = the checks, $3 = the recorded verification or "", $4... = the part files
+  "$PY" - "$@" <<'EOF'
 import json
 import sys
 
@@ -2673,10 +2674,26 @@ except (OSError, ValueError):
 print(verification_record_change(recorded, current) or "")
 EOF
 }
-report_sha256() {  # the report's SHA-256, or "none"
+report_sha256() {  # $1 = the report; its SHA-256, or "none"
   "$PY" -c 'import hashlib, os, sys
 path = sys.argv[1]
-print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else "none")' "$REPORT"
+print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else "none")' "$1"
+}
+# A verify stage $1 accepted in this run must have written a new report into
+# release folder $2, whose report's SHA-256 before it ran was $3: verification
+# exits 1 when its report failed, and the token wrapper exits 1 too when it
+# cannot read the token, writing none, while a folder verified again holds the
+# earlier report until the new one is written. Otherwise the stage is set
+# aside and the run stops, so a rerun verifies again.
+verify_wrote_a_new_report() {  # $1 = the stage, $2 = the release folder, $3 = the report's SHA-256 before
+  local after aside
+  after=$(report_sha256 "$2/verification_report.json") || fail "$1: cannot read $2/verification_report.json"
+  if [ "$after" != none ] && [ "$after" != "$3" ]; then
+    return 0
+  fi
+  aside=$RUN/$1-sup.failed-$(date +%s)
+  mv "$RUN/$1-sup" "$aside" || fail "$1 wrote no new verification report into $2, and $RUN/$1-sup could not be set aside"
+  fail "$1 exited $(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\).*/\1/p' "$aside/ACCEPTED"), but wrote no new verification report into $2, so it is not accepted (a failed token lookup exits 1 as well); log $aside/run.log"
 }
 # The verify stage records what it gave verification once the report is
 # written. A resumed run keeps an accepted verification only while the
@@ -2689,7 +2706,8 @@ print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path
 VERIFY_RECORD=$RUN/verify-sup/GIVEN.json
 verify_command
 if stage_done verify; then
-  VERIFY_CHANGE=$(verification_record_now "$VERIFY_RECORD") \
+  VERIFY_CHANGE=$(verification_record_now "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" \
+    "$VERIFY_RECORD" ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"}) \
     || fail "verify: cannot compare the accepted verification with this run's: $VERIFY_CHANGE"
   if [ -n "$VERIFY_CHANGE" ]; then
     BUILD=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["build"])' "$REL_DIR/release_manifest.json") \
@@ -2711,16 +2729,12 @@ if stage_done verify; then
   fi
 fi
 if ! stage_done verify; then
-  REPORT_BEFORE=$(report_sha256) || fail "verify: cannot read $REPORT"
+  REPORT_BEFORE=$(report_sha256 "$REPORT") || fail "verify: cannot read $REPORT"
   write_config verify 22 7200 14400 "$W" "$BUILD_ENV" -- "${VERIFY_ARGV[@]}"
   run_stage verify "0 1"
-  REPORT_AFTER=$(report_sha256) || fail "verify: cannot read $REPORT"
-  if [ "$REPORT_AFTER" = none ] || [ "$REPORT_AFTER" = "$REPORT_BEFORE" ]; then
-    VERIFY_SET_ASIDE=$RUN/verify-sup.failed-$(date +%s)
-    mv "$RUN/verify-sup" "$VERIFY_SET_ASIDE"
-    fail "verify exited $(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\).*/\1/p' "$VERIFY_SET_ASIDE/ACCEPTED"), but wrote no new verification report into $REL_DIR, so it is not accepted (a failed token lookup exits 1 as well); log $VERIFY_SET_ASIDE/run.log"
-  fi
-  verification_record_now > "$VERIFY_RECORD" \
+  verify_wrote_a_new_report verify "$REL_DIR" "$REPORT_BEFORE"
+  verification_record_now "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" "" \
+    ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"} > "$VERIFY_RECORD" \
     || fail "verify: cannot record what verification was given in $VERIFY_RECORD"
 fi
 [ -f "$REPORT" ] || fail "verify accepted but $REPORT is missing"
