@@ -182,6 +182,8 @@ elif command == "microcosm-publish-release-build":
         or build in settings["made_current_builds"]
     )
     (fixture / f"hub-{build}.txt").write_text(f"1 {int(current)}\\n")
+    if build in settings["failing_after_listing"]:
+        sys.exit(f"the fixture fails the upload of {build} after listing it")
 """
 
 
@@ -274,6 +276,7 @@ def _local_area_run(
     release_args: str = _LOCAL_RELEASE_ARGS,
     promotion_checks: str = "enforce",
     verify_without_report: tuple[str, ...] = (),
+    failing_after_listing: tuple[str, ...] = (),
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the end of the sparse release (tracker task 3.1 ·
     5) to its end, with the driver's own stage commands, token wrapper and
@@ -293,7 +296,9 @@ def _local_area_run(
     is the promotion mode, which the fake verification follows, and
     ``verify_without_report`` the builds whose fake verification exits 1
     with no report, as the token wrapper does when it cannot read the token.
-    The fake upload reads the report the release folder holds. A build
+    The fake upload reads the report the release folder holds, and exits 1
+    after listing the builds in ``failing_after_listing``, as an upload whose
+    publication landed after its wait ended does. A build
     verified again stages under ``<build>-v-fixture``, the fixture's
     verification run ID. Returns the run, its run root and this run's calls in
     order."""
@@ -357,6 +362,7 @@ def _local_area_run(
                 "made_current_builds": list(made_current_builds),
                 "failing_uploads": list(failing_uploads),
                 "verify_without_report": list(verify_without_report),
+                "failing_after_listing": list(failing_after_listing),
             }
         )
     )
@@ -1933,3 +1939,24 @@ def test_a_verify_that_wrote_no_report_runs_again(
     again, root, _ = _local_area_run(tmp_path)
     assert again.returncode == 0, _output(again)
     assert stage in _stages(root)
+
+
+def test_a_build_the_listing_holds_is_not_verified_again(tmp_path: Path) -> None:
+    """An upload that listed the local-area build and then failed, as one
+    whose publication landed after its wait ended does, leaves local-upload
+    unfinished. A rerun with another promotion mode asks releases.json, and
+    stops, since the listed build cannot change; a rerun with the same
+    settings uploads again (3.1 · 7's rule, after Vahid's review of
+    #2418)."""
+    first, root, _ = _local_area_run(tmp_path, failing_after_listing=(_LOCAL_BUILD,))
+    assert first.returncode == 1, _output(first)
+    again, root, calls = _local_area_run(tmp_path, promotion_checks="skip")
+    assert again.returncode == 1, _output(again)
+    failed = (root / "ROUTE_A_FAILED").read_text()
+    assert f"releases.json already lists the local-area build {_LOCAL_BUILD}" in failed
+    assert "promotion=enforce" in failed and "promotion=skip" in failed
+    assert not _calls_of(calls, "microcosm-verify-release-build")
+    assert (root / "run-abc" / "local-verify-sup" / "ACCEPTED").exists()
+    same, root, calls = _local_area_run(tmp_path)
+    assert same.returncode == 0, _output(same)
+    assert _stages(root) == ["local-upload"]
