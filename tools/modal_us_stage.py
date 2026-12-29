@@ -931,21 +931,23 @@ def _clone_refusal(git: dict[str, object]) -> str | None:
     The failed checks and their reasons come before the clone's whole state:
     an attempt record keeps only the first ``ATTEMPT_NOTE_MAX_CHARS`` of a
     refusal, and the state alone is longer than that for a tool that pins
-    files in the tree.
+    files in the tree. The branch check's reason comes after the pinned
+    files' reasons: after a fetch that timed out it quotes the whole fetch
+    command, and would otherwise push them past that limit.
     """
 
     failed = [key for key in _CLONE_CHECKS if not git[key]]
     if not failed:
         return None
     reasons = [f"{key} is false" for key in failed]
-    if not git["branch_verified"] and git.get("branch_check"):
-        reasons.append(str(git["branch_check"]))
     tree_files = git.get("tree_files")
     reasons += [
         f"{row.get('name')}: {row['problem']}"
         for row in (tree_files if isinstance(tree_files, list) else [])
         if isinstance(row, dict) and "problem" in row
     ]
+    if not git["branch_verified"] and git.get("branch_check"):
+        reasons.append(str(git["branch_check"]))
     return (
         f"image clone does not match the plan: {'; '.join(reasons)}. Clone state: {git}"
     )
