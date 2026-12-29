@@ -138,7 +138,12 @@ repeat. `--retry-spine` does the same for the spine.
 
 `--checks` sets the verification's check modes (the build mode is always
 `enforce`; `--checks promotion=skip` uploads the build without making it
-current), and `--no-staging` skips the `stage` step. With
+current), and `--no-staging` skips the `stage` step. A rerun reuses the
+release folder's verification report only when its check groups ran in the
+modes `--checks` names. With other modes it verifies again, so the upload
+carries the report of the modes asked for; once the build is uploaded, it
+refuses them (exit 2), since verifying again would leave the folder holding
+a report the uploaded build doesn't have. With
 `--require-collector-record`, for a run on Modal, whose emitter's event queue
 file goes with its container, the run stops (exit 2) when the upload made
 the build current and the collector hasn't accepted its releases-record

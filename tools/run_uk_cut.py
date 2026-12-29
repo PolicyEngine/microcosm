@@ -2651,8 +2651,33 @@ def release_verification_report(target: ReleaseFolder) -> dict[str, Any] | None:
     return report if isinstance(report, dict) else None
 
 
-def release_verify_done(target: ReleaseFolder, build: str) -> tuple[bool, str]:
-    """The release folder lists a verification report of ``build``."""
+def release_check_mode_changes(
+    report: Mapping[str, Any], checks: Sequence[str]
+) -> list[str]:
+    """How the modes ``checks`` names (``--checks``' values) differ from the
+    modes the report's check groups ran in; empty when they match. A
+    ``checks`` that names no build mode leaves it to the build's parts, so
+    any recorded build mode matches it."""
+
+    from microcosm.build.build_verification import parse_check_group_modes
+
+    modes = parse_check_group_modes(list(checks))
+    groups = report.get("groups")
+    groups = groups if isinstance(groups, Mapping) else {}
+    changes = []
+    for group, mode in (("build", modes.build), ("promotion", modes.promotion)):
+        recorded = groups.get(group)
+        recorded_mode = recorded.get("mode") if isinstance(recorded, Mapping) else None
+        if mode is not None and recorded_mode != mode:
+            changes.append(f"its {group} checks ran in {recorded_mode}, not {mode}")
+    return changes
+
+
+def release_verify_done(
+    target: ReleaseFolder, build: str, *, checks: Sequence[str] = ()
+) -> tuple[bool, str]:
+    """The release folder lists a verification report of ``build`` whose
+    check groups ran in the modes ``checks`` names."""
 
     report = release_verification_report(target)
     if report is None:
@@ -2661,6 +2686,12 @@ def release_verify_done(target: ReleaseFolder, build: str) -> tuple[bool, str]:
         return False, (
             f"{target.folder} lists the verification report of "
             f"{report.get('build')}, not {build}"
+        )
+    changes = release_check_mode_changes(report, checks)
+    if changes:
+        return False, (
+            f"{target.folder} lists the verification report of {build}, but "
+            + " and ".join(changes)
         )
     return True, (
         f"{target.folder} lists the verification report of {build} "
@@ -2705,20 +2736,36 @@ def run_release_verify(
     """Verify the release folder and return its verification report.
 
     Verification exits 1 when its report fails, having written both files:
-    that is the run's outcome, so the step is done.
+    that is the run's outcome, so the step is done. A rerun reuses the
+    folder's report only when its check groups ran in the modes ``checks``
+    names: a rerun with other modes (``--checks promotion=skip`` after a
+    run that enforced them) verifies again, so the upload carries the
+    report of the modes asked for. Once the upload step has finished, the
+    build is uploaded with the folder's report, and verifying again would
+    leave the folder holding a report the uploaded build doesn't have:
+    the run is refused.
     """
 
-    done, detail = release_verify_done(target, build)
+    done, detail = release_verify_done(target, build, checks=checks)
     if done:
         runner.log(f"[verify] done: {detail}")
     else:
+        report = release_verification_report(target)
+        uploaded = runner.state()["steps"].get("upload", {}).get("status") == "done"
+        if report is not None and report.get("build") == build and uploaded:
+            raise CutError(
+                f"{build} is already uploaded with the verification report "
+                f"its folder lists: {detail}. Verifying it again would leave "
+                "the folder holding a report the uploaded build doesn't have; "
+                "rerun with the modes that report records."
+            )
         runner.run(
             "verify",
             release_verify_argv(target, python=runner.python, checks=checks),
             cwd=runner.paths.cut,
             accepted_codes=(0, 1),
         )
-        done, detail = release_verify_done(target, build)
+        done, detail = release_verify_done(target, build, checks=checks)
         if not done:
             raise CutError(f"verify finished, but {detail}; see {runner.paths.logs}")
     report = release_verification_report(target)
