@@ -23,13 +23,18 @@ households with the release's SPM selection, as
 ``household_spine`` apart when the file has that column::
 
     uv run python tools/report_us_district_income_poverty.py \\
-        populace_us_2024.h5 --out us_district_income_poverty_holdout.json
+        populace_us_2024.h5 --district-plan 119th_congress \\
+        --out us_district_income_poverty_holdout.json
+
+``--district-plan`` is for a file that doesn't name its plan itself. A file
+that does refuses another one.
 """
 
 from __future__ import annotations
 
 import argparse
 import gc
+import json
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -121,6 +126,43 @@ def batch_rows(simulation: Any, batch: Mapping[str, pd.DataFrame], year: int):
     return pd.DataFrame(rows)
 
 
+def require_housing_kinds(household: pd.DataFrame) -> None:
+    """Refuse a file whose ACS group quarters can't be told from its homes.
+
+    Their people are outside the ACS's SPM universe, so an ACS record without
+    a valid ``TYPEHUGQ`` would put them into the poverty shares unseen. A file
+    that doesn't name its rows' surveys needs the code on every row.
+    """
+    from microcosm.build.us_runtime.spm_universe_source import (
+        ACS_ARM,
+        ACS_HOUSEHOLD_KINDS,
+        SPM_UNIVERSE_CHANNEL_ARMS,
+    )
+
+    if SPINE_COLUMN in household:
+        arms = household[SPINE_COLUMN].astype(object).map(SPM_UNIVERSE_CHANNEL_ARMS)
+        if arms.isna().any():
+            raise ValueError(
+                f"{int(arms.isna().sum())} household(s) have a {SPINE_COLUMN} that "
+                f"names no known survey; known: {sorted(SPM_UNIVERSE_CHANNEL_ARMS)}."
+            )
+        needed, whose = arms.eq(ACS_ARM).to_numpy(), "ACS household(s)"
+    else:
+        needed = np.ones(len(household), dtype=bool)
+        whose = f"household(s) of a file without {SPINE_COLUMN}"
+    if ACS_HOUSING_KIND_COLUMN in household:
+        kind = pd.to_numeric(household[ACS_HOUSING_KIND_COLUMN], errors="coerce")
+        valid = kind.isin(ACS_HOUSEHOLD_KINDS).to_numpy()
+    else:
+        valid = np.zeros(len(household), dtype=bool)
+    lacking = int((needed & ~valid).sum())
+    if lacking:
+        raise ValueError(
+            f"{lacking} {whose} have no valid {ACS_HOUSING_KIND_COLUMN}, so their "
+            "group quarters can't be left out of the poverty shares."
+        )
+
+
 def household_rows(
     tables: Mapping[str, pd.DataFrame],
     year: int,
@@ -138,6 +180,7 @@ def household_rows(
         missing = [column for column in columns if column not in tables[entity]]
         if missing:
             raise ValueError(f"The file's {entity} table lacks {missing}.")
+    require_housing_kinds(tables["household"])
     from microcosm.data.us_engine_variables import (
         POPULATION_AGGREGATE_VARIABLES,
         engine_known_periods,
@@ -174,21 +217,21 @@ def household_rows(
 def group_quarters_columns(household: pd.DataFrame) -> dict[str, str]:
     """Whether the file can tell each survey's group quarters from housing units.
 
-    Without a column, that survey's group quarters count as households.
+    Without the ASEC's column, its group quarters count as households. Without
+    the ACS's, the file has no ACS record: :func:`require_housing_kinds`.
     """
     from microcosm.build.us_runtime.asec_household_type import (
         ASEC_HOUSEHOLD_KIND_COLUMN,
     )
 
     return {
-        column: (
-            "read"
-            if column in household
-            else f"not in the file: {survey} group quarters count as households"
-        )
-        for column, survey in (
-            (ACS_HOUSING_KIND_COLUMN, "ACS"),
-            (ASEC_HOUSEHOLD_KIND_COLUMN, "ASEC"),
+        column: ("read" if column in household else f"not in the file: {consequence}")
+        for column, consequence in (
+            (ACS_HOUSING_KIND_COLUMN, "it has no ACS record"),
+            (
+                ASEC_HOUSEHOLD_KIND_COLUMN,
+                "ASEC group quarters count as households",
+            ),
         )
     }
 
@@ -196,18 +239,40 @@ def group_quarters_columns(household: pd.DataFrame) -> dict[str, str]:
 def district_plan(path: Path, stated: str | None) -> dict[str, str]:
     """The file's district plan and who says so; any other than the 119th raises.
 
-    Some builders write the plan into the H5's root attributes.
+    Some builders write the plan into the H5's root attributes: as the plan
+    that targets were moved to, or among the vintages of a geography ladder's
+    layers. All that a file names have to agree.
     """
+    from microcosm.build.us_runtime.block_location import (
+        POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+    )
     from microcosm.build.us_runtime.congressional_district_vintage import (
         CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
         CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     )
+    from microcosm.build.us_runtime.geography_ladder import (
+        GEOGRAPHY_LADDER_VINTAGES_ATTR,
+    )
     from microcosm.build.us_runtime.h5_io import _hdf_root_attribute_text
+    from microcosm.build.us_runtime.puma_ladder import PUMA_LADDER_VINTAGES_ATTR
 
+    declared = {}
     with pd.HDFStore(str(path), mode="r") as store:
-        found = _hdf_root_attribute_text(
-            store.get_node("/")._v_attrs, CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR
-        )
+        attributes = store.get_node("/")._v_attrs
+        target = CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR
+        if (text := _hdf_root_attribute_text(attributes, target)) is not None:
+            declared[target] = text
+        for ladder in (
+            POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+            GEOGRAPHY_LADDER_VINTAGES_ATTR,
+            PUMA_LADDER_VINTAGES_ATTR,
+        ):
+            layers = json.loads(_hdf_root_attribute_text(attributes, ladder) or "{}")
+            if layers.get("congressional_district") is not None:
+                declared[ladder] = str(layers["congressional_district"])
+    if len(set(declared.values())) > 1:
+        raise SystemExit(f"{path.name} names more than one district plan: {declared}.")
+    found = next(iter(declared.values()), None)
     plan = stated if found is None else found
     if plan is None:
         raise SystemExit(

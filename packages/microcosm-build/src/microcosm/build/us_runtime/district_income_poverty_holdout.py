@@ -105,8 +105,9 @@ WIDE_MISS_CHILD_POVERTY_GAP = 0.20
 WIDE_MISS_INCOME_RATIO = (0.6, 1.5)
 WIDE_MISS_LOW_POVERTY = 0.03
 WIDE_MISS_ACS_POVERTY = 0.09
-#: Two figures this close are equal: a gap of exactly 20 points isn't over 20.
-_TIE = 1e-9
+#: What the rounding of one division or subtraction can add to a figure at its
+#: limit: a gap of exactly 20 points isn't over 20.
+_ROUNDING = 8 * float(np.finfo(np.float64).eps)
 
 
 def district_code(value: Any) -> str:
@@ -158,15 +159,26 @@ def acs_district_reference(path: Path | str | None = None) -> pd.DataFrame:
 def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
     """The lowest value that at least half the weight is at or below.
 
-    Sums of weights carry rounding errors, so a share that misses half by less
-    than one part in a trillion is half.
+    A running sum finds the place and carries rounding errors, so ``fsum``
+    decides there: its sign is exact.
     """
-    order = np.argsort(values, kind="stable")
-    cumulative = np.cumsum(weights[order])
-    if not len(cumulative) or cumulative[-1] <= 0:
+    weighted = weights > 0
+    values, weights = values[weighted], weights[weighted]
+    if not len(values):
         return math.nan
-    half = cumulative[-1] / 2 * (1 - 1e-12)
-    return float(values[order][np.searchsorted(cumulative, half)])
+    order = np.argsort(values, kind="stable")
+    values, weights = values[order], weights[order]
+
+    def half_is_at_or_below(index: int) -> bool:
+        return math.fsum((*weights[: index + 1], *-weights[index + 1 :])) >= 0
+
+    cumulative = np.cumsum(weights)
+    index = int(np.searchsorted(cumulative, cumulative[-1] / 2))
+    while index > 0 and half_is_at_or_below(index - 1):
+        index -= 1
+    while not half_is_at_or_below(index):
+        index += 1
+    return float(values[index])
 
 
 def _weighted_share(weights: np.ndarray, part: pd.Series, whole: pd.Series) -> float:
@@ -229,13 +241,12 @@ def district_measures(households: pd.DataFrame) -> pd.DataFrame:
 def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
     """Each value less its mean, or less its group's mean.
 
-    A constant such as 0.1 leaves a rounding error behind, and two such rests
-    correlate perfectly. What is that small against the values is zero.
+    A constant such as 0.1 can leave a rounding error behind, and two such
+    rests correlate perfectly. So a constant's deviations are zero.
     """
-    mean = values.mean() if groups is None else values.groupby(groups).transform("mean")
-    rest = (values - mean).to_numpy(copy=True)
-    rest[np.abs(rest) <= 1e-12 * values.abs().max()] = 0.0
-    return rest
+    grouped = values.groupby(np.zeros(len(values)) if groups is None else groups)
+    varies = grouped.transform("min") < grouped.transform("max")
+    return (values - grouped.transform("mean")).where(varies, 0.0).to_numpy()
 
 
 def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:
@@ -271,11 +282,11 @@ def _wide_misses(model: pd.DataFrame, acs: pd.DataFrame) -> dict[str, list[str]]
     conditions = {
         "child_poverty_gap": (
             (model[CHILD_POVERTY] - acs[CHILD_POVERTY]).abs()
-            > WIDE_MISS_CHILD_POVERTY_GAP + _TIE
+            > WIDE_MISS_CHILD_POVERTY_GAP + _ROUNDING
         ),
-        "income_ratio": (ratio < low - _TIE) | (ratio > high + _TIE),
-        "low_poverty": (model[POVERTY] < WIDE_MISS_LOW_POVERTY - _TIE)
-        & (acs[POVERTY] >= WIDE_MISS_ACS_POVERTY - _TIE),
+        "income_ratio": (ratio < low - _ROUNDING) | (ratio > high + _ROUNDING),
+        "low_poverty": (model[POVERTY] < WIDE_MISS_LOW_POVERTY - _ROUNDING)
+        & (acs[POVERTY] >= WIDE_MISS_ACS_POVERTY - _ROUNDING),
     }
     return {
         name: sorted(model.index[condition]) for name, condition in conditions.items()
@@ -288,8 +299,9 @@ def district_comparison(model: pd.DataFrame, acs: pd.DataFrame) -> dict[str, Any
     Both tables are indexed by ``SSDD`` code with :data:`DISTRICT_MEASURES`
     columns. A district outside the ACS table raises. Two plans share most of
     their numbers, so the numbers alone don't show that a file is on the 119th
-    Congress's plan: the caller has to know that. A district with no figure is left out of that
-    measure's statistics, whose ``districts`` says how many entered.
+    Congress's plan: the caller has to know that. A district with no figure is
+    left out of that measure's statistics, whose ``districts`` says how many
+    entered.
     """
     unknown = sorted(set(model.index) - set(acs.index))
     if unknown:
@@ -332,13 +344,15 @@ def _strict(value: Any) -> Any:
 def _group_payload(households: pd.DataFrame, acs: pd.DataFrame) -> dict[str, Any]:
     model = district_measures(households)
     effective = model["effective_households"]
+    quarters = int(households["group_quarters"].astype(bool).sum())
     return {
-        "households": len(households),
-        "group_quarters_records_outside_the_median": int(
-            households["group_quarters"].astype(bool).sum()
+        "records": len(households),
+        "households": len(households) - quarters,
+        "group_quarters_records_outside_the_median": quarters,
+        "districts_with_records": len(model),
+        "districts_without_households": sorted(
+            set(acs.index) - set(model.index[model["households"] > 0])
         ),
-        "districts": len(model),
-        "districts_without_households": sorted(set(acs.index) - set(model.index)),
         "effective_households": {
             "lowest": float(effective.min()),
             "median": float(effective.median()),

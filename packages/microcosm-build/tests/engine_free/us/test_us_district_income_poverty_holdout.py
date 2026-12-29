@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 from importlib.resources import files
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -211,6 +212,34 @@ def test_a_median_at_an_exact_tie_is_the_lower_one() -> None:
     assert district_measures(rows).at["0101", MEDIAN_INCOME] == 20
 
 
+@pytest.mark.parametrize(
+    ("weights", "median"),
+    [
+        # A running sum of 3.2 is 3e-8 over one half after 50,000 rows.
+        ([3.2] * 100_000, 1.0),
+        ([1.0, 1.0 + 2.0**-40], 2.0),
+        ([1.0 + 2.0**-40, 1.0], 1.0),
+        # Equal but for a weight too small to show in either sum.
+        ([1.0, 1.0, 2.0**-60], 2.0),
+        ([0.0, 1.0, 1.0, 0.0], 1.0),
+    ],
+)
+def test_the_exact_weights_decide_a_median_near_a_tie(weights, median) -> None:
+    n = len(weights)
+    income = np.where(np.arange(n) < n / 2, 1.0, 2.0)
+    if n == 3:
+        income = np.asarray([1.0, 2.0, 3.0])
+    rows = pd.DataFrame(
+        {
+            **dict.fromkeys(DISTRICT_HOUSEHOLD_COLUMNS, np.zeros(n)),
+            "district": 101,
+            "weight": weights,
+            "market_income": income,
+        }
+    )
+    assert district_measures(rows).at["0101", MEDIAN_INCOME] == median
+
+
 def test_weightless_households_give_no_figure() -> None:
     result = district_measures(_households(weight=[0.0] * 6))
     assert (result["effective_households"] == 0).all()
@@ -273,6 +302,11 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
         assert result["pearson"] is None
         assert result["spearman"] is None
         assert result["within_state_pearson"] is None
+    # Close isn't constant: these rise in even steps of a trillionth.
+    even = _measures(codes, [0.5 - 2.0**-42, 0.5, 0.5 + 2.0**-42])
+    result = district_comparison(even, acs)["measures"][POVERTY]
+    assert result["pearson"] == pytest.approx(1.0)
+    assert result["within_state_pearson"] == pytest.approx(1.0)
     short = district_comparison(_measures(codes, [0.1, 0.2, np.nan]), acs)["measures"]
     assert short[POVERTY]["districts"] == 2
     assert short[POVERTY]["pearson"] is None
@@ -284,6 +318,12 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
         # Exactly 20 points of child poverty, as counts: 323,909 of 838,770
         # people against 31,231 of 167,754.
         ((60_000, 0.10, 323_909 / 838_770), (60_000, 0.10, 31_231 / 167_754), []),
+        # Over 20 points by a hundredth of a billionth.
+        (
+            (60_000, 0.10, 36_482 / 94_471),
+            (60_000, 0.10, 31_231 / 167_754),
+            ["child_poverty_gap"],
+        ),
         ((60_000, 0.10, 0.401), (60_000, 0.10, 0.2), ["child_poverty_gap"]),
         ((36_000, 0.10, 0.2), (60_000, 0.10, 0.2), []),
         ((90_000, 0.10, 0.2), (60_000, 0.10, 0.2), []),
@@ -311,8 +351,10 @@ def test_the_report_covers_every_row_and_each_source() -> None:
     assert payload["enforced"] is False
     assert payload["used_for_calibration"] is False
     whole = payload["all"]
+    assert whole["records"] == 6
+    assert whole["households"] == 5
     assert whole["group_quarters_records_outside_the_median"] == 1
-    assert whole["districts"] == 3
+    assert whole["districts_with_records"] == 3
     assert len(whole["districts_without_households"]) == 433
     assert whole["by_district"]["0102"]["model"][POVERTY] is None
     assert set(payload["by_source"]) == {"acs", "donor"}
@@ -452,6 +494,50 @@ def test_the_report_says_which_group_quarters_a_file_cannot_tell() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"TYPEHUGQ": None}, "^3 ACS household"),
+        ({"TYPEHUGQ": [1.0, np.nan, 3.0, np.nan, np.nan]}, "^1 ACS household"),
+        ({"TYPEHUGQ": [1.0, 0.0, 3.0, np.nan, np.nan]}, "^1 ACS household"),
+        ({"household_spine": None}, "^2 household.* without household_spine"),
+        ({"household_spine": None, "TYPEHUGQ": None}, "^5 household"),
+        ({"household_spine": ["acs_2030"] + ["asec_puf"] * 4}, "names no known survey"),
+    ],
+)
+def test_the_tool_refuses_acs_rows_that_may_be_group_quarters(changes, message) -> None:
+    tool = load_tool("report_us_district_income_poverty")
+    tables = _tables()
+    household = tables["household"]
+    for column, values in changes.items():
+        if values is None:
+            household = household.drop(columns=column)
+        else:
+            household = household.assign(**{column: values})
+    tables["household"] = household
+    with pytest.raises(ValueError, match=message):
+        tool.household_rows(tables, 2024, engine_factory=lambda: (None, None, None))
+
+
+def test_a_file_without_acs_rows_needs_no_acs_column() -> None:
+    tool = load_tool("report_us_district_income_poverty")
+    tables = _tables()
+    tables["household"] = (
+        tables["household"].drop(columns="TYPEHUGQ").assign(household_spine="asec_puf")
+    )
+    rows = tool.household_rows(
+        tables,
+        2024,
+        engine_factory=lambda: (_ReversedEngine, FakeDataset, None),
+        log=lambda message: None,
+    )
+    assert rows["group_quarters"].tolist() == [False] * 4 + [True]
+    assert tool.group_quarters_columns(tables["household"]) == {
+        "TYPEHUGQ": "not in the file: it has no ACS record",
+        "HRHTYPE": "read",
+    }
+
+
 def test_the_tool_refuses_a_batch_that_sums_over_the_population() -> None:
     tool = load_tool("report_us_district_income_poverty")
     engine = type("Aggregating", (_ReversedEngine,), {"computes_aggregate": True})
@@ -495,7 +581,10 @@ def test_the_tool_writes_a_report_that_names_its_dataset(tmp_path, capsys) -> No
     assert report["produced_from"]["dataset_sha256"] == (
         hashlib.sha256(dataset.read_bytes()).hexdigest()
     )
-    assert report["all"]["districts"] == 3
+    assert report["all"]["districts_with_records"] == 3
+    # The only record of 0102 is a group-quarters one.
+    assert "0102" in report["all"]["districts_without_households"]
+    assert report["all"]["by_district"]["0102"]["households"] == 0
     assert set(report["by_source"]) == {"acs_2024_1yr", "asec_puf"}
     assert "poverty_rate" in capsys.readouterr().out
 
@@ -529,3 +618,44 @@ def test_a_file_of_another_district_plan_is_refused(tmp_path) -> None:
     for stated in (None, current):
         with pytest.raises(SystemExit, match="118th_congress"):
             tool.main([str(dataset), *(["--district-plan", stated] if stated else [])])
+
+
+@pytest.mark.parametrize(
+    "ladder",
+    [
+        "populace_block_ladder_vintages",
+        "populace_geography_ladder_vintages",
+        "populace_puma_ladder_vintages",
+    ],
+)
+def test_a_ladder_names_the_district_plan_too(tmp_path, ladder) -> None:
+    pytest.importorskip("tables")
+    tool = load_tool("report_us_district_income_poverty")
+    current, other = "119th_congress", "118th_congress"
+    target = CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR
+    layers = {
+        plan: json.dumps({"block": "2020", "congressional_district": plan})
+        for plan in (current, other)
+    }
+
+    def dataset(**attributes) -> Path:
+        path = write_population_h5(_tables(), tmp_path / "us.h5", year=2024)
+        with pd.HDFStore(path, mode="a") as store:
+            for name, value in attributes.items():
+                store.get_node("/")._v_attrs[name] = value
+        return path
+
+    named = {"plan": current, "named_by": "the file"}
+    assert tool.district_plan(dataset(**{ladder: layers[current]}), None) == named
+    both = {ladder: layers[current], target: current}
+    assert tool.district_plan(dataset(**both), current) == named
+    for stated in (None, current):
+        with pytest.raises(SystemExit, match="has districts of 118th_congress"):
+            tool.district_plan(dataset(**{ladder: layers[other]}), stated)
+        contradictory = {ladder: layers[other], target: current}
+        with pytest.raises(SystemExit, match="more than one district plan"):
+            tool.district_plan(dataset(**contradictory), stated)
+    # A ladder without district layer says nothing about districts.
+    silent = dataset(**{ladder: json.dumps({"block": "2020"})})
+    with pytest.raises(SystemExit, match="doesn't say which Congress"):
+        tool.district_plan(silent, None)

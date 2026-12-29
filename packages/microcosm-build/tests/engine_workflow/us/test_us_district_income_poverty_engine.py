@@ -45,7 +45,9 @@ def test_batched_rows_equal_a_whole_file_engine(tmp_path) -> None:
     tool = load_tool("report_us_district_income_poverty")
     h5 = _write_engine_h5(SimpleNamespace(PERIOD=YEAR), tmp_path, _GUARD_HOUSEHOLDS)
     tables, year = measures.read_h5_tables(h5)
-    tables["household"] = tables["household"].assign(congressional_district_geoid=601)
+    tables["household"] = tables["household"].assign(
+        congressional_district_geoid=601, household_spine="asec_puf"
+    )
     home = _give_the_first_couple_two_spm_units(tables)
     rows = tool.household_rows(
         tables, year, batch_households=3, log=lambda message: None
