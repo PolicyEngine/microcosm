@@ -9854,6 +9854,7 @@ def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9930,6 +9931,7 @@ def test_package_names_the_checks_of_a_step_whose_results_never_arrived(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9995,6 +9997,7 @@ def test_each_checks_mode_through_finalize_and_package(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
