@@ -328,8 +328,13 @@ def test_planned_paths_keep_one_run_s_files_apart() -> None:
         (REFERENCE, {"reference_build": "an-earlier-build"}),
         (BASE_CHECK, {}),
         (DRY_RUN, DENSE_OPTIONS),
+        (
+            DRY_RUN,
+            dict(DENSE_OPTIONS, target_family_loss_multiplier=["ssa=4", "irs=2"]),
+        ),
         (DRY_RUN, SPARSE_OPTIONS),
         (BUILD, DENSE_OPTIONS),
+        (BUILD, dict(DENSE_OPTIONS, target_family_loss_multiplier=["ssa=4", "irs=2"])),
         (BUILD, {**DENSE_OPTIONS, "scf_education_debt": True}),
         (BUILD, SPARSE_OPTIONS),
     ],
@@ -361,6 +366,8 @@ def test_each_planned_command_passes_its_program_s_own_parser(
     assert parsed.maximum_microsim_batch_size == 2000
     assert parsed.dense_default_dataset is bool(options.get("dense_default_dataset"))
     assert parsed.scf_education_debt is bool(options.get("scf_education_debt"))
+    if "target_family_loss_multiplier" in options:
+        assert parsed.target_family_loss_multipliers == {"ssa": 4, "irs": 2}
     if options is SPARSE_OPTIONS:
         assert parsed.l0_target_records == 57_000
         assert parsed.max_weight_ratio == 10.0
@@ -418,6 +425,8 @@ def test_a_sample_plan_passes_the_build_s_own_parser(name: str, tmp_path: Path) 
         ({"dense_default_dataset": False}, "exactly one of"),
         ({"l0_target_records": 57_000}, "exactly one of"),
         ({"scf_education_debt": True}, "scf_2025_summary_dta"),
+        ({"target_family_loss_multiplier": "ssa=4"}, "must be a list"),
+        ({"target_family_loss_multiplier": []}, "at least one item"),
         # Route A's rule for a sparse build (SPARSE_MAX_WEIGHT_RATIO). The build would
         # refuse some of these, but only after it has compiled its targets.
         ({"max_weight_ratio": 1.0}, "max_weight_ratio.*above 1"),
