@@ -1,0 +1,11 @@
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -2386,7 +2386,7 @@
+ RID=$(accepted_release_id sparse-release) || fail "cannot read the sparse build's id from sparse-release-sup/COMMAND.json"
+ if [ "$MODE" != probe ] && [ "$RELEASE_MUST_MATCH" = 1 ] && [ "$SPARSE_PENDING" = 1 ] && [ "$RID" != "$STARTED_SPARSE_RID" ]; then
+   # Both files name this run's settings and inputs, not that build's.
+-  rm -f "$RUN/sparse-release-inputs.key" "$RUN/sparse-release.settings"
++  rm -f "$RUN/sparse-release-inputs.key"
+   fail "sparse build $RID was not started by this run and ended while it prepared its own, so its inputs cannot be compared: build in another run root (RUN_ROOT)"
+ fi
+ REL_OUT=$(accepted_release_id sparse-release --out) || fail "cannot read the sparse build's directory from sparse-release-sup/COMMAND.json"

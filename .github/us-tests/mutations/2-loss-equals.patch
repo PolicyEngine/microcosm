@@ -1,0 +1,10 @@
+--- a/tools/route_a/route_a.sh
++++ b/tools/route_a/route_a.sh
+@@ -1053,7 +1053,6 @@
+         --l0-target-records) skip=1; continue ;;
+         --max-weight-ratio=*) [ -z "$SPARSE_MAX_WEIGHT_RATIO" ] || continue ;;
+         --max-weight-ratio) [ -z "$SPARSE_MAX_WEIGHT_RATIO" ] || { skip=1; continue; } ;;
+-        --target-loss-multiplier=*) [ -z "$SPARSE_TARGET_LOSS_MULTIPLIERS" ] || continue ;;
+         --target-loss-multiplier) [ -z "$SPARSE_TARGET_LOSS_MULTIPLIERS" ] || { skip=1; continue; } ;;
+       esac
+       extra+=("$word")
