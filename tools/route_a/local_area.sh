@@ -409,7 +409,7 @@ run_dense_build_stages() {
     write_config dense-verify 22 7200 14400 "$W" "$BUILD_ENV" -- "${DENSE_VERIFY_ARGV[@]}"
     run_stage dense-verify "0 1"
   fi
-  [ -f "$DENSE_REPORT" ] || fail "dense-verify accepted but $DENSE_REPORT is missing"
+  verify_wrote_its_report dense-verify "$DENSE_REPORT"
   verdicts=$(report_verdicts "$DENSE_REPORT") || fail "cannot read the verdicts of $DENSE_REPORT"
   read -r build_verdict candidate DENSE_VERDICT <<<"$verdicts"
   log "dense-verify: $DENSE_VERDICT (build group $build_verdict, promotion group skipped); report $DENSE_REPORT"
@@ -592,6 +592,7 @@ EOF
 # group (BUILD_VERDICT, section 8) and dense-upload uploaded its donor.
 run_local_area_stages() {
   local step stage dense_h5 verdicts build_verdict candidate hub_state wall cpu disk env_json
+  local part part_sha verify_settings staged_run
   local -a parts=()
   if [ "$LOCAL_AREA" != 1 ]; then
     LOCAL_NOT_RUN="LOCAL_AREA=0"
@@ -685,20 +686,33 @@ EOF
   LOCAL_REPORT=$LOCAL_REL_DIR/verification_report.json
   update_hand_off
   keep_only_at_local_commit local-verify
+  # The local part's check results: the tool writes them beside its
+  # checkpoints, never in the release folder.
+  part=$LOCAL_DIR/checkpoints/check_results.json
+  part_sha=none
+  if [ -f "$part" ]; then
+    part_sha=$(file_sha256 "$part") || fail "cannot read the SHA-256 of $part"
+  fi
+  verify_settings="promotion=$ROUTE_A_PROMOTION_CHECKS part_sha256=$part_sha"
+  verify_again_with_other_settings "$verify_settings"
   if ! stage_done local-verify; then
-    # The local part's check results: the tool writes them beside its
-    # checkpoints, never in the release folder.
-    if [ -f "$LOCAL_DIR/checkpoints/check_results.json" ]; then
-      parts=(--part-results "$LOCAL_DIR/checkpoints/check_results.json")
+    if [ -f "$part" ]; then
+      parts=(--part-results "$part")
     else
-      log "local-verify: no part file $LOCAL_DIR/checkpoints/check_results.json; the report reads no check results from it"
+      log "local-verify: no part file $part; the report reads no check results from it"
+    fi
+    # Recorded as it starts: one an earlier supervisor finished keeps the
+    # settings it ran with.
+    if ! stage_kept local-verify "0 1"; then
+      printf '%s\n' "$verify_settings" > "$RUN/local-verify.settings" \
+        || fail "could not record local-verify's settings in $RUN/local-verify.settings"
     fi
     write_config local-verify 22 7200 14400 "$LW" "$BUILD_ENV" -- "$TOKEN_WRAPPER" "$AGENT_SECRET" \
       "$LW/.venv/bin/microcosm-verify-release-build" "$LOCAL_REL_DIR" --artifact-root "$LOCAL_DIR/out" \
       ${parts[@]+"${parts[@]}"} --checks "promotion=$ROUTE_A_PROMOTION_CHECKS"
     run_stage local-verify "0 1"
   fi
-  [ -f "$LOCAL_REPORT" ] || fail "local-verify accepted but $LOCAL_REPORT is missing"
+  verify_wrote_its_report local-verify "$LOCAL_REPORT"
   verdicts=$(report_verdicts "$LOCAL_REPORT") || fail "cannot read the verdicts of $LOCAL_REPORT"
   read -r build_verdict candidate LOCAL_VERDICT <<<"$verdicts"
   log "local-verify: $LOCAL_VERDICT (build group $build_verdict); report $LOCAL_REPORT"
@@ -706,13 +720,30 @@ EOF
   if [ "$ROUTE_A_STAGING" = 1 ]; then
     keep_only_at_local_commit local-stage-bundle
     if ! stage_done local-stage-bundle; then
+      # The package's run, unless it already holds a bundle of an earlier
+      # report of this build, which the staging command refuses to replace:
+      # then the run the verification names (verify_again_with_other_settings).
+      staged_run=$LOCAL_RUN_ID
+      if [ "$(cat "$RUN/local-stage-bundle.restage" 2>/dev/null)" = "$LOCAL_RUN_ID" ]; then
+        staged_run=$(verification_run_id "$LOCAL_REL_DIR" "$LOCAL_DIR/out") \
+          || fail "local-stage-bundle: cannot tell the run ID $LOCAL_REL_DIR, verified again, stages under"
+      fi
+      # Recorded as it starts: one an earlier supervisor finished keeps the
+      # run it staged under.
+      if ! stage_kept local-stage-bundle 0; then
+        echo "$staged_run" > "$RUN/local-stage-bundle.run_id" \
+          || fail "could not record local-stage-bundle's run in $RUN/local-stage-bundle.run_id"
+      fi
       write_config local-stage-bundle 22 14400 14400 "$LW" "$BUILD_ENV" -- "$TOKEN_WRAPPER" "$AGENT_SECRET" \
         "$LW/.venv/bin/microcosm-stage-release-build" "$LOCAL_REL_DIR" --artifact-root "$LOCAL_DIR/out" \
-        --run-id "$LOCAL_RUN_ID"
+        --run-id "$staged_run"
       ( run_stage local-stage-bundle 0 ) \
         || fail "local-stage-bundle did not stage $LOCAL_REL_DIR: $(grep '^error:' "$RUN/local-stage-bundle-sup/run.log" 2>/dev/null | tail -1); log $RUN/local-stage-bundle-sup/run.log"
     fi
-    LOCAL_STAGED_RUN_ID=$LOCAL_RUN_ID
+    # Read back; a stage-bundle kept from before the driver recorded its run
+    # staged under the package's.
+    LOCAL_STAGED_RUN_ID=$(cat "$RUN/local-stage-bundle.run_id" 2>/dev/null) || LOCAL_STAGED_RUN_ID=
+    [ -n "$LOCAL_STAGED_RUN_ID" ] || LOCAL_STAGED_RUN_ID=$LOCAL_RUN_ID
     log "local-stage-bundle: staged $LOCAL_REL_DIR under run $LOCAL_STAGED_RUN_ID"
     update_hand_off
   else
@@ -737,6 +768,73 @@ EOF
   [ "$LOCAL_UPLOADED" = 1 ] || fail "local-upload accepted but $US_RELEASE_REPO's releases.json does not list the local-area build $LOCAL_BUILD"
   log "local-upload: the local-area build $LOCAL_BUILD uploaded to $US_RELEASE_REPO; current build: $LOCAL_MADE_CURRENT"
   if [ "$LOCAL_MADE_CURRENT" = 1 ]; then LOCAL_EXIT=0; else LOCAL_EXIT=5; fi
+}
+
+# The SHA-256 of file $1.
+file_sha256() {  # $1 = the file
+  "$PY" -c 'import hashlib, sys
+with open(sys.argv[1], "rb") as handle:
+    print(hashlib.file_digest(handle, "sha256").hexdigest())' "$1"
+}
+
+# The run ID microcosm-stage-release-build stages verified release folder $1,
+# whose artifacts are under $2, under when it names none:
+# <build>-v<verified_at> (default_staged_run_id), so a build verified again
+# stages as a bundle of its own.
+verification_run_id() {  # $1 = the release folder, $2 = its artifact root
+  "$LW/.venv/bin/python" -c 'import sys
+from pathlib import Path
+from microcosm.build.build_folder_staging import default_staged_run_id
+print(default_staged_run_id(Path(sys.argv[1]), artifact_root=Path(sys.argv[2])))' "$1" "$2"
+}
+
+# A verify stage exits 1 when its report's verdict failed, having written
+# the report; the token wrapper (with_hf_token.sh) exits 1 too when it cannot
+# read the token, with no report. A verify stage $1 accepted without its
+# report $2 is set aside, so a rerun verifies again, and the run stops
+# naming its log (review of PR #2422).
+verify_wrote_its_report() {  # $1 = the stage, $2 = its report
+  local aside
+  [ -f "$2" ] && return 0
+  aside=$RUN/$1-sup.no-report-$(date +%s)
+  mv "$RUN/$1-sup" "$aside" \
+    || fail "$1 accepted but $2 is missing, and $RUN/$1-sup could not be set aside to verify again"
+  fail "$1 wrote no report $2: the token wrapper exits 1 when it cannot read the token, as a failed verification does after writing its report; log $aside/run.log. The stage is set aside, so a rerun verifies again"
+}
+
+# local-verify's settings, $1: the promotion mode and the SHA-256 of the part
+# file it reads. Its report decides the upload, and whether the upload makes
+# the build current, so a local-verify kept from an earlier run with other
+# settings runs again (review of PR #2422), and so does local-stage-bundle
+# after it. The package's run holds the earlier report's bundle, which the
+# staging command does not replace, so the new report stages under its
+# verification's own run (local-stage-bundle.restage). A build uploaded on
+# the earlier report stops the run instead. A local-verify kept from before
+# the driver recorded its settings is kept.
+verify_again_with_other_settings() {  # $1 = local-verify's settings
+  local recorded aside
+  wait_prior_supervisor local-verify
+  stage_kept local-verify "0 1" || return 0
+  [ -f "$RUN/local-verify.settings" ] || return 0
+  recorded=$(cat "$RUN/local-verify.settings") || fail "cannot read $RUN/local-verify.settings"
+  [ "$recorded" = "$1" ] && return 0
+  wait_prior_supervisor local-upload
+  if stage_kept local-upload 0; then
+    fail "local-verify ran with $recorded, and this run has $1, but local-upload already uploaded the local-area build $LOCAL_BUILD on that report: restore those settings (ROUTE_A_CHECKS)"
+  fi
+  aside=$(date +%s)
+  mv "$RUN/local-verify-sup" "$RUN/local-verify-sup.settings-$aside" \
+    || fail "could not set aside $RUN/local-verify-sup, which ran with $recorded"
+  log "local-verify: ran with $recorded, and this run has $1; verifies again"
+  wait_prior_supervisor local-stage-bundle
+  if stage_kept local-stage-bundle 0; then
+    echo "$LOCAL_RUN_ID" > "$RUN/local-stage-bundle.restage" \
+      || fail "could not record in $RUN/local-stage-bundle.restage that run $LOCAL_RUN_ID holds an earlier report's bundle"
+  fi
+  if [ -e "$RUN/local-stage-bundle-sup" ]; then
+    mv "$RUN/local-stage-bundle-sup" "$RUN/local-stage-bundle-sup.settings-$aside" \
+      || fail "could not set aside $RUN/local-stage-bundle-sup, which staged the earlier report"
+  fi
 }
 
 # The dense build's stages, then the local-area build's, after the national

@@ -1120,7 +1120,17 @@ rerun with others stops before any stage, as one whose release command
 changed does, until the settings are restored or the stage and those after
 it are set aside. A package that ran with `ROUTE_A_STAGING=0` staged no run,
 so a rerun with staging on stops before `local-stage-bundle` until its
-`local-package` stage and the stages after it are set aside. When the dense
+`local-package` stage and the stages after it are set aside.
+`local-verify` records the promotion mode and the SHA-256 of the part file
+it reads (`<run>/local-verify.settings`): its report decides whether the
+upload runs and whether it makes the build current. A rerun with others
+verifies again, and stages the new report under its verification's own run,
+`<build>-v<verified_at>`, since the package's run holds the earlier
+report's bundle (`<run>/local-stage-bundle.run_id` names the run); a build
+`local-upload` already uploaded on the earlier report stops such a rerun. A
+`dense-verify` or `local-verify` that exits 1 with no report, as the token
+wrapper does when it cannot read the token, is set aside
+(`*.no-report-<time>`) and the run stops, so a rerun verifies again. When the dense
 build is built again under a new ID (`--rebuild` before certification),
 every `dense-` and `local-` stage, `<run>/local` and the package's stored
 run are set aside (`<run>/dense-build.id`).
