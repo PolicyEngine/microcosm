@@ -725,8 +725,9 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   `pension_order_is_us` in `order_is_us`. An extension cannot read the rank
   or its copies.
 
-  The choice's flags and classes, random draws and classes made from draws
-  carry no rank. Belgium's map rewrites `pension_standin_order` with euros,
+  An ordered choice writes the class it reads, for people it doesn't choose
+  too. So its class is a copy if the class column is one. Its flag and its
+  draw carry no rank. Belgium's map rewrites `pension_standin_order` with euros,
   so the amount boundary can read those euros. A branch without the map
   still sees a rank under that name. Composition deliberately leaves copies
   of `us_pension_record` to the country builder because a rule may read a

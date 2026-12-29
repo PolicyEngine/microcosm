@@ -2999,17 +2999,54 @@ def _group_sources(expression, entity, group) -> Iterator[tuple[str, str]]:
                 yield from _group_sources(arg, entity, group)
 
 
+def _rank_copies(node: Node, ranks: set[tuple[str, str]]) -> Iterator[tuple[str, str]]:
+    """The columns that a node makes from a rank column.
+
+    A group expression makes them, and so does an ordered choice: it writes the
+    class it reads, for people it doesn't choose too. What is malformed here is
+    left to the node's kernel, which says what is wrong with it.
+    """
+    grouped = node.kernel == _GROUP_COLUMNS
+    declared = node.params.get("declaration" if grouped else "assignment")
+    if isinstance(declared, str):
+        declared = _json_value(declared.lstrip())
+    if not isinstance(declared, Mapping):
+        return
+    if not grouped:
+        read, outputs = declared.get("class_column"), declared.get("outputs")
+        written = outputs.get("class") if isinstance(outputs, Mapping) else None
+        if isinstance(read, str) and isinstance(written, str):
+            if ("person", read) in ranks:
+                yield "person", written
+        return
+    columns = declared.get("columns")
+    ranks = set(ranks)
+    for item in columns if isinstance(columns, list | tuple) else ():
+        if not isinstance(item, Mapping):
+            continue
+        entity, column = item.get("entity"), item.get("column")
+        if not (isinstance(entity, str) and isinstance(column, str)):
+            continue
+        sources = _group_sources(
+            item.get("expression"), entity, node.params.get("group")
+        )
+        if any(source in ranks for source in sources):
+            yield entity, column
+            ranks.add((entity, column))  # A later expression may use this one.
+
+
 def _check_rank_copies(
     spec: Mapping[str, object],
     config: TransportGraphConfig,
     compiled: CompiledGraph,
     own: frozenset[str],
 ) -> None:
-    """Follow group expressions that use a rank, through each reader's population.
+    """Follow copies of a rank, through each reader's population.
 
     Do not follow copies of us_pension_record. A rule may read a flag saying
-    that the person has a pension by record. An ordered choice's outputs and
-    a quantile map's euros are also ordinary columns, even after a rewrite.
+    that the person has a pension by record. The flag and the draw of an ordered
+    choice and a quantile map's euros are ordinary columns too, even after a
+    rewrite.
     """
     nodes = {node.id: node for node in compiled.graph.nodes}
     copies: dict[tuple[str, str], set[str]] = {}
@@ -3031,22 +3068,9 @@ def _check_rank_copies(
 
     for name in compiled.order:
         node = nodes[name]
-        if node.kernel != _GROUP_COLUMNS or name not in own:
-            continue
-        ranks = {("person", _PENSION_RANK), *visible(node)}
-        declaration = node.params.get("declaration")
-        if isinstance(declaration, str):
-            declaration = _json_value(declaration.lstrip())
-        if not isinstance(declaration, Mapping):
-            continue
-        for item in declaration.get("columns", ()):
-            sources = _group_sources(
-                item["expression"], item["entity"], node.params.get("group")
-            )
-            if any(source in ranks for source in sources):
-                key = (item["entity"], item["column"])
+        if node.kernel in {_GROUP_COLUMNS, _ORDERED_CHOICE} and name in own:
+            for key in _rank_copies(node, {("person", _PENSION_RANK), *visible(node)}):
                 copies.setdefault(key, set()).add(name)
-                ranks.add(key)  # A later expression may use an earlier output.
 
     if not copies:
         return
@@ -3065,7 +3089,13 @@ def _check_rank_copies(
             and node.kernel != PENSIONS_BOUNDARY_REF
         ):
             continue
-        binding = bindings.get(node.params.get("engine_ref"))
+        components = _json_value(node.params.get("components"))
+        used = [node.params, *(components if isinstance(components, list) else ())]
+        read_by_rules = [
+            bindings.get(item.get("engine_ref"))
+            for item in used
+            if isinstance(item, Mapping)
+        ]
         for (entity, column), writer in visible(node).items():
             read = any(
                 item.entity == entity and column in item.columns for item in node.inputs
@@ -3086,7 +3116,7 @@ def _check_rank_copies(
                 )
             ):
                 continue
-            if read or paths or any(_column_mentions(binding, (column,))):
+            if read or paths or any(_column_mentions(read_by_rules, (column,))):
                 problems.append(
                     f"Node {node.id!r} may not read {entity}.{column}, a copy of "
                     f"{_PENSION_RANK} made by node {writer!r}."

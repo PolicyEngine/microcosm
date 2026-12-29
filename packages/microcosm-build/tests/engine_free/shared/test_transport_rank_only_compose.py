@@ -20,7 +20,15 @@ import pytest
 from microcosm.build.transport import compose
 from microcosm.build.transport.evidence_contract import EvidenceDocument
 from microcosm.build.transport.gate_bindings import _support
-from microcosm.graph import Graph, Node, Owned, Slice, StructuralDelta
+from microcosm.graph import (
+    Graph,
+    Node,
+    Owned,
+    Slice,
+    SourceRef,
+    StructuralDelta,
+    compile_graph,
+)
 from microcosm.graph.canonical import canonical_json
 from test_support.microcosm_build import be_pensions_on as on
 from test_support.microcosm_build.transport_composed import (
@@ -432,6 +440,112 @@ def test_an_ordered_choice_can_use_the_order_and_pass_on_its_flag(toy):
     )
     _way_rules_slice(spec, FLAG)
     compose.compose_transport_graph(spec, toy.config)
+
+
+def _choice(class_column):
+    """A choice that writes a class. The kernel hands on the class it reads."""
+    assignment = {
+        "class_column": class_column,
+        "outputs": {"flag": FLAG, "class": "toy_class_used"},
+    }
+    return _node(
+        "nz.test.choose",
+        "takeup.assign_ordered@1",
+        population="nz.open",
+        inputs=[_slice("person", [class_column])],
+        outputs=[
+            _owned("person", FLAG, "bool"),
+            _owned("person", "toy_class_used", "int64"),
+        ],
+        params={"assignment": _text(assignment)},
+    )
+
+
+def test_a_choice_hands_on_a_rank_as_its_class(toy):
+    spec = _order(toy)
+    _rows(spec).append(_choice("toy_order"))
+    _way_rules_slice(spec, "toy_class_used")
+    message = _composition_error(toy, spec)
+    assert "nz.rules.pension" in message and "nz.test.choose" in message
+    assert "toy_class_used" in message
+
+
+def test_a_class_made_without_the_rank_may_go_on(toy):
+    spec = _order(toy)
+    _rows(spec).append(_copy("nz.test.class", "nz.open", "age", "toy_class"))
+    _rows(spec).append(_choice("toy_class"))
+    _way_rules_slice(spec, "toy_class_used")
+    compose.compose_transport_graph(spec, toy.config)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        {"columns": [{"entity": "person", "column": "k"}]},
+        {"columns": [{"column": "k", "expression": ["column", RANK]}]},
+        {"columns": None},
+        {"columns": ["k", 1]},
+        [],
+        "no json",
+    ],
+)
+def test_a_malformed_declaration_is_left_to_its_kernel(declared):
+    ranks = {("person", RANK)}
+    for kernel, name in (
+        ("transport.group_columns@1", "declaration"),
+        ("takeup.assign_ordered@1", "assignment"),
+    ):
+        node = Node(
+            "nz.toy", kernel, population="nz.open", params={name: json.dumps(declared)}
+        )
+        assert list(compose._rank_copies(node, ranks)) == []
+
+
+def test_a_second_rules_file_cannot_read_a_copy(toy):
+    """A counterfactual names more rules files under ``components``."""
+    spec = _order(toy)
+    rows = spec["resources"]["axiom_rules_bindings"]["bindings"]
+    (row,) = (item for item in rows if item["id"] == "family_housing")
+    row["related_inputs"] = {"toy_input": "toy_order"}
+    compiled = compile_graph(
+        Graph(
+            "nz",
+            (SourceRef("toy", "toy@1"),),
+            (
+                Node(
+                    "nz.open",
+                    "toy.create@1",
+                    sources=("toy",),
+                    structural=StructuralDelta.CREATE,
+                    outputs=(Owned("person", RANK, "float64"),),
+                ),
+                Node(
+                    "nz.test.order",
+                    "transport.group_columns@1",
+                    population="nz.open",
+                    outputs=(Owned("person", "toy_order", "float64"),),
+                    params={
+                        "group": "household",
+                        "declaration": _columns_text("toy_order", ["column", RANK]),
+                    },
+                ),
+                Node(
+                    "nz.test.what_if",
+                    "simulate.counterfactual@1",
+                    population="nz.open",
+                    params={
+                        "components": _text(
+                            [{"engine_ref": toy.config.engine_refs["family_housing"]}]
+                        )
+                    },
+                ),
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="nz.test.what_if.*toy_order.*nz.test.order"):
+        compose._check_rank_copies(
+            spec, toy.config, compiled, frozenset({"nz.test.order"})
+        )
 
 
 def _mapped_order(toy, version=1):
