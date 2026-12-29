@@ -737,15 +737,16 @@ def test_an_unmarked_donor_with_an_erased_reporter_keeps_the_limitation() -> Non
 
 def test_an_unmarked_donor_without_an_erased_count_does_not_pass() -> None:
     """Without role marks the check needs the count of erased reporters: a
-    share at the floor alone does not drop the limitation."""
+    share at the floor alone does not drop the limitation. Like a missing
+    share, a missing count is refused, so the check run records the check as
+    not evaluated and the limitation stays."""
 
     figures = {
         "build_wide": {"share_aged_65_and_over_with_modelled_receipt": 0.90},
         "support_roles_marked": False,
     }
 
-    verdict = grade_donor_entry(
-        "us_local_donor_social_security", {"donor_social_security": figures}
-    )
-
-    assert verdict.passed is False
+    with pytest.raises(ValueError, match="no count of erased CPS reporters"):
+        grade_donor_entry(
+            "us_local_donor_social_security", {"donor_social_security": figures}
+        )

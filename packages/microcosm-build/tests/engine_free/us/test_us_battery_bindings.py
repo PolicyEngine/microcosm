@@ -241,13 +241,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by 3.1 · 8: the five diagnostic entries and stages of the
         # donor's inherited limitations.
         "gates_manifest_sha256": (
-            "005d3688957003bd256344a9df08e8eb0ed463d7a380a3b423743342930771c2"
+            "179cdfbc174c9939cc9e33ddec36b4bc63ca672bc14bb8b985abd4ad74938c66"
         ),
         "policy_sha256": (
             "e9060cfd0c0ab182e31b1c9de8d8a3097f3dfb61710317fd6c13087574fc6af5"
         ),
         "spec_fingerprint": (
-            "a532710fcb314de67e375614ee804faf8eea1c35cc2aa07ceb68e8fe73b021a9"
+            "aea57dedd5e546c2c005833d1cef486f570a2c1f154e50b51033c73286ee549d"
         ),
     },
 }

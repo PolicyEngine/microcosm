@@ -146,11 +146,16 @@ dropped the other three:
   limitation drops when it passes. Marks that cannot be resolved (an
   assembled table without its source IDs, a channel value that is neither
   role) count as marks: the check cannot run, and the limitation stays.
-  Where the H5 marks none, it drops when at
-  least 77.9% of the donor's weighted people aged 65 and over receive Social
-  Security in the model. That is the share who reported it on the CPS among
-  the PUF-support records of the national default whose reporters were
-  erased.
+  Where the H5 marks none, it drops only when both hold:
+  - at least 77.9% of the donor's weighted people aged 65 and over receive
+    Social Security in the model. That is the share who reported it on the
+    CPS among the PUF-support records of the national default whose
+    reporters were erased.
+  - none of the donor's CPS reporters has lost every Social Security
+    component, the standard the per-record check applies.
+
+  Both reviewed donors, the nationals built on 27 November and 16 December
+  2026, mark their PUF-support rows.
 
   A pass of the per-record check means no CPS reporter is erased in any role
   and each primary PUF copy's components cover the reported amount after

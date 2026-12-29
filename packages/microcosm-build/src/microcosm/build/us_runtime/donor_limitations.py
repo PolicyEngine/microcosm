@@ -1188,10 +1188,15 @@ def donor_social_security_check(
 
     Where the H5 marks its PUF-support rows, the per-record check
     (microcosm#2111) decides: it must pass. Where it marks none, microcosm#1186's
-    own measure decides: the weighted share of people aged 65 and over who
-    receive Social Security in the model must reach
-    ``aged_receipt_share_floor``, CPS's reported share on the erasing donor's
-    PUF-support records (77.9%).
+    own measure decides, with the per-record check's standard for erased
+    reporters: the weighted share of people aged 65 and over who receive
+    Social Security in the model must reach ``aged_receipt_share_floor``, CPS's
+    reported share on the erasing donor's PUF-support records (77.9%), and no
+    CPS reporter in the whole build may have lost every component.
+
+    Raises:
+        ValueError: When the figures give no share or no count of erased
+            reporters, so the check run records it as not evaluated.
     """
 
     figures = _measured(figures)
@@ -1211,21 +1216,41 @@ def donor_social_security_check(
             compared={"erasure_check_status": status},
         )
     build_wide = figures.get("build_wide")
-    share = _figure(
-        build_wide if isinstance(build_wide, Mapping) else {},
-        "share_aged_65_and_over_with_modelled_receipt",
+    build_wide = build_wide if isinstance(build_wide, Mapping) else {}
+    share = _figure(build_wide, "share_aged_65_and_over_with_modelled_receipt")
+    erased_reporters = build_wide.get("erased_reporters")
+    erased = (
+        erased_reporters.get("records")
+        if isinstance(erased_reporters, Mapping)
+        else None
     )
-    return _verdict(
-        "us_donor_social_security_erasure",
-        figures,
-        passed=share >= aged_receipt_share_floor,
-        failure=(
+    if isinstance(erased, bool) or not isinstance(erased, int | float):
+        raise ValueError(
+            "The donor figures give no count of erased CPS reporters "
+            "(build_wide.erased_reporters.records)."
+        )
+    failures = []
+    if share < aged_receipt_share_floor:
+        failures.append(
             f"{share:.1%} of the donor's weighted people aged 65 and over "
             "receive Social Security, below the "
             f"{aged_receipt_share_floor:.1%} floor."
-        ),
-        threshold=threshold,
-        compared={"share_aged_65_and_over_with_modelled_receipt": share},
+        )
+    if erased:
+        failures.append(
+            f"{erased:,.0f} of the donor's CPS reporters have no Social "
+            "Security component."
+        )
+    return _verdict(
+        "us_donor_social_security_erasure",
+        figures,
+        passed=not failures,
+        failure=" ".join(failures),
+        threshold={**threshold, "erased_reporters": 0},
+        compared={
+            "share_aged_65_and_over_with_modelled_receipt": share,
+            "erased_reporters": erased,
+        },
     )
 
 
