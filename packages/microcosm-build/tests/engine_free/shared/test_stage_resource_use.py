@@ -1040,10 +1040,25 @@ def _fake_linux_process(
     parent: int,
     times: tuple[int, int, int, int] = (0, 0, 0, 0),
     children_by_thread: dict[int, list[int]] | None = None,
+    thread_group: int | None = None,
+    command_name: str = "python",
 ) -> None:
-    """One process's ``stat`` and, if given, its threads' ``children`` files."""
+    """One process's ``stat`` and ``status`` and, if given, its threads'
+    ``children`` files.
+
+    The ``status`` file's ``Tgid`` field is the process's own ID, or
+    ``thread_group`` for the entry of a thread of that process. Its ``Name``
+    field is ``command_name``.
+    """
     directory = proc_root / str(pid)
     (directory / "task").mkdir(parents=True)
+    (directory / "status").write_text(
+        f"Name:\t{command_name}\n"
+        "State:\tS (sleeping)\n"
+        f"Tgid:\t{pid if thread_group is None else thread_group}\n"
+        f"Pid:\t{pid}\n"
+        f"PPid:\t{parent}\n"
+    )
     utime, stime, cutime, cstime = times
     fields = [
         "S",
@@ -1082,6 +1097,99 @@ def test_linux_descendants_come_from_every_thread_s_children_file(
         13,
         14,
     ]
+
+
+def test_linux_descendants_leave_out_threads_listed_as_children(tmp_path) -> None:
+    """gVisor, which runs Modal's containers, lists a child's threads in the
+    same ``children`` file as the child. Each thread's own entry names the
+    child as its thread group; read as processes, the threads would add the
+    child's memory and CPU time once more each."""
+    proc_root = tmp_path / "proc"
+    child_threads = {20: [], 21: [], 22: []}
+    _fake_linux_process(proc_root, 10, parent=1, children_by_thread={10: [20, 21, 22]})
+    _fake_linux_process(proc_root, 20, parent=10, children_by_thread=child_threads)
+    for thread in (21, 22):
+        _fake_linux_process(
+            proc_root,
+            thread,
+            parent=10,
+            children_by_thread=child_threads,
+            thread_group=20,
+        )
+
+    assert resource_use.linux_descendant_pids(10, proc_root=proc_root) == [20]
+
+
+def test_linux_descendants_leave_out_a_listed_child_that_has_exited(
+    tmp_path,
+) -> None:
+    """A listed number with no ``status`` to read is a process that has gone."""
+    proc_root = tmp_path / "proc"
+    _fake_linux_process(proc_root, 10, parent=1, children_by_thread={10: [11, 12]})
+    _fake_linux_process(proc_root, 11, parent=10, children_by_thread={11: []})
+
+    assert resource_use.linux_descendant_pids(10, proc_root=proc_root) == [11]
+
+
+def test_linux_descendants_reach_a_child_s_children_past_its_listed_threads(
+    tmp_path,
+) -> None:
+    """gVisor lists a grandchild's threads in its parent's ``children`` file
+    too: the grandchild is reached through its parent, and its threads left
+    out, as the child's are."""
+    proc_root = tmp_path / "proc"
+    child_threads = {20: [30, 31], 21: [], 22: []}
+    grandchild_threads = {30: [], 31: []}
+    _fake_linux_process(proc_root, 10, parent=1, children_by_thread={10: [20, 21, 22]})
+    _fake_linux_process(proc_root, 20, parent=10, children_by_thread=child_threads)
+    for thread in (21, 22):
+        _fake_linux_process(
+            proc_root,
+            thread,
+            parent=10,
+            children_by_thread=child_threads,
+            thread_group=20,
+        )
+    _fake_linux_process(proc_root, 30, parent=20, children_by_thread=grandchild_threads)
+    _fake_linux_process(
+        proc_root,
+        31,
+        parent=20,
+        children_by_thread=grandchild_threads,
+        thread_group=30,
+    )
+
+    assert resource_use.linux_descendant_pids(10, proc_root=proc_root) == [20, 30]
+
+
+def test_linux_descendants_leave_out_a_listed_number_without_a_thread_group(
+    tmp_path,
+) -> None:
+    """A ``status`` with no ``Tgid`` field says nothing of which process a
+    listed number belongs to."""
+    proc_root = tmp_path / "proc"
+    _fake_linux_process(proc_root, 10, parent=1, children_by_thread={10: [11, 12]})
+    _fake_linux_process(proc_root, 11, parent=10, children_by_thread={11: []})
+    _fake_linux_process(proc_root, 12, parent=10, children_by_thread={12: []})
+    (proc_root / "12" / "status").write_text("Name:\tpython\nPid:\t12\n")
+
+    assert resource_use.linux_descendant_pids(10, proc_root=proc_root) == [11]
+
+
+def test_linux_thread_group_ends_a_field_only_at_a_newline(tmp_path) -> None:
+    """A command name may hold a character that ``str.splitlines`` also ends
+    a line at, such as ``\\x1c``; ``status`` ends each field with a newline."""
+    proc_root = tmp_path / "proc"
+    _fake_linux_process(proc_root, 10, parent=1, children_by_thread={10: [11]})
+    _fake_linux_process(
+        proc_root,
+        11,
+        parent=10,
+        children_by_thread={11: []},
+        command_name="x\x1cTgid:\t99",
+    )
+
+    assert resource_use.linux_descendant_pids(10, proc_root=proc_root) == [11]
 
 
 def test_linux_descendants_come_from_every_process_s_parent_without_children_files(

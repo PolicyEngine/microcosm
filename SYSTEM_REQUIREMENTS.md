@@ -181,6 +181,10 @@ export MICROCOSM_MEMORY_BUDGET=28GiB
 machine for US builds. The changes below aren't planned. They are listed for
 anyone who takes up the question again.
 
+From any machine, every step of the US builds can also be started on Modal, at
+about $72 to $125 for a national build, from its base to its certification ([an
+estimate](docs/us-modal-stage-runbook.md#certifying-a-us-national-build-on-modal)).
+
 A 16 GB machine's budget is 12 GiB. By the December 2026 builds, 42 of the 93
 steps of the full-size US builds are recorded or estimated above that with one
 worker process. Some short steps share a reading with the steps beside them, so

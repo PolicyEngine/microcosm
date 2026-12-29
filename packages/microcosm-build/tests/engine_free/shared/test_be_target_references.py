@@ -76,6 +76,7 @@ from test_support.microcosm_build.be_comparisons import (
     permitted_comparisons,
     switched_on_spec,
 )
+from test_support.microcosm_build.be_unemployment_on import unemployment_on_documents
 from test_support.paths import paths_for
 from tools import generate_be_target_references as generator
 
@@ -113,6 +114,22 @@ PAY_DIAGNOSTIC = "rsz_pay"
 COMBINATIONS = {
     PEOPLE_DIAGNOSTIC: {"employed_workers": 1},
     PAY_DIAGNOSTIC: {"ordinary_remuneration": 1000, "premiums": 1000},
+}
+# The unemployment step's 12 rows of residents, written by hand. The kernel divides the
+# mean of a cell's rows above the line by the mean of those below it. So a weight is the
+# number of rows below over the number above: two areas make up Wallonia, and six rows
+# of residents stand below one national count.
+RATE_WEIGHTS = {
+    **{
+        f"statbel_people_18_64_for_jobseekers__{region}__{sex}": weight
+        for region, weight in (("be1", 1), ("be2", 1), ("be3", 0.5))
+        for sex in ("male", "female")
+    },
+    **{
+        f"statbel_people_18_64_for_other_payments__{region}__{sex}": 6
+        for region in ("be1", "be2", "be3")
+        for sex in ("male", "female")
+    },
 }
 _DEMOGRAPHY_NAMES = tuple(
     f"statbel_population_by_region_sex_age__{region}__{sex}__{age}"
@@ -153,6 +170,12 @@ GENERATED = (
     generator.EARNINGS_RESOURCE,
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
+# ONEM prints Wallonia without the German-speaking Community, and that Community apart.
+# Each scope and its own vintage, which no layer of the package types.
+BELGIAN_SCOPES = {
+    ("onem_rva:wallonia_excluding_german_speaking_community", "current"),
+    ("ostbelgien:deutschsprachige_gemeinschaft", "nis_2025"),
+}
 # B1's schema-2 profile required these; schema 1 can't, so this package test does.
 REQUIRED_FAMILIES = {
     "demography",
@@ -563,6 +586,8 @@ def _weight_violations(documents):
     for document in documents.values():
         for row in document["target_references"]:
             reviewed = COMBINATIONS.get(row["name"])
+            if row["name"] in RATE_WEIGHTS:
+                reviewed = {"people": RATE_WEIGHTS[row["name"]]}
             if not _combined(row):
                 if reviewed is not None:
                     violations.append(("weight", row["name"]))
@@ -784,6 +809,14 @@ def _vintage_violations(rows, layers):
         level = selector["geography_level"]
         if level == "country":
             continue
+        if level == "statistical_scope":
+            scope = selector["geography_id"], selector["geography_vintage"]
+            if scope not in BELGIAN_SCOPES or metadata.keys() & {
+                "geography_vintage",
+                "geography_vintage_authority",
+            }:
+                violations.append(row["name"])
+            continue
         vintage, _ = generator.GEOGRAPHY_VINTAGES.get(level, (None, None))
         if (
             selector["geography_vintage"] != vintage
@@ -912,6 +945,8 @@ def _belgian_selector(selector):
     if level == "commune":
         areas = area if isinstance(area, list) else [area]
         return all(re.fullmatch(r"[1-9][0-9]{4}", code) for code in areas)
+    if level == "statistical_scope":
+        return (area, selector["geography_vintage"]) in BELGIAN_SCOPES
     return area in BELGIAN_LEVELS.get(level, set())
 
 
@@ -1424,6 +1459,68 @@ def test_a_changed_weight_is_caught(name, index, weight):
     assert ("digest", name) in _read_violations(
         documents, _document("reference_aging.json"), reads
     )
+
+
+@functools.cache
+def _unemployment_on():
+    return json.dumps(unemployment_on_documents())
+
+
+def _with_unemployment():
+    """The four reference files with the unemployment step on, and their reads."""
+
+    changed = json.loads(_unemployment_on())
+    documents = {
+        reference_set: changed.get(name.removesuffix(".json")) or _document(name)
+        for reference_set, name in SETS.items()
+    }
+    return documents, changed["reference_inventory"]["resolved_reads"]
+
+
+def test_the_unemployment_rows_pass_every_check():
+    documents, reads = _with_unemployment()
+    rows = documents["precal"]["target_references"][-21:]
+    factors = _document("reference_aging.json")
+    names = {row["name"] for row in rows}
+    assert names >= RATE_WEIGHTS.keys() and len(RATE_WEIGHTS) == 12
+    assert _separation_violations(documents) == []
+    assert _weight_violations(documents) == []
+    assert _fitted_diagnostic_columns(documents) == []
+    assert _read_violations(documents, factors, reads) == []
+    assert not [row["name"] for row in rows if _unpinned(row)]
+    listed = {entry["name"]: entry for entry in reads}
+    assert not [row["name"] for row in rows if _miscounted(row, listed[row["name"]])]
+    assert _vintage_violations(rows, json.loads(_typed_layers())) == []
+    assert all(_belgian_selector(item) for row in rows for item in _selectors(row))
+    # Calibration's population rows read the same residents, as their base.
+    shared = {
+        key for name in RATE_WEIGHTS for key in _keys(listed[name]["operand_facts"])
+    }
+    fitted = {
+        key for name in _DEMOGRAPHY_NAMES for key in _keys(listed[name]["base_facts"])
+    }
+    assert len(shared) == 6 and shared <= fitted
+
+
+@pytest.mark.parametrize(
+    ("name", "weight"),
+    [
+        ("statbel_people_18_64_for_jobseekers__be3__female", 1),
+        ("statbel_people_18_64_for_jobseekers__be1__male", 0.5),
+        ("statbel_people_18_64_for_other_payments__be2__male", 1),
+    ],
+)
+def test_a_changed_rate_weight_is_caught(name, weight):
+    documents, reads = _with_unemployment()
+    _named(documents, name)["value_operands"][0]["weight"] = weight
+    assert _weight_violations(documents) == [("weight", name)]
+    assert ("digest", name) in _read_violations(
+        documents, _document("reference_aging.json"), reads
+    )
+    row = _named(documents, name)
+    row["value_operands"][0]["weight"] = RATE_WEIGHTS[name]
+    row["value_operation"] = "identity"
+    assert _weight_violations(documents) == [("weight", name)]
 
 
 def test_a_combination_without_a_review_is_caught():
@@ -2771,10 +2868,19 @@ def test_subnational_rows_map_their_vintage_to_the_typed_layer():
         ("calibration", {"authority": "vintage:be_province_2025"}),
         ("calibration", {"authority": None}),
         ("precal", {"selector": "nis_2024"}),
+        ("scope", {"selector": "nis_2025"}),
+        ("scope", {"metadata": "current"}),
+        ("scope", {"authority": "vintage:be_nis_2025"}),
     ],
 )
 def test_vintage_mutants_refuse(reference_set, change):
-    rows = copy.deepcopy(_rows(reference_set)[:1])
+    if reference_set == "scope":
+        documents, _ = _with_unemployment()
+        name = "onem_jobseekers_by_area_sex__wallonia_excl_dg__male"
+        rows = [_named(documents, name)]
+        assert _vintage_violations(rows, json.loads(_typed_layers())) == []
+    else:
+        rows = copy.deepcopy(_rows(reference_set)[:1])
     selector, metadata = rows[0]["ledger_selector"], rows[0]["metadata"]
     for field, value in change.items():
         if field == "selector":
@@ -2825,6 +2931,35 @@ def test_belgian_selectors_never_name_german_or_french_rows():
         }
         with pytest.raises(ValueError, match="Belgian selectors read Belgian facts"):
             generator._belgian(fact)
+    # ONEM's two areas pass, each with its own vintage and at its own level only.
+    wallonia, community = sorted(BELGIAN_SCOPES)
+    assert generator.ONEM_SCOPES == BELGIAN_SCOPES
+    for (area, vintage), level, passes in (
+        (wallonia, "statistical_scope", True),
+        (community, "statistical_scope", True),
+        (("onem_rva:flanders", "current"), "statistical_scope", False),
+        ((wallonia[0], "nis_2025"), "statistical_scope", False),
+        ((community[0], "current"), "statistical_scope", False),
+        ((community[0], None), "statistical_scope", False),
+        (("eurostat:ert_bil_eur_a:USD", "current"), "statistical_scope", False),
+        (wallonia, "nuts1", False),
+    ):
+        fact = {
+            "aggregate_fact_key": "ledger.aggregate_fact.v2:synthetic",
+            "geography": {"level": level, "id": area, "vintage": vintage},
+        }
+        selector = {
+            "geography_level": level,
+            "geography_id": area,
+            "geography_vintage": vintage,
+        }
+        assert _belgian_selector(selector) is passes
+        if passes:
+            assert generator._belgian(fact) is fact
+            assert generator._vintage_authority(fact) is None
+        else:
+            with pytest.raises(ValueError, match="Belgian selectors read Belgian"):
+                generator._belgian(fact)
 
 
 def test_every_rolled_row_uses_one_declared_fpb_row_at_its_periods():

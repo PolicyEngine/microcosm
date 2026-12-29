@@ -373,6 +373,43 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
     }
 
 
+def test_the_uk_assembly_reads_each_part_file_the_build_wrote(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 2.1 · 6: the assembler is given each of the UK national
+    release's part files that the build and certification wrote, in the
+    check file's order, so the build manifest records each part's own
+    digest; a part file an older build never wrote is left out."""
+    paths = _uk_cut(tmp_path)
+    build = paths.build_files
+    written = ("calibration", "national", "national_release")
+    for part in written:
+        (build / f"microcosm_uk_2024_25.{part}.check_results.json").write_text("{}")
+
+    argv = certify_build.uk_assembly_argv(paths)
+
+    given = [
+        argv[index + 1] for index, flag in enumerate(argv) if flag == "--check-results"
+    ]
+    assert given == [
+        str(build / f"microcosm_uk_2024_25.{part}.check_results.json")
+        for part in written
+    ]
+    (build / "microcosm_uk_2024_25.national_feed.check_results.json").write_text("{}")
+    given = [
+        argv[index + 1]
+        for argv in [certify_build.uk_assembly_argv(paths)]
+        for index, flag in enumerate(argv)
+        if flag == "--check-results"
+    ]
+    assert [Path(name).name.split(".")[1] for name in given] == [
+        "calibration",
+        "national_feed",
+        "national",
+        "national_release",
+    ]
+
+
 def test_a_uk_build_whose_folder_holds_no_build_row_is_refused(
     tmp_path: Path,
 ) -> None:

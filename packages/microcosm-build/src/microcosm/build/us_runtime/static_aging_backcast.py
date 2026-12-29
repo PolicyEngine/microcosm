@@ -142,6 +142,7 @@ from microcosm.calibrate.static_aging import (
 from microcosm.calibrate.static_aging import (
     COUNT as CELL_COUNT,
 )
+from microcosm.data.us_stored_names import build_tables
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.materialize import read_frame_table
 from microcosm.frame.units import US_SCHEMA
@@ -1783,9 +1784,11 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
             raise BackcastInputError(
                 f"{path} describes {list(period)}, not base year {base_year}."
             )
-        tables = {
-            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
-        }
+        # A release file stores the four Social Security amounts under their
+        # ``_reported`` names; the build code uses the build names.
+        tables = build_tables(
+            {entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities}
+        )
     if "household_weight" not in tables["household"]:
         raise BackcastInputError(f"{path} stores no household_weight.")
     # Read as the harness reads a column: a weight a float does not hold
