@@ -104,7 +104,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # it again through its attested bytes; no draw or solve changes.
     assert first.spec_sha256 == (
-        "1c93ec77f10a0f912daf2e0ec9d3051f0bf400045fd8dc19dc1f5282c9993678"
+        "3e5c673c39ee760ed3d4743f8be3b1c396a65964b3c325ae4b6ce406e6ecf26f"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

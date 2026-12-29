@@ -642,10 +642,13 @@ class _CachedTransposeCSR:
     every call; this holds a CSR ``A.T`` for the solve's lifetime, one more
     copy of ``A``'s nonzeros. :func:`_torch_constraint_matrix` has SciPy build
     it, with the row pointers, column indices and values that torch's
-    conversion gives, byte for byte, and in less time. ``A`` and ``A.T`` must
-    not change after construction and get no gradient. It carries the
-    ``shape``, ``layout`` and ``@`` that :func:`_apply_constraint` and the
-    solve read.
+    conversion gives, byte for byte, and in less time. The bytes match when
+    each (row, column) entry is stored once, as in every float64 input, whose
+    float32 copy sums repeats. A float32 input that repeats an entry keeps the
+    repeats, which SciPy orders differently from torch, so its gradients can
+    differ from torch's in their last bits. ``A`` and ``A.T`` must not change
+    after construction and get no gradient. It carries the ``shape``,
+    ``layout`` and ``@`` that :func:`_apply_constraint` and the solve read.
 
     ``@`` takes only the ``(records, 1)`` column that :func:`_apply_constraint`
     passes to every sparse operator, plain or cached, and returns a

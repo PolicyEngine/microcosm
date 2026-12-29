@@ -565,8 +565,8 @@ EXPECTED_HASHES = {
     # Taking the log of the weight caps once per solve, and building the sparse
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # both again through its attested bytes; no draw or solve changes.
-    "seed_map": "bb3094e31d0a7614226cae0f736a9f397b81cedc365e55be4140e0a68e8e9569",
-    "seed_protocol": "82934047160c17fb7f481482ed3df801c4790957a3189e02585dfed4b9b9da22",
+    "seed_map": "e888a05d632586bded9bd7f3b7281b49b19a302de872bacbbcd63b7b1f6a4918",
+    "seed_protocol": "459d7afdbfc747efec34ac4e1702e5993e06ea9d207d4d0272d9c6362455ccff",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
