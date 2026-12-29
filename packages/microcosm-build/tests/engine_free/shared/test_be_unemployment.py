@@ -848,37 +848,16 @@ def _pension_node(id_="toy.pensions"):
     )
 
 
-def test_a_pensioner_is_never_chosen(monkeypatch, switched_on, composed):
+def test_the_pool_may_not_read_a_pension_that_nobody_writes(monkeypatch, switched_on):
+    """test_be_steps_together covers the real pension step beside this one."""
     nodes = builder.unemployment_nodes
-
-    def serve_nodes(before=(), after=(), pensions=True):
-        monkeypatch.setattr(
-            builder,
-            "unemployment_nodes",
-            lambda released, **_: [*before, *nodes(released, pensions), *after],
-        )
-
-    toy = _pension_node()
-    serve_nodes([toy], pensions=False)
+    monkeypatch.setattr(
+        builder,
+        "unemployment_nodes",
+        lambda released, pensions: nodes(released, pensions=True),
+    )
     with pytest.raises(ValueError, match="differs in .'receives_legal_pension'"):
         builder.documents()
-    serve_nodes(after=[toy])
-    with pytest.raises(ValueError, match=r"pool must run after \['be.toy.pensions'\]"):
-        builder.documents()
-    # Nor may the pool read a pension that nobody writes.
-    serve_nodes()
-    with pytest.raises(ValueError, match="differs in .'receives_legal_pension'"):
-        builder.documents()
-
-    serve_nodes([toy])
-    graph = _compose(switched_on, builder.documents())
-    person = _people([{"age": 61}, {"age": 62}, {"age": 62, **LOOKED}])
-    ones = np.ones(3)
-    without, _ = _run(composed.node(POOL), person, ones)
-    assert without["unemployment_pool_group"].tolist() == [2, 2, 1]
-    person, _ = _run(graph.node("be.toy.pensions"), person, ones)
-    person, _ = _run(graph.node(POOL), person, ones)
-    assert person["unemployment_pool_group"].tolist() == [2, 4, 4]
 
 
 def test_copies_share_their_number(composed, surface):

@@ -159,6 +159,11 @@ from .money_kernels import (
     MONEY_MINOR_UNITS_REF,
     MONEY_NORMALIZE_REF,
 )
+from .pension_kernels import (
+    MEASURE_PRORATE_REF,
+    PENSIONS_BOUNDARY_REF,
+    TAKEUP_DRAW_REF,
+)
 from .positive_flags import POSITIVE_FLAGS_REF
 from .reference_selection import selection_resources, validate_exemptions
 from .registry import binding_relation_dependencies, binding_view_dependencies
@@ -216,6 +221,9 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "money.minor_units@1",
         "money.annual_transfers@1",
         "measure.combine@1",
+        MEASURE_PRORATE_REF,
+        PENSIONS_BOUNDARY_REF,
+        TAKEUP_DRAW_REF,
         "takeup.assign@1",
         "takeup.assign_ordered@1",
         "takeup.compare@1",

@@ -30,7 +30,7 @@ from tools.build_be_transport_graph import (
     JOB_FLAG,
     JOBSEEKER_FLAG,
     OTHER_FLAG,
-    PENSION_FLAG,
+    RECEIVES_PENSION,
     REGIONS,
     UNEMPLOYMENT_AGES,
     UNEMPLOYMENT_FLAG,
@@ -360,9 +360,9 @@ def _fault_marks(person, seeker, other, final, figures):
         ),
         "pension_and_flag": ("A Belgian legal pension and a flag", None),
     }
-    if PENSION_FLAG in person:
+    if RECEIVES_PENSION in person:
         label, _ = pairs["pension_and_flag"]
-        pairs["pension_and_flag"] = label, _flag(person, PENSION_FLAG) & any_flag
+        pairs["pension_and_flag"] = label, _flag(person, RECEIVES_PENSION) & any_flag
     marks = {}
     for name, (label, group) in pairs.items():
         model = None if group is None else int(group.sum())
@@ -650,8 +650,8 @@ def main(argv=None):
         "columns are\n"
         + "\n".join(f"  {name}" for name in (*COLUMNS, "weight_before", "weight_after"))
         + "\nThe last two are each person's household weight before and after "
-        "be.calibrate.\nAdd receives_legal_pension once the build has it, and the jobs "
-        "step's\n" + " and ".join(PROFIT_FLAGS) + ".",
+        "be.calibrate.\nAdd receives_legal_pension when the pension step is on, or its "
+        "mark isn't measured.\nAdd the jobs step's " + " and ".join(PROFIT_FLAGS) + ".",
     )
     parser.add_argument("people", type=Path, help="PEOPLE.parquet, described below")
     parser.add_argument("--out", type=Path, required=True, help="JSON: a new file")
