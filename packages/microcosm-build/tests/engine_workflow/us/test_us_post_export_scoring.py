@@ -229,6 +229,101 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
         scorer.close()
 
 
+@pytest.mark.slow
+def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projection_does(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Each pass's batch datasets hold the release year through the last year
+    its keys read (6.2 · 2), and score the same bytes as datasets that
+    policyengine-us projects itself to its last CPI-U year (2036 in
+    policyengine-us 2.180.7), as every pass got them before: every key of the
+    shipped consumers' recorded baseline plans, in the merged baseline pass,
+    and three recorded reform passes (a reform-coverage probe in PERIOD, and
+    the reform-coverage and reform-validation passes that read the latest
+    year), on a two-batch fixture."""
+    from policyengine_us import Microsimulation
+    from policyengine_us.data import USSingleYearDataset, extend_single_year_dataset
+
+    sweep = _load_sweep_module()
+    plans, requests, _ = sweep._record_requests(builder)
+    baseline = builder._ascending_period_plan(
+        key for plan in plans.values() for key in plan
+    )
+    latest = max(key[1] for key in baseline)
+    assert latest > builder.PERIOD
+    smoke_requests = [
+        request for request in requests if request.consumer == "reform_coverage_smoke"
+    ]
+    validation_requests = [
+        request for request in requests if request.consumer == "reform_validation"
+    ]
+    reform_requests = (
+        next(request for request in smoke_requests if request.key[1] == builder.PERIOD),
+        max(smoke_requests, key=lambda request: request.key[1]),
+        max(validation_requests, key=lambda request: request.key[1]),
+    )
+    assert reform_requests[2].key[1] == latest
+    passes = [("merged baseline plan", baseline, None)] + [
+        (
+            f"{request.consumer} reform {request.key[0]}@{request.key[1]}",
+            (request.key,),
+            Microsimulation.default_tax_benefit_system(reform=request.build_reform()),
+        )
+        for request in reform_requests
+    ]
+
+    held: list[tuple[int, list[int]]] = []
+    through = builder.us_dataset_through
+
+    def recording_through(dataset, end_year):
+        extended = through(dataset, end_year)
+        held.append((int(end_year), [int(year) for year in extended.years]))
+        return extended
+
+    single_years: list[object] = []
+
+    def engine_projection(dataset, end_year):
+        # The dataset's year alone: Microsimulation projects it to its last
+        # CPI-U year, as every pass's batch dataset was before.
+        assert isinstance(dataset, USSingleYearDataset)
+        single_years.append(dataset)
+        return dataset
+
+    path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
+    scorer = builder._HouseholdBatchedPostExportScorer(
+        path, maximum_microsim_batch_size=-(-len(_GUARD_HOUSEHOLDS) // 2)
+    )
+    assert scorer.n_batches == 2
+    try:
+        monkeypatch.setattr(builder, "us_dataset_through", recording_through)
+        through_pass_year = {}
+        for label, keys, system in passes:
+            held.clear()
+            through_pass_year[label] = scorer._score(
+                keys, label=label, reform_system=system
+            )
+            last_year = max(builder.PERIOD, *(key[1] for key in keys))
+            years = list(range(builder.PERIOD, last_year + 1))
+            assert held == [(last_year, years)] * scorer.n_batches, label
+        monkeypatch.setattr(builder, "us_dataset_through", engine_projection)
+        projected = {
+            label: scorer._score(keys, label=label, reform_system=system)
+            for label, keys, system in passes
+        }
+    finally:
+        scorer.close()
+
+    assert len(single_years) == len(passes) * scorer.n_batches
+    assert extend_single_year_dataset(single_years[0]).years[-1] > latest
+    compared = 0
+    for label, scored in through_pass_year.items():
+        assert scored.keys() == projected[label].keys(), label
+        for key, observed in scored.items():
+            assert _same_bytes(observed, projected[label][key]), (label, key)
+            compared += 1
+    assert compared == len(baseline) + len(reform_requests)
+
+
 def test_batches_read_from_their_files_equal_the_written_h5s_batches(
     builder, tmp_path
 ) -> None:

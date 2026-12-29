@@ -2145,12 +2145,13 @@ def test_recording_the_smoke_plan_builds_no_reform_and_needs_no_engine(
     } <= {(variable, period) for variable, period, _ in keys}
 
 
-def test_scorer_dataset_keeps_the_engine_projection(
+def test_scorer_dataset_asks_for_the_years_its_pass_reads(
     builder, monkeypatch, tmp_path
 ) -> None:
-    """Consumer plans read years after PERIOD, so the scorer's default
-    dataset keeps policyengine-us's projection: it does not ask for PERIOD
-    alone, as the in-build simulations do."""
+    """The scorer's default batch dataset (``_post_export_dataset``) asks
+    ``_dataset_from_frame`` for the release year through the last year the
+    pass's keys read, not for policyengine-us's projection to its last CPI-U
+    year."""
     calls: list[dict[str, object]] = []
 
     def recording_dataset_from_frame(frame, **kwargs):
@@ -2164,10 +2165,100 @@ def test_scorer_dataset_keeps_the_engine_projection(
         microsimulation_cls=_fake_engine(_EngineLog()),
         load_frame=lambda path, *, expected_sha256: _nested_frame(),
     )
-    first_batch = scorer._batches()[0]
+    keys = (("income_tax", builder.PERIOD, None), ("income_tax", 2026, None))
 
-    assert scorer._dataset_from_frame(first_batch) is first_batch
-    assert calls == [{"assert_no_formula_owned_columns": False}]
+    scorer._score(keys, label="fixture pass through 2026")
+
+    assert (
+        calls
+        == [{"assert_no_formula_owned_columns": False, "through_year": 2026}]
+        * scorer.n_batches
+    )
+    scorer.close()
+
+
+def test_each_pass_builds_its_batch_datasets_through_its_last_key_year(
+    builder, tmp_path
+) -> None:
+    """Each pass builds every batch's dataset through the last year its keys
+    read, and never before PERIOD (6.2 · 2): the serial scorer's baseline and
+    reform passes and a pool worker's reform pass alike. So no batch dataset
+    holds a year after its pass's last key year."""
+    from microcosm.build.us_runtime.post_export_pool import (
+        PostExportPass,
+        PostExportUnit,
+    )
+    from test_support.microcosm_build.us_post_export_pool import (
+        FakeMicrosimulation,
+        build_fake_reform,
+    )
+
+    received: list[object] = []
+
+    def recording_dataset(batch_frame, **options):
+        received.append(options.get("through_year"))
+        return batch_frame
+
+    scorer = builder._HouseholdBatchedPostExportScorer(
+        _written_h5(tmp_path),
+        maximum_microsim_batch_size=3,
+        microsimulation_cls=FakeMicrosimulation,
+        dataset_from_frame=recording_dataset,
+        load_frame=lambda path, *, expected_sha256: _nested_frame(),
+    )
+    n_batches = scorer.n_batches
+    assert n_batches == 3
+    through_2027 = (
+        ("income_tax", builder.PERIOD, None),
+        ("income_tax", 2027, "household"),
+    )
+    period_alone = (("income_tax", builder.PERIOD, None),)
+    reform = ParameterChangesReform(
+        {"gov.irs.deductions.standard.amount.SINGLE": {"2026-01-01": 0}}
+    )
+    reform_system = FakeMicrosimulation.default_tax_benefit_system(
+        reform=build_fake_reform(reform)
+    )
+
+    passes = (
+        ("baseline through 2027", through_2027, None, 2027),
+        ("baseline in PERIOD alone", period_alone, None, builder.PERIOD),
+        ("reform through 2027", through_2027, reform_system, 2027),
+        ("reform in PERIOD alone", period_alone, reform_system, builder.PERIOD),
+    )
+    for label, keys, system, last_year in passes:
+        received.clear()
+        scorer._score(keys, label=label, reform_system=system)
+        assert received == [last_year] * n_batches, label
+
+    worker = builder._PostExportWorker(
+        scorer._batches().files,
+        n_batches,
+        FakeMicrosimulation,
+        recording_dataset,
+        build_fake_reform,
+    )
+    unit = PostExportUnit(
+        consumer="fixture",
+        reformed_simulation=0,
+        reform=reform,
+        passes=(
+            PostExportPass(label="worker reform through 2027", keys=through_2027),
+            PostExportPass(label="worker reform in PERIOD alone", keys=period_alone),
+        ),
+        batch_start=1,
+        batch_stop=n_batches,
+        n_batches=n_batches,
+    )
+    received.clear()
+    result = worker.score(unit)
+
+    assert all(
+        not isinstance(outcome, builder.PostExportUnitFailure)
+        for outcome in result.outcomes
+    ), result.outcomes
+    assert received == [2027] * (n_batches - 1) + [builder.PERIOD] * (n_batches - 1)
+    scorer.close()
 
 
 # ---------------------------------------------------------------------------
