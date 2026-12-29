@@ -1104,10 +1104,12 @@ stops certification.
     holds, the seconds held, the lowest free-memory reading and the units
     sent while held.
   - Certification prints the plan: the workers, the batch size, P and W and
-    where each came from, the planned peak beside the budget, and each
-    worker's cap. Both manifests
+    where each came from, the planned peak beside the budget, the
+    comparison's two figures and its planned peak with the same number of
+    workers beside the budget, and each worker's cap. Both manifests
     hold the same in certification's resource plan
-    (`resource_plan.certification.post_export_workers`, with the machine,
+    (`resource_plan.certification.post_export_workers`, whose `comparison`
+    block holds the comparison's two figures, with the machine,
     the budget and the core limit beside it, tracker task 1.8 · 4), and the
     `execution` record holds what the pool did. `tools/probe_us_post_export.py`
     reads the same setting the same way, with W for its `--batch-size`, and
@@ -1255,7 +1257,7 @@ stops certification.
     | 128 GiB, 18 cores | 16 | 17 | 17 |
     | 128 GiB, 32 cores | 16 | 22 | 19 |
 
-    A build made before the planner left room for the comparison
+    A build made before the planner counted the comparison's two processes
     (microcosm#2355) is certified at its own commit, whose planner counts
     only the certifying process beside the workers: set
     `MICROCOSM_POST_EXPORT_WORKERS` as that commit's copy of this rule says.

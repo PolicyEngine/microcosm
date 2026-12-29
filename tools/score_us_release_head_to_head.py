@@ -2285,8 +2285,8 @@ def score_loaded_artifact(
     if parallel_chunks is not None:
         # The workers read the slices from their files, so this process
         # keeps no frame of the build while they score. US certification's
-        # plan leaves room for this process and the certifying process
-        # together beside the workers (microcosm#2355).
+        # plan counts this process and the certifying process together
+        # beside the workers (microcosm#2355).
         del artifact, base_frame
     try:
         for chunk_index, (start, stop) in enumerate(chunk_ranges):

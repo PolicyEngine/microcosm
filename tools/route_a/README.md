@@ -759,10 +759,13 @@ At 2,000-household batches and the default memory budget:
 
 Each worker's cap is (memory budget − the larger of the certifying process's
 planned peak and the comparison's two processes' 10.5 GiB) ÷ workers, at least
-the larger of one worker's planned peak and the comparison's 5.3 GiB, so the
-comparison's two processes and the workers' caps together come to the memory
-budget, the supervisor's limit for the stage, whatever the worker count the
-planner chooses. A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
+the larger of one worker's planned peak and the comparison's 5.3 GiB. Above
+that minimum, the comparison's two processes and the workers' caps together
+come to no more than the memory budget, the supervisor's limit for the stage.
+At the minimum they can come to more: with one worker on a 16 or 18 GiB
+machine, 10.5 + 5.3 = 15.8 GiB against budgets of 12 and 13.5 GiB, and the
+plan's printed line gives the comparison's planned peak as above the budget.
+A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
 fits plans past it, and a certifying process that grows past its planned peak
 while the workers near their caps can pass the budget; the supervisor
 then stops the stage. The certifying process's measured peak covers its

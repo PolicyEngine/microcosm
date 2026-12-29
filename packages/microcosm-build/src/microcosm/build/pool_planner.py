@@ -37,16 +37,6 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
   left between its workers. For a stage with comparison figures, the cap is
   ``max(W', min(budget - P, budget - C) / workers)``, for the planner's count
   and for a count set by hand.
-
-Post-export scoring's plan leaves room for certification's comparison with
-the national release (microcosm#2355), which runs later in the same command
-on that plan's pool settings, beside two large processes: the certifying
-process and the scoring tool's own. Its comparison figures
-(:attr:`PooledStage.comparison_processes_peak_bytes` and
-:attr:`PooledStage.comparison_worker_peak_bytes`) are measured figures
-planned :data:`MARGIN` above them, and for the worker an estimate for Linux
-that no run measured, planned as it is. One post-export worker's planned
-peak stays W, for the plan's peak and the pool's free-memory wait.
 - Each worker inherits the parent's thread variables (tracker decision
   1.4 · 6, part 5), so it scores with the parent's thread counts. Fewer
   threads per worker can change scored values: in Linux containers on
@@ -55,6 +45,19 @@ peak stays W, for the plan's peak and the pool's free-memory wait.
   on x86_64 (emulated on an arm64 Mac; on arm64 every case matched) for
   vectors of 50,000 entries or more, and Anthony's decision of
   5 December keeps inheritance in that case.
+
+Post-export scoring's plan leaves room for certification's comparison with
+the national release (microcosm#2355), which runs later in the same command
+on that plan's pool settings, beside two large processes: the certifying
+process and the scoring tool's own. Its comparison figures
+(:attr:`PooledStage.comparison_processes_peak_bytes` and
+:attr:`PooledStage.comparison_worker_peak_bytes`) are measured figures
+planned :data:`MARGIN` above them, and for the worker an estimate for Linux
+that no run measured, planned as it is. Where the budget less C has no
+room for one worker, the planner's count is still one, and the plan's line
+gives the comparison's planned peak as above the budget. One post-export
+worker's planned peak stays W, for the plan's peak and the pool's
+free-memory wait.
 
 The plan is run metadata (decision 1.1 · 1): :meth:`PooledStagePlan.record`
 goes in the run's resource plan (tracker task 1.8 · 4).
@@ -118,7 +121,7 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 if TYPE_CHECKING:
     from microcosm.build.host_resources import ResourceBudget
@@ -420,7 +423,8 @@ class PooledStage:
 #: same command on this plan's pool settings (``_comparison_worker_options``
 #: in ``tools/build_us_fiscal_refresh_release.py``), beside two large
 #: processes, the certifying process and the scoring tool's own, so the plan
-#: leaves room for them (microcosm#2355). Both comparison figures come from
+#: counts them beside its workers (microcosm#2355). Both comparison figures
+#: come from
 #: 2,000-household batches, and each GiB figure is written out to the nearest
 #: byte:
 #:
@@ -441,8 +445,9 @@ class PooledStage:
 #:
 #: A sparse build's certification, which Route A runs, is planned with these
 #: figures too: no run has measured its own. A sparse build's certification
-#: must not replace them, since the cost model keeps no entry by household
-#: count and would plan a dense build's certification with its figures.
+#: must not replace them: these two constants plan every certification,
+#: dense or sparse, so figures from a smaller sparse build would plan a dense
+#: build's comparison with too little room.
 POST_EXPORT_SCORING: Final = PooledStage(
     name="post_export_scoring",
     pipeline="us_fiscal_refresh",
@@ -852,17 +857,29 @@ def _planned_peak(
     return PlannedPeak(bytes=interim_bytes, source=INTERIM, reason=reason)
 
 
+class _ComparisonFigures(NamedTuple):
+    """The comparison's figures a plan uses (microcosm#2355)."""
+
+    #: Its two large processes' planned peak together (C).
+    processes_peak_bytes: int
+    #: The worker figure for the count and the caps (W'): the larger of the
+    #: stage's planned worker peak and the comparison's own worker figure.
+    worker_peak_bytes: int
+
+
 def _comparison_figures(
     stage: PooledStage, worker: PlannedPeak
-) -> tuple[int, int] | None:
-    """The comparison's figures a plan of ``stage`` uses, as (its processes'
-    planned peak, the worker figure for the count and the caps: the larger
-    of ``worker`` and its own); ``None`` for a stage without them."""
+) -> _ComparisonFigures | None:
+    """The comparison's figures a plan of ``stage`` with planned worker peak
+    ``worker`` uses; ``None`` for a stage without them."""
     processes = stage.comparison_processes_peak_bytes
     comparison_worker = stage.comparison_worker_peak_bytes
     if processes is None or comparison_worker is None:
         return None
-    return processes, max(worker.bytes, comparison_worker)
+    return _ComparisonFigures(
+        processes_peak_bytes=processes,
+        worker_peak_bytes=max(worker.bytes, comparison_worker),
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1031,11 +1048,7 @@ class PooledStagePlan:
         }
         comparison = _comparison_figures(self.stage, self.worker_peak)
         if comparison is not None and not self.serial:
-            processes, worker = comparison
-            record["comparison"] = {
-                "processes_peak_bytes": processes,
-                "worker_peak_bytes": worker,
-            }
+            record["comparison"] = comparison._asdict()
         record["figures"] = {
             "margin": str(MARGIN),
             "sample_fraction": self.sample_fraction,
@@ -1107,19 +1120,23 @@ class PooledStagePlan:
         )
 
     def _comparison_text(self) -> str:
-        """The sentence on the room left for certification's comparison,
-        with a leading space; empty for a stage without comparison figures."""
+        """The sentence on certification's comparison with the national
+        release, which runs the same number of workers, with a leading space;
+        empty for a stage without comparison figures. It names certification,
+        since the export probe plans the same way but runs no comparison."""
         comparison = _comparison_figures(self.stage, self.worker_peak)
         if comparison is None or self.workers is None:
             return ""
-        processes, worker = comparison
-        peak = processes + self.workers * worker
+        peak = comparison.processes_peak_bytes + (
+            self.workers * comparison.worker_peak_bytes
+        )
         against = "above" if peak > self.budget_bytes else "within"
         return (
-            " It leaves room for the comparison with the national release, "
-            "which runs these workers beside its two large processes: "
-            f"{_gib(processes)} for them and {_gib(worker)} per worker, planned "
-            f"peak {_gib(peak)}, {against} the budget."
+            " Certification's comparison with the national release runs the "
+            "same number of workers beside its two large processes, planned at "
+            f"{_gib(comparison.processes_peak_bytes)} for those processes and "
+            f"{_gib(comparison.worker_peak_bytes)} per worker: a peak of "
+            f"{_gib(peak)}, {against} the budget."
         )
 
     def _hold_text(self) -> str:
@@ -1240,8 +1257,8 @@ def plan_pooled_stage(
     entry of ``maximum_batch_size``'s batch band at ``sample_fraction``, then
     the full-size entry, then the stage's interim figures, figure by figure.
     ``environment`` gives the stage's setting. For a stage with comparison
-    figures, the count and each worker's cap also leave room for the
-    comparison's two processes, as the module's docstring says.
+    figures, the count and each worker's cap also count the comparison's two
+    processes, as the module's docstring says.
 
     Raises:
         PoolPlanError: For a setting that is not one, a model entry for the
@@ -1298,26 +1315,31 @@ def plan_pooled_stage(
             **common,
         )
     room = int(budget.memory_budget_bytes) - parent.bytes
-    # The room the workers share and the least each is capped at: beside this
-    # process, and, for a stage with comparison figures, also beside the
-    # comparison's two processes at the larger worker figure.
-    shared_room, smallest_cap = room, worker.bytes
+    # The room the workers share, the least each is capped at, and the most
+    # the planner's count may be: beside this process, and, for a stage with
+    # comparison figures, also beside the comparison's two processes at the
+    # larger worker figure (microcosm#2355).
     comparison = _comparison_figures(stage, worker)
-    if comparison is not None:
-        processes, comparison_worker = comparison
-        comparison_room = int(budget.memory_budget_bytes) - processes
+    if comparison is None:
+        shared_room, smallest_cap, comparison_limit = room, worker.bytes, None
+    else:
+        comparison_room = int(budget.memory_budget_bytes) - (
+            comparison.processes_peak_bytes
+        )
         shared_room = min(room, comparison_room)
-        smallest_cap = comparison_worker
+        smallest_cap = comparison.worker_peak_bytes
+        # At least one: with no room for one worker beside the comparison's
+        # processes, the stage still runs one, and its line says so.
+        comparison_limit = max(
+            1, max(comparison_room, 0) // comparison.worker_peak_bytes
+        )
     if requested is None:
         memory_term = room // worker.bytes if room > 0 else 0
         if memory_term < 1:
             raise PoolPlanError(_refusal(stage, budget, parent, worker))
         workers = min(max(1, int(budget.cores) - 1), memory_term)
-        if comparison is not None:
-            # Held to the comparison's workers that fit beside its two
-            # processes, and at least one: with no room for one there, the
-            # stage still runs one worker (microcosm#2355).
-            workers = min(workers, max(1, max(comparison_room, 0) // comparison_worker))
+        if comparison_limit is not None:
+            workers = min(workers, comparison_limit)
         chosen_by = PLANNER
     else:
         assert isinstance(requested, int)
