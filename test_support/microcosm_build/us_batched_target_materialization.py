@@ -386,12 +386,10 @@ def _install_fake_engine(
     def fake_dataset_from_frame(
         frame_arg,
         *,
-        zero_variables=(),
-        system=None,
         assert_no_formula_owned_columns=True,
         period_only=False,
     ):
-        return {"frame": frame_arg, "zero_variables": tuple(zero_variables)}
+        return {"frame": frame_arg}
 
     def fake_moved_behavioral_response_parameters(
         reform_system, baseline_system, period
@@ -415,11 +413,6 @@ def _install_fake_engine(
         builder,
         "_moved_behavioral_response_parameters",
         fake_moved_behavioral_response_parameters,
-    )
-    monkeypatch.setattr(
-        builder,
-        "_make_zero_variable_reform",
-        lambda system, variable_name: variable_name,
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", reform_specs)
     monkeypatch.setattr(
