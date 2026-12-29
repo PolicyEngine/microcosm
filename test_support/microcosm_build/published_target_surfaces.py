@@ -4,9 +4,9 @@
 ``target_surface`` block of every national ``calibration_diagnostics.json``
 published to the Hugging Face dataset ``policyengine/populace-us``; its
 ``.provenance.json`` sidecar names each source file and its SHA-256, and the
-fixture's own SHA-256. The release tool and the exact-k launcher read these
-blocks from an earlier release's diagnostics file, so their tests use them to
-show that published files still compare by target names and values.
+fixture's own SHA-256. An exact-k build's config records the target name and
+value hashes of such a block, so the release tool's tests use them to show
+that published hashes still pass its exact-k check.
 """
 
 from __future__ import annotations

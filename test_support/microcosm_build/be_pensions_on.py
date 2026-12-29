@@ -20,10 +20,13 @@ import functools
 import itertools
 import json
 from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import pandas as pd
 
+from microcosm.build.transport.cli import prepare_create_outputs
 from microcosm.build.transport.compose import (
     TransportGraphConfig,
     compose_transport_graph,
@@ -32,12 +35,21 @@ from microcosm.build.transport.compose import (
 from microcosm.build.transport.registry import register_transport_population_kernels
 from microcosm.build.transport.target_kernels import CALIBRATION_PREPARE
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
-from microcosm.graph import KernelRegistry, Owned, Population
+from microcosm.graph import KernelRegistry, Population
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.executor import _project_context
 from test_support.microcosm_build.be_jobs_on import _fact, jobs_on_documents
 from test_support.microcosm_build.be_pay_off import serve
 from test_support.microcosm_build.be_unemployment_on import unemployment_on_documents
+from test_support.microcosm_build.transport_create_nz_baseline import (
+    add_job_search_columns,
+)
+from test_support.microcosm_build.transport_population import (
+    digest,
+    donor_pin,
+    write_population_sources,
+)
+from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
 
@@ -411,7 +423,7 @@ def spec_with(changed, made):
     """The real spec with these documents, and rates for the takeup programs."""
     spec = load_transport_spec("be")
     documents = {
-        **{name: value for name, value in changed.items() if name != "donor_profile"},
+        **changed,
         **{name.removesuffix(".json"): value for name, value in made.items()},
     }
     programs = builder.read("receipt_contract")["receipts"]["programs"]
@@ -428,49 +440,75 @@ def spec_with(changed, made):
     return spec
 
 
+def _donor_tables(tables):
+    """The six-person donor with a pension and all the inputs Belgium reads."""
+    add_job_search_columns(tables)
+    person = tables["person"]
+    # Belgium refuses the toy donor's blank school answers.
+    person["A_ENRLW"] = person["A_ENRLW"].fillna(2)
+    person["A_FTPT"] = person["A_FTPT"].fillna(0)
+    person["is_disabled"] = False
+    person.loc[0, "age"] = 70
+    person["SS_VAL"] = [900, 0, 0, 0, 0, 0]
+    person["RESNSS1"] = [1, 0, 0, 0, 0, 0]
+    person["RESNSS2"] = 0
+    for column in (
+        "self_employment_income_before_lsr",
+        "sstb_self_employment_income_before_lsr",
+        "farm_operations_income",
+        "qualified_dividend_income",
+        "non_qualified_dividend_income",
+        "rental_income",
+        "long_term_capital_gains_before_response",
+        "short_term_capital_gains",
+        "taxable_private_pension_income",
+        "tax_exempt_private_pension_income",
+        "real_estate_taxes",
+    ):
+        person[column] = 0.0
+
+
+def _create_outputs(spec, root):
+    """Probe Belgium's CREATE on the synthetic donor and the FPB mass fixture."""
+    donor = write_population_sources(
+        root, edit_tables=_donor_tables, time_period=2024
+    ).donor
+    fixtures = paths_for("microcosm-build").tests / "fixtures"
+    pin = donor_pin(donor)
+    # Only the probe reads these bytes. The composed graph keeps its original pins.
+    resources, hashes = dict(spec["resources"]), dict(spec["resource_hashes"])
+    del resources["chronicle_feed"], hashes["chronicle_feed"]
+    changed = ("donor_profile", "transport_inputs", "source_stages")
+    for name in changed:
+        resources[name] = copy.deepcopy(resources[name])
+    resources["donor_profile"]["donor_sha256"] = pin["sha256"]
+    for artifact in (
+        resources["transport_inputs"]["donor"],
+        resources["source_stages"]["stages"][0]["artifacts"][0],
+    ):
+        artifact.update(sha256=pin["sha256"], size_bytes=pin["size"])
+    for name in changed:
+        hashes[name] = digest(resources[name])
+    return prepare_create_outputs(
+        {**spec, "resources": resources, "resource_hashes": hashes},
+        {
+            builder.DONOR: donor,
+            builder.FACTS: fixtures / "be_fpb_t07_total_population_2025_2026.jsonl",
+        },
+    )
+
+
 def compose(changed, made):
     """Compose the real spec with these documents, and its shared activation check."""
     spec = spec_with(changed, made)
-    nodes = spec["resources"]["transport_graph"]["nodes"]
-    written = {
-        (item["entity"], item["column"])
-        for row in nodes
-        for item in row.get("outputs", ())
-        if not item.get("rewrite")
-    }
-    read = {
-        (item["entity"], column)
-        for row in nodes
-        for item in row.get("inputs", ())
-        for column in item["columns"]
-    }
-    dtypes = {
-        "age": "int64",
-        "sex": "string",
-        "education_enrollment": "string",
-        "has_disability": "bool",
-        "partner_person_id": "Int64",
-        "parent_1_person_id": "Int64",
-        "parent_2_person_id": "Int64",
-        "source_household_id": "string",
-        "family_benefit_unit_head_person_id": "int64",
-        "labour_force_status": "string",
-        "weeks_looking_for_work": "int64",
-        "enrolled_full_time": "bool",
-        "us_pension_record": "string",
-    }
-    created = sorted(read - written)
-    assert ("person", "us_pension_record") in created
-    assert ("person", "us_pension_rank") in created
+    with TemporaryDirectory() as temporary:
+        outputs = _create_outputs(spec, Path(temporary))
     bindings = spec["resources"]["axiom_rules_bindings"]["bindings"]
     return compose_transport_graph(
         spec,
         TransportGraphConfig(
             engine_refs={row["id"]: f"test:{row['id']}" for row in bindings},
-            create_outputs=tuple(
-                Owned(entity, column, dtypes.get(column, "float64"))
-                for entity, column in created
-            ),
+            create_outputs=outputs,
         ),
     )
 

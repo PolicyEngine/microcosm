@@ -481,7 +481,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#2285 moves it again: the package declares
             # us/qrf_tail_reviewed_exclusions.json, and removing the relaxed SSI
             # fences changes ssi_take_up's attested bytes; no draw changes.
-            "spec_sha256": "8cc98812abc08adc7136ea379dad10d5a8bcf9d464d847e154aeff30bd7ea75e",
+            # 2.1 · 5 moves it again: the exact-k build's selection no longer
+            # lists the incumbent diagnostics file among its required inputs.
+            "spec_sha256": "a4db98aa156b18c0653bc149302e8c6b7e21ea3eb6a02a4b07f5306e7b2d138d",
         },
     }
 

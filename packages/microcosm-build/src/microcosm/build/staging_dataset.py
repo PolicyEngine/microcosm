@@ -26,6 +26,10 @@ the build waits until the collector accepts them
 (``collector_submissions.follow_collector_submissions``), since an emitter
 that is closing starts no new submission.
 
+Every bundle's ``staged_manifest.json`` records when it expires
+(``expires_at``, ``STAGED_BUNDLE_RETENTION`` after it was staged); the daily
+cleanup job (:mod:`microcosm.build.staged_bundle_cleanup`) deletes it then.
+
 The module knows nothing about a country's manifest beyond the ``outputs``
 mapping shape ``{name: {"path", "sha256", "bytes"}}``; callers pass the manifest
 filename and any summary fields. A build folder of any release is bundled
@@ -48,6 +52,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal, TypedDict, cast, get_args
 
@@ -80,7 +85,12 @@ from microcosm.build.collector_submissions import (
     COLLECTOR_SUBMISSION_WAIT_SECONDS,
     follow_collector_submissions,
 )
-from microcosm.build.staging_storage import HuggingFaceDatasetStorage
+from microcosm.build.staging_storage import (
+    STAGED_BUNDLE_INVENTORY,
+    STAGED_BUNDLE_PREFIX,
+    UTC_TIME_FORMAT,
+    HuggingFaceDatasetStorage,
+)
 from microcosm.build.telemetry_emitter import BundleEmitter, emitter_problem
 
 __all__ = [
@@ -91,6 +101,7 @@ __all__ = [
     "RESTAGE_WAIT_SECONDS",
     "RETRYING_ERROR_CODES",
     "SHA256SUMS_FILENAME",
+    "STAGED_BUNDLE_RETENTION",
     "STAGED_DATASET_CONTRACT_VERSION",
     "STAGED_DATASET_WAIT_SECONDS",
     "STAGED_MANIFEST_FILENAME",
@@ -117,6 +128,7 @@ __all__ = [
     "resume_hand_over",
     "sha256_file",
     "stage_bundle",
+    "staged_bundle_expiry",
     "validate_staged_dataset_delivery",
     "write_access_problem",
     "write_sidecars",
@@ -124,9 +136,13 @@ __all__ = [
 
 STAGED_DATASET_CONTRACT_VERSION = 1
 STAGED_MANIFEST_SCHEMA = "microcosm.staged-dataset.manifest"
-STAGED_MANIFEST_FILENAME = "staged_manifest.json"
+STAGED_MANIFEST_FILENAME = STAGED_BUNDLE_INVENTORY
 SHA256SUMS_FILENAME = "sha256sums.txt"
-DEFAULT_STAGED_DATASET_PREFIX = "staged"
+DEFAULT_STAGED_DATASET_PREFIX = STAGED_BUNDLE_PREFIX
+#: How long a staged bundle is kept, passed or failed: its staged manifest's
+#: ``expires_at`` is this long after it was staged, and the daily cleanup job
+#: deletes it once that time has passed.
+STAGED_BUNDLE_RETENTION: Final = timedelta(days=30)
 #: How long a build waits, after handing its bundle to the emitter, for the
 #: emitter's first upload attempt to finish. It bounds only a hand-over that
 #: never settles: an attempt that hangs, or never starts because another
@@ -291,6 +307,23 @@ def sha256_file(path: Path | str) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def staged_bundle_expiry(staged_at: datetime) -> str:
+    """When a bundle staged at ``staged_at`` expires, as ``YYYY-MM-DDTHH:MM:SSZ``.
+
+    ``STAGED_BUNDLE_RETENTION`` later, in UTC, to the second (any fraction is
+    dropped). ``staged_at`` may be in any time zone, but must name one.
+
+    Raises:
+        ValueError: If ``staged_at`` names no time zone.
+    """
+
+    if staged_at.tzinfo is None or staged_at.utcoffset() is None:
+        raise ValueError("staged_at must carry its time zone.")
+    return (
+        (staged_at + STAGED_BUNDLE_RETENTION).astimezone(UTC).strftime(UTC_TIME_FORMAT)
+    )
 
 
 def _safe_identifier(value: object, label: str) -> str:
@@ -648,10 +681,16 @@ class StagedDatasetBundle:
         self,
         *,
         repository: str | None,
+        staged_at: datetime,
         prefix: str = DEFAULT_STAGED_DATASET_PREFIX,
         telemetry: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """The self-describing inventory written beside the bundle."""
+        """The self-describing inventory written beside the bundle.
+
+        ``expires_at`` is when the bundle staged at ``staged_at`` expires
+        (:func:`staged_bundle_expiry`). The field was added to schema version
+        1, whose readers accept it.
+        """
 
         return {
             "schema_name": STAGED_MANIFEST_SCHEMA,
@@ -659,6 +698,7 @@ class StagedDatasetBundle:
             "run_id": self.run_id,
             "repository": repository,
             "prefix": self.remote_prefix(prefix),
+            "expires_at": staged_bundle_expiry(staged_at),
             "manifest": {
                 "name": self.manifest_name,
                 "sha256": self.manifest_sha256,
@@ -676,13 +716,15 @@ def write_sidecars(
     repository: str | None,
     prefix: str = DEFAULT_STAGED_DATASET_PREFIX,
     telemetry: Mapping[str, Any] | None = None,
+    staged_at: datetime | None = None,
 ) -> tuple[Path, Path]:
     """Write ``staged_manifest.json`` then ``sha256sums.txt`` into the sidecar dir.
 
     The sidecar dir is the bundle's ``sidecar_dir``: the run dir for a
     bundle read from a build's ``outputs``, created if missing. The sums file
     lists every output, the manifest as it will be uploaded, and the staged
-    manifest, so a fetched bundle verifies itself.
+    manifest, so a fetched bundle verifies itself. The staged manifest's
+    expiry counts from ``staged_at``, else from now.
     """
 
     bundle.sidecar_dir.mkdir(parents=True, exist_ok=True)
@@ -690,7 +732,10 @@ def write_sidecars(
     staged_manifest_path.write_bytes(
         _json_bytes(
             bundle.staged_manifest(
-                repository=repository, prefix=prefix, telemetry=telemetry
+                repository=repository,
+                staged_at=datetime.now(UTC) if staged_at is None else staged_at,
+                prefix=prefix,
+                telemetry=telemetry,
             )
         )
     )
