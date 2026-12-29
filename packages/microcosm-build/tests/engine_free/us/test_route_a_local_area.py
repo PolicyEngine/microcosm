@@ -203,6 +203,8 @@ elif command == "microcosm-stage-release-build":
         sys.exit(1)
     held.parent.mkdir(exist_ok=True)
     held.write_text(digest)
+    if build_of(release_dir) in settings["failing_after_staging"]:
+        sys.exit(f"the fixture fails the staging of {build_of(release_dir)} after staging it")
     print(json.dumps({"mode": "staged", "run_id": run_id}))
 elif command == "microcosm-publish-release-build":
     build = build_of(arguments[0])
@@ -310,6 +312,7 @@ def _local_area_run(
     promotion_checks: str = "enforce",
     verify_without_report: tuple[str, ...] = (),
     failing_after_listing: tuple[str, ...] = (),
+    failing_after_staging: tuple[str, ...] = (),
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the end of the sparse release (tracker task 3.1 ·
     5) to its end, with the driver's own stage commands, token wrapper and
@@ -396,6 +399,7 @@ def _local_area_run(
                 "failing_uploads": list(failing_uploads),
                 "verify_without_report": list(verify_without_report),
                 "failing_after_listing": list(failing_after_listing),
+                "failing_after_staging": list(failing_after_staging),
             }
         )
     )
@@ -2061,3 +2065,27 @@ def test_a_verify_again_that_wrote_no_new_report_is_not_accepted(
     assert third.returncode == 5, _output(third)
     assert _stages(root) == ["local-verify", "local-stage-bundle", "local-upload"]
     assert _hand_off(root)["local_area"]["made_current"] is False
+
+
+def test_a_bundle_staged_by_a_failed_stage_does_not_stop_a_build_verified_again(
+    tmp_path: Path,
+) -> None:
+    """A local-stage-bundle that staged the bundle and then failed, as one
+    stopped after its upload does, is not kept, yet the package's run holds
+    the earlier report's bundle. A rerun that verifies the build again
+    stages the new report under its verification's own run ID, read from
+    what the staging repository holds, as the sparse build's stage-bundle
+    does; the package's run would refuse it on every rerun."""
+    first, root, _ = _local_area_run(tmp_path, failing_after_staging=(_LOCAL_BUILD,))
+    assert first.returncode == 1, _output(first)
+    assert "local-stage-bundle did not stage" in (root / "ROUTE_A_FAILED").read_text()
+    package_run_id = _hand_off(root)["local_area"]["staged_run_id"]
+    _fail_the_promotion_group_in_the_local_part(root)
+    again, root, calls = _local_area_run(tmp_path)
+    assert again.returncode == 5, _output(again)
+    [stage] = _calls_of(calls, "microcosm-stage-release-build")
+    assert _option(stage["argv"], "--run-id") == f"{_LOCAL_BUILD}-v-fixture"
+    assert _option(stage["argv"], "--run-id") != package_run_id
+    local_area = _hand_off(root)["local_area"]
+    assert local_area["staged_run_id"] == f"{_LOCAL_BUILD}-v-fixture"
+    assert local_area["made_current"] is False
