@@ -830,7 +830,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     # The build folder; the stand-in writes its state.
     _build_state(container.work, commit, "t", {})
     started = time.monotonic()
-    code, told = _ended(module.cut(commit, "t", []))
+    code, told = _ended(module.cut(commit, "t", ["--checks", "promotion=skip"]))
     assert code == 75
     assert time.monotonic() - started < 25
     helper = int((container.checkout / "tools" / "helper.pid").read_text())
@@ -845,7 +845,7 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     launch = (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
         f"tools/modal_uk_cut.py --build national --commit {commit} --label t "
-        "--run --retry-spine"
+        "--run --checks promotion=skip --retry-spine"
     )
     assert _the_launch_line(printed).strip() == launch
     # The launch's own machine prints the same text (main).
@@ -931,8 +931,9 @@ def _the_launch_line(text):
         ("reform-validation", None),
         ("certify", None),
         ("stage1", None),
-        ("publish-preflight", None),
-        ("publish", None),
+        ("verify", None),
+        ("stage", None),
+        ("upload", None),
         (None, None),
     ],
 )
@@ -1004,7 +1005,13 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     )
     weights.parent.mkdir(parents=True)
     weights.write_bytes(b"")
-    text = _how_to_go_on(module)(tmp_path, commit, "t", build="national")
+    text = _how_to_go_on(module)(
+        tmp_path,
+        commit,
+        "t",
+        build="national",
+        given_options=("--checks", "promotion=skip"),
+    )
     listed = [str(path.relative_to(tmp_path)) for path in (paths.release_dir, weights)]
     for listed_path in listed:
         assert listed_path in text
@@ -1013,7 +1020,8 @@ def test_a_certification_stopped_in_its_assembly_names_the_files_to_move(
     assert text.index(launch_line) > max(text.index(entry) for entry in listed)
     assert launch_line.strip() == (
         "MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach "
-        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run"
+        f"tools/modal_uk_cut.py --build national --commit {commit} --label t --run "
+        "--checks promotion=skip"
     )
 
 
@@ -2218,3 +2226,36 @@ def test_chronicle_planning_contacts_no_modal_service(monkeypatch, capsys):
     summary = module.plan()
     assert summary["chronicle_commit"] == module.PIN["source_commit"]
     assert stub.mock_calls == []
+
+
+def test_checks_reach_the_driver_and_publish_is_refused(monkeypatch, tmp_path):
+    """The build gets the launch's ``--checks`` and always
+    ``--require-collector-record``: a container's event queue file goes with
+    the container, so a current build the collector has no record of must
+    stop the run. ``--publish`` is refused by name, before the launch checks
+    anything else, since every finished build uploads. The launch passing
+    ``--checks`` on, and refusing ``--publish`` for each build, are
+    ``test_the_checks_reach_the_national_build_too`` and
+    ``test_publish_is_refused_before_anything_starts``."""
+
+    monkeypatch.setenv("HF_TOKEN", "hf-test")
+    module, _ = _load_app(monkeypatch)
+    container = _container(monkeypatch, tmp_path, module, RECORDING_BUILD)
+    code, _ = _ended(
+        module.cut("a" * 40, "t", ["--checks", "promotion=skip", "--retry-national"])
+    )
+    assert code == 0
+    argv = container.recorded_build()["argv"]
+    assert argv[argv.index("--checks") + 1 :][:1] == ["promotion=skip"]
+    assert "--require-collector-record" in argv
+    assert "--publish" not in argv
+    assert argv[-1] == "--retry-national"
+
+    # Without --run or the opt-in, the refusal still names --publish.
+    with pytest.raises(SystemExit) as refused:
+        _launch(module, "a" * 40, "t", build="national", publish=True)
+    assert "--publish is refused" in str(refused.value.code)
+    assert "--publish" not in module.launch_command("a" * 40, "t", build="national")
+    assert module.launch_command(
+        "a" * 40, "t", build="national", options=["--checks", "promotion=skip"]
+    ).endswith("--run --checks promotion=skip")

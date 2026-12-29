@@ -3286,6 +3286,53 @@ def test_release_artifact_role_keeps_the_general_roles(
     assert contract.release_artifact_role(key, kind) == role
 
 
+@pytest.mark.parametrize(
+    ("key", "path", "role"),
+    [
+        ("orrery_schema", "graph.schema.json", "orrery_schema"),
+        ("orrery_execution_overlay", "graph.execution.json", "execution_overlay"),
+        (f"orrery_upstream_{'a' * 64}", f"upstream-{'a' * 64}.json", "orrery_upstream"),
+    ],
+)
+def test_an_orrery_input_takes_the_emitter_s_role_for_its_file(
+    key: str, path: str, role: str
+) -> None:
+    """Tracker task 3.1 · 6: a build's Orrery input takes the role a staged
+    bundle gives its file, by the file's bare name, so that several upstream
+    files can each be ``orrery_upstream``."""
+    assert (
+        contract.release_artifact_role(key, contract.ORRERY_INPUT_ARTIFACT_KIND, path)
+        == role
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["execution.evidence.json", "upstream-0123.json", "graph.schema.json.gz"]
+)
+def test_an_orrery_input_of_another_file_is_refused(tmp_path: Path, path: str) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    body = b"{}\n"
+    (directory / path).write_bytes(body)
+    release_manifest = directory / "release_manifest.json"
+
+    def add_input(manifest: dict) -> None:
+        manifest["artifacts"]["orrery_evidence"] = {
+            "kind": contract.ORRERY_INPUT_ARTIFACT_KIND,
+            "path": path,
+            "repo_id": "policyengine/populace-uk-private",
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "role": "orrery_schema",
+        }
+
+    _rewrite_document(release_manifest, add_input)
+
+    assert (
+        "release_manifest.json artifact 'orrery_evidence' is an Orrery input, but "
+        f"its file {path!r} is not graph.schema.json, graph.execution.json or an "
+        "upstream-<sha256>.json file."
+    ) in _uk_national_failures(directory)
+
+
 def _rewrite_document(path: Path, mutate) -> None:
     document = json.loads(path.read_text())
     mutate(document)

@@ -1243,6 +1243,8 @@ def main(
     checks: str = "",
 ) -> None:
     opted_in = os.environ.get(RUN_OPT_IN) == "1"
+    if publish:
+        raise SystemExit(PUBLISH_REFUSED + " Nothing was built.")
     if not run or not opted_in:
         raise SystemExit(
             "modal run is only for a deliberate, paid run: set "
@@ -1256,8 +1258,6 @@ def main(
                 else ""
             )
         )
-    if publish:
-        raise SystemExit(PUBLISH_REFUSED + " Nothing was built.")
     flags = [
         option
         for option, given in (

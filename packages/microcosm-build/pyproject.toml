@@ -30,8 +30,9 @@ dependencies = [
     # emitter release needs no change here. The socket protocol carries its
     # own version, and every emitter release accepts the versions in use.
     # 0.24.0 adds DeleteStagedBundle, which microcosm-delete-expired-bundles
-    # sends.
-    "microcosm-emitter-interface>=0.24.0,<1",
+    # sends; 0.25.0 adds expected_current_build, which every publication and
+    # promotion names.
+    "microcosm-emitter-interface>=0.25.0,<1",
     # The US base command records each loaded BLAS library's thread count in
     # its run configuration. scikit-learn already depends on it; 3.6 reads
     # the scipy-openblas library that numpy 2 wheels bundle.
@@ -65,6 +66,7 @@ microcosm-build-uk = "microcosm.build.uk_runtime.full_build_cli:main"
 microcosm-export-us-l0-refit-h5 = "microcosm.build.us_runtime.l0_refit_export:main"
 # Publishes a release build into its own folder through the emitter.
 microcosm-publish-release-build = "microcosm.build.release_publication:main"
+microcosm-check-release-write-access = "microcosm.build.release_publication:check_write_access_main"
 microcosm-withdraw-release-build = "microcosm.build.release_publication:withdraw_main"
 microcosm-promote-release-build = "microcosm.build.release_publication:promote_main"
 # Stages a verified build folder as one bundle under staged/<run ID>/.

@@ -631,7 +631,7 @@ def _replace_sha(data: dict, role: str, sha256: str) -> None:
             lambda d: _replace_sha(d, "asec_education_2022_zip", "e" * 64),
             "tool pins",
         ),
-        # Options: the registration allows none; its flags are owned.
+        # These flags are owned by the runner.
         (lambda d: d.update(options={"seed": 1}), "not allowlisted"),
         (lambda d: d.update(options={"n_estimators": 64}), "not allowlisted"),
         (lambda d: d.update(options={"checkpoint_dir": "/x"}), "not allowlisted"),
@@ -2745,6 +2745,51 @@ def test_a_hand_off_guard_checks_its_paths_whatever_the_caller_declared(
         assert proc.stdout == "REACHED\n"
         assert "never overwrite a base" not in proc.stderr
     assert _entries(run) == before
+
+
+@pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
+@pytest.mark.parametrize("level", ["rest_of_tax_file", "whole_tax_file"])
+def test_base_gains_level_is_optional_and_restricted(name: str, level: str) -> None:
+    data = registered_plan_data(name, "all")
+    assert "--puf-gains-level" not in plan_lib.planned_argv(plan_lib.parse_plan(data))
+    data["options"] = {"puf_gains_level": level}
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(data))
+    assert _option(argv, "--puf-gains-level") == level
+    data["options"]["puf_gains_level"] = "other"
+    with pytest.raises(plan_lib.PlanError, match="puf_gains_level"):
+        plan_lib.parse_plan(data)
+
+
+@pytest.mark.parametrize("knows_the_flag", [False, True])
+def test_check_refuses_a_base_parser_without_gains_level(
+    app, monkeypatch, tmp_path, knows_the_flag: bool
+) -> None:
+    # A stand-in for the plan's commit, whose base program may predate the
+    # flag. The check runs that commit's own parser on the planned argv.
+    script = tmp_path / plan_lib.TOOLS[base_plan_data()["tool"]].script
+    script.parent.mkdir(parents=True)
+    flag = 'parser.add_argument("--puf-gains-level")' if knows_the_flag else "pass"
+    script.write_text(
+        "import argparse\n\n\n"
+        "def _parse_args(argv):\n"
+        "    parser = argparse.ArgumentParser()\n"
+        f"    {flag}\n"
+        "    known, rest = parser.parse_known_args(argv)\n"
+        '    if "--puf-gains-level" in rest:\n'
+        '        parser.error("unrecognized arguments: --puf-gains-level")\n'
+        "    return known\n"
+    )
+    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
+
+    def check(options):
+        plan = plan_lib.parse_plan(base_plan_data(options=options))
+        argv = plan_lib.planned_argv(plan)
+        return app._parse_check(plan, [sys.executable, *argv[1:]], dict(os.environ))
+
+    assert check({})["returncode"] == 0
+    answer = check({"puf_gains_level": "rest_of_tax_file"})
+    assert answer["returncode"] == (0 if knows_the_flag else 2), answer
+    assert ("--puf-gains-level" in answer["stderr_tail"]) is not knows_the_flag
 
 
 @pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))

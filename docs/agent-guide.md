@@ -473,7 +473,11 @@ publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`, and withdrawing one is
+call to the same command with `--promote`, except that for the four releases
+whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`) the build's verification report decides at
+upload whether the build becomes current, and a promotion needs
+`--forced-reason` where the report does not allow it
+([automatic promotion](automatic-promotion.md)); withdrawing one is
 `microcosm-withdraw-release-build <repository> <release> <build>`, which sets
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
@@ -530,9 +534,12 @@ come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 build's spine, three FRS years at 5 copies of each household, records each
 step's memory and CPU figures, and prints the upload that hands the spine to
 a local-area build elsewhere.
-It needs no signing key, and its `--publish` publishes the build through the
-emitter (`microcosm-publish-release-build`) without making it current. It does
-not complete a cut today: the national step refuses until the degenerate-surface
+It needs no signing key, checks at its start that `HF_TOKEN` can write the
+UK release and staging repositories, and ends every run in verification,
+staging and upload (`microcosm-publish-release-build`, which makes the build
+current when its verification report allows,
+[automatic promotion](automatic-promotion.md)); `--publish` is refused
+(tracker task 3.1 · 6). It does not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
@@ -549,11 +556,11 @@ The versioned Route A driver is `tools/route_a/route_a.sh`; see its
 [runbook](../tools/route_a/README.md) for configuration, preserved admission
 and release gates, and the Modal-base hand-off. Its release stage enables
 staging telemetry by default, obtains the HF credential only in a runtime
-wrapper, and accepts `ROUTE_A_STAGING=0` as the opt-out. It certifies the
-build at the tier `ROUTE_A_CERTIFY_TIER` chooses and looks for it in that
-tier's `releases/<release>/`, runs only
-`microcosm-publish-release-build --preflight-only`, which checks the build
-offline, and leaves publication to Max.
+wrapper, and accepts `ROUTE_A_STAGING=0` as the opt-out. Every run whose
+build mode is not `skip` certifies the build into the national release's
+`releases/microcosm-us-2024-national/`, then verifies, stages and uploads it
+with the builder's own token, which the run checks at its start can write the
+repositories it stages and uploads to (tracker task 3.1 · 6).
 `route_a.sh --sample` builds no base: it draws a household sample of the base
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped

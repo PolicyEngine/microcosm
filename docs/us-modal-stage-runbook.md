@@ -111,7 +111,7 @@ certified national build, see "Certifying a US national build on Modal".
    and asserts `HEAD` equals the commit. It then runs
    `uv sync --all-packages --extra us --frozen` against that tree's own
    `uv.lock` into `/opt/venv`, installs the newest `microcosm-emitter`
-   release (0.17.0 or later, the oldest a build starts) on its own with
+   release (0.25.0 or later, the oldest a build starts) on its own with
    `uv tool install` into `/usr/local/bin`, checks that
    `microcosm-emitter version` runs, and asserts `git status --porcelain` is
    empty. Emitter releases from 0.10.0 on send telemetry to the collector's
@@ -129,7 +129,7 @@ certified national build, see "Certifying a US national build on Modal".
    (`/root/minimum_emitter_version.json`), and the copy reads that one: the
    check, which runs there, reports the install step the image was built
    with. The install step and its
-   `>=0.17.0` floor come from the checkout that launches the app
+   `>=0.25.0` floor come from the checkout that launches the app
    (`image_build_commands`, `image_emitter_requirement`), while the minimum
    the build enforces comes from the commit the plan pins, so a launch can
    combine an older checkout's floor with a newer commit's minimum, or the
@@ -391,8 +391,9 @@ certified national build, see "Certifying a US national build on Modal".
      0.11.9, since #1522 for `microcosm-emitter>=0.13.0`, since #1556 for
      `microcosm-emitter>=0.14.0`, since #1599 for
      `microcosm-emitter>=0.15.0`, since #1608 for
-     `microcosm-emitter>=0.16.0`, and since #1693 for
-     `microcosm-emitter>=0.17.0`, so every image this runner builds has an
+     `microcosm-emitter>=0.16.0`, since #1693 for
+     `microcosm-emitter>=0.17.0`, and since #2356 for
+     `microcosm-emitter>=0.25.0`, so every image this runner builds has an
      emitter that reports a collector origin and has `status`. An image whose install step an
      older checkout built (with `>=0.7.0`, possibly before 0.11.0) is not
      reused: the changed command rebuilds that step, for each commit, at its
@@ -1106,6 +1107,11 @@ The template builds a `legacy` base. The location flags are runner-owned, so
 the tool that a plan names fixes the location rule, and no plan option can
 switch it (microcosm#1047).
 
+On all four base tools, `puf_gains_level` passes `--puf-gains-level` with
+either `rest_of_tax_file` or `whole_tax_file`. Omit it to keep the pinned
+tool's default. The remote check refuses the option if the pinned parser
+lacks that flag.
+
 **The facts file and the crosswalk.** The base draws each household's
 congressional district from the SOI district return counts of
 `base_ledger_facts`. Since microcosm#2014 it reads tax year 2023's district
@@ -1196,7 +1202,9 @@ certified US builds. Route A's `prefetch`,
 in the `policyengine` workspace, and the files they make from the PUF may sit
 on its volumes (see "Data placement"). Each paid launch, its cost cap and its
 placement class still need his go. The yes doesn't cover publishing, the
-`publisher-preflight` stage included. "A US national build on Modal" covers
+`publisher-preflight` stage included; Route A's `upload` stage, which took
+that stage's place (tracker task 3.1 · 6), publishes, so the yes doesn't
+cover it either. "A US national build on Modal" covers
 `prefetch`, `preflight-base` and `release`, and "Certifying a US national build
 on Modal" covers `certify` and `preflight-release`.
 
@@ -1949,8 +1957,9 @@ one either, so run it on the full base or leave it out.
 | `maximum_microsim_batch_size` | dry run, build; required | `--maximum-microsim-batch-size`; 2000 in Route A's settings |
 | `dense_default_dataset` | dry run, build | `true` keeps every household. Needs Max's ruling d122, as `DENSE_RELEASE_D122=1` does in Route A |
 | `l0_target_records` | dry run, build | A sparse build's household count |
-| `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in `tools/route_a/sparse_cut.sh`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
+| `max_weight_ratio`, `target_loss_multiplier` | dry run, build | A sparse build's other settings, as in Route A's `SPARSE_MAX_WEIGHT_RATIO` and `SPARSE_TARGET_LOSS_MULTIPLIERS`. `max_weight_ratio` is above 1. `target_loss_multiplier` is a list of `NAME@PERIOD=MULTIPLIER` texts. Look up each `NAME@PERIOD` in the dense build's `calibration_diagnostics.json` first: neither the check nor the dry run compares the names, and the build refuses an unknown one only after hours of compiling targets |
 | `scf_education_debt` | dry run, build | Adds the education-debt fit, and needs the two 2025 SCF files |
+| `target_family_loss_multiplier` | dry run, build | A list of `FAMILY=MULTIPLIER` strings, for example `["ssa=4"]`. Each entry passes one `--target-family-loss-multiplier`. |
 
 A plan sets exactly one of `dense_default_dataset` and `l0_target_records`.
 The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, and

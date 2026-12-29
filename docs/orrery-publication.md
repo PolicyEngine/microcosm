@@ -47,6 +47,29 @@ section describes. The collector projects the Orrery document from the
 schema and the overlay, validates it, and keeps the graph of a build that
 used licensed microdata, as every UK build does, private.
 
+A finished national build sends its inputs through its release instead
+(tracker task 3.1 · 6). It stages no bundle of its own: the
+`tools/run_uk_cut.py` driver verifies, stages and uploads the release folder.
+`tools/assemble_uk_release_dir.py`, which certification runs, lists the
+schema, the overlay and each upstream file that the build's manifest
+(`rowwise_candidate_manifest.json`) registers under `orrery/` as release
+artifacts of kind `orrery_input`
+(`microcosm.data.contract.ORRERY_INPUT_ARTIFACT_KIND`), under the keys
+`orrery_schema`, `orrery_execution_overlay` and `orrery_upstream_<sha256>`,
+with their bare file names as paths and the roles above, and copies them into
+the release folder. The assembler checks each file's bytes against the
+build's manifest and each upstream file's against its name, and refuses a
+manifest of another build or candidate. The driver's `stage` step stages
+exactly the files the release manifest lists, so the emitter submits the
+inputs as one `orrery-inputs` submission naming the release and the build.
+The `upload` step publishes them with the rest of the build folder into the
+UK release repository, which is private, and the emitter submits them again
+with the publication. The execution evidence the graph step also registers
+is not listed. An attempt that its checks blocked still stages its own
+bundle, and a failed attempt its graph evidence (`stage_graph_evidence`), as
+before. A national build whose graph step registered nothing lists no Orrery
+input.
+
 A build submits its Orrery inputs only with remote staging: with
 `--staging-local-only`, `--no-staging` or `--no-staged-dataset`, or with
 `HF_HUB_OFFLINE` set, its graph files stay on disk. Nothing is projected
@@ -202,7 +225,7 @@ Hugging Face.
 ## Emitter dependency
 
 `packages/microcosm-build` depends on `microcosm-emitter-interface`
-(`>=0.18.0,<1`), the dependency-free package of typed calls, which `uv.lock`
+(`>=0.25.0,<1`), the dependency-free package of typed calls, which `uv.lock`
 records with its hashes. The emitter itself, `microcosm-emitter`, is not a
 workspace dependency: each machine installs it on its own with
 `uv tool install microcosm-emitter`. The US Modal stage runner's image
@@ -219,8 +242,8 @@ versions interfaces still send, and an emitter that lacks a module the build
 asks for starts without it.
 
 A build does not start an emitter older than `MINIMUM_EMITTER_VERSION` in
-`microcosm.build.telemetry_emitter`, now 0.17.0, and both Modal images install
-at least the same release (`microcosm-emitter>=0.17.0`): the US stage
+`microcosm.build.telemetry_emitter`, now 0.25.0, and both Modal images install
+at least the same release (`microcosm-emitter>=0.25.0`): the US stage
 runner's through `image_emitter_requirement()` in
 `tools/modal_us_stage_plan.py`, the UK launcher's through
 `emitter_requirement()` in `tools/modal_uk_cut.py`. The release is
@@ -243,14 +266,26 @@ adapter's `development_collector_url` parameter, which no build command sets,
 accepts only a loopback address, and reaches telemetry and the Hugging Face
 module's collector submissions alike.
 
-The minimum is 0.17.0, the newest release on 2026-11-19. 0.17.0 includes
+The minimum is 0.25.0, the newest release on 2026-12-27. It is the first that
+submits each build's `verification_report.json` to the collector, with the
+build's calibration diagnostics, and that says in each `releases.json`
+submission what the change was (`provenance.promotion`: a publication, a
+promotion or a withdrawal, the build current before it, the withdrawn build,
+the SHA-256 of the build's verification report and any forced reason). It is
+also the first that changes a release's current build only while it is still
+the one the command read (`expected_current_build`, see
+[automatic promotion](automatic-promotion.md#the-current-build-each-change-expects));
+an earlier release drops that field and makes the change. It carries 0.23.0's
+verification reports and forced reasons in publications and promotions, and
+0.24.0's deletion of staged bundles. The minimum before it, 0.17.0, from
+2026-11-19, includes
 `parent_build_manifest.json` and `reform_validation.json`, which a release
 publication hands over under the roles `parent_build_manifest` and
 `reform_validation` when the release has them (some US releases, the UK
 national release and BE builds do), in
 the build's `calibration-diagnostics` submission to the collector, so the
 collector receives them for a build whose calibration tree it first builds
-from that submission. 0.16.0 leaves both out. The minimum before it, 0.16.0,
+from that submission. 0.16.0 leaves both out. The minimum before that, 0.16.0,
 from 2026-11-16, added collector provenance on a promotion or withdrawal: once
 the change lands, it submits `releases.json` at the commit its receipt reports
 (for a change that writes nothing, the commit that last changed the file), and
@@ -273,9 +308,11 @@ the reform pass each scoring batch belongs to (the interface's
 the US Modal stage runner runs after each stage to record how many telemetry
 events the stage's emitter left undelivered; builds require the same release
 as the Modal image so that it is written once. Practically no machine ran the
-separately installed emitter on any of these dates, so refusing 0.11.9 to
-0.16.0 cost nothing; the minimum before those, 0.11.9, came from the
-collector's hostname, for which 0.10.0 would have been enough. A refused
+separately installed emitter on any of these dates up to 2026-11-19, so
+refusing 0.11.9 to 0.16.0 cost nothing. Build machines run it now, so the rise
+to 0.25.0 needs one upgrade on each, with the command
+[below](#migrating-an-existing-workstation). The minimum before those, 0.11.9,
+came from the collector's hostname, for which 0.10.0 would have been enough. A refused
 emitter does cost the build:
 
 - no hosted telemetry, and no staging hand-overs, including the Orrery inputs
@@ -299,7 +336,7 @@ the new lockfile digest and rerun the tests and wheel checks.
 
 ## Migrating an existing workstation
 
-Install the emitter once with `uv tool install microcosm-emitter` (0.17.0 or
+Install the emitter once with `uv tool install microcosm-emitter` (0.25.0 or
 later; a build does not start an older emitter, says how to upgrade it and
 continues without it). It keeps using the emitter's existing event queue
 file, `$XDG_CACHE_HOME/microcosm/telemetry/events.sqlite3`, at the same
@@ -315,7 +352,7 @@ README describes the repair for a machine that ran an earlier, unreleased build
 of the hand-over queue. No new credential, hosted service or infrastructure is
 required by this migration.
 
-To upgrade a machine whose emitter is older than 0.17.0, run
-`uv tool install --upgrade 'microcosm-emitter>=0.17.0'`; it also replaces a
+To upgrade a machine whose emitter is older than 0.25.0, run
+`uv tool install --upgrade 'microcosm-emitter>=0.25.0'`; it also replaces a
 version constraint given at install time, which `uv tool upgrade` keeps.
 `microcosm-emitter version` prints the installed release.
