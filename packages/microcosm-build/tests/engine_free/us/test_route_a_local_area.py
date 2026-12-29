@@ -82,6 +82,7 @@ _FAKE_STAGE_COMMAND = """
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 fixture = Path(os.environ["ROUTE_A_FAKE_FIXTURE"])
@@ -167,6 +168,8 @@ elif command == "microcosm-verify-release-build":
                    "blocking": [], "waived": []}
         report = {**report, "verdict": "failed",
                   "groups": {**report["groups"], "promotion": skipped}}
+    # Each verification writes a report of its own, as its verified_at does.
+    report = {**report, "verified_at": datetime.now(timezone.utc).isoformat()}
     (Path(arguments[0]) / "verification_report.json").write_text(json.dumps(report))
     sys.exit(0 if report["verdict"] == "passed" else 1)
 elif command == "microcosm-stage-release-build":

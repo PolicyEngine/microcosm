@@ -1131,9 +1131,10 @@ uploaded on the earlier report stops such a rerun, since a listed build never
 changes: one `local-upload` finished, or one the release's `releases.json`
 lists though `local-upload` did not finish, as when its publication landed
 after its wait ended. A
-`dense-verify` or `local-verify` that exits 1 with no report, as the token
-wrapper does when it cannot read the token, is set aside
-(`*.no-report-<time>`) and the run stops, so a rerun verifies again. When the dense
+`dense-verify` or `local-verify` that exits 1 without writing a new report,
+as the token wrapper does when it cannot read the token, is set aside
+(`*.no-report-<time>`) and the run stops, so a rerun verifies again: a folder
+verified again holds the earlier report until the new one is written. When the dense
 build is built again under a new ID (`--rebuild` before certification),
 every `dense-` and `local-` stage, `<run>/local` and the package's stored
 run are set aside (`<run>/dense-build.id`).

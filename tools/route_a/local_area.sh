@@ -376,6 +376,7 @@ dense_verify_command() {
 # with the dense build's values, so those commands build the dense build's,
 # and the sparse build's values stay for the hand-off.
 run_dense_build_stages() {
+  local report_before
   if [ "$LOCAL_AREA" != 1 ]; then
     DENSE_NOT_RUN="LOCAL_AREA=0"
     log "dense build: not certified, verified, staged or uploaded (LOCAL_AREA=0)"
@@ -404,12 +405,17 @@ run_dense_build_stages() {
   fi
   [ -f "$DENSE_REL_DIR/release_manifest.json" ] || fail "dense-certify accepted but $DENSE_REL_DIR/release_manifest.json is missing"
   DENSE_REPORT=$DENSE_REL_DIR/verification_report.json
+  report_before=
   if ! stage_done dense-verify; then
+    # The folder's report before a verification that is to run; one an
+    # earlier supervisor finished wrote its report already.
+    stage_kept dense-verify "0 1" || report_before=$(report_sha256 "$DENSE_REPORT") \
+      || fail "dense-verify: cannot read $DENSE_REPORT"
     dense_verify_command
     write_config dense-verify 22 7200 14400 "$W" "$BUILD_ENV" -- "${DENSE_VERIFY_ARGV[@]}"
     run_stage dense-verify "0 1"
   fi
-  verify_wrote_its_report dense-verify "$DENSE_REPORT"
+  verify_wrote_its_report dense-verify "$DENSE_REPORT" "$report_before"
   verdicts=$(report_verdicts "$DENSE_REPORT") || fail "cannot read the verdicts of $DENSE_REPORT"
   read -r build_verdict candidate DENSE_VERDICT <<<"$verdicts"
   log "dense-verify: $DENSE_VERDICT (build group $build_verdict, promotion group skipped); report $DENSE_REPORT"
@@ -592,7 +598,7 @@ EOF
 # group (BUILD_VERDICT, section 8) and dense-upload uploaded its donor.
 run_local_area_stages() {
   local step stage dense_h5 verdicts build_verdict candidate hub_state wall cpu disk env_json
-  local part part_sha verify_settings staged_run
+  local part part_sha verify_settings staged_run report_before
   local -a parts=()
   if [ "$LOCAL_AREA" != 1 ]; then
     LOCAL_NOT_RUN="LOCAL_AREA=0"
@@ -695,6 +701,7 @@ EOF
   fi
   verify_settings="promotion=$ROUTE_A_PROMOTION_CHECKS part_sha256=$part_sha"
   verify_again_with_other_settings "$verify_settings"
+  report_before=
   if ! stage_done local-verify; then
     if [ -f "$part" ]; then
       parts=(--part-results "$part")
@@ -706,13 +713,16 @@ EOF
     if ! stage_kept local-verify "0 1"; then
       printf '%s\n' "$verify_settings" > "$RUN/local-verify.settings" \
         || fail "could not record local-verify's settings in $RUN/local-verify.settings"
+      # The folder's report before it runs: one verified again keeps the
+      # earlier report until it writes its own.
+      report_before=$(report_sha256 "$LOCAL_REPORT") || fail "local-verify: cannot read $LOCAL_REPORT"
     fi
     write_config local-verify 22 7200 14400 "$LW" "$BUILD_ENV" -- "$TOKEN_WRAPPER" "$AGENT_SECRET" \
       "$LW/.venv/bin/microcosm-verify-release-build" "$LOCAL_REL_DIR" --artifact-root "$LOCAL_DIR/out" \
       ${parts[@]+"${parts[@]}"} --checks "promotion=$ROUTE_A_PROMOTION_CHECKS"
     run_stage local-verify "0 1"
   fi
-  verify_wrote_its_report local-verify "$LOCAL_REPORT"
+  verify_wrote_its_report local-verify "$LOCAL_REPORT" "$report_before"
   verdicts=$(report_verdicts "$LOCAL_REPORT") || fail "cannot read the verdicts of $LOCAL_REPORT"
   read -r build_verdict candidate LOCAL_VERDICT <<<"$verdicts"
   log "local-verify: $LOCAL_VERDICT (build group $build_verdict); report $LOCAL_REPORT"
@@ -777,6 +787,11 @@ with open(sys.argv[1], "rb") as handle:
     print(hashlib.file_digest(handle, "sha256").hexdigest())' "$1"
 }
 
+# The SHA-256 of report $1, or "none" when there is none.
+report_sha256() {  # $1 = the report
+  if [ -f "$1" ]; then file_sha256 "$1"; else echo none; fi
+}
+
 # The run ID microcosm-stage-release-build stages verified release folder $1,
 # whose artifacts are under $2, under when it names none:
 # <build>-v<verified_at> (default_staged_run_id), so a build verified again
@@ -790,16 +805,21 @@ print(default_staged_run_id(Path(sys.argv[1]), artifact_root=Path(sys.argv[2])))
 
 # A verify stage exits 1 when its report's verdict failed, having written
 # the report; the token wrapper (with_hf_token.sh) exits 1 too when it cannot
-# read the token, with no report. A verify stage $1 accepted without its
-# report $2 is set aside, so a rerun verifies again, and the run stops
-# naming its log (review of PR #2422).
-verify_wrote_its_report() {  # $1 = the stage, $2 = its report
-  local aside
-  [ -f "$2" ] && return 0
+# read the token, writing none. A verify stage $1 accepted without its report
+# $2, or, when it ran in this run, without a new one (its SHA-256 before was
+# $3; a folder verified again holds the earlier report until the new one is
+# written), is set aside, so a rerun verifies again, and the run stops naming
+# its log (review of PR #2422, as 3.1 · 6 does for its own verify stage).
+verify_wrote_its_report() {  # $1 = the stage, $2 = its report, $3 = its SHA-256 before, or empty
+  local aside after
+  after=$(report_sha256 "$2") || fail "$1: cannot read $2"
+  if [ "$after" != none ] && { [ -z "$3" ] || [ "$after" != "$3" ]; }; then
+    return 0
+  fi
   aside=$RUN/$1-sup.no-report-$(date +%s)
   mv "$RUN/$1-sup" "$aside" \
-    || fail "$1 accepted but $2 is missing, and $RUN/$1-sup could not be set aside to verify again"
-  fail "$1 wrote no report $2: the token wrapper exits 1 when it cannot read the token, as a failed verification does after writing its report; log $aside/run.log. The stage is set aside, so a rerun verifies again"
+    || fail "$1 accepted but wrote no new report $2, and $RUN/$1-sup could not be set aside to verify again"
+  fail "$1 wrote no new report $2: the token wrapper exits 1 when it cannot read the token, as a failed verification does after writing its report; log $aside/run.log. The stage is set aside, so a rerun verifies again"
 }
 
 # local-verify's settings, $1: the promotion mode and the SHA-256 of the part
