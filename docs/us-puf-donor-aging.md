@@ -223,6 +223,9 @@ The `donor_aging` and `donor_level_pin` records withhold the levels of Lifetime
 Learning tuition for the same reason. The copies' drawn returns, students and
 credit appear only as ratios to the donors'. The record of the recipient share
 bound counts the clipped returns of both totals and leaves out their amounts.
+The base build keeps the full receipt in `us_education_placement_full.json`
+under `--out`, which no release includes, and prints the placed share of the
+drawn credit and tuition. No limit applies to those shares yet.
 
 Place all Lifetime Learning tuition on the youngest remaining full-time
 student, else the head, else the spouse. Never use a holder of American
@@ -267,10 +270,12 @@ A return shows property tax only when it itemizes. An owner household matched
 to any other return would end with none, though 95% of owners in the American
 Community Survey pay some (microcosm#2242). After the pin, a copied household
 that owns its home and has no property tax gets back the amounts its people
-held in the survey. The test is on the whole household, so a home where any
-return drew an amount keeps what was drawn. Whatever else the return drew
-doesn't matter. Renters stay at zero, and so does an owner whose survey amount
-is zero. The pin runs first, so these amounts don't move the level it sets.
+held in the survey. Only a filer can hold property tax on a copy, so an amount
+that a dependent held goes to the head of the return that claims them. The test
+is on the whole household, so a home where any return drew an amount keeps what
+was drawn. Whatever else the return drew doesn't matter. Renters stay at zero,
+and so does an owner whose survey amount is zero. The pin runs first, so these
+amounts don't move the level it sets.
 
 The receipt counts the homes filled and the owners still at zero. It withholds
 a group with fewer homes than the donor-aging receipt floor. The primary PUF
@@ -281,9 +286,11 @@ execution config binds the rule's identity as `owner_property_tax_carry`.
 Both national build paths draw `tax_unit.puf_se_health_deduction` last.
 This preserves every earlier draw in the chain. The usual bounds and
 donor-level pin apply. Their records and the donor-aging receipt withhold its
-levels, factors and carrier rates, as they do for the education draws: the
-build moves premiums between returns and the finished file shows where they
-ended up. The capital gains transfer keeps the recipient's health deduction.
+donor levels, factors and carrier rates, as they do for the education draws:
+the build moves premiums between returns and the finished file shows where they
+ended up. The donor-aging receipt does give the anchor: the two IRS rows, the
+growth factor and `anchor_level`, the mean per return that they imply. Those
+are public. The capital gains transfer keeps the recipient's health deduction.
 The fiscal refresh reads the temporary column to set person premiums and
 removes it before export. The engine computes the deduction from those
 premiums and the holder's earnings limit.
@@ -374,7 +381,7 @@ room.
 the pin set them. The default is `rest_of_tax_file`. Route A passes a level that
 its `PUF_GAINS_LEVEL` names, and a Modal plan one that its `puf_gains_level`
 option names.
-The pool builder doesn't take the step. The tail manifest has schema version 4
+The pool builder doesn't take the step. The tail manifest has schema version 5
 and names the level (`gains_level`). It has an `ordinary_copies` section where the
 step ran, and none where it didn't. Under both settings the stage's record gives the setting
 (`gains_level`) and `gains_by_half`: for the survey half, the ordinary copies,

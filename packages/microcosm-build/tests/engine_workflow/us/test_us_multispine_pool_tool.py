@@ -1081,7 +1081,7 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
             stacked_spine_module._late_contract_available_input_keys(contract)
         )
     assert pool_code["primary_qrf_checkpoint_schema_version"] == 7
-    assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 4
+    assert pool_code["puf_capital_gains_tail_manifest_schema_version"] == 5
     assert pool_code["puf_capital_gains_tail_support_contract"] == (
         pool_tool.puf_capital_gains_tail_support_contract_identity()
     )
@@ -1310,9 +1310,9 @@ def test_stacked_checkpoint_identity_binds_v14_semantic_contracts(
 
 
 # 8 predates the PUF donor aging (microcosm#1248) and 9 the ACS humanitarian
-# immigration statuses (microcosm#767). Version 10 predates the joint draw,
-# 11 the placement of service and net business income, and 12 the survey amount
-# for owners who drew no property tax.
+# immigration statuses (microcosm#767). Version 10 predates the joint draw, 11
+# the placement of service and net business income, and 12 the survey's property
+# tax on copied homes that drew none (microcosm#2242).
 @pytest.mark.parametrize("older_version", (8, 9, 10, 11, 12))
 def test_pool_envelope_version_preserves_stacked_bank_identity_but_rejects_older(
     pool_tool: ModuleType,

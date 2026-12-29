@@ -275,6 +275,7 @@ from microcosm.build.us_runtime.cps_source_geography import (
 from microcosm.build.us_runtime.dependent_drawn_income import (
     us_dependent_drawn_income_gate,
 )
+from microcosm.build.us_runtime.education_tuition import placed_education_shares
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
@@ -317,6 +318,9 @@ from microcosm.frame.units import US_SCHEMA
 PERIOD = 2024
 DATASET_FILENAME = "base_populace_us_2024_puf_support.h5"
 SUMMARY_FILENAME = "base_populace_us_2024_puf_support.summary.json"
+#: The education placement's full receipt. With the finished file its totals can
+#: give one return's draw away, so it stays out of the summary and any release.
+EDUCATION_PLACEMENT_FILENAME = "us_education_placement_full.json"
 ALL_STAGE_CHECKPOINT_FILENAME = "stage_all.frame.h5"
 CAPITAL_GAIN_DISTRIBUTIONS_STAGE_NAME = "capital_gain_distributions"
 LEGACY_STAGE_ALIASES = ("a", "b", "c", "d")
@@ -2999,6 +3003,7 @@ def _run_all_steps(
     _observe_frame_boundary(boundary_observer, "clone_feature_extraction", expanded)
     tail_bound_diagnostics: list[dict[str, object]] = []
     survey_rental_map: dict[str, object] = {}
+    education_receipt: dict[str, object] = {}
     if boundary_observer is None:
         imputed, weights_audit = impute_and_audit_us_puf_support(
             expanded,
@@ -3007,6 +3012,7 @@ def _run_all_steps(
             n_estimators=args.n_estimators,
             tail_bound_diagnostics=tail_bound_diagnostics,
             survey_rental_map=survey_rental_map,
+            education_receipt=education_receipt,
         )
     else:
         imputed, weights_audit = impute_and_audit_us_puf_support(
@@ -3019,7 +3025,9 @@ def _run_all_steps(
             ),
             tail_bound_diagnostics=tail_bound_diagnostics,
             survey_rental_map=survey_rental_map,
+            education_receipt=education_receipt,
         )
+    _keep_education_placement(args, education_receipt)
     imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
     _observe_frame_boundary(boundary_observer, "qrf_finalization", imputed)
     imputed, capital_gains_tail_transfer = _capital_gains_tail_transfer_stage(
@@ -4338,6 +4346,20 @@ def _clone_feature_extraction_stage(
     }
 
 
+def _keep_education_placement(
+    args: argparse.Namespace, receipt: Mapping[str, object]
+) -> None:
+    """Print the placed shares and keep the full receipt in the build's folder."""
+
+    if not receipt:
+        return
+    path = args.out.resolve() / EDUCATION_PLACEMENT_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False))
+    shares = json.dumps(placed_education_shares(receipt))
+    print(f"Education draws placed, as shares of the dollars: {shares}", flush=True)
+
+
 def _qrf_finalization_stage(
     args: argparse.Namespace,
     expanded: Frame,
@@ -4349,12 +4371,15 @@ def _qrf_finalization_stage(
         )
     tail_bound_diagnostics: list[dict[str, object]] = []
     survey_rental_map: dict[str, object] = {}
+    education_receipt: dict[str, object] = {}
     imputed, weight_kind = finalize_primary_puf_qrf_chain(
         expanded,
         qrf_dir,
         tail_bound_diagnostics=tail_bound_diagnostics,
         survey_rental_map=survey_rental_map,
+        education_receipt=education_receipt,
     )
+    _keep_education_placement(args, education_receipt)
     imputed = with_us_survey_rental_on_line_26(imputed, diagnostics=survey_rental_map)
     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
     report = _base_check(
@@ -5119,6 +5144,7 @@ def impute_and_audit_us_puf_support(
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     survey_rental_map: dict[str, object] | None = None,
+    education_receipt: dict[str, object] | None = None,
 ) -> tuple[Frame, dict]:
     """Impute the PUF support channel and audit the fit's resolved weight kind.
 
@@ -5153,6 +5179,7 @@ def impute_and_audit_us_puf_support(
             tail-bound finalization records.
         survey_rental_map: Supply the national rental record to thin rental
             and farm rent carriers before pinning the PUF arm.
+        education_receipt: Takes the education placement's full receipt.
 
     Returns:
         ``(imputed_frame, weights_audit)`` where ``weights_audit`` is the gate's
@@ -5177,6 +5204,7 @@ def impute_and_audit_us_puf_support(
         raw_predictions_callback=raw_predictions_callback,
         tail_bound_diagnostics=tail_bound_diagnostics,
         survey_rental_map=survey_rental_map,
+        education_receipt=education_receipt,
     )
     report = _base_check(
         "base.weights_audit",

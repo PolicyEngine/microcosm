@@ -1075,10 +1075,12 @@ def with_us_se_health_inputs(
     time_period: int,
     maximum_microsim_batch_size: int | None = None,
     run_batches: InputBatchRunner | None = None,
+    full_receipt: dict[str, object] | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Set direct premiums before eligibility runs. Consume the donor total.
 
-    The receipt is the part that a release may publish.
+    The receipt is the part that a release may publish. ``full_receipt`` takes
+    the rest too, for the build's own folder.
     """
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
@@ -1114,6 +1116,8 @@ def with_us_se_health_inputs(
         ),
         stop_after=kind,
     )
+    if full_receipt is not None:
+        full_receipt.update(receipt)
     return frame.with_columns(
         "person",
         **{

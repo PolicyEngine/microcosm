@@ -503,9 +503,9 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: Measured again for the re-pin to Chronicle b3e7b412 (microcosm#2147;
 #: ``dae3ab86fac4`` and ``f5f852d53b22`` before): the 102 state rows of
 #: tax-exempt interest move by the pair's factor. No count moves.
-#: Not measured since then. Aging model 1.4.0 and Rhode Island's own name on
-#: its Medicaid row move the metadata, so both versions need a run with the
-#: ladder.
+#: Measured again on 23 December 2026 with the ladder: aging model 1.4.0 and
+#: Rhode Island's own name on its Medicaid row move the metadata. No count or
+#: value moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )

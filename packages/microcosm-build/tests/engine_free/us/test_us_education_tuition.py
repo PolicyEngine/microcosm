@@ -20,6 +20,7 @@ from microcosm.build.us_runtime.education_tuition import (
     disclosed_placement,
     disclosed_share_bound,
     place_education_tuition,
+    placed_education_shares,
 )
 from microcosm.build.us_runtime.education_tuition import (
     US_AOTC_ELIGIBILITY_OUTPUT_COLUMNS as AOTC,
@@ -430,6 +431,27 @@ def _lifetime(separate, unplaced, weight=1):
         units.index, False, roles=["HEAD"] * separate + ["DEPENDENT"] * unplaced
     )
     return disclosed_placement(place_education_tuition(people, units, seed=2)[1])
+
+
+def test_placed_shares_show_the_credit_and_tuition_that_nobody_holds():
+    # Four returns drew the full credit and none has a student. One free return
+    # has one. Of two returns with tuition, one has no filer to hold it.
+    units = _units([2_500] * 4 + [0] * 3, [0] * 5 + [3_000, 1_000])
+    people = _people(
+        units.index,
+        [False] * 4 + [True] + [False] * 2,
+        roles=["HEAD"] * 6 + ["DEPENDENT"],
+    )
+    _, receipt = place_education_tuition(people, units, seed=2)
+    assert placed_education_shares(receipt) == {
+        "aotc_credit": 0.25,
+        "llc_tuition": 0.75,
+    }
+    assert not {"drawn_aotc_credit", "drawn_llc_tuition"} & set(
+        disclosed_placement(receipt)
+    )
+    _, empty = place_education_tuition(people, _units([0] * 7), seed=2)
+    assert placed_education_shares(empty) == {"aotc_credit": None, "llc_tuition": None}
 
 
 def test_published_receipt_only_counts_lifetime_learning_returns():

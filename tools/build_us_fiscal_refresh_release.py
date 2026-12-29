@@ -635,6 +635,7 @@ from microcosm.build.us_runtime.scf_auto_loans import (
 from microcosm.build.us_runtime.scf_wealth import (
     require_pinned_scf_2022_summary_extract,
 )
+from microcosm.build.us_runtime.se_health_placement import placed_premium_shares
 from microcosm.build.us_runtime.snap_caseload_composition_holdout import (
     snap_caseload_composition_holdout_from_sim,
     snap_caseload_composition_holdout_unavailable,
@@ -1352,6 +1353,9 @@ US_CPS_EDUCATIONAL_ATTAINMENT_ARTIFACTS: dict[str, str] = {
     "us_cps_educational_attainment": US_CPS_EDUCATIONAL_ATTAINMENT_RECEIPT_FILENAME,
 }
 US_SE_HEALTH_RECEIPT_FILENAME = "us_se_health_premiums.json"
+#: The full receipt. With the finished file its totals can give one return's
+#: draw away, so it stays in the build's own folder, outside the release's files.
+US_SE_HEALTH_PLACEMENT_FILENAME = "us_se_health_placement_full.json"
 US_ACA_APTC_TARGET_TABLE = "cms_aca_aptc_recipients_by_state"
 US_ACA_TARGET_ROLE_TABLES = {
     "aca_ptc_recipients": US_ACA_APTC_TARGET_TABLE,
@@ -23352,6 +23356,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # The base supplies coverage and business income. QBI reconciliation
     # and pension contributions are final. Set premiums before eligibility
     # runs so take-up and target calculations see the same deductions.
+    se_health_placement: dict[str, object] = {}
     base_frame, se_health_receipt = with_us_se_health_inputs(
         base_frame,
         seed=args.seed,
@@ -23366,9 +23371,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 input_run_workers=first_input_run_request,
             )
         ),
+        full_receipt=se_health_placement,
     )
+    shares = json.dumps(placed_premium_shares(se_health_placement))
+    print(f"Health premium draws placed, as shares: {shares}", flush=True)
     se_health_columns = _se_health_columns(base_frame).copy()
     if dry_run is None:
+        (release_root / US_SE_HEALTH_PLACEMENT_FILENAME).write_text(
+            json.dumps(se_health_placement, indent=2, sort_keys=True, allow_nan=False)
+        )
         (release_dir / US_SE_HEALTH_RECEIPT_FILENAME).write_text(
             json.dumps(se_health_receipt, indent=2, sort_keys=True, allow_nan=False)
             + "\n",

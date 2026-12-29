@@ -299,7 +299,8 @@ PUF_TAX_DETAIL_DEMOGRAPHIC_SOURCES = (
 #: the survey household and the PUF return are ranked on one definition. A PUF
 #: total holds only the filer's and spouse's amounts, so the survey side adds
 #: up the unit's HEAD and SPOUSE and leaves out its dependents' own income
-#: (microcosm#2105).
+#: (microcosm#2105). Self-employment income is the whole business on both
+#: sides: the PUF splits off service businesses, and the survey doesn't.
 PUF_TAX_DETAIL_INCOME_RANK_COMPONENTS = (
     "employment_income",
     "self_employment_income",
@@ -770,9 +771,10 @@ def puf_tax_detail_donor_level_pin_identity() -> dict[str, object]:
 # A return shows property tax only when it itemizes, so an owner matched to any
 # other return draws zero. The housing step gave every owner household an ACS
 # amount before the frame was copied. An owner household whose copy ends
-# finalization with no property tax gets that amount back (microcosm#2242).
+# finalization with no property tax gets that amount back (microcosm#2242), a
+# dependent's on the head of their return. Version 1 gave it to the dependent.
 PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE = "owner_household_zero_total_survey_carry"
-_PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_SCHEMA_VERSION = 1
+_PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_SCHEMA_VERSION = 2
 _OWNER_PROPERTY_TAX = "real_estate_taxes"
 
 
@@ -783,7 +785,7 @@ def puf_tax_detail_owner_property_tax_carry_identity() -> dict[str, object]:
         "rule": PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_RULE,
         "schema_version": _PUF_TAX_DETAIL_OWNER_PROPERTY_TAX_CARRY_SCHEMA_VERSION,
         "output": _OWNER_PROPERTY_TAX,
-        "source": "same_row_before_finalization",
+        "source": "own_row_before_finalization_dependents_to_return_head",
         "household_test": "owned_tenure_and_zero_household_total",
         "owned_tenures": sorted(_HOUSEHOLD_HOMEOWNER_TENURES),
         "channel": "puf_clone_arm_only",
@@ -2260,6 +2262,7 @@ def impute_us_puf_tax_detail_support(
     raw_predictions_callback: Callable[[pd.DataFrame], None] | None = None,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     survey_rental_map: dict[str, object] | None = None,
+    education_receipt: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
     donor_level_pin_outputs: Sequence[str] | None = None,
@@ -2299,6 +2302,8 @@ def impute_us_puf_tax_detail_support(
             finalization. Production callers leave it unset.
         survey_rental_map: Supply the national base's record to thin rental
             and farm rent carriers by sign before the donor-level pin.
+        education_receipt: Takes the education placement's full receipt. The
+            diagnostics leave its credit totals out, so keep it on the host.
         tail_bound_diagnostics: Optional output sink for the per-target tail-bound
             records produced during finalization. Build callers publish these
             records with the QRF-finalization telemetry.
@@ -2414,6 +2419,7 @@ def impute_us_puf_tax_detail_support(
         tax_unit_outputs=tax_unit_outputs,
         tail_bound_diagnostics=tail_bound_diagnostics,
         survey_rental_map=survey_rental_map,
+        education_receipt=education_receipt,
         tail_bound_quantiles=tail_bound_quantiles,
         recipient_share_bound_outputs=recipient_share_bound_outputs,
         donor_level_pin_outputs=donor_level_pin_outputs,
@@ -2525,6 +2531,7 @@ def finalize_us_puf_tax_detail_predictions(
     tax_unit_outputs: Sequence[str] = PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     tail_bound_diagnostics: list[dict[str, object]] | None = None,
     survey_rental_map: dict[str, object] | None = None,
+    education_receipt: dict[str, object] | None = None,
     tail_bound_quantiles: Mapping[str, float] | None = None,
     recipient_share_bound_outputs: Sequence[str] | None = None,
     donor_level_pin_outputs: Sequence[str] | None = None,
@@ -2592,7 +2599,8 @@ def finalize_us_puf_tax_detail_predictions(
     unit.
 
     After the pin, an owner household on the copied half with no property tax
-    gets back the survey amount its people held before this pass (see
+    gets back the survey amount its people held before this pass, a
+    dependent's on the head of their return (see
     :func:`_carry_survey_property_tax_to_owners`). One diagnostics record
     counts the households. The pin reads the draws alone, so it does not see
     these amounts.
@@ -3155,6 +3163,8 @@ def finalize_us_puf_tax_detail_predictions(
         units["total_income"] = predictions[income].sum(axis=1).to_numpy()
         draw = _credit_draw_ratios(donor, units)
         placed, receipt = place_education_tuition(copied, units, seed=seed)
+        if education_receipt is not None:
+            education_receipt.update(receipt)
         tail_bound_diagnostics.append(
             {
                 "output": TUITION,
@@ -6457,11 +6467,14 @@ def _carry_survey_property_tax_to_owners(
 
     A household on the copied half is filled when ``household.tenure_type``
     says it owns its home, nobody in it holds property tax after the donor-level
-    pin, and somebody held a positive amount before finalization. That person
-    gets the same amount back, a dependent included. The test is on the whole
-    household, so a home never holds the survey amount on top of one that any
-    of its returns drew. What else a return drew does not matter. An owner can
-    be matched to a renter's return, which has gifts and no property tax.
+    pin, and somebody held a positive amount before finalization. A filer gets
+    the same amount back. A dependent's goes to the head of the return that
+    claims them, because only a filer can hold property tax on a tax-file copy
+    (microcosm#2105). So a return holds what its people held in the survey. The
+    test is on the whole household, so a home never holds the survey amount on
+    top of one that any of its returns drew. What else a return drew does not
+    matter. An owner can be matched to a renter's return, which has gifts and
+    no property tax.
 
     A renter's copy stays at zero, and so does an owner whose survey amount is
     zero. No survey row changes, and no household that holds an amount does. A
@@ -6493,6 +6506,15 @@ def _carry_survey_property_tax_to_owners(
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
     )
+    units = person.loc[copied, "person_tax_unit_id"].to_numpy()
+    roles = person.loc[copied, TAX_UNIT_ROLE_COLUMN].to_numpy()
+    own = np.clip(held[copied], 0.0, None)
+    filer = tax_unit_filer_mask(roles)
+    dependents = pd.Series(np.where(filer, 0.0, own)).groupby(units).transform("sum")
+    held = np.zeros(len(person), dtype=np.float64)
+    held[copied] = np.where(filer, own, 0.0) + np.where(
+        tax_unit_carrier_mask(units, roles), dependents, 0.0
+    )
     owned = (
         _decode_puf_tenure_values(household["tenure_type"])
         .isin(_HOUSEHOLD_HOMEOWNER_TENURES)
@@ -6503,7 +6525,7 @@ def _carry_survey_property_tax_to_owners(
     paying = np.zeros(len(household), dtype=bool)
     paying[home[copied][amounts != 0.0]] = True
     unpaid = owned & copied_home & ~paying
-    fill = copied & (held > 0.0) & unpaid[home]
+    fill = (held > 0.0) & unpaid[home]
     person.loc[fill, _OWNER_PROPERTY_TAX] = held[fill]
     if diagnostics is None:
         return
@@ -7207,6 +7229,11 @@ def _puf_donor_demographics(
 def _donor_rank_component_values(table: pd.DataFrame, source: str) -> np.ndarray | None:
     """One donor income-rank component, resolved like its predictor alias.
 
+    The donor's main self-employment column leaves service businesses out, and
+    the survey's amount covers the whole business. So a service business counts
+    here. :data:`_PREDICTOR_LEAF_ALIASES` can't add it: the survey side reads
+    that map too, and has no service column before the draw.
+
     Returns None when the donor table cannot supply the component, so the rank
     predictor stays absent exactly like any other unresolvable alias and the
     imputation's missing-donor-column check fails closed by name.
@@ -7233,10 +7260,15 @@ def _donor_rank_component_values(table: pd.DataFrame, source: str) -> np.ndarray
         )
     else:
         return None
-    return (
-        pd.to_numeric(pd.Series(values), errors="coerce")
+    _, service = _SCHEDULE_C_COLUMNS
+    parts = [values]
+    if source == "self_employment_income" and service in table.columns:
+        parts.append(table[service])
+    return sum(
+        pd.to_numeric(pd.Series(part), errors="coerce")
         .fillna(0.0)
         .to_numpy(dtype=np.float64)
+        for part in parts
     )
 
 

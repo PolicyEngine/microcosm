@@ -625,7 +625,7 @@ frozen July identity list does not name (the list names households, and the
 selection mask is household-level, so those donors' tax units are dropped)
 (`assert_puf_capital_gains_tail_survives_selection`,
 `us_runtime/puf_capital_gains_tail.py`). Current bases mark each applied tax
-unit with tail manifest version 4. The check refuses an older base and
+unit with tail manifest version 5. The check refuses an older base and
 verifies that selection preserves gifts by donor and keeps them on the head.
 The release tool
 (`tools/build_us_fiscal_refresh_release.py`) does not require a selection

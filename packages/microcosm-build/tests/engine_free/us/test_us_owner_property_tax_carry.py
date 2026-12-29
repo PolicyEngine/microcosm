@@ -3,7 +3,8 @@
 A return shows property tax only when it itemizes. An owner household matched to
 any other return would end with none, though 95% of owners in the American
 Community Survey pay some. Finalization gives such a household back the amount
-its people held before. Every test runs the finalizer on made-up homes.
+its people held before, a dependent's on the head of their return. Every test
+runs the finalizer on made-up homes.
 """
 
 from __future__ import annotations
@@ -18,6 +19,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import microcosm.build.us_runtime.puf_support as puf_support
+from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
+from microcosm.build.us_runtime.dependent_drawn_income import (
+    us_dependent_drawn_income_gate,
+)
 from microcosm.build.us_runtime.puf_support import (
     PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
     PUF_ABSENT_CELLS_PRESERVE_NULLS,
@@ -57,7 +62,7 @@ def _filer(survey: float = 0.0, **drawn: float) -> _Return:
     return [("HEAD", survey)], drawn
 
 
-def _finalize(
+def _finalized_frame(
     homes: list[tuple[str, list[_Return]]],
     *,
     absent_cells: str = PUF_ABSENT_CELLS_LEGACY_ZERO_FILL,
@@ -67,8 +72,8 @@ def _finalize(
     pinned: tuple[str, ...] | None = (),
     survey: bool = True,
     spm_per_return: bool = False,
-) -> tuple[pd.DataFrame, pd.DataFrame, list[dict[str, object]]]:
-    """Finalize the homes' draws. Returns the survey half, the copied half, records.
+) -> tuple[Frame, list[dict[str, object]]]:
+    """Finalize the homes' draws. Returns the frame and the records.
 
     Each home is its tenure and its returns. Every home weighs 10. Without
     ``survey`` the frame has no property tax column before the draw.
@@ -166,11 +171,21 @@ def _finalize(
         recipient_share_bound_outputs=(),
         donor_level_pin_outputs=pinned,
         absent_cells=absent_cells,
-    ).table("person")
-    half = puf_tax_detail_clone_mask(result, entity="person")
+    )
+    return result, diagnostics
+
+
+def _finalize(
+    homes: list[tuple[str, list[_Return]]], **options: object
+) -> tuple[pd.DataFrame, pd.DataFrame, list[dict[str, object]]]:
+    """Finalize the homes' draws. Returns the survey half, the copied half, records."""
+
+    result, diagnostics = _finalized_frame(homes, **options)
+    person = result.table("person")
+    half = puf_tax_detail_clone_mask(person, entity="person")
     return (
-        result[~half].reset_index(drop=True),
-        result[half].reset_index(drop=True),
+        person[~half].reset_index(drop=True),
+        person[half].reset_index(drop=True),
         diagnostics,
     )
 
@@ -230,14 +245,60 @@ def test_a_home_with_any_drawn_property_tax_keeps_what_was_drawn(
     assert copied[_TAX].tolist() == [0.0, 310.0, 3_000.0, 0.0]
 
 
-def test_the_person_who_held_the_amount_gets_it_back() -> None:
-    # The owner is a dependent on a relative's return, so no drawn total can
-    # sit on them. The survey amount can.
+def test_the_filer_who_held_the_amount_gets_it_back() -> None:
     _, copied, _ = _finalize(
-        [(_MORTGAGED, [([("HEAD", 0.0), ("DEPENDENT", 1_800.0)], {})])]
+        [(_MORTGAGED, [([("HEAD", 0.0), ("SPOUSE", 1_800.0)], {})])]
     )
 
     assert copied[_TAX].tolist() == [0.0, 1_800.0]
+
+
+@_BOTH_PATHS
+def test_a_dependents_amount_goes_to_the_head_of_their_return(
+    absent_cells: str,
+) -> None:
+    # A disabled owner heads the first home, and the mother who lives with them
+    # claims them. The return keeps the survey's total. In the second home the
+    # amount goes to the return that claims its holder and to no other.
+    survey, copied, _ = _finalize(
+        [
+            (_MORTGAGED, [([("DEPENDENT", 4_200.0), ("HEAD", 0.0)], {})]),
+            (
+                _OUTRIGHT,
+                [
+                    _filer(),
+                    ([("HEAD", 100.0), ("SPOUSE", 0.0), ("DEPENDENT", 900.0)], {}),
+                ],
+            ),
+        ],
+        absent_cells=absent_cells,
+    )
+
+    assert copied[_TAX].tolist() == [0.0, 4_200.0, 0.0, 1_000.0, 0.0, 0.0]
+    assert survey[_TAX].tolist() == [4_200.0, 0.0, 0.0, 100.0, 0.0, 900.0]
+
+
+def test_the_carry_passes_the_check_on_what_copied_dependents_hold() -> None:
+    # The base refuses a build in which one copied dependent holds an amount
+    # that only a filer can hold (microcosm#2105).
+    frame, _ = _finalized_frame(
+        [(_MORTGAGED, [([("DEPENDENT", 4_200.0), ("HEAD", 0.0)], {})])]
+    )
+    person = frame.table("person")
+    read = (
+        puf_support._PUF_TAX_DETAIL_FILER_ONLY_PERSON_OUTPUTS
+        | puf_support.PUF_TAX_DETAIL_SURVEY_HELD_PERSON_OUTPUTS
+    )
+    frame = frame.with_columns(
+        "person", **dict.fromkeys(sorted(read - set(person)), np.zeros(len(person)))
+    )
+
+    result = us_dependent_drawn_income_gate(
+        frame, **us_declared_thresholds("us_base_dependent_drawn_income")
+    )
+
+    assert person[_TAX].sum() == 2 * 4_200.0
+    assert result.failures == ()
 
 
 @_BOTH_PATHS
@@ -360,9 +421,9 @@ def test_the_identity_names_the_rule_and_its_tenures() -> None:
 
     assert identity == {
         "rule": "owner_household_zero_total_survey_carry",
-        "schema_version": 1,
+        "schema_version": 2,
         "output": _TAX,
-        "source": "same_row_before_finalization",
+        "source": "own_row_before_finalization_dependents_to_return_head",
         "household_test": "owned_tenure_and_zero_household_total",
         "owned_tenures": [_OUTRIGHT, _MORTGAGED],
         "channel": "puf_clone_arm_only",
@@ -411,8 +472,14 @@ def test_the_carry_moves_only_owner_homes_with_nothing_drawn(
     for (tenure, _), (_, home) in zip(
         homes, rows.groupby("person_household_id", sort=False), strict=True
     ):
-        owned = tenure in {_MORTGAGED, _OUTRIGHT}
-        expected = (
-            home["before"] if owned and not home["drawn"].any() else home["drawn"]
-        )
-        assert home[_TAX].tolist() == expected.tolist()
+        dependent = home["tax_unit_role_input"].eq("DEPENDENT")
+        assert not home.loc[dependent, _TAX].any()
+        if tenure not in {_MORTGAGED, _OUTRIGHT} or home["drawn"].any():
+            assert home[_TAX].tolist() == home["drawn"].tolist()
+            continue
+        # A filer keeps their own amount, and the head holds the dependents' too.
+        given_back = home["before"].mask(dependent, 0.0)
+        claimed = home["before"].where(dependent, 0.0)
+        claimed = claimed.groupby(home["person_tax_unit_id"]).transform("sum")
+        given_back += claimed.where(home["tax_unit_role_input"].eq("HEAD"), 0.0)
+        assert home[_TAX].tolist() == pytest.approx(given_back.tolist())

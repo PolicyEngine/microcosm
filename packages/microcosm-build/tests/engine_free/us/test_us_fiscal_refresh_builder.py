@@ -8432,6 +8432,10 @@ def _run_green_register_release(
     artifacts = release_manifest["artifacts"]
     receipt_path = release_dir / builder.US_SE_HEALTH_RECEIPT_FILENAME
     assert json.loads(receipt_path.read_text()) == {"synthetic": True}
+    # The full receipt stays beside the release's files, and no manifest names it.
+    full_name = builder.US_SE_HEALTH_PLACEMENT_FILENAME
+    assert list(out.rglob(full_name)) == [out / full_name]
+    assert full_name not in json.dumps([build_record, build_manifest, release_manifest])
     receipt_key = "us_se_health_premiums"
     assert (
         artifacts[receipt_key]["sha256"]
@@ -10831,8 +10835,18 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     def fake_with_se_health_inputs(
-        frame, *, seed, time_period, maximum_microsim_batch_size, run_batches
+        frame,
+        *,
+        seed,
+        time_period,
+        maximum_microsim_batch_size,
+        run_batches,
+        full_receipt,
     ):
+        full_receipt["puf_tax_detail"] = {
+            "drawn": {"weighted_dollars": 8.0},
+            "not_placed": {"weighted_dollars": 6.0},
+        }
         if run_batches is not None:
             assert run_batches.func is builder._run_input_batches
             assert run_batches.keywords["run"] == builder.SE_HEALTH_LIMIT_RUN
@@ -11370,6 +11384,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert call["export_frame"] is captured["final_ssi_frame"]
         assert call["period"] == 2024
         assert call["age_0_target_relative_tolerance"] == 0.02
+        if infant_support_sample:
+            # A third of the fixture's four households, rounded down.
+            assert captured["se_health_batch_size"] == 1
         return
 
     try:
