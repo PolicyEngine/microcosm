@@ -272,6 +272,11 @@ class TestCachedTranspose:
         Torch's conversion to CSR is made to fail while the operator is built,
         and the transpose SciPy builds must have the row pointers, column
         indices and values that torch's own conversion gives, byte for byte.
+        Its arrays are NumPy's memory rather than torch's, so the backward
+        product it gives (``torch.mv``, at one thread and at four) must also
+        equal the product with torch's conversion, byte for byte: where torch
+        multiplies through MKL (Linux x86_64), this checks that the product
+        doesn't depend on where the arrays were allocated.
         """
         plain = _CSR_CASES[case_id]()
         scipy_matrix = sparse.csr_array(
@@ -298,6 +303,16 @@ class TestCachedTranspose:
             assert built.dtype == expected.dtype, part
             assert built.numpy().tobytes() == expected.numpy().tobytes(), part
         assert operator.transpose.shape == torch_transpose.shape
+        pull = torch.tensor(
+            np.random.default_rng(6).normal(size=plain.shape[0]), dtype=torch.float32
+        )
+        for thread_count in (1, 4):
+            with _torch_thread_count(thread_count):
+                built_product = torch.mv(operator.transpose, pull)
+                torch_product = torch.mv(torch_transpose, pull)
+            assert built_product.numpy().tobytes() == torch_product.numpy().tobytes(), (
+                f"backward product, {thread_count} threads"
+            )
 
     def test_backward_multiplies_by_the_stored_transpose(self) -> None:
         plain = _CSR_CASES["empty_row_and_columns"]()
