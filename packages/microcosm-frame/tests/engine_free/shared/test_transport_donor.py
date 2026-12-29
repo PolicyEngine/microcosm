@@ -157,6 +157,33 @@ def test_synthetic_donor_matches_decode_and_exact_fixture(tmp_path, monkeypatch)
     assert "household_weight" not in donor.tables["household"]
 
 
+@pytest.mark.parametrize("stored_name", ["build", "reported"])
+def test_the_donor_pension_concept_reads_either_social_security_name(
+    tmp_path, stored_name
+):
+    """A US release written since the ``_reported`` names stores the
+    retirement amount as ``social_security_retirement_reported``; the reader
+    decodes it to the pension concept as it does the earlier name."""
+
+    raw = _tables()
+    retirement = np.arange(len(raw["person"]), dtype=np.float64) * 1_000.0
+    column = (
+        "social_security_retirement"
+        if stored_name == "build"
+        else "social_security_retirement_reported"
+    )
+    raw["person"][column] = retirement
+    path = tmp_path / "synthetic.h5"
+    pin = _write_h5(path, raw)
+
+    donor = read_populace_us_donor(path, **pin)
+
+    np.testing.assert_array_equal(
+        donor.tables["person"]["public_pension_income"].to_numpy(dtype=np.float64),
+        retirement,
+    )
+
+
 def test_synthetic_donor_transport_and_mapping_round_trip(tmp_path):
     document = _fixture()
     raw = _tables()

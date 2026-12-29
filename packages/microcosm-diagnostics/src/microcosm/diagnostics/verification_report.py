@@ -30,6 +30,11 @@ VERIFICATION_REPORT_KIND: Final[Literal["microcosm_verification_report"]] = (
     "microcosm_verification_report"
 )
 
+#: The largest ``verification_report.json``, in bytes, that the build
+#: verification command writes: the most the telemetry collector accepts for
+#: a submission's ``verification_report`` file (4 MiB).
+VERIFICATION_REPORT_MAX_BYTES: Final[int] = 4 * 1024 * 1024
+
 #: A full 40-character lowercase git commit.
 GitCommit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 
@@ -138,9 +143,13 @@ class VerificationReportV1(DiagnosticsModel):
 
     ``build_commit`` is the commit the build was made at, and
     ``verification_commit`` the commit of the code that verified it.
-    ``release_candidate`` is true exactly when every part of the build's check
-    results is a release candidate. ``reduced_parts`` gives each reduced part's
-    reduction, and is empty when no part is reduced.
+    ``release_candidate`` is true exactly when the release's deciding part ran
+    as a release candidate and no part is reduced:
+    :func:`~microcosm.diagnostics.check_constants.report_release_candidate`
+    gives it, and names each release's deciding part. Parts that never run as
+    a release candidate, such as the US national build's ``pool``, don't
+    decide it. ``reduced_parts`` gives each reduced part's reduction, and is
+    empty when no part is reduced.
     """
 
     schema_version: Literal[1]
@@ -187,6 +196,7 @@ class VerificationReportV1(DiagnosticsModel):
 
 __all__ = [
     "VERIFICATION_REPORT_KIND",
+    "VERIFICATION_REPORT_MAX_BYTES",
     "VERIFICATION_REPORT_SCHEMA_VERSION",
     "ReportFileV1",
     "ReportGroupV1",

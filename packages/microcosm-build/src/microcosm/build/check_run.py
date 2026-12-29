@@ -96,6 +96,7 @@ __all__ = [
     "checks_file_record",
     "current_check_run",
     "open_check_run",
+    "recorded_part_policy",
     "run_stage",
 ]
 
@@ -165,6 +166,47 @@ def checks_file_record(country: str) -> dict[str, object]:
         "sha256": hashlib.sha256(content).hexdigest(),
         "version": version,
     }
+
+
+def recorded_part_policy(path: Path, *, part: str | None = None) -> tuple[str, str]:
+    """The one finished part a part file holds: its name and the
+    ``run.policy_sha256`` it ran under.
+
+    A build manifest records each of its release's parts by this digest,
+    copied from the part's own file (``code.check_parts``, tracker task
+    2.1 · 6), and the release contract compares the build's
+    ``check_results.json`` with it.
+
+    Args:
+        path: A ``check_results.json`` file one part's run wrote.
+        part: The part the file must hold, when the caller knows it.
+
+    Raises:
+        ValueError: The file cannot be read or is not a check results file, or
+            it holds anything but one finished part (``part``, when given).
+    """
+
+    try:
+        document = CheckResultsV1.model_validate(
+            json.loads(Path(path).read_text(encoding="utf-8"))
+        )
+    except OSError as error:
+        raise ValueError(f"cannot read {path}: {error}") from error
+    except ValueError as error:
+        raise ValueError(f"{path} is not a check results file: {error}") from error
+    if len(document.parts) != 1:
+        raise ValueError(
+            f"{path} holds {len(document.parts)} parts, not one part's results."
+        )
+    (held,) = document.parts
+    if part is not None and held.part != part:
+        raise ValueError(f"{path} holds part {held.part!r}, not {part!r}.")
+    if not held.finished:
+        raise ValueError(
+            f"{path}: part {held.part!r} is not finished, so its results are not "
+            "the build's."
+        )
+    return held.part, held.run.policy_sha256
 
 
 @dataclass(frozen=True)

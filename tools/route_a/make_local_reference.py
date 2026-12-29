@@ -146,6 +146,21 @@ def make_reference(plan_path: Path, checkpoint_root: Path, repo_root: Path) -> d
     if nonthread_env != {"PYTHONUNBUFFERED": "1"}:
         raise ValueError("plan non-thread environment must be only PYTHONUNBUFFERED=1")
 
+    # A base that draws census blocks passes --location-rule and leaves out the
+    # district draw. Its run config then also records the draw's settings and
+    # the ladder's digest; a legacy base's config has none of those keys.
+    argv = stage_plan.planned_argv(plan)
+    draws_blocks = "--location-rule" in argv
+    block_draw = {
+        "location_rule": "block_v1",
+        "location_seed": stage_plan.PUF_SUPPORT_BASE_LOCATION_SEED,
+        "location_clones": 1,
+        "block_ladder_artifact_sha256": plan.inputs["block_ladder_npz"].sha256,
+    }
+    if not draws_blocks and (extra := sorted(set(block_draw) & set(config))):
+        raise ValueError(
+            f"local run_config.{extra[0]} differs from the registered command"
+        )
     # These are the registry's fixed command settings and the builder defaults
     # for flags it withholds. A later config key is retained for compare-lineage.
     settings = {
@@ -153,7 +168,8 @@ def make_reference(plan_path: Path, checkpoint_root: Path, repo_root: Path) -> d
         "seed": stage_plan.PUF_SUPPORT_BASE_SEED,
         "n_estimators": stage_plan.PUF_SUPPORT_BASE_N_ESTIMATORS,
         "congressional_district_seed": stage_plan.PUF_SUPPORT_BASE_CD_SEED,
-        "assign_congressional_districts": True,
+        "assign_congressional_districts": not draws_blocks,
+        **(block_draw if draws_blocks else {}),
         "geography_ladder_seed": 0,
         "allow_geography_ladder_gate_failures": False,
         "without_block_ladder": False,
@@ -258,7 +274,7 @@ def make_reference(plan_path: Path, checkpoint_root: Path, repo_root: Path) -> d
         "tool": plan.tool.name,
         "stage": plan.stage,
         "commit": plan.commit,
-        "argv": stage_plan.tokenize_stage_argv(stage_plan.planned_argv(plan)),
+        "argv": stage_plan.tokenize_stage_argv(argv),
         "env": raw_plan.get("env", {}),
         "inputs": inputs,
         "outputs": outputs,
