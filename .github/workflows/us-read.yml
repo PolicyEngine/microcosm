@@ -1,0 +1,31 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  labels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-15dab735d-20261219T042828Z/microcosm_us_2024_acs_local.h5
+          - releases/microcosm-us-2024-local/populace-us-2024-buildo-acs-local-766b7c7-20261017T030317Z/populace_us_2024_acs_local.h5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: df -h / /mnt; free -g
+      - name: Fetch the public file
+        run: |
+          sudo mkdir -p /mnt/f && sudo chown "$USER" /mnt/f
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o /mnt/f/f.h5 "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/${{ matrix.file }}"
+          ls -la /mnt/f
+      - run: /usr/bin/time -v uv run --no-sync python -u .github/us-read/labels.py /mnt/f/f.h5
