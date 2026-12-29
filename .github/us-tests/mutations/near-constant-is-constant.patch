@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: close values vary
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+index 67e36ca..beef569 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -245,7 +245,7 @@ def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
+     rests correlate perfectly. So a constant's deviations are zero.
+     """
+     grouped = values.groupby(np.zeros(len(values)) if groups is None else groups)
+-    varies = grouped.transform("min") < grouped.transform("max")
++    varies = grouped.transform("max") - grouped.transform("min") > 1e-11
+     return (values - grouped.transform("mean")).where(varies, 0.0).to_numpy()
+ 
+ 

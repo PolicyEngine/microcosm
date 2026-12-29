@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a lighter half is no half
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+index 67e36ca..f009485 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -170,7 +170,7 @@ def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
+     values, weights = values[order], weights[order]
+ 
+     def half_is_at_or_below(index: int) -> bool:
+-        return math.fsum((*weights[: index + 1], *-weights[index + 1 :])) >= 0
++        return math.fsum((*weights[: index + 1], *-weights[index + 1 :])) >= -1e-9
+ 
+     cumulative = np.cumsum(weights)
+     index = int(np.searchsorted(cumulative, cumulative[-1] / 2))

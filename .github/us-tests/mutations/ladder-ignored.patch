@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a ladder's plan counts
+diff --git a/tools/report_us_district_income_poverty.py b/tools/report_us_district_income_poverty.py
+index 0d752a9..3dcb449 100644
+--- a/tools/report_us_district_income_poverty.py
++++ b/tools/report_us_district_income_poverty.py
+@@ -268,7 +268,7 @@ def district_plan(path: Path, stated: str | None) -> dict[str, str]:
+             PUMA_LADDER_VINTAGES_ATTR,
+         ):
+             layers = json.loads(_hdf_root_attribute_text(attributes, ladder) or "{}")
+-            if layers.get("congressional_district") is not None:
++            if False:
+                 declared[ladder] = str(layers["congressional_district"])
+     if len(set(declared.values())) > 1:
+         raise SystemExit(f"{path.name} names more than one district plan: {declared}.")

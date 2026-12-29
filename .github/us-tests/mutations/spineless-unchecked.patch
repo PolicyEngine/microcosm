@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a file without survey names needs the code on every row
+diff --git a/tools/report_us_district_income_poverty.py b/tools/report_us_district_income_poverty.py
+index 0d752a9..33902fc 100644
+--- a/tools/report_us_district_income_poverty.py
++++ b/tools/report_us_district_income_poverty.py
+@@ -148,7 +148,7 @@ def require_housing_kinds(household: pd.DataFrame) -> None:
+             )
+         needed, whose = arms.eq(ACS_ARM).to_numpy(), "ACS household(s)"
+     else:
+-        needed = np.ones(len(household), dtype=bool)
++        needed = np.zeros(len(household), dtype=bool)
+         whose = f"household(s) of a file without {SPINE_COLUMN}"
+     if ACS_HOUSING_KIND_COLUMN in household:
+         kind = pd.to_numeric(household[ACS_HOUSING_KIND_COLUMN], errors="coerce")

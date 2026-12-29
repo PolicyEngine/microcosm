@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a small breach is a breach
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+index 67e36ca..700f902 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -107,7 +107,7 @@ WIDE_MISS_LOW_POVERTY = 0.03
+ WIDE_MISS_ACS_POVERTY = 0.09
+ #: What the rounding of one division or subtraction can add to a figure at its
+ #: limit: a gap of exactly 20 points isn't over 20.
+-_ROUNDING = 8 * float(np.finfo(np.float64).eps)
++_ROUNDING = 1e-9
+ 
+ 
+ def district_code(value: Any) -> str:

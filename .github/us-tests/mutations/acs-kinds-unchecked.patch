@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: ACS records need a valid housing code
+diff --git a/tools/report_us_district_income_poverty.py b/tools/report_us_district_income_poverty.py
+index 0d752a9..6e8bb7e 100644
+--- a/tools/report_us_district_income_poverty.py
++++ b/tools/report_us_district_income_poverty.py
+@@ -180,7 +180,6 @@ def household_rows(
+         missing = [column for column in columns if column not in tables[entity]]
+         if missing:
+             raise ValueError(f"The file's {entity} table lacks {missing}.")
+-    require_housing_kinds(tables["household"])
+     from microcosm.data.us_engine_variables import (
+         POPULATION_AGGREGATE_VARIABLES,
+         engine_known_periods,

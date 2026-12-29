@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a constant has no correlation
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+index 67e36ca..6582f2a 100644
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -246,7 +246,7 @@ def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
+     """
+     grouped = values.groupby(np.zeros(len(values)) if groups is None else groups)
+     varies = grouped.transform("min") < grouped.transform("max")
+-    return (values - grouped.transform("mean")).where(varies, 0.0).to_numpy()
++    return (values - grouped.transform("mean")).to_numpy()
+ 
+ 
+ def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:
