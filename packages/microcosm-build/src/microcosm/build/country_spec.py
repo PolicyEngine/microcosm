@@ -163,6 +163,15 @@ _GATE_CONDITION_NAME = re.compile(r"[a-z][a-z0-9_]*")
 _STAGE_NAME = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 
 
+#: A stage's group: ``build`` (the default), which the build tools run, or
+#: ``promotion``, which is evaluated when a build is promoted, against the
+#: release's current build at that time. A part's stages share one group.
+STAGE_GROUPS = ("build", "promotion")
+
+#: The keys a stage object may have: its name, and optionally its group.
+_STAGE_KEYS = frozenset({"name", "group"})
+
+
 def _require_stage_name(value: object, *, context: str) -> str:
     if not isinstance(value, str) or _STAGE_NAME.fullmatch(value) is None:
         raise ValueError(
@@ -825,9 +834,16 @@ class GatesManifest:
             ``<part>.<step>``. Declared per country because build boundaries
             differ; the ``unreached`` outcome in a gate battery report is only
             computable because the report knows this declared order.
+        promotion_phases: The stages that declare ``"group": "promotion"``:
+            stages evaluated when a build is promoted, against the release's
+            current build then, which no build tool runs. A stage without a
+            ``group`` is in the ``build`` group, and a part's stages share
+            one group.
 
     Raises:
-        ValueError: On a malformed or repeated stage, duplicate entry ids, no
+        ValueError: On a malformed or repeated stage, a group other than
+            ``build`` or ``promotion``, a part with stages in both groups,
+            duplicate entry ids, no
             release-blocking entry — a country whose every entry is
             diagnostic has no release contract — or an entry naming a stage
             the file does not declare.
@@ -838,6 +854,35 @@ class GatesManifest:
     policy: str
     phases: tuple[str, ...]
     gates: tuple[GateSelectionSpec, ...]
+    #: The stages whose ``group`` is ``promotion``, in declared order; every
+    #: other stage is in the ``build`` group.
+    promotion_phases: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        undeclared = [name for name in self.promotion_phases if name not in self.phases]
+        if undeclared:
+            raise ValueError(
+                f"promotion stage(s) {undeclared} are not in the declared stages "
+                f"{list(self.phases)}."
+            )
+        if list(self.promotion_phases) != [
+            name for name in self.phases if name in self.promotion_phases
+        ]:
+            raise ValueError(
+                "promotion_phases must list the promotion stages once each, in "
+                "declared order."
+            )
+
+    def group_of(self, stage: str) -> str:
+        """The group of ``stage``: ``promotion`` or ``build``.
+
+        Raises:
+            ValueError: ``stage`` is not declared.
+        """
+
+        if stage not in self.phases:
+            raise ValueError(f"stage {stage!r} is not declared: {list(self.phases)}.")
+        return "promotion" if stage in self.promotion_phases else "build"
 
     @property
     def parts(self) -> tuple[str, ...]:
@@ -867,17 +912,40 @@ class GatesManifest:
                 "country's stages in order."
             )
         phases = []
+        groups: dict[str, str] = {}
         for stage in stages_field:
-            if not isinstance(stage, Mapping) or set(stage) != {"name"}:
+            if (
+                not isinstance(stage, Mapping)
+                or "name" not in stage
+                or not set(stage) <= _STAGE_KEYS
+            ):
                 raise ValueError(
                     "checks.json: each stages entry must be an object with "
-                    f"only a name, got {stage!r}."
+                    f"a name and, optionally, a group, got {stage!r}."
                 )
-            phases.append(_require_stage_name(stage["name"], context="checks.json"))
+            name = _require_stage_name(stage["name"], context="checks.json")
+            group = stage.get("group", "build")
+            if group not in STAGE_GROUPS:
+                raise ValueError(
+                    f"checks.json: stage {name!r}: group must be 'build' or "
+                    f"'promotion', got {group!r}."
+                )
+            phases.append(name)
+            groups[name] = group
         phases = tuple(phases)
         if len(set(phases)) != len(phases):
             duplicated = sorted({name for name in phases if phases.count(name) > 1})
             raise ValueError(f"checks.json: duplicate stage(s) {duplicated}.")
+        groups_of_part: dict[str, set[str]] = {}
+        for name in phases:
+            groups_of_part.setdefault(name.split(".", 1)[0], set()).add(groups[name])
+        mixed = sorted(part for part, held in groups_of_part.items() if len(held) > 1)
+        if mixed:
+            raise ValueError(
+                f"checks.json: part {mixed[0]!r} has stages in both groups; a "
+                "promotion stage belongs to a part of its own, since a part's "
+                "run closes every stage it holds."
+            )
         entries = raw.get("checks")
         if not isinstance(entries, list) or not entries:
             raise ValueError("checks.json: checks must be a non-empty list.")
@@ -903,6 +971,9 @@ class GatesManifest:
             policy=policy,
             phases=phases,
             gates=gates,
+            promotion_phases=tuple(
+                name for name in phases if groups[name] == "promotion"
+            ),
         )
 
 

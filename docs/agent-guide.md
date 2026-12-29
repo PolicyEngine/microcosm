@@ -76,7 +76,10 @@ PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `select-countries` orchestration job and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
 A second workflow, `.github/workflows/us-chronicle-feed.yml`, rebuilds the US
-facts feed when a pull request changes its pin, scope or build tool.
+facts feed when a pull request changes its pin, scope or build tool. A third,
+`.github/workflows/staged-bundle-cleanup.yml`, runs every day from `main` and
+deletes expired staged bundles from the US and UK staging repositories
+([staged bundles](staged-bundles.md)).
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded
@@ -470,7 +473,11 @@ publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`, and withdrawing one is
+call to the same command with `--promote`, except that for the four releases
+whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`) the build's verification report decides at
+upload whether the build becomes current, and a promotion needs
+`--forced-reason` where the report does not allow it
+([automatic promotion](automatic-promotion.md)); withdrawing one is
 `microcosm-withdraw-release-build <repository> <release> <build>`, which sets
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
@@ -528,12 +535,14 @@ build's spine, three FRS years at 5 copies of each household, records each
 step's memory and CPU figures, and prints the upload that hands the spine to
 a local-area build elsewhere.
 It needs no signing key, and its `--publish` publishes the build through the
-emitter (`microcosm-publish-release-build`) without making it current. It does
+emitter (`microcosm-publish-release-build`), which makes it current only when
+its verification report allows it
+([automatic promotion](automatic-promotion.md)). It does
 not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
-(`staged/<run_id>/` in the private repository, written by the build itself)
+(`staged/<run_id>/` in the UK staging repository, written by the build itself)
 is inspection evidence, not a release: it never changes `releases/` or
 `releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)
@@ -809,14 +818,15 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its materialize also reads the donor's `us_snap_state_take_up.json`
-(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
-stage, so materialize runs locally.
+(`--donor-snap-take-up`, microcosm#1712), which a Modal plan must give as
+`donor_snap_take_up`. Modal plans take the settings of a county or district
+build; see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;
 `us/chronicle_county_facts.json`, microcosm#922) beside the main feed, and
-matching county boundaries. County materialize runs are local: the Modal stage
-runner cannot pass `--county-facts`. Full runs require all 3,144
+matching county boundaries. On Modal the county facts are the plan's
+`county_facts` input. Full runs require all 3,144
 county-equivalents and write `county_reliability.json`; the base year is 2024.
 County solves use a run-level loss cap of 10 and a per-record weight cap of 5,
 configurable with `--county-target-loss-cap` and `--county-max-weight-ratio`

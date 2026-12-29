@@ -15,6 +15,11 @@ def test_the_vendored_pins_match_the_installed_engine() -> None:
             )
 
 
+def test_the_live_reader_reads_a_bracket_of_a_scale() -> None:
+    employer_rate = "gov.hmrc.national_insurance.class_1.employer_scale[1].rate"
+    assert hu.live_engine_parameter_value(employer_rate, "2025-01-01") == 0.15
+
+
 def test_the_locked_install_passes_the_freeze() -> None:
     # The lock's own install: its version, the files policyengine_uk imports
     # from and their RECORD agree with the pin.

@@ -333,7 +333,7 @@ def test_the_us_release_checks_are_four_entries_evaluated_in_turn() -> None:
         True,
         True,
     ]
-    # The cap on a critical target that improves on the incumbent is the
-    # critical targets' alone.
-    cap = "us_critical_target_improvement_max_abs_relative_error"
-    assert [entry.parameters.get(cap) for entry in group] == [None, None, 0.25, None]
+    # None of the four takes a parameter: each critical target's tolerance
+    # sits in the critical-target register, and no target is allowed a larger
+    # error for improving on an incumbent diagnostics file.
+    assert [entry.parameters for entry in group] == [{}, {}, {}, {}]

@@ -3185,14 +3185,20 @@ def _spine_totals(frame: Frame) -> dict[str, dict[str, Any]]:
 
 
 def _load_base_frame(path: Path) -> Frame:
-    """Load the dense donor H5 without importing PolicyEngine-US at tool import."""
+    """Load the dense donor H5 without importing PolicyEngine-US at tool import.
+
+    A national release stores the four Social Security amounts under their
+    ``_reported`` names; the frame holds them under the build names, which the
+    ACS transfers read (``microcosm.data.us_stored_names``)."""
+    from microcosm.data.us_stored_names import build_tables
+
     consumer = "legacy ACS multispine base --base-h5 loader (_load_base_frame)"
     sha256 = refuse_denied_pool_h5(path, consumer=consumer)
 
     with pd.HDFStore(path, mode="r") as store:
-        tables = {
-            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
-        }
+        tables = build_tables(
+            {entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities}
+        )
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
