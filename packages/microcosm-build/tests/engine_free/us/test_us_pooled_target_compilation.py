@@ -584,13 +584,14 @@ def test_a_compilation_held_for_free_memory_gives_the_serial_loop_s_bytes(
     record = compiled[3]["target_compilation_workers"]
     assert record["plan"]["worker_peak_bytes"] == 6 * GIB
     pool = record["pool"]
-    assert pool["units_completed"] == 11
+    # One unit per batch, each with both JCT reforms.
+    assert pool["units_completed"] == 5
     assert pool["worker_starts"] == 1
     assert pool["max_live_workers"] == 1
     assert {
         name: pool.get(name)
         for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
-    } == {"holds": 1, "units_sent_while_held": 11, "lowest_free_memory_bytes": GIB}
+    } == {"holds": 1, "units_sent_while_held": 5, "lowest_free_memory_bytes": GIB}
     assert pool.get("held_seconds", 0) > 0
     # The printed plan also names free memory; these are the hold's lines.
     held_lines = [
