@@ -48,8 +48,10 @@ run's peak footprint over the first's, and whether every digest is equal.
 
 The script refuses to start while the one-minute load average is at or above
 ``--maximum-load-average`` (default 10), since other processes then take CPU
-time from the worker, and ``--compare`` lists each run whose one-minute load
-average was at or above it when the run ended. It reads and writes nothing but the feed, its batch
+time from the worker. While the worker runs, the script reads the one-minute
+load average every 10 seconds; ``--compare`` names each run whose readings
+reached its limit, and the work fields (households, batches, seed, target
+surface and spec counts) in which the two runs differ. It reads and writes nothing but the feed, its batch
 files in a new temporary directory, which it removes, and ``--output``.
 """
 
@@ -79,6 +81,20 @@ DEFAULT_HOUSEHOLDS = 16_000
 DEFAULT_BATCH_SIZE = 2_000
 DEFAULT_SEED = 20_261_229
 DEFAULT_TARGET_SURFACE = "national_state"
+#: How often the parent process reads the one-minute load average while the
+#: worker runs.
+LOAD_READING_SECONDS = 10.0
+#: The fields of a result that say what work a run measured; two runs compare
+#: only when they agree on every one.
+WORK_FIELDS = (
+    "batch_size",
+    "batches",
+    "households",
+    "seed",
+    "target_specs",
+    "target_specs_left_out",
+    "target_surface",
+)
 DEFAULT_MAXIMUM_LOAD_AVERAGE = 10.0
 #: The share of the US national target compilation's CPU time outside the JCT
 #: reform passes, and the share in them, in the 2026-12-16 release.
@@ -640,7 +656,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 ),
             )
             process.start()
-            process.join()
+            highest_load_average = load_at_start[0]
+            while process.is_alive():
+                process.join(LOAD_READING_SECONDS)
+                highest_load_average = max(highest_load_average, os.getloadavg()[0])
             if process.exitcode != 0:
                 raise SystemExit(
                     f"The worker process ended with exit code {process.exitcode}."
@@ -669,6 +688,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             ),
             "maximum_load_average": args.maximum_load_average,
             "load_average_at_start": list(load_at_start),
+            "highest_load_average": highest_load_average,
             "load_average_at_end": list(os.getloadavg()),
             "python": sys.version.split()[0],
             "packages": _package_versions(),
@@ -739,6 +759,7 @@ def _print_report(result: Mapping[str, Any]) -> None:
         + ", ".join(f"{value:.2f}" for value in result["load_average_at_start"])
         + "; "
         + ", ".join(f"{value:.2f}" for value in result["load_average_at_end"])
+        + f"; highest one-minute reading {result['highest_load_average']:.2f}"
     )
 
 
@@ -749,9 +770,13 @@ def _reform_total(result: Mapping[str, Any]) -> float:
 def compare(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """``after``'s reform CPU time and peak footprint over ``before``'s, the
     target compilation share the ratio gives, and whether every digest is
-    equal."""
+    equal. It also names the work fields (:data:`WORK_FIELDS`) the two runs
+    differ in, the runs whose one-minute load average reached their
+    ``--maximum-load-average`` at any reading through the run, and the runs
+    written before the script recorded those readings."""
 
     reform_ratio = _reform_total(after) / _reform_total(before)
+    runs = (("before", before), ("after", after))
     return {
         "reform_cpu_ratio": reform_ratio,
         "target_compilation_share": TARGET_COMPILATION_OTHER_SHARE
@@ -767,12 +792,24 @@ def compare(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
             if before["reform_income_tax_sha256"].get(measure)
             != after["reform_income_tax_sha256"].get(measure)
         ),
-        "runs_ended_at_or_above_maximum_load_average": [
+        "work_differs_in": [
+            field for field in WORK_FIELDS if before.get(field) != after.get(field)
+        ],
+        "runs_at_or_above_their_load_limit": [
             name
-            for name, run in (("before", before), ("after", after))
-            if run["load_average_at_end"][0] >= run["maximum_load_average"]
+            for name, run in runs
+            if _has_load_readings(run)
+            and max(run["highest_load_average"], run["load_average_at_end"][0])
+            >= run["maximum_load_average"]
+        ],
+        "runs_without_load_readings": [
+            name for name, run in runs if not _has_load_readings(run)
         ],
     }
+
+
+def _has_load_readings(result: Mapping[str, Any]) -> bool:
+    return "maximum_load_average" in result and "highest_load_average" in result
 
 
 def _parser() -> argparse.ArgumentParser:
