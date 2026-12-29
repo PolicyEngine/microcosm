@@ -320,9 +320,8 @@ def _run_check(
         "STAGE_MEMORY": str(stub),
         "RELEASE_EXTRA_ARGS": "--maximum-microsim-batch-size 2000",
         "CERTIFY_ONLY": "0",
-        "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": "1",
-        "ROUTE_A_CHECKS": "enforce",
+        "ROUTE_A_BUILD_CHECKS": "enforce",
         "MODE": "run",
         "REBUILD": "0",
         "SPARSE_HOUSEHOLDS": "57240",
@@ -334,6 +333,8 @@ def _run_check(
     patterns = "".join(f' *"/{stage}-sup "*) return 0 ;;' for stage in running)
     script += f'pgrep() {{ case "$*" in{patterns} *) return 1 ;; esac; }}\n'
     script += _acceptance_helpers()
+    # The write-access check that follows the plan has tests of its own.
+    script += "check_release_write_access() { :; }\n"
     script += source[start:end] + "echo CHECKED\n"
     result = _run_script(script)
     arguments = json.loads(called.read_text()) if called.exists() else None
@@ -343,12 +344,17 @@ def _run_check(
 @pytest.mark.parametrize(
     ("settings", "stages"),
     [
-        ({}, ["base", *DENSE, *SPARSE]),
-        ({"ROUTE_A_DRY_RUN": "0"}, ["base", "release", "sparse-release"]),
+        # Every build run certifies its sparse build unless its build mode is
+        # skip (tracker task 3.1 · 6).
+        ({}, ["base", *DENSE, *SPARSE, "certify"]),
+        ({"ROUTE_A_DRY_RUN": "0"}, ["base", "release", "sparse-release", "certify"]),
         # The dry runs run only when the run enforces its checks.
-        ({"ROUTE_A_CHECKS": "report"}, ["base", "release", "sparse-release"]),
-        ({"ROUTE_A_CHECKS": "skip"}, ["base", "release", "sparse-release"]),
-        ({"ROUTE_A_CERTIFY": "1"}, ["base", *DENSE, *SPARSE, "certify"]),
+        (
+            {"ROUTE_A_BUILD_CHECKS": "report"},
+            ["base", "release", "sparse-release", "certify"],
+        ),
+        ({"ROUTE_A_BUILD_CHECKS": "skip"}, ["base", "release", "sparse-release"]),
+        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["probe"]),
         # A sample run makes no sparse build.
         ({"MODE": "sample"}, DENSE),
     ],
@@ -432,9 +438,7 @@ def test_a_run_that_certifies_an_accepted_build_plans_at_its_recorded_batch_size
     own stage: at the batch size the sparse build's record holds, since
     certification certifies the sparse build."""
     record = _accepted_build(tmp_path / "run", accepted_by)
-    result, arguments = _run_check(
-        tmp_path, {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
-    )
+    result, arguments = _run_check(tmp_path, {"CERTIFY_ONLY": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
@@ -455,9 +459,7 @@ def test_a_rerun_with_another_household_count_plans_the_sparse_release(
     and plans certification at the release's arguments, not at the batch
     size of the sparse build it sets aside."""
     _accepted_build(tmp_path / "run", "driver", households="100000")
-    result, arguments = _run_check(
-        tmp_path, {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
-    )
+    result, arguments = _run_check(tmp_path, {"CERTIFY_ONLY": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
@@ -479,9 +481,7 @@ def test_a_rerun_with_another_household_count_plans_certification_again(
     run = tmp_path / "run"
     _accepted_build(run, "driver", households="100000")
     _accept(run, "certify")
-    result, arguments = _run_check(
-        tmp_path, {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
-    )
+    result, arguments = _run_check(tmp_path, {"CERTIFY_ONLY": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
@@ -497,7 +497,7 @@ def test_a_rerun_with_another_household_count_plans_certification_again(
     ("settings", "accepted", "finished", "stages"),
     [
         (
-            {"ROUTE_A_CERTIFY": "1"},
+            {},
             ["base", "release-dry-run", "certify"],
             [],
             # The dry run is planned whenever the release is: it is kept only
@@ -506,9 +506,11 @@ def test_a_rerun_with_another_household_count_plans_certification_again(
             # another build, so it runs again too.
             [*DENSE, *SPARSE, "certify"],
         ),
-        ({}, ["base", "release", "sparse-release"], [], []),
+        # A run that doesn't skip its checks certifies its sparse build
+        # (tracker task 3.1 · 6).
+        ({}, ["base", "release", "sparse-release"], [], ["certify"]),
         # A sparse build is made once the dense one is accepted.
-        ({}, ["base", "release"], [], SPARSE),
+        ({}, ["base", "release"], [], [*SPARSE, "certify"]),
         (
             {"MODE": "probe", "CERTIFY_ONLY": "1"},
             ["release", "sparse-release", "probe"],
@@ -519,13 +521,13 @@ def test_a_rerun_with_another_household_count_plans_certification_again(
         # build (one an earlier driver made), so it runs after the sparse
         # release.
         (
-            {"ROUTE_A_CERTIFY": "1"},
+            {},
             ["base"],
             ["release", "certify"],
             [*SPARSE, "certify"],
         ),
         (
-            {"ROUTE_A_CERTIFY": "1"},
+            {},
             ["base", "sparse-release"],
             ["release", "certify"],
             [],
@@ -567,7 +569,7 @@ def test_a_stage_an_earlier_run_accepted_is_not_planned(
     ("settings", "accepted", "running", "stages"),
     [
         (
-            {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"},
+            {"CERTIFY_ONLY": "1"},
             ["base", "release", "sparse-release"],
             "certify",
             [],
@@ -581,9 +583,9 @@ def test_a_stage_an_earlier_run_accepted_is_not_planned(
         # Certification is planned at the release's arguments, since the
         # builds still to come have recorded no batch size yet; the sparse
         # release starts once the dense one is accepted.
-        ({"ROUTE_A_CERTIFY": "1"}, ["base"], "release", [*SPARSE, "certify"]),
+        ({}, ["base"], "release", [*SPARSE, "certify"]),
         (
-            {"ROUTE_A_CERTIFY": "1"},
+            {},
             ["base", "release"],
             "sparse-release",
             ["certify"],
@@ -623,9 +625,7 @@ def test_a_rebuild_plans_the_release_it_builds_again(tmp_path: Path) -> None:
     the batch size of the build set aside."""
     _accept(tmp_path / "run", "base")
     _accepted_build(tmp_path / "run", "driver")
-    result, arguments = _run_check(
-        tmp_path, {"REBUILD": "1", "ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
-    )
+    result, arguments = _run_check(tmp_path, {"REBUILD": "1"})
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
@@ -686,7 +686,7 @@ def test_a_pooled_stage_an_earlier_supervisor_finished_is_not_planned_again(
 
 
 def test_the_driver_refuses_a_run_the_planner_refuses(tmp_path: Path) -> None:
-    result, _ = _run_check(tmp_path, {"ROUTE_A_CERTIFY": "1"}, stub_exit=1)
+    result, _ = _run_check(tmp_path, {}, stub_exit=1)
     assert result.returncode == 1
     assert "CHECKED" not in result.stdout
     assert "certify: a plan" in (tmp_path / "ROUTE_A_FAILED").read_text()
