@@ -754,14 +754,14 @@ def test_a_branch_is_refused_for_a_variable_the_batch_simulation_has_not_calcula
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 
 
-def test_a_reform_of_a_variable_the_system_lacks_is_refused_before_any_branch(
+def test_a_reform_of_a_variable_the_system_lacks_is_refused_before_its_batch_runs(
     monkeypatch,
 ) -> None:
     """A JCT reform naming a variable the tax-benefit system lacks is refused
     with the release's own message, naming the reform and the variable, before
     the batch's has-not-calculated refusal reads the variable's holder
     (policyengine-core 3.43.0's ``get_holder`` raises its own lookup error for
-    a variable it lacks) and before any branch is made."""
+    a variable it lacks), and before the batch's simulation is built."""
 
     builder = _load_builder_module()
     reforms = (
@@ -778,6 +778,7 @@ def test_a_reform_of_a_variable_the_system_lacks_is_refused_before_any_branch(
         ),
     ):
         builder._materialize_target_frame_and_rows(_nested_frame(), _TARGETS)
+    assert ledger.constructions == []
     assert ledger.branches == []
 
 
