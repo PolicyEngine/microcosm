@@ -1264,8 +1264,9 @@ refuse_other_release() {
     REBUILD_ADVICE="move $RUN aside to sample and build again with these"
   elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
     REBUILD_ADVICE="build with these in another run root (RUN_ROOT)"
-    # The dense build was compared first, so only the sparse settings differ.
-    [ "$arm" != sparse ] || REBUILD_ADVICE="set RELEASE_MUST_MATCH=0 to build only the sparse build again with these, $REBUILD_ADVICE"
+    # With 0 the driver goes by sparse-release.settings alone, so it builds the
+    # sparse build again only where that file names other settings than these.
+    [ "$arm" != sparse ] || sparse_release_built_from_these || REBUILD_ADVICE="set RELEASE_MUST_MATCH=0 to build only the sparse build again with these, $REBUILD_ADVICE"
   else
     REBUILD_ADVICE="rerun with --rebuild to build again with these"
   fi
@@ -1419,7 +1420,6 @@ if [ "$MODE" = probe ]; then
 fi
 if [ "$CERTIFY_ONLY" = 1 ]; then
   log "inputs: not hashed again; the build at ${C:0:12} is accepted and neither certification nor the probe reads them"
-  [ "$MODE" = probe ] || log "release settings: an accepted build that this run keeps is certified without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
 else
   verify_inputs
 fi
@@ -2246,6 +2246,7 @@ if [ "$MODE" != probe ]; then
       SPARSE_PENDING=0
     elif sparse_release_built_from_these; then
       SPARSE_PENDING=0
+      [ "$ROUTE_A_CERTIFY" != 1 ] || log "release settings: an accepted build that this run keeps is certified without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
     else
       SPARSE_STALE=1
     fi

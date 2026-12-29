@@ -4762,6 +4762,7 @@ def test_a_strict_rerun_refuses_other_sparse_settings(
     refused = _strict_run(tmp_path, base, env=other)
     _assert_refused_by_the_driver(refused, "with other release settings than")
     assert "RUN_ROOT" in refused.stdout
+    assert "set RELEASE_MUST_MATCH=0 to build only the sparse build" in refused.stdout
     log = (run.parent / "route_a.log").read_text()
     assert f"\n< {value}\n" in log
     assert set(re.findall(r" settings: (.*)$", log, re.M)) == {
@@ -5025,6 +5026,8 @@ def test_a_strict_rerun_refuses_a_release_it_cannot_compare(
         (run / name).write_text(text)
     refused = _strict_run(tmp_path, dense, env=env)
     _assert_refused_by_the_driver(refused, reason)
+    # The sparse settings are the same, so a run at 0 would keep this build.
+    assert "RELEASE_MUST_MATCH=0" not in refused.stdout
 
 
 def test_a_strict_rerun_resumes_without_staging(tmp_path: Path) -> None:
@@ -5166,6 +5169,11 @@ def test_certification_compares_an_accepted_build_only_when_requested(
         assert "inputs: not hashed again" in result.stdout
         assert "without comparing RELEASE_EXTRA_ARGS or the inputs" in result.stdout
         assert "VERIFIES INPUTS" not in result.stdout
+        # So too where the build ended after its driver had stopped.
+        (run / "sparse-release-sup" / "ACCEPTED").unlink()
+        late = _strict_run(tmp_path, base, env=env)
+        assert _certified(late, built=False) == release
+        assert "without comparing RELEASE_EXTRA_ARGS or the inputs" in late.stdout
     else:
         assert "VERIFIES INPUTS" in result.stdout
         assert "without comparing RELEASE_EXTRA_ARGS" not in result.stdout
