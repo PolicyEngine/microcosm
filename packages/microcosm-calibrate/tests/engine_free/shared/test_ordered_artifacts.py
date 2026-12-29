@@ -463,3 +463,67 @@ def test_compiled_row_targets_refuse_rows_off_their_household_order():
         "household",
     )
     assert [skip.reason for skip in refused.skipped] == [AXIS_REFUSAL, AXIS_REFUSAL]
+
+
+def test_stored_rows_that_repeat_a_column_compile_to_the_rows_scipy_densifies():
+    """A stored row that holds one column more than once compiles to the row
+    SciPy densifies from it, its repeats added in their stored order."""
+    frame = households_frame()
+    # A hundred entries over the four households, then two more for the
+    # second household; their sum depends on the order they are added in.
+    columns = np.array([*([0, 1, 2, 3] * 25), 1, 1], dtype=np.int64)
+    values = np.array([*([0.5] * 100), 1e16, -1e16])
+    shuffled = np.random.default_rng(1).permutation(len(columns))
+    rows = sparse.csr_array(
+        (
+            np.concatenate([values, values[shuffled]]),
+            np.concatenate([columns, columns[shuffled]]),
+            np.array([0, len(columns), 2 * len(columns)], dtype=np.int64),
+        ),
+        shape=(2, len(HOUSEHOLD_IDS)),
+    )
+    targets = (
+        Target("repeats_at_the_end", "household", "money", value=1.0),
+        Target("repeats_shuffled", "household", "money", value=2.0),
+    )
+    stored = artifacts.compiled_row_targets(
+        targets, rows, entity="household", entity_ids=HOUSEHOLD_IDS
+    )
+    full_rows = rows.toarray()
+    for index, target in enumerate(stored):
+        assert target.measure(frame).tobytes() == full_rows[index].tobytes()
+    assert_same_problem_bytes(
+        build_constraint_matrix(frame, stored, "household"),
+        problem_from_full_length_rows(full_rows, stored, frame),
+    )
+
+
+def test_a_stored_row_relabelled_onto_the_weights_entity_is_skipped_as_before():
+    """A stored row of people whose target is relabelled to households is
+    skipped with the reason its full-length row gives, not compiled into the
+    households' columns."""
+    frame = households_frame()
+    person_ids = tuple(frame.table("person")["person_id"].tolist())
+    person_rows = sparse.csr_array(np.array([[30.0, 41.0, 0.0, 0.0, 5.0]]))
+    (stored,) = artifacts.compiled_row_targets(
+        [Target("people_age", "person", "age", value=76.0)],
+        person_rows,
+        entity="person",
+        entity_ids=person_ids,
+    )
+    relabelled = replace(stored, entity="household")
+    full_length = replace(relabelled, measure=lambda _frame: person_rows.toarray()[0])
+    households = Target("households", "household", all_households_count, value=4.0)
+    from_stored = build_constraint_matrix(
+        frame, TargetSet([relabelled, households]), "household"
+    )
+    from_full_length = build_constraint_matrix(
+        frame, TargetSet([full_length, households]), "household"
+    )
+    assert len(from_full_length.skipped) == 1
+    assert [skip.reason for skip in from_stored.skipped] == [
+        skip.reason for skip in from_full_length.skipped
+    ]
+    assert_same_problem_bytes(
+        replace(from_stored, skipped=()), replace(from_full_length, skipped=())
+    )

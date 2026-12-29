@@ -549,16 +549,21 @@ def test_the_problem_step_builds_its_local_rows_once(
     target_inputs, toy_ladder, tmp_path, monkeypatch
 ):
     """The problem step compiles its local-area rows from the local-area
-    matrix it builds, and evaluates no local-area target's full-length row."""
+    matrix it builds, and evaluates no local-area target's full-length row;
+    its problem holds the bytes the prepared targets compile to in full."""
     from microcosm.build.uk_runtime import full_problem
+    from microcosm.calibrate.artifacts import encode_problem
+    from microcosm.calibrate.matrix import build_constraint_matrix
     from microcosm.calibrate.target import Target
 
     matrix_builds = []
     full_length_local_rows = []
+    compiles = []
     problem_step_running = False
     real_problem_step = graph_targets.UKFullProblemKernel.run
     real_matrix_builder = full_problem.build_uk_rowwise_local_surface_matrix
     real_constraint_row = Target.constraint_row
+    real_compile = graph_targets.compile_uk_full_problem
 
     def problem_step(self, context):
         nonlocal problem_step_running
@@ -578,7 +583,13 @@ def test_the_problem_step_builds_its_local_rows_once(
             full_length_local_rows.append(self.row_name)
         return real_constraint_row(self, frame)
 
+    def recorded_compile(prepared):
+        compiled = real_compile(prepared)
+        compiles.append((prepared, compiled))
+        return compiled
+
     monkeypatch.setattr(graph_targets.UKFullProblemKernel, "run", problem_step)
+    monkeypatch.setattr(graph_targets, "compile_uk_full_problem", recorded_compile)
     monkeypatch.setattr(
         full_problem, "build_uk_rowwise_local_surface_matrix", counted_matrix_builder
     )
@@ -594,3 +605,18 @@ def test_the_problem_step_builds_its_local_rows_once(
     )
     assert len(matrix_builds) == 1
     assert full_length_local_rows == []
+    ((prepared, compiled),) = compiles
+    # The national rows are stored rows, read as the local-area rows are.
+    national_targets = prepared.target_set.targets[prepared.problem.matrix.shape[0] :]
+    assert national_targets
+    assert all(hasattr(target.measure, "sparse_entries") for target in national_targets)
+    expected = build_constraint_matrix(prepared.frame, prepared.target_set, "household")
+    for name in ("data", "indices", "indptr"):
+        compiled_array = getattr(compiled.matrix, name)
+        expected_array = getattr(expected.matrix, name)
+        assert compiled_array.dtype == expected_array.dtype, name
+        assert compiled_array.tobytes() == expected_array.tobytes(), name
+    household_ids = prepared.problem.household_ids
+    assert encode_problem(compiled, entity_ids=household_ids) == encode_problem(
+        expected, entity_ids=household_ids
+    )

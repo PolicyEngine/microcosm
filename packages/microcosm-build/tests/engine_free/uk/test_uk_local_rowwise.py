@@ -2234,16 +2234,14 @@ def test_no_committed_local_adjudication_is_about_to_lapse() -> None:
     )
 
 
-def test_the_full_problem_compiles_local_rows_from_the_surface_matrix_with_the_dense_bytes(
-    monkeypatch,
-) -> None:
-    """The local-area rows compile from the local-area matrix, as stored
-    rows, into the bytes their declarative targets compile to; the problem
-    keeps the prepared targets."""
+def _prepared_full_solve_with_a_national_row(national_form: str):
+    """A prepared full solve: four local-area rows over three households, then
+    one national row, either as its registry declares it (``"declared"``) or
+    as a stored row of a decoded problem (``"stored"``), as the problem step
+    reads it."""
     import microcosm.build.uk_runtime.local_rowwise as local_rowwise
-    from microcosm.calibrate.artifacts import encode_problem
+    from microcosm.calibrate.artifacts import decode_problem, encode_problem
     from microcosm.calibrate.matrix import build_constraint_matrix
-    from microcosm.calibrate.target import Target
 
     base = _clone_frame(weights=(1.5, 2.0, 0.5))
     household = base.table("household").copy()
@@ -2266,15 +2264,22 @@ def test_the_full_problem_compiles_local_rows_from_the_surface_matrix_with_the_d
         family="national_fixture",
     )
     registry = TargetRegistry([spec], country="uk")
+    national_targets = registry.to_target_set()
+    if national_form == "stored":
+        household_ids = tuple(frame.table("household")["household_id"].tolist())
+        national_problem = build_constraint_matrix(frame, national_targets, "household")
+        national_targets = decode_problem(
+            encode_problem(national_problem, entity_ids=household_ids)
+        ).to_target_set()
     national = UKRowwiseNationalRows(
-        targets=registry.to_target_set(),
+        targets=national_targets,
         registry=registry,
         families=("national_fixture",),
     )
     # A negative value and a negative zero beside the fixture's zero.
     metrics = _metrics()
     metrics["tenure/social_rent"] = [1.0, -0.0, -2.5]
-    prepared = local_rowwise.prepare_uk_full_solve(
+    return local_rowwise.prepare_uk_full_solve(
         frame,
         build_uk_rowwise_local_matrix(metrics, _assigned(), _targets()),
         bound_families=[
@@ -2284,6 +2289,26 @@ def test_the_full_problem_compiles_local_rows_from_the_surface_matrix_with_the_d
         ],
         national_rows=national,
         now=COMMITTED_BINDING_NOW,
+    )
+
+
+@pytest.mark.parametrize("national_form", ["declared", "stored"])
+def test_the_full_problem_compiles_local_rows_from_the_surface_matrix_with_the_dense_bytes(
+    monkeypatch, national_form
+) -> None:
+    """The local-area rows compile from the local-area matrix, as stored
+    rows, into the bytes their declarative targets compile to, beside a
+    national row as declared or as stored; the problem keeps the prepared
+    targets."""
+    import microcosm.build.uk_runtime.local_rowwise as local_rowwise
+    from microcosm.calibrate.artifacts import encode_problem
+    from microcosm.calibrate.matrix import build_constraint_matrix
+    from microcosm.calibrate.target import Target
+
+    prepared = _prepared_full_solve_with_a_national_row(national_form)
+    national_target = prepared.target_set.targets[-1]
+    assert hasattr(national_target.measure, "sparse_entries") == (
+        national_form == "stored"
     )
     expected = build_constraint_matrix(prepared.frame, prepared.target_set, "household")
     full_length_local_rows = []
@@ -2324,3 +2349,21 @@ def test_the_full_problem_compiles_local_rows_from_the_surface_matrix_with_the_d
     assert encode_problem(compiled, entity_ids=household_ids) == encode_problem(
         expected, entity_ids=household_ids
     )
+
+
+def test_the_full_problem_refuses_local_targets_off_the_local_matrix_rows() -> None:
+    """Target ``i`` compiles from row ``i`` of the local-area matrix, so a
+    prepared solve whose local-area targets are not that matrix's rows, in
+    order, is refused rather than given another target's row."""
+    from dataclasses import replace
+
+    import microcosm.build.uk_runtime.local_rowwise as local_rowwise
+
+    prepared = _prepared_full_solve_with_a_national_row("declared")
+    declared = prepared.target_set.targets
+    assert len(declared) == prepared.problem.matrix.shape[0] + 1
+    for misaligned in ([declared[1], declared[0], *declared[2:]], declared[1:]):
+        with pytest.raises(ValueError, match="not the local-area matrix's rows"):
+            local_rowwise.compile_uk_full_problem(
+                replace(prepared, target_set=TargetSet(misaligned))
+            )
