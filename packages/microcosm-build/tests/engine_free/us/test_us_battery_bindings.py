@@ -98,13 +98,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by February's checks joined with January's and main's: each side
         # had moved the part by itself.
         "gates_manifest_sha256": (
-            "17620194aff1a819465d5a4925bc9465ebaef9e95ed35c26a8c8d0b2e3e425b6"
+            "abd4c6d40cb79cfd61bdbaf7647c2dbf378702aa2335fd2f554575d9a5b177f6"
         ),
         "policy_sha256": (
-            "d6203a8f413c498ac2c6b4030fdbccb37a378010300b6e5c490cb12d23001fdb"
+            "c918e30fa5c2cc36c8276bf2c076f9422b1cf90da0af03e6fd8f66c940946bd0"
         ),
         "spec_fingerprint": (
-            "56b208bd1d987554a72bfc3da997fc013a511265524c97d669efca1642adac15"
+            "c8bed4819a0c7d4c995a2733f669f70e2ef9e675bc5e77734dda65d99941cc21"
         ),
     },
     "pool": {

@@ -489,7 +489,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # fences changes ssi_take_up's attested bytes; no draw changes.
             # 2.1 · 5 moves it again: the exact-k build's selection no longer
             # lists the incumbent diagnostics file among its required inputs.
-            "spec_sha256": '72b690d4976d0f36adb2681cd8e9d37180cf9e9aba03d59862b6bb18bb8acd2c',
+            "spec_sha256": '1257a2b64de70f61716f62136db7b1a581300123015e0bcc27c25e49be3a3a0f',
         },
     }
 

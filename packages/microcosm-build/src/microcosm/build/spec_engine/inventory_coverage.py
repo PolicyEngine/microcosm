@@ -580,8 +580,10 @@ EXPECTED_HASHES = {
     # both again: immigration's attested bytes change. No site joins or leaves.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": '75d5371415974d0efcf846e9af1e98644cdb4fbf8021b3babb58c3481e4bb9e5',
-    "seed_protocol": '75dcb420b344c390a2210ba8c4d4b0760848b5792d22efcd4975d3710a42aec5',
+    # A long-term loss takes its level before the short-term gain beside it is
+    # capped: the gains tail's attested bytes move both again. No seed changes.
+    "seed_map": 'b20ef2a160753a1fb4a73f9ad866c3fca229a3d65e96fd5a25d6385921b4b359',
+    "seed_protocol": 'ff30ac630cbea888fa79f67a097b9871cf1e04ef25259c8fb443bb6480174b77',
     "source_manifest": 'b9398b556b882eb78c376caac528b038f6d7f485f6e9e29db19a3041a442f170',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '322db477b5061f1513b808a4462864ab3e44ca3cdcc204eaff562845a2279e3b',
