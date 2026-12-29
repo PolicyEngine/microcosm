@@ -37,6 +37,10 @@ RAW_ANSWERS = {
     "RESNSS1": [1, 3, 0, 2, 8, 6],
     "RESNSS2": [0, 0, 0, 0, 0, 0],
 }
+#: Relative tolerance of a mapped amount. The capture is from macOS on ARM. Linux
+#: rounds the last bit of one rent another way. New Zealand's band tests allow the
+#: same (test_nz_earnings_bands.py).
+RELATIVE_TOLERANCE = 2.0**-49
 RESERVED = (
     "person.us_pension_rank: lineage class 'rank_only' is reserved for the declared "
     "rank-only input (BE d1902); no producer implements it yet."
@@ -108,11 +112,18 @@ def replayed(captured):
 @pytest.mark.parametrize("node", nz_maps_module.NODES)
 def test_both_quantile_maps_give_each_id_the_captured_value(captured, replayed, node):
     """On made-up people, households and counts, at the bands of the capture's own
-    commit. Every id with its value as a hex float, in order, and the receipt."""
-    actual, expected = replayed[node], captured["outputs"][node]
+    commit. Every id with its value, in order, and the receipt. The ids and the
+    receipt are equal, and each value up to the rounding of its last bits."""
+    actual, expected = (
+        json.loads(json.dumps(item[node])) for item in (replayed, captured["outputs"])
+    )
     assert actual["index"] == expected["index"]
-    assert actual["values"] == expected["values"]
-    assert json.loads(json.dumps(actual)) == expected
+    amounts, wanted = (
+        [float.fromhex(value) for value in item["values"]]
+        for item in (actual, expected)
+    )
+    assert amounts == pytest.approx(wanted, rel=RELATIVE_TOLERANCE, abs=0)
+    assert {**actual, "values": None} == {**expected, "values": None}
     ids = expected["index"]["ids"]
     assert len(ids) == len(set(ids)) == len(expected["values"]) == nz_maps_module.SIZE
     # Consecutive ids would hide a value that went to its neighbour's row number.
