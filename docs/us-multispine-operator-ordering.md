@@ -860,7 +860,7 @@ table. These counts make that expansion auditable:
 | `with_us_medicare_take_up_input` | 19 | 33 |
 | `with_us_pregnancy_inputs` | 22 | 37 |
 | `with_us_prior_year_income_inputs` | 38 | 59 |
-| `with_us_retirement_contribution_inputs` | 35 | 58 |
+| `with_us_retirement_contribution_inputs` | 37 | 60 |
 | `with_us_retirement_distribution_inputs` | 39 | 61 |
 | `with_us_weeks_unemployed` | 26 | 41 |
 | `with_us_wic_claim_input` | 23 | 38 |
@@ -1001,7 +1001,7 @@ source targets, for a total of 101.
 | `person/puf_tax_itemization__batch_5` | 98 |
 | `person/source_operator_child_support` | 93 |
 | `person/source_operator_disability_benefits` | 92 |
-| `person/source_operator_education_inputs` | 105 |
+| `person/source_operator_education_inputs` | 106 |
 | `person/source_operator_immigration` | 101 |
 | `person/source_operator_medicare_take_up` | 92 |
 | `person/source_operator_retirement_contributions` | 94 |

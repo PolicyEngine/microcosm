@@ -700,9 +700,10 @@ _RECORDED_OUTPUT_SHA256 = {
     # Measured again for policyengine-us 2.239.23: the prior-year
     # self-employment probe's reason, which its failure message quotes, now
     # names Oklahoma's EITC as a second reader. And for 2.247.2: the reasons
-    # of the employer-premium and rent probes name the new version.
+    # of the employer-premium and rent probes name the new version. With
+    # February's rewording of the premium probe beside it, once more.
     "reform_coverage_smoke": (
-        "53f25a40cb892fa0ab057a19afc50ed150352bd3fc5e1ca5c8f643e16a4e8e2e"
+        "cca132e2e4bc30d287598740d5351eaee80c27207f0c5ec0f8d5a3894fe1e038"
     ),
     # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
@@ -713,9 +714,10 @@ _RECORDED_OUTPUT_SHA256 = {
     # Every reform row now says whether it is scored only. The four JCT
     # comparisons also carry their scope notes. The IRS rows for the education
     # and child tax credits are now marked in sample, because the build
-    # calibrates to them.
+    # calibrates to them. Joined with January's branch it moves again, for the
+    # descriptions of the Colorado and Kansas reforms.
     "reform_validation": (
-        "5e48dff0d33c1e0f8b0b11fb2537eb07039abbff51b73e5665aac383b56ac099"
+        "c0b83e793cc6f8d03eba8023c65baf00dea338f1af4cacf7d0c38a47c6a515fb"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"

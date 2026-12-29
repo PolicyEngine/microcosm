@@ -70,13 +70,13 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "304851ceab3f5f7607c7799c65a50769f50176c5ce35c084f1a2bb6129f1f4c6"
+        "043e7e68f477c133e7c48daa7e4cc7330461c037373c2e4452fdd27abe6ddb71"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "ca8df91fc4a59885248e2e57273900a54f740339d320562babe36a6ac0f87beb"
+            "c76b88722539e0c0d0b87a184db6ac3cd40d5a31229bf4df38b45c8a873518d0"
         ),
         "gap_fill_plan": (
             "27f0f6cbd80f4c1013e70a5176590ba2ceb8ef3b2140cb1ed9800165e9b504de"
@@ -88,7 +88,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "135df33cf04a42ba6b10c33036bf7d72c860a4256d5603cfa0f72bb4afe9bb2d"
         ),
         "metric_registry": (
-            "f9c11a1b68fa59b2f8e6e57fa8f3ceb24224b6ec343f902c4c75a0c78b0d3b91"
+            "aa53f6e48516c3ae6b9020e77cf6b49cb89603f8336ddc0ba956aa5f55d4b6e5"
         ),
         "post_puf_transfer_surface": (
             "25c6b7feba56532405801524a5cf5502cd3f0edd02f2113a97be8da23d0da2d6"

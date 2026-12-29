@@ -1173,7 +1173,9 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Saying where California's children are in CHIP moves it again: the
         # take-up contract it binds changed its wording. pool_h5 and agreement
         # are unchanged.
-        "manifest": "c9496f00ef6576e6c89f36fff95267923e227ab8969d11edd7f37d0041b57d88",
+        # Joining January's branch and February's moves it once more, because
+        # each side had moved it by itself. pool_h5 and agreement are unchanged.
+        "manifest": "b593c43202c857baa1d72c016846b16baed3aa0523b322a5d71b92eb46f2fbe3",
     }
 
 

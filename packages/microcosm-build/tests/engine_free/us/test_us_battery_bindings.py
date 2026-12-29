@@ -95,6 +95,8 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
         # Moved by the W-2 wage share's lower limit (0.001 to 0.0004).
+        # Moved by February's checks joined with January's and main's: each side
+        # had moved the part by itself.
         "gates_manifest_sha256": (
             "17620194aff1a819465d5a4925bc9465ebaef9e95ed35c26a8c8d0b2e3e425b6"
         ),
@@ -180,14 +182,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # national promotion part, the critical-target fit entry takes no
         # parameter, and the final Medicaid measurement's two guard lines and
         # the QRF tail register's match became entries.
+        # Moved by February's checks joined with January's and main's: each side
+        # had moved the part by itself.
         "gates_manifest_sha256": (
-            "9645b5a4af5f1966b06a8b7cbe50820334ff2ea1ac3aa674981b720d3a1eb5a6"
+            "0a54ba46dfbfeb55dae44aae2753245ffc17115bc26592330c7c3e67aaa05e65"
         ),
         "policy_sha256": (
-            "31ec82787f2f7fd29d77929c4cf02c67b9553541aeddbd3098128b3da997e119"
+            "d6c4a84341be0419ba1a3b7ec5cf25bc089dcd0f01e6790c53aeab159a1dca37"
         ),
         "spec_fingerprint": (
-            "f1bb1147ab9dbf2e571251efec7b3560cb21587c95f977d95685479bc514e1af"
+            "5b4a156a32b5ebbc1037bf455e773d0b3e9c8f0171050f131b824493fb1166ab"
         ),
     },
     "national_release": {

@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: e5c0985a95eefc809b86035d3faa26b942c52bbb0ba8925112868f435e109bfb
+  sha256: 4581513b96b60ada0cc505767a383a7122dcace94750af087a42c72e47c14e45
 stage_manifest:
   version: 1
   country: us
@@ -688,7 +688,7 @@ stages:
     - employment_income
     - self_employment_income
     - social_security
-    max_train_samples: 5000
+    max_train_samples: 10000000
     n_estimators: 100
     seed_from_build_config: true
     weight: person_weight
@@ -697,12 +697,13 @@ stages:
   - spm_unit_energy_subsidy
   nonnegative_outputs:
   - spm_unit_energy_subsidy
-  notes: Measured ASEC SPM_ENGVAL carries directly to spm_unit_energy_subsidy (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
+  notes: 'Measured ASEC SPM_ENGVAL carries directly to spm_unit_energy_subsidy (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
     datasets/cps/cps.py lines 1612-1622). After support expansion, the archived second-stage method includes
-    this leaf in CPS_ONLY_IMPUTED_VARIABLES, uses the eight declared predictors and at most 5,000 ASEC
-    rows to QRF-impute the PUF half, then reduces this non-person output with value_from_first_person
-    (extended_cps.py lines 135-194, 234-248, 639-739, and 1014-1073). Microcosm deliberately strengthens
-    the archived unweighted fit by using typed person weights.
+    this leaf in CPS_ONLY_IMPUTED_VARIABLES, uses the eight declared predictors to QRF-impute the PUF
+    half, then reduces this non-person output with value_from_first_person (extended_cps.py lines 135-194,
+    234-248, 639-739, and 1014-1073). Microcosm deliberately strengthens the archived unweighted fit by
+    using typed person weights. The archive trained on at most 5,000 ASEC people. The cap here is above
+    any ASEC half, so every ASEC person trains: in a sample of 5,000 the few recipients set the draw (microcosm#417).'
 - stage: child_support_inputs
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -733,7 +734,7 @@ stages:
     - employment_income
     - self_employment_income
     - social_security
-    max_train_samples: 5000
+    max_train_samples: 10000000
     n_estimators: 100
     seed_from_build_config: true
     weight: person_weight
@@ -743,12 +744,14 @@ stages:
   nonnegative_outputs:
   - child_support_received
   - child_support_expense
-  notes: Measured annual ASEC CSP_VAL carries directly to child_support_received and positive annual CHSP_VAL
-    carries directly to child_support_expense (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
+  notes: 'Measured annual ASEC CSP_VAL carries directly to child_support_received and positive annual
+    CHSP_VAL carries directly to child_support_expense (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe,
     datasets/cps/cps.py lines 1493-1496 and 1572-1574). After PUF tax-detail imputation, one joint person-grain
-    QRF uses the exact archived eight-predictor subset and at most 5,000 ASEC training people to replace
-    both leaves on the PUF support half (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076).
-    Microcosm deliberately strengthens the archived unweighted fit by using typed person weights.
+    QRF uses the exact archived eight-predictor subset to replace both leaves on the PUF support half
+    (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076). Microcosm deliberately strengthens
+    the archived unweighted fit by using typed person weights. The archive trained on at most 5,000 ASEC
+    people. The cap here is above any ASEC half, so every ASEC person trains: in a sample of 5,000 the
+    few recipients set the draw (microcosm#417).'
 - stage: disability_benefits_input
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -780,7 +783,7 @@ stages:
     - employment_income
     - self_employment_income
     - social_security
-    max_train_samples: 5000
+    max_train_samples: 10000000
     n_estimators: 100
     seed_from_build_config: true
     weight: person_weight
@@ -788,13 +791,14 @@ stages:
   - disability_benefits
   nonnegative_outputs:
   - disability_benefits
-  notes: The retired ASEC derivation sums annual DIS_VAL1 and DIS_VAL2 only when the corresponding DIS_SC
-    source code is not 1 (workers' compensation), keeping Social Security disability and workers' compensation
+  notes: 'The retired ASEC derivation sums annual DIS_VAL1 and DIS_VAL2 only when the corresponding DIS_SC
+    source code is not 1 (workers'' compensation), keeping Social Security disability and workers'' compensation
     in their separate leaves (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py
     lines 1561-1571). After PUF tax-detail imputation, the CPS-only output is replaced on the PUF support
-    half using the archived eight predictors and at most 5,000 ASEC training people (extended_cps.py lines
-    135-194, 234-248, 639-745, and 1014-1076). The archive did not explicitly pin the QRF tree count;
-    Microcosm pins 100 trees and typed person weights as reproducibility hardening.
+    half using the archived eight predictors (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076).
+    The archive did not explicitly pin the QRF tree count; Microcosm pins 100 trees and typed person weights
+    as reproducibility hardening. The archive trained on at most 5,000 ASEC people. The cap here is above
+    any ASEC half, so every ASEC person trains: in a sample of 5,000 the few recipients set the draw (microcosm#417).'
 - stage: workers_compensation_input
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -851,7 +855,7 @@ stages:
     - employment_income
     - self_employment_income
     - social_security
-    max_train_samples: 5000
+    max_train_samples: 10000000
     n_estimators: 100
     seed_from_build_config: true
     weight: person_weight
@@ -859,12 +863,13 @@ stages:
   - workers_compensation
   nonnegative_outputs:
   - workers_compensation
-  notes: Exact annual person-level WC_VAL carry from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe
+  notes: 'Exact annual person-level WC_VAL carry from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe
     datasets/cps/cps.py lines 1559-1571; code-1 DIS_VAL slots remain excluded from the separate disability_benefits
     leaf rather than added here. The CPS-only workers_compensation output is replaced on the PUF support
-    half with the archived eight predictors and at most 5,000 ASEC training people (datasets/cps/extended_cps.py
-    lines 135-194, 234-248, 639-745, and 1014-1073). Microcosm pins 100 trees and typed person weights
-    as reproducibility hardening.
+    half with the archived eight predictors (datasets/cps/extended_cps.py lines 135-194, 234-248, 639-745,
+    and 1014-1073). Microcosm pins 100 trees and typed person weights as reproducibility hardening. The
+    archive trained on at most 5,000 ASEC people. The cap here is above any ASEC half, so every ASEC person
+    trains: in a sample of 5,000 the few recipients set the draw (microcosm#417).'
 - stage: weeks_unemployed_input
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -2319,7 +2324,7 @@ stages:
     outputs:
     - employment_income_last_year
     - self_employment_income_last_year
-    max_train_samples: 5000
+    max_train_samples: 10000000
     n_estimators: 100
     seed_from_build_config: true
     weight: person_weight
@@ -2329,15 +2334,17 @@ stages:
   - previous_year_income_available
   nonnegative_outputs:
   - employment_income_last_year
-  notes: Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1680-1783
+  notes: 'Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1680-1783
     returns without creating values when no prior-year artifact exists; otherwise it joins adjacent ASEC
     files on PERIDNUM, requires I_ERNVAL == I_SEVAL == 0 on the prior record, treats only -1/-9999 as
     unavailable, records availability before falling back to current WSAL_VAL/SEMP_VAL, and preserves
     signed self-employment losses. After support cloning, datasets/cps/extended_cps.py lines 140-194,
     234-248, 639-745, and 1014-1073 jointly QRF-imputes both earnings leaves onto the PUF half from the
-    exact eight predictors with a 5,000-person cap. Microcosm adds typed design weights. The archived
+    exact eight predictors with a 5,000-person cap. The cap here is above any ASEC half, so every ASEC
+    person trains: a sample of 5,000 holds about 120 people with self-employment income, and its draw
+    came up short of their dollars (microcosm#417). Microcosm adds typed design weights. The archived
     finalizer drops formula-owned employment_income_last_year; the signed self-employment leaf and availability
-    flag persist.
+    flag persist.'
 - stage: immigration_status
   survey: CPS ASEC + published unauthorized-population estimates
   source: https://www.pewresearch.org/race-and-ethnicity/2025/08/21/u-s-unauthorized-immigrant-population-reached-a-record-14-million-in-2023/
@@ -2453,13 +2460,21 @@ stages:
     their cited targets with a coarse band (the ASEC undercovers 2022-24 arrivals — the Ukraine parole
     pool saturates below its admin count); reconciling levels is the calibration lane''s job. DACA (arrival
     cohort among EAD holders) and CUBAN_HAITIAN_ENTRANT (nativity plus post-1980 arrival) keep their statutory
-    tests; other documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal true status. years_since_us_entry
-    (microcosm#776) is the time period minus an arrival year drawn uniformly within the person''s PEINUSYR
-    band, read in the codebook of the person''s own ASEC vintage (Census re-bins the top codes every year)
-    and bounded below by birth year, clipped at zero, for the foreign-born (PRCITSHP 4/5); it is age for
-    the US-born (PRCITSHP 1-3). The draw has its own salt, so it never moves a status label. It counts
-    from physical entry, not from the grant of qualified status, so it runs long for people who adjusted
-    status.'
+    tests; other documented non-citizens stay LEGAL_PERMANENT_RESIDENT, the modal true status. The card
+    follows the status last: ssn_card_type says what the tax rules need, not which document a person holds.
+    An OTHER_NON_CITIZEN person whose status allows work by itself (LEGAL_PERMANENT_RESIDENT, REFUGEE,
+    ASYLEE, DEPORTATION_WITHHELD or TPS; the engine''s list, policyengine-us#12889, also names CONDITIONAL_ENTRANT
+    and COFA_RESIDENT, which this stage never gives; 8 CFR 274a.12(a)) is written with NON_CITIZEN_VALID_EAD,
+    the value the pinned engine reads as a Social Security number valid for work, whatever the status;
+    later engines read the status as well (policyengine-us#12889). immigration_status_str does not change
+    and is the column that tells a green card from a work permit. OTHER_NON_CITIZEN stays on Cuban/Haitian
+    entrants and parolees without a permit card. The multispine pool''s ASEC rows keep the cards as drawn,
+    because the ACS transfer finds DACA recipients by the permit card. years_since_us_entry (microcosm#776)
+    is the time period minus an arrival year drawn uniformly within the person''s PEINUSYR band, read
+    in the codebook of the person''s own ASEC vintage (Census re-bins the top codes every year) and bounded
+    below by birth year, clipped at zero, for the foreign-born (PRCITSHP 4/5); it is age for the US-born
+    (PRCITSHP 1-3). The draw has its own salt, so it never moves a status label. It counts from physical
+    entry, not from the grant of qualified status, so it runs long for people who adjusted status.'
 - stage: hours_worked
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -3163,14 +3178,18 @@ stages:
   nonnegative_outputs:
   - pre_subsidy_rent
   - real_estate_taxes
-  notes: CPS H_TENURE and SPM carries are exact. Separate weighted nine-predictor ACS forests draw annual
+  notes: 'CPS H_TENURE and SPM carries are exact. Separate weighted nine-predictor ACS forests draw annual
     rent for renter heads and real_estate_taxes for owner heads before cloning. Both owner tenures map
     to OWNED_WITH_MORTGAGE. Each fit excludes allocations of its own target and retains reported zeros.
-    All other people receive zero for that target. Both amounts stay in 2022 dollars. Neither is aged
-    to the build year. The survey gate requires 90% to 100% of owner households by weight to have positive
-    tax, and an owner mean of $2,000 to $8,000 with zeros counted. The loader checks the share on unallocated
-    owners in the pinned donor. Tax-file clones subsequently receive their own tax-unit amounts, which
-    puf_donor_aging.json ages to the build year, so real_estate_taxes holds two price years. receives_housing_assistance
+    All other people receive zero for that target. Rent stays in 2022 dollars. The property tax forest
+    trains in the build year''s dollars: its taxes grow by the Census property tax per owner household
+    (B25090_E001 over B25003_E002) and its four incomes by owner income per household (B25120_E002 over
+    B25003_E002), 2022 to 2024. A build year without those totals is refused. The survey gate requires
+    90% to 100% of owner households by weight to have positive tax, and an owner mean of $2,000 to $8,000
+    with zeros counted. The loader checks the share on unallocated owners in the pinned donor. Tax-file
+    clones subsequently receive their own tax-unit amounts, which puf_donor_aging.json ages to the build
+    year. An owner household whose returns drew none keeps the survey amount. The gate requires 93% to
+    100% of tax-file owner households by weight to have some, and none among the others. receives_housing_assistance
     receives the renter-conditioned second-stage CPS-to-PUF QRF (trained and predicted strictly on spm_unit_tenure_type
     == RENTER, with non-renter PUF SPM units set to False), and takes_up_housing_assistance_if_eligible
     is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe
@@ -3180,7 +3199,7 @@ stages:
     HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook
     is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients.
     Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums
-    are cloned unchanged.
+    are cloned unchanged.'
 - stage: vehicle_assets
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html

@@ -416,17 +416,17 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '304851ceab3f5f7607c7799c65a50769f50176c5ce35c084f1a2bb6129f1f4c6',
+    "authority": '043e7e68f477c133e7c48daa7e4cc7330461c037373c2e4452fdd27abe6ddb71',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '99c0db38d88fbb19734a15c98ad55d84c70a329a5d24add6f44d22d058065e5f',
+    "full_checkpoint": '6e251c8e461cd5da2cb2574fa31dd967e5726300354d80b8d907ab6c7669d9b5',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
-    "graph_nodes": '7523fbd0506b12301f2c6e37f46fb7c82ad10f8e4f3245a9cde98a46757a7b6a',
+    "graph_nodes": 'ccdb78a10491a4b030201a013e55162713e35f98dbe2e99e963f47149031a6e9',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
-    "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": '68ec583f5d7a107a2d4c2a7c4082e41c1805aeaa8482b2ecde6997576c2c9d68',
-    "late_schedule": 'aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0',
-    "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
-    "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
+    "late_families": '1332d8ee8856eec0845495d622d8456cbb28fee7680d86c3391d4ea4c5cacab3',
+    "late_resource_semantics": '3dbf33eda3905ec0f74c895e30d7f53d34b3e1fc47875f7bb2c5a9b9d9a57b37',
+    "late_schedule": '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8',
+    "ownership": 'f32b049bb0bda019c83a96cb1747ff5a933bd618907f786b253baf941072ec85',
+    "primary_tuples": '5f3467ea1a8185d464085c3f900d1ba90fccc98bcf28878867e3dd4d9373d2e5',
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
     # #1239: puf_support's source bytes and the primary chain order gain the
@@ -580,11 +580,11 @@ EXPECTED_HASHES = {
     # both again: immigration's attested bytes change. No site joins or leaves.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": '12583dc6d2bf23968e849a27620c3ab0a436c76b1d770f1944be26e827e36361',
-    "seed_protocol": 'ae004dc3b689b951fc8b905b92e692b3b91751a25201ed4050c6d9c8beebaf1b',
-    "source_manifest": '269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45',
+    "seed_map": '75d5371415974d0efcf846e9af1e98644cdb4fbf8021b3babb58c3481e4bb9e5',
+    "seed_protocol": '75dcb420b344c390a2210ba8c4d4b0760848b5792d22efcd4975d3710a42aec5',
+    "source_manifest": 'b9398b556b882eb78c376caac528b038f6d7f485f6e9e29db19a3041a442f170',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
-    "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
+    "tail": '322db477b5061f1513b808a4462864ab3e44ca3cdcc204eaff562845a2279e3b',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -654,7 +654,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 355,
+    "resolved_references": 357,
     "seed_owner_bindings": 146,
     "seed_owner_rows": 55,
     "seed_sites": 87,
@@ -664,7 +664,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 20,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 946,
+    "tail_control_fields": 945,
     "take_up_pipeline_steps": 38,
     "take_up_programs": 25,
     "typed_artifacts": 84,
@@ -1648,7 +1648,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 946,
+            "tail terminal field count differs": tail_count == 945,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1676,7 +1676,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 946, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 945, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(
