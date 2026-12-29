@@ -132,6 +132,7 @@ def _entity_row(
     target: Target,
     frame: Frame,
     weight_entity: str,
+    positions_by_entity: dict[str, np.ndarray],
 ) -> np.ndarray:
     """Build ``target``'s row aligned to ``weight_entity``'s weight vector.
 
@@ -146,6 +147,9 @@ def _entity_row(
         target: The target to compile.
         frame: The frame to read from.
         weight_entity: The entity being calibrated.
+        positions_by_entity: Each entity's positions within
+            ``weight_entity``'s table (:func:`_nested_positions`), found
+            once per compile: a lookup missing here is computed and stored.
 
     Returns:
         The constraint row aligned to ``weight_entity``'s records.
@@ -159,7 +163,12 @@ def _entity_row(
         return target.constraint_row(frame)
 
     row = target.constraint_row(frame)
-    positions = _nested_positions(target.entity, frame, weight_entity)
+    positions = positions_by_entity.get(target.entity)
+    if positions is None:
+        # A lookup that raises is not stored: each target that needs it is
+        # skipped with the same reason.
+        positions = _nested_positions(target.entity, frame, weight_entity)
+        positions_by_entity[target.entity] = positions
     collapsed = np.zeros(frame.n(weight_entity), dtype=np.float64)
     np.add.at(collapsed, positions, row)
     return collapsed
@@ -248,18 +257,54 @@ def _nested_positions(
     return order[sorted_positions]
 
 
+def _stored_row_entries(
+    indices: np.ndarray, data: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """A stored row's entries without its zeros, refusing a non-finite value.
+
+    Drops the entries whose value is zero (a negative zero too; NaN stays),
+    then refuses a row with a value left that isn't finite, with the reason
+    a full-length row's non-finite values give. Where nothing is dropped, the
+    arrays themselves are returned.
+
+    Raises:
+        ValueError: If a value left is NaN or infinite.
+    """
+    nonzero = data != 0.0
+    if not bool(nonzero.all()):
+        indices = indices[nonzero]
+        data = data[nonzero]
+    finite = np.isfinite(data)
+    if not bool(finite.all()):
+        n_bad = int((~finite).sum())
+        raise ValueError(
+            f"compiled row has {n_bad} non-finite value(s) (a "
+            "measure produced NaN/inf on the entity)."
+        )
+    return indices, data
+
+
 def _compiled_row(
     target: Target,
     frame: Frame,
     weight_entity: str,
     n_weights: int,
-) -> np.ndarray | SkippedTarget:
-    """``target``'s dense row over ``weight_entity``'s weights, or its skip.
+    checked_axes: dict[int, np.ndarray],
+    positions_by_entity: dict[str, np.ndarray],
+) -> tuple[np.ndarray, np.ndarray] | SkippedTarget:
+    """``target``'s row entries over ``weight_entity``'s weights, or its skip.
 
-    This is :func:`build_constraint_matrix`'s treatment of one target: the row
-    it compiles, or the :class:`SkippedTarget` it records when the frame cannot
-    compile the target (a missing column, a shape mismatch, or a NaN or
-    infinite value).
+    This is :func:`build_constraint_matrix`'s treatment of one target: the
+    row's non-zero entries it compiles, as ``int64`` column indices and
+    ``float64`` values, or the :class:`SkippedTarget` it records when the
+    frame cannot compile the target (a missing column, a shape mismatch, a
+    stored row off the frame's entity order, or a NaN or infinite value).
+
+    A stored row (a measure with ``sparse_entries``, on the weight entity,
+    with no filter) gives its stored entries; any other target is evaluated
+    as a full-length row. ``checked_axes`` and ``positions_by_entity`` hold,
+    for one compile, the entity orders already compared with the frame and
+    the positions of each entity within ``weight_entity``'s table.
 
     Raises:
         MonetaryBindingIntegrityError: If a receipt-bearing monetary target no
@@ -277,19 +322,31 @@ def _compiled_row(
         errors = (
             np.errstate(over="raise", invalid="raise") if monetary else nullcontext()
         )
-        with errors:
-            row = _entity_row(target, frame, weight_entity)
-        if row.shape != (n_weights,):
-            raise ValueError(
-                f"compiled row has shape {row.shape}, expected "
-                f"({n_weights},) for entity {weight_entity!r}."
-            )
-        if not np.isfinite(row).all():
-            n_bad = int((~np.isfinite(row)).sum())
-            raise ValueError(
-                f"compiled row has {n_bad} non-finite value(s) (a "
-                "measure produced NaN/inf on the entity)."
-            )
+        stored_entries = getattr(target.measure, "sparse_entries", None)
+        if (
+            stored_entries is not None
+            and target.filter is None
+            and target.entity == weight_entity
+        ):
+            with errors:
+                stored = stored_entries(frame, checked_axes)
+            indices, data = _stored_row_entries(*stored)
+        else:
+            with errors:
+                row = _entity_row(target, frame, weight_entity, positions_by_entity)
+            if row.shape != (n_weights,):
+                raise ValueError(
+                    f"compiled row has shape {row.shape}, expected "
+                    f"({n_weights},) for entity {weight_entity!r}."
+                )
+            if not np.isfinite(row).all():
+                n_bad = int((~np.isfinite(row)).sum())
+                raise ValueError(
+                    f"compiled row has {n_bad} non-finite value(s) (a "
+                    "measure produced NaN/inf on the entity)."
+                )
+            indices = np.flatnonzero(row)
+            data = row[indices]
     except Exception as exc:
         if monetary:
             raise MonetaryBindingIntegrityError(
@@ -298,7 +355,7 @@ def _compiled_row(
         if not isinstance(exc, (KeyError, ValueError)):
             raise
         return SkippedTarget(target=target, reason=str(exc))
-    return row
+    return indices.astype(np.int64, copy=False), data.astype(np.float64, copy=False)
 
 
 def build_constraint_matrix(
@@ -347,16 +404,27 @@ def build_constraint_matrix(
     names: list[str] = []
     compiled: list[Target] = []
     skipped: list[SkippedTarget] = []
+    # Per call: the stored rows' entity orders already compared with the
+    # frame, and each entity's positions within weight_entity's table.
+    checked_axes: dict[int, np.ndarray] = {}
+    positions_by_entity: dict[str, np.ndarray] = {}
 
     for target in targets:
-        row = _compiled_row(target, frame, weight_entity, n_weights)
-        if isinstance(row, SkippedTarget):
-            skipped.append(row)
+        entries = _compiled_row(
+            target,
+            frame,
+            weight_entity,
+            n_weights,
+            checked_axes,
+            positions_by_entity,
+        )
+        if isinstance(entries, SkippedTarget):
+            skipped.append(entries)
             continue
-        indices = np.flatnonzero(row)
+        indices, data = entries
         if len(indices):
-            index_parts.append(indices.astype(np.int64, copy=False))
-            data_parts.append(row[indices].astype(np.float64, copy=False))
+            index_parts.append(indices)
+            data_parts.append(data)
         indptr.append(indptr[-1] + int(len(indices)))
         values.append(target.value)
         names.append(target.row_name)
