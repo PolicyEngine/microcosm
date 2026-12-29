@@ -19,6 +19,7 @@ from microcosm.diagnostics.check_constants import (
     CHECK_OUTCOME_STATUSES,
     CHECK_STAGE_STATUS_SET,
     CHECK_STAGE_STATUSES,
+    RELEASE_CANDIDACY_PARTS,
     SIZE_DEPENDENCE_CLASSIFICATION_SET,
     SIZE_DEPENDENCE_CLASSIFICATIONS,
     CheckCriticality,
@@ -26,6 +27,8 @@ from microcosm.diagnostics.check_constants import (
     CheckOutcomeStatus,
     CheckStageStatus,
     SizeDependenceClassification,
+    least_strict_check_group_mode,
+    report_release_candidate,
 )
 from microcosm.diagnostics.check_results import (
     CHECK_RESULTS_KIND,
@@ -124,6 +127,7 @@ from microcosm.diagnostics.schema import (
 )
 from microcosm.diagnostics.verification_report import (
     VERIFICATION_REPORT_KIND,
+    VERIFICATION_REPORT_MAX_BYTES,
     VERIFICATION_REPORT_SCHEMA_VERSION,
     ReportFileV1,
     ReportGroupsV1,
@@ -196,6 +200,7 @@ __all__ = [
     "JsonSchemaGap",
     "PartResultV1",
     "PartRunV1",
+    "RELEASE_CANDIDACY_PARTS",
     "ReducedBuildRecordV1",
     "ReducedBuildV1",
     "ReportFileV1",
@@ -228,6 +233,7 @@ __all__ = [
     "UK_WITHHELD_PUBLISHED_ITERATE_FIELDS",
     "UK_WITHHELD_PUBLISHED_OPTIONS",
     "VERIFICATION_REPORT_KIND",
+    "VERIFICATION_REPORT_MAX_BYTES",
     "VERIFICATION_REPORT_SCHEMA_VERSION",
     "VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS",
     "VERIFICATION_REPORT_V1_JSON_SCHEMA_ID",
@@ -248,6 +254,7 @@ __all__ = [
     "committed_verification_report_v1_json_schema_path",
     "expand_calibration_diagnostics",
     "failed_diagnostics_outcome",
+    "least_strict_check_group_mode",
     "load_calibration_diagnostics_v8_json_schema",
     "load_calibration_diagnostics_v9_json_schema",
     "load_check_results_v1_json_schema",
@@ -257,6 +264,7 @@ __all__ = [
     "render_calibration_diagnostics_v9_json_schema",
     "render_check_results_v1_json_schema",
     "render_verification_report_v1_json_schema",
+    "report_release_candidate",
     "verification_report_v1_json_schema",
     "write_calibration_diagnostics",
     "write_calibration_diagnostics_v8_json_schema",

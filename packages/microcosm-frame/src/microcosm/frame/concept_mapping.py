@@ -945,6 +945,10 @@ _FLOW_TRANSFORMS = (Scale, Sum, ScaledSum, SignedPart, Share, Fraction)
 #: held over), so it reads exactly these two bases, once each.
 _PRODUCT_BASES = (TemporalBasis.USUAL_RATE, TemporalBasis.ANNUAL_FLOW)
 
+#: Weeks a usual rate did not hold over: nobody works their usual hours in the
+#: weeks they spent looking for work, so no product may read them.
+_WEEKS_WITHOUT_A_RATE = frozenset({"fact:person.weeks_looking_for_work"})
+
 
 def _check_transform_arity(binding: InputBinding) -> None:
     transform = binding.transform
@@ -1097,6 +1101,11 @@ def _check_product(name: str, items: list[Concept]) -> None:
             f"Binding for {name!r}: a product multiplies a usual rate by a "
             f"number of weeks, and {weeks.id} has unit {weeks.unit.value} and "
             f"dtype {weeks.dtype}."
+        )
+    if weeks.id in _WEEKS_WITHOUT_A_RATE:
+        raise ValueError(
+            f"Binding for {name!r}: a product multiplies a usual rate by the "
+            f"weeks it held over, and {weeks.id} counts other weeks."
         )
 
 

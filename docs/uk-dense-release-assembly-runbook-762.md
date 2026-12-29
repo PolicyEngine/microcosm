@@ -10,9 +10,9 @@ as its own release, never the default one: a constant release id,
 `dataset_role: non_default_local_area` (the role `local_area` in
 `releases.json`) and an empty `default_datasets` map. Each build is published
 once into its own folder, `releases/microcosm-uk-2024-25-dense/<build>/`,
-through the emitter, and becomes the dense release's current build, by a
-promotion after it is published or by publishing it with `--make-current`
-(see [§5](#5-publish-human-step)); `releases.json`
+through the emitter, and becomes the dense release's current build when its
+verification report allows it, at upload or by a later promotion
+(see [§5](#5-publish-human-step) and [automatic promotion](automatic-promotion.md)); `releases.json`
 keeps the national release as the repository's default. It is registered as `("uk", 2025, "dense")` in the private repo
 `policyengine/populace-uk-private`. Publication is a separate human step.
 Since microcosm#1124 (ruling of 2026-10-13, amended for microcosm#1301) the
@@ -44,7 +44,7 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
   shippable.
 - For publication: `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by
   `hf auth login`) with write access to `policyengine/populace-uk-private`,
-  and the separately installed `microcosm-emitter` 0.17.0 or later, which the
+  and the separately installed `microcosm-emitter` 0.25.0 or later, which the
   publication command starts as its child process and which uses the token it
   inherits, for the release commit and for submitting the build's calibration
   diagnostics to the collector. These come from your shell.
@@ -192,7 +192,9 @@ size-search probes about as long, and the build peaked at 24.7 GiB (the
 2026-10-11 100,000-household candidate). At K=15 the pool is 60 % of that size,
 and the rowwise tool measured about 3.5 hours and 10 GB for an unsized build.
 The pooled spine at K=5 holds about a fifth more FRS household rows than
-K=15 on one FRS year (microcosm#1765); its first build measures its own figures.
+K=15 on one FRS year (microcosm#1765). The spine of 9 December 2026 (commit
+`f86cbdca4`) peaked at 52.2 GiB, its steps took 134 minutes in all, and its H5
+is 6.6 GB.
 A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
@@ -737,8 +739,11 @@ the receipt is `published` and names this build as `current`; a change to the
 dense release's current build requested after this one can land first and
 leave another build current.
 
-A new dense build can instead be published as current in one commit by
-adding `--make-current` to `publish_command`.
+A dense build is verified, so its verification report decides whether
+upload also makes it current, in one commit, without `--make-current`
+([automatic promotion](automatic-promotion.md)); when the report keeps it
+from becoming current, promote it with `--forced-reason "<why>"`, and adding
+`--make-current` to `publish_command` is refused.
 
 A contract warning reaches the command's stderr, and `--preflight-only` adds
 it to its verdict under `contract_warnings`. Neither refuses on one. No dense

@@ -182,11 +182,13 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "3b3bf162672a",
     ): (
         "Read only: a nullable column's values go to read_only_array, which "
-        "builds a read-only array whose base is a ReadOnlyMemory, so an item "
-        "write into a column that a frame or a kernel's context (graph "
-        "amendment 31) returns, into its .base or after setflags(write=True) "
-        "raises instead of reaching the stored table. Review again if either "
-        "changes."
+        "returns a read-only array that reaches its memory only through "
+        "read-only arrays and a ReadOnlyMemory: one it builds, or, for a view "
+        "pandas made of one it built, the one already there "
+        "(_views_read_only_memory). So an item write into a column that a "
+        "frame or a kernel's context (graph amendment 31) returns, into any "
+        ".base on the way or after setflags(write=True) raises instead of "
+        "reaching the stored table. Review again if any of the three changes."
     ),
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
@@ -196,11 +198,13 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "3b3bf162672a",
     ): (
         "Read only: a nullable column's mask goes to read_only_array, which "
-        "builds a read-only array whose base is a ReadOnlyMemory, so an item "
-        "write into a column that a frame or a kernel's context (graph "
-        "amendment 31) returns, into its .base or after setflags(write=True) "
-        "raises instead of reaching the stored table. Review again if either "
-        "changes."
+        "returns a read-only array that reaches its memory only through "
+        "read-only arrays and a ReadOnlyMemory: one it builds, or, for a view "
+        "pandas made of one it built, the one already there "
+        "(_views_read_only_memory). So an item write into a column that a "
+        "frame or a kernel's context (graph amendment 31) returns, into any "
+        ".base on the way or after setflags(write=True) raises instead of "
+        "reaching the stored table. Review again if any of the three changes."
     ),
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
@@ -224,6 +228,17 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "them through read_only_array, or to _frozen_values, which copies "
         "them. pandas has no public way to list a table's blocks. Review "
         "again if any of the three changes."
+    ),
+    (
+        "packages/microcosm-graph/src/microcosm/graph/population.py",
+        "_numpy_block_count",
+        "pandas-private-attribute",
+        "table._mgr",
+        "f1248e42c867",
+    ): (
+        "Writes nothing: it counts the blocks that hold NumPy arrays, so that "
+        "_patch_columns knows when to rebuild a table it writes. pandas has no "
+        "public way to list a table's blocks."
     ),
 }
 
@@ -250,7 +265,11 @@ _REVIEWED_HELPERS: dict[tuple[str, str], str] = {
     (
         "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "read_only_array",
-    ): "3c86cf7ea52f",
+    ): "127e42868d2a",
+    (
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "_views_read_only_memory",
+    ): "788da794a27e",
     (
         "packages/microcosm-frame/src/microcosm/frame/shared_columns.py",
         "ReadOnlyMemory",

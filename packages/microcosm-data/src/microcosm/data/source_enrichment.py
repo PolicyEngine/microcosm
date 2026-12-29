@@ -39,6 +39,7 @@ from microcosm.data.contract import (
     publishes_to_build_folder,
     release_artifact_role,
 )
+from microcosm.data.us_stored_names import stored_tables
 
 SOURCE_ENRICHMENT_RELEASE_TYPE = "source_enrichment"
 SOURCE_ENRICHMENT_FILE = "source_enrichment.json"
@@ -2077,7 +2078,12 @@ def _check_native_input_precedence(
             frame = unsupplied[entity]
             supplied = np.full(len(frame), supplied_value, dtype=bool)
             tables[entity] = frame.assign(**dict.fromkeys(names, supplied))
-        simulation = Microsimulation(dataset=USSingleYearDataset(**tables))
+        # An enriched copy of an earlier release keeps that release's column
+        # names; policyengine-us takes the four Social Security amounts as
+        # their ``_reported`` inputs.
+        simulation = Microsimulation(
+            dataset=USSingleYearDataset(**stored_tables(tables))
+        )
         for name, entity in inputs.items():
             expected = np.full(len(tables[entity]), supplied_value, dtype=bool)
             observed = np.asarray(simulation.calculate(name, 2024))

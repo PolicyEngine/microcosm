@@ -55,6 +55,7 @@ from microcosm.build.transport import (
     evidence_kernels,
     gate_kernels,
     population_kernels,
+    quantile_kernels,
     registry,
     target_kernels,
 )
@@ -521,9 +522,9 @@ def test_the_refusal_only_helpers_return_and_write_nothing() -> None:
 
 
 def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
-    """The compile list is met only through the first quantile map's class,
-    which the second quantile map's run names, and every reference to it in
-    the transport package sits inside an implementation hash."""
+    """The compile list is met only through the first two quantile maps'
+    classes, which the next quantile map's run names, and every reference to it
+    in the transport package sits inside an implementation hash."""
     namers: dict[tuple[str, str], set] = {}
     for walks in _transport_rule_walks().values():
         for walk, _ in walks.values():
@@ -532,7 +533,10 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
                     namers.setdefault(stop, set()).update(by)
     compile_list = (target_kernels.__name__, "_COMPILE_MODULES")
     assert namers == {
-        compile_list: {(population_kernels.__name__, "TransportQuantileMapKernel")}
+        compile_list: {
+            (population_kernels.__name__, "TransportQuantileMapKernel"),
+            (quantile_kernels.__name__, "TransportQuantileMapV2Kernel"),
+        }
     }
     for module, path in _package_sources(transport_package):
         tree = ast.parse(path.read_text(encoding="utf-8"))

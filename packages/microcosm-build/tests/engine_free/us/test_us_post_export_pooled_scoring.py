@@ -2109,7 +2109,7 @@ def _record_for_certification(builder, plan, fit, tmp_path: Path, **settings):
     artifact_root = tmp_path / "build" / "artifacts"
     artifact_root.mkdir(parents=True)
     options = {name: False for name in builder.US_BUILD_RECORD_SETTINGS}
-    options.update(maximum_microsim_batch_size=BATCH_SIZE, **settings)
+    options.update(checks="enforce", maximum_microsim_batch_size=BATCH_SIZE, **settings)
 
     def empty():
         return defaultdict(lambda: None)
@@ -2623,9 +2623,8 @@ def test_a_stage_error_kills_the_units_still_running(
     [
         (False, {}),
         (True, {}),
-        (False, {"allow_reform_coverage_smoke_failures": True}),
     ],
-    ids=["certified", "evidence_with_no_owner", "allow_option"],
+    ids=["certified", "evidence_with_no_owner"],
 )
 def test_no_smoke_result_stops_certification(
     builder,
@@ -2640,7 +2639,7 @@ def test_no_smoke_result_stops_certification(
     certification goes on and cancels nothing: every later stage is scored in
     the pool and writes its file, the smoke's file lists each probe below its
     floor with ``enforced`` false, and the build's register of certification
-    failures gains nothing. The old allow option changes nothing."""
+    failures gains nothing."""
     probes = _use_probes(monkeypatch, passing=False)
     plan, fit = _release_plan(builder)
 

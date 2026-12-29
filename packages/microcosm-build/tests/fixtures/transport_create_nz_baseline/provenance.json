@@ -1,0 +1,21 @@
+{
+  "base_commit": "5e17bc7416856b08307df402a1ba27c456112a4f",
+  "capture_command": "python -m test_support.microcosm_build.transport_create_nz_baseline packages/microcosm-build/tests/fixtures/transport_create_nz_baseline",
+  "capture_module": "test_support/microcosm_build/transport_create_nz_baseline.py",
+  "capture_module_sha256": "cfb4e86d691b8dd93de925a243db63cd2051db64e032e7ab9907e2df74696668",
+  "captured": "2026-12-23",
+  "environment": {
+    "numpy": "2.4.6",
+    "pandas": "3.0.3",
+    "pyarrow": "25.0.0",
+    "python": "3.13.18",
+    "tables": "3.11.1"
+  },
+  "files": {
+    "nz_create.json": "7f8104e14b570abcdc6ca3e074df12b67ea4ea5370f4a8c5fc822a60acbb1811"
+  },
+  "kind": "transport_create_nz_baseline",
+  "reproduction": "The capture module with this SHA-256, run at the base commit, writes the file byte for byte. After donor-profile version 4 lands, New Zealand's CREATE must still give these bytes.",
+  "schema_version": 1,
+  "scope": "The canonical bytes of transport.create@1's whole frame and receipt under New Zealand's packaged CREATE parameters, on a synthetic toy donor and a toy population fact."
+}

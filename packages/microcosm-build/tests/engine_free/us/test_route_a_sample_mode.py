@@ -307,7 +307,6 @@ def test_the_release_reads_the_sample_with_its_receipt(mode: str) -> None:
         "SAMPLE_RECEIPT": "/fixture/run/sample/sample_receipt.json",
         "FEED": "/fixture/feed.jsonl",
         "FEED_SHA": "a" * 64,
-        "TAIL": "",
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
@@ -431,12 +430,14 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     # run_driver_settings runs a copy of the driver from tmp_path, its
     # SCRIPT_DIR, so the flag checker goes beside it.
     shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
+    # --l0-target-records is the sparse release's household count, which a
+    # full build passes (tracker task 3.1 · 5).
     release_flags = (
         "--base-h5 --ledger-facts --ledger-facts-sha256 "
-        "--qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis "
+        "--ssi-take-up-prior-weight-basis "
         "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract "
-        "--export-input-mass-reference-record --out "
-        "--release-id --checkpoint-root --seed --no-staging"
+        "--export-input-mass-reference-record --checks --out "
+        "--release-id --checkpoint-root --seed --no-staging --l0-target-records"
     ).split()
 
     def parser(flags: list[str]) -> str:
@@ -837,6 +838,7 @@ def _release_start(
         "LOG": str(run.parent / "route_a.log"),
         "RELEASE_PENDING": pending,
         "ROUTE_A_DRY_RUN": dry_run,
+        "ROUTE_A_CHECKS": "enforce",
         "BUILT_FAILED_GATES_RC": "3",
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()

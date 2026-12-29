@@ -94,7 +94,7 @@ def test_calibration_bindings_match_the_adopted_statbel_cells():
     )
 
 
-def test_solver_settings_copy_nz_after_uniform_design_weights():
+def test_solver_settings_are_the_reviewed_engineering_values():
     settings = _read("calibration_settings")
     assert set(settings) == {
         "version",
@@ -112,7 +112,7 @@ def test_solver_settings_copy_nz_after_uniform_design_weights():
     assert "d3517" in reference_method_card["note"]
     assert {name: settings[name] for name in settings["reasons"]} == {
         "epochs": 3000,
-        "learning_rate": 0.15,
+        "learning_rate": 0.02,
         "mass": "free",
         "max_weight_ratio": 4,
         "weight_anchor": "design",
@@ -477,7 +477,7 @@ def _validate_bindings(graph, bindings, closure, receipts):
     builder.validate_other_bindings(graph, bindings, closure)
 
 
-def test_packaged_bindings_are_family_benefits_and_three_income_rules(
+def test_packaged_bindings_are_family_benefits_and_four_income_rules(
     packaged_documents,
 ):
     _, bindings, _, _ = packaged_documents
@@ -486,8 +486,9 @@ def test_packaged_bindings_are_family_benefits_and_three_income_rules(
         "worker_contributions",
         "self_employed_contributions",
         "individual_income_tax",
+        "low_income_credit",
     ]
-    assert len(bindings["bindings"]) == 14
+    assert len(bindings["bindings"]) == 15
     _validate_bindings(*packaged_documents)
 
 
@@ -2526,7 +2527,7 @@ def test_composes_through_export_with_test_receipt():
     settings = _read("calibration_settings")
     assert calibrate.params == {name: settings[name] for name in settings["reasons"]}
     income = {row["id"] for row in bindings if "views" not in row}
-    assert (len(income), len(bindings)) == (3, 14)
+    assert (len(income), len(bindings)) == (4, 15)
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"

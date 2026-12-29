@@ -133,7 +133,9 @@ stood before the floors became optional, reviewed exclusions included.
 The US district gate (`us_local_district_ess_collapse` in `us/checks.json`)
 declares a relative floor of 0.25 and an absolute floor of 15 to the shared
 gate. Its entry in `gate_summary.json` is the same as before. It is
-report-only unless a build passes the existing `--district-ess-gate-blocking`.
+report-only (2.1 · 5 removed `--district-ess-gate-blocking`), and its entry in
+the check results carries the effective sample sizes over all rows, by state
+and by district, at the design and the calibrated weights.
 When the calibration summary records each district's Kish ESS over distinct
 source households (copies of one `household_spine` x `household_source_id`
 pooled), the entry also checks the same floors on it with

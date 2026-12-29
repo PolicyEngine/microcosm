@@ -17,7 +17,12 @@ each sits beside the tuple, for membership tests and set operations.
 
 from __future__ import annotations
 
-from typing import Final, Literal, get_args
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, Literal, get_args
+
+if TYPE_CHECKING:
+    from microcosm.diagnostics.check_results import PartResultV1
 
 #: An entry's outcome: its check passed or failed; it does not apply on the run
 #: (``not_applicable``); the evidence it reads is missing (``evidence_absent``);
@@ -61,6 +66,75 @@ CheckGroupMode = Literal["enforce", "report", "skip"]
 CHECK_GROUP_MODES: Final[tuple[CheckGroupMode, ...]] = get_args(CheckGroupMode)
 CHECK_GROUP_MODE_SET: Final[frozenset[str]] = frozenset(CHECK_GROUP_MODES)
 
+
+def least_strict_check_group_mode(modes: Iterable[str]) -> CheckGroupMode:
+    """The least strict of ``modes``: the one that comes last in
+    :data:`CHECK_GROUP_MODES`, strictest first.
+
+    A verification report's group runs in this mode of its parts' modes:
+    ``skip`` when any part's checks were skipped, otherwise ``report`` when any
+    ran in ``report``, otherwise ``enforce``. The caller chooses which parts'
+    modes to pass.
+
+    Raises:
+        ValueError: ``modes`` is empty, or holds a value that is not a mode.
+    """
+
+    given = list(modes)
+    if not given:
+        raise ValueError("no mode given: a group's mode is its parts' modes.")
+    unknown = [mode for mode in given if mode not in CHECK_GROUP_MODE_SET]
+    if unknown:
+        raise ValueError(
+            f"{unknown[0]!r} is not a check group mode "
+            f"(one of {', '.join(CHECK_GROUP_MODES)})."
+        )
+    return next(mode for mode in reversed(CHECK_GROUP_MODES) if mode in given)
+
+
+#: The part whose run decides whether each release's build is a release
+#: candidate: for the two national releases the part certification runs, and
+#: for the two local-area releases the local-area build's own part. The
+#: release ids and part names copy the build package's check files; a test of
+#: the build package holds them equal.
+RELEASE_CANDIDACY_PARTS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "microcosm-us-2024-national": "national_release",
+        "microcosm-us-2024-local": "local",
+        "microcosm-uk-2024-25-national": "national_release",
+        "microcosm-uk-2024-25-dense": "local",
+    }
+)
+
+
+def report_release_candidate(release: str, parts: Iterable[PartResultV1]) -> bool:
+    """A verification report's ``release_candidate``: whether ``release``'s
+    deciding part (:data:`RELEASE_CANDIDACY_PARTS`) is among ``parts`` and ran
+    as a release candidate, with no part of the build reduced.
+
+    Parts that never run as a release candidate, such as the US national
+    build's ``pool`` or the UK national build's ``calibration``, don't decide
+    it. Without the deciding part it is false.
+
+    Raises:
+        ValueError: ``release`` has no deciding part, as the US evidence
+            release has none.
+    """
+
+    deciding = RELEASE_CANDIDACY_PARTS.get(release)
+    if deciding is None:
+        raise ValueError(
+            f"release {release!r} has no part that decides release candidacy "
+            f"(the releases that have one: {', '.join(RELEASE_CANDIDACY_PARTS)})."
+        )
+    held = list(parts)
+    if any(part.run.reduced_build is not None for part in held):
+        return False
+    return any(
+        part.part == deciding and part.run.release_candidate is True for part in held
+    )
+
+
 #: Detail keys only the runner writes on a failed result, when the check could
 #: not measure or its measurement cannot be attested: the check raised
 #: (``evaluation_error``), returned something other than a result
@@ -95,5 +169,8 @@ __all__ = [
     "CheckGroupMode",
     "CheckOutcomeStatus",
     "CheckStageStatus",
+    "RELEASE_CANDIDACY_PARTS",
     "SizeDependenceClassification",
+    "least_strict_check_group_mode",
+    "report_release_candidate",
 ]

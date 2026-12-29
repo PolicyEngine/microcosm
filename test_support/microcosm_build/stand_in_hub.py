@@ -621,12 +621,22 @@ class StandInHub:
         return entry
 
     def _whoami(self, request: HubRequest) -> _Answer:
+        """The token's role, and the write role in each organisation that
+        owns a repository: the emitter's write-access check (from
+        microcosm-emitter 0.25.0) reads the organisation's role. A token whose
+        writes are refused is refused by its own role, so the organisations'
+        roles stay ``write``."""
         with self._lock:
             role = "read" if self._writes_refused else "write"
+            owners = sorted({name.split("/", 1)[0] for name in self._repositories})
         return _json_answer(
             {
                 "type": "user",
                 "name": "stand-in-user",
+                "orgs": [
+                    {"type": "org", "name": owner, "roleInOrg": "write"}
+                    for owner in owners
+                ],
                 "auth": {
                     "type": "access_token",
                     "accessToken": {"displayName": "stand-in token", "role": role},

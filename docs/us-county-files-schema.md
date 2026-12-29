@@ -262,6 +262,11 @@ Known changes from the sample column list sent on August 18 (a 2024 file):
 
 - `person.would_claim_wic` is now `person.takes_up_wic_if_eligible`, the name
   policyengine-us uses for the WIC take-up input (a declared rename).
+- `person.social_security_retirement`, `person.social_security_disability`,
+  `person.social_security_survivors` and `person.social_security_dependents`
+  are now `person.social_security_retirement_reported` and so on, the inputs
+  policyengine-us reads and computes the four amounts from (declared renames;
+  see the release contract's Social Security columns).
 - `person.weeks_worked` is not in the 2026 or 2027 person tables.
   policyengine-us 2.2.1 defines it by formula from 2025 on (`formula_2025`,
   which carries the previous year's value forward). The build's input-only
