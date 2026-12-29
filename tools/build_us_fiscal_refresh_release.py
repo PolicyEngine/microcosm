@@ -90,7 +90,7 @@ from functools import cache, partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -11008,6 +11008,26 @@ def _base_simulation_household_columns(
 _engine_known_periods = us_engine_variables.engine_known_periods
 
 
+class JctBranchReform(NamedTuple):
+    """The two fields of a JCT reform's spec (``SimpleTaxExpenditureReform``)
+    that scoring it in a branch reads: the target row's ``measure`` and the
+    ``neutralized_variable`` the branch sets to zero. A pool unit carries
+    these two strings of each reform; the pool workers and the serial loop
+    both pass this record to :func:`_batch_target_columns`. A named tuple,
+    not a dataclass: the release tool is loaded without a ``sys.modules``
+    entry, which ``dataclasses`` reads."""
+
+    measure: str
+    neutralized_variable: str
+
+    @classmethod
+    def of(cls, reform_spec) -> JctBranchReform:
+        return cls(
+            measure=reform_spec.measure,
+            neutralized_variable=reform_spec.neutralized_variable,
+        )
+
+
 def _refuse_batch_baseline_branch_readers(
     simulation,
     *,
@@ -11048,15 +11068,34 @@ def _refuse_batch_baseline_branch_readers(
     )
 
 
+def _refuse_jct_reform_variable_the_system_lacks(
+    system, reform_spec: JctBranchReform
+) -> str:
+    """The entity of the variable ``reform_spec`` sets to zero; refuse a
+    variable ``system`` lacks, naming the reform."""
+
+    entity = _variable_entity(system, reform_spec.neutralized_variable)
+    if entity is None:
+        raise ValueError(
+            f"Target materialization of JCT reform {reform_spec.measure}: "
+            f"policyengine-us has no variable {reform_spec.neutralized_variable}."
+        )
+    return entity
+
+
 def _refuse_reforms_the_batch_has_not_calculated(
     simulation,
-    reforms: Sequence[SimpleTaxExpenditureReform],
+    reforms: Sequence[JctBranchReform],
     *,
+    system,
     batch: int,
     batches: int,
 ) -> None:
     """Refuse a JCT reform whose variable the batch simulation has not
     calculated, or loaded, at ``PERIOD``, before any branch is made.
+
+    A variable ``system`` lacks is refused first, with the release's message
+    (policyengine-core 3.43.0's ``get_holder`` raises its own lookup error).
 
     A formula that tests whether a value is stored can tell the zeros a
     branch sets from a formula's. policyengine-us 2.180.7's IRA formulas
@@ -11070,6 +11109,7 @@ def _refuse_reforms_the_batch_has_not_calculated(
     """
 
     for reform_spec in reforms:
+        _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
         variable = reform_spec.neutralized_variable
         periods = {
             str(period)
@@ -11092,7 +11132,7 @@ def _jct_branch_income_tax(
     simulation,
     batch_frame: Frame,
     *,
-    reform_spec: SimpleTaxExpenditureReform,
+    reform_spec: JctBranchReform,
     system,
     batch: int,
     batches: int,
@@ -11142,12 +11182,7 @@ def _jct_branch_income_tax(
     """
 
     variable = reform_spec.neutralized_variable
-    entity = _variable_entity(system, variable)
-    if entity is None:
-        raise ValueError(
-            f"Target materialization of JCT reform {reform_spec.measure}: "
-            f"policyengine-us has no variable {variable}."
-        )
+    entity = _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
     batch_tax_unit_positions = _tax_unit_to_household_positions(batch_frame)
     with simulation.temporary_branch(f"jct_{reform_spec.measure}") as branch:
         # Branches are recorded whether or not population aggregates are
@@ -11229,7 +11264,7 @@ def _materialize_base_simulation_rows(
     target_rows: TargetRowAssembler,
     refuse_population_aggregates: bool | None = None,
     whole_columns: Collection[str] = (),
-    reforms: Sequence[SimpleTaxExpenditureReform] = (),
+    reforms: Sequence[SimpleTaxExpenditureReform | JctBranchReform] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, np.ndarray]]:
     """Run the target materializer's base simulation over household batches,
     and score ``reforms`` in branches of each batch's simulation.
@@ -11264,7 +11299,7 @@ def _materialize_base_simulation_rows(
     )
     if not batches:
         raise ValueError("Target materialization requires at least one household.")
-    reforms = tuple(reforms)
+    reforms = tuple(JctBranchReform.of(reform_spec) for reform_spec in reforms)
     batched = len(batches) > 1
     guard_armed = (
         batched
@@ -11404,7 +11439,7 @@ def _batch_target_columns(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
-    reforms: Sequence[SimpleTaxExpenditureReform],
+    reforms: Sequence[JctBranchReform],
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
     """One household batch's base target columns, in write order, and the
     household ``income_tax`` of each of ``reforms``, in their order.
@@ -11451,7 +11486,7 @@ def _batch_target_columns(
                     remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
                 )
         _refuse_reforms_the_batch_has_not_calculated(
-            batch_simulation, reforms, batch=batch, batches=batches
+            batch_simulation, reforms, system=system, batch=batch, batches=batches
         )
         reform_income_tax = {
             reform_spec.measure: _jct_branch_income_tax(
@@ -11754,7 +11789,7 @@ class _TargetCompilationWorker:
                 batches=unit.n_batches,
                 refuse_population_aggregates=unit.refuse_population_aggregates,
                 reforms=tuple(
-                    SimpleNamespace(
+                    JctBranchReform(
                         measure=measure, neutralized_variable=neutralized_variable
                     )
                     for measure, neutralized_variable in unit.reforms
