@@ -11087,14 +11087,14 @@ def _refuse_reforms_the_batch_has_not_calculated(
     simulation,
     reforms: Sequence[JctBranchReform],
     *,
-    system,
     batch: int,
     batches: int,
 ) -> None:
     """Refuse a JCT reform whose variable the batch simulation has not
     calculated, or loaded, at ``PERIOD``, before any branch is made.
 
-    A variable ``system`` lacks is refused first, with the release's message
+    :func:`_batch_target_columns` has refused a variable the system lacks,
+    with the release's message, before the simulation was built
     (policyengine-core 3.43.0's ``get_holder`` raises its own lookup error).
 
     A formula that tests whether a value is stored can tell the zeros a
@@ -11109,7 +11109,6 @@ def _refuse_reforms_the_batch_has_not_calculated(
     """
 
     for reform_spec in reforms:
-        _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
         variable = reform_spec.neutralized_variable
         periods = {
             str(period)
@@ -11455,10 +11454,13 @@ def _batch_target_columns(
     after the base columns' recording of branches has ended, because
     ``record_engine_branches`` keeps every branch made in its block until the
     block ends, which would hold every reform's branch at once. A reform whose
-    variable the simulation has not calculated is refused before any branch
+    variable ``system`` lacks is refused before the simulation is built, and
+    one whose variable the simulation has not calculated before any branch
     (:func:`_refuse_reforms_the_batch_has_not_calculated`). The simulation is
     released before this returns, also when it raised.
     """
+    for reform_spec in reforms:
+        _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
     batch_simulation = microsimulation_cls(
         dataset=_dataset_from_frame(
             batch_frame,
@@ -11489,7 +11491,7 @@ def _batch_target_columns(
                     remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
                 )
         _refuse_reforms_the_batch_has_not_calculated(
-            batch_simulation, reforms, system=system, batch=batch, batches=batches
+            batch_simulation, reforms, batch=batch, batches=batches
         )
         reform_income_tax = {
             reform_spec.measure: _jct_branch_income_tax(
