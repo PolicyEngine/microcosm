@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: the ACS's group quarters are outside the SPM universe
+diff --git a/tools/report_us_district_income_poverty.py b/tools/report_us_district_income_poverty.py
+--- a/tools/report_us_district_income_poverty.py
++++ b/tools/report_us_district_income_poverty.py
+@@ -101,7 +101,7 @@
+ 
+     acs_quarters = kinds(ACS_HOUSING_KIND_COLUMN, ACS_GROUP_QUARTERS_KINDS)
+     asec_quarters = kinds(ASEC_HOUSEHOLD_KIND_COLUMN, ASEC_GROUP_QUARTERS_KINDS)
+-    known, child = np.isfinite(poor) & ~acs_quarters[position], age < CHILD_AGE
++    known, child = np.isfinite(poor), age < CHILD_AGE
+ 
+     def members(mask: np.ndarray) -> np.ndarray:
+         return np.bincount(position[mask], minlength=len(ids))

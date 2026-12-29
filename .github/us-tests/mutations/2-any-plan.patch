@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a file of another plan is refused
+diff --git a/tools/report_us_district_income_poverty.py b/tools/report_us_district_income_poverty.py
+--- a/tools/report_us_district_income_poverty.py
++++ b/tools/report_us_district_income_poverty.py
+@@ -216,7 +216,7 @@
+             "geography_ladder.layer_vintages. If it's the 119th, rerun with "
+             f"--district-plan {CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE}."
+         )
+-    if plan != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE or stated not in (None, plan):
++    if stated not in (None, plan):
+         raise SystemExit(
+             f"{path.name} has districts of {plan}"
+             + (f", not {stated}" if stated not in (None, plan) else "")
