@@ -1126,8 +1126,11 @@ it reads (`<run>/local-verify.settings`): its report decides whether the
 upload runs and whether it makes the build current. A rerun with others
 verifies again, and stages the new report under its verification's own run,
 `<build>-v<verified_at>`, since the package's run holds the earlier
-report's bundle (`<run>/local-stage-bundle.run_id` names the run); a build
-`local-upload` already uploaded on the earlier report stops such a rerun. A
+report's bundle (`<run>/local-stage-bundle.run_id` names the run). A build
+uploaded on the earlier report stops such a rerun, since a listed build never
+changes: one `local-upload` finished, or one the release's `releases.json`
+lists though `local-upload` did not finish, as when its publication landed
+after its wait ended. A
 `dense-verify` or `local-verify` that exits 1 with no report, as the token
 wrapper does when it cannot read the token, is set aside
 (`*.no-report-<time>`) and the run stops, so a rerun verifies again. When the dense

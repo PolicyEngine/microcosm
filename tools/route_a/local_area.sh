@@ -809,10 +809,13 @@ verify_wrote_its_report() {  # $1 = the stage, $2 = its report
 # after it. The package's run holds the earlier report's bundle, which the
 # staging command does not replace, so the new report stages under its
 # verification's own run (local-stage-bundle.restage). A build uploaded on
-# the earlier report stops the run instead. A local-verify kept from before
-# the driver recorded its settings is kept.
+# the earlier report stops the run instead: one local-upload finished, or one
+# releases.json lists though local-upload did not finish, as when its
+# publication landed after its wait ended (3.1 · 7's rule, after Vahid's
+# review of PR #2418), since a listed build never changes. A local-verify
+# kept from before the driver recorded its settings is kept.
 verify_again_with_other_settings() {  # $1 = local-verify's settings
-  local recorded aside
+  local recorded aside listing listed
   wait_prior_supervisor local-verify
   stage_kept local-verify "0 1" || return 0
   [ -f "$RUN/local-verify.settings" ] || return 0
@@ -821,6 +824,12 @@ verify_again_with_other_settings() {  # $1 = local-verify's settings
   wait_prior_supervisor local-upload
   if stage_kept local-upload 0; then
     fail "local-verify ran with $recorded, and this run has $1, but local-upload already uploaded the local-area build $LOCAL_BUILD on that report: restore those settings (ROUTE_A_CHECKS)"
+  fi
+  listing=$(release_upload_state "$LOCAL_BUILD" "$US_LOCAL_RELEASE") \
+    || fail "local-verify ran with $recorded, and this run has $1, and the run cannot read whether $US_RELEASE_REPO's releases.json lists the local-area build $LOCAL_BUILD, which it must know before verifying it again"
+  read -r listed _ <<<"$listing"
+  if [ "$listed" = 1 ]; then
+    fail "local-verify ran with $recorded, and this run has $1, but $US_RELEASE_REPO's releases.json already lists the local-area build $LOCAL_BUILD, uploaded on that report though local-upload did not finish; a listed build never changes, so restore those settings (ROUTE_A_CHECKS), and the rerun uploads it again"
   fi
   aside=$(date +%s)
   mv "$RUN/local-verify-sup" "$RUN/local-verify-sup.settings-$aside" \
