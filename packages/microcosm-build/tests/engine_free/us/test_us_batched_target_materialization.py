@@ -182,6 +182,58 @@ def test_batched_base_simulation_reproduces_the_hand_computed_columns(
     )
 
 
+def test_a_batch_branches_its_simulation_for_each_reform(monkeypatch) -> None:
+    """A compilation of two JCT reforms in two household batches builds one
+    simulation per batch and no reform system. It makes a branch of each
+    batch's simulation for each reform, in the reforms' order, after the
+    batch's base columns, and sets the reform's variable to zero there, as
+    float64, for every unit of the variable's entity."""
+
+    builder = _load_builder_module()
+    reforms = (
+        *_REFORMS,
+        SimpleNamespace(measure="jct_second_credit", neutralized_variable="eitc"),
+    )
+    ledger = _install_fake_engine(builder, monkeypatch, reform_specs=reforms)
+
+    builder._materialize_target_frame_and_rows(
+        _nested_frame(),
+        (*_TARGETS, _spec("jct_second_credit", "jct")),
+        maximum_microsim_batch_size=3,
+    )
+
+    assert [entry["households"] for entry in ledger.constructions] == [
+        (1, 2, 3),
+        (4, 5),
+    ]
+    assert all(entry["reform"] is None for entry in ledger.constructions)
+    assert [system.reform for system in ledger.reform_systems] == [None]
+    first, second = ledger.simulations
+    assert [(entry["name"], entry["simulation"]) for entry in ledger.branches] == [
+        ("jct_jct_mock_credit", first),
+        ("jct_jct_second_credit", first),
+        ("jct_jct_mock_credit", second),
+        ("jct_jct_second_credit", second),
+    ]
+    # Each batch holds four tax units (10, 11, 20, 30 and 40, 41, 42, 50).
+    zeros = [0.0] * 4
+    assert [entry["inputs"] for entry in ledger.branches] == [
+        [("mock_credit", str(builder.PERIOD), "<f8", zeros)],
+        [("eitc", str(builder.PERIOD), "<f8", zeros)],
+        [("mock_credit", str(builder.PERIOD), "<f8", zeros)],
+        [("eitc", str(builder.PERIOD), "<f8", zeros)],
+    ]
+    # Each branch was made after its batch's base columns were computed, and
+    # it and its batch simulation were released.
+    for entry in ledger.branches:
+        assert {"income_tax", "adjusted_gross_income", "snap"} <= entry[
+            "simulation_held"
+        ]
+        assert entry["branch"].dataset is None
+        assert entry["simulation"].branches == {}
+    assert all(simulation.dataset is None for simulation in ledger.simulations)
+
+
 @pytest.mark.parametrize("batch_size", [1, 2, 3])
 def test_batched_base_engines_partition_the_pool_and_are_released(
     monkeypatch, batch_size
@@ -193,30 +245,29 @@ def test_batched_base_engines_partition_the_pool_and_are_released(
     )
     _, _, _, compilation, ledger = _materialize(builder, monkeypatch, frame, batch_size)
 
-    base = [entry for entry in ledger.constructions if entry["reform"] is None]
-    reform = [entry for entry in ledger.constructions if entry["reform"] is not None]
     expected_batches = -(-len(household_ids) // batch_size)
-    # The base simulation and the JCT family use the same partition: disjoint,
-    # contiguous, in pool order, never larger than the batch size.
-    for constructions in (base, reform):
-        assert len(constructions) == expected_batches
-        assert all(len(entry["households"]) <= batch_size for entry in constructions)
+    # One current-law simulation per batch, and the JCT reform in a branch of
+    # each: the same partition, disjoint, contiguous, in pool order, never
+    # larger than the batch size.
+    assert all(entry["reform"] is None for entry in ledger.constructions)
+    assert [entry["simulation"] for entry in ledger.branches] == ledger.simulations
+    for engines in (ledger.constructions, ledger.branches):
+        assert len(engines) == expected_batches
+        assert all(len(entry["households"]) <= batch_size for entry in engines)
         assert (
-            tuple(id_ for entry in constructions for id_ in entry["households"])
+            tuple(id_ for entry in engines for id_ in entry["households"])
             == household_ids
         )
     # microcosm#456: each engine is released before the next is built, and
-    # none survives the materializer.
+    # none survives the materializer, nor does any branch.
     assert [entry["alive_before"] for entry in ledger.constructions] == [0] * len(
         ledger.constructions
     )
     assert all(simulation.dataset is None for simulation in ledger.simulations)
-    # One metadata system plus one reform system for the family, never one
-    # per batch.
-    assert [system.reform for system in ledger.reform_systems] == [
-        None,
-        "mock_credit",
-    ]
+    assert all(entry["branch"].dataset is None for entry in ledger.branches)
+    # One metadata system, and no reform system: a branch uses its batch
+    # simulation's system.
+    assert [system.reform for system in ledger.reform_systems] == [None]
 
     assert compilation["target_materialization_batching"] == {
         "method": "household_position_batches",
@@ -532,9 +583,13 @@ def test_branch_hook_refuses_a_simulation_copied_outside_get_branch() -> None:
 
 
 @pytest.mark.parametrize("clone_branches", [True, "rebind"])
-def test_batched_reform_simulation_refuses_population_aggregates(
+def test_a_jct_reform_branch_refuses_population_aggregates(
     monkeypatch, clone_branches
 ) -> None:
+    """A JCT reform's branch that computed a population aggregate is refused
+    at its batch, also when a formula made and deleted the branch of the
+    branch that computed it, and every engine and branch is released."""
+
     builder = _load_builder_module()
     ledger = _install_fake_engine(
         builder,
@@ -558,38 +613,38 @@ def test_batched_reform_simulation_refuses_population_aggregates(
         builder._materialize_target_frame_and_rows(
             _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
         )
-    assert sum(entry["reform"] is None for entry in ledger.constructions) == 3
-    assert sum(entry["reform"] is not None for entry in ledger.constructions) == 1
+    # The first batch's simulation, and the reform's branch of it.
+    assert len(ledger.constructions) == 1
+    assert all(entry["reform"] is None for entry in ledger.constructions)
+    assert len(ledger.branches) == 1
+    assert [system.reform for system in ledger.reform_systems] == [None]
     assert all(simulation.dataset is None for simulation in ledger.simulations)
+    assert all(entry["branch"].dataset is None for entry in ledger.branches)
 
 
 @pytest.mark.parametrize("batch_size", [None, 2])
-def test_jct_reform_engines_get_the_family_system_alone(
+def test_jct_reform_branches_use_the_batch_simulation_s_system(
     monkeypatch, batch_size
 ) -> None:
-    """Each JCT batch engine gets the family's reform system and no ``reform=``.
-
-    Given both, policyengine-us 2.2.1 clones the supplied system for every
-    batch and adds a ``baseline`` branch. The family system's
-    behavioral-response parameters are compared once, before its first
-    engine, with the engine's shared baseline system."""
+    """Each JCT reform runs in a branch of its batch's current-law
+    simulation, on that simulation's tax-benefit system: no reform system is
+    built, no engine is given ``reform=`` or a system of its own, none carries
+    a ``baseline`` branch, and no behavioral-response parameters are
+    compared."""
 
     builder = _load_builder_module()
     _, _, _, _, ledger = _materialize(builder, monkeypatch, _nested_frame(), batch_size)
 
-    family_system = ledger.reform_systems[1]
-    assert family_system.reform == "mock_credit"
-    reform_constructions = [
-        entry for entry in ledger.constructions if entry["reform"] is not None
-    ]
-    assert len(reform_constructions) == (1 if batch_size is None else 3)
-    for entry in reform_constructions:
+    assert [system.reform for system in ledger.reform_systems] == [None]
+    for entry in ledger.constructions:
         assert entry["reform_argument"] is None
-        assert entry["tax_benefit_system"] is family_system
+        assert entry["tax_benefit_system"] is None
     assert not any(entry["baseline_branch"] for entry in ledger.constructions)
-    assert ledger.behavioral_response_checks == [
-        (family_system, ledger.shared_baseline_system, builder.PERIOD)
-    ]
+    assert len(ledger.branches) == (1 if batch_size is None else 3)
+    for entry in ledger.branches:
+        assert entry["branch"].tax_benefit_system is None
+        assert entry["branch"].baseline is None
+    assert ledger.behavioral_response_checks == []
 
 
 @pytest.mark.parametrize("batch_size", [None, 2])
@@ -603,12 +658,13 @@ def test_jct_reform_engines_get_the_family_system_alone(
 def test_jct_reform_batches_refuse_baseline_branch_readers(
     monkeypatch, batch_size, branch, delete_branch
 ) -> None:
-    """A JCT batch engine refuses a formula that reads the ``baseline`` branch.
+    """A JCT reform's branch refuses a formula that reads the ``baseline``
+    branch and that it computed itself.
 
     It carries none, at every batch count, so the refusal does not depend on
     the population-aggregate refusal being on, and it reads branches a formula
-    created and deleted again. The first reform engine refuses, and every
-    engine is released."""
+    created and deleted again. The first branch refuses, and every engine and
+    branch is released."""
 
     builder = _load_builder_module()
     for reader in builder.POST_EXPORT_BASELINE_BRANCH_READERS:
@@ -634,42 +690,67 @@ def test_jct_reform_batches_refuse_baseline_branch_readers(
             # Otherwise the population-aggregate refusal names it first.
             assert "jct_mock_credit" in str(raised.value), reader
             assert "baseline branch" in str(raised.value), reader
-        reform_engines = [
-            simulation for simulation in ledger.simulations if simulation.reform
-        ]
-        assert len(reform_engines) == 1, reader
+        assert len(ledger.branches) == 1, reader
+        assert [system.reform for system in ledger.reform_systems] == [None], reader
         assert all(simulation.dataset is None for simulation in ledger.simulations), (
             reader
         )
+        assert all(entry["branch"].dataset is None for entry in ledger.branches), reader
 
 
-def test_jct_reform_refuses_moved_behavioral_responses_before_its_engines(
-    monkeypatch,
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_a_reader_the_batch_simulation_held_is_not_refused_in_its_branches(
+    monkeypatch, batch_size
 ) -> None:
-    """A JCT reform system that sets a behavioral-response parameter off
-    baseline is refused before any of its batch engines is built: those
-    engines carry no ``baseline`` branch, so policyengine-us would score the
-    response as zero."""
+    """A formula reading the ``baseline`` branch that the batch's current-law
+    simulation computed before the branch was made is the value a new
+    simulation without that branch computes, so its branches keep it without
+    refusal; the branches still refuse one they compute themselves."""
 
     builder = _load_builder_module()
-    moved = "gov.simulation.labor_supply_responses.elasticities.income"
+    reader = "relative_income_change"
     ledger = _install_fake_engine(
         builder,
         monkeypatch,
         reform_specs=_REFORMS,
-        moved_behavioral_response_parameters=(moved,),
+        aggregate_reads={"income_tax": (reader,)},
     )
+    _, target_rows, _, compilation = builder._materialize_target_frame_and_rows(
+        _nested_frame(), _TARGETS, maximum_microsim_batch_size=batch_size
+    )
+    assert compilation["dropped_target_names"] == []
+    assert "jct_mock_credit" in target_rows.row_names
+    assert len(ledger.branches) == (1 if batch_size is None else 3)
+    for simulation in ledger.simulations:
+        assert str(builder.PERIOD) in simulation.known[reader]
+
+
+@pytest.mark.parametrize("batch_size", [None, 2])
+def test_a_branch_is_refused_for_a_variable_the_batch_simulation_has_not_calculated(
+    monkeypatch, batch_size
+) -> None:
+    """A JCT reform is branched only from a batch simulation that calculated
+    its variable: policyengine-us's IRA formulas count a value set on a
+    branch as a supplied input, so a branch gives the reform's values only
+    when the formulas that test for it ran first. The refusal names the
+    reform, its variable and the batch, before any branch is made."""
+
+    builder = _load_builder_module()
+    ledger = _install_fake_engine(
+        builder, monkeypatch, reform_specs=_REFORMS, income_tax_reads=()
+    )
+    batches = 1 if batch_size is None else 3
     with pytest.raises(
         ValueError,
-        match=rf"jct_mock_credit.* off baseline at {builder.PERIOD}: {re.escape(moved)}\.",
+        match=(
+            r"JCT reform jct_mock_credit: the simulation of household batch "
+            rf"1/{batches} has not calculated mock_credit at {builder.PERIOD}"
+        ),
     ):
         builder._materialize_target_frame_and_rows(
-            _nested_frame(), _TARGETS, maximum_microsim_batch_size=2
+            _nested_frame(), _TARGETS, maximum_microsim_batch_size=batch_size
         )
-    assert [entry for entry in ledger.constructions if entry["reform"]] == []
-    assert ledger.behavioral_response_checks == [
-        (ledger.reform_systems[1], ledger.shared_baseline_system, builder.PERIOD)
-    ]
+    assert ledger.branches == []
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 
 
