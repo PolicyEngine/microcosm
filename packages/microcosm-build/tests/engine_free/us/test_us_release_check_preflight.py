@@ -31,7 +31,13 @@ from microcosm.build.us_runtime.battery_bindings import (
 from microcosm.build.us_runtime.input_mass_reference import (
     us_input_mass_reference_payload,
 )
+from microcosm.build.us_runtime.puf_capital_gains_tail import (
+    PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS,
+    PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
+    PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN,
+)
 from microcosm.build.us_runtime.release_input_coverage import ReformCoverageProbe
+from microcosm.build.us_runtime.unit_placement import TAX_UNIT_ROLE_COLUMN
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
     SelectionSource,
@@ -130,6 +136,8 @@ def _frame(*, with_capital_gains_tail: bool = True) -> Frame:
             "person_support_clone_index": [row[4] for row in _POOL],
             "keogh_distributions": [row[5] for row in _POOL],
             "age": np.full(len(_POOL), 40.0),
+            TAX_UNIT_ROLE_COLUMN: "HEAD",
+            **dict.fromkeys(PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS, 0.0),
         }
     )
     household = pd.DataFrame(
@@ -148,6 +156,9 @@ def _frame(*, with_capital_gains_tail: bool = True) -> Frame:
         tax_unit["puf_capital_gains_tail_donor_source_id"] = [
             -1 if _POOL[index][7] is None else _POOL[index][7] for index in households
         ]
+        tax_unit[PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN] = (
+            PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION
+        )
     return Frame(
         {
             "person": person,
