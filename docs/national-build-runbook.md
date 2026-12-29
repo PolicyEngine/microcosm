@@ -684,7 +684,7 @@ EOF
 any data file, into one archive and prints its path:
 
 ```bash
-( . tools/route_a/route_a.env && out="$HOME/route-a-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && cd "$RUN_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name '*.settings' -o -name '*.result' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -print0 | tar -czf "$out" --null -T - && echo "$out" )
+( . tools/route_a/route_a.env && out="$HOME/route-a-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && cd "$RUN_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name '*.settings' -o -name '*.result' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -not -name '*_placement_full.json' -print0 | tar -czf "$out" --null -T - && echo "$out" )
 ```
 
 It takes the driver's log and records, each stage's configuration,
@@ -694,8 +694,10 @@ started (`*-dry-run.result`), the settings each sparse release started with
 (`sparse-release.settings`), and the build's records and diagnostics
 (`build_record.json` and the files in `build/`, among them
 `calibration_diagnostics.json`). It leaves out the datasets, the calibration
-weights, the checkpoints and `artifacts/`; the PUF-derived files stay on the
-build machine.
+weights, the checkpoints, `artifacts/` and the two full placement receipts
+(`us_education_placement_full.json`, `us_se_health_placement_full.json`), whose
+totals can give one tax return's dollars away; the PUF-derived files stay on
+the build machine.
 
 ### Certifying the build (both countries)
 

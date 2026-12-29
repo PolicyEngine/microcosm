@@ -265,10 +265,14 @@ def _totals(amount: np.ndarray, weights: np.ndarray) -> dict[str, float]:
 
 
 def placed_premium_shares(receipt: dict[str, object]) -> dict[str, float | None]:
-    """Return the shares of the copies' drawn returns and dollars that are placed."""
+    """Return the shares of the copies' drawn returns and dollars that are placed.
+
+    Three digits: with a full share, the published totals of what is held would
+    give the drawn totals back.
+    """
     half = receipt["puf_tax_detail"]
     return {
-        name: 1 - half["not_placed"][name] / drawn if drawn > 0 else None
+        name: round(1 - half["not_placed"][name] / drawn, 3) if drawn > 0 else None
         for name, drawn in half["drawn"].items()
     }
 

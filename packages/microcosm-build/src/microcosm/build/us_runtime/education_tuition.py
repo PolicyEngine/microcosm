@@ -269,9 +269,13 @@ def disclosed_share_bound(record: dict[str, object]) -> dict[str, object]:
 
 
 def placed_education_shares(receipt: dict[str, object]) -> dict[str, float | None]:
-    """Return the share of each drawn total's dollars that a person holds."""
+    """Return the share of each drawn total's dollars that a person holds.
+
+    Three digits: with a full share, the dollars in the published file would
+    give the drawn total back.
+    """
     return {
-        name: 1 - receipt[f"unplaced_{name}"] / drawn
+        name: round(1 - receipt[f"unplaced_{name}"] / drawn, 3)
         if (drawn := receipt[f"drawn_{name}"]) > 0
         else None
         for name in ("aotc_credit", "llc_tuition")

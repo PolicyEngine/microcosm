@@ -6470,11 +6470,12 @@ def _carry_survey_property_tax_to_owners(
     pin, and somebody held a positive amount before finalization. A filer gets
     the same amount back. A dependent's goes to the head of the return that
     claims them, because only a filer can hold property tax on a tax-file copy
-    (microcosm#2105). So a return holds what its people held in the survey. The
-    test is on the whole household, so a home never holds the survey amount on
-    top of one that any of its returns drew. What else a return drew does not
-    matter. An owner can be matched to a renter's return, which has gifts and
-    no property tax.
+    (microcosm#2105). So a return holds what its people held in the survey. Only
+    a return of dependents alone would lose it, and the release refuses a return
+    without exactly one head. The test is on the whole household, so a home
+    never holds the survey amount on top of one that any of its returns drew.
+    What else a return drew does not matter. An owner can be matched to a
+    renter's return, which has gifts and no property tax.
 
     A renter's copy stays at zero, and so does an owner whose survey amount is
     zero. No survey row changes, and no household that holds an amount does. A

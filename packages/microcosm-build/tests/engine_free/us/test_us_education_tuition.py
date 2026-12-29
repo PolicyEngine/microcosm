@@ -447,6 +447,8 @@ def test_placed_shares_show_the_credit_and_tuition_that_nobody_holds():
         "aotc_credit": 0.25,
         "llc_tuition": 0.75,
     }
+    thirds = receipt | {"drawn_aotc_credit": 3.0, "unplaced_aotc_credit": 1.0}
+    assert placed_education_shares(thirds)["aotc_credit"] == 0.667
     assert not {"drawn_aotc_credit", "drawn_llc_tuition"} & set(
         disclosed_placement(receipt)
     )
