@@ -930,7 +930,7 @@ def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
             pool_records={
                 "pooled_target_compilation": {
                     "plan": compilation,
-                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "units": {"batches": 177},
                     "pool": _pool_report(6 * GIB),
                 }
             },
@@ -1328,7 +1328,7 @@ def _add_compilation_pool(
             pool_records={
                 "pooled_target_compilation": {
                     "plan": plan,
-                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "units": {"batches": 177},
                     "pool": _pool_report(worker_gib * GIB),
                 }
             },
