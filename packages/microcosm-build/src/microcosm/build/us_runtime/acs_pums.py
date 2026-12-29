@@ -194,7 +194,6 @@ _MICROUNIT_INCOME_ALIASES = {
 _ACS_REFERENCE_PERSON = 20
 _ACS_SPOUSE_CODES = frozenset({21, 23})
 _ACS_CHILD_CODES = frozenset({25, 26, 27})
-_ACS_GROUP_QUARTERS_CODES = frozenset({37, 38})
 _ACS_TO_CPS_MARITAL_STATUS = {
     1: 3,  # married, spouse absent until a RELSHIPP spouse is found
     2: 4,  # widowed
@@ -611,9 +610,11 @@ def _with_structural_columns(person: pd.DataFrame) -> pd.DataFrame:
         household_of_row[is_reference], minlength=household_count
     )
     spouse_counts = np.bincount(household_of_row[is_spouse], minlength=household_count)
+    # A household of group-quarters people only (RELSHIPP 37 and 38) is not a
+    # housing unit.
     housing_unit = (
         np.bincount(
-            household_of_row[~np.isin(relationships, list(_ACS_GROUP_QUARTERS_CODES))],
+            household_of_row[~np.isin(relationships, [37, 38])],
             minlength=household_count,
         )
         > 0

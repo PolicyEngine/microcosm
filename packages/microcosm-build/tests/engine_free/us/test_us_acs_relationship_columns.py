@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.build.us_runtime import acs_pums
+from microcosm.build.us_runtime import acs_inputs, acs_pums
 
 _RELATIONSHIP_COLUMNS = ("A_MARITL", "A_SPOUSE", "PEPAR1", "PEPAR2", "A_EXPRRP")
 
@@ -37,7 +37,7 @@ _SUPPORTED_RELATIONSHIPS = tuple(
         }
     )
 )
-_GROUP_QUARTERS_RELATIONSHIPS = tuple(sorted(acs_pums._ACS_GROUP_QUARTERS_CODES))
+_GROUP_QUARTERS_RELATIONSHIPS = acs_inputs._ACS_GROUP_QUARTERS_PERSON
 
 
 def _household_loop_columns(person: pd.DataFrame) -> pd.DataFrame:
@@ -200,15 +200,22 @@ def test_relationship_columns_follow_row_positions_not_index_labels(index) -> No
     ids=["labels-0-to-n-minus-1", "labels-from-100"],
 )
 @pytest.mark.parametrize(
-    "household_id_dtype", ["int64", "object"], ids=["int64-ids", "numpy-ids-in-object"]
+    ("household_id_kind", "printed_id"),
+    [
+        ("int64", "9"),
+        ("numpy-integers-in-object", "9"),
+        ("numpy-floats-in-object", "9.0"),
+    ],
 )
 def test_a_refusal_names_the_first_failing_household_in_row_order(
-    index, household_id_dtype
+    index, household_id_kind, printed_id
 ) -> None:
     """Household 9, first in row order, has a wife whose MAR is 2; household 3,
     after it, has no reference person. The loop refused household 9 with the
     spouse-pair refusal, though the reference-person check comes first, and
-    printed its ID as groupby gives it: 9, not np.int64(9)."""
+    printed its ID as groupby gives it as a key: for IDs held as NumPy numbers
+    in an object column, groupby infers their numeric dtype, so 9 or 9.0, never
+    np.int64(9)."""
 
     table = _person_table(
         household_id=[9, 9, 3, 3, 5],
@@ -218,9 +225,16 @@ def test_a_refusal_names_the_first_failing_household_in_row_order(
         RELSHIPP=[20, 21, 25, 33, 20],
         SEX=[1, 2, 1, 2, 2],
     )
-    if household_id_dtype == "object":
+    numpy_type = {
+        "numpy-integers-in-object": np.int64,
+        "numpy-floats-in-object": np.float64,
+    }
+    if household_id_kind in numpy_type:
         table["household_id"] = pd.Series(
-            [np.int64(household_id) for household_id in table["household_id"]],
+            [
+                numpy_type[household_id_kind](household_id)
+                for household_id in table["household_id"]
+            ],
             dtype=object,
         )
     if index is not None:
@@ -230,7 +244,8 @@ def test_a_refusal_names_the_first_failing_household_in_row_order(
 
     assert outcome == (
         "ValueError",
-        "ACS RELSHIPP spouse pair must have MAR=1 for both people; household id 9.",
+        "ACS RELSHIPP spouse pair must have MAR=1 for both people; "
+        f"household id {printed_id}.",
     )
 
 
