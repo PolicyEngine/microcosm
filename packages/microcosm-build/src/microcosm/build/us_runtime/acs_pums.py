@@ -194,6 +194,7 @@ _MICROUNIT_INCOME_ALIASES = {
 _ACS_REFERENCE_PERSON = 20
 _ACS_SPOUSE_CODES = frozenset({21, 23})
 _ACS_CHILD_CODES = frozenset({25, 26, 27})
+_ACS_GROUP_QUARTERS_CODES = frozenset({37, 38})
 _ACS_TO_CPS_MARITAL_STATUS = {
     1: 3,  # married, spouse absent until a RELSHIPP spouse is found
     2: 4,  # widowed
@@ -558,22 +559,32 @@ def _validate_person_counts(
 
 
 def _with_structural_columns(person: pd.DataFrame) -> pd.DataFrame:
+    """Add the CPS relationship columns the household build reads.
+
+    ``A_SPOUSE`` is the spouse's line number for the reference person and the
+    reference person's for the spouse; ``PEPAR1`` and ``PEPAR2`` are the
+    reference person's and the spouse's line numbers for an own, adopted or
+    stepchild; ``A_EXPRRP`` is the CPS relationship to the reference person,
+    and 14 for everyone in a household of group-quarters people only;
+    ``A_MARITL`` is the CPS marital status, 1 for a reference person and
+    spouse who live together. Zero means absent.
+
+    Every array is read and written by row position, whatever the table's
+    index (microcosm#2428). A housing unit without exactly one reference
+    person, one with several spouses, and a spouse pair not both ``MAR`` 1
+    are refused: the first such household in order of first appearance, with
+    the first of those three checks it fails.
+    """
+
     result = person.copy()
     result["PH_SEQ"] = result["household_id"].astype("int64")
-    result["A_LINENO"] = _required_integer(result, "SPORDER")
+    line_numbers = _required_integer(result, "SPORDER")
+    result["A_LINENO"] = line_numbers
     result["A_AGE"] = _required_integer(result, "AGEP")
     marital_status = _required_integer(result, "MAR")
     unknown_marital = sorted(set(marital_status) - set(_ACS_TO_CPS_MARITAL_STATUS))
     if unknown_marital:
         raise ValueError(f"ACS MAR contains unsupported code(s): {unknown_marital}.")
-    result["A_MARITL"] = np.asarray(
-        [_ACS_TO_CPS_MARITAL_STATUS[value] for value in marital_status],
-        dtype=np.int64,
-    )
-    result["A_SPOUSE"] = np.zeros(len(result), dtype=np.int64)
-    result["PEPAR1"] = np.zeros(len(result), dtype=np.int64)
-    result["PEPAR2"] = np.zeros(len(result), dtype=np.int64)
-    result["A_EXPRRP"] = np.zeros(len(result), dtype=np.int64)
 
     relationships = _required_integer(result, "RELSHIPP")
     sexes = _required_integer(result, "SEX")
@@ -588,66 +599,105 @@ def _with_structural_columns(person: pd.DataFrame) -> pd.DataFrame:
     if unknown:
         raise ValueError(f"ACS RELSHIPP contains unsupported code(s): {unknown}.")
 
-    for _household_id, index in result.groupby(
-        "household_id", sort=False
-    ).groups.items():
-        positions = np.asarray(list(index), dtype=np.int64)
-        household_relationships = relationships[positions]
-        reference_positions = positions[
-            household_relationships == _ACS_REFERENCE_PERSON
-        ]
-        gq_only = np.isin(household_relationships, [37, 38]).all()
-        if gq_only:
-            result.loc[positions, "A_EXPRRP"] = 14
-            continue
-        if len(reference_positions) != 1:
+    # Households numbered 0, 1, ... in order of first appearance, as
+    # groupby(sort=False) orders them; household_labels holds their IDs.
+    household_of_row, household_labels = pd.factorize(
+        result["household_id"], sort=False
+    )
+    household_count = len(household_labels)
+    is_reference = relationships == _ACS_REFERENCE_PERSON
+    is_spouse = np.isin(relationships, list(_ACS_SPOUSE_CODES))
+    reference_counts = np.bincount(
+        household_of_row[is_reference], minlength=household_count
+    )
+    spouse_counts = np.bincount(household_of_row[is_spouse], minlength=household_count)
+    housing_unit = (
+        np.bincount(
+            household_of_row[~np.isin(relationships, list(_ACS_GROUP_QUARTERS_CODES))],
+            minlength=household_count,
+        )
+        > 0
+    )
+
+    wrong_reference_count = housing_unit & (reference_counts != 1)
+    several_spouses = housing_unit & (reference_counts == 1) & (spouse_counts > 1)
+    unmarried_pair_members = np.bincount(
+        household_of_row[(is_reference | is_spouse) & (marital_status != 1)],
+        minlength=household_count,
+    )
+    unmarried_spouse_pair = (
+        housing_unit
+        & (reference_counts == 1)
+        & (spouse_counts == 1)
+        & (unmarried_pair_members > 0)
+    )
+    refused = wrong_reference_count | several_spouses | unmarried_spouse_pair
+    if refused.any():
+        household = int(np.argmax(refused))
+        # Iterating the labels yields Python scalars, as groupby's keys are, so
+        # an ID prints as 7, not np.int64(7).
+        household_id = next(iter(household_labels[household : household + 1]))
+        if wrong_reference_count[household]:
             raise ValueError(
                 "ACS housing-unit household must contain exactly one "
-                f"RELSHIPP=20 reference person; household id {_household_id!r} "
-                f"contains {len(reference_positions)}."
+                f"RELSHIPP=20 reference person; household id {household_id!r} "
+                f"contains {int(reference_counts[household])}."
             )
-        reference_position = int(reference_positions[0])
-        reference_line = int(result.loc[reference_position, "A_LINENO"])
-        spouse_positions = positions[
-            np.isin(household_relationships, list(_ACS_SPOUSE_CODES))
-        ]
-        if len(spouse_positions) > 1:
+        if several_spouses[household]:
             raise ValueError(
                 "ACS household contains multiple spouse records for reference "
-                f"person; household id {_household_id!r}."
+                f"person; household id {household_id!r}."
             )
-        spouse_line = 0
-        if len(spouse_positions) == 1:
-            spouse_position = int(spouse_positions[0])
-            if (
-                marital_status[reference_position] != 1
-                or marital_status[spouse_position] != 1
-            ):
-                raise ValueError(
-                    "ACS RELSHIPP spouse pair must have MAR=1 for both people; "
-                    f"household id {_household_id!r}."
-                )
-            spouse_line = int(result.loc[spouse_position, "A_LINENO"])
-            result.loc[reference_position, "A_SPOUSE"] = spouse_line
-            result.loc[spouse_position, "A_SPOUSE"] = reference_line
-            result.loc[[reference_position, spouse_position], "A_MARITL"] = 1
-
-        has_relatives = bool(
-            np.isin(household_relationships, list(_ACS_RELATED_CODES)).any()
+        raise ValueError(
+            "ACS RELSHIPP spouse pair must have MAR=1 for both people; "
+            f"household id {household_id!r}."
         )
-        result.loc[reference_position, "A_EXPRRP"] = 1 if has_relatives else 2
-        for position in positions:
-            relationship = int(relationships[position])
-            if relationship == _ACS_REFERENCE_PERSON:
-                continue
-            if relationship in _ACS_SPOUSE_CODES:
-                result.loc[position, "A_EXPRRP"] = 3 if sexes[position] == 1 else 4
-                continue
-            result.loc[position, "A_EXPRRP"] = _ACS_TO_CPS_RELATIONSHIP[relationship]
-            if relationship in _ACS_CHILD_CODES:
-                result.loc[position, "PEPAR1"] = reference_line
-                result.loc[position, "PEPAR2"] = spouse_line
+
+    # Each housing unit now has one reference person and at most one spouse,
+    # and a household of group-quarters people only has neither.
+    reference_line = np.zeros(household_count, dtype=np.int64)
+    reference_line[household_of_row[is_reference]] = line_numbers[is_reference]
+    spouse_line = np.zeros(household_count, dtype=np.int64)
+    spouse_line[household_of_row[is_spouse]] = line_numbers[is_spouse]
+    has_relatives = (
+        np.bincount(
+            household_of_row[np.isin(relationships, list(_ACS_RELATED_CODES))],
+            minlength=household_count,
+        )
+        > 0
+    )
+    row_reference_line = reference_line[household_of_row]
+    row_spouse_line = spouse_line[household_of_row]
+    in_spouse_pair = (is_reference | is_spouse) & (spouse_counts == 1)[household_of_row]
+    is_child = np.isin(relationships, list(_ACS_CHILD_CODES))
+
+    cps_relationship = _code_lookup(_ACS_TO_CPS_RELATIONSHIP)[relationships]
+    cps_relationship = np.where(is_spouse, np.where(sexes == 1, 3, 4), cps_relationship)
+    cps_relationship = np.where(
+        is_reference,
+        np.where(has_relatives[household_of_row], 1, 2),
+        cps_relationship,
+    )
+    cps_relationship = np.where(housing_unit[household_of_row], cps_relationship, 14)
+
+    result["A_MARITL"] = np.where(
+        in_spouse_pair, 1, _code_lookup(_ACS_TO_CPS_MARITAL_STATUS)[marital_status]
+    ).astype(np.int64)
+    result["A_SPOUSE"] = np.where(
+        is_reference, row_spouse_line, np.where(is_spouse, row_reference_line, 0)
+    ).astype(np.int64)
+    result["PEPAR1"] = np.where(is_child, row_reference_line, 0).astype(np.int64)
+    result["PEPAR2"] = np.where(is_child, row_spouse_line, 0).astype(np.int64)
+    result["A_EXPRRP"] = cps_relationship.astype(np.int64)
     return result
+
+
+def _code_lookup(codes: dict[int, int]) -> np.ndarray:
+    """An array whose entry at each source code is its mapped code, else 0."""
+
+    lookup = np.zeros(max(codes) + 1, dtype=np.int64)
+    lookup[list(codes)] = list(codes.values())
+    return lookup
 
 
 def _with_microunit_income_aliases(person: pd.DataFrame) -> pd.DataFrame:
