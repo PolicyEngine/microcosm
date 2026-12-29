@@ -672,12 +672,16 @@ def test_certification_plans_room_for_the_comparison(
     assert plan.pool_settings().planned_worker_peak_bytes == 4_308_095_680
     comparison_peak = COMPARISON_PROCESSES + workers * COMPARISON_WORKER
     against = "above" if comparison_peak > plan.budget_bytes else "within"
+    # The sentence names certification, which the export probe does not run,
+    # and says "above the budget" where one worker does not fit beside the
+    # comparison's two processes, as on 16 and 18 GiB (review round 1).
     assert (
-        "It leaves room for the comparison with the national release, which "
-        "runs these workers beside its two large processes: 10.50 GiB for them "
-        "and 5.30 GiB per worker, planned peak "
-        f"{comparison_peak / GIB:.2f} GiB, {against} the budget."
+        ". Certification's comparison with the national release runs "
+        "the same number of workers beside its two large processes, planned "
+        "at 10.50 GiB for those processes and 5.30 GiB per worker: a peak of "
+        f"{comparison_peak / GIB:.2f} GiB, {against} the budget. Each worker"
     ) in plan.describe()
+    assert "leaves room" not in plan.describe()
 
 
 def test_the_comparison_s_room_holds_larger_batches_and_counts_set_by_hand() -> None:
@@ -826,6 +830,14 @@ def test_a_stage_the_model_has_no_entry_for_plans_with_its_interim_figures() -> 
             assert f"batches {batch_band(size)}" in peak.reason
         # 96 GiB less this process's 2 GiB: two workers of 40 or 44 GiB.
         assert plan.workers == 2
+        # A stage without comparison figures is planned as before
+        # microcosm#2355: no comparison in its record or its line, and each
+        # worker capped at max(W, (budget - P) / workers) (review round 1).
+        assert "comparison" not in plan.record()
+        assert "national release" not in plan.describe()
+        assert plan.memory_cap_bytes == max(
+            per_worker, (plan.budget_bytes - 2 * GIB) // plan.workers
+        )
     sample = plan_pooled_stage(
         OTHER_STAGE,
         budget=budget,
