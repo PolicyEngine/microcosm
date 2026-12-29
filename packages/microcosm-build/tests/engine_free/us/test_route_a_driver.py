@@ -4833,13 +4833,52 @@ elif command == "microcosm-verify-release-build":
             },
         },
     }
-    (Path(arguments[0]) / "verification_report.json").write_text(json.dumps(report))
+    report_path = Path(arguments[0]) / "verification_report.json"
+    report_path.write_text(json.dumps(report))
+    # The release manifest lists the report, as verification does.
+    manifest_path = Path(arguments[0]) / "release_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["artifacts"] = {
+        "verification_report.json": {
+            "path": "verification_report.json",
+            "role": "verification_report",
+            "repo_id": settings["repository"],
+            "sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
+        }
+    }
+    manifest_path.write_text(json.dumps(manifest))
     sys.exit(0 if report["verdict"] == "passed" else 1)
 elif command == "microcosm-stage-release-build":
     if settings.get("stage_error"):
         print(settings["stage_error"], file=sys.stderr)
         sys.exit(1)
-    print(json.dumps({"mode": "staged"}))
+    # The staging repository holds one file per staged run, with the digest
+    # of the report staged there. A run that holds this build with another
+    # report refuses it, as the real command does; without --run-id the
+    # bundle is staged under the command's own run ID.
+    release_dir = Path(arguments[0])
+    report_sha256 = hashlib.sha256(
+        (release_dir / "verification_report.json").read_bytes()
+    ).hexdigest()
+    if "--run-id" in arguments:
+        run_id = option("--run-id")
+    else:
+        from microcosm.build.build_folder_staging import default_staged_run_id
+
+        run_id = default_staged_run_id(
+            release_dir, artifact_root=option("--artifact-root")
+        )
+    held = fixture / "staged" / run_id
+    if held.is_file() and held.read_text() != report_sha256:
+        print(
+            f"error: staged/{run_id}/ already holds build {settings['build']} "
+            "with another verification report",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    held.parent.mkdir(exist_ok=True)
+    held.write_text(report_sha256)
+    print(json.dumps({"mode": "staged", "run_id": run_id}))
 elif command == "microcosm-publish-release-build":
     if settings.get("upload_fails"):
         sys.exit(1)
@@ -4853,6 +4892,27 @@ elif command == "microcosm-publish-release-build":
     if settings.get("upload_fails_after_listing"):
         # Its own check after the hand-over failed.
         sys.exit(1)
+"""
+
+
+#: What staged/<run ID>/ holds in the fake staging repository that the fake
+#: staging command writes, in place of the driver's read of the Hub.
+_FAKE_STAGED_STATE = """
+staged_state() {
+  "$PY" - "$ROUTE_A_FAKE_FIXTURE/staged/$1" "$REL_DIR/verification_report.json" <<'EOF'
+import hashlib
+import sys
+from pathlib import Path
+
+held, report = Path(sys.argv[1]), Path(sys.argv[2])
+if not held.is_file():
+    print("absent")
+elif held.read_text() == hashlib.sha256(report.read_bytes()).hexdigest():
+    print("same_report")
+else:
+    print("other_report")
+EOF
+}
 """
 
 
@@ -4975,6 +5035,7 @@ def _release_stages(
             {
                 "release": _US_NATIONAL_RELEASE,
                 "build": _BUILD_ID,
+                "repository": _US_RELEASE_REPOSITORY,
                 "report": report or _verification_report(),
                 "stage_error": stage_error,
                 "upload_keeps_it_not_current": upload_keeps_it_not_current,
@@ -5068,6 +5129,7 @@ def _release_stages(
             else 'upload_state() { cat "$ROUTE_A_FAKE_FIXTURE/hub.txt" '
             "2>/dev/null || echo '0 0'; }\n"
         )
+        + _FAKE_STAGED_STATE
     )
     script += "".join(
         _function(name) + "\n"
@@ -5346,21 +5408,66 @@ def test_blocked_preflights_stage_and_do_not_upload(tmp_path: Path) -> None:
     assert not (run_root / "ROUTE_A_DONE.json").exists()
 
 
-def test_a_build_verified_again_stops_at_its_stage(tmp_path: Path) -> None:
-    """A staged run that holds this build with another report refuses to stage
-    it again; the run stops there, exits 1, and ROUTE_A_FAILED names the
-    command's error, which names another --run-id."""
+def test_a_stage_the_command_refuses_stops_the_run(tmp_path: Path) -> None:
+    """A staging command that refuses the bundle stops the run there: it
+    exits 1, nothing is uploaded, and ROUTE_A_FAILED names the command's
+    error, which says what to do."""
     error = (
-        "error: staged/populace-us-2024-x-telemetry/ holds build populace-us-2024-x "
-        "with another verification report; stage it again by hand under another "
-        "run ID: microcosm-stage-release-build <folder> --run-id <run ID>"
+        "error: staged/populace-us-2024-x-v20261228T120000Z/ already holds build "
+        "populace-us-2024-x with another verification report, verified at the "
+        "same second as this folder's report; verify the folder again, then "
+        "stage it."
     )
     result, run_root, calls = _release_stages(tmp_path, stage_error=error)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "microcosm-publish-release-build" not in _commands(calls)
-    failed = (run_root / "ROUTE_A_FAILED").read_text()
-    assert error in failed
-    assert "--run-id" in failed
+    assert error in (run_root / "ROUTE_A_FAILED").read_text()
+
+
+def test_a_build_verified_again_is_staged_under_its_own_run_id(tmp_path: Path) -> None:
+    """A run whose upload failed, resumed with other checks, verifies the
+    build again. The release stage's run already holds the build with the
+    first report, so the bundle is staged under its own run ID,
+    <build>-v<verified_at>, without --run-id; the run goes on to the upload,
+    the stage records the run ID, and ROUTE_A_DONE.json names it. Resumed
+    once more, the run keeps that run ID (Anthony, 2026-12-29)."""
+    first, run_root, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+    second_report = {
+        **_verification_report(promotion="failed"),
+        "verified_at": "2026-12-30T09:15:00Z",
+    }
+
+    second, run_root, calls = _release_stages(
+        tmp_path, promotion_mode="skip", report=second_report, upload_fails=True
+    )
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    own_run_id = f"{_BUILD_ID}-v20261230T091500Z"
+    stages = [
+        call for call in calls if call["command"] == "microcosm-stage-release-build"
+    ]
+    assert stages[0]["argv"][-2:] == ["--run-id", _TELEMETRY_RUN_ID]
+    assert "--run-id" not in stages[1]["argv"]
+    assert (
+        run_root / "run-abc" / "stage-bundle-sup" / "STAGED_RUN_ID"
+    ).read_text() == (own_run_id + "\n")
+    assert _count(calls, "microcosm-publish-release-build") == 2
+    log = (run_root / "route_a.log").read_text()
+    assert (
+        f"staged/{_TELEMETRY_RUN_ID}/ holds this build with another verification "
+        f"report, so it is staged under its own run ID, {own_run_id}"
+    ) in log
+
+    third, run_root, calls = _release_stages(
+        tmp_path, promotion_mode="skip", report=second_report
+    )
+
+    assert third.returncode == 5, third.stdout + third.stderr
+    assert _count(calls, "microcosm-stage-release-build") == 2
+    done = _done_file(run_root)
+    assert done["staged_run_id"] == own_run_id
+    assert done["uploaded"] is True
 
 
 def _count(calls: list[dict], command: str) -> int:
