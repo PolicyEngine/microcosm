@@ -807,6 +807,31 @@ def test_another_promotion_mode_on_a_listed_build_is_refused(tmp_path, local_run
     assert fake.calls == []
 
 
+def test_a_verification_that_writes_no_report_does_not_reuse_the_earlier_one(
+    tmp_path, local_run
+):
+    """A rerun with ``--checks promotion=skip`` verifies again, and the
+    verification stops before it writes its report (exit 1, as when its
+    token lookup fails). The earlier report, left in the folder, ran its
+    promotion checks in another mode, so it isn't taken as this run's: the
+    run stops, and nothing is uploaded or made current."""
+
+    fake = FakeLocal(_paths(tmp_path), upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run(fake=fake)
+    # The upload failed before the publisher listed the build.
+    fake.published.clear()
+    fake.uploaded_verdicts.clear()
+    fake.calls.clear()
+    fake.verify = lambda argv, log_path: 1
+
+    with pytest.raises(cut.CutError, match="verify finished, but"):
+        local_run("--checks", "promotion=skip", fake=fake)
+
+    assert fake.calls == ["verify"]
+    assert fake.published == []
+
+
 def test_a_build_mode_other_than_enforce_is_refused():
     with pytest.raises(SystemExit):
         cut._parse(["local", "--label", LABEL, "--checks", "report"])
