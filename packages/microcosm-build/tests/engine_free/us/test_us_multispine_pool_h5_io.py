@@ -1953,10 +1953,7 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
     for row in dag["execution"]:
         if row.get("kind") != "post_clone_source":
             continue
-        if (
-            row.get("producer")
-            == "source:impute_us_housing_assistance_to_puf_support"
-        ):
+        if row.get("producer") == "source:impute_us_housing_assistance_to_puf_support":
             row["declared_inputs"] = [
                 declared_input
                 for declared_input in row["declared_inputs"]
@@ -2187,8 +2184,7 @@ def _rewrite_as_legacy_relocated_worker_pool(
         _seal_execution_rows(
             dag,
             _immigration_row_contracts(
-                historical=set(_IMMIGRATION_PRODUCERS)
-                - set(current_surface_producers)
+                historical=set(_IMMIGRATION_PRODUCERS) - set(current_surface_producers)
             ),
             _late_dag_input_frame(manifest),
         )
@@ -2730,7 +2726,7 @@ def test_ready_stacked_pool_loader_binds_terminal_gate_aliases(
 def _load_pool_for_release(manifest_path: Path):
     return load_authenticated_us_multispine_pool_for_release(
         manifest_path,
-        allow_terminal_gate_failure=False,
+        checks_mode="enforce",
     )
 
 
@@ -3051,7 +3047,7 @@ def test_scoring_pool_loader_authenticates_failed_stacked_terminal_receipt(
     with pytest.raises(ValueError, match="not simulation-ready"):
         load_authenticated_us_multispine_pool_for_release(
             manifest_path,
-            allow_terminal_gate_failure=False,
+            checks_mode="enforce",
         )
 
     frame, loaded_manifest, authenticated_h5 = (
@@ -3060,7 +3056,7 @@ def test_scoring_pool_loader_authenticates_failed_stacked_terminal_receipt(
     release_frame, release_manifest, release_h5 = (
         load_authenticated_us_multispine_pool_for_release(
             manifest_path,
-            allow_terminal_gate_failure=True,
+            checks_mode="report",
         )
     )
 
@@ -3080,14 +3076,16 @@ def test_scoring_pool_loader_authenticates_failed_stacked_terminal_receipt(
     receipt = us_multispine_pool_release_receipt(
         loaded_manifest,
         authenticated_h5,
-        allow_gate_failed_base_pool=True,
+        checks_mode="report",
     )
     assert (
         receipt["content_identity_sha256"] == authenticated_h5.content_identity_sha256
     )
     assert receipt["status"] == "gate_failed"
     assert receipt["simulation_ready"] is False
-    assert receipt["allow_gate_failed_base_pool"] is True
+    # The receipt no longer records an opt-in (2.1 · 4): the build's own
+    # record names the run's --checks mode.
+    assert not any(key.startswith("allow_") for key in receipt)
     assert (
         receipt["worker_execution_authentication"]
         == loaded_manifest["worker_execution_authentication"]
@@ -3105,6 +3103,123 @@ def test_scoring_pool_loader_authenticates_failed_stacked_terminal_receipt(
         ],
         "verdict": loaded_manifest["agreement_gate"],
     }
+
+
+_FAILED_PUMA_LADDER = {
+    "passed": False,
+    "failures": ["fixture ladder failure"],
+    "details": {},
+}
+
+
+def _record_a_failed_location_stage(manifest_path: Path, *, in_receipt: bool) -> None:
+    """Record a failed PUMA-ladder verdict beside the pool's end checks in its
+    ``agreement_gate`` and, with ``in_receipt``, in its location receipt, as
+    a ``--checks report`` pool that went on past its location stage records
+    it (2.1 · 4). The diagnostics are re-signed."""
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    diagnostics_path = Path(manifest["agreement_diagnostics"]["path"])
+    diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+    if in_receipt:
+        for receipt in (
+            manifest["geography_assignment"],
+            manifest["stage_receipts"]["geography_assignment"],
+        ):
+            receipt["gate"]["passed"] = False
+            receipt["gate"]["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER)
+    verdict = json.loads(json.dumps(manifest["agreement_gate"]))
+    verdict["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER)
+    for payload in (manifest, diagnostics):
+        payload["agreement_gate"] = verdict
+        payload["terminal_gates"] = verdict
+    diagnostics_path.write_text(json.dumps(diagnostics), encoding="utf-8")
+    manifest["agreement_diagnostics"]["sha256"] = _sha256(diagnostics_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_a_gate_failed_pool_may_carry_its_earlier_stages_failed_verdicts(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_gate_failed_pool(tmp_path)
+    _record_a_failed_location_stage(manifest_path, in_receipt=True)
+
+    _frame, manifest, authenticated_h5 = (
+        load_authenticated_us_multispine_pool_for_release(
+            manifest_path,
+            checks_mode="report",
+        )
+    )
+
+    receipt = us_multispine_pool_release_receipt(
+        manifest,
+        authenticated_h5,
+        checks_mode="report",
+    )
+    assert {
+        failure["gate"] for failure in receipt["agreement_gate_reference"]["failures"]
+    } == {
+        "us_stacked_completeness",
+        "us_puma_ladder",
+    }
+
+
+def test_a_gate_failed_pool_carries_only_failed_verdicts_beside_its_end_checks(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_gate_failed_pool(tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    diagnostics_path = Path(manifest["agreement_diagnostics"]["path"])
+    diagnostics = json.loads(diagnostics_path.read_text(encoding="utf-8"))
+    verdict = json.loads(json.dumps(manifest["agreement_gate"]))
+    verdict["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER, passed=True)
+    for payload in (manifest, diagnostics):
+        payload["agreement_gate"] = verdict
+        payload["terminal_gates"] = verdict
+    diagnostics_path.write_text(json.dumps(diagnostics), encoding="utf-8")
+    manifest["agreement_diagnostics"]["sha256"] = _sha256(diagnostics_path)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="canonical terminal gate set"):
+        load_authenticated_us_multispine_pool_for_release(
+            manifest_path,
+            checks_mode="report",
+        )
+
+
+@pytest.mark.parametrize(
+    ("in_receipt", "message"),
+    [
+        (False, "canonical terminal gate set"),
+        (True, "passed PUMA-ladder gate"),
+    ],
+)
+def test_a_pool_not_marked_gate_failed_carries_no_failed_location_verdict(
+    tmp_path: Path, in_receipt: bool, message: str
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_ready_pool(tmp_path, stacked=True)
+    _record_a_failed_location_stage(manifest_path, in_receipt=in_receipt)
+
+    with pytest.raises(ValueError, match=message):
+        load_simulation_ready_us_multispine_pool(manifest_path)
+
+
+def test_only_a_gate_failed_legacy_pool_carries_more_than_its_spine_agreement(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("tables")
+    manifest_path = _write_ready_pool(tmp_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    h5_io._validate_canonical_legacy_envelope(manifest, manifest_path=manifest_path)
+    manifest["agreement_gate"]["gates"]["us_puma_ladder"] = dict(_FAILED_PUMA_LADDER)
+
+    with pytest.raises(ValueError, match="canonical legacy envelope"):
+        h5_io._validate_canonical_legacy_envelope(manifest, manifest_path=manifest_path)
+    gate_failed = dict(manifest, status="gate_failed", simulation_ready=False)
+    h5_io._validate_canonical_legacy_envelope(gate_failed, manifest_path=manifest_path)
 
 
 def test_current_worker_authentication_ignores_audit_alias_relocation(
@@ -3265,7 +3380,7 @@ def test_scoring_loader_accepts_legacy_worker_alias_relocation_only(
         us_multispine_pool_release_receipt(
             manifest,
             authenticated,
-            allow_gate_failed_base_pool=True,
+            checks_mode="report",
         )
 
 
@@ -3521,7 +3636,7 @@ def test_legacy_worker_authentication_cannot_be_stripped_for_release(
         us_multispine_pool_release_receipt(
             stripped_manifest,
             stripped_authenticated,
-            allow_gate_failed_base_pool=True,
+            checks_mode="report",
         )
 
 
@@ -3633,7 +3748,7 @@ def test_release_loader_ignores_legacy_worker_attestation_and_refuses(
     with pytest.raises(ValueError, match="unsupported artifact binding"):
         load_authenticated_us_multispine_pool_for_release(
             manifest_path,
-            allow_terminal_gate_failure=True,
+            checks_mode="report",
         )
 
 
@@ -3712,14 +3827,14 @@ def test_denied_gate_failed_pool_is_available_only_for_scoring(
             "release-strict",
             lambda: load_authenticated_us_multispine_pool_for_release(
                 manifest_path,
-                allow_terminal_gate_failure=False,
+                checks_mode="enforce",
             ),
         ),
         (
             "release-opt-in",
             lambda: load_authenticated_us_multispine_pool_for_release(
                 manifest_path,
-                allow_terminal_gate_failure=True,
+                checks_mode="report",
             ),
         ),
     )
@@ -3894,7 +4009,7 @@ def test_scoring_evidence_of_a_denied_pool_cannot_become_a_release_receipt(
         us_multispine_pool_release_receipt(
             loaded_manifest,
             authenticated_h5,
-            allow_gate_failed_base_pool=True,
+            checks_mode="report",
         )
 
 
@@ -4206,23 +4321,61 @@ def test_scoring_only_loader_is_not_reachable_from_release_paths() -> None:
     assert found == allowed
 
 
-def test_gate_failed_release_opt_in_is_rejected_for_a_ready_pool(
-    tmp_path: Path,
-) -> None:
+def test_a_ready_pool_gives_the_same_receipt_in_each_mode(tmp_path: Path) -> None:
+    """A simulation-ready pool is release evidence whatever the reading run's
+    --checks mode; before 2.1 · 4 the opt-in for a gate-failed pool was
+    refused on a ready one, and no opt-in is left to refuse."""
     pytest.importorskip("tables")
     manifest_path = _write_ready_pool(tmp_path, stacked=True)
-    _frame, manifest, authenticated_h5 = (
-        load_authenticated_us_multispine_pool_for_release(
-            manifest_path,
-            allow_terminal_gate_failure=False,
+    receipts = []
+    for mode in ("enforce", "report", "skip"):
+        _frame, manifest, authenticated_h5 = (
+            load_authenticated_us_multispine_pool_for_release(
+                manifest_path, checks_mode=mode
+            )
         )
-    )
+        receipts.append(
+            us_multispine_pool_release_receipt(
+                manifest, authenticated_h5, checks_mode=mode
+            )
+        )
 
-    with pytest.raises(ValueError, match="override is valid only"):
+    assert receipts[0]["status"] == "simulation_ready"
+    assert receipts[1] == receipts[0]
+    assert receipts[2] == receipts[0]
+
+
+def test_a_gate_failed_pool_needs_a_run_that_does_not_enforce(
+    tmp_path: Path,
+) -> None:
+    """A pool whose own checks failed is release evidence only for a run that
+    does not enforce its checks: an enforcing run neither loads it nor takes
+    a receipt from it, and an unknown mode is refused."""
+    pytest.importorskip("tables")
+    manifest_path = _write_gate_failed_pool(tmp_path)
+
+    with pytest.raises(ValueError, match="not simulation-ready"):
+        load_authenticated_us_multispine_pool_for_release(
+            manifest_path, checks_mode="enforce"
+        )
+    with pytest.raises(ValueError, match="checks_mode must be one of"):
+        load_authenticated_us_multispine_pool_for_release(
+            manifest_path, checks_mode="waive"
+        )
+    for mode in ("report", "skip"):
+        _frame, manifest, authenticated_h5 = (
+            load_authenticated_us_multispine_pool_for_release(
+                manifest_path, checks_mode=mode
+            )
+        )
+        receipt = us_multispine_pool_release_receipt(
+            manifest, authenticated_h5, checks_mode=mode
+        )
+        assert receipt["status"] == "gate_failed"
+        assert receipt["agreement_gate_reference"]["battery_status"] == "red"
+    with pytest.raises(ValueError, match="doesn't enforce its checks"):
         us_multispine_pool_release_receipt(
-            manifest,
-            authenticated_h5,
-            allow_gate_failed_base_pool=True,
+            manifest, authenticated_h5, checks_mode="enforce"
         )
 
 
@@ -4240,7 +4393,7 @@ def test_release_receipt_rejects_incoherent_nested_gate_verdict(
     _frame, manifest, authenticated_h5 = (
         load_authenticated_us_multispine_pool_for_release(
             manifest_path,
-            allow_terminal_gate_failure=False,
+            checks_mode="enforce",
         )
     )
     first_gate = next(iter(manifest["agreement_gate"]["gates"].values()))
@@ -4255,7 +4408,7 @@ def test_release_receipt_rejects_incoherent_nested_gate_verdict(
         us_multispine_pool_release_receipt(
             manifest,
             authenticated_h5,
-            allow_gate_failed_base_pool=False,
+            checks_mode="enforce",
         )
 
 

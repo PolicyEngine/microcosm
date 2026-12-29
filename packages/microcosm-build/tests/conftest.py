@@ -277,6 +277,28 @@ def _publication_checks_pass(
     )
 
 
+@pytest.fixture(autouse=True)
+def _report_rules_off(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Treat every release as one whose builds are not verified.
+
+    Upload and promotion apply a build's verification report only to a
+    release ``release_is_verified`` names. The publication command's other
+    tests are about its contract, simulation, hand-over and collector steps,
+    and their folders hold no report, so they see every release as one
+    without verification. Tests marked ``report_rules`` see the real
+    function.
+    """
+    if request.node.get_closest_marker("report_rules"):
+        return
+    from microcosm.build import release_publication
+
+    monkeypatch.setattr(
+        release_publication, "release_is_verified", lambda _release_dir: False
+    )
+
+
 @pytest.fixture(scope="session")
 def _session_primary_qrf_worker_identities():
     """Attest the real installed worker once; retain pristine identities by key.

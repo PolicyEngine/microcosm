@@ -23,6 +23,7 @@ from microcosm.frame.concepts import (
     ATTAINMENT_DOMAIN,
     CONCEPTS,
     ENROLLMENT_DOMAIN,
+    LABOUR_FORCE_STATUS_DOMAIN,
     MARITAL_STATUS_DOMAIN,
     RENTED_TENURES,
     SEX_DOMAIN,
@@ -142,6 +143,10 @@ def concept_frames(
                 "usual_weekly_hours": 0.0
                 if weeks == 0
                 else draw(st.floats(min_value=0.5, max_value=168.0, allow_nan=False)),
+                "weeks_looking_for_work": draw(st.integers(0, 52)),
+                "labour_force_status": draw(
+                    st.sampled_from(LABOUR_FORCE_STATUS_DOMAIN)
+                ),
                 "has_disability": draw(st.booleans()),
                 "educational_attainment": draw(st.sampled_from(ATTAINMENT_DOMAIN)),
                 "education_enrollment": enrollment,
@@ -166,6 +171,7 @@ def concept_frames(
         person[column] = pd.array(person[column].tolist(), dtype="Int64")
     person["age"] = person["age"].astype(np.int64)
     person["weeks_worked"] = person["weeks_worked"].astype(np.int64)
+    person["weeks_looking_for_work"] = person["weeks_looking_for_work"].astype(np.int64)
     person["has_disability"] = person["has_disability"].astype(bool)
     person["enrolled_full_time"] = person["enrolled_full_time"].astype(bool)
     household = pd.DataFrame(households)

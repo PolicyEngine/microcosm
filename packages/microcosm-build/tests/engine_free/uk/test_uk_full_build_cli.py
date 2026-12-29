@@ -2930,7 +2930,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     # included, under the fixed prefix and nothing else. The build's emitter
     # committed it: the build itself uploaded nothing to the Hub.
     assert hub.uploads == []
-    telemetry_paths = hub.paths("policyengine/populace-uk-staging")
+    telemetry_paths = uk_staging_paths(hub, "runs")
     assert telemetry_paths == sorted(
         f"runs/{run_id}/{name}"
         for name in (
@@ -2951,38 +2951,33 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     )
     assert remote_progress["status"] == "completed"
 
-    # The bundle went to staged/<run_id>/ of the private repository in one
-    # commit: every output, the manifest as built, and the two sidecars.
+    # The bundle went to staged/<run_id>/ of the UK staging repository, beside
+    # the run files, in one commit: every output, the manifest as built, and the two sidecars.
     assert len(hub.commits) == 1
     commit = hub.commits[0]
-    assert commit["repo_id"] == "policyengine/populace-uk-private"
+    assert commit["repo_id"] == UK_STAGING_REPOSITORY
     expected = {Path(e["path"]).name for e in manifest["outputs"].values()} | {
         cli.MANIFEST_FILENAME,
         "staged_manifest.json",
         "sha256sums.txt",
     }
     assert commit["paths"] == sorted(f"staged/{run_id}/{name}" for name in expected)
-    assert hub.paths("policyengine/populace-uk-private") == commit["paths"]
+    assert uk_staging_paths(hub, "staged") == commit["paths"]
     staged = manifest["staged_dataset"]
     assert staged["status"] == "uploaded"
-    assert staged["repository"] == "policyengine/populace-uk-private"
+    assert staged["repository"] == UK_STAGING_REPOSITORY
     assert staged["prefix"] == f"staged/{run_id}"
     assert staged["revision"] == hub.sha
-    assert (
-        f"staged dataset: uploaded at policyengine/populace-uk-private/staged/{run_id}"
-        in err
-    )
+    assert f"staged dataset: uploaded at {UK_STAGING_REPOSITORY}/staged/{run_id}" in err
     dataset_name = Path(manifest["outputs"]["dataset"]["path"]).name
-    remote_h5 = hub.files[
-        ("policyengine/populace-uk-private", f"staged/{run_id}/{dataset_name}")
-    ]
+    remote_h5 = hub.files[(UK_STAGING_REPOSITORY, f"staged/{run_id}/{dataset_name}")]
     assert remote_h5 == (out / dataset_name).read_bytes()
     # The uploaded manifest is the one the bundle was built from; the local
     # copy gained the two evidence blocks afterwards.
     remote_manifest = json.loads(
         hub.files[
             (
-                "policyengine/populace-uk-private",
+                UK_STAGING_REPOSITORY,
                 f"staged/{run_id}/{cli.MANIFEST_FILENAME}",
             )
         ]
@@ -3001,7 +2996,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     (client,) = [emitter.client for emitter in fake_telemetry_emitters]
     (request,) = client.bundle_requests
     assert (request.repository, request.run_id, request.prefix) == (
-        "policyengine/populace-uk-private",
+        UK_STAGING_REPOSITORY,
         run_id,
         "staged",
     )
@@ -3028,9 +3023,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert "graph.orrery.json" not in roles
     for item in request.files:
         assert Path(item.local_path) == out / item.name
-        committed = hub.files[
-            ("policyengine/populace-uk-private", f"staged/{run_id}/{item.name}")
-        ]
+        committed = hub.files[(UK_STAGING_REPOSITORY, f"staged/{run_id}/{item.name}")]
         assert (item.sha256, item.bytes) == (
             hashlib.sha256(committed).hexdigest(),
             len(committed),
@@ -3041,7 +3034,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     # The manifest names the hand-over, so a re-stage can ask for its outcome.
     assert manifest["staged_dataset_handover"] == {
         "handover_id": request.handover_id(),
-        "repository": "policyengine/populace-uk-private",
+        "repository": UK_STAGING_REPOSITORY,
         "run_id": run_id,
         "run_dir": str(out.resolve()),
         "files": staged["files"],
@@ -3121,7 +3114,7 @@ def test_remote_staging_failure_is_recorded_and_the_build_still_succeeds(
     assert staged["status"] == "failed" and staged["error_code"] == "UPLOAD_FAILED"
     assert staged["revision"] is None and staged["files"]
     assert "do-not-record" not in json.dumps(manifest)
-    assert hub.paths("policyengine/populace-uk-private") == []
+    assert uk_staging_paths(hub, "staged") == []
     # Telemetry still completed and recorded the outcome.
     run_id = single_run_id(out)
     progress = json.loads(
@@ -3168,7 +3161,7 @@ def test_a_bundle_file_the_emitter_did_not_copy_stays_as_handed_over(
     captured = capsys.readouterr()
     run_id = single_run_id(out)
     remote_manifest = hub.files[
-        ("policyengine/populace-uk-private", f"staged/{run_id}/{cli.MANIFEST_FILENAME}")
+        (UK_STAGING_REPOSITORY, f"staged/{run_id}/{cli.MANIFEST_FILENAME}")
     ]
     assert (out / cli.MANIFEST_FILENAME).read_bytes() == remote_manifest
     assert "staged_dataset" not in json.loads(remote_manifest)
@@ -3196,7 +3189,7 @@ def test_a_build_with_the_hub_switched_off_hands_its_emitter_no_bundle(
     (client,) = [emitter.client for emitter in fake_telemetry_emitters]
     assert "stage_dataset_bundle" not in client.calls
     assert "check_write_access" not in client.calls
-    assert hub.paths("policyengine/populace-uk-private") == []
+    assert uk_staging_paths(hub, "staged") == []
     staged = json.loads((out / cli.MANIFEST_FILENAME).read_text())["staged_dataset"]
     assert (staged["mode"], staged["status"], staged["repository"]) == (
         "local_only",
@@ -3666,19 +3659,25 @@ def test_the_restage_tool_takes_a_dense_build_id_from_its_logbook_row(
 
 
 @pytest.mark.parametrize(
-    ("manifest_extra", "repository"),
+    ("manifest_extra", "repository", "destination"),
     [
-        ({}, ("--repo-id", "policyengine/populace-uk-private")),
-        ({"release_id": "populace-uk-2023"}, ()),
+        (
+            {},
+            ("--repo-id", "policyengine/populace-uk-private"),
+            "policyengine/populace-uk-private",
+        ),
+        # Without --repo-id, the registry's UK entry names the destination.
+        ({"release_id": "populace-uk-2023"}, (), UK_STAGING_REPOSITORY),
         (
             {"release_id": "microcosm-us-2024-national"},
             ("--repo-id", "policyengine/populace-uk-private"),
+            "policyengine/populace-uk-private",
         ),
     ],
     ids=["no release", "tagged release", "another country's release"],
 )
 def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
-    tmp_path, monkeypatch, capsys, manifest_extra, repository
+    tmp_path, monkeypatch, capsys, manifest_extra, repository, destination
 ):
     """Only a UK release that publishes into build folders is a candidate
     release; otherwise the provenance names none, and the collector labels
@@ -3691,7 +3690,7 @@ def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
     assert request.collector == CollectorProvenance(
         country_code="UK", build_id="uk-attempt", licensed_data=True, release=None
     )
-    assert request.repository == "policyengine/populace-uk-private"
+    assert request.repository == destination
 
 
 @pytest.mark.parametrize(
@@ -3710,6 +3709,50 @@ def test_the_restage_tool_stages_in_the_repository_the_release_names(
     )
     assert request.repository == spec_for_release(release_id).staged_bundle_repo
     assert request.prefix == "staged"
+
+
+@pytest.mark.parametrize(
+    ("error_code", "argv_extra"),
+    [
+        ("REMOTE_DIFFERS", ("--run-id", "uk-restaged-run")),
+        ("EMITTER_UNAVAILABLE", ("--run-id", "uk-attempt")),
+    ],
+    ids=["another run ID after REMOTE_DIFFERS", "no hand-over record"],
+)
+def test_the_restage_tool_stages_in_the_registry_repository_when_no_record_is_reused(
+    tmp_path, monkeypatch, capsys, error_code, argv_extra
+):
+    """A failed record of an earlier staging in the UK release repository
+    saves no upload when the run is staged under another run ID, or when no
+    hand-over was recorded: the new bundle goes to the repository the
+    registry names, where it expires and is deleted."""
+    data = b"synthetic rows"
+    earlier = {
+        "contract_version": 1,
+        "mode": "local_and_remote",
+        "repository": "policyengine/populace-uk-private",
+        "prefix": "staged/uk-attempt",
+        "run_id": "uk-attempt",
+        "revision": None,
+        "status": "failed",
+        "error_code": error_code,
+        "opt_out_reason": None,
+        "files": {
+            "microcosm_uk_2024_25_local.h5": {
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+            }
+        },
+    }
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense", "staged_dataset": earlier},
+        argv_extra,
+    )
+
+    assert request.repository == UK_STAGING_REPOSITORY
 
 
 def test_the_restage_tool_stages_where_repo_id_names(tmp_path, monkeypatch, capsys):
@@ -4090,9 +4133,9 @@ def test_no_staged_dataset_keeps_telemetry_remote_and_the_bundle_local(
         tmp_path, monkeypatch, "--no-staged-dataset", staging=None
     )
     assert status == 0
-    assert hub.paths("policyengine/populace-uk-private") == []
+    assert uk_staging_paths(hub, "staged") == []
     assert hub.commits == []
-    assert hub.paths("policyengine/populace-uk-staging")
+    assert uk_staging_paths(hub, "runs")
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
     assert manifest["staging_delivery"]["mode"] == "local_and_remote"
     assert manifest["staged_dataset"]["mode"] == "disabled"

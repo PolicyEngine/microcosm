@@ -6,6 +6,9 @@ shows that state. ``turn_pay_off`` undoes the switch in copies.
 
 Parking the pay rows alone isn't enough: the builder would refuse the active
 compared rows, then the income bindings that no node runs.
+
+``packaged_without_steps`` takes the job and unemployment rows out as well. The tests
+switch a step on by adding its rows, and the package may hold them already.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import copy
 import json
 
 from tools import build_be_transport_graph as builder
+from tools import generate_be_target_references as generator
 
 PARKED_PAY = "requires_wage_map"
 PARKED_COMPARISON = "requires_holdout_measure"
@@ -38,17 +42,68 @@ def _park(references, selection, resource, chosen, status):
             )
 
 
+def packaged_without_steps():
+    """The packaged documents without the job and unemployment rows, as copies.
+
+    The package may hold the rows already, parked or active, or none of them. The
+    unemployment target stays as it is in ``target_references``: this is right only
+    while it is parked.
+    """
+
+    contracts = {*generator.JOB_LABELS, *generator.UNEMPLOYMENT_LABELS}
+    references = builder.read("precal_references")
+    ours = {
+        row["name"]
+        for row in references["target_references"]
+        if row["metadata"]["contract_target_id"] in contracts
+    }
+    rows = [row for row in references["target_references"] if row["name"] not in ours]
+    labels = {
+        name: label
+        for name, label in references["hierarchy"]["target_labels"].items()
+        if name not in contracts
+    }
+    references |= {
+        "description": references["description"]
+        .replace(generator.JOB_SENTENCE, "")
+        .replace(generator.UNEMPLOYMENT_SENTENCE, generator.IDENTITY_SENTENCE),
+        "allowed_value_operations": ["identity", "sum"],
+        "hierarchy": generator._hierarchy(rows, labels),
+        "target_references": rows,
+    }
+    inventory = builder.read("reference_inventory")
+    inventory["resolved_reads"] = [
+        entry for entry in inventory["resolved_reads"] if entry["name"] not in ours
+    ]
+    selection = builder.read("reference_selection")
+    held = selection["resources"]["precal_references"]
+    held["exempt"] = [entry for entry in held["exempt"] if entry["name"] not in ours]
+    profile = builder.read("donor_profile")
+    profile["version"] = 2
+    profile["choices"].pop("weeks_looking_not_asked", None)
+    return {
+        "precal_references": references,
+        "reference_inventory": inventory,
+        "reference_selection": selection,
+        "donor_profile": profile,
+    }
+
+
 def pay_off_documents():
     """The packaged documents with the switch undone, keyed by stem.
+
+    The later steps need pay, so their rows are taken out too.
 
     ``mapping`` is the frame's concept mapping, which the builder reads from
     ``builder.MAPPING`` rather than from the package.
     """
 
-    selection = builder.read("reference_selection")
-    documents = {"reference_selection": selection}
+    documents = packaged_without_steps()
+    selection = documents["reference_selection"]
     for resource in ("precal_references", *builder.COMPARISON_NODES):
-        references = documents[resource] = builder.read(resource)
+        if resource not in documents:
+            documents[resource] = builder.read(resource)
+        references = documents[resource]
         if resource == "precal_references":
             _park(
                 references,

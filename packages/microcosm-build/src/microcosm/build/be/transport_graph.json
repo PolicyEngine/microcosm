@@ -80,7 +80,7 @@
           "encoding": "sha256"
         },
         "country": "be",
-        "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
+        "concept_schema_sha256": "b65f240341b8d239a826719f7771aea3c9fc0f5761bea99296ebca6873cab51b",
         "seed_stream": "be:takeup:v0",
         "weight_initialization": "uniform_source_household"
       }
@@ -2438,11 +2438,16 @@
           "entity": "person",
           "column": "people_with_pay",
           "dtype": "int64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+          "dtype": "bool"
         }
       ],
       "params": {
         "group": "household",
-        "declaration": "{\"columns\":[{\"column\":\"belgium_self_employed_has_reached_pension_age\",\"entity\":\"person\",\"expression\":[\"ge\",[\"column\",\"age\"],65]},{\"column\":\"belgium_self_employed_receives_retirement_or_survivor_pension\",\"entity\":\"person\",\"expression\":[\"column\",\"belgium_self_employed_has_reached_pension_age\"]},{\"column\":\"belgium_self_employed_is_secondary_activity\",\"entity\":\"person\",\"expression\":[\"where\",[\"and\",[\"column\",\"belgium_self_employed_has_reached_pension_age\"],[\"column\",\"belgium_self_employed_receives_retirement_or_survivor_pension\"]],false,[\"or\",[\"le\",[\"subtract\",[\"column\",\"nonfarm_self_employment_income\"],[\"subtract\",0,[\"column\",\"farm_self_employment_income\"]]],0],[\"gt\",[\"column\",\"employment_income\"],0]]]},{\"column\":\"people_with_pay\",\"entity\":\"person\",\"expression\":[\"where\",[\"gt\",[\"column\",\"employment_income\"],0],1,0]}]}"
+        "declaration": "{\"columns\":[{\"column\":\"belgium_self_employed_has_reached_pension_age\",\"entity\":\"person\",\"expression\":[\"ge\",[\"column\",\"age\"],65]},{\"column\":\"belgium_self_employed_receives_retirement_or_survivor_pension\",\"entity\":\"person\",\"expression\":[\"column\",\"belgium_self_employed_has_reached_pension_age\"]},{\"column\":\"belgium_self_employed_is_secondary_activity\",\"entity\":\"person\",\"expression\":[\"where\",[\"and\",[\"column\",\"belgium_self_employed_has_reached_pension_age\"],[\"column\",\"belgium_self_employed_receives_retirement_or_survivor_pension\"]],false,[\"or\",[\"le\",[\"subtract\",[\"column\",\"nonfarm_self_employment_income\"],[\"subtract\",0,[\"column\",\"farm_self_employment_income\"]]],0],[\"gt\",[\"column\",\"employment_income\"],0]]]},{\"column\":\"people_with_pay\",\"entity\":\"person\",\"expression\":[\"where\",[\"gt\",[\"column\",\"employment_income\"],0],1,0]},{\"column\":\"belgium_pit_article_289ter_low_activity_credit_conditions_met\",\"entity\":\"person\",\"expression\":[\"where\",[\"or\",[\"column\",\"belgium_self_employed_has_reached_pension_age\"],[\"le\",[\"column\",\"age\"],17],[\"column\",\"belgium_self_employed_is_secondary_activity\"]],false,true]}]}"
       }
     },
     {
@@ -2841,6 +2846,16 @@
         },
         {
           "entity": "person",
+          "column": "belgium_pit_article_289ter_is_assisting_spouse",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_289ter_is_covered_public_worker_without_contract",
+          "dtype": "bool"
+        },
+        {
+          "entity": "person",
           "column": "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
           "dtype": "float64"
         },
@@ -2925,11 +2940,6 @@
           "dtype": "float64"
         },
         {
-          "entity": "person",
-          "column": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
-          "dtype": "float64"
-        },
-        {
           "entity": "household",
           "column": "belgium_pit_spouse_a_base_tax_free_amount",
           "dtype": "float64"
@@ -3001,11 +3011,6 @@
         },
         {
           "entity": "person",
-          "column": "belgium_self_employed_professional_expenses",
-          "dtype": "float64"
-        },
-        {
-          "entity": "person",
           "column": "belgium_self_employed_professional_losses",
           "dtype": "float64"
         },
@@ -3069,8 +3074,72 @@
         "rulespec_paths": [
           "be/regulations/social_security/workers/employee_contributions.yaml",
           "be/regulations/social_security/self_employed/contributions.yaml",
-          "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
+          "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+          "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml"
         ]
+      }
+    },
+    {
+      "id": "be.work.contribution_costs",
+      "kernel": "simulate.solve_zero@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_self_employed_article_14_index_factor",
+            "belgium_self_employed_article_28_cessation_income",
+            "belgium_self_employed_article_28_exclusion_condition_met",
+            "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+            "belgium_self_employed_gross_professional_income",
+            "belgium_self_employed_has_reached_pension_age",
+            "belgium_self_employed_is_secondary_activity",
+            "belgium_self_employed_is_spouse_helper",
+            "belgium_self_employed_is_starter_main_activity",
+            "belgium_self_employed_is_student",
+            "belgium_self_employed_prior_activity_income_taxed_current_year",
+            "belgium_self_employed_professional_losses",
+            "belgium_self_employed_receives_retirement_or_survivor_pension",
+            "belgium_self_employed_starting_category_main_starter",
+            "belgium_self_employed_starting_category_post_pension_with_pension",
+            "belgium_self_employed_starting_category_secondary_or_student",
+            "belgium_self_employed_starting_category_spouse_helper",
+            "belgium_spouse_helper_fiscally_attributed_professional_income",
+            "belgium_spouse_helper_only_indemnity_sector"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_self_employed_professional_expenses",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "self_employed_contributions",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "self_employed_contributions",
+          "field": "period"
+        },
+        "variables": [
+          "belgium_self_employed_selected_annual_social_contribution"
+        ],
+        "input_overrides": "[]",
+        "output_coefficients": "[{\"coefficient\":1,\"column\":\"belgium_self_employed_professional_expenses\",\"entity\":\"person\",\"variable\":\"belgium_self_employed_selected_annual_social_contribution\"},{\"coefficient\":-1,\"column\":\"belgium_self_employed_professional_expenses\",\"entity\":\"person\",\"trial\":true}]",
+        "solve_input": "{\"column\":\"belgium_self_employed_professional_expenses\",\"entity\":\"person\"}",
+        "bracket": [
+          0,
+          32768
+        ],
+        "tolerance": 0.001,
+        "iterations": 25
       }
     },
     {
@@ -3163,6 +3232,203 @@
         "variables": [
           "belgium_self_employed_selected_annual_social_contribution"
         ]
+      }
+    },
+    {
+      "id": "be.work.credit_income",
+      "kernel": "simulate.counterfactual@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_pit_agglomeration_additional_tax_rate",
+            "belgium_pit_article_132_child_count",
+            "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+            "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+            "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+            "belgium_pit_article_134_tax_free_amount",
+            "belgium_pit_article_23_worker_remuneration",
+            "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_article_466_total_tax_before_communal_additions",
+            "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+            "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+            "belgium_pit_children_under_3_without_childcare_reduction_count",
+            "belgium_pit_communal_additional_tax_rate",
+            "belgium_pit_dependent_elderly_count",
+            "belgium_pit_other_dependent_count",
+            "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+            "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+            "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+            "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_self_employment_article_51_business_purchase_costs",
+            "belgium_pit_self_employment_communal_additional_tax_rate",
+            "belgium_pit_self_employment_is_business_profit_category",
+            "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+            "belgium_pit_self_employment_prior_period_professional_losses",
+            "belgium_pit_self_employment_regional_additional_tax_rate",
+            "belgium_pit_taxpayer_disability_count",
+            "belgium_self_employed_article_14_index_factor",
+            "belgium_self_employed_article_28_cessation_income",
+            "belgium_self_employed_article_28_exclusion_condition_met",
+            "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+            "belgium_self_employed_gross_professional_income",
+            "belgium_self_employed_has_reached_pension_age",
+            "belgium_self_employed_is_secondary_activity",
+            "belgium_self_employed_is_spouse_helper",
+            "belgium_self_employed_is_starter_main_activity",
+            "belgium_self_employed_is_student",
+            "belgium_self_employed_prior_activity_income_taxed_current_year",
+            "belgium_self_employed_professional_expenses",
+            "belgium_self_employed_professional_losses",
+            "belgium_self_employed_receives_retirement_or_survivor_pension",
+            "belgium_self_employed_starting_category_main_starter",
+            "belgium_self_employed_starting_category_post_pension_with_pension",
+            "belgium_self_employed_starting_category_secondary_or_student",
+            "belgium_self_employed_starting_category_spouse_helper",
+            "belgium_spouse_helper_fiscally_attributed_professional_income",
+            "belgium_spouse_helper_only_indemnity_sector",
+            "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_289ter_activity_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_289ter_net_professional_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_289ter_total_net_income",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "income_tax_before_low_income_credit",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "individual_income_tax",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "individual_income_tax",
+          "field": "period"
+        },
+        "variables": [
+          "belgium_pit_self_employment_net_professional_income",
+          "belgium_pit_self_employment_current_period_worker_and_self_employment_professional_income",
+          "belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income",
+          "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+        ],
+        "input_overrides": [
+          {
+            "entity": "person",
+            "column": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+            "value": 0.0
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "belgium_pit_self_employment_net_professional_income",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "belgium_pit_article_289ter_activity_income"
+          },
+          {
+            "variable": "belgium_pit_self_employment_current_period_worker_and_self_employment_professional_income",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "belgium_pit_article_289ter_net_professional_income"
+          },
+          {
+            "variable": "belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "belgium_pit_article_289ter_total_net_income"
+          },
+          {
+            "variable": "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "income_tax_before_low_income_credit"
+          }
+        ]
+      }
+    },
+    {
+      "id": "be.rules.low_income_credit",
+      "kernel": "simulate.rules_by_ref@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "rules_binding": "low_income_credit",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_pit_article_289ter_activity_income",
+            "belgium_pit_article_289ter_is_assisting_spouse",
+            "belgium_pit_article_289ter_is_covered_public_worker_without_contract",
+            "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+            "belgium_pit_article_289ter_net_professional_income",
+            "belgium_pit_article_289ter_total_net_income"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_pit_article_289ter_low_activity_income_credit",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "variables": [
+          "belgium_pit_article_289ter_low_activity_income_credit"
+        ]
+      }
+    },
+    {
+      "id": "be.work.credit_input",
+      "kernel": "transport.group_columns@1",
+      "population": "be.family_benefits",
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_pit_article_289ter_low_activity_income_credit"
+          ]
+        },
+        {
+          "entity": "household",
+          "columns": [
+            "source_household_id"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "group": "household",
+        "declaration": "{\"columns\":[{\"column\":\"belgium_pit_self_employment_supplied_low_activity_income_refundable_credit\",\"entity\":\"person\",\"expression\":[\"column\",\"belgium_pit_article_289ter_low_activity_income_credit\"]}]}"
       }
     },
     {
@@ -3260,6 +3526,144 @@
       }
     },
     {
+      "id": "be.work.before_corrections",
+      "kernel": "simulate.counterfactual@1",
+      "population": "be.family_benefits",
+      "sources": [
+        "rulespec_be"
+      ],
+      "inputs": [
+        {
+          "entity": "person",
+          "columns": [
+            "belgium_pit_agglomeration_additional_tax_rate",
+            "belgium_pit_article_132_child_count",
+            "belgium_pit_article_134_base_tax_before_tax_free_amount_reduction",
+            "belgium_pit_article_134_child_credit_equivalent_count_with_article_132bis",
+            "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
+            "belgium_pit_article_134_tax_free_amount",
+            "belgium_pit_article_23_worker_remuneration",
+            "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_article_466_total_tax_before_communal_additions",
+            "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",
+            "belgium_pit_article_466bis_treaty_exempt_foreign_professional_income_base_applies",
+            "belgium_pit_children_under_3_without_childcare_reduction_count",
+            "belgium_pit_communal_additional_tax_rate",
+            "belgium_pit_dependent_elderly_count",
+            "belgium_pit_other_dependent_count",
+            "belgium_pit_self_employment_actual_professional_expenses_are_justified",
+            "belgium_pit_self_employment_agglomeration_additional_tax_rate",
+            "belgium_pit_self_employment_article_466_separately_taxed_income_tax_included_in_total",
+            "belgium_pit_self_employment_article_466_tax_share_on_nonprofessional_movable_income",
+            "belgium_pit_self_employment_article_51_business_purchase_costs",
+            "belgium_pit_self_employment_communal_additional_tax_rate",
+            "belgium_pit_self_employment_is_business_profit_category",
+            "belgium_pit_self_employment_justified_professional_expenses_excluding_social_contribution_and_purchase_costs",
+            "belgium_pit_self_employment_prior_period_professional_losses",
+            "belgium_pit_self_employment_regional_additional_tax_rate",
+            "belgium_pit_taxpayer_disability_count",
+            "belgium_self_employed_article_14_index_factor",
+            "belgium_self_employed_article_28_cessation_income",
+            "belgium_self_employed_article_28_exclusion_condition_met",
+            "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+            "belgium_self_employed_gross_professional_income",
+            "belgium_self_employed_has_reached_pension_age",
+            "belgium_self_employed_is_secondary_activity",
+            "belgium_self_employed_is_spouse_helper",
+            "belgium_self_employed_is_starter_main_activity",
+            "belgium_self_employed_is_student",
+            "belgium_self_employed_prior_activity_income_taxed_current_year",
+            "belgium_self_employed_professional_losses",
+            "belgium_self_employed_receives_retirement_or_survivor_pension",
+            "belgium_self_employed_starting_category_main_starter",
+            "belgium_self_employed_starting_category_post_pension_with_pension",
+            "belgium_self_employed_starting_category_secondary_or_student",
+            "belgium_self_employed_starting_category_spouse_helper",
+            "belgium_spouse_helper_fiscally_attributed_professional_income",
+            "belgium_spouse_helper_only_indemnity_sector",
+            "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "income_tax_before_corrections",
+          "dtype": "float64"
+        },
+        {
+          "entity": "person",
+          "column": "self_employed_contribution_before_corrections",
+          "dtype": "float64"
+        }
+      ],
+      "params": {
+        "engine_ref": {
+          "binding": "individual_income_tax",
+          "field": "engine_ref"
+        },
+        "period": {
+          "binding": "individual_income_tax",
+          "field": "period"
+        },
+        "variables": [
+          "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+        ],
+        "input_overrides": [
+          {
+            "entity": "person",
+            "column": "belgium_self_employed_professional_expenses",
+            "value": 0.0
+          },
+          {
+            "entity": "person",
+            "column": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
+            "value": 0.0
+          }
+        ],
+        "components": [
+          {
+            "engine_ref": {
+              "binding": "self_employed_contributions",
+              "field": "engine_ref"
+            },
+            "period": {
+              "binding": "self_employed_contributions",
+              "field": "period"
+            },
+            "variables": [
+              "belgium_self_employed_selected_annual_social_contribution"
+            ],
+            "input_overrides": [
+              {
+                "entity": "person",
+                "column": "belgium_self_employed_professional_expenses",
+                "value": 0.0
+              }
+            ]
+          }
+        ],
+        "output_coefficients": [
+          {
+            "variable": "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "income_tax_before_corrections"
+          },
+          {
+            "variable": "belgium_self_employed_selected_annual_social_contribution",
+            "coefficient": 1,
+            "entity": "person",
+            "column": "self_employed_contribution_before_corrections",
+            "engine_ref": {
+              "binding": "self_employed_contributions",
+              "field": "engine_ref"
+            }
+          }
+        ]
+      }
+    },
+    {
       "id": "be.evidence.work_income_holdouts",
       "kernel": "takeup.compare@1",
       "population": "be.family_benefits",
@@ -3283,7 +3687,7 @@
       ],
       "params": {
         "country": "be",
-        "references": "{\"country\":\"be\",\"hierarchy\":{\"categories\":{\"eurostat.household_accounts\":{\"label\":\"Household accounts\",\"provider_id\":\"eurostat\"},\"eurostat.income_tax\":{\"label\":\"Income tax revenue\",\"provider_id\":\"eurostat\"},\"fpb.self_employment\":{\"label\":\"Self-employment income\",\"provider_id\":\"fpb\"},\"nbb.national_accounts\":{\"label\":\"National accounts\",\"provider_id\":\"nbb\"},\"onss.social_security\":{\"label\":\"Social security contributions\",\"provider_id\":\"onss\"}},\"providers\":{\"eurostat\":{\"label\":\"Eurostat\"},\"fpb\":{\"label\":\"Federal Planning Bureau\"},\"nbb\":{\"label\":\"National Bank of Belgium\"},\"onss\":{\"label\":\"National Social Security Office\"}},\"target_labels\":{\"eurostat_d51a_c1_individual_income_tax\":\"Eurostat D51A_C1 taxes on individual or household income, 2025\",\"eurostat_household_current_taxes_paid\":\"Eurostat household current taxes on income and wealth paid (D5), 2024, rolled to 2025\",\"eurostat_household_gross_disposable_income\":\"Eurostat household and NPISH gross disposable income (B6G), 2024, rolled to 2025\",\"eurostat_household_social_benefits_received\":\"Eurostat household social benefits received (D62), 2024, rolled to 2025\",\"eurostat_household_social_contributions_paid\":\"Eurostat household social contributions paid (D61), 2024, rolled to 2025\",\"fpb_net_mixed_income\":\"FPB household net mixed income, 2025\",\"nbb_household_gross_disposable_income\":\"NBB household gross disposable income (B6G), 2024, rolled to 2025\",\"onss_worker_personal_contributions\":\"ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025\"}},\"schema_version\":2,\"target_references\":[{\"assertion_policy\":\"observed_only\",\"category_id\":\"eurostat.income_tax\",\"entity\":\"person\",\"family\":\"income_tax\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:e3c28f2774b8452eeb2acd91\",\"dimension_values\":{\"freq\":\"A\",\"geo\":\"BE\",\"na_item\":\"D51A_C1\",\"sector\":\"S13\",\"time\":2025,\"unit\":\"MIO_EUR\"},\"dimensions\":[\"freq\",\"geo\",\"na_item\",\"sector\",\"time\",\"unit\"],\"entity_name\":\"government\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country\",\"source_concept\":\"eurostat.gov_10a_taxag.value\",\"source_measure_id\":\"revenue\",\"source_name\":\"eurostat\"},\"measure\":\"belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"eurostat_d51a_c1_individual_income_tax\",\"criticality\":\"diagnostic\",\"holdout_use\":\"validation_comparator\",\"measure_kind\":\"rules_output\",\"method_card_row\":\"BE-MC5\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Eurostat\",\"reference_set\":\"holdout\",\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"validation\"},\"name\":\"eurostat_d51a_c1_individual_income_tax\",\"notes\":\"Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). be.rules.individual_income_tax writes the measure after calibration, from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, and be.evidence.work_income_holdouts compares the total. The rule covers work income only and assesses each person alone.\",\"period\":2025,\"period_match_policy\":\"exact\"},{\"assertion_policy\":\"observed_only\",\"category_id\":\"fpb.self_employment\",\"entity\":\"person\",\"family\":\"self_employment\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce\",\"dimensions\":[],\"entity_name\":\"household\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"fpb.economic_outlook_2026_2031.cy2025.household_account.net_mixed_income\",\"source_concept\":\"fpb.economic_outlook_2026_2031.t11.net_mixed_income\",\"source_measure_id\":\"amount_meur\",\"source_name\":\"fpb_economic_outlook\"},\"measure\":\"belgium_self_employed_gross_professional_income\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"fpb_net_mixed_income\",\"criticality\":\"diagnostic\",\"holdout_use\":\"validation_comparator\",\"measure_kind\":\"prepared_column\",\"method_card_row\":\"BE-MC3\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Federal Planning Bureau\",\"reference_set\":\"holdout\",\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"validation\"},\"name\":\"fpb_net_mixed_income\",\"notes\":\"Held out of calibration; compared, never fitted. be.money.normalize converts and ages the two parts, non-farm and farm profit (choices 10, 20 and M4). be.encode.work adds them, and be.evidence.work_income_holdouts compares the total. FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap.\",\"period\":2025,\"period_match_policy\":\"exact\"}]}",
+        "references": "{\"country\":\"be\",\"hierarchy\":{\"categories\":{\"eurostat.household_accounts\":{\"label\":\"Household accounts\",\"provider_id\":\"eurostat\"},\"eurostat.income_tax\":{\"label\":\"Income tax revenue\",\"provider_id\":\"eurostat\"},\"fpb.self_employment\":{\"label\":\"Self-employment income\",\"provider_id\":\"fpb\"},\"nbb.national_accounts\":{\"label\":\"National accounts\",\"provider_id\":\"nbb\"},\"onss.social_security\":{\"label\":\"Social security contributions\",\"provider_id\":\"onss\"}},\"providers\":{\"eurostat\":{\"label\":\"Eurostat\"},\"fpb\":{\"label\":\"Federal Planning Bureau\"},\"nbb\":{\"label\":\"National Bank of Belgium\"},\"onss\":{\"label\":\"National Social Security Office\"}},\"target_labels\":{\"eurostat_d51a_c1_individual_income_tax\":\"Eurostat D51A_C1 taxes on individual or household income, 2025\",\"eurostat_household_current_taxes_paid\":\"Eurostat household current taxes on income and wealth paid (D5), 2024, rolled to 2025\",\"eurostat_household_gross_disposable_income\":\"Eurostat household and NPISH gross disposable income (B6G), 2024, rolled to 2025\",\"eurostat_household_social_benefits_received\":\"Eurostat household social benefits received (D62), 2024, rolled to 2025\",\"eurostat_household_social_contributions_paid\":\"Eurostat household social contributions paid (D61), 2024, rolled to 2025\",\"fpb_net_mixed_income\":\"FPB household net mixed income, 2025\",\"nbb_household_gross_disposable_income\":\"NBB household gross disposable income (B6G), 2024, rolled to 2025\",\"onss_worker_personal_contributions\":\"ONSS/RSZ worker-borne personal contributions, 2025\"}},\"schema_version\":2,\"target_references\":[{\"assertion_policy\":\"observed_only\",\"category_id\":\"eurostat.income_tax\",\"entity\":\"person\",\"family\":\"income_tax\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:e3c28f2774b8452eeb2acd91\",\"dimension_values\":{\"freq\":\"A\",\"geo\":\"BE\",\"na_item\":\"D51A_C1\",\"sector\":\"S13\",\"time\":2025,\"unit\":\"MIO_EUR\"},\"dimensions\":[\"freq\",\"geo\",\"na_item\",\"sector\",\"time\",\"unit\"],\"entity_name\":\"government\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"eurostat.gov_10a_taxag.cy2025.income_tax_revenue_by_taxpayer.country\",\"source_concept\":\"eurostat.gov_10a_taxag.value\",\"source_measure_id\":\"revenue\",\"source_name\":\"eurostat\"},\"measure\":\"belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"eurostat_d51a_c1_individual_income_tax\",\"criticality\":\"diagnostic\",\"holdout_use\":\"validation_comparator\",\"measure_kind\":\"rules_output\",\"method_card_row\":\"BE-MC5\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Eurostat\",\"reference_set\":\"holdout\",\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"validation\"},\"name\":\"eurostat_d51a_c1_individual_income_tax\",\"notes\":\"Held out of calibration; compared, never fitted. Accrual national-accounts revenue held out against assessed tax (BE-MC5). be.rules.individual_income_tax writes the measure after calibration, from be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml, and be.evidence.work_income_holdouts compares the total. The rule covers work income only and assesses each person alone.\",\"period\":2025,\"period_match_policy\":\"exact\"},{\"assertion_policy\":\"observed_only\",\"category_id\":\"fpb.self_employment\",\"entity\":\"person\",\"family\":\"self_employment\",\"ledger_selector\":{\"aggregate_fact_key\":\"ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce\",\"dimensions\":[],\"entity_name\":\"household\",\"geography_id\":\"BE\",\"geography_level\":\"country\",\"geography_vintage\":\"current\",\"period_type\":\"calendar_year\",\"period_value\":2025,\"record_set_id\":\"fpb.economic_outlook_2026_2031.cy2025.household_account.net_mixed_income\",\"source_concept\":\"fpb.economic_outlook_2026_2031.t11.net_mixed_income\",\"source_measure_id\":\"amount_meur\",\"source_name\":\"fpb_economic_outlook\"},\"measure\":\"belgium_self_employed_gross_professional_income\",\"metadata\":{\"activation_status\":\"active\",\"ageing\":\"none: observation for the target year\",\"contract_target_id\":\"fpb_net_mixed_income\",\"criticality\":\"diagnostic\",\"holdout_use\":\"validation_comparator\",\"measure_kind\":\"prepared_column\",\"method_card_row\":\"BE-MC3\",\"method_card_status\":\"session_reviewed_pr2338\",\"publisher\":\"Federal Planning Bureau\",\"reference_set\":\"holdout\",\"source_period\":\"2025\",\"target_period\":\"2025\",\"target_role\":\"validation\"},\"name\":\"fpb_net_mixed_income\",\"notes\":\"Held out of calibration; compared, never fitted. be.money.normalize converts and ages the two parts, non-farm and farm profit (choices 10, 20 and M4). be.encode.work adds them, and be.evidence.work_income_holdouts compares the total. FPB gross wages grew 3.1993% and its mixed income 8.6046%. From an equal 2024 base, the wage-indexed 2025 level is 4.98% below the mixed-income-indexed one. No comparison of real donor totals has established the gap.\",\"period\":2025,\"period_match_policy\":\"exact\"}]}",
         "references_sha256": {
           "resource": "holdout_references",
           "path": [],
@@ -3494,6 +3898,12 @@
             "belgium_pit_article_134_child_credit_equivalent_count_without_article_132bis",
             "belgium_pit_article_134_tax_free_amount",
             "belgium_pit_article_23_worker_remuneration",
+            "belgium_pit_article_289ter_activity_income",
+            "belgium_pit_article_289ter_is_assisting_spouse",
+            "belgium_pit_article_289ter_is_covered_public_worker_without_contract",
+            "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+            "belgium_pit_article_289ter_net_professional_income",
+            "belgium_pit_article_289ter_total_net_income",
             "belgium_pit_article_466_tax_share_on_nonprofessional_movable_income",
             "belgium_pit_article_466_total_tax_before_communal_additions",
             "belgium_pit_article_466bis_hypothetical_total_tax_if_treaty_exempt_foreign_professional_income_were_belgian",

@@ -62,6 +62,12 @@ from microcosm.data.denied_pools import (
     DENIED_POOL_PUBLICATIONS,
     DeniedPoolPublication,
 )
+from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
+    build_columns,
+    build_tables,
+)
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import (
     Frame,
     WeightKind,
@@ -184,6 +190,61 @@ _STACKED_TERMINAL_GATE_NAMES = frozenset(
         "immigration_composition",
     }
 )
+
+
+def _marked_gate_failed(manifest: Mapping[str, object]) -> bool:
+    """Whether a pool manifest is marked ``gate_failed``: its own checks
+    failed, and only a run that doesn't enforce its checks reads it. A pool
+    built with ``--checks report`` (2.1 · 4) goes on past a failed location,
+    hours-worked or weights-audit check, so such a manifest may record a
+    failed location verdict and, beside its end checks in ``agreement_gate``,
+    the failed verdicts of the stages before its end."""
+
+    return manifest.get("status") == "gate_failed" and (
+        manifest.get("simulation_ready") is False
+    )
+
+
+def _admits_extra_failed_verdicts(
+    manifest: Mapping[str, object],
+    gates: Mapping[str, object],
+    required: frozenset[str],
+) -> bool:
+    """Whether ``gates``, a pool's ``agreement_gate`` verdicts, are the
+    ``required`` ones, or, on a manifest marked ``gate_failed``, those and
+    failed verdicts of the stages before the pool's end."""
+
+    names = set(gates)
+    if names == required:
+        return True
+    return (
+        required < names
+        and _marked_gate_failed(manifest)
+        and all(
+            isinstance(gates[name], Mapping) and gates[name].get("passed") is False
+            for name in names - required
+        )
+    )
+
+
+def _admits_location_verdicts(
+    manifest: Mapping[str, object],
+    passed: object,
+    gates_passed: Sequence[object],
+) -> bool:
+    """Whether a pool's location receipt verdicts may stand: every one
+    passed, or, on a manifest marked ``gate_failed``, failed verdicts the
+    receipt records consistently, its own ``passed`` being whether every one
+    of its gates passed."""
+
+    verdicts = (passed, *gates_passed)
+    if not all(isinstance(verdict, bool) for verdict in verdicts):
+        return False
+    if all(verdicts):
+        return True
+    return passed == all(gates_passed) and _marked_gate_failed(manifest)
+
+
 #: The stacked operator order attested schema-9 pools sealed, before the
 #: humanitarian-immigration composition gate joined it. A literal, not a
 #: function of the current order: history must not move when the present does.
@@ -374,7 +435,9 @@ def _validate_canonical_legacy_envelope(
             failures.append("stage_checkpoints.stages")
     agreement = manifest.get("agreement_gate")
     gates = agreement.get("gates") if isinstance(agreement, Mapping) else None
-    if not isinstance(gates, Mapping) or set(gates) != {"us_spine_agreement"}:
+    if not isinstance(gates, Mapping) or not _admits_extra_failed_verdicts(
+        manifest, gates, frozenset({"us_spine_agreement"})
+    ):
         failures.append("agreement_gate.us_spine_agreement")
     if failures:
         raise ValueError(
@@ -923,9 +986,16 @@ def us_multispine_pool_release_receipt(
     manifest: Mapping[str, object],
     authenticated_pool_h5: AuthenticatedPoolH5,
     *,
-    allow_gate_failed_base_pool: bool,
+    checks_mode: CheckGroupMode,
 ) -> dict[str, object]:
-    """Build self-contained release evidence from an authenticated pool."""
+    """Build self-contained release evidence from an authenticated pool.
+
+    ``checks_mode`` is the mode of the check run that reads the pool (the
+    national build's or the release preflight's ``--checks``). A pool whose
+    own checks failed (``status: gate_failed``) is evidence only for a run
+    that doesn't enforce: ``enforce`` refuses it, ``report`` and ``skip``
+    carry its red verdict in the receipt.
+    """
 
     if authenticated_pool_h5.manifest_payload_sha256 != _canonical_json_sha256(
         manifest
@@ -999,16 +1069,16 @@ def us_multispine_pool_release_receipt(
             "Authenticated US multispine pool has an unsupported release status "
             f"pair: status={status!r}, simulation_ready={simulation_ready!r}."
         )
-    if is_gate_failed and not allow_gate_failed_base_pool:
+    if checks_mode not in CHECK_GROUP_MODES:
         raise ValueError(
-            "Authenticated gate-failed US multispine pool requires the explicit "
-            "--allow-gate-failed-base-pool opt-in."
+            f"checks_mode must be one of {list(CHECK_GROUP_MODES)}, got "
+            f"{checks_mode!r}."
         )
-    if is_ready and allow_gate_failed_base_pool:
+    if is_gate_failed and checks_mode == "enforce":
         raise ValueError(
-            "--allow-gate-failed-base-pool was set, but the authenticated US "
-            "multispine pool is simulation-ready; the override is valid only "
-            "for status=gate_failed and simulation_ready=false."
+            "Authenticated US multispine pool failed its own checks "
+            "(status=gate_failed); only a run that doesn't enforce its checks "
+            "(--checks report or skip) may read it."
         )
 
     agreement_gate = _mapping(
@@ -1091,7 +1161,6 @@ def us_multispine_pool_release_receipt(
         "pool_h5_sha256": authenticated_pool_h5.sha256,
         "pool_h5_size_bytes": authenticated_pool_h5.size_bytes,
         "content_identity_sha256": authenticated_pool_h5.content_identity_sha256,
-        "allow_gate_failed_base_pool": bool(allow_gate_failed_base_pool),
         "agreement_gate_reference": {
             "battery_status": "green" if is_ready else "red",
             "passed": expected_passed,
@@ -1122,6 +1191,10 @@ def load_legacy_calibrated_us_h5(
     With ``expected_sha256``, a file whose bytes are not those is refused
     before any table is read for the frame (:func:`refuse_unexpected_h5_digest`;
     the denied-pool check before it reads the stored household weights).
+
+    The person table holds the four Social Security amounts under their
+    build names, whichever names the file stores them under
+    (:func:`microcosm.data.us_stored_names.build_tables`).
     """
     # The legacy calibrated loader is a generic entity-table ingress; a denied
     # pool is refused here, by bytes or by content, before any table is read.
@@ -1130,9 +1203,9 @@ def load_legacy_calibrated_us_h5(
     refuse_unexpected_h5_digest(path, sha256, expected_sha256, consumer=consumer)
 
     with pd.HDFStore(Path(path), mode="r") as store:
-        tables = {
-            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
-        }
+        tables = build_tables(
+            {entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities}
+        )
     household_weights = (
         tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     )
@@ -1302,6 +1375,36 @@ def _wanted_columns(
     ]
 
 
+def _with_stored_social_security_names(
+    columns: Mapping[str, Iterable[str]],
+) -> dict[str, list[str]]:
+    """``columns`` with the stored name of each Social Security build name
+    asked for on the person table added, so a partial load finds the column
+    under either name."""
+
+    wanted = {entity: list(names) for entity, names in columns.items()}
+    person = wanted.get(US_SCHEMA.person_entity)
+    if person is not None:
+        person.extend(
+            REPORTED_SOCIAL_SECURITY_NAMES[name]
+            for name in list(person)
+            if name in REPORTED_SOCIAL_SECURITY_NAMES
+        )
+    return wanted
+
+
+def _person_with_build_names(
+    table: pd.DataFrame, unloaded: set[object]
+) -> tuple[pd.DataFrame, set[object]]:
+    """A partially loaded person table and its unloaded stored columns, with
+    the four Social Security amounts under their build names."""
+
+    return (
+        build_tables({US_SCHEMA.person_entity: table})[US_SCHEMA.person_entity],
+        set(build_columns(list(unloaded))),
+    )
+
+
 def load_legacy_calibrated_us_h5_columns(
     path: str | Path,
     columns: Mapping[str, Iterable[str]],
@@ -1322,6 +1425,10 @@ def load_legacy_calibrated_us_h5_columns(
     was not loaded (:func:`~microcosm.build.fixed_frame_tables.with_unloaded_columns`),
     so a check that reads a column missing from ``columns`` fails instead of
     reading it as absent.
+
+    As in the whole load, the person table holds the four Social Security
+    amounts under their build names, and each is asked for by its build
+    name, whichever name the file stores it under.
 
     Every file the whole load refuses is refused: the denied-pool checks, the
     frame's id, membership, weight and column-name rules, a file that changes
@@ -1353,16 +1460,18 @@ def load_legacy_calibrated_us_h5_columns(
             path, columns, prefixes, expected_sha256=expected_sha256
         )
     try:
+        wanted = _with_stored_social_security_names(columns)
         tables: dict[str, pd.DataFrame] = {}
         for entity in US_SCHEMA.entities:
             loaded = _wanted_columns(
-                stored.readers[entity].columns, entity, columns, prefixes
+                stored.readers[entity].columns, entity, wanted, prefixes
             )
             unloaded = set(stored.stored_columns(entity)) - set(loaded)
             stored.refuse_bad_whole_values(entity, unloaded)
-            tables[entity] = with_unloaded_columns(
-                stored.read_table(entity, loaded), unloaded
-            )
+            table = stored.read_table(entity, loaded)
+            if entity == US_SCHEMA.person_entity:
+                table, unloaded = _person_with_build_names(table, unloaded)
+            tables[entity] = with_unloaded_columns(table, unloaded)
         household_weights = (
             tables["household"].pop(_HOUSEHOLD_WEIGHT_COLUMN).to_numpy(dtype=np.float64)
         )
@@ -1545,11 +1654,15 @@ class LegacyCalibratedUSH5Households:
         )
 
     def columns(self, entity: str) -> list[object]:
-        """The columns a selection's ``entity`` table holds, in stored order."""
+        """The columns a selection's ``entity`` table holds, in stored order,
+        with the four Social Security amounts under their build names."""
 
         if self._whole_frame is not None:
             return list(self._whole_frame.table(entity).columns)
-        return self._stored.stored_columns(entity)
+        columns = self._stored.stored_columns(entity)
+        if entity == US_SCHEMA.person_entity:
+            return build_columns(columns)
+        return columns
 
     def __enter__(self) -> LegacyCalibratedUSH5Households:
         return self
@@ -1591,10 +1704,14 @@ class LegacyCalibratedUSH5Households:
                 self._memberships[group][rows[US_SCHEMA.person_entity]]
             )
             rows[group] = np.searchsorted(self._group_ids[group], referenced)
-        tables = {
-            entity: self._selected_table(entity, rows[entity])
-            for entity in US_SCHEMA.entities
-        }
+        # The person table holds the four Social Security amounts under their
+        # build names, as in the whole load.
+        tables = build_tables(
+            {
+                entity: self._selected_table(entity, rows[entity])
+                for entity in US_SCHEMA.entities
+            }
+        )
         frame = Frame.adopt(
             tables,
             US_SCHEMA,
@@ -1795,7 +1912,7 @@ def _load_authenticated_us_multispine_pool_manifest(
     path: str | Path,
     *,
     expected_manifest_sha256: str | None = None,
-    allow_terminal_gate_failure: bool = False,
+    accept_gate_failed: bool = False,
     scoring_only: bool = False,
     worker_identity_attestation: str | Path | None = None,
 ) -> tuple[dict[str, object], AuthenticatedPoolH5]:
@@ -1852,7 +1969,7 @@ def _load_authenticated_us_multispine_pool_manifest(
         manifest.get("simulation_ready") is False
         and manifest.get("status") == "gate_failed"
     )
-    if not is_ready and not (allow_terminal_gate_failure and is_terminal_gate_failure):
+    if not is_ready and not (accept_gate_failed and is_terminal_gate_failure):
         raise ValueError(
             f"US multispine pool manifest {manifest_path} is not simulation-ready."
         )
@@ -2492,9 +2609,10 @@ def _validate_stacked_geography_assignment_manifest_binding(
     puma_gate = gates.get("us_puma_ladder") if isinstance(gates, Mapping) else None
     if (
         not isinstance(gate, Mapping)
-        or gate.get("passed") is not True
         or not isinstance(puma_gate, Mapping)
-        or puma_gate.get("passed") is not True
+        or not _admits_location_verdicts(
+            manifest, gate.get("passed"), (puma_gate.get("passed"),)
+        )
     ):
         raise ValueError(
             f"US stacked pool manifest {manifest_path} does not carry a passed "
@@ -2794,13 +2912,13 @@ def _validate_stacked_block_location_manifest_binding(
     gates = gate.get("gates") if isinstance(gate, Mapping) else None
     if (
         not isinstance(gate, Mapping)
-        or gate.get("passed") is not True
         or not isinstance(gates, Mapping)
         or set(gates) != {"us_block_location", "us_puma_ladder"}
-        or any(
-            not isinstance(gates[name], Mapping)
-            or gates[name].get("passed") is not True
-            for name in gates
+        or any(not isinstance(gates[name], Mapping) for name in gates)
+        or not _admits_location_verdicts(
+            manifest,
+            gate.get("passed"),
+            [gates[name].get("passed") for name in gates],
         )
     ):
         raise ValueError(
@@ -3508,19 +3626,25 @@ def load_authenticated_us_multispine_pool_for_scoring(
 def load_authenticated_us_multispine_pool_for_release(
     path: str | Path,
     *,
-    allow_terminal_gate_failure: bool,
+    checks_mode: CheckGroupMode,
     expected_manifest_sha256: str | None = None,
 ) -> tuple[Frame, dict[str, object], AuthenticatedPoolH5]:
     """Load an authenticated pool for release build or release preflight.
 
-    The default release boundary remains the public simulation-ready loader.
-    An explicit caller opt-in may instead admit the same current stacked
+    ``checks_mode`` is the mode of the check run that reads the pool. Under
+    ``enforce`` this is the public simulation-ready loader. A run that
+    doesn't enforce (``report`` or ``skip``) also admits the current stacked
     ``gate_failed`` status pair accepted for evidence scoring. Both branches
     authenticate the complete manifest/H5/diagnostics publication; neither
     changes the contract of the strict or scoring-only public loaders.
     """
 
-    if not allow_terminal_gate_failure:
+    if checks_mode not in CHECK_GROUP_MODES:
+        raise ValueError(
+            f"checks_mode must be one of {list(CHECK_GROUP_MODES)}, got "
+            f"{checks_mode!r}."
+        )
+    if checks_mode == "enforce":
         return load_simulation_ready_us_multispine_pool(
             path,
             expected_manifest_sha256=expected_manifest_sha256,
@@ -3546,7 +3670,7 @@ def _load_us_multispine_pool(
     manifest, authenticated_pool_h5 = _load_authenticated_us_multispine_pool_manifest(
         manifest_path,
         expected_manifest_sha256=expected_manifest_sha256,
-        allow_terminal_gate_failure=not require_simulation_ready,
+        accept_gate_failed=not require_simulation_ready,
         scoring_only=scoring_only,
         worker_identity_attestation=worker_identity_attestation,
     )
@@ -4393,14 +4517,18 @@ def _require_matching_terminal_gate_aliases(
     )
     # The canonical gate set arrived with manifest schema 10. Attested
     # schema-9 pools sealed whatever terminal gates their build ran, so only
-    # the alias equalities above apply to them.
+    # the alias equalities above apply to them. A manifest marked gate_failed
+    # may also carry failed verdicts of the stages before the pool's end
+    # (--checks report, 2.1 · 4).
     if not require_canonical_gate_set:
         return
     for label, gates in (
         (f"US stacked pool manifest {manifest_path}", manifest_gates),
         (f"US stacked pool diagnostics {diagnostics_path}", diagnostics_gates),
     ):
-        if set(gates) != _STACKED_TERMINAL_GATE_NAMES:
+        if not _admits_extra_failed_verdicts(
+            manifest, gates, _STACKED_TERMINAL_GATE_NAMES
+        ):
             raise ValueError(
                 f"{label} does not carry the canonical terminal gate set; "
                 f"expected={sorted(_STACKED_TERMINAL_GATE_NAMES)}, "

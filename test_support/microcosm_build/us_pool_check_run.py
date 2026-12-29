@@ -19,6 +19,7 @@ from types import ModuleType
 
 from microcosm.build.check_run import CheckRun, current_check_run, open_check_run
 from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+from microcosm.diagnostics.check_constants import CheckGroupMode
 
 #: The pool's part of us/checks.json.
 POOL_PART = "pool"
@@ -37,11 +38,13 @@ def open_pool_check_run(
     tool: ModuleType | None = None,
     block_location: bool = False,
     legacy_two_spine: bool = False,
+    mode: CheckGroupMode = "enforce",
 ) -> Iterator[CheckRun]:
     """The ``pool`` check run, open while the block runs.
 
-    It runs as the tool runs it: not a release candidate, stopping at a stage
-    that blocks. ``tool`` is the pool tool's module, for a test whose stages
+    It runs as the tool runs it: not a release candidate, and in ``mode``,
+    the tool's ``--checks``: ``enforce`` stops at a stage that blocks, and
+    ``report`` stops at none. ``tool`` is the pool tool's module, for a test whose stages
     reach the checks that call the tool's own functions (the end checks of the
     stacked path); the location, hours-worked, weights-audit and legacy
     agreement checks call functions on their own modules, so a test of those
@@ -72,6 +75,7 @@ def open_pool_check_run(
                 results_path=pool_check_results_path(directory),
                 tool=None if tool is None else vars(tool),
                 release_candidate=False,
+                mode=mode,
                 # A run states exactly the conditions its part's entries use.
                 conditions={
                     name: value for name, value in conditions.items() if name in used

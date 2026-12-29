@@ -180,7 +180,7 @@ class FakeEmitterClient:
     as the interface does after a timeout.
     """
 
-    emitter_version = "0.17.0"
+    emitter_version = "0.25.0"
 
     def __init__(
         self,

@@ -49,15 +49,15 @@
     },
     "assertion_policy": "observed_only",
     "feed_identity": {
-      "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-      "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-      "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+      "source_commit": "49ebaf3377e2f35eae2c44c661949a1bf022c2af",
+      "facts_sha256": "0112ade95951bbb56351dae974a17b80b625087fd7d6a7bd974ede2055d17aa8",
+      "manifest_sha256": "dfb8a9c4b3e0c0e3189a2ce2aa0d0e9d7cd00be49bfe98ec422291689c243876",
       "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
       "consumer_fact_schema_versions": [
         "chronicle.consumer_fact.v5"
       ],
       "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-      "fact_row_count": 87112
+      "fact_row_count": 91935
     },
     "expected_decimal": "1.0824"
   },
