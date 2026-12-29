@@ -20,9 +20,10 @@ checkouts:
 
 ``--ledger-facts`` is the Chronicle feed that ``us/chronicle_feed.json``
 pins; the script refuses another. The worker gets every target spec the
-national release compiles from it, with the default target settings. The
-report lists the specs whose household column the synthetic households do
-not produce. Without ``--ledger-facts`` the worker gets no target spec, and
+national release compiles from it, with the default target settings, apart
+from the humanitarian immigration stock specs, which read columns synthetic
+households don't have. The report lists those, and the specs whose household
+column the synthetic households do not produce. Without ``--ledger-facts`` the worker gets no target spec, and
 the base pass computes only the columns it computes for every build
 (household ``income_tax`` and ``state_income_tax``).
 
@@ -346,9 +347,16 @@ def _load_release_tool(checkout: Path):
     return module
 
 
-def _national_target_specs(builder, ledger_facts: Path) -> tuple:
+def _national_target_specs(builder, ledger_facts: Path) -> tuple[tuple, list[str]]:
     """The target specs the national release compiles from ``ledger_facts``,
-    with the release's default target settings."""
+    with the release's default target settings, that synthetic households can
+    be compiled for, and the measures of those they cannot.
+
+    The release adds the humanitarian immigration stock specs to the
+    registry's; they read the immigration stage's output columns
+    (``immigration_status_str``, ``ssn_card_type``), which synthetic
+    households don't have, so they are left out.
+    """
 
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
     from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
@@ -371,10 +379,13 @@ def _national_target_specs(builder, ledger_facts: Path) -> tuple:
         age_targets=True,
     )
     registry, _ = builder.apply_us_medicaid_enrollment_substitutions(registry)
-    return (
-        *registry.specs,
-        *builder._humanitarian_immigration_stock_specs(time_period=builder.PERIOD),
+    left_out = sorted(
+        spec.measure
+        for spec in builder._humanitarian_immigration_stock_specs(
+            time_period=builder.PERIOD
+        )
     )
+    return tuple(registry.specs), left_out
 
 
 def _cpu_seconds_of(
@@ -581,8 +592,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         household_position_batches,
     )
 
-    target_specs = (
-        ()
+    target_specs, target_specs_left_out = (
+        ((), [])
         if args.ledger_facts is None
         else _national_target_specs(builder, args.ledger_facts)
     )
@@ -640,6 +651,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             if args.ledger_facts is None
             else str(args.ledger_facts),
             "target_specs": len(target_specs),
+            "target_specs_left_out": target_specs_left_out,
             "target_specs_without_a_column": sorted(
                 spec.measure
                 for spec in target_specs
@@ -675,7 +687,8 @@ def _print_report(result: Mapping[str, Any]) -> None:
         f"in {result['batches']} batches of up to {result['batch_size']:,}; "
         f"{result['target_specs']:,} target specs, "
         f"{len(result['target_specs_without_a_column']):,} of them without a "
-        "household column; "
+        "household column, and "
+        f"{len(result['target_specs_left_out']):,} left out; "
         f"{len(result['units'])} pool units."
     )
     for batch, base in enumerate(result["base_cpu_seconds"]):
