@@ -16,6 +16,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 import microcosm.frame.transport as transport_module
+from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES, stored_tables
 from microcosm.frame.concepts import (
     US_PENSION_RANKED_RECORDS,
     US_PENSION_RECORD_DOMAIN,
@@ -301,18 +302,10 @@ def test_the_older_versions_never_read_the_raw_answers(tmp_path, version):
     )
 
 
-SPLIT = [
-    "social_security_retirement",
-    "social_security_disability",
-    "social_security_survivors",
-    "social_security_dependents",
-]
-
-
 def _split_tables(first: float = 900.0) -> dict[str, pd.DataFrame]:
     """The synthetic donor with the US build's four split amounts."""
     tables = _tables()
-    for step, column in enumerate(SPLIT):
+    for step, column in enumerate(REPORTED_SOCIAL_SECURITY_NAMES):
         tables["person"][column] = [first + step, 0.0, 0.0, 300.0, 700.0, 50.0]
     return tables
 
@@ -337,11 +330,14 @@ def decoder(monkeypatch):
     return spy
 
 
-def test_no_split_amount_reaches_version_5s_donor_table(tmp_path, decoder):
-    donor = _read(tmp_path, _split_tables())
+@pytest.mark.parametrize("reported", [False, True], ids=["build", "reported"])
+def test_no_split_amount_reaches_version_5s_donor_table(tmp_path, decoder, reported):
+    tables = _split_tables()
+    donor = _read(tmp_path, stored_tables(tables) if reported else tables)
     (person,), (decoded,) = decoder.person, decoder.decoded
     # Neither what the mapping is given, nor the table it makes, nor the bank.
-    assert not set(SPLIT) & set(person)
+    assert set(REPORTED_SOCIAL_SECURITY_NAMES).isdisjoint(person)
+    assert set(REPORTED_SOCIAL_SECURITY_NAMES.values()).isdisjoint(person)
     assert "SS_VAL" in person
     assert "public_pension_income" not in decoded
     assert "public_pension_income" not in donor.tables["person"]
@@ -362,9 +358,12 @@ def test_version_5_reads_the_same_donor_with_and_without_the_split(tmp_path):
 
 
 @pytest.mark.parametrize("version", [None, 1, 2, 3, 4])
-def test_every_other_reading_decodes_the_split_as_before(tmp_path, decoder, version):
+@pytest.mark.parametrize("reported", [False, True], ids=["build", "reported"])
+def test_every_other_reading_decodes_the_split_as_before(
+    tmp_path, decoder, version, reported
+):
     tables = _split_tables()
-    donor = _read(tmp_path, tables, version)
+    donor = _read(tmp_path, stored_tables(tables) if reported else tables, version)
     (person,) = decoder.person
     assert person == list(tables["person"])
     amounts = dict(
@@ -375,7 +374,11 @@ def test_every_other_reading_decodes_the_split_as_before(tmp_path, decoder, vers
         )
     )
     assert amounts == dict(
-        zip(tables["person"]["person_id"], tables["person"][SPLIT[0]], strict=True)
+        zip(
+            tables["person"]["person_id"],
+            tables["person"]["social_security_retirement"],
+            strict=True,
+        )
     )
 
 

@@ -28,6 +28,7 @@ from microcosm.frame.concepts import (
     RENTED_TENURES,
     SEX_DOMAIN,
     TENURE_DOMAIN,
+    US_PENSION_FIRST_AGE,
     US_PENSION_RANKED_RECORDS,
     US_PENSION_RECORD_DOMAIN,
     Concept,
@@ -133,10 +134,15 @@ def concept_frames(
             enrollment = draw(st.sampled_from(ENROLLMENT_DOMAIN))
             weeks = draw(st.integers(0, 53))
             pension_record = draw(st.sampled_from(US_PENSION_RECORD_DOMAIN))
+            age = draw(st.integers(0, 130))
+            ranked = (
+                age >= US_PENSION_FIRST_AGE
+                and pension_record in US_PENSION_RANKED_RECORDS
+            )
             row: dict[str, object] = {
                 "person_id": person_id,
                 "person_household_id": household_id,
-                "age": draw(st.integers(0, 130)),
+                "age": age,
                 "sex": draw(st.sampled_from(SEX_DOMAIN)),
                 "legal_marital_status": draw(st.sampled_from(MARITAL_STATUS_DOMAIN)),
                 "partner_person_id": partner.get(person_id),
@@ -152,9 +158,9 @@ def concept_frames(
                 ),
                 "us_pension_record": pension_record,
                 "us_pension_rank": draw(
-                    st.floats(min_value=0.0, max_value=1.0, allow_nan=False)
+                    st.floats(min_value=0.0, max_value=1.0, exclude_min=True)
                 )
-                if pension_record in US_PENSION_RANKED_RECORDS
+                if ranked
                 else 0.0,
                 "has_disability": draw(st.booleans()),
                 "educational_attainment": draw(st.sampled_from(ATTAINMENT_DOMAIN)),

@@ -26,6 +26,7 @@ from microcosm.frame.concepts import (
     RENTED_TENURES,
     SOURCE_HOUSEHOLD_ID_COLUMN,
     TENURE_DOMAIN,
+    US_PENSION_FIRST_AGE,
     US_PENSION_RANKED_RECORDS,
     US_PENSION_RECORD_DOMAIN,
     ContentBasis,
@@ -1171,22 +1172,12 @@ _US_PENSION_REASONS = (
     ("dependent", (4, 6, 7)),
     ("no_reason", (8,)),
 )
-#: The US build's split of Social Security into four amounts. The mapping
-#: decodes the first as ``public_pension_income``. Version 5 takes all four out
-#: of the table that it decodes; every other version decodes them as before.
-_US_PENSION_SPLIT_COLUMNS = (
-    "social_security_retirement",
-    "social_security_disability",
-    "social_security_survivors",
-    "social_security_dependents",
-)
 #: The columns that say which survey person a row is a copy of.
 _SOURCE_PERSON_COLUMNS = ("source_year", "source_household_id", "source_person_id")
 #: The donor column that decodes to ``sex``. A rank is within one sex.
 _SEX_SOURCE = "is_female"
-#: The first age ranked, the width of an age band in years, and the age from
-#: which everyone is in one band.
-_US_PENSION_FIRST_AGE, _US_PENSION_BAND, _US_PENSION_LAST_BAND = 60, 5, 85
+#: The width of an age band in years and the age from which all share a band.
+_US_PENSION_BAND, _US_PENSION_LAST_BAND = 5, 85
 #: What a count says when the donor lacks the column it needs.
 _NOT_MEASURED = "not_measured"
 #: The raw columns the profile reads, by donor table.
@@ -1481,7 +1472,7 @@ def _us_pension_ranks(
     """
     record, amounts, years = staged["record"], staged["amounts"], staged["years"]
     ranked = np.isin(record, US_PENSION_RANKED_RECORDS)
-    old_enough = ages >= _US_PENSION_FIRST_AGE
+    old_enough = ages >= US_PENSION_FIRST_AGE
     bands = np.where(
         old_enough, np.minimum(ages, _US_PENSION_LAST_BAND) // _US_PENSION_BAND, 0
     )
@@ -1531,7 +1522,7 @@ def _us_pension_ranks(
     return ranks, {
         "source_column": _US_PENSION_AMOUNT_SOURCE,
         "ranked_records": list(US_PENSION_RANKED_RECORDS),
-        "first_age": _US_PENSION_FIRST_AGE,
+        "first_age": US_PENSION_FIRST_AGE,
         "ranked_by_source_year": _by_source_year(years, ranked),
         "groups": len(sizes),
         "smallest_group": int(sizes.min()) if len(sizes) else 0,
@@ -2274,7 +2265,10 @@ def read_populace_us_donor(
     # A US release stores the four Social Security amounts under their
     # ``_reported`` names; the donor steps and the concept mapping read the
     # build names (``microcosm.data.us_stored_names``).
-    from microcosm.data.us_stored_names import build_tables
+    from microcosm.data.us_stored_names import (
+        REPORTED_SOCIAL_SECURITY_NAMES,
+        build_tables,
+    )
 
     with pd.HDFStore(path, mode="r") as store:
         raw = build_tables(
@@ -2292,8 +2286,10 @@ def read_populace_us_donor(
         else _stage_donor_profile(profile, raw["person"], raw["household"], spm_unit)
     )
     if profile is not None and (profile.name, profile.version) in _US_PENSION_PROFILES:
+        # Remove all four amounts before the mapping can decode the retirement
+        # split as ``public_pension_income``. The keys are the build names.
         raw["person"] = raw["person"].drop(
-            columns=list(_US_PENSION_SPLIT_COLUMNS), errors="ignore"
+            columns=list(REPORTED_SOCIAL_SECURITY_NAMES), errors="ignore"
         )
     tables = POLICYENGINE_US_CONCEPT_MAPPING.decode(raw)
     del raw, spm_unit

@@ -662,9 +662,29 @@ class TestFrameValidation:
         row = _person_row(tables)
         person.loc[row, "us_pension_record"] = record
         person.loc[row, "us_pension_rank"] = rank
-        wrong = rank > 0 and record in ("none", "dependent")
+        ranked = person.loc[row, "age"] >= 60 and record not in ("none", "dependent")
+        wrong = (rank > 0) != ranked
         found = _violations(tables)
         assert found == ({("us_pension_rank", "inconsistent")} if wrong else set())
+
+    def test_pension_rank_needs_age_and_record_to_qualify(self) -> None:
+        tables = _two_person_frame()
+        person = tables["person"]
+        person["age"] = [59, 65]
+        person["us_pension_record"] = ["survivor", "retirement"]
+        person["us_pension_rank"] = [0.5, 0.0]
+        (violation,) = validate_concept_tables(tables)
+        assert (violation.column, violation.code, violation.rows) == (
+            "us_pension_rank",
+            "inconsistent",
+            2,
+        )
+        person["age"] = [60, 59]
+        assert validate_concept_tables(tables) == ()
+        del person["age"]
+        assert validate_concept_tables(tables) == ()
+        person["us_pension_record"] = ["dependent", "retirement"]
+        assert _violations(tables) == {("us_pension_rank", "inconsistent")}
 
     def test_wrong_dtypes_are_caught(self) -> None:
         tables = _two_person_frame()

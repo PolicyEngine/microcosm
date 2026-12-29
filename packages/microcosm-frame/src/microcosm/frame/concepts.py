@@ -92,6 +92,7 @@ __all__ = [
     "SEX_DOMAIN",
     "SOURCE_HOUSEHOLD_ID_COLUMN",
     "TENURE_DOMAIN",
+    "US_PENSION_FIRST_AGE",
     "US_PENSION_RANKED_RECORDS",
     "US_PENSION_RECORD_DOMAIN",
     "AlignmentRelation",
@@ -866,7 +867,8 @@ US_PENSION_RECORD_DOMAIN: tuple[str, ...] = (
     "no_reason",
 )
 
-#: The records that a US Social Security rank covers.
+#: The first age and records that a US Social Security rank covers.
+US_PENSION_FIRST_AGE = 60
 US_PENSION_RANKED_RECORDS: tuple[str, ...] = ("retirement", "survivor", "no_reason")
 
 SEX_DOMAIN: tuple[str, ...] = ("female", "male")
@@ -1548,8 +1550,8 @@ def validate_concept_tables(
     The consistency rules the definitions state are checked across concepts:
     full-time enrollment needs an enrollment, weekly hours and weeks worked
     are zero together, only renters pay rent, only owners with a mortgage
-    pay mortgage interest or principal, and only a US Social Security record
-    that is ranked has a rank above zero. Columns the schema does not
+    pay mortgage interest or principal, and a US Social Security rank is
+    positive exactly when age and record qualify. Columns the schema does not
     describe are extensions and pass unchecked.
 
     Returns:
@@ -1636,13 +1638,22 @@ def _check_consistency(
         )
     if usable("person", person, "us_pension_record", "us_pension_rank"):
         record = person["us_pension_record"].astype(object)
+        rank = person["us_pension_rank"]
+        ranked = record.isin(US_PENSION_RANKED_RECORDS).to_numpy()
+        has_rank = positive(rank)
+        wrong = has_rank & ~ranked
+        if usable("person", person, "age"):
+            age = person["age"]
+            old_enough = age.ge(US_PENSION_FIRST_AGE).to_numpy(
+                dtype=bool, na_value=False
+            )
+            wrong |= ranked & age.notna().to_numpy() & (old_enough != has_rank)
         add(
             "person",
             "us_pension_rank",
-            positive(person["us_pension_rank"])
-            & record.notna().to_numpy()
-            & ~record.isin(US_PENSION_RANKED_RECORDS).to_numpy(),
-            "Only a ranked record has a rank above zero.",
+            wrong & (record.notna() & rank.notna()).to_numpy(),
+            "A rank is positive exactly for ranked records from age "
+            f"{US_PENSION_FIRST_AGE}.",
         )
     if usable("household", household, "tenure"):
         tenure = household["tenure"].astype(object)

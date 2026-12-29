@@ -625,6 +625,12 @@ def _receipt_off(documents):
         (_an_empty_constant, r"wait for .*json: \['tail_exponent'\]"),
         (_version(4), "only donor profile version 5 writes.*is version 4"),
         (_version(6), "only donor profile version 5 writes.*is version 6"),
+        (_version(5.0), r"only donor profile version 5 writes.*is version 5\.0"),
+        (_version(True), "only donor profile version 5 writes.*is version True"),
+        (
+            lambda docs: docs["donor_profile"].update(profile="another"),
+            "needs donor profile 'populace-us-cps-asec', got 'another'",
+        ),
         (_jobs_off, "needs the pay step and the job step"),
         (_receipt_off, "72 rate rows must be active too"),
     ],
@@ -1123,6 +1129,19 @@ def test_no_concept_has_a_pension_column_name():
 @pytest.fixture(scope="module")
 def composed(made):
     return {amounts: on.compose(*made[amounts]) for amounts in (False, True)}
+
+
+@pytest.mark.parametrize("amounts", [False, True])
+def test_create_selects_the_pension_profile(made, composed, amounts):
+    create = composed[amounts].node("be.create")
+    profile = json.loads(create.params["donor_profile"])
+    assert profile == made[amounts][0]["donor_profile"]
+    assert profile["version"] == 5
+    columns = {
+        item.column: item.dtype for item in create.outputs if item.entity == "person"
+    }
+    assert columns["us_pension_record"] == "string"
+    assert columns["us_pension_rank"] == "float64"
 
 
 @pytest.mark.parametrize("amounts", [False, True])

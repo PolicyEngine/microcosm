@@ -22,6 +22,7 @@ from microcosm.build.transport.evidence_contract import EvidenceDocument
 from microcosm.build.transport.gate_bindings import _support
 from microcosm.graph import Graph, Node, Owned, Slice, StructuralDelta
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build import be_pensions_on as on
 from test_support.microcosm_build.transport_composed import (
     PERIOD,
     _node,
@@ -30,6 +31,7 @@ from test_support.microcosm_build.transport_composed import (
     make_composed_fixture,
     toy_extension,
 )
+from tools import build_be_transport_graph as builder
 
 RECORD, RANK = "us_pension_record", "us_pension_rank"
 RANK_ONLY = (RECORD, RANK)
@@ -316,6 +318,157 @@ def test_no_known_way_leads_to_a_rule_a_target_or_a_gate(toy, way):
     assert REFUSAL not in _composition_error(toy, spec)
 
 
+# --- A rank under another name -------------------------------------------------
+
+
+@pytest.fixture
+def receipt_only(monkeypatch, tmp_path):
+    """Edit the local graph after the Belgian builder has checked its readers."""
+    changed = on.turn_pensions_on(monkeypatch, tmp_path)
+    made = builder.documents()
+    nodes = {row["id"]: row for row in made["transport_graph.json"]["nodes"]}
+    return changed, made, nodes
+
+
+def test_a_tax_rate_cannot_copy_the_rank(receipt_only):
+    changed, made, nodes = receipt_only
+    rates = _also_reads(nodes["be.work.rates"], RANK)
+    declaration = json.loads(rates["params"]["declaration"])
+    name = builder.COMMUNAL_RATE
+    (rate,) = (row for row in declaration["columns"] if row["column"] == name)
+    rate["expression"] = ["column", RANK]
+    rates["params"]["declaration"] = _text(declaration)
+    with pytest.raises(ValueError) as error:
+        on.compose(changed, made)
+    message = str(error.value)
+    assert name in message and rates["id"] in message
+    assert "be.rules.individual_income_tax" in message
+
+
+def test_export_cannot_read_the_order_before_the_map(receipt_only):
+    changed, made, nodes = receipt_only
+    _also_reads(nodes["be.export.prepare"], builder.PENSION_ORDER)
+    with pytest.raises(ValueError) as error:
+        on.compose(changed, made)
+    message = str(error.value)
+    assert "be.export.prepare" in message and "be.pensions.order" in message
+    assert builder.PENSION_ORDER in message
+
+
+def _copy(name, population, source, column):
+    return _node(
+        name,
+        "transport.group_columns@1",
+        population=population,
+        inputs=[_slice("person", [source]), _slice("household", ["rent"])],
+        outputs=[_owned("person", column, "float64")],
+        params={
+            "group": "household",
+            "declaration": _columns_text(column, ["column", source]),
+        },
+    )
+
+
+def _order(toy):
+    spec = copy.deepcopy(toy.spec)
+    _rows(spec).append(_copy("nz.test.order", "nz.open", RANK, "toy_order"))
+    return spec
+
+
+def test_a_copy_of_a_copy_cannot_supply_a_mask(toy):
+    spec = _order(toy)
+    _rows(spec).append(_copy("nz.test.copy", "nz.as", "toy_order", "toy_copy"))
+    # No slice names the copy. Only the resolved counterfactual parameter does.
+    _way_mask(spec, "toy_copy")
+    message = _composition_error(toy, spec)
+    assert "nz.test.what_if" in message and "nz.test.copy" in message
+    assert "toy_copy" in message
+
+
+def test_a_target_cannot_name_a_rank_in_its_references(toy):
+    spec = _order(toy)
+    _way_target(spec, "toy_order")
+    message = _composition_error(toy, spec)
+    assert "nz.targets.compile" in message and "nz.test.order" in message
+    assert "toy_order" in message
+
+
+def test_an_extension_cannot_copy_the_order(toy):
+    def extension(spec, config, skeleton):
+        return (
+            Node(
+                "nz.test.copy",
+                "transport.group_columns@1",
+                population="nz.as",
+                inputs=(Slice("person", ("toy_order",)),),
+                outputs=(Owned("person", "toy_copy", "float64"),),
+                params={
+                    "group": "household",
+                    "declaration": _columns_text("toy_copy", ["column", "toy_order"]),
+                },
+            ),
+        )
+
+    config = replace(toy.config, extensions=(extension,))
+    with pytest.raises(ValueError, match="nz.test.copy.*toy_order.*nz.test.order"):
+        compose.compose_transport_graph(_order(toy), config)
+
+
+def test_an_ordered_choice_can_use_the_order_and_pass_on_its_flag(toy):
+    spec = _order(toy)
+    assignment = {
+        "eligible": [{"column": "toy_order", "operator": "gt", "value": 0}],
+        "outputs": {"flag": FLAG},
+    }
+    _rows(spec).append(
+        _node(
+            "nz.test.choose",
+            "takeup.assign_ordered@1",
+            population="nz.open",
+            inputs=[_slice("person", ["toy_order"])],
+            outputs=[_owned("person", FLAG, "bool")],
+            params={"assignment": _text(assignment)},
+        )
+    )
+    _way_rules_slice(spec, FLAG)
+    compose.compose_transport_graph(spec, toy.config)
+
+
+def _mapped_order(toy, version=1):
+    spec = _order(toy)
+    mapping = copy.deepcopy(_row(spec, "nz.transport.qmap.employment_income"))
+    mapping.update(
+        id="nz.test.map",
+        kernel=f"transport.quantile_map@{version}",
+        population="nz.as",
+        inputs=[_slice("person", ["toy_order"])],
+        outputs=[_owned("person", "toy_order", "float64", rewrite=True)],
+    )
+    mapping["params"]["column"] = "toy_order"
+    _rows(spec).append(mapping)
+    return spec
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_a_quantile_map_can_rewrite_the_order(toy, version):
+    compose.compose_transport_graph(_mapped_order(toy, version), toy.config)
+
+
+def test_a_rule_can_read_the_euros_after_the_map(toy):
+    spec = _mapped_order(toy)
+    _way_override(spec, "toy_order")
+    _also_reads(_row(spec, "nz.test.what_if"), "toy_order")
+    compose.compose_transport_graph(spec, toy.config)
+
+
+def test_a_gate_on_another_branch_still_reads_the_rank(toy):
+    spec = _mapped_order(toy)
+    _way_gate(spec, "toy_order")
+    message = _composition_error(toy, spec)
+    assert "nz.gates.terminal" in message and "nz.test.order" in message
+    assert "toy_order" in message
+
+
 # --- What is searched ----------------------------------------------------------
 
 
@@ -534,9 +687,17 @@ def _with_flag(toy, *reads):
 
 
 def _flag_row(toy, *reads):
-    graph = compose.compose_transport_graph(_with_flag(toy, *reads), toy.config)
-    roster = json.loads(graph.node("nz.package").params["support_roster"])["columns"]
-    (row,) = (row for row in roster if row["column"] == FLAG)
+    spec = _with_flag(toy, *reads)
+    if RANK in reads:
+        # The rank-derived flag is refused before the gate can run. Check the
+        # roster itself still marks that source as uncovered.
+        message = _composition_error(toy, spec)
+        assert "nz.gates.terminal" in message and "nz.test.flag" in message
+        roster = compose._support_roster(spec)
+    else:
+        graph = compose.compose_transport_graph(spec, toy.config)
+        roster = json.loads(graph.node("nz.package").params["support_roster"])
+    (row,) = (row for row in roster["columns"] if row["column"] == FLAG)
     return row
 
 

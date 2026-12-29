@@ -637,8 +637,8 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   Under either value the reader refuses a blank, any other negative, a value
   over 52, a fraction, and a `PEMLR` code outside 0 to 7.
 
-  CREATE's receipt gains two entries under `donor_profile`, only under
-  version 4 and all by source year. `weeks_looking_for_work` counts the raw
+  Versions 4 and 5 both write two job-search entries under `donor_profile`
+  in CREATE's receipt, by source year. `weeks_looking_for_work` counts the raw
   codes -1, 0 and above 0 separately, and the persons with positive weeks and
   zero usual hours. `labour_force_status` counts each status. The usual hours
   are raw `HRSWK`, which feeds two counts and never refuses a donor. One is
@@ -702,25 +702,36 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   column as a knob's value. All four engine mappings list both concepts as
   unmapped, with a reason.
 
-  Other ways lead to a rule, a target or a gate: a counterfactual's override, its
-  mask, an output coefficient, a relation's inputs or its role column. So
-  composition doesn't list what is forbidden. It collects every mention of either
-  column in the spec's resources and in the composed graph, also inside JSON
-  text, and refuses each one outside these places:
+  A counterfactual's override or mask, an output coefficient or a relation
+  could also bring a rank to a rule, a target or a gate. Composition checks
+  every mention of either concept in the spec and composed graph, including
+  JSON text. It reports the path of each mention outside the following uses.
 
-  - the outputs of the CREATE node;
-  - on a node that the country's own graph declares, never on an extension's: the
-    input slices and one part of the parameters of three kernels. These are an
-    expression of `transport.group_columns@1`, the predicates and their input
-    domains of `takeup.assign_ordered@1`, and the `record` of Belgium's
-    `pensions.boundary@1`;
-  - the `unmapped` entries of the concept mapping, and the sources that
-    composition itself writes into the support roster.
+  - CREATE declares the two outputs.
+  - The country's own nodes may slice the columns for group expressions
+    (`transport.group_columns@1`) and ordered predicates and their input
+    domains (`takeup.assign_ordered@1`). A quantile map may read and rewrite
+    the rank. Belgium's `pensions.boundary@1` reads the record in `record`.
+  - The concept mapping lists both under `unmapped`. Composition may list
+    them as sources in the support roster.
 
-  The refusal gives the path of each mention. A new field or parameter is refused
-  until somebody adds its place. Composition can't see a copy under another name
-  that an allowed node makes, such as a flag or an order. The country's builder
-  must say who may read those.
+  Composition also follows the rank through group expressions. Each output
+  whose expression reads the rank or a copy is itself a rank column, even a
+  boolean flag. Composition checks slices and resolved parameters against the
+  writer in the reader's population. It names the reader, column and writer
+  when it refuses a copy. The country's own group expressions, ordered
+  choices and `transport.quantile_map@1`, `@2` and `@3` may read copies.
+  The one other reader is Belgium's amount boundary, which reads the flag
+  `pension_order_is_us` in `order_is_us`. An extension cannot read the rank
+  or its copies.
+
+  The choice's flags and classes, random draws and classes made from draws
+  carry no rank. Belgium's map rewrites `pension_standin_order` with euros,
+  so the amount boundary can read those euros. A branch without the map
+  still sees a rank under that name. Composition deliberately leaves copies
+  of `us_pension_record` to the country builder because a rule may read a
+  flag for having a pension by record. The check cannot see names constructed
+  inside kernel code or values in runtime sources and artifacts.
 
   No producer gives evidence for a rank-only column yet. So the support roster
   classes both concepts `uncovered` and never `copied`, and a column derived from
@@ -756,14 +767,15 @@ These hold for every input and are tested (Hypothesis properties unless noted):
 
   The schema goes to version 5 and its digest changes, so both transport graphs
   carry a new `concept_schema_sha256`, and CREATE and every node after it re-key.
-  The same 18 shared kernels move as when version 4 landed, and for the same
-  reason: they hash the reader's module, the schema's, the mapping's, the
-  closure's or the US mapping's. No US or UK kernel hashes one of the five. US
-  digests that aren't kernel hashes move: the primary-QRF worker's import digest,
-  the environment code digest and the worker identity that contain it, the frame
-  sources that the static aging build records, and `builder_code_identity`, which
-  hashes every source and JSON file of all packages. So a US support build can't
-  resume across this change. No kernel hashes `transport/compose.py`.
+  The implementation hashes of 19 shared kernels move. The 18 listed for
+  version 4 hash the reader, schema, mapping, closure or US mapping modules.
+  `takeup.draw@1` also hashes the schema module. No US or UK kernel hashes
+  one of the five. Other US digests move, including the primary-QRF worker's
+  import digest, the environment code digest and the worker identity that
+  contain it, the frame sources that the static aging build records, and
+  `builder_code_identity`, which hashes every source and JSON file of all
+  packages. So a US support build can't resume across this change. No kernel
+  hashes `transport/compose.py`.
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
   from the concept pointers. Belgium's 39 `person_role` bindings on `Child`

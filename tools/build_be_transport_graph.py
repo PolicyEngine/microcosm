@@ -43,6 +43,7 @@ from microcosm.frame.concepts import (
     concept,
     concept_schema_sha256,
 )
+from microcosm.frame.transport import _ASEC_PROFILE_NAME
 from microcosm.graph.canonical import canonical_json
 from tools.build_be_additional_tax_rates import communal_rates, regional_rate
 from tools.generate_be_target_references import (
@@ -2170,11 +2171,17 @@ def pension_amounts_released(
 
 def check_pension_profile(profile):
     """Refuse a donor profile that writes no US pension record or rank."""
-    if profile["version"] != PENSION_PROFILE_VERSION:
+    name, version = profile.get("profile"), profile.get("version")
+    if name != _ASEC_PROFILE_NAME:
+        raise ValueError(
+            f"The pension step needs donor profile {_ASEC_PROFILE_NAME!r}, "
+            f"got {name!r}."
+        )
+    if type(version) is not int or version != PENSION_PROFILE_VERSION:
         raise ValueError(
             f"The pension step reads {PENSION_RECORD} and {PENSION_RANK}, which only "
             f"donor profile version {PENSION_PROFILE_VERSION} writes. "
-            f"donor_profile.json is version {profile['version']}."
+            f"donor_profile.json is version {version!r}."
         )
 
 

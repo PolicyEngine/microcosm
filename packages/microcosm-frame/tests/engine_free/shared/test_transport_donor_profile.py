@@ -116,8 +116,8 @@ def _document(donor_sha256: str, *, version=VERSION, **choices) -> dict:
         "donor_sha256": donor_sha256,
         "choices": {
             **CHOICES,
-            **(SCHOOL_CHOICES if version in (2, 4) else {}),
-            **(WEEKS_CHOICES if version == 4 else {}),
+            **(SCHOOL_CHOICES if version in (2, 4, 5) else {}),
+            **(WEEKS_CHOICES if version in (4, 5) else {}),
             **choices,
         },
     }
@@ -189,6 +189,11 @@ def test_the_value_sets_live_in_one_place_and_name_the_donor_family():
     }
     # Every tenure a choice can write is a schema tenure.
     assert set(OFFERED["assisted_renter_tenure"]) <= set(TENURE_DOMAIN)
+
+
+def test_version_5_document_includes_the_school_and_job_search_choices():
+    profile = _profile("a" * 64, version=5)
+    assert dict(profile.choices) == {**CHOICES, **SCHOOL_CHOICES, **WEEKS_CHOICES}
 
 
 def test_the_document_parses_once_into_its_canonical_text_and_digest():
