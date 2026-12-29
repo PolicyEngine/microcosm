@@ -157,7 +157,16 @@ elif command == "build_us_acs_local_release.py":
         manifest = {"release": settings["local_release"], "build": settings["local_build"]}
         (release_dir / "release_manifest.json").write_text(json.dumps(manifest))
 elif command == "microcosm-verify-release-build":
-    report = settings["reports"][build_of(arguments[0])]
+    build = build_of(arguments[0])
+    if build in settings["verify_without_report"]:
+        # As with_hf_token.sh exits when it cannot read the token.
+        sys.exit(1)
+    report = settings["reports"][build]
+    if option("--checks") == "promotion=skip":
+        skipped = {"mode": "skip", "verdict": "skipped", "entries": 3,
+                   "blocking": [], "waived": []}
+        report = {**report, "verdict": "failed",
+                  "groups": {**report["groups"], "promotion": skipped}}
     (Path(arguments[0]) / "verification_report.json").write_text(json.dumps(report))
     sys.exit(0 if report["verdict"] == "passed" else 1)
 elif command == "microcosm-stage-release-build":
@@ -166,7 +175,8 @@ elif command == "microcosm-publish-release-build":
     build = build_of(arguments[0])
     if build in settings["failing_uploads"]:
         sys.exit(f"the fixture fails the upload of {build}")
-    report = settings["reports"][build]
+    # The report the folder holds, as the publisher reads it.
+    report = json.loads((Path(arguments[0]) / "verification_report.json").read_text())
     current = (
         report["groups"]["promotion"]["verdict"] == "passed"
         or build in settings["made_current_builds"]
@@ -262,6 +272,8 @@ def _local_area_run(
     failing_uploads: tuple[str, ...] = (),
     staging_args: str = "--period 2024 --seed 0",
     release_args: str = _LOCAL_RELEASE_ARGS,
+    promotion_checks: str = "enforce",
+    verify_without_report: tuple[str, ...] = (),
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the end of the sparse release (tracker task 3.1 ·
     5) to its end, with the driver's own stage commands, token wrapper and
@@ -277,7 +289,13 @@ def _local_area_run(
     ``failing_uploads`` the builds whose fake upload exits 1.
     ``staging_args`` and ``release_args`` are LOCAL_STAGING_ARGS and
     LOCAL_RELEASE_ARGS. ``run_stage`` keeps a stage whose supervisor result
-    (``RESULT.json``) accepts it, as the driver's does. Returns the run, its run root and this run's calls in
+    (``RESULT.json``) accepts it, as the driver's does. ``promotion_checks``
+    is the promotion mode, which the fake verification follows, and
+    ``verify_without_report`` the builds whose fake verification exits 1
+    with no report, as the token wrapper does when it cannot read the token.
+    The fake upload reads the report the release folder holds. A build
+    verified again stages under ``<build>-v-fixture``, the fixture's
+    verification run ID. Returns the run, its run root and this run's calls in
     order."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index("REL_RELEASE=microcosm-us-2024-national\n")
@@ -338,6 +356,7 @@ def _local_area_run(
                 "failing_steps": list(failing_steps),
                 "made_current_builds": list(made_current_builds),
                 "failing_uploads": list(failing_uploads),
+                "verify_without_report": list(verify_without_report),
             }
         )
     )
@@ -369,7 +388,7 @@ def _local_area_run(
         "DENSE_BUILD_FAILED_GATES": "1" if dense_release_returncode == 3 else "0",
         "DENSE_DRY_RUN": "not run",
         "ROUTE_A_BUILD_CHECKS": "enforce",
-        "ROUTE_A_PROMOTION_CHECKS": "enforce",
+        "ROUTE_A_PROMOTION_CHECKS": promotion_checks,
         "ROUTE_A_STAGING": staging,
         "REFERENCE_BUILD": "",
         "LOG": str(run_root / "route_a.log"),
@@ -443,6 +462,9 @@ def _local_area_run(
         'release_upload_state() { cat "$ROUTE_A_FAKE_FIXTURE/hub-$1.txt" '
         "2>/dev/null || echo '0 0'; }\n"
         'upload_state() { release_upload_state "$1" "$REL_RELEASE"; }\n'
+        # The run ID microcosm-stage-release-build names a verified folder by,
+        # which reads a report the fixture's folders do not list.
+        'verification_run_id() { echo "$(release_folder_build "$1")-v-fixture"; }\n'
     )
     script += functions + source[start:]
     (run / "stages-run.txt").unlink(missing_ok=True)
@@ -1829,3 +1851,85 @@ def test_a_run_whose_checks_are_skipped_needs_no_ladder(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stdout.decode() + result.stderr.decode()
     assert b"SETTINGS_READ" in result.stdout
+
+
+@pytest.mark.parametrize("change", ["promotion", "part file"])
+def test_a_rerun_with_other_verification_inputs_verifies_again(
+    tmp_path: Path, change: str
+) -> None:
+    """A local-verify kept from an earlier run is run again when the
+    promotion mode or the part file it reads changed, and the new report is
+    staged under its verification's own run ID, since the package's run
+    holds the earlier report's bundle. With promotion skipped, the build is
+    uploaded and not made current: exit 5 (Vahid's review of #2422)."""
+    first, root, _ = _local_area_run(tmp_path, failing_uploads=(_LOCAL_BUILD,))
+    assert first.returncode == 1, _output(first)
+    run = root / "run-abc"
+    first_run_id = _hand_off(root)["local_area"]["staged_run_id"]
+    if change == "promotion":
+        again, root, calls = _local_area_run(tmp_path, promotion_checks="skip")
+    else:
+        (run / "local" / "checkpoints" / "check_results.json").write_text(
+            '{"changed": true}'
+        )
+        again, root, calls = _local_area_run(tmp_path)
+    assert _stages(root) == ["local-verify", "local-stage-bundle", "local-upload"]
+    [verify] = _calls_of(calls, "microcosm-verify-release-build")
+    [stage] = _calls_of(calls, "microcosm-stage-release-build")
+    assert _option(stage["argv"], "--run-id") == f"{_LOCAL_BUILD}-v-fixture"
+    assert _option(stage["argv"], "--run-id") != first_run_id
+    local_area = _hand_off(root)["local_area"]
+    assert local_area["staged_run_id"] == f"{_LOCAL_BUILD}-v-fixture"
+    assert local_area["uploaded"] is True
+    if change == "promotion":
+        assert _option(verify["argv"], "--checks") == "promotion=skip"
+        assert local_area["made_current"] is False
+        assert again.returncode == 5, _output(again)
+    else:
+        assert local_area["made_current"] is True
+        assert again.returncode == 0, _output(again)
+    assert "verifies again" in _output(again)
+    # A third run with the same inputs keeps every stage, and reads the run
+    # the build was staged under.
+    third, root, calls = _local_area_run(
+        tmp_path, promotion_checks="skip" if change == "promotion" else "enforce"
+    )
+    assert _stages(root) == []
+    assert _hand_off(root)["local_area"]["staged_run_id"] == f"{_LOCAL_BUILD}-v-fixture"
+
+
+def test_a_build_uploaded_on_its_report_is_not_verified_again(tmp_path: Path) -> None:
+    """A local-area build already uploaded on its report stops a rerun with
+    another promotion mode: the upload read the earlier report (Vahid's
+    review of #2422)."""
+    first, root, _ = _local_area_run(tmp_path)
+    assert first.returncode == 0, _output(first)
+    again, root, calls = _local_area_run(tmp_path, promotion_checks="skip")
+    assert again.returncode == 1, _output(again)
+    failed = (root / "ROUTE_A_FAILED").read_text()
+    assert "local-upload already uploaded" in failed
+    assert "promotion=enforce" in failed and "promotion=skip" in failed
+    assert not _calls_of(calls, "microcosm-verify-release-build")
+
+
+@pytest.mark.parametrize(
+    ("build", "stage"), [(_DENSE_BUILD, "dense-verify"), (_LOCAL_BUILD, "local-verify")]
+)
+def test_a_verify_that_wrote_no_report_runs_again(
+    tmp_path: Path, build: str, stage: str
+) -> None:
+    """A verify stage that exits 1 with no report, as the token wrapper does
+    when it cannot read the token, is set aside, so the rerun verifies
+    again instead of stopping at the missing report (Vahid's review of
+    #2422)."""
+    first, root, _ = _local_area_run(tmp_path, verify_without_report=(build,))
+    assert first.returncode == 1, _output(first)
+    run = root / "run-abc"
+    failed = (root / "ROUTE_A_FAILED").read_text()
+    assert f"{stage} wrote no report" in failed
+    assert "token" in failed
+    assert not (run / f"{stage}-sup").exists()
+    assert list(run.glob(f"{stage}-sup.no-report-*"))
+    again, root, _ = _local_area_run(tmp_path)
+    assert again.returncode == 0, _output(again)
+    assert stage in _stages(root)
