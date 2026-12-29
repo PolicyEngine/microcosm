@@ -2,7 +2,7 @@
   "country": "be",
   "schema_version": 2,
   "reference_set": "holdout",
-  "description": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions are parked until the pinned facts hold ONSS's 2025 figure. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
+  "description": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. be.evidence.work_income_holdouts compares income tax and net mixed income after calibration. ONSS worker contributions read ONSS's own 2025 total and are parked until a review of the comparison. The five household-account rows are parked until a node writes their measure; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
   "allowed_value_operations": [
     "identity",
     "rolled_forward_by_ratio"
@@ -52,7 +52,7 @@
       "eurostat_household_social_contributions_paid": "Eurostat household social contributions paid (D61), 2024, rolled to 2025",
       "fpb_net_mixed_income": "FPB household net mixed income, 2025",
       "nbb_household_gross_disposable_income": "NBB household gross disposable income (B6G), 2024, rolled to 2025",
-      "onss_worker_personal_contributions": "ONSS/RSZ worker-borne personal contributions, 2024, rolled to 2025"
+      "onss_worker_personal_contributions": "ONSS/RSZ worker-borne personal contributions, 2025"
     }
   },
   "target_references": [
@@ -119,14 +119,18 @@
         "source_concept": "onss.declared_contributions.personal_social_security_contributions_worker_borne",
         "entity_name": "person",
         "period_type": "calendar_year",
-        "period_value": 2024,
+        "period_value": 2025,
         "geography_level": "country",
         "geography_id": "BE",
         "geography_vintage": "current",
-        "record_set_id": "onss.contributions.cy2024.worker_personal_contributions.country",
-        "dimensions": [],
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:b6355af1bd917ae71a7df3ae",
-        "assertion": "observation"
+        "record_set_id": "onss.contributions.cy2025.personal_social_security.country",
+        "dimensions": [
+          "onss.worker_contribution"
+        ],
+        "dimension_values": {
+          "onss.worker_contribution": "personal_social_security"
+        },
+        "aggregate_fact_key": "ledger.aggregate_fact.v2:264ca5432f778ed0b3367380"
       },
       "entity": "person",
       "measure": "belgium_employee_social_security_article_38_contribution_before_reductions",
@@ -144,54 +148,14 @@
         "reference_set": "holdout",
         "method_card_row": "BE-MC6",
         "method_card_status": "pending_session_decision",
-        "parking_reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row stays parked because the pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure forward. ONSS's 2025 figure follows in its own change.",
-        "ageing": "rolled_forward_by_ratio",
-        "ageing_pair": "fpb_t11_actual_social_contributions",
-        "ageing_source": "FPB Economic Outlook 2026-2031, June 2026 annex",
-        "source_period": "2024",
+        "parking_reason": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row reads ONSS's own total for 2025. It stays parked until a review of the comparison.",
+        "ageing": "none: observation for the target year",
+        "source_period": "2025",
         "target_period": "2025",
         "holdout_use": "validation_comparator"
       },
-      "notes": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row stays parked because the pinned facts hold no ONSS figure for 2025: this one rolls the 2024 figure forward. ONSS's 2025 figure follows in its own change.",
-      "value_operation": "rolled_forward_by_ratio",
-      "value_operands": [
-        {
-          "role": "base"
-        },
-        {
-          "role": "numerator",
-          "source_name": "fpb_economic_outlook",
-          "source_measure_id": "amount_meur",
-          "source_concept": "fpb.economic_outlook_2026_2031.t11.actual_social_contributions",
-          "entity_name": "household",
-          "period_type": "calendar_year",
-          "period_value": 2025,
-          "geography_level": "country",
-          "geography_id": "BE",
-          "geography_vintage": "current",
-          "record_set_id": "fpb.economic_outlook_2026_2031.cy2025.household_account.actual_social_contributions",
-          "dimensions": [],
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:55855ff088c3dcb64883a27c",
-          "assertion": "observation"
-        },
-        {
-          "role": "denominator",
-          "source_name": "fpb_economic_outlook",
-          "source_measure_id": "amount_meur",
-          "source_concept": "fpb.economic_outlook_2026_2031.t11.actual_social_contributions",
-          "entity_name": "household",
-          "period_type": "calendar_year",
-          "period_value": 2024,
-          "geography_level": "country",
-          "geography_id": "BE",
-          "geography_vintage": "current",
-          "record_set_id": "fpb.economic_outlook_2026_2031.cy2024.household_account.actual_social_contributions",
-          "dimensions": [],
-          "aggregate_fact_key": "ledger.aggregate_fact.v2:0a8d84668181959ac088e716",
-          "assertion": "observation"
-        }
-      ],
-      "period_match_policy": "latest_not_after"
+      "notes": "Held out of calibration; compared, never fitted. The measure is the article 38 contribution before any reduction. be.rules.worker_contributions writes it after calibration, from be/regulations/social_security/workers/employee_contributions.yaml and the pay that be.earnings.map writes. The row reads ONSS's own total for 2025. It stays parked until a review of the comparison.",
+      "period_match_policy": "exact"
     },
     {
       "name": "fpb_net_mixed_income",

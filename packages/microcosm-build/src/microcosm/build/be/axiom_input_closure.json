@@ -2,8 +2,8 @@
   "format": "microcosm.axiom_input_closure.v1",
   "country": "be",
   "content_basis": "transport",
-  "description": "This closure covers fourteen modules. The three income modules have 83 entries, 67 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. The rest of this text covers only the eleven family-benefit modules: The input closure covers the eleven rulespec-be family-benefit modules that axiom_rules_bindings.json binds. Each runs on the engine entity Child through a binding-local view. A person_role concept binding of the axiom:be mapping encodes 25 of their 170 Child root inputs (a child's age and enrolment facts), and the closure declares 145 defaults, each with a reason and a citation. The axiom adapter omits an input the frame lacks, and the engine fails a request that reaches an absent input (engine_optional_evidence), so a run feeds every entry here. Some modules read another module's roots through their imports, and a view reads each root from the person column of the same name, so a name takes one default in every module that reads it. The family-benefit graph executes the eleven modules and measures their input closure. METHOD-CARD-BE row BE-MC0 reports child benefits as not modelled at level until indexed amounts are encoded and, in Flanders and Wallonia, until a graph pays the older cohort, whom these modules' amounts don't cover (the bindings' views_note), its own amounts. METHOD-CARD-BE is the Belgium port's method card, the document Max rules on; it is kept with the port's notes, outside this repository.",
-  "status": "This closure holds 212 defaults from two sources. The Belgium session set the 67 defaults of the three income modules: BE-MC13 doesn't cover them, and Max hasn't ruled on them. The rest of this text covers only the eleven family-benefit modules and their 145 defaults: ruled for the defaults: METHOD-CARD-BE row BE-MC13 (adopted by Max 2026-11-28, d2865) set seven default direction rules. The six kept in default_direction_rules stand behind the 145 defaults, with the Walloon no_government_obstacle_applies default true. Every declared default keeps new_default true, which lists it as a new modelling default for review. The undetermined_judgments refuse policy is outside BE-MC13. The seventh rule covered the region code of be/statutes/family_benefits/regional_routing.yaml, whose rules start on 2026-01-01, so no 2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
+  "description": "This closure covers fifteen modules. The four income modules have 89 entries, 66 of them defaults, on Person and, for couples' rules that no bound output reads, on Household. The rest of this text covers only the eleven family-benefit modules: The input closure covers the eleven rulespec-be family-benefit modules that axiom_rules_bindings.json binds. Each runs on the engine entity Child through a binding-local view. A person_role concept binding of the axiom:be mapping encodes 25 of their 170 Child root inputs (a child's age and enrolment facts), and the closure declares 145 defaults, each with a reason and a citation. The axiom adapter omits an input the frame lacks, and the engine fails a request that reaches an absent input (engine_optional_evidence), so a run feeds every entry here. Some modules read another module's roots through their imports, and a view reads each root from the person column of the same name, so a name takes one default in every module that reads it. The family-benefit graph executes the eleven modules and measures their input closure. METHOD-CARD-BE row BE-MC0 reports child benefits as not modelled at level until indexed amounts are encoded and, in Flanders and Wallonia, until a graph pays the older cohort, whom these modules' amounts don't cover (the bindings' views_note), its own amounts. METHOD-CARD-BE is the Belgium port's method card, the document Max rules on; it is kept with the port's notes, outside this repository.",
+  "status": "This closure holds 211 defaults from two sources. The Belgium session set the 66 defaults of the four income modules: BE-MC13 doesn't cover them, and Max hasn't ruled on them. The rest of this text covers only the eleven family-benefit modules and their 145 defaults: ruled for the defaults: METHOD-CARD-BE row BE-MC13 (adopted by Max 2026-11-28, d2865) set seven default direction rules. The six kept in default_direction_rules stand behind the 145 defaults, with the Walloon no_government_obstacle_applies default true. Every declared default keeps new_default true, which lists it as a new modelling default for review. The undetermined_judgments refuse policy is outside BE-MC13. The seventh rule covered the region code of be/statutes/family_benefits/regional_routing.yaml, whose rules start on 2026-01-01, so no 2025 graph binds that module. The family-benefit graph stages all 145 declared defaults.",
   "work_package": "PR 4a declares the Child bindings and input closure. PR 4b wires them into the family-benefit slice.",
   "mapping": {
     "engine": "axiom:be",
@@ -36,7 +36,8 @@
     "be/statutes/family_benefits/lgaf_amounts.yaml": "fff8a556a84e6017b7fc878b58e5ed5c007974b849e5cdeed858f57e5020e7ce",
     "be/regulations/social_security/workers/employee_contributions.yaml": "0d583fffc45b3069b76a37f5dbce55297a492af71f9eec85a1d58798ad5b614f",
     "be/regulations/social_security/self_employed/contributions.yaml": "e1202f3d1950a7423a8388e99e6ca605472e133bfff9c677743a5a003f4edcc7",
-    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": "81014c8b30ea63a8c291c95f04aa50d9e49b5745b75baca447d1bef4fb506117"
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": "81014c8b30ea63a8c291c95f04aa50d9e49b5745b75baca447d1bef4fb506117",
+    "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml": "3e4e9f3819cc146a96cb1ba8e62856ff044c8e67e5fdbdccf2c97acf85d77e7d"
   },
   "default_direction_rules": [
     "A status that grants a supplement, an increase or an extension of entitlement past an age limit (study, training, a jobseeker period, a derogation) defaults to not held, which gives a lower bound on spending.",
@@ -1851,11 +1852,10 @@
       "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
       "entity": "Person",
       "input": "belgium_self_employed_professional_expenses",
-      "class": "defaulted",
-      "value": 0.0,
-      "reason": "The donor's self-employment income is already net of costs.",
-      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.contribution_costs",
+      "reason": "The contributions themselves. The rule charges them on income before contributions, and the law on income after, so they enter as a cost. The donor's income is already net of other costs."
     },
     {
       "rulespec_path": "be/regulations/social_security/self_employed/contributions.yaml",
@@ -2182,11 +2182,10 @@
       "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
       "entity": "Person",
       "input": "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit",
-      "class": "defaulted",
-      "value": 0.0,
-      "reason": "Nobody has encoded the credit for low self-employment income. Tax is too high for those who get it.",
-      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter; the module takes it as a supplied, unencoded amount",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_input",
+      "reason": "The article 289ter credit, from be.rules.low_income_credit. The tax module takes it as a supplied amount."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
@@ -2304,11 +2303,10 @@
       "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
       "entity": "Person",
       "input": "belgium_self_employed_professional_expenses",
-      "class": "defaulted",
-      "value": 0.0,
-      "reason": "The donor's self-employment income is already net of costs.",
-      "citation": "Royal Decree No. 38 of 27 July 1967, article 11 section 2",
-      "new_default": true
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.contribution_costs",
+      "reason": "The contributions themselves. The rule charges them on income before contributions, and the law on income after, so they enter as a cost. The donor's income is already net of other costs."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
@@ -2505,6 +2503,62 @@
       "reason": "Read only by the joint-assessment rules for couples. No bound output uses them: each person is assessed alone.",
       "citation": "Belgian Income Tax Code 1992 (CIR 1992), articles 126 and 134",
       "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_activity_income",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_income",
+      "reason": "The tax module's belgium_pit_self_employment_net_professional_income: profit after the corrected contributions."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_is_assisting_spouse",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't record helping spouses, so the build has none. The law gives them at most EUR 400.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_is_covered_public_worker_without_contract",
+      "class": "defaulted",
+      "value": false,
+      "reason": "The donor doesn't mark tenured civil servants. Those with low pay get up to EUR 970 in law and nothing here, so tax is too high for them.",
+      "citation": "Belgian Income Tax Code 1992 (CIR 1992), article 289ter",
+      "new_default": true
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.flags",
+      "reason": "True for someone aged 18 or over and below pension age whose self-employment is the main activity. Article 289ter leaves out a secondary activity. Pensions count in total net income, and the build has no pension amounts. Self-employed people must be adults, and the donor puts profits on some children."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_net_professional_income",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_income",
+      "reason": "The tax module's belgium_pit_self_employment_current_period_worker_and_self_employment_professional_income: pay and profit after contributions and costs."
+    },
+    {
+      "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
+      "entity": "Person",
+      "input": "belgium_pit_article_289ter_total_net_income",
+      "class": "encoded",
+      "encoded_by": "graph_node",
+      "node": "be.work.credit_income",
+      "reason": "The tax module's belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income. The build has no pensions, benefits or other income to add."
     }
   ]
 }

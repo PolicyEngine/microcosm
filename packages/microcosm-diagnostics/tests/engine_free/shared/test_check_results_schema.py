@@ -45,7 +45,12 @@ PUBLISHED_SCHEMA_PATH = (
 RELEASE_PARTS = {
     "microcosm-us-2024-national": ("base", "pool", "national"),
     "microcosm-us-2024-local": ("local",),
-    "microcosm-uk-2024-25-national": ("spine", "calibration", "national"),
+    "microcosm-uk-2024-25-national": (
+        "spine",
+        "calibration",
+        "national",
+        "national_release",
+    ),
     "microcosm-uk-2024-25-dense": (
         "calibration",
         "national",

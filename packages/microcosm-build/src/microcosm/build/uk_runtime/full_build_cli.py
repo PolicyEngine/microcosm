@@ -3392,6 +3392,16 @@ def national_household_base_paths(out: Path, *, vintage: str) -> tuple[Path, Pat
     )
 
 
+def national_feed_part_path(out: Path, *, vintage: str) -> Path:
+    """Where a national build under ``out`` writes its ``national_feed`` part
+    file, beside its calibration part file
+    (``build/microcosm_uk_<vintage>.national_feed.check_results.json``)."""
+
+    return national_build_files_directory(out) / check_results_filename(
+        vintage, "national_feed"
+    )
+
+
 def _ledger_facts_pin(path: Path) -> dict:
     facts = path / "consumer_facts.jsonl" if path.is_dir() else path
     artifact = file_artifact(facts)
@@ -4037,6 +4047,8 @@ def _execute_national_build(
             household_base_save_path=prepared.household_base_save_path,
             report_path=gate_report_path,
             results_path=part_file_path,
+            feed_results_path=national_feed_part_path(args.out, vintage=vintage),
+            allow_unpinned_feed=bool(args.allow_unpinned_feed),
             release_id=posture.release_id,
             diagnostics_sha256=diagnostics_sha,
             posture=posture,

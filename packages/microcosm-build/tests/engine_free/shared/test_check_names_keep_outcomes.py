@@ -8,7 +8,9 @@ record made with the registry before the checks took unique names
 (``tests/fixtures/check_outcomes_before_unique_names.json``). Only the check
 name each entry declares is left out of the comparison. An entry added since
 has no record, because no older registry ran it; an entry that is removed or
-deliberately changed takes its record with it. Each US entry's recorded
+deliberately changed takes its record with it: the nine entries that stopped
+being waivable when the US tools' waiver options were removed (microcosm#2285)
+took theirs. Each US entry's recorded
 ``phase`` is the stage ``us/checks.json`` gives it since the US tools run their
 checks one stage at a time (microcosm#2172); every other field is as recorded.
 

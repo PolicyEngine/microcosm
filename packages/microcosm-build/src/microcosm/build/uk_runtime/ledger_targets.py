@@ -2137,6 +2137,32 @@ def uk_contract_target_calibration_lines(target: Mapping[str, Any]) -> frozenset
     return frozenset(lines)
 
 
+def uk_off_calibration_line_target_ids(line: str) -> frozenset[str]:
+    """The contract targets whose ``calibration_lines`` leave ``line`` out.
+
+    These are the ids that :data:`OFF_CALIBRATION_LINE` names for ``line``, a
+    mode of the declared ``calibration_line`` product: the predicate is true
+    for a reference whose ``contract_target_id`` is one of them.
+    :func:`uk_registry_on_calibration_line` drops their references from the
+    compiled registry, and the comparison of stored builds
+    (``uk_runtime.stored_builds``) tests stored rows by the same ids.
+
+    Raises:
+        ValueError: If ``line`` is not one of :data:`UK_CALIBRATION_LINES`.
+    """
+
+    if line not in UK_CALIBRATION_LINES:
+        raise ValueError(
+            f"unknown UK calibration line {line!r}; the lines are "
+            f"{list(UK_CALIBRATION_LINES)!r}."
+        )
+    return frozenset(
+        target_id
+        for target_id, target in _uk_contract_targets(national_only=False).items()
+        if line not in uk_contract_target_calibration_lines(target)
+    )
+
+
 def uk_registry_on_calibration_line(
     registry: TargetRegistry, *, line: str
 ) -> tuple[TargetRegistry, dict[str, Any]]:
@@ -2156,16 +2182,7 @@ def uk_registry_on_calibration_line(
     contract targets that leave ``line`` out (microcosm#1759).
     """
 
-    if line not in UK_CALIBRATION_LINES:
-        raise ValueError(
-            f"unknown UK calibration line {line!r}; the lines are "
-            f"{list(UK_CALIBRATION_LINES)!r}."
-        )
-    off_line = frozenset(
-        target_id
-        for target_id, target in _uk_contract_targets(national_only=False).items()
-        if line not in uk_contract_target_calibration_lines(target)
-    )
+    off_line = uk_off_calibration_line_target_ids(line)
 
     def contract_target_id(spec: TargetSpec) -> str:
         return str(

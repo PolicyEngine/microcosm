@@ -55,6 +55,7 @@ from microcosm.build.transport import (
     evidence_kernels,
     gate_kernels,
     population_kernels,
+    quantile_kernels,
     registry,
     target_kernels,
 )
@@ -472,6 +473,23 @@ def test_every_transport_kernel_hashes_each_helper_it_computes_through() -> None
     assert found.met == listed, sorted(found.met ^ listed)
 
 
+@pytest.mark.parametrize(
+    ("ref", "helpers"),
+    [
+        ("takeup.draw@1", {"receipt_contract", "concepts"}),
+        ("measure.prorate@1", set()),
+        ("pensions.boundary@1", set()),
+    ],
+)
+def test_each_pension_kernel_hashes_the_modules_its_code_calls(ref, helpers) -> None:
+    """The draw's numbers depend on the key's spelling and on the hash of a seed."""
+    found = {
+        module.rpartition(".")[2] for module in hashed_modules(transport_kernels()[ref])
+    }
+    assert found >= {"pension_kernels", "column_kernels", "graph_inputs", *helpers}
+    assert found.isdisjoint({"receipt_contract", "concepts"} - helpers)
+
+
 def test_the_core_modules_are_on_every_nodes_path() -> None:
     """Each listed core module is on every node's path, as its reason says:
     the walk from run_graph, which keys, runs and patches every node, meets
@@ -521,9 +539,9 @@ def test_the_refusal_only_helpers_return_and_write_nothing() -> None:
 
 
 def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
-    """The compile list is met only through the first quantile map's class,
-    which the second quantile map's run names, and every reference to it in
-    the transport package sits inside an implementation hash."""
+    """The compile list is met only through the first two quantile maps'
+    classes, which the next quantile map's run names, and every reference to it
+    in the transport package sits inside an implementation hash."""
     namers: dict[tuple[str, str], set] = {}
     for walks in _transport_rule_walks().values():
         for walk, _ in walks.values():
@@ -532,7 +550,10 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
                     namers.setdefault(stop, set()).update(by)
     compile_list = (target_kernels.__name__, "_COMPILE_MODULES")
     assert namers == {
-        compile_list: {(population_kernels.__name__, "TransportQuantileMapKernel")}
+        compile_list: {
+            (population_kernels.__name__, "TransportQuantileMapKernel"),
+            (quantile_kernels.__name__, "TransportQuantileMapV2Kernel"),
+        }
     }
     for module, path in _package_sources(transport_package):
         tree = ast.parse(path.read_text(encoding="utf-8"))

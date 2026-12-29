@@ -2207,7 +2207,7 @@ def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeyp
     )
     monkeypatch.setattr(cut, "host_checks", host)
     # Never this machine's memory: a CI runner holds far less than the floor.
-    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(96.0))
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(_LARGE_ENOUGH_GIB))
     for name in (
         "hub_checks",
         "contract_pin_check",
@@ -2249,15 +2249,18 @@ def _memory(gib: float, source: str = "physical_memory") -> tuple[int, str]:
 
 
 _PHYSICAL = "this machine's physical memory"
+#: Machines below and above the floor, whatever build it was measured on.
+_TOO_SMALL_GIB = cut.DENSE_SPINE_MIN_MEMORY_GIB - 8.0
+_LARGE_ENOUGH_GIB = cut.DENSE_SPINE_MIN_MEMORY_GIB + 24.0
 
 
 @pytest.mark.parametrize(
     "physical, ok",
     [
-        (64.0, False),
+        (_TOO_SMALL_GIB, False),
         (cut.DENSE_SPINE_MIN_MEMORY_GIB - 0.5, False),
         (cut.DENSE_SPINE_MIN_MEMORY_GIB, True),
-        (96.0, True),
+        (_LARGE_ENOUGH_GIB, True),
     ],
 )
 def test_the_memory_check_holds_the_host_to_its_floor(physical, ok):
@@ -2269,10 +2272,12 @@ def test_the_memory_check_holds_the_host_to_its_floor(physical, ok):
         f"{physical:.1f} GiB ({_PHYSICAL}); floor {floor:g} GiB"
     )
     assert ("--min-memory-gib" in check.detail) is not ok
-    # Only this host's figure and the floor.
+    # Only this host's figure and the floor, and in a refusal the survey years
+    # and copies of the build the floor was measured on.
     assert re.findall(r"\d+(?:\.\d+)?", check.detail) == [
         f"{physical:.1f}",
         f"{floor:g}",
+        *([] if ok else ["3", "5"]),
     ]
 
 
@@ -2288,9 +2293,12 @@ def test_the_memory_check_names_where_its_figure_comes_from(source, text):
     """A container's limit does not read as the machine's memory
     (microcosm#1815): the check's sentence names the figure's source."""
 
-    check = cut.memory_check(72, reading=_memory(64.0, source))
+    floor = cut.DENSE_SPINE_MIN_MEMORY_GIB
+    check = cut.memory_check(floor, reading=_memory(_TOO_SMALL_GIB, source))
     assert not check.ok
-    assert check.detail.startswith(f"64.0 GiB ({text}); floor 72 GiB")
+    assert check.detail.startswith(
+        f"{_TOO_SMALL_GIB:.1f} GiB ({text}); floor {floor:g} GiB"
+    )
 
 
 def test_the_cut_tools_floor_is_the_spine_builds_own():
@@ -2299,7 +2307,6 @@ def test_the_cut_tools_floor_is_the_spine_builds_own():
     assert (
         cut.DENSE_SPINE_MIN_MEMORY_GIB
         == spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
-        == 72.0
     )
 
 
@@ -2394,16 +2401,20 @@ def test_a_host_under_the_memory_floor_fetches_nothing(tmp_path, monkeypatch):
     def fetch(*args, **kwargs):
         raise _FetchedError
 
-    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(64.0))
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(_TOO_SMALL_GIB))
     monkeypatch.setattr(cut, "fetch_inputs", fetch)
     argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
     with redirect_stdout(io.StringIO()) as out:
         assert cut.main(argv) == 1
-    assert f"FAIL memory: 64.0 GiB ({_PHYSICAL}); floor 72 GiB" in out.getvalue()
+    floor = f"floor {cut.DENSE_SPINE_MIN_MEMORY_GIB:g} GiB"
+    assert (
+        f"FAIL memory: {_TOO_SMALL_GIB:.1f} GiB ({_PHYSICAL}); {floor}"
+        in out.getvalue()
+    )
     assert "nothing was fetched or built" in out.getvalue()
     assert "inputs:" not in out.getvalue()
     with redirect_stdout(io.StringIO()), pytest.raises(_FetchedError):
-        cut.main([*argv, "--min-memory-gib", "60"])
+        cut.main([*argv, "--min-memory-gib", f"{_TOO_SMALL_GIB - 4:g}"])
 
 
 def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypatch):
@@ -2415,12 +2426,13 @@ def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypat
     monkeypatch.setattr(
         cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
     )
-    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(64.0))
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(_TOO_SMALL_GIB))
     argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
     args = cut._parse(argv)
-    lowered = cut._parse([*argv, "--min-memory-gib", "60"])
+    lowered_floor = _TOO_SMALL_GIB - 4
+    lowered = cut._parse([*argv, "--min-memory-gib", f"{lowered_floor:g}"])
     assert args.min_memory_gib == cut.DENSE_SPINE_MIN_MEMORY_GIB
-    assert lowered.min_memory_gib == 60.0
+    assert lowered.min_memory_gib == lowered_floor
     fake = FakeDenseSpine()
     runner, paths = _dense_runner(tmp_path, fake)
 
@@ -2438,10 +2450,15 @@ def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypat
         assert cut.dense_spine_command(args, paths, {}, runner=runner) == 1
     assert fake.calls == 0
     floor = f"floor {cut.DENSE_SPINE_MIN_MEMORY_GIB:g} GiB"
-    assert f"FAIL memory: 64.0 GiB ({_PHYSICAL}); {floor}" in out.getvalue()
+    assert (
+        f"FAIL memory: {_TOO_SMALL_GIB:.1f} GiB ({_PHYSICAL}); {floor}"
+        in out.getvalue()
+    )
     allowed = memory(lowered)
     assert allowed.blocking and allowed.ok
-    assert allowed.detail == f"64.0 GiB ({_PHYSICAL}); floor 60 GiB"
+    assert allowed.detail == (
+        f"{_TOO_SMALL_GIB:.1f} GiB ({_PHYSICAL}); floor {lowered_floor:g} GiB"
+    )
 
 
 def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeypatch):
@@ -2454,7 +2471,7 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     monkeypatch.setattr(cut, "fetch_inputs", fetch)
     monkeypatch.setattr(cut, "dense_spine_command", lambda args, paths, sources: 0)
     # Never this machine's memory, which the command checks before the fetch.
-    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(96.0))
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(_LARGE_ENOUGH_GIB))
     work = ["--label", "t", "--work-dir", str(tmp_path)]
     assert cut.main(["dense-spine", *work]) == 0
     assert seen["only"] == set(cut.SPINE_INPUT_KEYS)

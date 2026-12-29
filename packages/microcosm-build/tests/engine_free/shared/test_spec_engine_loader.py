@@ -98,8 +98,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # x86_64, where torch multiplies through MKL, weights move in their last
     # bits and loss histories by at most 1e-5 of their largest value, which
     # Anthony accepted on 2026-12-22.
+    # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
+    # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        "b6753a1283dfaa9421996d69c5023c694be8a132174cff5d71fc0f15e7f6c441"
+        "16dfab5fd12642edcf898060971565cc0e5d04deea15bfacbbb6493a9b44e609"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

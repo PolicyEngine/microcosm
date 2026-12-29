@@ -18,6 +18,10 @@ REQUIRED_SETTINGS = (
     "PE MAIN WT_ROOT RUN_ROOT CHAIN_ROOT CHAIN_LOG DISK_PATH UV PYTHON "
     "STORAGE EDU FEED LADDER SSI SCF AGENT_SECRET"
 ).split()
+#: The settings ``route_a.sh`` needs beside those paths: the household count
+#: of the sparse national build a run that builds makes after its dense one.
+#: An override of ``""`` leaves one unset.
+DEFAULT_SETTINGS = {"SPARSE_HOUSEHOLDS": "57240"}
 #: Hub credential spellings the wrapper must strip before exporting HF_TOKEN.
 SECRET_ALIASES = (
     "HUGGING_FACE_HUB_TOKEN",
@@ -45,8 +49,9 @@ def run_driver_settings(
 
     That part only reads the settings and defines the functions. The rest
     fetches refs and may launch stages, so this never executes it. Every
-    required setting is a path under ``tmp_path``, and ``PYTHON`` is this
-    interpreter, unless ``overrides`` names it. ``arguments`` are the driver's
+    required setting is a path under ``tmp_path``, ``PYTHON`` is this
+    interpreter and the others are :data:`DEFAULT_SETTINGS`, unless
+    ``overrides`` names them. ``arguments`` are the driver's
     own, such as ``--sample``; ``environment`` adds variables to the driver's
     environment, beside its settings file.
     """
@@ -57,7 +62,7 @@ def run_driver_settings(
     script = tmp_path / "input-settings-check.sh"
     script.write_text(prefix + commands, encoding="utf-8")
     settings = {key: str(tmp_path / key.lower()) for key in REQUIRED_SETTINGS}
-    settings.update({"PYTHON": sys.executable, **overrides})
+    settings.update({"PYTHON": sys.executable, **DEFAULT_SETTINGS, **overrides})
     settings_path = tmp_path / "route_a.env"
     settings_path.write_text(
         "\n".join(f"{key}={shlex.quote(value)}" for key, value in settings.items())

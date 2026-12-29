@@ -40,19 +40,31 @@ def test_formula_owned_aggregates_are_never_targets() -> None:
     }
 
 
-def test_every_concept_but_liquid_assets_and_lineage_reaches_the_us_engine() -> None:
+def test_every_other_concept_reaches_the_us_engine() -> None:
     # The engine splits liquid financial assets across three person inputs,
     # and no transform splits one amount three ways. Original donor lineage
-    # stays build provenance rather than becoming a policy input.
+    # stays build provenance rather than becoming a policy input. The two
+    # job-search concepts have no input the donor could be read back from.
     assert set(MAPPING.unmapped) == {
         "fact:person.liquid_financial_assets",
         "fact:household.source_household_id",
+        "fact:person.weeks_looking_for_work",
+        "fact:person.labour_force_status",
     }
     reason = MAPPING.unmapped["fact:person.liquid_financial_assets"]
     for name in ("bank_account_assets", "stock_assets", "bond_assets"):
         assert name in reason
     bound = {binding.engine_input for binding in MAPPING.bindings}
     assert not bound & {"bank_account_assets", "stock_assets", "bond_assets"}
+
+
+def test_decoding_never_reads_the_imputed_weeks_unemployed() -> None:
+    # The donor's weeks_unemployed is predicted from a US benefit on part of
+    # the donor, so no binding may turn it into an observed fact.
+    assert "weeks_unemployed" not in {b.engine_input for b in MAPPING.bindings}
+    reason = MAPPING.unmapped["fact:person.weeks_looking_for_work"]
+    assert "weeks_unemployed is the nearest input" in reason
+    assert "must not bind it" in reason
 
 
 def test_the_liquid_asset_reason_describes_each_donor_half() -> None:

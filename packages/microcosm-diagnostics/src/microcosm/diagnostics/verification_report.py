@@ -30,6 +30,11 @@ VERIFICATION_REPORT_KIND: Final[Literal["microcosm_verification_report"]] = (
     "microcosm_verification_report"
 )
 
+#: The largest ``verification_report.json``, in bytes, that the build
+#: verification command writes: the most the telemetry collector accepts for
+#: a submission's ``verification_report`` file (4 MiB).
+VERIFICATION_REPORT_MAX_BYTES: Final[int] = 4 * 1024 * 1024
+
 #: A full 40-character lowercase git commit.
 GitCommit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 
@@ -64,18 +69,21 @@ _GROUP_MODE_DESCRIPTION: Final = (
 
 
 class ReportGroupV1(DiagnosticsModel):
-    """One group's mode and verdict, how many entries it covers, and the ids of
-    those that block.
+    """One group's mode and verdict, how many entries it covers, the ids of
+    those that block, and the ids of those whose failure a waiver excused.
 
     A group whose mode is ``skip`` fails, so a reader that looks only at the
     verdict never takes it as passed. It can still hold the entries and
-    blocking ids of the parts that ran.
+    blocking ids of the parts that ran. A waived outcome never blocks, so it
+    doesn't change the verdict; automatic promotion refuses a build that has
+    one.
     """
 
     mode: CheckGroupMode = Field(description=_GROUP_MODE_DESCRIPTION)
     verdict: Verdict
     entries: NonNegativeInt
     blocking: list[NonBlankText]
+    waived: list[NonBlankText]
 
     @model_validator(mode="after")
     def verdict_matches_blocking(self) -> ReportGroupV1:
@@ -91,6 +99,21 @@ class ReportGroupV1(DiagnosticsModel):
             raise ValueError(
                 "a group fails exactly when at least one of its entries blocks or "
                 "its mode is skip"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def waived_entries_are_unique_and_not_blocking(self) -> ReportGroupV1:
+        repeated = repeated_values(self.waived)
+        if repeated:
+            raise ValueError(f"waived entries {repeated} are repeated")
+        both = [entry for entry in self.waived if entry in set(self.blocking)]
+        if both:
+            raise ValueError(f"entries {both} are both waived and blocking")
+        if len(self.blocking) + len(self.waived) > self.entries:
+            raise ValueError(
+                f"{len(self.blocking) + len(self.waived)} blocking or waived "
+                f"entries are more than the group's {self.entries} entries"
             )
         return self
 
@@ -120,9 +143,13 @@ class VerificationReportV1(DiagnosticsModel):
 
     ``build_commit`` is the commit the build was made at, and
     ``verification_commit`` the commit of the code that verified it.
-    ``release_candidate`` is true exactly when every part of the build's check
-    results is a release candidate. ``reduced_parts`` gives each reduced part's
-    reduction, and is empty when no part is reduced.
+    ``release_candidate`` is true exactly when the release's deciding part ran
+    as a release candidate and no part is reduced:
+    :func:`~microcosm.diagnostics.check_constants.report_release_candidate`
+    gives it, and names each release's deciding part. Parts that never run as
+    a release candidate, such as the US national build's ``pool``, don't
+    decide it. ``reduced_parts`` gives each reduced part's reduction, and is
+    empty when no part is reduced.
     """
 
     schema_version: Literal[1]
@@ -169,6 +196,7 @@ class VerificationReportV1(DiagnosticsModel):
 
 __all__ = [
     "VERIFICATION_REPORT_KIND",
+    "VERIFICATION_REPORT_MAX_BYTES",
     "VERIFICATION_REPORT_SCHEMA_VERSION",
     "ReportFileV1",
     "ReportGroupV1",

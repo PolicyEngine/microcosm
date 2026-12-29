@@ -454,12 +454,7 @@ def test_recording_dry_runs_construct_no_engine(
     monkeypatch.setitem(
         sys.modules, "policyengine_us", SimpleNamespace(Microsimulation=Refused)
     )
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=False,
-        skip_reform_validation=False,
-        skip_out_of_sample_reforms=False,
-        skip_demographics=False,
-    )
+    args = SimpleNamespace()
     plan = builder._post_export_scoring_plan(
         n_households=352_932,
         maximum_microsim_batch_size=2_000,
@@ -515,18 +510,10 @@ def test_recording_dry_runs_construct_no_engine(
         periods = [key["period"] for key in consumer["baseline_plan"]["keys"]]
         assert periods == sorted(periods)
 
-    # The skip flags drop their consumers from the plan.
-    skipped = builder._post_export_consumers(
-        SimpleNamespace(
-            skip_reform_coverage_smoke=True,
-            skip_reform_validation=False,
-            skip_out_of_sample_reforms=True,
-            skip_demographics=False,
-        ),
-        result=_empty_calibration_result(),
-        release_id="fixture",
-    )
-    assert list(skipped) == [
+    # Every consumer is in the plan: no option skips one (2.1 · 4).
+    assert list(record["consumers"]) == [
+        "reform_coverage_smoke",
+        "reform_validation",
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
@@ -580,19 +567,13 @@ def test_medicare_irmaa_holdout_measurement_error_is_report_only(
 
 
 def test_medicare_irmaa_holdout_discovery_error_does_not_fail_the_plan(
-    builder, monkeypatch
+    builder, fake_reforms, monkeypatch
 ) -> None:
     def unavailable(*args, **kwargs):
         raise KeyError("income_adjusted_part_d_premium_surcharge")
 
     monkeypatch.setattr(builder, "medicare_irmaa_holdout_from_sim", unavailable)
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=True,
-        skip_reform_validation=True,
-        skip_out_of_sample_reforms=True,
-        skip_demographics=True,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     plan = builder._record_post_export_scoring_plan(
         args,
         n_households=7,
@@ -667,7 +648,7 @@ def test_snap_caseload_composition_holdout_measurement_error_is_report_only(
 
 
 def test_snap_caseload_composition_holdout_discovery_error_does_not_fail_the_plan(
-    builder, monkeypatch
+    builder, fake_reforms, monkeypatch
 ) -> None:
     def unavailable(*args, **kwargs):
         raise KeyError("snap_assets")
@@ -675,13 +656,7 @@ def test_snap_caseload_composition_holdout_discovery_error_does_not_fail_the_pla
     monkeypatch.setattr(
         builder, "snap_caseload_composition_holdout_from_sim", unavailable
     )
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=True,
-        skip_reform_validation=True,
-        skip_out_of_sample_reforms=True,
-        skip_demographics=True,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     plan = builder._record_post_export_scoring_plan(
         args,
         n_households=7,
@@ -737,19 +712,13 @@ def test_ssi_social_security_holdout_measurement_error_is_report_only(
 
 
 def test_ssi_social_security_holdout_discovery_error_does_not_fail_the_plan(
-    builder, monkeypatch
+    builder, fake_reforms, monkeypatch
 ) -> None:
     def unavailable(*args, **kwargs):
         raise KeyError("social_security")
 
     monkeypatch.setattr(builder, "ssi_social_security_holdout_from_sim", unavailable)
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=True,
-        skip_reform_validation=True,
-        skip_out_of_sample_reforms=True,
-        skip_demographics=True,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     plan = builder._record_post_export_scoring_plan(
         args,
         n_households=7,
@@ -815,13 +784,7 @@ def test_an_unbuildable_plan_is_recorded_and_refused_not_raised(
     """microcosm#547: building the plan never raises before the diagnostics.
     The error rides the plan record, becomes one terminal-batch line, and the
     scorer refuses the plan if a run ever reached the export."""
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=False,
-        skip_reform_validation=False,
-        skip_out_of_sample_reforms=False,
-        skip_demographics=False,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     # A calibration result without its compiled problem cannot feed the
     # in-sample reform-validation rows.
     failed = builder._record_post_export_scoring_plan(
@@ -1010,10 +973,8 @@ def test_main_and_writers_never_build_a_whole_pool_simulation(builder) -> None:
     validation_keywords = {
         kw.arg: ast.unparse(kw.value) for kw in validation_call.keywords
     }
-    assert (
-        validation_keywords["simulate_out_of_sample"]
-        == "not args.skip_out_of_sample_reforms"
-    )
+    # No option skips the out-of-sample reforms (2.1 · 4).
+    assert validation_keywords["simulate_out_of_sample"] == "True"
     assert validation_keywords["planned_reform_passes"] == (
         "post_export_scoring_plan.planned_reform_passes('reform_validation')"
     )
@@ -2063,12 +2024,7 @@ def test_a_consumer_opened_without_a_pass_count_reports_no_outer_counter(
 def test_the_scoring_plan_holds_each_consumers_reform_pass_count(
     builder, fake_reforms
 ) -> None:
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=False,
-        skip_reform_validation=False,
-        skip_out_of_sample_reforms=False,
-        skip_demographics=False,
-    )
+    args = SimpleNamespace()
     plan = builder._post_export_scoring_plan(
         n_households=352_932,
         maximum_microsim_batch_size=2_000,
