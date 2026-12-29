@@ -17,12 +17,14 @@ import pandas as pd
 import pytest
 
 from microcosm.build.us_runtime.congressional_district_vintage import (
+    CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
     load_congressional_district_vintage_crosswalk,
     packaged_congressional_district_vintage_crosswalk_path,
 )
 from microcosm.build.us_runtime.district_income_poverty_holdout import (
     ACS_DISTRICT_REFERENCE_RESOURCE,
     CHILD_POVERTY,
+    DISTRICT_HOUSEHOLD_COLUMNS,
     DISTRICT_MEASURES,
     MEDIAN_INCOME,
     POVERTY,
@@ -148,7 +150,7 @@ def test_district_codes_are_microcosms(value, code) -> None:
     assert district_code(value) == code
 
 
-@pytest.mark.parametrize("value", [np.nan, 0, 601.5, 10_000, -601])
+@pytest.mark.parametrize("value", [np.nan, 0, 601.5, 10_000, -601, 298])
 def test_a_value_that_is_no_district_is_refused(value) -> None:
     with pytest.raises(ValueError):
         district_code(value)
@@ -161,8 +163,8 @@ def _households(**changes) -> pd.DataFrame:
         "weight": [1.0, 4.0, 2.0, 50.0, 3.0, 2.0],
         "group_quarters": [False, False, False, True, False, False],
         "market_income": [10_000.0, 90_000.0, 40_000.0, 5.0, 70_000.0, 60_000.0],
-        "people": [1, 3, 2, 1, 0, 2],
-        "poor_people": [1, 0, 2, 1, 0, 0],
+        "people": [1, 3, 2, 0, 0, 2],
+        "poor_people": [1, 0, 2, 0, 0, 0],
         "children": [0, 1, 1, 0, 0, 0],
         "poor_children": [0, 0, 1, 0, 0, 0],
     }
@@ -185,6 +187,36 @@ def test_district_measures_weigh_households_and_people() -> None:
     assert np.isnan(result.at["5000", CHILD_POVERTY])
 
 
+def test_group_quarters_in_the_spm_universe_count_for_poverty_only() -> None:
+    """The ASEC's group quarters: people, but no household for the median."""
+    result = district_measures(
+        _households(people=[1, 3, 2, 1, 0, 2], poor_people=[1, 0, 2, 1, 0, 0])
+    ).loc["0101"]
+    assert result["households"] == 3
+    assert result["effective_households"] == pytest.approx(7**2 / (1 + 4 + 16))
+    assert result[MEDIAN_INCOME] == 90_000
+    assert result[POVERTY] == pytest.approx((1 + 2 * 2 + 50) / (1 + 4 * 3 + 2 * 2 + 50))
+
+
+def test_a_median_at_an_exact_tie_is_the_lower_one() -> None:
+    """0.1 + 0.5 is half of the four weights, which add to a little over 1.2."""
+    rows = pd.DataFrame(
+        {
+            **dict.fromkeys(DISTRICT_HOUSEHOLD_COLUMNS, [0] * 4),
+            "district": [101] * 4,
+            "weight": [0.1, 0.5, 0.5, 0.1],
+            "market_income": [10.0, 20.0, 30.0, 40.0],
+        }
+    )
+    assert district_measures(rows).at["0101", MEDIAN_INCOME] == 20
+
+
+def test_weightless_households_give_no_figure() -> None:
+    result = district_measures(_households(weight=[0.0] * 6))
+    assert (result["effective_households"] == 0).all()
+    assert result[list(DISTRICT_MEASURES)].isna().all(axis=None)
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
@@ -199,7 +231,7 @@ def test_unusable_households_are_refused(changes, message) -> None:
         district_measures(_households(**changes))
 
 
-def test_a_district_of_another_plan_is_refused() -> None:
+def test_a_number_that_is_no_district_of_the_acs_table_is_refused() -> None:
     model = district_measures(_households(district=[101, 101, 101, 101, 199, 5000]))
     with pytest.raises(ValueError, match="0199"):
         district_comparison(model, acs_district_reference())
@@ -220,14 +252,56 @@ def test_within_state_correlation_ignores_differences_between_states() -> None:
     assert result["within_state_pearson"] == pytest.approx(-1.0)
 
 
-def test_a_constant_or_missing_side_has_no_correlation() -> None:
+def test_correlations_by_hand_with_tied_ranks() -> None:
+    """Deviations (-1.5, -.5, -.5, 2.5) and (-.5, -1.5, 1.5, .5)."""
+    codes = ["0101", "0102", "0601", "0602"]
+    result = district_comparison(
+        _measures(codes, [1.0, 2.0, 2.0, 5.0]), _measures(codes, [2.0, 1.0, 4.0, 3.0])
+    )["measures"][POVERTY]
+    assert result["pearson"] == pytest.approx(2 / 45**0.5)
+    assert result["spearman"] == pytest.approx(1 / 10**0.5)
+    assert result["within_state_pearson"] == pytest.approx(-2 / 5**0.5)
+
+
+@pytest.mark.parametrize("value", [0.1, 0.5, 0.7])
+def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
     codes = ["0101", "0102", "0103"]
     acs = _measures(codes, [0.1, 0.2, 0.3])
-    constant = district_comparison(_measures(codes, [0.5] * 3), acs)["measures"]
-    assert constant[POVERTY]["pearson"] is None
+    constant = _measures(codes, [value] * 3)
+    for reference in (acs, _measures(codes, [0.2] * 3)):
+        result = district_comparison(constant, reference)["measures"][POVERTY]
+        assert result["pearson"] is None
+        assert result["spearman"] is None
+        assert result["within_state_pearson"] is None
     short = district_comparison(_measures(codes, [0.1, 0.2, np.nan]), acs)["measures"]
     assert short[POVERTY]["districts"] == 2
     assert short[POVERTY]["pearson"] is None
+
+
+@pytest.mark.parametrize(
+    ("model", "acs", "flagged"),
+    [
+        # Exactly 20 points of child poverty, as counts: 323,909 of 838,770
+        # people against 31,231 of 167,754.
+        ((60_000, 0.10, 323_909 / 838_770), (60_000, 0.10, 31_231 / 167_754), []),
+        ((60_000, 0.10, 0.401), (60_000, 0.10, 0.2), ["child_poverty_gap"]),
+        ((36_000, 0.10, 0.2), (60_000, 0.10, 0.2), []),
+        ((90_000, 0.10, 0.2), (60_000, 0.10, 0.2), []),
+        ((35_900, 0.10, 0.2), (60_000, 0.10, 0.2), ["income_ratio"]),
+        ((90_100, 0.10, 0.2), (60_000, 0.10, 0.2), ["income_ratio"]),
+        ((60_000, 0.03, 0.2), (60_000, 0.09, 0.2), []),
+        ((60_000, 0.029, 0.2), (60_000, 0.09, 0.2), ["low_poverty"]),
+        ((60_000, 0.029, 0.2), (60_000, 0.089, 0.2), []),
+    ],
+)
+def test_a_wide_miss_is_past_its_limit_and_not_at_it(model, acs, flagged) -> None:
+    def one(values) -> pd.DataFrame:
+        return pd.DataFrame(
+            [values], columns=[MEDIAN_INCOME, POVERTY, CHILD_POVERTY], index=["0101"]
+        )
+
+    found = district_comparison(one(model), one(acs))["wide_misses"]["by_condition"]
+    assert [name for name, codes in found.items() if codes] == flagged
 
 
 def test_the_report_covers_every_row_and_each_source() -> None:
@@ -237,7 +311,7 @@ def test_the_report_covers_every_row_and_each_source() -> None:
     assert payload["enforced"] is False
     assert payload["used_for_calibration"] is False
     whole = payload["all"]
-    assert whole["group_quarters_households_left_out"] == 1
+    assert whole["group_quarters_records_outside_the_median"] == 1
     assert whole["districts"] == 3
     assert len(whole["districts_without_households"]) == 433
     assert whole["by_district"]["0102"]["model"][POVERTY] is None
@@ -265,14 +339,49 @@ def test_the_reference_builder_reads_the_census_summary_files() -> None:
     geographies = ["0100000US", "5001900US0101", "5001900US1198", "5001900US7298"]
     median = _summary_file("B19013", {g: {1: 50_000} for g in geographies}, 1)
     poverty = _summary_file("B17001", {g: counts for g in geographies}, 59)
-    assert tool.reference_csv(median, poverty).splitlines() == [
+    assert tool.reference_csv(median, poverty, districts=2).splitlines() == [
         ",".join(tool.COLUMNS),
         "0101,50000,9,5,3,2",
         "1100,50000,9,5,3,2",
     ]
     broken = _summary_file("B17001", {g: {**counts, 1: 10} for g in geographies}, 59)
     with pytest.raises(SystemExit, match="do not add up"):
-        tool.reference_csv(median, broken)
+        tool.reference_csv(median, broken, districts=2)
+    with pytest.raises(SystemExit, match="2 districts, not 436"):
+        tool.reference_csv(median, poverty)
+
+    # Both files without a district, a district twice, a withheld estimate, a
+    # column twice.
+    lines = median.splitlines(keepends=True)
+    others = poverty.splitlines(keepends=True)
+    with pytest.raises(SystemExit, match="1 districts, not 2"):
+        tool.reference_csv(b"".join(lines[:3]), b"".join(others[:3]), districts=2)
+    with pytest.raises(SystemExit, match="0101 stands twice"):
+        tool.reference_csv(median + lines[2], poverty, districts=2)
+    withheld = median.replace(b"US0101|50000", b"US0101|-666666666")
+    with pytest.raises(SystemExit, match="0101's median household income"):
+        tool.reference_csv(withheld, poverty, districts=2)
+    twice = median.replace(b"GEO_ID|B19013_E001", b"GEO_ID|B19013_E001|B19013_E001")
+    with pytest.raises(SystemExit, match="column stands twice"):
+        tool.reference_csv(twice, poverty, districts=2)
+
+
+def test_the_reference_builder_takes_only_the_two_files_it_names(tmp_path) -> None:
+    tool = load_tool("build_us_district_income_poverty_reference")
+    provenance = json.loads(
+        files("microcosm.build.us_runtime.data")
+        .joinpath(f"{ACS_DISTRICT_REFERENCE_RESOURCE}.provenance.json")
+        .read_text()
+    )
+    assert tool.SOURCE_SHA256 == {
+        name: source["sha256"] for name, source in provenance["sources"].items()
+    }
+    for name in tool.SOURCES.values():
+        (tmp_path / name).write_bytes(b"GEO_ID\n")
+    out = tmp_path / "table.csv"
+    with pytest.raises(SystemExit, match="isn't the file"):
+        tool.main(["--source-dir", str(tmp_path), "--out", str(out)])
+    assert not out.exists()
 
 
 class _ReversedEngine(FakeMicrosimulation):
@@ -295,7 +404,8 @@ def _tables() -> dict[str, pd.DataFrame]:
     tables["household"] = tables["household"].assign(
         congressional_district_geoid=[101, 101, 102, 5000, 101],
         household_spine=["acs_2024_1yr"] * 3 + ["asec_puf"] * 2,
-        TYPEHUGQ=[1.0, 1.0, 1.0, np.nan, 3.0],
+        TYPEHUGQ=[1.0, 1.0, 3.0, np.nan, np.nan],
+        HRHTYPE=[np.nan, np.nan, np.nan, 1.0, 9.0],
     )
     poor = np.asarray([1, 0, 1, 1, 0, np.nan, 0, 1, 0, 0, 1], dtype=np.float64)
     tables["person"] = tables["person"].assign(_poor=poor)
@@ -317,12 +427,14 @@ def test_the_tool_matches_the_engines_rows_by_id(batch_households) -> None:
     assert rows["market_income"].tolist() == (
         expected["household_market_income"].tolist()
     )
-    assert rows["group_quarters"].tolist() == [False] * 4 + [True]
+    assert rows["group_quarters"].tolist() == [False, False, True, False, True]
     assert rows["source"].tolist() == tables["household"]["household_spine"].tolist()
     person = tables["person"]
     for position, household_id in enumerate(tables["household"]["household_id"]):
         members = person[person["person_household_id"] == household_id]
-        known = members[members["_poor"].notna()]
+        # The ACS's group quarters are outside the SPM universe, the ASEC's not.
+        inside = tables["household"]["TYPEHUGQ"].iloc[position] != 3
+        known = members[members["_poor"].notna() & inside]
         children = known[known["age"] < 18]
         assert rows.loc[position, "people"] == len(known)
         assert rows.loc[position, "poor_people"] == known["_poor"].sum()
@@ -357,11 +469,16 @@ def test_the_tool_writes_a_report_that_names_its_dataset(tmp_path, capsys) -> No
     tool = load_tool("report_us_district_income_poverty")
     dataset = write_population_h5(_tables(), tmp_path / "us.h5", year=2024)
     out = tmp_path / "report.json"
+    plan = ["--district-plan", "119th_congress"]
     assert not tool.main(
-        [str(dataset), "--out", str(out)],
+        [str(dataset), "--out", str(out), *plan],
         engine_factory=lambda: (_ReversedEngine, FakeDataset, None),
     )
     report = json.loads(out.read_text())
+    assert report["produced_from"]["district_plan"] == {
+        "plan": "119th_congress",
+        "named_by": "the caller",
+    }
     assert report["period"] == 2024
     assert report["produced_from"]["dataset"] == "us.h5"
     assert report["produced_from"]["dataset_sha256"] == (
@@ -370,3 +487,34 @@ def test_the_tool_writes_a_report_that_names_its_dataset(tmp_path, capsys) -> No
     assert report["all"]["districts"] == 3
     assert set(report["by_source"]) == {"acs_2024_1yr", "asec_puf"}
     assert "poverty_rate" in capsys.readouterr().out
+
+
+def test_a_file_of_another_district_plan_is_refused(tmp_path) -> None:
+    """Both plans have a district 0101, so only the file's word can tell."""
+    pytest.importorskip("tables")
+    tool = load_tool("report_us_district_income_poverty")
+    dataset = write_population_h5(_tables(), tmp_path / "us.h5", year=2024)
+    current = "119th_congress"
+    with pytest.raises(SystemExit, match="doesn't say which Congress"):
+        tool.district_plan(dataset, None)
+    with pytest.raises(SystemExit, match="118th_congress"):
+        tool.district_plan(dataset, "118th_congress")
+
+    def write(plan) -> None:
+        with pd.HDFStore(dataset, mode="a") as store:
+            store.get_node("/")._v_attrs[CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR] = (
+                plan
+            )
+
+    write(current)
+    for stated in (None, current):
+        assert tool.district_plan(dataset, stated) == {
+            "plan": current,
+            "named_by": "the file",
+        }
+    with pytest.raises(SystemExit, match="not 118th_congress"):
+        tool.district_plan(dataset, "118th_congress")
+    write("118th_congress")
+    for stated in (None, current):
+        with pytest.raises(SystemExit, match="118th_congress"):
+            tool.main([str(dataset), *(["--district-plan", stated] if stated else [])])

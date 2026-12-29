@@ -9,7 +9,11 @@ across districts and within states (microcosm#1673). The comparison is
 the calibration loss, with no threshold.
 
 It runs on any US H5 whose households carry ``congressional_district_geoid``,
-published or local, and needs policyengine-us. The engine computes household
+published or local, and needs policyengine-us. The districts have to be the
+119th Congress's: two plans share nearly all district numbers, so a file of
+another plan would be compared with the wrong places. A file that names another
+plan is refused. For one that names none, say ``--district-plan 119th_congress``
+once you know that it's on it. The engine computes household
 market income and SPM poverty at the file's own year, in batches of whole
 households with the release's SPM selection, as
 ``tools/us_household_measures.py`` does. The report covers every row, and each
@@ -42,9 +46,9 @@ MARKET_INCOME = "household_market_income"
 SPM_POVERTY = "in_poverty"
 DISTRICT_COLUMN = "congressional_district_geoid"
 SPINE_COLUMN = "household_spine"
-HOUSING_KIND_COLUMN = "TYPEHUGQ"
 #: ACS TYPEHUGQ codes: institutional and noninstitutional group quarters.
-GROUP_QUARTERS_KINDS = (2, 3)
+ACS_HOUSING_KIND_COLUMN = "TYPEHUGQ"
+ACS_GROUP_QUARTERS_KINDS = (2, 3)
 CHILD_AGE = 18
 
 
@@ -66,8 +70,16 @@ def batch_rows(simulation: Any, batch: Mapping[str, pd.DataFrame], year: int):
     """One row per household of a batch, in ``DISTRICT_HOUSEHOLD_COLUMNS``.
 
     A person whose SPM poverty indicator is missing counts nowhere: neither
-    poor nor not poor.
+    poor nor not poor. Neither does a person in the ACS's group quarters, which
+    are outside the SPM universe of that survey. The ASEC's group quarters are
+    inside the CPS's (``us_runtime.spm_universe_source``), so their people
+    count, though the record is no household for the median.
     """
+    from microcosm.build.us_runtime.asec_household_type import (
+        ASEC_GROUP_QUARTERS_KINDS,
+        ASEC_HOUSEHOLD_KIND_COLUMN,
+    )
+
     household, person = batch["household"], batch["person"]
     ids = household["household_id"].to_numpy()
     income = _aligned(simulation, MARKET_INCOME, ids, "household", year)
@@ -78,20 +90,23 @@ def batch_rows(simulation: Any, batch: Mapping[str, pd.DataFrame], year: int):
     if not np.isfinite(age).all():
         raise ValueError("District child poverty needs every person's age.")
     position = pd.Index(ids).get_indexer(person["person_household_id"].to_numpy())
-    known, child = np.isfinite(poor), age < CHILD_AGE
+
+    def kinds(column: str, codes: tuple[int, ...]) -> np.ndarray:
+        if column not in household:
+            return np.zeros(len(household), dtype=bool)
+        return pd.to_numeric(household[column], errors="coerce").isin(codes).to_numpy()
+
+    acs_quarters = kinds(ACS_HOUSING_KIND_COLUMN, ACS_GROUP_QUARTERS_KINDS)
+    asec_quarters = kinds(ASEC_HOUSEHOLD_KIND_COLUMN, ASEC_GROUP_QUARTERS_KINDS)
+    known, child = np.isfinite(poor) & ~acs_quarters[position], age < CHILD_AGE
 
     def members(mask: np.ndarray) -> np.ndarray:
         return np.bincount(position[mask], minlength=len(ids))
 
-    kind = (
-        pd.to_numeric(household[HOUSING_KIND_COLUMN], errors="coerce")
-        if HOUSING_KIND_COLUMN in household
-        else pd.Series(np.nan, index=household.index)
-    )
     rows = {
         "district": household[DISTRICT_COLUMN].to_numpy(),
         "weight": household["household_weight"].to_numpy(dtype=np.float64),
-        "group_quarters": kind.isin(GROUP_QUARTERS_KINDS).to_numpy(),
+        "group_quarters": acs_quarters | asec_quarters,
         "market_income": income,
         "people": members(known),
         "poor_people": members(known & (poor == 1)),
@@ -153,6 +168,37 @@ def household_rows(
     return pd.concat(parts, ignore_index=True)
 
 
+def district_plan(path: Path, stated: str | None) -> dict[str, str]:
+    """The file's district plan and who says so; any other than the 119th raises.
+
+    The builders write the plan into the H5's root attributes.
+    """
+    from microcosm.build.us_runtime.congressional_district_vintage import (
+        CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
+        CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
+    )
+
+    with pd.HDFStore(str(path), mode="r") as store:
+        attributes = store.get_node("/")._v_attrs
+        found = getattr(attributes, CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR, None)
+    if isinstance(found, bytes):
+        found = found.decode("utf-8")
+    plan = stated if found is None else str(found)
+    if plan is None:
+        raise SystemExit(
+            f"{path.name} doesn't say which Congress its districts are for. If they "
+            "are the 119th's, rerun with --district-plan "
+            f"{CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE}."
+        )
+    if plan != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE or stated not in (None, plan):
+        raise SystemExit(
+            f"{path.name} has districts of {plan}"
+            + (f", not {stated}" if stated not in (None, plan) else "")
+            + f"; the ACS table is on {CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE}."
+        )
+    return {"plan": plan, "named_by": "the caller" if found is None else "the file"}
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -171,7 +217,12 @@ def main(
     parser.add_argument(
         "--batch-households", type=int, default=measures.DEFAULT_BATCH_HOUSEHOLDS
     )
+    parser.add_argument(
+        "--district-plan",
+        help="the file's district plan, where its attributes don't name one",
+    )
     args = parser.parse_args(argv)
+    plan = district_plan(args.dataset, args.district_plan)
     sha256 = measures.sha256_file(args.dataset)
     tables, year = measures.read_h5_tables(args.dataset)
     rows = household_rows(
@@ -184,6 +235,7 @@ def main(
     payload["produced_from"] = {
         "dataset": args.dataset.name,
         "dataset_sha256": sha256,
+        "district_plan": plan,
         "policyengine_us": measures._package_version("policyengine-us"),
         "spm": dict(measures.US_RELEASE_SPM_SELECTION),
         "date": datetime.now(UTC).date().isoformat(),
