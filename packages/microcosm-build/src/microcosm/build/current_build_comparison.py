@@ -237,7 +237,8 @@ def current_build_comparison(
             ``minimum_current_target_share`` is not a number from 0 to 1.
         EvidenceAbsent: There is no current build folder, the builds share no
             row that can be compared, no compared row is in the declared
-            target set, or the build stores less than
+            target set, all those in it have zero weight, or the build
+            stores less than
             ``minimum_current_target_share`` of the current build's targets in
             that set with the same value.
     """

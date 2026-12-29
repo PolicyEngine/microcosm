@@ -886,6 +886,9 @@ def test_builder_paths_map_rent_before_the_tail(monkeypatch, tmp_path):
     ):
         monkeypatch.setattr(builder, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(builder, "_checked_puf_donor", lambda args: (None, {}))
+    monkeypatch.setattr(
+        builder, "_with_drawn_housing_inputs", lambda args, base: (base, None)
+    )
     for name in (
         "derive_us_cps_carried_inputs",
         "with_us_prior_year_income_inputs",

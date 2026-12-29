@@ -584,7 +584,7 @@
           0.08
         ]
       },
-      "notes": "Route A base (tools/build_us_puf_support_base.py): housing inputs before support cloning: the source frame's verdict, or the verdict after the pinned ACS restore when the source frame is not green. Raises at once today, in the single-process run and in the checkpointed stage alike."
+      "notes": "Route A base (tools/build_us_puf_support_base.py): housing inputs before support cloning, after the draw from the pinned ACS donor that every base takes. Raises at once today, in the single-process run and in the checkpointed stage alike."
     },
     {
       "id": "us_base_eligibility_inputs",

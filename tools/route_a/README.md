@@ -643,7 +643,7 @@ certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 The release stage compiles its targets in a pool of worker processes sized
 when compilation starts (see [the release build
 rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)),
-and runs each of its five population-wide input runs in a pool sized when
+and runs each of its six population-wide input runs in a pool sized when
 the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
 `MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
 `serial`) overrides both, and the driver exports it. The supervisor stops
@@ -656,8 +656,9 @@ the release process's footprint when the run starts, 1 GiB for the run's
 results and the workers' caps. A count set in the variable is not held to the
 budget, with each worker capped at W (one worker's planned peak: the cost
 model's measured figure plus 25%, at 2,000-household batches 6.4 GiB for
-compilation and 1.6 to 2.9 GiB for an input run) or more, so it can plan past
-it.
+compilation and 1.6 to 2.9 GiB for an input run, or 6 GiB for
+`se_health_earned_income_limits`, which no build has measured) or more, so it can
+plan past it.
 Target compilation starts no more workers than units may run at once (10 at
 2,000-household batches), whatever the count; an input run starts as many
 workers as the count, up to its number of household batches, so a count above

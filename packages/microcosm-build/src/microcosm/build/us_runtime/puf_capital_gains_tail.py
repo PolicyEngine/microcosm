@@ -42,6 +42,7 @@ from microcosm.build.us_runtime.puf_support import (
     _donor_level_pin_legs,
     _recipient_filer_rows,
     _recipient_share_slice_bounds,
+    _regular_donor_records,
     _thin_puf_rental_carriers,
     _weighted_positive_donor_quantile,
     puf_tax_detail_tail_bound_quantiles_identity,
@@ -1209,12 +1210,19 @@ def _level_to_donor(
     *,
     floor: np.ndarray,
     cap: np.ndarray,
+    disclosure_records: np.ndarray,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Give each sign the donor's average per holder, inside the bounds."""
 
     leveled = values.copy()
     receipts: dict[str, object] = {}
-    legs = _donor_level_pin_legs(values, weights, donor_values, donor_weights)
+    legs = _donor_level_pin_legs(
+        values,
+        weights,
+        donor_values,
+        donor_weights,
+        disclosure_records=disclosure_records,
+    )
     for leg, sign, bound in (("positive", 1.0, cap), ("negative", -1.0, -floor)):
         rows = np.flatnonzero(sign * values > 0.0)
         receipt = dict(legs[leg].receipt)
@@ -1275,6 +1283,7 @@ def _level_ordinary_copies(
     source_ids = tax_unit.loc[ordinary, support_source_id_column("tax_unit")].to_numpy()
 
     copied = pd.to_numeric(donor["tax_unit_id"], errors="raise").isin(copied_ids)
+    regular = _regular_donor_records(donor)[~copied.to_numpy()]
     rest = donor.loc[~copied.to_numpy(), ["weight", *_GAINS_VECTOR_COLUMNS]].apply(
         pd.to_numeric, errors="raise"
     )
@@ -1339,7 +1348,9 @@ def _level_ordinary_copies(
             )
         bounds[column] = (floor, cap)
     # A return with both gains divides the ceiling between them as it divides its
-    # gains, and the long-term gain then takes all the room that is left.
+    # gains, and the long-term gain then takes all the room that is left. A loss
+    # beside a gain gives it that much more room, so the long-term losses take
+    # their level first.
     short, long = _GAINS_VECTOR_COLUMNS[:2]
     ceiling = ceiling - _ORDINARY_GAINS_CEILING_MARGIN
     short_gain, long_gain = (np.maximum(amounts[name], 0.0) for name in (short, long))
@@ -1349,10 +1360,19 @@ def _level_ordinary_copies(
         out=np.ones_like(short_gain),
         where=short_gain > 0.0,
     )
+    long_loss, _ = _level_to_donor(
+        np.minimum(amounts[long], 0.0),
+        weights,
+        reference[long],
+        rest_weights,
+        floor=bounds[long][0],
+        cap=bounds[long][1],
+        disclosure_records=regular,
+    )
     for column in _GAINS_VECTOR_COLUMNS:
         floor, cap = bounds[column]
         if column == short:
-            cap = np.minimum(cap, room)
+            cap = np.minimum(cap, room - long_loss)
         elif column == long:
             cap = np.minimum(cap, ceiling - amounts[short])
         amounts[column], receipts[column]["legs"] = _level_to_donor(
@@ -1362,6 +1382,7 @@ def _level_ordinary_copies(
             rest_weights,
             floor=floor,
             cap=cap,
+            disclosure_records=regular,
         )
         for leg, receipt in receipts[column]["legs"].items():
             if receipt["withheld"]:

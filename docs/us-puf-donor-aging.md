@@ -365,18 +365,18 @@ donor's gains above the cutoff; this step doesn't change that.
 
 Losses follow the same rule, and with it the file holds less of them than the
 donor does. The survey half holds none, because the ASEC amount behind its gains
-(`CAP_VAL`) is never negative, and finalization leaves the ordinary copies no
-long-term losses. The step also takes the copied returns' short-term losses off
-the ordinary copies, so the file's short-term losses end lower than under
-`whole_tax_file`.
+(`CAP_VAL`) is never negative. The step also takes the copied returns' losses off
+the ordinary copies, so the file's losses end lower than under `whole_tax_file`.
+Under the cutoff, a loss of one term gives a gain of the other that much more
+room.
 
 `--puf-gains-level whole_tax_file` turns the step off and leaves the gains as
 the pin set them. The default is `rest_of_tax_file`. Route A passes a level that
 its `PUF_GAINS_LEVEL` names, and a Modal plan one that its `puf_gains_level`
 option names.
-The pool builder doesn't take the step. The tail manifest has schema version 3
-and an `ordinary_copies` section where the step ran, and version 2 without the
-section where it didn't. Under both settings the stage's record gives the setting
+The pool builder doesn't take the step. The tail manifest has schema version 4
+and names the level (`gains_level`). It has an `ordinary_copies` section where the
+step ran, and none where it didn't. Under both settings the stage's record gives the setting
 (`gains_level`) and `gains_by_half`: for the survey half, the ordinary copies,
 the tail copies and the whole file, the gains and losses, the weighted returns
 with each, the dollars and records above the cutoff, and how many records hold

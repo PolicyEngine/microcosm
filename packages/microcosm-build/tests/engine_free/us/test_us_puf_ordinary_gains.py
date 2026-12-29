@@ -136,13 +136,14 @@ def _households(few_separate: bool = False) -> Frame:
     of_spouse = np.where(spouse, np.array([0.0, 0.4, 1.0])[ids % 3], 0.0)
     of_spouse = of_spouse[people["unit"] - 1]
     share = np.where(head, 1.0 - of_spouse, np.where(dependent, 0.0, of_spouse))
-    # The survey holds the tax file's gains below the ceiling and none above.
+    # The survey holds the net gains of the tax file's returns below the ceiling
+    # and none above, on people without a gain above it beside a loss.
+    net = donor[SHORT] + donor[LONG]
+    level = _positive(net.where(net <= 1.7e6, 0.0), donor["weight"])
     below = np.flatnonzero(donor[[SHORT, LONG]].max(axis=1) <= 1.7e6)
     p = donor["weight"].to_numpy()[below]
     drawn = donor.iloc[r.choice(below, count, p=p / p.sum())]
-    level = _positive(donor[LONG].iloc[below], p) / _positive(
-        drawn[LONG], weight[units - 1]
-    )
+    level /= _positive(drawn[LONG], weight[units - 1])
     drawn = drawn.assign(**{LONG: np.minimum(drawn[LONG] * level, 1.9e6)})
     household = units[people["unit"] - 1]
     person = pd.DataFrame(
@@ -278,6 +279,72 @@ def test_the_file_holds_the_tax_files_gains_once(case):
     assert _whole_file(case, ON) == pytest.approx(1.0, abs=0.1)
     # The fault that the step takes out, in the same world.
     assert _whole_file(case, OFF) > 1.15
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_copies_hold_the_net_gains_of_the_rest_of_the_file(case):
+    frame, manifest = _transferred(case, ON)
+    returns, rest = _returns(frame), _rest(manifest)
+    copies = returns.loc[returns["half"].eq(1)]
+    held = _positive(copies["both"], copies["weight"]) / copies["weight"].sum()
+    source = _positive(rest[SHORT] + rest[LONG], rest["weight"]) / rest["weight"].sum()
+    # Thinning takes each sign's extra holders by itself, which leaves some
+    # returns with a gain and without the loss that stood beside it.
+    margin = 0.3 if case == "too many holders" else 0.02
+    assert held == pytest.approx(source, rel=margin)
+
+
+@pytest.mark.parametrize(
+    "case, gain, loss, least",
+    [("right draws", SHORT, LONG, 5), ("too many holders", LONG, SHORT, 1)],
+)
+def test_a_loss_gives_the_gain_beside_it_more_room(case, gain, loss, least):
+    # The tax file has returns with 2.2 to 3 million of one gain and a loss of
+    # the other kind that leaves them 1 million.
+    frame, manifest = _transferred(case, ON)
+    ceiling = manifest["boundary"]["realized_boundary"]
+    returns = _returns(frame)
+    held = returns.loc[returns["half"].eq(1) & returns[gain].gt(1.05 * ceiling)]
+    assert len(held) >= least
+    assert (held[loss] < 0).all()
+    assert (held["both"] <= ceiling).all()
+
+
+def test_the_room_beside_a_loss_is_what_the_loss_is_after_its_level():
+    # Beside a tax file with a tenth of the long-term losses, the copies' losses
+    # shrink, and so does the room that they give.
+    ceiling = _transferred("right draws", OFF)[1]["boundary"]["realized_boundary"]
+    donor = _donor()
+    small = donor[LONG].where(donor[LONG] > 0, 0.1 * donor[LONG])
+    frame, _ = _leveled("right draws", donor.assign(**{LONG: small}))
+    returns = _returns(frame)
+    copies = returns.loc[returns["half"].eq(1)]
+    held = copies.loc[copies[SHORT].gt(1.05 * ceiling)]
+    assert len(held) >= 3 and (held[LONG] < 0).all()
+    assert (copies["both"] <= ceiling).all()
+
+
+def test_synthetic_returns_do_not_count_toward_the_receipts_floor():
+    donor = _donor().copy()
+    copied = [
+        r["donor_source_id"] for r in _transferred("right draws", OFF)[1]["records"]
+    ]
+    holders = donor.index[donor[DIRECT].gt(0) & ~donor["tax_unit_id"].isin(copied)]
+    frame, section = _leveled("right draws", donor)
+    receipt = section["receipts"][DIRECT]["legs"]["positive"]
+    assert receipt["status"] == "pinned" and not receipt["withheld"]
+
+    # Nine regular holders are one too few. The amounts still use every return.
+    donor.loc[holders[9:], "tax_unit_id"] += 1_000_000
+    few_frame, few = _leveled("right draws", donor)
+    receipt = few["receipts"][DIRECT]["legs"]["positive"]
+    assert receipt["status"] == "pinned" and receipt["withheld"]
+    assert receipt["factor"] is None
+    assert few["receipts"][DIRECT]["donor_rates"]["positive"] is None
+    for entity in ("person", "tax_unit"):
+        pd.testing.assert_frame_equal(
+            few_frame.table(entity), frame.table(entity), check_exact=True
+        )
 
 
 @pytest.mark.parametrize("case", CASES)

@@ -2974,7 +2974,8 @@ def _past_cap_markdown_section(census: Mapping[str, object]) -> list[str]:
         "",
         "The weighted loss counts any scaled miss, |actual - target| / "
         f"max(|target|, 1), above the cap of `{census['target_loss_cap']}` as the "
-        "cap, so a target past it adds the same loss however far off it is. "
+        "cap, so a target past it adds the same loss however far off it is, and "
+        "none if its weight is zero. "
         "Targets past the cap: "
         f"incumbent {census['incumbent_past_cap_count']:,}, "
         f"candidate {census['candidate_past_cap_count']:,}, "

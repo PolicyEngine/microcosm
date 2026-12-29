@@ -625,7 +625,7 @@ frozen July identity list does not name (the list names households, and the
 selection mask is household-level, so those donors' tax units are dropped)
 (`assert_puf_capital_gains_tail_survives_selection`,
 `us_runtime/puf_capital_gains_tail.py`). Current bases mark each applied tax
-unit with tail manifest version 3. The check refuses an older base and
+unit with tail manifest version 4. The check refuses an older base and
 verifies that selection preserves gifts by donor and keeps them on the head.
 The release tool
 (`tools/build_us_fiscal_refresh_release.py`) does not require a selection
@@ -924,7 +924,8 @@ them) run the batches in their own process, as before.
   pooled-stage planner plans each run's pool when the run starts, as a
   stage named after the run (`december_ssi_amounts`, `aca_source_inputs`,
   `medicaid_eligibility`, `snap_eligibility`,
-  `other_health_insurance_premiums`; a rerun after calibration as its run),
+  `se_health_earned_income_limits`, `other_health_insurance_premiums`; a rerun
+  after calibration as its run),
   by the formula below:
   - Unset, blank or `auto`: when the run starts, room is the memory budget
     less the build process's memory footprint and 1 GiB for the run's
@@ -934,6 +935,8 @@ them) run the batches in their own process, as before.
     that is 1.6 GiB (December SSI) to 2.9 GiB (the other-health-insurance
     premiums), from the 16 December 2026 release; for larger ones, which no
     build has measured, it is post-export scoring's interim figure, 8 GiB.
+    No build has measured `se_health_earned_income_limits`, so it plans 6 GiB
+    up to 2,000 households and 8 GiB above.
     With one batch, no room for one
     worker, or a footprint that cannot be read, the run stays in the build
     process and the build prints why.
