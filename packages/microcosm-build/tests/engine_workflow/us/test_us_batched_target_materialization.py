@@ -523,9 +523,9 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     stop there (``through_year=PERIOD``).
 
     Values must match policyengine-us's own projection to later years: the
-    target frame with one JCT reform family (a reform system on the cut
-    dataset), the ACA source inputs, Medicaid and SNAP eligibility, and
-    December SSI amounts.
+    target frame with one JCT reform family (a reform system on the
+    dataset that holds PERIOD alone), the ACA source inputs, Medicaid and
+    SNAP eligibility, and December SSI amounts.
     """
     from policyengine_us.data import (
         USMultiYearDataset,
@@ -543,12 +543,12 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", (salt,))
     frame = _real_engine_frame()
-    cut = builder._dataset_from_frame(
+    period_alone_dataset = builder._dataset_from_frame(
         frame, assert_no_formula_owned_columns=False, through_year=builder.PERIOD
     )
-    assert isinstance(cut, USMultiYearDataset)
-    assert cut.years == [builder.PERIOD]
-    release_year = cut.get_year(builder.PERIOD)
+    assert isinstance(period_alone_dataset, USMultiYearDataset)
+    assert period_alone_dataset.years == [builder.PERIOD]
+    release_year = period_alone_dataset.get_year(builder.PERIOD)
     assert isinstance(release_year, USSingleYearDataset)
     # The forward-read review relies on this: a later year of the projection
     # holds a column only when PERIOD does.
@@ -607,20 +607,20 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
         return dataset_from_frame(*args, **{**kwargs, "through_year": last_cpi_u_year})
 
     monkeypatch.setattr(builder, "_dataset_from_frame", recording)
-    with_cut = run()
+    with_period_alone = run()
     # Every site run here asked for PERIOD alone: the target frame, the JCT
     # reform, the ACA source inputs, Medicaid, SNAP and December SSI.
     assert len(asked) >= 6 and set(asked) == {builder.PERIOD}, asked
     monkeypatch.setattr(builder, "_dataset_from_frame", projecting)
     with_projection = run()
 
-    assert with_cut["targets"]["income_tax"].to_numpy().any()
-    assert salt.measure in with_cut["targets"].columns
+    assert with_period_alone["targets"]["income_tax"].to_numpy().any()
+    assert salt.measure in with_period_alone["targets"].columns
     for name in ("targets", "aca"):
         pd.testing.assert_frame_equal(
-            with_cut[name], with_projection[name], check_exact=True, obj=name
+            with_period_alone[name], with_projection[name], check_exact=True, obj=name
         )
     for name in ("medicaid", "snap", "ssi"):
         np.testing.assert_array_equal(
-            with_cut[name], with_projection[name], err_msg=name
+            with_period_alone[name], with_projection[name], err_msg=name
         )

@@ -1314,11 +1314,16 @@ stops certification.
     the process's peak while the workers run is microcosm#1968.
 - Each batch engine's dataset holds the release year through the last year
   its pass's keys read (`_score_post_export_batches` passes it as
-  `through_year`), at most 2027 in today's plans: reform validation and the
-  reform-coverage check read up to 2027, the holdouts and demographics 2024
-  alone. policyengine-us builds each later year from the year before, so the
-  years kept hold the same inputs as its projection to its last CPI-U year
-  (2036 in policyengine-us 2.180.7), and the scored values are the same. The
+  `through_year`), at most 2027 in today's plans. Reform validation and the
+  reform-coverage check read up to 2027. The holdouts and demographics read
+  2024 alone, but the merged baseline pass scores their keys with the other
+  consumers', so its datasets run through 2027; their own baseline passes
+  (after the merged pass fails, or for a consumer opened again) hold 2024
+  alone.
+  policyengine-us builds each later year from the year before, so while that
+  year is no later than its last CPI-U year (2036 in policyengine-us
+  2.180.7), the years kept hold the same inputs as its projection to that
+  year, and the scored values are the same. The
   build's own simulations hold `PERIOD` alone: the in-build sites (target
   frame, JCT reforms, ACA source inputs, Medicaid, SNAP and December SSI) ask
   `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no

@@ -2213,6 +2213,7 @@ def test_each_pass_builds_its_batch_datasets_through_its_last_key_year(
         ("income_tax", 2027, "household"),
     )
     period_alone = (("income_tax", builder.PERIOD, None),)
+    before_period = (("income_tax", builder.PERIOD - 1, None),)
     reform = ParameterChangesReform(
         {"gov.irs.deductions.standard.amount.SINGLE": {"2026-01-01": 0}}
     )
@@ -2225,6 +2226,7 @@ def test_each_pass_builds_its_batch_datasets_through_its_last_key_year(
         ("baseline in PERIOD alone", period_alone, None, builder.PERIOD),
         ("reform through 2027", through_2027, reform_system, 2027),
         ("reform in PERIOD alone", period_alone, reform_system, builder.PERIOD),
+        ("baseline before PERIOD", before_period, None, builder.PERIOD),
     )
     for label, keys, system, last_year in passes:
         received.clear()

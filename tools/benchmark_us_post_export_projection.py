@@ -27,7 +27,10 @@ merged current-law pass and one for each reform pass. Reform validation is run
 as a certification runs it, with a calibration fit that holds every in-sample
 reform, so its in-sample reforms build no simulation. The CPU saved per batch
 is the sum, over those simulations, of the time through the last CPI-U year
-less the time through the simulation's own last year.
+less the time through the simulation's own last year. It times current-law
+constructions only and counts the same saving for each reform pass: a reform
+pass builds its dataset the same way, on its own reform's system, so its
+saving may differ somewhat from the current-law figure.
 
 Run it from the repository's US environment, with the machine otherwise idle::
 

@@ -6998,8 +6998,9 @@ def _dataset_from_frame(
     Each caller names the last year it reads. The dataset holds ``PERIOD``
     and policyengine-us's own uprated copy of each later year through
     ``through_year`` (``us_dataset_through``), which policyengine-us builds
-    in ascending order from the year before, so each year holds what the
-    engine's projection to its last CPI-U year holds for it. Given one year
+    in ascending order from the year before, so for a ``through_year`` no
+    later than its last CPI-U year, each year holds what the engine's
+    projection to that last year holds for it. Given one year
     alone, policyengine-us would add every year to that last one, store them
     all, and copy them again into each branch it opens. In-build simulations
     read only ``PERIOD`` (``_calculate_array``, and the December SSI month);
@@ -8035,7 +8036,11 @@ class _HouseholdBatchedPostExportScorer:
         """``baseline_plans`` registers consumers' recorded baseline plans by
         name: the first of them opened scores the union of every registered
         plan in one batch-outer pass, and each is served its own keys from it
-        (``_baseline_for``)."""
+        (``_baseline_for``). ``dataset_from_frame`` is called as
+        ``dataset_from_frame(batch_frame, through_year=...)`` for each batch
+        engine, with the last year its pass reads
+        (``_score_post_export_batches``); ``None`` keeps
+        :func:`_post_export_dataset`."""
         self.dataset_path = Path(dataset_path)
         self.maximum_batch_size = maximum_microsim_batch_size
         # The scored bytes are bound to this digest: the loader refuses a file
@@ -8569,8 +8574,15 @@ def _post_export_dataset(batch_frame: Frame, *, through_year: int):
 
     The pass names the last year its keys read (``_score_post_export_batches``),
     and the dataset holds PERIOD through that year: reform validation and the
-    reform-coverage check read up to 2027 in the shipped plans, and no
-    policyengine-us formula reads a later year's data.
+    reform-coverage check read up to 2027 in the shipped plans. While that
+    year is no later than policyengine-us's last CPI-U year (2036 in
+    policyengine-us 2.180.7), each year the dataset holds equals that year of
+    the projection to the last CPI-U year, which every pass used before.
+    The engine test
+    ``test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projection_does``
+    compares the scored bytes with that projection, and
+    ``test_forward_reads_match_the_reviewed_engine_sources`` lists the
+    policyengine-us formulas that read a later period, by source pattern.
     """
     return _dataset_from_frame(
         batch_frame, assert_no_formula_owned_columns=False, through_year=through_year
@@ -8994,7 +9006,9 @@ class _PostExportWorker:
     one :meth:`score`. ``microsimulation_cls``, ``dataset_from_frame`` and
     ``reform_builder`` are policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform`` unless the
-    parent passed others (tests do).
+    parent passed others (tests do); ``dataset_from_frame`` is called as
+    ``dataset_from_frame(batch_frame, through_year=...)``, with the last year
+    the pass reads.
     """
 
     def __init__(
@@ -9141,7 +9155,8 @@ class _PostExportPooling:
     ``microsimulation_cls``, ``dataset_from_frame`` and ``reform_builder``
     replace, in every worker and for the scorer's own checks, the engine, the
     batch dataset and the reform builder; each must be importable by name in a
-    spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
+    spawned worker, and ``dataset_from_frame`` must take ``through_year`` as a
+    keyword (:class:`_PostExportWorker`). ``None`` keeps policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform``. The plan
     the settings came from is the run's resource plan's
     (``post_export_workers``, tracker task 1.8 · 4), not this class's. (A
