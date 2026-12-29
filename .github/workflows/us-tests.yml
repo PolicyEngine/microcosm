@@ -1,0 +1,21 @@
+# Test copy, never merged: January's upload tests against the newest emitter.
+name: US tests (test copy)
+on:
+  push:
+    branches: ["us-tests-jan-j5-emitter-025"]
+permissions:
+  contents: read
+jobs:
+  installed-emitter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --all-packages --locked
+      - run: uv run --no-sync python -c "import importlib.metadata as m; print('interface', m.version('microcosm-emitter-interface'))"
+      - run: bash tools/run_installed_emitter_tests.sh
