@@ -337,13 +337,41 @@ def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
     )
 
 
+#: The UK national release's parts whose policy digests its build manifest
+#: records (``code.check_parts``): the national build's ``calibration`` and
+#: ``national_feed`` parts, and certification's ``national`` and
+#: ``national_release`` parts, each in its own part file in ``build/``.
+UK_NATIONAL_BUILD_MANIFEST_PARTS = (
+    "calibration",
+    "national_feed",
+    "national",
+    "national_release",
+)
+
+
 def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]:
     """``tools/assemble_uk_release_dir.py``'s arguments: the certified build,
     assembled into ``<build folder>/releases/<release>/``, with
-    ``--allow-missing-staging`` if ``allow_missing_staging``."""
+    ``--allow-missing-staging`` if ``allow_missing_staging``.
+
+    Each part file of :data:`UK_NATIONAL_BUILD_MANIFEST_PARTS` that the build
+    and certification wrote is passed as ``--check-results``, in the check
+    file's order; a build made before a part file existed passes none for
+    it.
+    """
 
     cut = _cut_tool()
     overrides = [ALLOW_MISSING_STAGING] if allow_missing_staging else []
+    part_files = [
+        paths.build_files / f"{cut.CANDIDATE_NAME}.{part}.check_results.json"
+        for part in UK_NATIONAL_BUILD_MANIFEST_PARTS
+    ]
+    check_results = [
+        argument
+        for part_file in part_files
+        if part_file.is_file()
+        for argument in ("--check-results", str(part_file))
+    ]
     return [
         "--candidate-h5", str(paths.candidate_h5),
         "--spine-h5", str(paths.spine_h5),
@@ -356,6 +384,7 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
         "--score-receipt", str(paths.score_receipt),
         "--reform-validation-json", str(paths.reform_validation),
         "--out-dir", str(paths.release_dir.parent),
+        *check_results,
         *overrides,
     ]  # fmt: skip
 

@@ -104,8 +104,8 @@ failures and details.
 `VerificationReportV1` models `verification_report.json`, schema 1: the one
 overall result of verifying a build for a release. It names the release, the
 build, the commit the build was made at and the commit of the code that
-verified it, and records the `verdict` (`passed` or `failed`), whether every
-part is a release candidate, each reduced part's reduction, the `build` and
+verified it, and records the `verdict` (`passed` or `failed`), whether the
+build is a release candidate, each reduced part's reduction, the `build` and
 `promotion` groups' modes and verdicts with the entries that block and the
 entries whose failure a waiver excused (`waived`), and the SHA-256 of the
 build's `check_results.json` and of each data file the verdict covers. A waived
@@ -115,8 +115,13 @@ schema checks that, so a reader that opens them must.
 
 The `build` group's mode is the least strict of the modes its parts ran in:
 `skip` when any of them was skipped, otherwise `report` when any only recorded,
-otherwise `enforce`. The report's model doesn't read `check_results.json`, so it
-can't check that. A skipped group's verdict is `failed`, so a reader that looks
+otherwise `enforce`. `least_strict_check_group_mode` gives it. The report's model
+doesn't read `check_results.json`, so it can't check that; the release contract
+does, leaving out the promotion parts. The report's `release_candidate` is true
+exactly when the release's deciding part ran as a release candidate and no part
+is reduced: `report_release_candidate` gives it, and `RELEASE_CANDIDACY_PARTS`
+names each release's deciding part (`national_release` for the two national
+releases, `local` for the two local-area releases). A skipped group's verdict is `failed`, so a reader that looks
 only at the verdict never takes it as passed.
 
 `microcosm.diagnostics.check_constants` holds the one definition of the five
