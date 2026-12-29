@@ -915,6 +915,42 @@ class _Refusal(plan_lib.PlanError):
     """
 
 
+#: What ``_git_state`` must find true before an attempt stages anything.
+_CLONE_CHECKS = (
+    "head_matches_plan",
+    "tree_clean",
+    "branch_verified",
+    "tool_present",
+    "tree_files_verified",
+)
+
+
+def _clone_refusal(git: dict[str, object]) -> str | None:
+    """Why the image's clone does not match the plan, or None when it does.
+
+    The failed checks and their reasons come before the clone's whole state:
+    an attempt record keeps only the first ``ATTEMPT_NOTE_MAX_CHARS`` of a
+    refusal, and the state alone is longer than that for a tool that pins
+    files in the tree.
+    """
+
+    failed = [key for key in _CLONE_CHECKS if not git[key]]
+    if not failed:
+        return None
+    reasons = [f"{key} is false" for key in failed]
+    if not git["branch_verified"] and git.get("branch_check"):
+        reasons.append(str(git["branch_check"]))
+    tree_files = git.get("tree_files")
+    reasons += [
+        f"{row.get('name')}: {row['problem']}"
+        for row in (tree_files if isinstance(tree_files, list) else [])
+        if isinstance(row, dict) and "problem" in row
+    ]
+    return (
+        f"image clone does not match the plan: {'; '.join(reasons)}. Clone state: {git}"
+    )
+
+
 def _run_stage(plan_data: dict) -> dict:
     container_started = time.time()
     plan = plan_lib.parse_plan(plan_data)
@@ -945,17 +981,9 @@ def _run_stage(plan_data: dict) -> dict:
         #     branch on the remote, with the tool and the pinned files it
         #     reads. A clone that does not match is refused before staging.
         git = _git_state(plan)
-        if not all(
-            git[key]
-            for key in (
-                "head_matches_plan",
-                "tree_clean",
-                "branch_verified",
-                "tool_present",
-                "tree_files_verified",
-            )
-        ):
-            raise _Refusal(f"image clone does not match the plan: {git}")
+        clone_problem = _clone_refusal(git)
+        if clone_problem:
+            raise _Refusal(clone_problem)
         return _attempt_stage(plan, plan_data, plan_sha256, attempt, git)
     except _Refusal as refusal:
         attempt.end(

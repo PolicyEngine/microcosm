@@ -2515,7 +2515,7 @@ with one outcome.
 | --- | --- | --- |
 | `receipt` | the tool ran and a receipt was written, COMPLETED or FAILED | no |
 | `refused` | a check before staging stopped it: the image's clone, the lock, the run's state after the lock's wait, the budget, the work disk, the hash seed or the collector token | no |
-| `error` | any exception after its first record: a digest mismatch, a failed pull or mirror, a pulled-state mismatch, a runner bug | yes |
+| `error` | any exception after its first record: a `git` command that exits nonzero in the image's clone, a digest mismatch, a failed pull or mirror, a pulled-state mismatch, a runner bug | yes |
 | none | preempted (or still running) | yes |
 
 **The budget.** A new attempt charges every unfinished attempt of the same

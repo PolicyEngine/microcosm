@@ -4529,8 +4529,9 @@ def prior_state_problems(
 
 ATTEMPT_SCHEMA = "microcosm-modal-us-stage-attempt/1"
 # How often a running attempt rewrites its record. The record runs from the
-# start of ``_run_stage`` until the attempt's final record, so the lock wait,
-# staging, the tool, hashing and mirroring are all inside it. A preempted
+# start of ``_run_stage`` until the attempt's final record, so the branch
+# check, the lock wait, staging, the tool, hashing and mirroring are all
+# inside it. A preempted
 # attempt is charged from its start to its last record, which undercounts
 # what Modal bills for it by: the container's cold start and image load
 # before ``_run_stage`` begins; up to one interval after the last record
