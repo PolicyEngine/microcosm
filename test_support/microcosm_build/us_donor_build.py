@@ -298,25 +298,35 @@ DECEMBER_16_BUILD = "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z"
 
 #: The figures each review recorded. 27 November: the local-area tool's
 #: entry for it in its list of reviewed donors, and its comments, at
-#: 2bd58a14c; its H5 marks no PUF-support row, so its Social Security was
-#: measured build-wide, 83.2% of weighted people aged 65 and over receiving
-#: it. 16 December:
+#: 2bd58a14c, which measured its Social Security build-wide (83.2% of
+#: weighted people aged 65 and over receiving it); its figures here are those
+#: of its published files, read on 29 Dec 2026, which round to the review's.
+#: Its H5 marks its PUF-support rows (support channel and clone index, no raw
+#: spine ID), so the per-record check decides, and passes: none of its
+#: 148,109 CPS reporters is erased, and none of its 73,203 primary PUF copies
+#: falls short. 16 December:
 #: microcosm#2164's entry and comments; its H5 marks its PUF-support rows and
 #: passes the per-record check (86.4% against 80.0% CPS-reported, none of
 #: 74,883 reporters erased). Where a review gives a rounded figure, the value
 #: here rounds to it.
 DONOR_REVIEWS: Mapping[str, dict[str, dict]] = {
     "27_november": _review_figures(
-        aged_ssi_recipients=2_384_997.0,
-        loss_tax_units=1_600_000.0,
-        net_miscellaneous_income=-8.85e9,
-        tip_tax_units=1_378_500.0,
+        aged_ssi_recipients=2_384_997.38,
+        loss_tax_units=1_596_282.2,
+        net_miscellaneous_income=-8_854_734_094.5,
+        tip_tax_units=1_377_337.3,
         tips_amount=(28.29e9, 28.28e9),
         social_security={
             "build_wide": _social_security_group(
-                modelled=0.832, reported=0.80, reporters=90_000, erased=900
+                modelled=0.8316, reported=0.8024, reporters=148_109, erased=0
             ),
-            "support_roles_marked": False,
+            "support_roles_marked": True,
+            "by_support_role": {
+                "puf_tax_detail": _social_security_group(
+                    modelled=0.8401, reported=0.7811, reporters=74_906, erased=0
+                ),
+            },
+            "erasure_check": {"status": "pass"},
         },
     ),
     "16_december": _review_figures(
