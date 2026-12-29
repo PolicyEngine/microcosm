@@ -263,6 +263,42 @@ class TestCachedTranspose:
                 else:
                     assert cached_value.tobytes() == plain_value.tobytes(), label
 
+    @pytest.mark.parametrize("case_id", sorted(_CSR_CASES))
+    def test_the_transpose_is_built_by_scipy_with_torch_s_bytes(
+        self, case_id, monkeypatch
+    ) -> None:
+        """The operator's transpose comes from SciPy, not from torch.
+
+        Torch's conversion to CSR is made to fail while the operator is built,
+        and the transpose SciPy builds must have the row pointers, column
+        indices and values that torch's own conversion gives, byte for byte.
+        """
+        plain = _CSR_CASES[case_id]()
+        scipy_matrix = sparse.csr_array(
+            (
+                plain.values().numpy(),
+                plain.col_indices().numpy(),
+                plain.crow_indices().numpy(),
+            ),
+            shape=tuple(plain.shape),
+        )
+        monkeypatch.setattr(solve_module, "_SPARSE_MIN_CELLS", 0)
+        monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
+
+        def refuse_torch_conversion(*args, **kwargs):
+            raise AssertionError("torch built the transpose")
+
+        with monkeypatch.context() as during_build:
+            during_build.setattr(torch.Tensor, "to_sparse_csr", refuse_torch_conversion)
+            operator = _torch_constraint_matrix(scipy_matrix)
+        torch_transpose = operator.matrix.t().to_sparse_csr()
+        for part in ("crow_indices", "col_indices", "values"):
+            built = getattr(operator.transpose, part)()
+            expected = getattr(torch_transpose, part)()
+            assert built.dtype == expected.dtype, part
+            assert built.numpy().tobytes() == expected.numpy().tobytes(), part
+        assert operator.transpose.shape == torch_transpose.shape
+
     def test_backward_multiplies_by_the_stored_transpose(self) -> None:
         cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
         cached.transpose = 2.0 * cached.transpose
