@@ -45,7 +45,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.build_commit_check import (
+    BUILD_COMMIT_ON_MAIN,
+    REFERENCE_IS_CURRENT_BUILD,
+    build_commit_on_main,
+    reference_is_current_build,
+)
 from microcosm.build.country_spec import country_resource, load_country_spec
+from microcosm.build.current_build_comparison import (
+    CURRENT_BUILD_COMPARISON,
+    current_build_comparison,
+)
 from microcosm.build.gate_battery import (
     EvaluatorBinding,
     EvidenceContext,
@@ -2534,6 +2544,30 @@ def _ledger_compile_parity_required_artifacts(
     )
 
 
+def _evaluate_current_build_comparison(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return current_build_comparison(
+        candidate_folder=context.artifacts["candidate_build_folder"],
+        current_build_folder=context.artifacts["current_build_folder"],
+        current_build_absent_reason=context.artifacts["current_build_absent_reason"],
+        candidate_check_results=context.artifacts["build_check_results"],
+        **dict(parameters),
+    )
+
+
+def _evaluate_build_commit_on_main(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return build_commit_on_main(context.artifacts["build_commit_evidence"])
+
+
+def _evaluate_reference_is_current_build(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return reference_is_current_build(context.artifacts["candidate_build_folder"])
+
+
 # ---------------------------------------------------------------------------
 # The registry
 # ---------------------------------------------------------------------------
@@ -2960,6 +2994,49 @@ UK_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         artifact_keys=HOUSEHOLD_BASE_CHECK_ARTIFACTS["uk_score_receipt"],
         needs_frame=False,
     ),
+    # The promotion parts' checks: where the build came from (3.1 · 1), and
+    # the build against its release's current build, read from both builds'
+    # folders by the entry's release (2.1 · 5). The build verification
+    # command (3.1 · 1) gives every artifact these read.
+    UKGateBinding(
+        name="uk_build_commit_on_main",
+        evaluator=_evaluate_build_commit_on_main,
+        parameter_keys=frozenset(),
+        artifact_keys=frozenset({"build_commit_evidence"}),
+        needs_frame=False,
+        legacy_names=frozenset({BUILD_COMMIT_ON_MAIN}),
+    ),
+    UKGateBinding(
+        name="uk_reference_is_current_build",
+        evaluator=_evaluate_reference_is_current_build,
+        parameter_keys=frozenset(),
+        artifact_keys=frozenset({"candidate_build_folder"}),
+        needs_frame=False,
+        legacy_names=frozenset({REFERENCE_IS_CURRENT_BUILD}),
+    ),
+    UKGateBinding(
+        name="uk_current_build_comparison",
+        evaluator=_evaluate_current_build_comparison,
+        parameter_keys=frozenset(
+            {
+                "release",
+                "tolerance",
+                "strictly_lower",
+                "same_target_rows",
+                "minimum_current_target_share",
+            }
+        ),
+        artifact_keys=frozenset(
+            {
+                "candidate_build_folder",
+                "current_build_folder",
+                "current_build_absent_reason",
+                "build_check_results",
+            }
+        ),
+        needs_frame=False,
+        legacy_names=frozenset({CURRENT_BUILD_COMPARISON}),
+    ),
     # The national targets node's check of the Ledger artifact against the
     # committed feed pin (stage national_feed.pin), which
     # --allow-unpinned-feed waives.
@@ -2984,16 +3061,19 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.atomic_geography",
     "microcosm.build.atomic_support_conditioning",
     "microcosm.build.bounded_amounts",
+    "microcosm.build.build_commit_check",
     "microcosm.build.cell_pooling",
     "microcosm.build.check_registry",
     "microcosm.build.chronicle_epoch",
     "microcosm.build.copy_agreement",
+    "microcosm.build.current_build_comparison",
     "microcosm.build.declared_registers",
     "microcosm.build.derived_resource",
     "microcosm.build.donor_aging",
     "microcosm.build.donor_aging_declaration",
     "microcosm.build.gate_battery",
     "microcosm.build.gates",
+    "microcosm.build.head_to_head",
     "microcosm.build.input_mass",
     "microcosm.build.input_mass_policy",
     "microcosm.build.ledger_targets",
@@ -3002,6 +3082,8 @@ UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
     "microcosm.build.source_lineage",
     "microcosm.build.spec_release_files",
     "microcosm.build.stochastic_assignment",
+    "microcosm.build.stored_target_comparison",
+    "microcosm.build.target_holdouts",
     "microcosm.build.trace",
     "microcosm.build.transport.evidence_contract",
     "microcosm.build.transport.gate_bindings",

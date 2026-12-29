@@ -54,6 +54,7 @@ from microcosm.build.us_runtime.h5_io import (
     refuse_denied_pool_h5,
     refuse_denied_pool_h5_digest,
 )
+from microcosm.data.us_stored_names import build_tables
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.units import US_SCHEMA
 
@@ -518,14 +519,18 @@ def _load_us_frame_from_h5(path: Path) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
-    tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
-    }
+    # A release file stores the four Social Security amounts under their
+    # ``_reported`` names; the build code uses the build names.
+    tables = build_tables(
+        {
+            "person": dataset.person.copy(),
+            "household": dataset.household.copy(),
+            "tax_unit": dataset.tax_unit.copy(),
+            "spm_unit": dataset.spm_unit.copy(),
+            "family": dataset.family.copy(),
+            "marital_unit": dataset.marital_unit.copy(),
+        }
+    )
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     return Frame(
         tables,

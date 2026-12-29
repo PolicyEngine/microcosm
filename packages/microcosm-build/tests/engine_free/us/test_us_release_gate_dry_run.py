@@ -2161,15 +2161,19 @@ def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> Non
 # A dry run of a sample build (--sample-receipt)
 # ---------------------------------------------------------------------------
 
-#: The dry run's check groups whose entry a sample build lets fail, with the
-#: entry each grades.
+#: The dry run's check groups whose entries a sample build lets fail, with the
+#: entries each grades. The QRF group grades the tail check and the register's
+#: match, an entry of its own since 2.1 · 5.
 _SAMPLE_RECORDED_GROUPS = {
-    "qrf_tail_register": "us_national_qrf_tail_concentration",
-    "export_input_mass": "us_national_export_input_mass",
-    "degenerate_input_register": "us_national_degenerate_input",
-    "ecps_parity_register": "us_national_ecps_parity",
-    "input_coverage_register": "us_national_release_input_coverage",
-    "zero_support_preview": "us_national_release_zero_support_targets",
+    "qrf_tail_register": (
+        "us_national_qrf_tail_concentration",
+        "us_national_qrf_tail_register_current",
+    ),
+    "export_input_mass": ("us_national_export_input_mass",),
+    "degenerate_input_register": ("us_national_degenerate_input",),
+    "ecps_parity_register": ("us_national_ecps_parity",),
+    "input_coverage_register": ("us_national_release_input_coverage",),
+    "zero_support_preview": ("us_national_release_zero_support_targets",),
 }
 _SAMPLE = {"households": 3000, "fraction": 0.05}
 
@@ -2294,9 +2298,9 @@ def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
 
     assert PreflightReport(checks=tuple(full.values())).exit_code == 1
     assert PreflightReport(checks=tuple(sampled_checks)).exit_code == 0
-    for name, entry_id in _SAMPLE_RECORDED_GROUPS.items():
+    for name, entry_ids in _SAMPLE_RECORDED_GROUPS.items():
         assert sampled[name].details["sample_build"]["recorded_checks"] == {
-            entry_id: _size_dependent_reason(entry_id)
+            entry_id: _size_dependent_reason(entry_id) for entry_id in entry_ids
         }, name
         assert sampled[name].status == "SKIPPED", name
         assert sampled[name].failures == full[name].failures, name

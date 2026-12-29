@@ -87,6 +87,7 @@ __all__ = [
     "HeldOutResults",
     "HeldOutTarget",
     "StoredBuild",
+    "StoredComparisonInputs",
     "StoredTarget",
     "compare_stored_builds",
     "render_markdown",
@@ -189,6 +190,40 @@ class StoredBuild:
     identity: Mapping[str, Any] = field(default_factory=dict)
     held_out: HeldOutResults | None = None
     effective_sample_size: AreaEffectiveSampleSize | None = None
+
+
+@dataclass(frozen=True)
+class StoredComparisonInputs:
+    """:func:`compare_stored_builds`' arguments for one pair of builds.
+
+    A release's reader of its stored builds returns them (for example
+    ``microcosm.build.us_runtime.stored_builds.us_local_area_comparison_inputs``),
+    and a caller passes each field as the argument of the same name::
+
+        compare_stored_builds(
+            inputs.candidate,
+            inputs.reference,
+            weigh=inputs.weigh,
+            weighting=inputs.weighting,
+            loss_cap=inputs.loss_cap,
+            blocking_subset=inputs.blocking_subset,
+            sensitivity_caps=inputs.sensitivity_caps,
+            limits=inputs.limits,
+            run_metadata=inputs.run_metadata,
+        )
+
+    The other arguments of :func:`compare_stored_builds` keep their defaults.
+    """
+
+    candidate: StoredBuild
+    reference: StoredBuild
+    weigh: Callable[[Sequence[StoredTarget]], np.ndarray]
+    weighting: Mapping[str, Any] | Callable[[], Mapping[str, Any]]
+    loss_cap: float
+    blocking_subset: Mapping[str, Any]
+    sensitivity_caps: Sequence[float] = ()
+    limits: Sequence[str] = ()
+    run_metadata: Mapping[str, Any] = field(default_factory=dict)
 
 
 def signed_relative_error(target: float, estimate: float) -> float:
