@@ -1573,6 +1573,23 @@ def test_a_modal_run_recorded_before_threads_were_left_out_is_skipped() -> None:
     assert "-sample-" in staging.skipped
     assert "ac7dd7c76" not in staging.skipped
 
+    # And the last of the earlier checks: a US run whose plan records a
+    # household recipe, which only a UK run records.
+    with_recipe = readings_from_run(
+        _materialize_run(
+            LINUX,
+            resource_plan={
+                "schema_version": 1,
+                "sample": {"fraction": 0.04},
+                "household_recipe": {"survey_years": 1, "household_copies": 1},
+            },
+        )
+    )
+    assert with_recipe.readings == ()
+    assert with_recipe.skipped is not None
+    assert "household_recipe" in with_recipe.skipped
+    assert "ac7dd7c76" not in with_recipe.skipped
+
 
 # ---------------------------------------------------------------------------
 # Runs that are not a whole build, and UK builds (tracker task 3.2 · 1)

@@ -217,8 +217,8 @@ NODES_REUSED: Final = "nodes_reused"
 UK_COUNTRY_CODE: Final = "GB"
 
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
-#: The stage-end figure that says the recorder's Linux process list left out
-#: the threads gVisor lists as children
+#: The statement among each stage's figures that the recorder's Linux process
+#: list left out the threads gVisor lists as children
 #: (:data:`microcosm.build.stage_resource_use.FIGURE_NAMES`). The recorder has
 #: left them out since ``ac7dd7c76`` and has said so since tracker task
 #: 5.2 · 3.
@@ -1002,8 +1002,8 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
     if _counts_threads_as_processes(machine, events):
         return _skip(
             run,
-            "it ran in a Modal container, whose process list gives each "
-            "worker's threads as processes, and its stage figures do not say "
+            "it ran in a Modal container, whose /proc children files list each "
+            "worker's threads beside the worker, and its stage figures do not say "
             f"that the recorder left those threads out ({_THREADS_LEFT_OUT}): "
             "figures recorded before commit ac7dd7c76 count each worker's memory "
             "and CPU time once for each of its threads, and nothing tells these "
