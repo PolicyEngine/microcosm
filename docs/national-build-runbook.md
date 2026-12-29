@@ -73,7 +73,8 @@ cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
 uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and certify
-# add --publish to upload the build without making it current (step 2)
+# add --publish to upload the build; it becomes current only when its
+# verification report allows it (step 2)
 ```
 
 `tools/run_uk_cut.py all` runs these steps in order:
@@ -190,26 +191,123 @@ the build Mac is busy, short of disk or asleep. The container:
   certificate authorities that certifi and Debian distrust (an upgraded CA
   store, a hash-pinned pip, uv 0.13.4 and a certifi floor), as the US image
   does;
-- keeps the work directory, with its inputs and every step's outputs, on the
-  Modal volume `tools/modal_uk_cut.py` names, so a rerun resumes.
+- keeps the work directory on the Modal volume `microcosm-uk-cuts`, so a
+  rerun resumes: the verified inputs in `inputs/`, the survey archives they
+  were taken from in the download cache `cache/`, and every step's outputs in
+  the build folder.
 
-**Processing UK Data Service microdata on Modal needs the data owners'
-agreement before first use.** Three things move to Modal with a run:
+All of PolicyEngine is licensed to use the UK survey files, and only
+PolicyEngine can sign in to PolicyEngine's Modal workspace, so the build may
+run in any of the workspace's environments and needs no restricted one
+(Anthony Volk, 2026-12-27). Our terms for these files cover Modal (Anthony
+Volk, 2026-12-24).
+
+Without `--env`, `modal run` uses the environment your `modal` command is set
+to. Each environment has its own `microcosm-uk-cuts` volume, so launch a build
+again in the environment you first launched it in: in another one it would
+start from the beginning. If you launch with `--env <name>`, add the same
+`--env <name>` to every later launch of that build, right after `modal run`
+(Modal refuses it after the file name), and to every `modal volume` command
+below.
+
+Three things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
-  workspace secret keeps it.
-- The licensed inputs and every output, on that volume,
-  which anyone in the Modal workspace can read. Only a workspace or
-  environment restricted to licensed users may hold it.
+  secret keeps it.
+- The licensed inputs, the archives they come from, and every output, on the
+  volume.
 - The app and its image, built from the pushed commit.
 
-Planning contacts no Modal service and sends nothing. `modal run` creates
-the app before its entry point can refuse, so the token is attached only
-when `MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
+**Time and price.** The container has 8 cores and no more, 96 GiB of memory
+and up to 24 hours, on a machine Modal does not interrupt, which Modal bills at
+three times its usual price: $3.43 an hour at its list prices, and at most $82
+for one launch. Memory above 96 GiB is billed as it is used, at about $0.024 a
+GiB an hour. The plan prints these figures. A UK national build took about 3
+hours on a 32 GB Mac (2.5 without its score and certification, 19 December
+2026), and Modal took 2.2 to 3.9 times a Mac's time on US stages, so expect
+about 6.6 to 11.7 hours, about $23 to $40. No UK build has run on Modal yet.
+
+Before the build starts, the container checks that a file on the volume can be
+locked, a folder there renamed, a file there replaced by renaming another over
+it, and an HDF5 file there written and read back, as the build does there. If
+one fails, or the check does not end within 10 minutes, it builds nothing, and
+exits 74.
+
+Planning contacts no Modal service and sends nothing. `modal run` creates the
+app before its entry point can refuse, so the token is attached only when
+`MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
 
 ```bash
 python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
 MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+```
+
+`--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
+build, as on a Mac.
+
+**When the build reaches its time limit.** The build gets 23.5 of the
+container's 24 hours. Then the container sends SIGTERM to the build's process
+group, gives its steps up to a minute to record their end, and sends SIGKILL
+to what is left. It prints in its own log (`modal app logs <app ID>`) the
+launch that goes on, saves the volume, and exits 75. The telemetry emitter
+runs in a session of its own and ends by itself once the build has. The launch
+it prints has the option the step left unfinished needs (`--retry-spine`,
+`--retry-national` or `--re-resolve-reference`), or none for a step that
+starts again by itself. A step an earlier launch left marked running counts
+only when this launch was given its option and did not run the step: then that
+option is passed on. A stop while the certify step assembles the release
+prints first what it had assembled: the release folder
+`releases/microcosm-uk-2024-25-national` and the calibration weights in
+`artifacts/`, as they exist, each as a path on the volume. Certification
+refuses to write over them. The volume is a version 1 volume, on which `modal
+volume cp -r` fails, so copy each to a new folder on the Mac, and delete it
+from the volume only once the copy has succeeded, with the commands below.
+Then launch as printed, with the same `--env <name>` if you gave one.
+
+```bash
+mkdir <local folder>
+modal volume get microcosm-uk-cuts <printed path> <local folder> \
+  && modal volume rm -r microcosm-uk-cuts <printed path>
+```
+
+**At the end.** The volume keeps the inputs, the archives in `cache/` and
+the build until someone deletes them. Once the build is certified, and
+uploaded if you passed `--publish`:
+
+1. Copy back what upload reads, the release folder and `artifacts/`, and the
+   build's record: `build/`, with the checks' results and the certification
+   record, `diagnostics/`, with the stage-1 comparison, `logs/`, `state.json`,
+   `build_record.json`, `assemble_summary.json` and `cut_receipt.json`. The
+   rest of the build folder stays behind: the comparison build in
+   `reference/`, the spine with its checkpoints (about 13 GB), and the
+   attempts set aside. `modal volume get` names each file after the path
+   below the build folder, and writes into the destination only when it is a
+   folder that exists; it refuses to write over a file already there, and
+   says so for an item the build did not write:
+
+   ```bash
+   build=cuts/<label>-<sha9>
+   mkdir -p ~/microcosm-uk-work/$build
+   for item in releases artifacts build diagnostics logs state.json build_record.json assemble_summary.json cut_receipt.json; do
+     modal volume get microcosm-uk-cuts $build/$item ~/microcosm-uk-work/$build
+   done
+   ```
+
+2. Check the copies: compare the SHA-256 of each file that the release
+   folder's `release_manifest.json` lists (`shasum -a 256`) with the one it
+   records, then run the upload preflight on the copy (step 2).
+3. Only then delete the build folder from the volume:
+   `modal volume rm -r microcosm-uk-cuts cuts/<label>-<sha9>`.
+   Each launch at another commit or with another label made a build folder of
+   its own beside it, with its own spine and comparison build: list them with
+   `modal volume ls microcosm-uk-cuts cuts`, and delete each one no longer
+   needed the same way. The verified inputs in `inputs/` and the survey
+   archives in `cache/` can stay there for the next build.
+
+Read a run's receipt:
+
+```bash
+modal volume get microcosm-uk-cuts cuts/<label>-<sha9>/cut_receipt.json -
 ```
 
 #### UK inputs
@@ -351,14 +449,19 @@ for each step. [tools/route_a/README.md](../tools/route_a/README.md)
 describes every stage, setting and record; this section is the order to run
 them in.
 
-The sparse cut of a dense build (microcosm#1928) is one command, with none of
-the steps below between: `bash tools/route_a/sparse_cut.sh`, with
-`SPARSE_CUT_FROM_RUN` set to the dense run's directory and
-`SPARSE_CUT_HOUSEHOLDS` to the household count, from a checkout of the
-build's commit on the machine that holds the dense run. It builds on that
-run's base and compiled targets, cuts the L0+refit arm to that count,
-certifies the build and runs both preflights, then packs the evidence. See
-"The sparse cut of a dense build" in
+Every US national build makes two release builds on one base. The dense
+build keeps every household and is the run's household file. The sparse
+build, of `SPARSE_HOUSEHOLDS` households, is made after it on the same base
+and compiled targets by the release tool's L0 and refit arm, and is the
+build the run probes, certifies and hands over. To make another sparse build
+from a finished run, set another `SPARSE_HOUSEHOLDS` in `route_a.env` and
+run step 4 again on the same `RUN_ROOT`: the dense build stays, only the
+sparse stages run again, and step 6 then certifies the new sparse build.
+Set it in `route_a.env`, not in one command's environment, since step 6
+reads it again. The separate script
+that made a sparse build from a finished run in a `RUN_ROOT` of its own
+(microcosm#1928) is retired, and its `SPARSE_CUT_*` settings are refused. See
+"The sparse national build" in
 [tools/route_a/README.md](../tools/route_a/README.md).
 
 #### US host
@@ -369,8 +472,8 @@ certifies the build and runs both preflights, then packs the evidence. See
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14` |
 | Memory | every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certification and the probe, for the post-export pool's main process and one worker as the pool planner plans them (9.4 GiB at 2,000-household batches: 5.4 GiB and 4.0 GiB, each measured plus 25%) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
 | Base stage | 6-hour wall-clock cap | `route_a.sh` base configuration |
-| Build stage | 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release configuration |
-| Dry run of the build's checks | about 35 minutes | `route_a.sh` dry-run configuration |
+| Build stages, dense and sparse | each 45 GiB of free disk to start; 96-hour wall-clock cap | `route_a.sh` release and sparse release configurations |
+| Dry runs of the builds' checks | about 35 minutes each | `route_a.sh` dry-run configurations |
 | Probe | about 21 GiB at peak and 10 hours | `route_a.sh` probe configuration |
 | Certification | 45 GiB of free disk to start; `CERTIFY_WALL_SECONDS` sets its wall-clock cap | `route_a.sh` certify configuration |
 | Disk | about 50 GiB for the base, plus the build's checkpoints | |
@@ -406,6 +509,10 @@ another listed build.
   .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
   ```
 
+- Set `SPARSE_HOUSEHOLDS` to the sparse build's household count, which the
+  release's owner chooses, and `SPARSE_MAX_WEIGHT_RATIO` and
+  `SPARSE_TARGET_LOSS_MULTIPLIERS` when the owner gives them. Without
+  `SPARSE_HOUSEHOLDS`, `--resolve` and a build stop before any stage.
 - Set `MICROCOSM_TELEMETRY_REQUIRED=1`: it makes `--resolve` stop on a missing
   or old emitter before any stage. Without it nothing finds that problem
   until the upload itself, days later: the upload preflight starts no
@@ -464,19 +571,25 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    driver passes the base no allow flag, so a base it builds lists none. The
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
-4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
-   the accepted base, preflight and dry run, and runs calibration, the export
-   and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
-   says which; once the cause is fixed, the same command resumes and skips
-   every accepted stage. Success: `ROUTE A BUILT` in `route_a.log` and
-   `ROUTE_A_BUILT.json` in `RUN_ROOT`, whose `build_dir` is the build folder.
-   Exit 3 is a build that failed one of its checks: it keeps its dataset and
-   record, with `release_gates_failed: true` in `ROUTE_A_BUILT.json`. With
-   changed settings at the same commit, `--rebuild` sets the build aside and
-   builds again on the same base; a rerun without it refuses changed
-   settings. A change to code needs a new build at a new commit.
+4. **Build** (about 7 to 9 hours for the dense build, then the sparse
+   build's dry run and build): `bash tools/route_a/route_a.sh`. It keeps the
+   accepted base, preflight and dry run, and runs calibration, the export and
+   the build's checks, first for the dense build, then for the sparse build.
+   If a stage
+   stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is fixed,
+   the same command resumes and skips every accepted stage. Success:
+   `ROUTE A BUILT` in `route_a.log` and `ROUTE_A_BUILT.json` in `RUN_ROOT`,
+   whose `build_dir` is the sparse build's folder and `dense_build` names the
+   dense build. Exit 3 is a sparse build that failed one of its checks: it
+   keeps its dataset and record, with `release_gates_failed: true` in
+   `ROUTE_A_BUILT.json` (the dense build's result is under `dense_build`,
+   and a dense build that failed its checks does not stop the sparse one).
+   With changed settings at the same commit, `--rebuild` sets both builds
+   aside and builds again on the same base; a rerun without it refuses
+   changed settings, except the sparse settings, which build only the sparse
+   build again. A change to code needs a new build at a new commit.
 5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
-   samples about 7% of the export's households and runs certification's own
+   samples about 7% of the sparse build's export households and runs certification's own
    checks after export on the sample, certifying nothing
    ([Probing an export on a household subsample](us-release-build-rule.md#probing-an-export-on-a-household-subsample)).
    It shows what certification would find before its two days start.
@@ -485,7 +598,7 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `completed` in `summary.stage_status`.
 6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
    once the release's owner agrees. On the same `RUN_ROOT` the driver skips
-   the accepted stages and runs `tools/certify_build.py` on the build folder
+   the accepted stages and runs `tools/certify_build.py` on the sparse build's folder
    ([Certifying the build](#certifying-the-build-both-countries)), at the
    tier `ROUTE_A_CERTIFY_TIER` names: `certified`, the default, or
    `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`. It then runs the
@@ -569,12 +682,14 @@ EOF
 any data file, into one archive and prints its path:
 
 ```bash
-( . tools/route_a/route_a.env && out="$HOME/route-a-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && cd "$RUN_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -print0 | tar -czf "$out" --null -T - && echo "$out" )
+( . tools/route_a/route_a.env && out="$HOME/route-a-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz" && cd "$RUN_ROOT" && find . -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.ndjson' -o -name '*.log' -o -name '*.series.csv' -o -name '*.sha256' -o -name '*.key' -o -name '*.settings' -o -name '*.result' -o -name ACCEPTED -o -name 'ROUTE_A_*' -o -name '*.STOPPED' -o -name '*.BLOCKED' \) -not -path '*/artifacts/*' -not -path '*checkpoints*' -print0 | tar -czf "$out" --null -T - && echo "$out" )
 ```
 
 It takes the driver's log and records, each stage's configuration,
 supervisor records, log and resource samples, the comparison files, the dry
-run's and the probe's reports, and the build's records and diagnostics
+run's and the probe's reports, what checked each release's settings as it
+started (`*-dry-run.result`), the settings each sparse release started with
+(`sparse-release.settings`), and the build's records and diagnostics
 (`build_record.json` and the files in `build/`, among them
 `calibration_diagnostics.json`). It leaves out the datasets, the calibration
 weights, the checkpoints and `artifacts/`; the PUF-derived files stay on the
@@ -719,19 +834,32 @@ no longer publishes them
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts --preflight-only
 
-# upload, without making the build current
+# upload; a verified build becomes current when its report allows it
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts
 
-# later, after review: make the uploaded build current
+# later, after review: make an uploaded build current; a build whose report
+# kept it from becoming current needs --forced-reason "<why>"
 uv run microcosm-promote-release-build <repository> <release> <build>
 ```
+
+A national build is verified: `microcosm-verify-release-build` writes its
+verification report into the release folder before upload, and the report
+decides whether upload takes the build and whether it becomes current
+([automatic promotion](automatic-promotion.md)). Upload refuses a folder
+without a report, one whose files changed since, one whose report is not a
+release candidate's, and one whose build checks failed or were skipped. It
+makes the build current in the same change when the report passed, lists no
+waived outcome, and compared the build with the release's current build,
+which `releases.json` still names; otherwise it uploads it only, and
+`not_current_reason` in its output says why.
 
 The repository is `policyengine/populace-us` for the US and
 `policyengine/populace-uk-private` for the UK. The builders print the exact
 commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
-of a run (with `--publish` it uploads the build itself, never making it
-current; a rerun uploads nothing once `releases.json` lists the build).
+of a run (with `--publish` it uploads the build itself, which becomes current
+only when its verification report allows it; a rerun uploads nothing once
+`releases.json` lists the build).
 
 Upload a UK build from a checkout at the build's own commit. A UK build
 that finished before a change to its parts' checks merged is also certified
@@ -803,23 +931,33 @@ environment with the build's versions, returns the promoted build, for the
 releases the dataset registry names (none is a BE release); for every other
 release it checks that `releases.json` names the build as current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
-directory.
+directory. For a verified build, promotion names the build's report and,
+without `--forced-reason "<why>"`, makes current only a build whose report
+passed, lists no waived outcome, and compared it with the release's current
+build; no reason passes failed or skipped build checks, or a comparison with
+a build pinned with `--reference-build`
+([automatic promotion](automatic-promotion.md#forced-promotion)).
 
 **The collector.** Every change to `releases.json` that leaves the release
 with a current build tells the collector (a change that leaves none sends
 nothing, `NO_CURRENT_BUILD`): an
-upload submits the build's calibration diagnostics and its manifests, which
-name the build it made current with `--make-current`; a promotion, including
-one that makes an older build current again (there is no separate rollback
-command), and a withdrawal
+upload submits the build's calibration diagnostics, its manifests and its
+verification report, and an upload that makes the build current submits
+`releases.json` too; a promotion, including one that makes an older build
+current again (there is no separate rollback command), and a withdrawal
 (`microcosm-withdraw-release-build <repository> <release> <build>`, which
 refuses the current build and never changes it) submit `releases.json`
-naming the release's current build after the change. The
+naming the release's current build after the change. Each `releases.json`
+submission says which kind of change it was, the build current before it,
+the verification report's SHA-256 and any forced reason. The
 command waits for the collector to accept the submission and prints its
 status; a collector that receives nothing or turns it down is a warning and
 never fails the change. Upload with `--make-current` makes the build current
 without the `load` check a promotion runs after the change, and
-in the same commit; use it only when the release's owner has agreed.
+in the same commit; use it only when the release's owner has agreed. For a
+verified build the report decides instead: an upload that makes the build
+current runs the `load` check too, and `--make-current` is refused when the
+report does not allow it.
 
 **A build whose certification refused at its final checks.** Its build
 manifest has no `build_checks` record, so upload runs the release contract
