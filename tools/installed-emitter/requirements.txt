@@ -6,4 +6,4 @@
 # the emitter publishes a release. The staged bundle cleanup workflow
 # (.github/workflows/staged-bundle-cleanup.yml) installs this release too, and
 # needs 0.24.0 or later, the first that deletes staged bundles.
-microcosm-emitter==0.24.0
+microcosm-emitter==0.25.0

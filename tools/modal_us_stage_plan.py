@@ -1947,8 +1947,8 @@ def _us_national_release_problems(plan: Plan) -> list[str]:
     ratio = plan.options.get("max_weight_ratio")
     if ratio is not None and not (math.isfinite(float(ratio)) and float(ratio) > 1):
         problems.append(
-            "option 'max_weight_ratio' must be a finite number above 1, as in "
-            f"tools/route_a/sparse_cut.sh, got {ratio!r}"
+            "option 'max_weight_ratio' must be a finite number above 1, as "
+            f"Route A's SPARSE_MAX_WEIGHT_RATIO must, got {ratio!r}"
         )
     dense = bool(plan.options.get("dense_default_dataset"))
     if dense == ("l0_target_records" in plan.options):
@@ -2059,7 +2059,7 @@ US_NATIONAL_RELEASE = ToolSpec(
         "target_family_loss_multiplier": OptionFlag(
             "--target-family-loss-multiplier", str, repeats=True
         ),
-        # A sparse build's settings (tools/route_a/sparse_cut.sh).
+        # A sparse build's settings (Route A's SPARSE_* settings).
         "l0_target_records": OptionFlag("--l0-target-records", int),
         "max_weight_ratio": OptionFlag("--max-weight-ratio", float),
         "target_loss_multiplier": OptionFlag(
