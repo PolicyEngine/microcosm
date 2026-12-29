@@ -1,9 +1,8 @@
 """Belgium's pension step: who receives a state pension, and how much.
 
-The package keeps both switches off, because the pinned feed holds neither
-PensionStat's counts nor SFPD's bands by sex. These tests switch them on in memory, on
-the facts of ``be_pensions_on``. Every person and weight here is made up. The tax on
-pensions is in ``test_be_pension_tax``.
+The package keeps both switches off: the generator doesn't write their rows yet. These
+tests switch them on in memory, on the facts of ``be_pensions_on``. Every person and
+weight here is made up. The tax on pensions is in ``test_be_pension_tax``.
 """
 
 from __future__ import annotations
@@ -341,7 +340,7 @@ def test_a_band_that_moved_is_refused(facts):
 
 
 def test_the_generator_writes_no_pension_row_into_the_package():
-    """They wait for a feed that holds the counts and the bands by sex."""
+    """The pinned feed holds their facts. They wait for the step's own release."""
     rows = READ("precal_references")["target_references"]
     contracts = [row["metadata"]["contract_target_id"] for row in rows]
     assert not set(contracts) & set(generator.PENSION_STEP_LABELS)
@@ -1565,8 +1564,9 @@ def test_a_loss_counts_as_self_employment(composed):
 
 @pytest.mark.parametrize("amounts", [False, True])
 def test_the_runs_that_change_who_has_a_pension(monkeypatch, tmp_path, amounts):
-    on.turn_pensions_on(monkeypatch, tmp_path, amounts)
-    main = _nodes(builder.documents()["transport_graph.json"])
+    changed = on.turn_pensions_on(monkeypatch, tmp_path, amounts)
+    made = builder.documents()
+    main = _nodes(made["transport_graph.json"])
     receipts = {}
     for run in ("no_pension_receipt", "receipt_by_age"):
         documents = builder.run_documents(run)
@@ -1579,6 +1579,11 @@ def test_the_runs_that_change_who_has_a_pension(monkeypatch, tmp_path, amounts):
         receipts[run] = {row["column"]: row["expression"] for row in columns}[
             builder.RECEIPT
         ]
+        # The contribution assumption doesn't change who can get the credit.
+        node = on.compose(changed, {**made, **documents}).node("be.work.flags")
+        people = [(63, True, 0, 5_000, 0), (63, False, 0, 5_000, 0)]
+        person = _flags(node, people)
+        assert person[builder.CREDIT_CONDITIONS].tolist() == [False, True]
     assert receipts == {
         "no_pension_receipt": False,
         "receipt_by_age": ["column", builder.PENSION_AGE],

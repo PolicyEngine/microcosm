@@ -1,8 +1,8 @@
 """Belgium's unemployment step switched on, in memory only and on made-up facts.
 
-The pinned feed holds no ONEM fact for 2025, so the package holds no rate row and the
-step is off. ``turn_unemployment_on`` lets the generator write its 21 rate rows and the
-2025 target from the facts below, marks them active in copies, on top of the jobs step's,
+The package holds the step's 21 rate rows and ONEM's 2025 target parked, so the step is
+off. ``turn_unemployment_on`` takes the rate rows out of copies, lets the generator write
+them and the target from the facts below, marks them active, on top of the jobs step's,
 and serves the copies to the builder.
 
 No value here is a published count. The names, dimensions and areas are those of
@@ -104,14 +104,9 @@ def _population_keys():
 
 
 def last_years_total():
-    """The 2024 total that the package reads today, with its own key."""
+    """A made-up total for 2024. The feed holds one beside 2025's, and no row reads it."""
 
-    (row,) = (
-        row
-        for row in builder.read("target_references")["target_references"]
-        if row["name"] == generator.UNEMPLOYMENT_TARGET
-    )
-    fact = _onem(
+    return _onem(
         "unemployment.cy2024.complete_unemployment.country",
         BELGIUM,
         {},
@@ -119,8 +114,6 @@ def last_years_total():
         total=True,
         year=2024,
     )
-    key = row["ledger_selector"].get("aggregate_fact_key")
-    return {**fact, "aggregate_fact_key": key}
 
 
 def unemployment_facts():
@@ -176,7 +169,8 @@ def activate(rows, note):
 
     for row in rows:
         row["metadata"]["activation_status"] = "active"
-        del row["metadata"]["parking_reason"]
+        # A row that the generator writes active has no reason.
+        row["metadata"].pop("parking_reason", None)
         row["notes"] = note
     return rows
 
@@ -226,7 +220,7 @@ def _documents():
         for entry in listed["resolved_reads"]
     ] + [generator._resolved_row(inventory, row, "precal") for row in added]
 
-    selection = builder.read("reference_selection")
+    selection = documents["reference_selection"]
     held = selection["resources"]["target_references"]
     held["exempt"] = [row for row in held["exempt"] if row["name"] != target["name"]]
     return json.dumps(
@@ -234,7 +228,6 @@ def _documents():
         | {
             "precal_references": references,
             "target_references": targets,
-            "reference_selection": selection,
         }
     )
 

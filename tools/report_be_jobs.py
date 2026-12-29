@@ -41,6 +41,7 @@ from tools.build_be_transport_graph import (
     NONFARM,
     PAY,
     REGIONS,
+    UNEMPLOYMENT_FLAG,
 )
 from tools.generate_be_target_references import (
     JOB_AGES,
@@ -820,7 +821,9 @@ def jobs_report(
     and ``calibrated`` are each person's weight before and after calibration, in the
     table's order. ``rates`` holds the name and value of each of the 360 rows, and
     ``receipt`` is be.jobs.choose's. ``controls`` holds the same person columns from
-    each control run, by its name, or is None. The controls take the same weights.
+    each control run, by its name, or is None. The report uses the main run's
+    weights for both controls. Their own weights match while the unemployment
+    step is off and can differ when it is on.
     Figures for small groups are withheld, unless the report is ``internal``.
     """
     count = len(person)
@@ -894,6 +897,12 @@ def jobs_report(
         "groups": _groups(person, people["main"], members, weights["calibrated"]),
         "limits_of_the_count": list(LIMITS),
     }
+    if controls is not None and UNEMPLOYMENT_FLAG in person:
+        report["limits_of_the_count"].append(
+            "This report uses the main run's starting and calibrated weights for "
+            "both controls. With the unemployment step on, the controls' own "
+            "calibrated weights can differ."
+        )
     if not internal:
         _withhold(_figures(report, people, shares, members, weights), count)
         if controls is not None:
