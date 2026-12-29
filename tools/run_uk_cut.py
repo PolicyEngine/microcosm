@@ -1220,27 +1220,18 @@ def verify_argv(paths: CutPaths, *, python: str, checks: Sequence[str]) -> list[
     """Verify the release folder: write its check results and verification
     report into it. The assembler leaves the dataset and its calibration in
     the build folder's ``artifacts/``, outside the release directory, so that
-    is the artifact root."""
+    is the artifact root (:func:`national_release_folder`)."""
 
-    argv = [
-        python, "-m", VERIFIER_MODULE, str(paths.release_dir),
-        "--artifact-root", str(paths.artifacts),
-    ]  # fmt: skip
-    for part in part_results_files(paths):
-        argv += ["--part-results", str(part)]
-    if checks:
-        argv += ["--checks", *checks]
-    return argv
+    return release_verify_argv(
+        national_release_folder(paths), python=python, checks=checks
+    )
 
 
 def stage_argv(paths: CutPaths, *, python: str) -> list[str]:
     """Stage the verified release folder as one bundle, under the default
     run ID ``<build>-v<verified_at>``."""
 
-    return [
-        python, "-m", STAGER_MODULE, str(paths.release_dir),
-        "--artifact-root", str(paths.artifacts),
-    ]  # fmt: skip
+    return release_stage_argv(national_release_folder(paths), python=python)
 
 
 def upload_argv(
@@ -1250,21 +1241,18 @@ def upload_argv(
     current build when its verification report allows it; the driver names
     no ``--make-current``."""
 
-    argv = [
-        python, "-m", PUBLISHER_MODULE, str(paths.release_dir),
-        "--repo-id", PUBLISH_REPO,
-        "--artifact-root", str(paths.artifacts),
-    ]  # fmt: skip
-    if require_collector_record:
-        argv.append("--require-collector-record")
-    return argv
+    return release_upload_argv(
+        national_release_folder(paths),
+        python=python,
+        require_collector_record=require_collector_record,
+    )
 
 
 def resend_record_command(build: str) -> str:
     """The command that sends a current build's releases-record to the
     collector again, run from a build machine."""
 
-    return shlex.join([PROMOTE_COMMAND, PUBLISH_REPO, RELEASE_ID, build])
+    return release_resend_record_command(RELEASE_ID, build)
 
 
 def next_steps_text(paths: CutPaths, build: str) -> str:
@@ -2422,251 +2410,74 @@ def upload_state(
     build: str, *, hub_download: Callable[..., str] | None = None
 ) -> tuple[bool, bool]:
     """Whether the repository's ``releases.json`` lists ``build`` of the
-    release, and whether it names it as the release's current build.
+    national release, and whether it names it as the release's current
+    build (:func:`release_upload_state`)."""
 
-    A withdrawn build stays listed, and uploading it again changes nothing.
-    """
-
-    from microcosm.data.releases_record import (
-        RELEASES_RECORD_PATH,
-        parse_releases_record,
-    )
-
-    if hub_download is None:
-        from huggingface_hub import hf_hub_download as hub_download
-    try:
-        path = hub_download(
-            repo_id=PUBLISH_REPO, filename=RELEASES_RECORD_PATH, repo_type="dataset"
-        )
-        record = parse_releases_record(Path(path).read_bytes())
-    except Exception as error:  # the Hub's 404/401, a dropped connection
-        raise CutError(
-            f"cannot read {PUBLISH_REPO}'s {RELEASES_RECORD_PATH}: {error}"
-        ) from error
-    release = record.releases.get(RELEASE_ID)
-    if release is None:
-        return False, False
-    return build in release.builds, release.current == build
+    return release_upload_state(build, release=RELEASE_ID, hub_download=hub_download)
 
 
 def verification_report(paths: CutPaths) -> dict[str, Any] | None:
-    """The verification report the release folder's manifest lists, when the
-    file is in the folder with the SHA-256 the manifest gives it."""
+    """The verification report the national release folder's manifest
+    lists (:func:`release_verification_report`)."""
 
-    from microcosm.build.build_verification import VERIFICATION_REPORT_FILE
-
-    manifest = _read_json(paths.release_dir / "release_manifest.json") or {}
-    artifacts = manifest.get("artifacts")
-    entries = [
-        entry
-        for entry in (artifacts.values() if isinstance(artifacts, Mapping) else ())
-        if isinstance(entry, Mapping) and entry.get("role") == "verification_report"
-    ]
-    if len(entries) != 1:
-        return None
-    try:
-        data = (paths.release_dir / VERIFICATION_REPORT_FILE).read_bytes()
-    except FileNotFoundError:
-        return None
-    if hashlib.sha256(data).hexdigest() != entries[0].get("sha256"):
-        return None
-    try:
-        report = json.loads(data)
-    except json.JSONDecodeError:
-        return None
-    return report if isinstance(report, dict) else None
+    return release_verification_report(national_release_folder(paths))
 
 
 def verify_done(paths: CutPaths, build: str | None = None) -> tuple[bool, str]:
-    """The release folder lists a verification report of ``build`` (of any
-    build when it is None)."""
+    """The national release folder lists a verification report of ``build``
+    (of any build when it is None)."""
 
-    report = verification_report(paths)
-    if report is None:
-        return False, f"{paths.release_dir} lists no verification report"
-    if build is not None and report.get("build") != build:
-        return False, (
-            f"{paths.release_dir} lists the verification report of "
-            f"{report.get('build')}, not {build}"
-        )
-    return True, (
-        f"{paths.release_dir} lists the verification report of "
-        f"{report.get('build')} (verdict {report.get('verdict')})"
-    )
+    return release_verify_done(national_release_folder(paths), build)
 
 
 def staged_run_id(paths: CutPaths) -> str:
-    """The staged run ID of the verified release folder:
+    """The staged run ID of the verified national release folder:
     ``<build>-v<verified_at>``."""
 
-    from microcosm.build import build_folder_staging
-
-    try:
-        return build_folder_staging.default_staged_run_id(
-            paths.release_dir, artifact_root=paths.artifacts
-        )
-    except (ValueError, FileNotFoundError) as error:
-        raise CutError(str(error)) from error
+    return release_staged_run_id(national_release_folder(paths))
 
 
 def stage_done(paths: CutPaths) -> tuple[bool, str]:
-    """The staged-bundle repository's ``staged/<run ID>/`` holds this
-    folder's verification report, so a resumed run skips the step. A build
-    verified again has a new ``verified_at``, so a new run ID."""
+    """The staged-bundle repository's ``staged/<run ID>/`` holds the
+    national release folder's verification report
+    (:func:`release_stage_done`)."""
 
-    from microcosm.build import build_folder_staging
-
-    run_id = staged_run_id(paths)
-    try:
-        state = build_folder_staging.staged_report_state(
-            paths.release_dir, run_id=run_id
-        )
-    except ValueError as error:
-        raise CutError(str(error)) from error
-    except Exception as error:  # the Hub's 404/401, a dropped connection
-        raise CutError(f"cannot read staged/{run_id}/: {error}") from error
-    if state == "same_report":
-        return True, f"staged/{run_id}/ holds this verification report"
-    return False, f"staged/{run_id}/: {state}"
+    return release_stage_done(national_release_folder(paths), staged_run_id(paths))
 
 
 def run_verify(runner: Runner, build: str, *, checks: Sequence[str]) -> dict[str, Any]:
-    """Verify the release folder and return its verification report.
+    """Verify the national release folder and return its verification report
+    (:func:`run_release_verify`)."""
 
-    Verification exits 1 when its report fails, having written both files:
-    that is the run's outcome, so the step is done. The step records what it
-    gave verification, and a resumed run keeps the folder's report only
-    while it is the report that verification wrote, for the checks modes
-    and part files the run gives now; otherwise it verifies the folder
-    again, unless the build is already uploaded. A verification that wrote
-    no new report stops the run, so an earlier report is never taken for
-    this run's (review of tracker task 3.1 · 6).
-    """
-
-    from microcosm.build import build_verification
-
-    paths = runner.paths
-    parts = part_results_files(paths)
-
-    def record_now() -> dict[str, Any]:
-        return build_verification.verification_record(
-            paths.release_dir, part_results=parts, checks=checks
-        )
-
-    done, detail = verify_done(paths, build)
-    if done:
-        recorded = runner.state()["steps"].get("verify", {}).get("verification")
-        change = build_verification.verification_record_change(recorded, record_now())
-        if change is not None:
-            _refuse_to_verify_an_uploaded_build_again(build, change)
-            runner.log(f"[verify] verifying {build} again: {change}")
-            done = False
-    if done:
-        runner.log(f"[verify] done: {detail}")
-    else:
-        report_before = record_now()["report_sha256"]
-        code = runner.run(
-            "verify",
-            verify_argv(paths, python=runner.python, checks=checks),
-            cwd=paths.cut,
-            accepted_codes=(0, 1),
-        )
-        written = record_now()
-        if written["report_sha256"] in (None, report_before):
-            runner.record("verify", status="failed")
-            raise CutError(
-                f"verify exited {code}, but wrote no new verification report "
-                f"into {paths.release_dir}; see {paths.logs / 'verify.log'}"
-            )
-        done, detail = verify_done(paths, build)
-        if not done:
-            raise CutError(f"verify finished, but {detail}; see {paths.logs}")
-        runner.record("verify", verification=written)
-    report = verification_report(paths)
-    assert report is not None
-    return report
-
-
-def _refuse_to_verify_an_uploaded_build_again(build: str, change: str) -> None:
-    """An uploaded build carries the report it was uploaded with, so a
-    resumed run whose verification inputs changed since stops instead of
-    writing another (exit 2). Uploaded means ``releases.json`` lists the
-    build, whatever the upload step recorded: an upload can list it and then
-    fail its own check after the hand-over (the rule tracker task 3.1 · 7
-    keeps for the local-area build)."""
-
-    listed, _current = upload_state(build)
-    if listed:
-        raise CutError(
-            f"build {build} is already uploaded, with the verification report "
-            "its upload carries, so a resumed run does not verify it again; "
-            f"what verification is given changed since: {change}"
-        )
+    return run_release_verify(
+        runner,
+        national_release_folder(runner.paths),
+        build,
+        checks=checks,
+        upload_state=upload_state,
+    )
 
 
 def run_stage_bundle(runner: Runner) -> str:
-    """Stage the verified release folder; return its staged run ID."""
+    """Stage the verified national release folder; return its staged run ID
+    (:func:`run_release_stage`)."""
 
-    paths = runner.paths
-    run_id = staged_run_id(paths)
-    done, detail = stage_done(paths)
-    if done:
-        runner.log(f"[stage] done: {detail}")
-        return run_id
-    runner.run("stage", stage_argv(paths, python=runner.python), cwd=paths.cut)
-    return run_id
+    return run_release_stage(runner, national_release_folder(runner.paths))
 
 
 def run_upload(
     runner: Runner, build: str, *, require_collector_record: bool
 ) -> dict[str, Any]:
-    """Upload the build; return whether it is uploaded and made current.
+    """Upload the national build; return whether it is uploaded and made
+    current (:func:`run_release_upload`)."""
 
-    With ``require_collector_record`` the upload exits 3 when it made the
-    build current and the collector hasn't accepted its releases-record
-    submission: the build stays uploaded and current, the step is done, and
-    the outcome says ``collector_record_accepted: False``, as it does again
-    for a resumed run whose upload step ended so.
-
-    The step is done only when ``releases.json`` lists the build and the
-    upload step finished with an accepted code. A build listed after an
-    upload that stopped (a Modal run's time limit, while it waited for the
-    collector) or failed (its check after the hand-over) goes to the upload
-    command again, which checks it again and, with
-    ``require_collector_record``, the collector's record of it.
-    """
-
-    paths = runner.paths
-    uploaded, current = upload_state(build)
-    recorded = runner.state()["steps"].get("upload", {})
-    if uploaded and recorded.get("status") == "done":
-        runner.log(
-            f"[upload] done: releases.json lists {build}"
-            + (" as the release's current build" if current else "")
-        )
-        code = recorded.get("exit_code")
-    else:
-        code = runner.run(
-            "upload",
-            upload_argv(
-                paths,
-                python=runner.python,
-                require_collector_record=require_collector_record,
-            ),
-            cwd=paths.cut,
-            accepted_codes=(0, 3) if require_collector_record else (0,),
-        )
-        uploaded, current = upload_state(build)
-        if not uploaded:
-            runner.record("upload", status="failed")
-            raise CutError(
-                f"upload exited {code}, but releases.json does not list {build}; "
-                f"see {paths.logs / 'upload.log'}"
-            )
-    outcome: dict[str, Any] = {"uploaded": uploaded, "made_current": current}
-    if require_collector_record and code == 3:
-        outcome["collector_record_accepted"] = False
-    return outcome
+    return run_release_upload(
+        runner,
+        national_release_folder(runner.paths),
+        build,
+        upload_state=upload_state,
+        require_collector_record=require_collector_record,
+    )
 
 
 def run_release_steps(
@@ -2695,21 +2506,12 @@ def run_release_steps(
     else:
         run_id = None
         runner.log("[stage] skipped: --no-staging")
-    groups = report.get("groups") if isinstance(report.get("groups"), Mapping) else {}
-    build_group = (
-        groups.get("build") if isinstance(groups.get("build"), Mapping) else {}
-    )
-    build_verdict = build_group.get("verdict")
-    if build_verdict == "passed" and report.get("release_candidate") is True:
+    allowed, reason = upload_allowed(report)
+    if allowed:
         upload = run_upload(
             runner, build, require_collector_record=require_collector_record
         )
     else:
-        reason = (
-            f"its build group is {build_verdict}"
-            if build_verdict != "passed"
-            else "it names no release candidate"
-        )
         runner.log(
             f"[upload] not uploaded: {build}'s verification report says {reason}"
         )
@@ -2742,13 +2544,7 @@ def outcome_text(paths: CutPaths, build: str, outcome: Mapping[str, Any]) -> str
 def unaccepted_record_text(build: str) -> str:
     """Why a run whose upload exited 3 stops, and the command that ends it."""
 
-    return (
-        f"the upload made {build} the current build of {RELEASE_ID}, but the "
-        "collector hasn't accepted the upload's releases-record submission, "
-        "and this container's event queue file won't retry it. From a build "
-        "machine, while releases.json still names the build as current, run: "
-        f"{resend_record_command(build)}"
-    )
+    return release_unaccepted_record_text(RELEASE_ID, build)
 
 
 def _build_time_evaluation(paths: CutPaths) -> dict[str, Any] | None:
@@ -2832,7 +2628,10 @@ class ReleaseFolder:
 
     ``artifact_root`` holds the dataset the folder lists, outside the folder;
     ``part_results`` are the run's part files of check results, in the order
-    its steps wrote them.
+    its steps wrote them; those that don't exist are left out
+    (:func:`release_part_files`). Both drivers' verify, stage and upload
+    steps take one: ``all``'s from :func:`national_release_folder`,
+    ``local``'s from :func:`local_release_folder`.
     """
 
     release: str
@@ -2841,21 +2640,41 @@ class ReleaseFolder:
     part_results: tuple[Path, ...]
 
 
+def national_release_folder(paths: CutPaths) -> ReleaseFolder:
+    """The national release folder the assembler wrote: the build folder's
+    ``artifacts/`` is its artifact root, and its part files are the run's
+    (:func:`part_results_files`)."""
+
+    return ReleaseFolder(
+        release=RELEASE_ID,
+        folder=paths.release_dir,
+        artifact_root=paths.artifacts,
+        part_results=tuple(part_results_files(paths)),
+    )
+
+
+def release_part_files(target: ReleaseFolder) -> list[Path]:
+    """The folder's part files of check results that exist, in order.
+    Verification refuses the folder (exit 2) when a part its build manifest
+    lists is missing, so a file that isn't there is left out rather than
+    named."""
+
+    return [part for part in target.part_results if part.is_file()]
+
+
 def release_verify_argv(
     target: ReleaseFolder, *, python: str, checks: Sequence[str]
 ) -> list[str]:
     """Verify the release folder: write its check results and verification
-    report into it (``microcosm-verify-release-build``). A part file that
-    isn't there is left out: verification refuses the folder (exit 2) when a
-    part its build manifest lists is missing."""
+    report into it (``microcosm-verify-release-build``), with the part files
+    :func:`release_part_files` finds."""
 
     argv = [
-        python, "-m", "microcosm.build.build_verification", str(target.folder),
+        python, "-m", VERIFIER_MODULE, str(target.folder),
         "--artifact-root", str(target.artifact_root),
     ]  # fmt: skip
-    for part in target.part_results:
-        if part.is_file():
-            argv += ["--part-results", str(part)]
+    for part in release_part_files(target):
+        argv += ["--part-results", str(part)]
     if checks:
         argv += ["--checks", *checks]
     return argv
@@ -2867,7 +2686,7 @@ def release_stage_argv(target: ReleaseFolder, *, python: str) -> list[str]:
     ``<build>-v<verified_at>``."""
 
     return [
-        python, "-m", "microcosm.build.build_folder_staging", str(target.folder),
+        python, "-m", STAGER_MODULE, str(target.folder),
         "--artifact-root", str(target.artifact_root),
     ]  # fmt: skip
 
@@ -2894,7 +2713,7 @@ def release_resend_record_command(release: str, build: str) -> str:
     """The command that sends a current build's releases-record to the
     collector again, run from a build machine."""
 
-    return shlex.join(["microcosm-promote-release-build", PUBLISH_REPO, release, build])
+    return shlex.join([PROMOTE_COMMAND, PUBLISH_REPO, release, build])
 
 
 def release_unaccepted_record_text(release: str, build: str) -> str:
@@ -2968,51 +2787,23 @@ def release_verification_report(target: ReleaseFolder) -> dict[str, Any] | None:
     return report if isinstance(report, dict) else None
 
 
-def release_check_mode_changes(
-    report: Mapping[str, Any], checks: Sequence[str]
-) -> list[str]:
-    """How the modes ``checks`` names (``--checks``' values) differ from the
-    modes the report's check groups ran in; empty when they match. A
-    ``checks`` that names no build mode leaves it to the build's parts, so
-    any recorded build mode matches it."""
-
-    from microcosm.build.build_verification import parse_check_group_modes
-
-    modes = parse_check_group_modes(list(checks))
-    groups = report.get("groups")
-    groups = groups if isinstance(groups, Mapping) else {}
-    changes = []
-    for group, mode in (("build", modes.build), ("promotion", modes.promotion)):
-        recorded = groups.get(group)
-        recorded_mode = recorded.get("mode") if isinstance(recorded, Mapping) else None
-        if mode is not None and recorded_mode != mode:
-            changes.append(f"its {group} checks ran in {recorded_mode}, not {mode}")
-    return changes
-
-
 def release_verify_done(
-    target: ReleaseFolder, build: str, *, checks: Sequence[str] = ()
+    target: ReleaseFolder, build: str | None = None
 ) -> tuple[bool, str]:
-    """The release folder lists a verification report of ``build`` whose
-    check groups ran in the modes ``checks`` names."""
+    """The release folder lists a verification report of ``build`` (of any
+    build when it is None)."""
 
     report = release_verification_report(target)
     if report is None:
         return False, f"{target.folder} lists no verification report"
-    if report.get("build") != build:
+    if build is not None and report.get("build") != build:
         return False, (
             f"{target.folder} lists the verification report of "
             f"{report.get('build')}, not {build}"
         )
-    changes = release_check_mode_changes(report, checks)
-    if changes:
-        return False, (
-            f"{target.folder} lists the verification report of {build}, but "
-            + " and ".join(changes)
-        )
     return True, (
-        f"{target.folder} lists the verification report of {build} "
-        f"(verdict {report.get('verdict')})"
+        f"{target.folder} lists the verification report of "
+        f"{report.get('build')} (verdict {report.get('verdict')})"
     )
 
 
@@ -3030,18 +2821,19 @@ def release_staged_run_id(target: ReleaseFolder) -> str:
         raise CutError(str(error)) from error
 
 
-def release_stage_done(target: ReleaseFolder) -> tuple[bool, str]:
+def release_stage_done(target: ReleaseFolder, run_id: str) -> tuple[bool, str]:
     """The staged-bundle repository's ``staged/<run ID>/`` holds this
-    folder's verification report. A build verified again has a new
-    ``verified_at``, so a new run ID."""
+    folder's verification report, so a resumed run skips the step. A build
+    verified again has a new ``verified_at``, so a new run ID."""
 
     from microcosm.build import build_folder_staging
 
-    run_id = release_staged_run_id(target)
     try:
         state = build_folder_staging.staged_report_state(target.folder, run_id=run_id)
     except ValueError as error:
         raise CutError(str(error)) from error
+    except Exception as error:  # the Hub's 404/401, a dropped connection
+        raise CutError(f"cannot read staged/{run_id}/: {error}") from error
     if state == "same_report":
         return True, f"staged/{run_id}/ holds this verification report"
     return False, f"staged/{run_id}/: {state}"
@@ -3053,50 +2845,70 @@ def run_release_verify(
     build: str,
     *,
     checks: Sequence[str],
-    hub_download: Callable[..., str] | None = None,
+    upload_state: Callable[[str], tuple[bool, bool]],
 ) -> dict[str, Any]:
     """Verify the release folder and return its verification report.
 
     Verification exits 1 when its report fails, having written both files:
-    that is the run's outcome, so the step is done. A rerun reuses the
-    folder's report only when its check groups ran in the modes ``checks``
-    names: a rerun with other modes (``--checks promotion=skip`` after a
-    run that enforced them) verifies again, so the upload carries the
-    report of the modes asked for. Once ``releases.json`` lists the build,
-    it is uploaded with the folder's report and never changes, whether or
-    not the upload step finished (its check after the hand-over can fail),
-    and verifying again would leave the folder holding a report the
-    uploaded build doesn't have: the run is refused.
+    that is the run's outcome, so the step is done. The step records what it
+    gave verification (``verification_record``: the checks modes, each part
+    file's SHA-256 and the report's), and a resumed run keeps the folder's
+    report only while it is the report that verification wrote, for the
+    checks modes and part files the run gives now; otherwise it verifies the
+    folder again. Once ``releases.json`` lists the build (``upload_state``
+    says whether it does), the build is uploaded with the folder's report
+    and never changes, whether or not the upload step finished, so a
+    resumed run whose verification inputs changed is refused instead. A
+    verification that wrote no new report stops the run, so an earlier
+    report is never taken for this run's (reviews of tracker tasks 3.1 · 6
+    and 3.1 · 7).
     """
 
-    done, detail = release_verify_done(target, build, checks=checks)
+    from microcosm.build import build_verification
+
+    parts = release_part_files(target)
+
+    def record_now() -> dict[str, Any]:
+        return build_verification.verification_record(
+            target.folder, part_results=parts, checks=checks
+        )
+
+    done, detail = release_verify_done(target, build)
+    if done:
+        recorded = runner.state()["steps"].get("verify", {}).get("verification")
+        change = build_verification.verification_record_change(recorded, record_now())
+        if change is not None:
+            listed, _current = upload_state(build)
+            if listed:
+                raise CutError(
+                    f"build {build} is already uploaded, with the verification "
+                    "report its upload carries, so a resumed run does not "
+                    "verify it again; what verification is given changed "
+                    f"since: {change}"
+                )
+            runner.log(f"[verify] verifying {build} again: {change}")
+            done = False
     if done:
         runner.log(f"[verify] done: {detail}")
     else:
-        report = release_verification_report(target)
-        if report is not None and report.get("build") == build:
-            uploaded, _ = release_upload_state(
-                build, release=target.release, hub_download=hub_download
-            )
-        else:
-            uploaded = False
-        if uploaded:
-            raise CutError(
-                f"{build} is already uploaded (releases.json lists it) with the "
-                f"verification report its folder lists: {detail}. Verifying it "
-                "again would leave "
-                "the folder holding a report the uploaded build doesn't have; "
-                "rerun with the modes that report records."
-            )
-        runner.run(
+        report_before = record_now()["report_sha256"]
+        code = runner.run(
             "verify",
             release_verify_argv(target, python=runner.python, checks=checks),
             cwd=runner.paths.cut,
             accepted_codes=(0, 1),
         )
-        done, detail = release_verify_done(target, build, checks=checks)
+        written = record_now()
+        if written["report_sha256"] in (None, report_before):
+            runner.record("verify", status="failed")
+            raise CutError(
+                f"verify exited {code}, but wrote no new verification report "
+                f"into {target.folder}; see {runner.paths.logs / 'verify.log'}"
+            )
+        done, detail = release_verify_done(target, build)
         if not done:
             raise CutError(f"verify finished, but {detail}; see {runner.paths.logs}")
+        runner.record("verify", verification=written)
     report = release_verification_report(target)
     assert report is not None
     return report
@@ -3106,7 +2918,7 @@ def run_release_stage(runner: Runner, target: ReleaseFolder) -> str:
     """Stage the verified release folder; return its staged run ID."""
 
     run_id = release_staged_run_id(target)
-    done, detail = release_stage_done(target)
+    done, detail = release_stage_done(target, run_id)
     if done:
         runner.log(f"[stage] done: {detail}")
     else:
@@ -3124,10 +2936,12 @@ def run_release_upload(
     target: ReleaseFolder,
     build: str,
     *,
-    hub_download: Callable[..., str] | None = None,
+    upload_state: Callable[[str], tuple[bool, bool]],
     require_collector_record: bool = False,
 ) -> dict[str, Any]:
     """Upload the build; return whether it is uploaded and made current.
+    ``upload_state`` says whether ``releases.json`` lists the build and
+    names it as the release's current build.
 
     With ``require_collector_record`` the upload exits 3 when it made the
     build current and the collector hasn't accepted its releases-record
@@ -3136,17 +2950,14 @@ def run_release_upload(
     for a resumed run whose upload step ended so.
 
     The step is done only when ``releases.json`` lists the build and the
-    upload step finished with an accepted code, as 3.1 · 6's national
-    upload is. A build listed after an upload that stopped (a Modal run's
-    time limit, while it waited for the collector) or failed (its check
-    after the hand-over) goes to the upload command again, which checks it
-    again and, with ``require_collector_record``, the collector's record of
-    it.
+    upload step finished with an accepted code. A build listed after an
+    upload that stopped (a Modal run's time limit, while it waited for the
+    collector) or failed (its check after the hand-over) goes to the upload
+    command again, which checks it again and, with
+    ``require_collector_record``, the collector's record of it.
     """
 
-    uploaded, current = release_upload_state(
-        build, release=target.release, hub_download=hub_download
-    )
+    uploaded, current = upload_state(build)
     recorded = runner.state()["steps"].get("upload", {})
     if uploaded and recorded.get("status") == "done":
         runner.log(
@@ -3165,12 +2976,11 @@ def run_release_upload(
             cwd=runner.paths.cut,
             accepted_codes=(0, 3) if require_collector_record else (0,),
         )
-        uploaded, current = release_upload_state(
-            build, release=target.release, hub_download=hub_download
-        )
+        uploaded, current = upload_state(build)
         if not uploaded:
+            runner.record("upload", status="failed")
             raise CutError(
-                f"upload finished, but releases.json does not list {build}; "
+                f"upload exited {code}, but releases.json does not list {build}; "
                 f"see {runner.paths.logs / 'upload.log'}"
             )
     outcome: dict[str, Any] = {"uploaded": uploaded, "made_current": current}
@@ -3320,9 +3130,7 @@ def local_preflight(args: argparse.Namespace, paths: CutPaths) -> list[Check]:
 
     checks = git_checks(allow_off_main=args.allow_off_main)
     checks += environment_checks()
-    # The local-area release uploads to the same release and staging
-    # repositories as the national release.
-    checks += hub_checks()
+    checks += hub_checks(LOCAL_RELEASE_ID)
     checks.append(register_expiry_check(date.today()))
     checks += host_checks(
         paths.work_dir,
@@ -3978,8 +3786,14 @@ def local_command(
             "so the build is not verified or uploaded."
         )
     target = local_release_folder(paths, final)
+
+    def local_upload_state(listed_build: str) -> tuple[bool, bool]:
+        return release_upload_state(
+            listed_build, release=target.release, hub_download=hub_download
+        )
+
     report = run_release_verify(
-        runner, target, build, checks=args.checks, hub_download=hub_download
+        runner, target, build, checks=args.checks, upload_state=local_upload_state
     )
     if args.no_staging:
         runner.log("[stage] skipped: --no-staging")
@@ -3997,7 +3811,7 @@ def local_command(
         runner,
         target,
         build,
-        hub_download=hub_download,
+        upload_state=local_upload_state,
         require_collector_record=args.require_collector_record,
     )
     if outcome.get("collector_record_accepted") is False:

@@ -138,13 +138,18 @@ repeat. `--retry-spine` does the same for the spine.
 
 `--checks` sets the verification's check modes (the build mode is always
 `enforce`; `--checks promotion=skip` uploads the build without making it
-current), and `--no-staging` skips the `stage` step. A rerun reuses the
-release folder's verification report only when its check groups ran in the
-modes `--checks` names. With other modes it verifies again, so the upload
-carries the report of the modes asked for; once `releases.json` lists the
-build, even after an upload step that failed, it refuses them (exit 2),
-since verifying again would leave the folder holding a report the uploaded
-build doesn't have. With
+current), and `--no-staging` skips the `stage` step. The `verify`, `stage`
+and `upload` steps are the national build's (step 10 of
+[Building a UK national build](national-build-runbook.md#building-a-uk-national-build)): `state.json` records
+the checks modes, each part file's SHA-256 and the report's, and a rerun
+reuses the release folder's verification report only while it is the
+report this run's verification wrote, for the `--checks` modes and part
+files the rerun gives. Otherwise it verifies again, so the upload carries
+the report of what the rerun gives; once `releases.json` lists the build,
+even after an upload step that failed, the rerun is refused (exit 2), since
+verifying again would leave the folder holding a report the uploaded build
+doesn't have. A verification that wrote no new report stops the run
+(exit 2). With
 `--require-collector-record`, for a run on Modal, whose emitter's event queue
 file goes with its container, the run stops (exit 2) when the upload made
 the build current and the collector hasn't accepted its releases-record
