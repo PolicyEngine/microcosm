@@ -667,6 +667,33 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
             "recover the concept from these inputs, and encoding it waits for "
             "a reviewed three-way split."
         ),
+        "fact:person.weeks_looking_for_work": (
+            "weeks_unemployed is the nearest input, and this mapping must not "
+            "bind it. The US build copies raw CPS LKWEEKS into it on survey "
+            "rows, but on the PUF support rows it is a prediction that uses US "
+            "unemployment compensation (weeks_unemployed.py). Decoding would "
+            "hand that prediction to other countries as an observed fact. The "
+            "donor profile reads raw LKWEEKS instead."
+        ),
+        "fact:person.labour_force_status": (
+            "policyengine-us has no input for labour force status at the "
+            "interview. Its work inputs are hours, weeks and past-year work, "
+            "which other concepts feed. The donor profile reads raw CPS PEMLR."
+        ),
+        "fact:person.us_pension_record": (
+            "policyengine-us holds Social Security as four amounts "
+            "(social_security_retirement, social_security_disability, "
+            "social_security_survivors and social_security_dependents) and has "
+            "no input for the reason. The concept only chooses and orders "
+            "people, so no input may be bound to it and decoding never fills "
+            "it. The donor profile reads raw CPS SS_VAL, RESNSS1 and RESNSS2."
+        ),
+        "fact:person.us_pension_rank": (
+            "policyengine-us has no input for a person's place among "
+            "recipients. The concept only orders people, so no input may be "
+            "bound to it and decoding never fills it. The donor profile works "
+            "it out from raw CPS SS_VAL."
+        ),
     },
     structural_inputs=(
         "household_id",

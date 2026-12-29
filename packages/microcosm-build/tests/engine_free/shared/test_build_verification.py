@@ -1056,3 +1056,107 @@ def test_each_release_s_verified_folder_meets_the_release_contract(
     }
     assert set(WRITTEN) <= listed
     assert _contract_failures(folder) == []
+
+
+# ---------------------------------------------------------------------------
+# What a driver gave verification (review of tracker task 3.1 · 6)
+# ---------------------------------------------------------------------------
+
+
+def _given_folder(tmp_path: Path) -> tuple[Path, list[Path]]:
+    """A release folder with a report, and two part files."""
+
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    (release_dir / build_verification.VERIFICATION_REPORT_FILE).write_text(
+        '{"verdict": "passed"}'
+    )
+    parts = [tmp_path / "base.check_results.json", tmp_path / "release.json"]
+    for part in parts:
+        part.write_text(json.dumps({"part": part.stem}))
+    return release_dir, parts
+
+
+def test_a_record_of_the_same_verification_has_no_change(tmp_path):
+    """A driver records what it gave verification once the report is
+    written; the same part files, checks modes and report give no change."""
+
+    release_dir, parts = _given_folder(tmp_path)
+    recorded = build_verification.verification_record(
+        release_dir, part_results=parts, checks=["promotion=enforce"]
+    )
+    assert recorded["report_sha256"] == _sha256(
+        release_dir / build_verification.VERIFICATION_REPORT_FILE
+    )
+    assert recorded["given"]["checks"] == {"build": None, "promotion": "enforce"}
+    assert recorded["given"]["part_results"] == {
+        str(part): _sha256(part) for part in parts
+    }
+    # The checks are compared by the modes they name: none names promotion
+    # enforce too.
+    current = build_verification.verification_record(
+        release_dir, part_results=parts, checks=[]
+    )
+    assert build_verification.verification_record_change(recorded, current) is None
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("promotion", "promotion checks: enforce when verified, skip now"),
+        ("build", "build checks: none named when verified, report now"),
+        ("added", "added.json: given now, not when verified"),
+        ("removed", "release.json: given when verified, not now"),
+        ("changed", "release.json: changed since it was verified"),
+        ("report", "is not the report this run's verification wrote"),
+        ("no report", "holds no verification report"),
+    ],
+)
+def test_each_change_since_verification_is_named(tmp_path, change, expected):
+    """A resumed run verifies the folder again when its checks modes, a part
+    file it gives, or the folder's report changed since verification ran,
+    and says which."""
+
+    release_dir, parts = _given_folder(tmp_path)
+    recorded = build_verification.verification_record(
+        release_dir, part_results=parts, checks=["promotion=enforce"]
+    )
+    checks = ["promotion=enforce"]
+    report = release_dir / build_verification.VERIFICATION_REPORT_FILE
+    if change == "promotion":
+        checks = ["promotion=skip"]
+    elif change == "build":
+        checks = ["build=report", "promotion=enforce"]
+    elif change == "added":
+        added = tmp_path / "added.json"
+        added.write_text("{}")
+        parts = [*parts, added]
+    elif change == "removed":
+        parts = parts[:1]
+    elif change == "changed":
+        parts[1].write_text('{"part": "release", "outcome": "failed"}')
+    elif change == "report":
+        report.write_text('{"verdict": "failed"}')
+    else:
+        report.unlink()
+
+    current = build_verification.verification_record(
+        release_dir, part_results=parts, checks=checks
+    )
+    reason = build_verification.verification_record_change(recorded, current)
+    assert reason is not None and expected in reason
+
+
+def test_no_record_is_a_change(tmp_path):
+    """A verification with no record of what it was given (one an earlier
+    commit ran, or one whose driver stopped before recording it) is run
+    again."""
+
+    release_dir, parts = _given_folder(tmp_path)
+    current = build_verification.verification_record(
+        release_dir, part_results=parts, checks=[]
+    )
+    for recorded in (None, {}, {"given": "x"}):
+        reason = build_verification.verification_record_change(recorded, current)
+        assert reason is not None
+        assert "no record of what verification was given" in reason

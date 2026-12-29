@@ -547,7 +547,11 @@ carry:
   `kind`, a bare file name as `path`, `repo_id`, `sha256` and `role`, and no
   `revision` (`_check_build_folder_artifacts`). `release_artifact_role`
   fixes the role: `dataset` for the microdata, `calibration_weights` for
-  the weights, otherwise the artifact's key.
+  the weights, for an Orrery input (kind `orrery_input`) the role its bare
+  file name gives it (`orrery_schema` for `graph.schema.json`,
+  `execution_overlay` for `graph.execution.json`, `orrery_upstream` for each
+  `upstream-<sha256>.json`; any other file name is refused), otherwise the
+  artifact's key.
 
 **The check results and the verification report.** A build of the US
 national, US local-area, UK national or UK dense release may ship

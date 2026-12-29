@@ -6610,3 +6610,83 @@ def test_a_failure_whose_final_write_fails_is_not_reported_confirmed(
         report["details"]["confirmed"] for report in _final_commit_events(emitter)
     ] == [False]
     assert _run_statuses(emitter) == ["failed"]
+
+
+def test_a_finished_attempt_leaves_staging_to_the_driver(tmp_path, monkeypatch):
+    """A finished national attempt stages no bundle of its own: the UK
+    driver's stage step stages the verified release folder with its report
+    (``tools/run_uk_cut.py``). The attempt still closes its staging run and
+    writes the final staging delivery into its build record and manifest,
+    which certification and the release assembler read."""
+
+    from microcosm.build.logbook_adoption import AttemptState
+
+    args = cli.parse_args(_national_argv(tmp_path))
+    args._frs_vintage = "2024_25"
+    output = tmp_path / "build-folder"
+    paths = cli.output_paths(
+        output, posture=cli.posture_of(args), vintage=args._frs_vintage
+    )
+    files = cli.build_files_directory(output, posture=cli.posture_of(args))
+    for written in paths.values():
+        written.parent.mkdir(parents=True, exist_ok=True)
+    paths["build_record"].write_text("{}")
+    paths["manifest"].write_text("{}")
+    (files / "build.json").write_text("{}")
+    closed = []
+    monkeypatch.setattr(
+        cli,
+        "stage_dataset",
+        lambda *args, **kwargs: pytest.fail("a finished attempt staged its bundle"),
+    )
+    monkeypatch.setattr(
+        cli.national_role,
+        "evaluate_against_reference",
+        lambda *args, **kwargs: {"status": "skipped"},
+    )
+    monkeypatch.setattr(
+        cli,
+        "_close_staging",
+        lambda args, telemetry, classified, record: closed.append(classified.outcome),
+    )
+    monkeypatch.setattr(
+        cli, "record_candidate_attempt", lambda **kwargs: files / "logbook-spool"
+    )
+    state = AttemptState(
+        build_id="uk-frs-calibration-attempt-20261127T000000Z-0123abcd",
+        identity_digest="0" * 64,
+        input_pins_digest="0" * 64,
+        phases_reached=[],
+        gate_verdicts={},
+    )
+    attempt = {
+        "state": state,
+        "started_at": "2026-11-27T00:00:00Z",
+        "started_ts": 0.0,
+        "code_pin": "a" * 40,
+        "predecessor": None,
+    }
+    record = {
+        "manifest": {"outputs": {}},
+        "gate_report": {"gates": {}},
+        "inputs": {"calibration_year": 2025},
+        "reference": None,
+    }
+
+    cli._close_national_attempt(
+        args, attempt, output=output, status=0, record=record, telemetry=None
+    )
+
+    assert closed == [cli.RunOutcome.COMPLETED]
+    assert "published" in state.phases_reached
+    assert not {
+        "dataset_staged",
+        "dataset_stage_failed",
+        "dataset_stage_skipped",
+    } & set(state.phases_reached)
+    manifest = json.loads(paths["manifest"].read_text())
+    build_record = json.loads(paths["build_record"].read_text())
+    delivery = cli.staging_delivery(None)
+    assert manifest["staging_delivery"] == delivery
+    assert build_record["staging_delivery"] == delivery
+    assert "staged_dataset" not in manifest
