@@ -1932,7 +1932,7 @@ def test_a_verify_that_wrote_no_report_runs_again(
     assert first.returncode == 1, _output(first)
     run = root / "run-abc"
     failed = (root / "ROUTE_A_FAILED").read_text()
-    assert f"{stage} wrote no report" in failed
+    assert f"{stage} wrote no new report" in failed
     assert "token" in failed
     assert not (run / f"{stage}-sup").exists()
     assert list(run.glob(f"{stage}-sup.no-report-*"))
@@ -1960,3 +1960,29 @@ def test_a_build_the_listing_holds_is_not_verified_again(tmp_path: Path) -> None
     same, root, calls = _local_area_run(tmp_path)
     assert same.returncode == 0, _output(same)
     assert _stages(root) == ["local-upload"]
+
+
+def test_a_verify_again_that_wrote_no_new_report_is_not_accepted(
+    tmp_path: Path,
+) -> None:
+    """A local-verify run again keeps the earlier report in the folder until
+    it writes its own. One that exits 1 without writing it, as the token
+    wrapper does when it cannot read the token, is set aside and stops the
+    run, so the earlier report, whose promotion group passed, is never
+    uploaded as this run's (as 3.1 · 6 does after Vahid's review of
+    #2419)."""
+    first, root, _ = _local_area_run(tmp_path, failing_uploads=(_LOCAL_BUILD,))
+    assert first.returncode == 1, _output(first)
+    again, root, calls = _local_area_run(
+        tmp_path, promotion_checks="skip", verify_without_report=(_LOCAL_BUILD,)
+    )
+    assert again.returncode == 1, _output(again)
+    run = root / "run-abc"
+    assert "local-verify wrote no new report" in (root / "ROUTE_A_FAILED").read_text()
+    assert not _calls_of(calls, "microcosm-publish-release-build")
+    assert not _calls_of(calls, "microcosm-stage-release-build")
+    assert not (run / "local-verify-sup").exists()
+    third, root, calls = _local_area_run(tmp_path, promotion_checks="skip")
+    assert third.returncode == 5, _output(third)
+    assert _stages(root) == ["local-verify", "local-stage-bundle", "local-upload"]
+    assert _hand_off(root)["local_area"]["made_current"] is False
