@@ -244,7 +244,8 @@ class _CompiledRow:
     def __call__(self, frame: Frame) -> np.ndarray:
         self._check_axis(frame)
         # The full-length row, for a caller that evaluates one stored row on
-        # its own; build_constraint_matrix reads sparse_entries instead.
+        # its own, and for build_constraint_matrix when the row's target has a
+        # filter or another entity; otherwise it reads sparse_entries.
         indices, data = self._entries()
         row = np.zeros(len(self.entity_ids), dtype=np.float64)
         # Added to zeros, as SciPy densifies: a stored -0.0 comes out as 0.0.
@@ -255,10 +256,12 @@ class _CompiledRow:
 def _rows_with_repeats_summed_in_order(rows: sparse.csr_array) -> sparse.csr_array:
     """``rows`` with sorted columns and each row's repeated columns summed.
 
-    A row's entries for one column are added from 0.0 in their stored order,
-    as SciPy's ``toarray`` adds them, so each summed row holds the values its
-    full-length row has. SciPy's ``sum_duplicates`` sorts without keeping
-    that order, so its sums can round differently. Stored zeros stay.
+    A row's entries for one column are added from zero in their stored order
+    and in ``rows``' own value type, as SciPy's ``toarray`` adds them, so each
+    summed row holds the values its full-length row has. SciPy's
+    ``sum_duplicates`` sorts without keeping that order, so its sums can
+    round differently. Stored zeros stay. A sum that overflows or adds
+    infinities of both signs gives what ``toarray`` gives, without a warning.
     """
     n_rows = rows.shape[0]
     n_entries = int(rows.indptr[-1])
@@ -274,9 +277,10 @@ def _rows_with_repeats_summed_in_order(rows: sparse.csr_array) -> sparse.csr_arr
     starts_sum[1:] = (row_of_entry[1:] != row_of_entry[:-1]) | (
         columns[1:] != columns[:-1]
     )
-    summed = np.zeros(int(starts_sum.sum()), dtype=np.float64)
+    summed = np.zeros(int(starts_sum.sum()), dtype=rows.dtype)
     # np.add.at adds each entry in turn, in the sorted order.
-    np.add.at(summed, np.cumsum(starts_sum) - 1, rows.data[:n_entries][order])
+    with np.errstate(over="ignore", invalid="ignore"):
+        np.add.at(summed, np.cumsum(starts_sum) - 1, rows.data[:n_entries][order])
     indptr = np.zeros(n_rows + 1, dtype=np.int64)
     np.cumsum(np.bincount(row_of_entry[starts_sum], minlength=n_rows), out=indptr[1:])
     return sparse.csr_array((summed, columns[starts_sum], indptr), shape=rows.shape)
@@ -297,8 +301,9 @@ def compiled_row_targets(
     rows share one array of ``entity_ids`` and one canonical copy of the rows:
     ``matrix`` itself as a float64 CSR array, or, if its rows aren't in
     canonical form (sorted columns, no repeated column), a copy with each
-    row's repeats summed in their stored order, as SciPy's ``toarray`` adds
-    them. Stored zeros stay; compiling the rows drops them.
+    row's repeats summed in their stored order and in ``matrix``'s own value
+    type, as SciPy's ``toarray`` adds them, then converted to float64. Stored
+    zeros stay; compiling the rows drops them.
 
     Raises:
         ValueError: If ``matrix`` has a row count other than ``len(targets)``
@@ -317,9 +322,12 @@ def compiled_row_targets(
             f"Stored rows have {n_columns} columns for {len(ids)} {entity} ids; "
             "each id needs exactly one column."
         )
-    rows = sparse.csr_array(matrix, dtype=np.float64)
+    rows = sparse.csr_array(matrix)
     if not rows.has_canonical_format:
+        # Summed in the matrix's own value type, then converted, as SciPy
+        # densifies a row and the compile converts it.
         rows = _rows_with_repeats_summed_in_order(rows)
+    rows = sparse.csr_array(rows, dtype=np.float64)
     axis = _axis_array(ids)
     return TargetSet(
         [
