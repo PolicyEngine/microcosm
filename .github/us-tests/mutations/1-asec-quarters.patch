@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: the ASEC's group quarters are no households
+diff --git a/tools/report_us_district_income_poverty.py b/tools/report_us_district_income_poverty.py
+--- a/tools/report_us_district_income_poverty.py
++++ b/tools/report_us_district_income_poverty.py
+@@ -106,7 +106,7 @@
+     rows = {
+         "district": household[DISTRICT_COLUMN].to_numpy(),
+         "weight": household["household_weight"].to_numpy(dtype=np.float64),
+-        "group_quarters": acs_quarters | asec_quarters,
++        "group_quarters": acs_quarters,
+         "market_income": income,
+         "people": members(known),
+         "poor_people": members(known & (poor == 1)),

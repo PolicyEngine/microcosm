@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a tie takes the lower value
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -165,7 +165,7 @@
+     cumulative = np.cumsum(weights[order])
+     if not len(cumulative) or cumulative[-1] <= 0:
+         return math.nan
+-    half = cumulative[-1] / 2 * (1 - 1e-12)
++    half = cumulative[-1] / 2
+     return float(values[order][np.searchsorted(cumulative, half)])
+ 
+ 

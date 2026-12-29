@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a constant side has no correlation
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -234,7 +234,6 @@
+     """
+     mean = values.mean() if groups is None else values.groupby(groups).transform("mean")
+     rest = (values - mean).to_numpy(copy=True)
+-    rest[np.abs(rest) <= 1e-12 * values.abs().max()] = 0.0
+     return rest
+ 
+ 

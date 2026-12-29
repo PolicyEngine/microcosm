@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_district_income_poverty_holdout.py
+# rule: a gap of exactly 20 points isn't over 20
+diff --git a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/district_income_poverty_holdout.py
+@@ -106,7 +106,7 @@
+ WIDE_MISS_LOW_POVERTY = 0.03
+ WIDE_MISS_ACS_POVERTY = 0.09
+ #: Two figures this close are equal: a gap of exactly 20 points isn't over 20.
+-_TIE = 1e-9
++_TIE = 0.0
+ 
+ 
+ def district_code(value: Any) -> str:
