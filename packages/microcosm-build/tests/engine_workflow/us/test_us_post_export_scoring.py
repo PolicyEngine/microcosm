@@ -241,15 +241,16 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
     fixture. The passes are those of the build's own post-export plan (with a
     calibration fit of every in-sample reform, as a release has): the merged
     baseline pass, with every key of the six consumers' baseline plans, and,
-    for each year in which a reform-coverage or reform-validation pass reads
-    its last key, the pass with the most keys (reform validation's shared
-    pre-OBBBA pass for its year).
+    for the reform-coverage check and reform validation each, one pass for
+    each year in which that consumer's passes read their last key, the one
+    with the most keys (reform validation's shared pre-OBBBA pass for its
+    year): 7 of the 100 recorded reform passes.
 
     A local run compares every recorded reform pass instead when
     ``MICROCOSM_COMPARE_EVERY_REFORM_PASS`` is set: ``1`` for all of them, or
     ``k/n`` for the k-th of n shares (the merged baseline pass in the first),
-    so n processes can share the run. It ran once, for tracker task 6.2 · 2;
-    CI doesn't set it."""
+    so n processes can share the run; any other value is refused. CI doesn't
+    set it; tracker task 6.2 · 2's pull request records its run."""
     import os
 
     from policyengine_us import Microsimulation
@@ -298,10 +299,12 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
     ]
     every = os.environ.get("MICROCOSM_COMPARE_EVERY_REFORM_PASS")
     if every:
+        shares_asked = re.fullmatch(r"1|([1-9][0-9]*)/([1-9][0-9]*)", every)
+        assert shares_asked is not None, every
         share, shares = (
-            (int(part) for part in every.split("/")) if "/" in every else (1, 1)
+            (int(shares_asked[1]), int(shares_asked[2])) if shares_asked[1] else (1, 1)
         )
-        assert 1 <= share <= shares, every
+        assert share <= shares <= len(recorded), every
         passes = passes[:1] if share == 1 else []
         passes += [
             (f"{consumer} reform {simulation}", keys, reform)
@@ -330,8 +333,9 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
         path, maximum_microsim_batch_size=-(-len(_GUARD_HOUSEHOLDS) // 2)
     )
     assert scorer.n_batches == 2
-    # Each reform's system is built as the scorer builds it, in a scope that
-    # removes the rule modules its build registers.
+    # Each reform's system is built as the scorer builds it. One scope holds
+    # the rule modules every build registers, and removes them all when the
+    # test ends.
     rule_modules = builder.EngineVariableModuleScope().open()
     compared = 0
     try:

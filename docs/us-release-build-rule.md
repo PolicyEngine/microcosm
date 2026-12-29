@@ -1320,10 +1320,11 @@ stops certification.
   consumers', so its datasets run through 2027; their own baseline passes
   (after the merged pass fails, or for a consumer opened again) hold 2024
   alone.
-  policyengine-us builds each later year from the year before, so while that
-  year is no later than its last CPI-U year (2036 in policyengine-us
-  2.180.7), the years kept hold the same inputs as its projection to that
-  year, and the scored values are the same. The
+  policyengine-us builds each later year from the year before, so while a
+  pass's last year is no later than policyengine-us's last CPI-U year (2036
+  in policyengine-us 2.180.7), each year kept holds the same inputs as that
+  year of the projection to the last CPI-U year, and the scored values are
+  the same. The
   build's own simulations hold `PERIOD` alone: the in-build sites (target
   frame, JCT reforms, ACA source inputs, Medicaid, SNAP and December SSI) ask
   `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no
