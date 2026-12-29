@@ -193,8 +193,15 @@ elif command == "microcosm-stage-release-build":
         run_id = option("--run-id")
     else:
         run_id = f"{build_of(release_dir)}-v-fixture"
+    # Each staged run holds a build and the digest of its report; a run
+    # that holds this build with another report refuses it.
     held = fixture / "staged" / run_id
-    if held.is_file() and held.read_text() != digest:
+    holding = f"{build_of(release_dir)} {digest}"
+    if (
+        held.is_file()
+        and held.read_text().split()[0] == build_of(release_dir)
+        and held.read_text() != holding
+    ):
         print(
             f"error: staged/{run_id}/ already holds build {build_of(release_dir)} "
             "with another verification report",
@@ -202,7 +209,7 @@ elif command == "microcosm-stage-release-build":
         )
         sys.exit(1)
     held.parent.mkdir(exist_ok=True)
-    held.write_text(digest)
+    held.write_text(holding)
     if build_of(release_dir) in settings["failing_after_staging"]:
         sys.exit(f"the fixture fails the staging of {build_of(release_dir)} after staging it")
     print(json.dumps({"mode": "staged", "run_id": run_id}))
@@ -509,18 +516,22 @@ def _local_area_run(
         # which reads a report the fixture's folders do not list.
         'verification_run_id() { echo "$(release_folder_build "$1")-v-fixture"; }\n'
         # What the fake staging repository holds under run $1, in place of
-        # the driver's read of the Hub.
+        # the driver's read of the Hub: absent, also when the run holds
+        # another build, as staged_report_state says.
         "staged_state() {\n"
-        '  "$PY" - "$ROUTE_A_FAKE_FIXTURE/staged/$1" '
-        "\"${2:-$REL_DIR}/verification_report.json\" <<'EOF'\n"
+        '  "$PY" - "$ROUTE_A_FAKE_FIXTURE/staged/$1" "${2:-$REL_DIR}" <<\'EOF\'\n'
         "import hashlib\n"
+        "import json\n"
         "import sys\n"
         "from pathlib import Path\n"
         "\n"
-        "held, report = Path(sys.argv[1]), Path(sys.argv[2])\n"
-        "if not held.is_file():\n"
+        "held, folder = Path(sys.argv[1]), Path(sys.argv[2])\n"
+        'build = json.loads((folder / "release_manifest.json").read_text())["build"]\n'
+        'report = (folder / "verification_report.json").read_bytes()\n'
+        "holding = held.read_text().split() if held.is_file() else []\n"
+        "if not holding or holding[0] != build:\n"
         '    print("absent")\n'
-        "elif held.read_text() == hashlib.sha256(report.read_bytes()).hexdigest():\n"
+        "elif holding[1] == hashlib.sha256(report).hexdigest():\n"
         '    print("same_report")\n'
         "else:\n"
         '    print("other_report")\n'
