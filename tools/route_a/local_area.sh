@@ -602,7 +602,7 @@ EOF
 # group (BUILD_VERDICT, section 8) and dense-upload uploaded its donor.
 run_local_area_stages() {
   local step stage dense_h5 verdicts build_verdict candidate hub_state wall cpu disk env_json
-  local part staged_run report_before
+  local part staged_run report_before held
   local -a parts=() part_args=()
   if [ "$LOCAL_AREA" != 1 ]; then
     LOCAL_NOT_RUN="LOCAL_AREA=0"
@@ -725,17 +725,21 @@ EOF
   if [ "$ROUTE_A_STAGING" = 1 ]; then
     keep_only_at_local_commit local-stage-bundle
     if ! stage_done local-stage-bundle; then
-      # The package's run, unless it already holds a bundle of an earlier
-      # report of this build, which the staging command refuses to replace:
-      # then the run the verification names (verify_again_if_given_otherwise).
       staged_run=$LOCAL_RUN_ID
-      if [ "$(cat "$RUN/local-stage-bundle.restage" 2>/dev/null)" = "$LOCAL_RUN_ID" ]; then
-        staged_run=$(verification_run_id "$LOCAL_REL_DIR" "$LOCAL_DIR/out") \
-          || fail "local-stage-bundle: cannot tell the run ID $LOCAL_REL_DIR, verified again, stages under"
-      fi
       # Recorded as it starts: one an earlier supervisor finished keeps the
-      # run it staged under.
+      # run it staged under. The package's run, unless it holds this build
+      # with another report (the build was verified again), which the staging
+      # command refuses: then the verification's own run ID,
+      # <build>-v<verified_at>, as the sparse and dense builds' stage-bundle
+      # does (stage_bundle_command).
       if ! stage_kept local-stage-bundle 0; then
+        held=$(staged_state "$LOCAL_RUN_ID" "$LOCAL_REL_DIR") \
+          || fail "local-stage-bundle: cannot read what staged/$LOCAL_RUN_ID/ holds"
+        if [ "$held" = other_report ]; then
+          staged_run=$(verification_run_id "$LOCAL_REL_DIR" "$LOCAL_DIR/out") \
+            || fail "local-stage-bundle: cannot tell the run ID $LOCAL_REL_DIR, verified again, stages under"
+          log "local-stage-bundle: staged/$LOCAL_RUN_ID/ holds this build with another verification report, so it is staged under its own run ID, $staged_run"
+        fi
         echo "$staged_run" > "$RUN/local-stage-bundle.run_id" \
           || fail "could not record local-stage-bundle's run in $RUN/local-stage-bundle.run_id"
       fi
@@ -821,12 +825,6 @@ verify_again_if_given_otherwise() {  # $1 = the verify stage, $2 = the release f
   mv "$RUN/$stage-sup" "$RUN/$stage-sup.superseded-$aside" \
     || fail "could not set aside $RUN/$stage-sup to verify $folder again"
   wait_prior_supervisor "$bundle"
-  # The package's run holds the earlier report's bundle, which the staging
-  # command does not replace.
-  if [ "$bundle" = local-stage-bundle ] && stage_kept local-stage-bundle 0; then
-    echo "$LOCAL_RUN_ID" > "$RUN/local-stage-bundle.restage" \
-      || fail "could not record in $RUN/local-stage-bundle.restage that run $LOCAL_RUN_ID holds an earlier report's bundle"
-  fi
   if [ -e "$RUN/$bundle-sup" ]; then
     mv "$RUN/$bundle-sup" "$RUN/$bundle-sup.superseded-$aside" \
       || fail "could not set aside $RUN/$bundle-sup, which staged the earlier report"
