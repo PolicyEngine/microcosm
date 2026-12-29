@@ -19,13 +19,16 @@ checkouts:
         --compare main.json branch.json
 
 ``--ledger-facts`` is the Chronicle feed that ``us/chronicle_feed.json``
-pins; the script refuses another. The worker gets every target spec the
-national release compiles from it, with the default target settings, apart
-from the humanitarian immigration stock specs, which read columns synthetic
-households don't have. The report lists those, and the specs whose household
-column the synthetic households do not produce. Without ``--ledger-facts`` the worker gets no target spec, and
-the base pass computes only the columns it computes for every build
-(household ``income_tax`` and ``state_income_tax``).
+pins; the script refuses another. The worker gets the target specs the
+national release compiles from it with the default target settings, and
+keeps for ``--target-surface`` (default ``national_state``, the surface a
+build given a sampled base calibrates to, as the release builds on Modal
+are), apart from the humanitarian immigration stock specs, which read columns
+synthetic households don't have. The report lists those, and the specs whose
+household column the synthetic households do not produce. Without
+``--ledger-facts`` the worker gets no target spec, and the base pass computes
+only the columns it computes for every build (household ``income_tax`` and
+``state_income_tax``).
 
 The report gives, for each batch, the CPU time (``time.process_time()``) of
 the base pass and of each JCT reform: on a checkout that scores the reforms in
@@ -45,7 +48,8 @@ run's peak footprint over the first's, and whether every digest is equal.
 
 The script refuses to start while the one-minute load average is at or above
 ``--maximum-load-average`` (default 10), since other processes then take CPU
-time from the worker. It reads and writes nothing but the feed, its batch
+time from the worker, and ``--compare`` lists each run whose one-minute load
+average was at or above it when the run ended. It reads and writes nothing but the feed, its batch
 files in a new temporary directory, which it removes, and ``--output``.
 """
 
@@ -74,6 +78,7 @@ RELEASE_TOOL = Path("tools") / "build_us_fiscal_refresh_release.py"
 DEFAULT_HOUSEHOLDS = 16_000
 DEFAULT_BATCH_SIZE = 2_000
 DEFAULT_SEED = 20_261_229
+DEFAULT_TARGET_SURFACE = "national_state"
 DEFAULT_MAXIMUM_LOAD_AVERAGE = 10.0
 #: The share of the US national target compilation's CPU time outside the JCT
 #: reform passes, and the share in them, in the 2026-12-16 release.
@@ -347,10 +352,13 @@ def _load_release_tool(checkout: Path):
     return module
 
 
-def _national_target_specs(builder, ledger_facts: Path) -> tuple[tuple, list[str]]:
+def _national_target_specs(
+    builder, ledger_facts: Path, target_surface: str
+) -> tuple[tuple, list[str]]:
     """The target specs the national release compiles from ``ledger_facts``,
-    with the release's default target settings, that synthetic households can
-    be compiled for, and the measures of those they cannot.
+    with the release's default target settings, that ``target_surface`` keeps
+    and synthetic households can be compiled for, and the measures of those
+    they cannot.
 
     The release adds the humanitarian immigration stock specs to the
     registry's; they read the immigration stage's output columns
@@ -385,7 +393,8 @@ def _national_target_specs(builder, ledger_facts: Path) -> tuple[tuple, list[str
             time_period=builder.PERIOD
         )
     )
-    return tuple(registry.specs), left_out
+    kept, _ = builder._select_target_surface(registry.specs, target_surface)
+    return tuple(kept), left_out
 
 
 def _cpu_seconds_of(
@@ -595,7 +604,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     target_specs, target_specs_left_out = (
         ((), [])
         if args.ledger_facts is None
-        else _national_target_specs(builder, args.ledger_facts)
+        else _national_target_specs(builder, args.ledger_facts, args.target_surface)
     )
     reforms = tuple(
         (spec.measure, spec.neutralized_variable)
@@ -650,6 +659,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "ledger_facts": None
             if args.ledger_facts is None
             else str(args.ledger_facts),
+            "target_surface": args.target_surface,
             "target_specs": len(target_specs),
             "target_specs_left_out": target_specs_left_out,
             "target_specs_without_a_column": sorted(
@@ -657,6 +667,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 for spec in target_specs
                 if spec.measure not in produced and spec.measure not in reform_measures
             ),
+            "maximum_load_average": args.maximum_load_average,
             "load_average_at_start": list(load_at_start),
             "load_average_at_end": list(os.getloadavg()),
             "python": sys.version.split()[0],
@@ -685,7 +696,8 @@ def _print_report(result: Mapping[str, Any]) -> None:
     print(
         f"{result['households']:,} synthetic households (seed {result['seed']}) "
         f"in {result['batches']} batches of up to {result['batch_size']:,}; "
-        f"{result['target_specs']:,} target specs, "
+        f"{result['target_specs']:,} target specs of the "
+        f"{result['target_surface']} surface, "
         f"{len(result['target_specs_without_a_column']):,} of them without a "
         "household column, and "
         f"{len(result['target_specs_left_out']):,} left out; "
@@ -755,6 +767,11 @@ def compare(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, An
             if before["reform_income_tax_sha256"].get(measure)
             != after["reform_income_tax_sha256"].get(measure)
         ),
+        "runs_ended_at_or_above_maximum_load_average": [
+            name
+            for name, run in (("before", before), ("after", after))
+            if run["load_average_at_end"][0] >= run["maximum_load_average"]
+        ],
     }
 
 
@@ -780,6 +797,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--households", type=int, default=DEFAULT_HOUSEHOLDS)
     parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        "--target-surface",
+        default=DEFAULT_TARGET_SURFACE,
+        help="The release's --target-surface whose specs the worker gets "
+        f"(default: {DEFAULT_TARGET_SURFACE}).",
+    )
     parser.add_argument(
         "--maximum-load-average",
         type=float,
