@@ -1264,6 +1264,8 @@ refuse_other_release() {
     REBUILD_ADVICE="move $RUN aside to sample and build again with these"
   elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
     REBUILD_ADVICE="build with these in another run root (RUN_ROOT)"
+    # The dense build was compared first, so only the sparse settings differ.
+    [ "$arm" != sparse ] || REBUILD_ADVICE="set RELEASE_MUST_MATCH=0 to build only the sparse build again with these, $REBUILD_ADVICE"
   else
     REBUILD_ADVICE="rerun with --rebuild to build again with these"
   fi
@@ -1417,6 +1419,7 @@ if [ "$MODE" = probe ]; then
 fi
 if [ "$CERTIFY_ONLY" = 1 ]; then
   log "inputs: not hashed again; the build at ${C:0:12} is accepted and neither certification nor the probe reads them"
+  [ "$MODE" = probe ] || log "release settings: certifying the accepted builds as they were made, without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
 else
   verify_inputs
 fi
@@ -2382,7 +2385,8 @@ fi
 STARTED_SPARSE_RID=$RID
 RID=$(accepted_release_id sparse-release) || fail "cannot read the sparse build's id from sparse-release-sup/COMMAND.json"
 if [ "$MODE" != probe ] && [ "$RELEASE_MUST_MATCH" = 1 ] && [ "$SPARSE_PENDING" = 1 ] && [ "$RID" != "$STARTED_SPARSE_RID" ]; then
-  rm -f "$RUN/sparse-release-inputs.key"
+  # Both files name this run's settings and inputs, not that build's.
+  rm -f "$RUN/sparse-release-inputs.key" "$RUN/sparse-release.settings"
   fail "sparse build $RID was not started by this run and ended while it prepared its own, so its inputs cannot be compared: build in another run root (RUN_ROOT)"
 fi
 REL_OUT=$(accepted_release_id sparse-release --out) || fail "cannot read the sparse build's directory from sparse-release-sup/COMMAND.json"

@@ -213,7 +213,8 @@ the ordinary copies, so the file's short-term losses end lower than under
 
 `--puf-gains-level whole_tax_file` turns the step off and leaves the gains as
 the pin set them. The default is `rest_of_tax_file`. Route A passes a level that
-its `PUF_GAINS_LEVEL` names; a Modal plan can't, so a Modal base has the default.
+its `PUF_GAINS_LEVEL` names, and a Modal plan one that its `puf_gains_level`
+option names.
 The pool builder doesn't take the step. The tail manifest has schema version 3
 and an `ordinary_copies` section where the step ran, and version 2 without the
 section where it didn't. Under both settings the stage's record gives the setting

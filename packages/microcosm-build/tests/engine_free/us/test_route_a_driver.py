@@ -1941,6 +1941,7 @@ def _after_the_dense_release(
     certify_only: str = "0",
     stop_before_release: str = "0",
     recorded_dense_extra_args: str | None = None,
+    extra_args: str = _DENSE_EXTRA_ARGS,
     dense_files: dict[str, str] | None = None,
     sparse_build_record: str = "",
     before: str = "",
@@ -1953,7 +1954,8 @@ def _after_the_dense_release(
     ``tmp_path / "run-root" / "run-abc"``, and a second call with the same
     ``tmp_path`` reruns the driver on it. The dense release's recorded command
     is the one the driver makes, with ``recorded_dense_extra_args`` as
-    RELEASE_EXTRA_ARGS when given; ``dense_files`` (relative path: text) go
+    RELEASE_EXTRA_ARGS when given; ``extra_args`` is this run's
+    RELEASE_EXTRA_ARGS; ``dense_files`` (relative path: text) go
     into the dense build's folder. ``base_from_run``, when given, is the run
     whose accepted base the build used; otherwise the setting is left unset,
     as in a driver from before it existed. ``checks`` is ROUTE_A_CHECKS,
@@ -1999,7 +2001,7 @@ def _after_the_dense_release(
         "SSI_SHA": "5" * 64,
         "SCF": "/fixture/scf.dta",
         "EXPORT_MASS_REF_RECORD": "/fixture/reference/input_mass_reference.json",
-        "RELEASE_EXTRA_ARGS": _DENSE_EXTRA_ARGS,
+        "RELEASE_EXTRA_ARGS": extra_args,
         "TOKEN_WRAPPER": "/fixture/with_hf_token.sh",
         "AGENT_SECRET": "/fixture/agent-secret",
         "BUILD_ENV": "{}",
@@ -2058,9 +2060,7 @@ def _after_the_dense_release(
     script += _STAGE_STUBS
     # The dense release's command, as its supervisor recorded it.
     recorded = (
-        _DENSE_EXTRA_ARGS
-        if recorded_dense_extra_args is None
-        else recorded_dense_extra_args
+        extra_args if recorded_dense_extra_args is None else recorded_dense_extra_args
     )
     script += (
         f"RELEASE_EXTRA_ARGS={shlex.quote(recorded)} release_command\n"
@@ -3847,6 +3847,32 @@ def test_every_run_makes_the_sparse_build_after_the_dense_one(
         "--target-loss-multiplier",
         f"{_INCOME_TAX_ROW}=4",
     ]
+    # They replace the dense release's own cap and loss weights in either
+    # spelling, and without them the sparse release keeps the dense ones.
+    for spelled in (
+        "--max-weight-ratio 7 --target-loss-multiplier old@2024=9",
+        "--max-weight-ratio=7 --target-loss-multiplier=old@2024=9",
+    ):
+        dense_args = f"--dense-default-dataset {spelled}"
+        for number, chosen in enumerate(
+            ({}, {"ratio": "10", "multipliers": "b@2024=2"})
+        ):
+            result, root = _after_the_dense_release(
+                tmp_path / f"e{'=7' in spelled}{number}",
+                extra_args=dense_args,
+                dense_files=_DENSE_DIAGNOSTICS,
+                **chosen,
+            )
+            assert result.returncode == 0, result.stdout + result.stderr
+            sparse = _recorded_argv(root, "sparse-release")
+            kept = " ".join(sparse[sparse.index("--seed") + 2 :])
+            if chosen:
+                assert kept == (
+                    "--l0-target-records 57240 --max-weight-ratio 10 "
+                    "--target-loss-multiplier b@2024=2"
+                )
+            else:
+                assert kept == f"{spelled} --l0-target-records 57240"
     # A name that is no row of the dense build's diagnostics stops the run
     # before any sparse stage.
     unknown, root = _after_the_dense_release(
@@ -4926,6 +4952,11 @@ def test_a_release_this_start_neither_compared_nor_started_is_never_certified(
     _assert_refused_by_the_driver(refused, "with other release settings than")
     refused = _strict_run(tmp_path, base, env={**settings, **unseen})
     _assert_refused_by_the_driver(refused, f"{stage}-inputs.key is missing")
+    if stage == "sparse-release":
+        # The settings file named the refused run's settings, not this build's,
+        # so a later run that compares only that file must build again.
+        loose = _strict_run(tmp_path, base, env={**unseen, "RELEASE_MUST_MATCH": "0"})
+        assert _certified(loose, built=True) != older
 
 
 @pytest.mark.parametrize("ended", ["failed", "refused admission"])
@@ -5130,9 +5161,11 @@ def test_certification_compares_an_accepted_build_only_when_requested(
         assert result.returncode == 0, result.stdout + result.stderr
         assert f"CERTIFIES {release}" in result.stdout
         assert "inputs: not hashed again" in result.stdout
+        assert "without comparing RELEASE_EXTRA_ARGS or the inputs" in result.stdout
         assert "VERIFIES INPUTS" not in result.stdout
     else:
         assert "VERIFIES INPUTS" in result.stdout
+        assert "without comparing RELEASE_EXTRA_ARGS" not in result.stdout
         _assert_refused_by_the_driver(result, "with other release settings than")
 
 

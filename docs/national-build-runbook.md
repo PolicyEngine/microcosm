@@ -606,7 +606,9 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    preflight (`microcosm-publish-release-build --preflight-only`), and writes
    `ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json` with `published: false`. A
    failed certification reruns alone with `--certify`; the build is never
-   rerun. Success: the release manifest exists, the preflight of the build's
+   rerun. By default this step certifies the accepted builds as they were made
+   and doesn't compare their other settings or inputs with `route_a.env`; set
+   `RELEASE_MUST_MATCH=1` to stop when they differ. Success: the release manifest exists, the preflight of the build's
    checks exits 0 or 2, and the upload preflight prints
    `{"valid": true ...}`. `ROUTE_A_DONE.json` prints the upload and promotion commands for
    step 2.

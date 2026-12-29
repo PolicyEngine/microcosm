@@ -24,7 +24,8 @@ case makes them fail, so each passes wherever its stage runs. And it removed
 the options that waived seven of the eight failures of ``waived_failures``,
 so that case keeps the one failure its remaining option,
 ``--allow-unpinned-feed``, waives; the other seven entries are compared with
-the passing run.
+the passing run. Every entry added after the recording is left out in the same
+way; the test below that names them lists them all.
 """
 
 from __future__ import annotations
