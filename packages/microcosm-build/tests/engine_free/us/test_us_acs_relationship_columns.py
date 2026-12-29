@@ -37,7 +37,7 @@ _SUPPORTED_RELATIONSHIPS = tuple(
         }
     )
 )
-_GROUP_QUARTERS_RELATIONSHIPS = (37, 38)
+_GROUP_QUARTERS_RELATIONSHIPS = tuple(sorted(acs_pums._ACS_GROUP_QUARTERS_CODES))
 
 
 def _household_loop_columns(person: pd.DataFrame) -> pd.DataFrame:
@@ -194,6 +194,46 @@ def test_relationship_columns_follow_row_positions_not_index_labels(index) -> No
     assert outcome["A_LINENO"].tolist() == [1, 2, 3, 1, 1]
 
 
+@pytest.mark.parametrize(
+    "index",
+    [None, list(range(100, 105))],
+    ids=["labels-0-to-n-minus-1", "labels-from-100"],
+)
+@pytest.mark.parametrize(
+    "household_id_dtype", ["int64", "object"], ids=["int64-ids", "numpy-ids-in-object"]
+)
+def test_a_refusal_names_the_first_failing_household_in_row_order(
+    index, household_id_dtype
+) -> None:
+    """Household 9, first in row order, has a wife whose MAR is 2; household 3,
+    after it, has no reference person. The loop refused household 9 with the
+    spouse-pair refusal, though the reference-person check comes first, and
+    printed its ID as groupby gives it: 9, not np.int64(9)."""
+
+    table = _person_table(
+        household_id=[9, 9, 3, 3, 5],
+        SPORDER=[1, 2, 1, 2, 1],
+        AGEP=[41, 39, 9, 30, 70],
+        MAR=[1, 2, 5, 5, 3],
+        RELSHIPP=[20, 21, 25, 33, 20],
+        SEX=[1, 2, 1, 2, 2],
+    )
+    if household_id_dtype == "object":
+        table["household_id"] = pd.Series(
+            [np.int64(household_id) for household_id in table["household_id"]],
+            dtype=object,
+        )
+    if index is not None:
+        table = table.set_axis(index)
+
+    outcome = _outcome(acs_pums._with_structural_columns, table)
+
+    assert outcome == (
+        "ValueError",
+        "ACS RELSHIPP spouse pair must have MAR=1 for both people; household id 9.",
+    )
+
+
 def _random_household_rows(
     generator: np.random.Generator, household_id: int
 ) -> dict[str, list[int]]:
@@ -302,6 +342,7 @@ def test_relationship_columns_match_the_household_loop() -> None:
             assert isinstance(actual, pd.DataFrame), (table_number, actual)
             pd.testing.assert_frame_equal(actual, expected, check_exact=True)
         else:
+            assert isinstance(actual, tuple), (table_number, expected)
             assert actual == expected, table_number
 
     # The random tables reach every relationship code, both kinds of
