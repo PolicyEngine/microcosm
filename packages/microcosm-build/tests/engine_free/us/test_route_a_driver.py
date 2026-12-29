@@ -4769,6 +4769,7 @@ _TELEMETRY_RUN_ID = "populace-us-2024-x-telemetry"
 #: The fake of every command a stage after the release runs. It records its
 #: call, then does what the real command does to the files the driver reads.
 _FAKE_STAGE_COMMAND = """
+import hashlib
 import json
 import os
 import sys
@@ -4811,7 +4812,27 @@ elif command == "preflight_us_release_gates.py":
     report.write_text("{}")
     report.with_name(report.stem + ".check_results.json").write_text("{}")
 elif command == "microcosm-verify-release-build":
-    report = settings["report"]
+    if settings.get("verify_writes_nothing"):
+        # A failed token lookup in the wrapper, or a crash: exit 1, as a
+        # failed report does, with no report written.
+        sys.exit(1)
+    # The report names what verification was given, as a real report's
+    # check results and promotion group do.
+    given = [
+        arguments[index + 1]
+        for index, word in enumerate(arguments)
+        if word == "--part-results"
+    ]
+    report = {
+        **settings["report"],
+        "fixture_given": {
+            "checks": option("--checks"),
+            "part_results": {
+                part: hashlib.sha256(Path(part).read_bytes()).hexdigest()
+                for part in given
+            },
+        },
+    }
     (Path(arguments[0]) / "verification_report.json").write_text(json.dumps(report))
     sys.exit(0 if report["verdict"] == "passed" else 1)
 elif command == "microcosm-stage-release-build":
@@ -4820,6 +4841,8 @@ elif command == "microcosm-stage-release-build":
         sys.exit(1)
     print(json.dumps({"mode": "staged"}))
 elif command == "microcosm-publish-release-build":
+    if settings.get("upload_fails"):
+        sys.exit(1)
     current = settings["report"]["groups"]["promotion"]["verdict"] == "passed"
     if settings.get("upload_keeps_it_not_current"):
         current = False
@@ -4882,6 +4905,9 @@ def _release_stages(
     sparse: dict[str, str] | None = None,
     upload_keeps_it_not_current: bool = False,
     upload_reason: str | None = None,
+    upload_fails: bool = False,
+    verify_writes_nothing: bool = False,
+    release_check_results: str = "{}",
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
     """Run the driver from the end of the sparse release (tracker task 3.1 ·
     5) to its end, on a sparse release stage that exited
@@ -4898,15 +4924,19 @@ def _release_stages(
     dry run). With ``upload_keeps_it_not_current`` the upload exits 0 and
     leaves the build not current whatever the report's promotion group says,
     printing its outcome with ``upload_reason`` as its ``not_current_reason``
-    when one is given. Returns the run, its run root and the calls in
-    order."""
+    when one is given. With ``upload_fails`` the upload exits 1; with
+    ``verify_writes_nothing`` verification exits 1 without writing a report;
+    ``release_check_results`` is the release stage's part file. Called again
+    on the same ``tmp_path``, it resumes the same run with these settings,
+    and the calls are every run's. Returns the run, its run root and the
+    calls in order."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index("REL_RELEASE=microcosm-us-2024-national\n")
     fixture = tmp_path / "fixture"
-    fixture.mkdir(parents=True)
+    fixture.mkdir(parents=True, exist_ok=True)
     worktree = tmp_path / "worktree"
     commands = worktree / ".venv" / "bin"
-    commands.mkdir(parents=True)
+    commands.mkdir(parents=True, exist_ok=True)
     for name in (
         "python",
         "microcosm-verify-release-build",
@@ -4921,17 +4951,17 @@ def _release_stages(
     )
     run_root = tmp_path / "run-root"
     run = run_root / "run-abc"
-    (run / "release-sup").mkdir(parents=True)
+    (run / "release-sup").mkdir(parents=True, exist_ok=True)
     (run / "release-sup" / "ACCEPTED").write_text(
         f"returncode={release_returncode} 2026-12-28 10:00:00\n"
     )
     rel_out = run / "release-out" / _BUILD_ID
-    rel_out.mkdir(parents=True)
+    rel_out.mkdir(parents=True, exist_ok=True)
     record = {"staging": {"run_id": staging_run_id} if staging_run_id else None}
     (rel_out / "build_record.json").write_text(json.dumps(record))
-    (rel_out / "check_results.json").write_text("{}")
+    (rel_out / "check_results.json").write_text(release_check_results)
     base_out = run / "base-out"
-    base_out.mkdir()
+    base_out.mkdir(exist_ok=True)
     if base_check_results:
         (base_out / "check_results.json").write_text("{}")
     (fixture / "settings.json").write_text(
@@ -4943,6 +4973,8 @@ def _release_stages(
                 "stage_error": stage_error,
                 "upload_keeps_it_not_current": upload_keeps_it_not_current,
                 "upload_reason": upload_reason,
+                "upload_fails": upload_fails,
+                "verify_writes_nothing": verify_writes_nothing,
             }
         )
     )
@@ -5322,6 +5354,179 @@ def test_a_build_verified_again_stops_at_its_stage(tmp_path: Path) -> None:
     failed = (run_root / "ROUTE_A_FAILED").read_text()
     assert error in failed
     assert "--run-id" in failed
+
+
+def _count(calls: list[dict], command: str) -> int:
+    return _commands(calls).count(command)
+
+
+def _verifications(calls: list[dict]) -> list[dict]:
+    return [
+        call for call in calls if call["command"] == "microcosm-verify-release-build"
+    ]
+
+
+def test_a_resumed_run_verifies_again_when_its_promotion_mode_changes(
+    tmp_path: Path,
+) -> None:
+    """A run whose upload failed, resumed with ROUTE_A_CHECKS naming
+    promotion=skip, verifies the build again in that mode, stages it again
+    with the new report and uploads it, not current. Its first report, which
+    ran the promotion checks, is not reused (review of tracker task 3.1 · 6,
+    finding 1)."""
+    first, run_root, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path,
+        promotion_mode="skip",
+        report=_verification_report(promotion="failed"),
+    )
+
+    assert second.returncode == 5, second.stdout + second.stderr
+    verifications = _verifications(calls)
+    assert len(verifications) == 2
+    assert verifications[-1]["argv"][-2:] == ["--checks", "promotion=skip"]
+    assert _count(calls, "microcosm-stage-release-build") == 2
+    done = _done_file(run_root)
+    report = json.loads(Path(done["report"]["path"]).read_text())
+    assert report["fixture_given"]["checks"] == "promotion=skip"
+    assert done["uploaded"] is True
+    assert done["made_current"] is False
+    run = run_root / "run-abc"
+    assert len(list(run.glob("verify-sup.superseded-*"))) == 1
+    assert len(list(run.glob("stage-bundle-sup.superseded-*"))) == 1
+    log = (run_root / "route_a.log").read_text()
+    assert "promotion checks: enforce when verified, skip now" in log
+
+
+def test_a_resumed_run_verifies_again_once_its_preflight_ran(tmp_path: Path) -> None:
+    """A run whose release-gate preflights were blocked verified its build
+    without the preflight's results. Resumed with the preflight mode set, the
+    preflight runs and verification runs again with its part file, so a
+    failure it recorded in report mode reaches the report: here the new
+    report's build group fails, and nothing is uploaded (review of tracker
+    task 3.1 · 6, finding 1)."""
+    first, run_root, _ = _release_stages(tmp_path, blocked="1", build_mode="report")
+    assert first.returncode == 4, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path,
+        build_mode="report",
+        report=_verification_report(build="failed"),
+    )
+
+    assert second.returncode == 3, second.stdout + second.stderr
+    verifications = _verifications(calls)
+    assert len(verifications) == 2
+    preflight_part = str(run_root / "run-abc" / "preflight-release.check_results.json")
+    assert preflight_part not in verifications[0]["argv"]
+    assert preflight_part in verifications[1]["argv"]
+    assert _count(calls, "microcosm-stage-release-build") == 2
+    assert "microcosm-publish-release-build" not in _commands(calls)
+    done = _done_file(run_root)
+    assert done["verdict"] == "failed"
+    assert done["uploaded"] is False
+    log = (run_root / "route_a.log").read_text()
+    assert "preflight-release.check_results.json: given now, not when verified" in log
+
+
+def test_a_resumed_run_verifies_again_when_a_part_file_changes(tmp_path: Path) -> None:
+    """A part file whose bytes changed since verification read it is read
+    again."""
+    first, _, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path, release_check_results='{"parts": []}'
+    )
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 2
+    log = (run_root / "route_a.log").read_text()
+    assert "check_results.json: changed since it was verified" in log
+
+
+def test_an_unchanged_resumed_run_keeps_its_verification(tmp_path: Path) -> None:
+    """Resumed with the same checks and part files, a run keeps its accepted
+    verification and staging, and only runs the upload again."""
+    first, _, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(tmp_path)
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 1
+    assert _count(calls, "microcosm-stage-release-build") == 1
+    assert _count(calls, "microcosm-publish-release-build") == 2
+    assert not list((run_root / "run-abc").glob("verify-sup.*"))
+
+
+def test_an_uploaded_build_is_not_verified_again(tmp_path: Path) -> None:
+    """Once the build is uploaded, with the report its upload carries, a run
+    resumed with other checks stops instead of verifying it again, and says
+    why."""
+    first, _, _ = _release_stages(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(tmp_path, promotion_mode="skip")
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 1
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert f"build {_BUILD_ID} is already uploaded" in failed
+    assert "promotion checks: enforce when verified, skip now" in failed
+
+
+def test_a_verification_that_wrote_no_report_is_not_accepted(tmp_path: Path) -> None:
+    """A verify stage that exits 1 without writing a report (the token
+    wrapper's failed lookup, or a crash) is not accepted: the run stops, the
+    stage is set aside, and a resumed run verifies again (review of tracker
+    task 3.1 · 6, finding 2)."""
+    first, run_root, calls = _release_stages(tmp_path, verify_writes_nothing=True)
+
+    assert first.returncode == 1, first.stdout + first.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert "wrote no new verification report" in failed
+    assert "microcosm-stage-release-build" not in _commands(calls)
+    run = run_root / "run-abc"
+    assert not (run / "verify-sup").exists()
+    assert len(list(run.glob("verify-sup.failed-*"))) == 1
+
+    second, run_root, calls = _release_stages(tmp_path)
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 2
+
+
+def test_a_verification_again_that_wrote_no_report_keeps_no_earlier_report(
+    tmp_path: Path,
+) -> None:
+    """Verified again, a stage that exits 1 without writing leaves the
+    earlier report in the folder; it is not taken as the new one, so nothing
+    is uploaded on it."""
+    first, _, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path, promotion_mode="skip", verify_writes_nothing=True
+    )
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert (
+        "wrote no new verification report" in (run_root / "ROUTE_A_FAILED").read_text()
+    )
+    assert _count(calls, "microcosm-publish-release-build") == 1
+
+    third, run_root, calls = _release_stages(
+        tmp_path,
+        promotion_mode="skip",
+        report=_verification_report(promotion="failed"),
+    )
+
+    assert third.returncode == 5, third.stdout + third.stderr
+    assert len(_verifications(calls)) == 3
+    assert _done_file(run_root)["made_current"] is False
 
 
 def test_the_hub_stages_outlast_their_commands_waits(tmp_path: Path) -> None:

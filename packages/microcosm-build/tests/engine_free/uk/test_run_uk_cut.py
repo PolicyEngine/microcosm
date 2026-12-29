@@ -727,6 +727,11 @@ class FakeBuild:
         #: The upload's exit code: 3 stands for an upload that made the build
         #: current while the collector didn't accept its releases-record.
         self.upload_code = 0
+        #: Whether the upload leaves releases.json listing the build.
+        self.upload_lists = True
+        #: Whether verification exits 1 without writing a report, as a crash
+        #: does.
+        self.verify_writes_nothing = False
 
     def _report(self, **payload) -> str:
         """A gate report."""
@@ -859,8 +864,17 @@ class FakeBuild:
         release folder, listed in its release manifest; exit 1 when it fails."""
 
         argv = self.argv["verify"]
+        if self.verify_writes_nothing:
+            return 1
         checks = argv[argv.index("--checks") + 1 :] if "--checks" in argv else []
         promotion_mode = build_verification.parse_check_group_modes(checks).promotion
+        # The report names the part files it read, as a real report's check
+        # results do.
+        given = {
+            argv[index + 1]: _sha(Path(argv[index + 1]).read_bytes())
+            for index, word in enumerate(argv)
+            if word == "--part-results"
+        }
         promotion_group = "failed" if promotion_mode == "skip" else self.promotion_group
         verdict = (
             "passed"
@@ -871,6 +885,7 @@ class FakeBuild:
         report = {
             "release": cut.RELEASE_ID,
             "build": ASSEMBLED_BUILD,
+            "fixture_given": given,
             "verified_at": VERIFIED_AT,
             "verdict": verdict,
             "release_candidate": self.release_candidate,
@@ -914,6 +929,8 @@ class FakeBuild:
         self.staged.append(f"{ASSEMBLED_BUILD}-v{VERIFIED_RUN_STAMP}")
 
     def upload(self, log_path):
+        if not self.upload_lists:
+            return self.upload_code
         self.published.append(ASSEMBLED_BUILD)
         report = json.loads(
             (self.paths.release_dir / "verification_report.json").read_text()
@@ -1228,6 +1245,127 @@ def test_a_skipped_promotion_is_uploaded_and_not_current(tmp_path, fake_hub):
     assert fake.calls[-3:] == ["verify", "stage", "upload"]
     assert outcome["uploaded"] is True
     assert outcome["made_current"] is False
+
+
+def _after_a_failed_upload(tmp_path, fake_hub):
+    """A run whose upload failed after verification and staging."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    fake.fail = {"upload"}
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        _release_steps(runner)
+    fake.fail = set()
+    return runner, fake
+
+
+def test_a_resumed_run_verifies_again_when_its_checks_change(tmp_path, fake_hub):
+    """A run whose upload failed, resumed with ``--checks promotion=skip``,
+    verifies the build again in that mode and uploads it, not current. Its
+    first report, which ran the promotion checks, is not reused (review of
+    tracker task 3.1 · 6, finding 1)."""
+
+    runner, fake = _after_a_failed_upload(tmp_path, fake_hub)
+
+    outcome = _release_steps(runner, checks=["promotion=skip"])
+
+    assert fake.calls.count("verify") == 2
+    verify = fake.argv["verify"]
+    assert verify[verify.index("--checks") + 1 :] == ["promotion=skip"]
+    assert outcome["uploaded"] is True
+    assert outcome["made_current"] is False
+    report = cut.verification_report(runner.paths)
+    assert report["groups"]["promotion"]["mode"] == "skip"
+
+
+def test_a_resumed_run_verifies_again_when_a_part_file_changes(tmp_path, fake_hub):
+    """A part file whose bytes changed since verification read it is read
+    again."""
+
+    runner, fake = _after_a_failed_upload(tmp_path, fake_hub)
+    part = (
+        runner.paths.build_files
+        / f"{cut.CANDIDATE_NAME}.calibration.check_results.json"
+    )
+    part.write_text('{"parts": []}')
+
+    _release_steps(runner)
+
+    assert fake.calls.count("verify") == 2
+    assert cut.verification_report(runner.paths)["fixture_given"][str(part)] == _sha(
+        b'{"parts": []}'
+    )
+
+
+def test_an_unchanged_resumed_run_keeps_its_verification(tmp_path, fake_hub):
+    """Resumed with the same checks and part files, a run keeps its
+    verification and only runs the upload again."""
+
+    runner, fake = _after_a_failed_upload(tmp_path, fake_hub)
+
+    outcome = _release_steps(runner)
+
+    assert fake.calls.count("verify") == 1
+    assert fake.calls.count("upload") == 2
+    assert outcome["made_current"] is True
+
+
+def test_an_uploaded_build_is_not_verified_again(tmp_path, fake_hub):
+    """Once the build is uploaded, with the report its upload carries, a run
+    resumed with other checks stops instead of verifying it again, and says
+    why."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    _release_steps(runner)
+
+    with pytest.raises(cut.CutError) as stopped:
+        _release_steps(runner, checks=["promotion=skip"])
+
+    assert f"build {ASSEMBLED_BUILD} is already uploaded" in str(stopped.value)
+    assert "promotion checks: enforce when verified, skip now" in str(stopped.value)
+    assert fake.calls.count("verify") == 1
+
+
+def test_a_verification_again_that_wrote_no_report_keeps_no_earlier_report(
+    tmp_path, fake_hub
+):
+    """Verified again, a step that exits 1 without writing leaves the
+    earlier report in the folder; it is not taken as the new one, so nothing
+    is uploaded on it, and a rerun verifies again (review of tracker task
+    3.1 · 6, finding 2)."""
+
+    runner, fake = _after_a_failed_upload(tmp_path, fake_hub)
+    fake.verify_writes_nothing = True
+
+    with pytest.raises(cut.CutError, match="wrote no new verification report"):
+        _release_steps(runner, checks=["promotion=skip"])
+    assert fake.calls.count("upload") == 1
+
+    fake.verify_writes_nothing = False
+    outcome = _release_steps(runner, checks=["promotion=skip"])
+
+    assert fake.calls.count("verify") == 3
+    assert outcome["uploaded"] is True and outcome["made_current"] is False
+
+
+def test_an_upload_that_leaves_the_build_unlisted_stops_the_run(tmp_path, fake_hub):
+    """An upload that exits 0 while releases.json doesn't list the build stops
+    the run saying so, not that the report kept the build from upload
+    (review of tracker task 3.1 · 6, finding 3)."""
+
+    runner, fake = _runner(tmp_path)
+    fake_hub(fake)
+    _all(runner)
+    fake.upload_lists = False
+
+    with pytest.raises(cut.CutError) as stopped:
+        _release_steps(runner)
+
+    assert f"releases.json does not list {ASSEMBLED_BUILD}" in str(stopped.value)
+    assert "upload.log" in str(stopped.value)
 
 
 def test_the_stage_step_stages_under_the_default_run_id(tmp_path, fake_hub):
