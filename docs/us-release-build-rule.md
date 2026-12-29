@@ -1323,8 +1323,11 @@ stops certification.
   policyengine-us builds each later year from the year before, so while a
   pass's last year is no later than policyengine-us's last CPI-U year (2036
   in policyengine-us 2.180.7), each year kept holds the same inputs as that
-  year of the projection to the last CPI-U year, and the scored values are
-  the same. The
+  year of the projection to the last CPI-U year. The scored values are the
+  same as long as no formula a pass computes reads a year after its last key
+  year: `test_forward_reads_match_the_reviewed_engine_sources` lists the
+  policyengine-us formulas that read a later period, and the engine test
+  compares the scored bytes with the projection's. The
   build's own simulations hold `PERIOD` alone: the in-build sites (target
   frame, JCT reforms, ACA source inputs, Medicaid, SNAP and December SSI) ask
   `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no
