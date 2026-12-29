@@ -82,7 +82,11 @@ STAGES: Final = (
     "probe",
     "certify",
     "preflight-release",
-    "publisher-preflight",
+    # Verification, staging and upload (tracker task 3.1 · 6): none runs a
+    # pooled stage.
+    "verify",
+    "stage-bundle",
+    "upload",
     # The dense build's certification, verification, staging and upload, and
     # the US local-area build (tracker task 3.1 · 9, local_area.sh): only
     # the dense build's certification runs a pooled stage, certification's.

@@ -57,7 +57,9 @@ NO_POOLED_STAGE = (
     "sparse-release",
     "probe-sample",
     "preflight-release",
-    "publisher-preflight",
+    "verify",
+    "stage-bundle",
+    "upload",
     # The dense build's verification, staging and upload, and the US
     # local-area build's stages (tracker task 3.1 · 9).
     "dense-verify",

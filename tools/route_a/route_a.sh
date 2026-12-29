@@ -1,43 +1,62 @@
 #!/bin/bash
 # Route A (microcosm epic #956, acceleration A): a from-scratch US base, then a
-# --base-h5 release candidate on the committed labelled Ledger feed, then the
-# release-gate preflight and the publisher's --preflight-only check.
+# --base-h5 release candidate on the committed labelled Ledger feed, its
+# certification and release-gate preflight, then its verification, staging
+# and upload (tracker task 3.1 · 6).
 #
-# Builds the base and two release builds on it, and stops there: the dense
-# build, with every household, then the sparse build of SPARSE_HOUSEHOLDS
-# households on the same base and compiled targets (the release tool's L0
-# and refit arm), which is the build the run probes and certifies. Each is
-# written, checked by its own gates and recorded, and nothing is publishable.
-# Before the release starts, its gates are dry-run on the fresh base
-# (ROUTE_A_DRY_RUN=1, the default, when ROUTE_A_CHECKS is enforce), so a
-# certain failure stops the run in minutes, not hours. ROUTE_A_CHECKS
-# (enforce, report or skip) says how the base's and the release's own checks
-# run. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
-# on the same RUN_ROOT then certifies the sparse build at the tier
-# ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
-# manifests, tools/certify_build.py), runs the preflights (no Hub
-# reads; the publisher's simulates the build in a uv environment it installs
-# from PyPI), and leaves publication to Max (microcosm#1585 item 11). A build
-# that failed its release gates is kept, and only
-# ROUTE_A_CERTIFY_TIER=evidence, with an owner for each failure, certifies
-# it. Release and certification staging telemetry is enabled unless
-# ROUTE_A_STAGING=0.
+# Builds the base and two release builds on it: the dense build, with every
+# household, which is the run's household file and the local-area build's
+# donor, then
+# the sparse build of SPARSE_HOUSEHOLDS households on the same base and
+# compiled targets (the release tool's L0 and refit arm). The run probes the
+# sparse build with --probe, certifies it into the national release (the
+# release's post-export checks and its manifests, tools/certify_build.py),
+# runs the release-gate preflight on it, and ends in three stages: verify
+# writes the build's verification report from every
+# part's check results (microcosm-verify-release-build), stage-bundle stages
+# the build folder with that report (microcosm-stage-release-build; not with
+# ROUTE_A_STAGING=0), and upload hands a build whose report's build group
+# passed, as a release candidate's, to microcosm-publish-release-build, which
+# makes it the release's current build when the report allows. With
+# LOCAL_AREA=1, the default, the run then certifies, verifies, stages and
+# uploads the dense build without making it current, and builds, verifies,
+# stages and uploads the US local-area release from it (local_area.sh,
+# tracker task 3.1 · 9). Before each
+# release starts, its gates are dry-run (ROUTE_A_DRY_RUN=1, the default, when
+# the build mode is enforce), so a certain failure stops the run in minutes,
+# not hours. ROUTE_A_CHECKS gives the build mode (enforce,
+# report or skip: how the base's and the release's own checks run) and the
+# promotion mode verification decides the promotion group with, as one mode
+# for both or as build=<mode> promotion=<mode>. A build that failed its
+# release gates is kept and certified in report mode, so it is staged with a
+# failed report and not uploaded; a build whose checks were skipped is not
+# certified. Every stage runs with the builder's own Hugging Face token, and
+# the run checks at its start that the token can write the repositories it
+# stages and uploads to. Release and certification staging telemetry is
+# enabled unless ROUTE_A_STAGING=0.
 #
-# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--certify|--sample]
+# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--sample]
 #   (none)     builds: the base, its preflight, the release-gate dry run and
 #              the release, which calibrates, exports and checks the dense
 #              build, then the sparse release's dry run and the sparse
-#              release, then stops with ROUTE_A_BUILT.json. Accepted stages
-#              are skipped; a rerun with another SPARSE_HOUSEHOLDS builds only
-#              the sparse build again.
+#              release, then certifies, preflights, verifies, stages and
+#              uploads the sparse build. Accepted stages are skipped, so a
+#              rerun goes on from the stage the last run stopped at; a rerun
+#              with another SPARSE_HOUSEHOLDS builds only the sparse build
+#              again. Exits 0 when the build became the release's current
+#              build, 5 when it was uploaded and not made current, 3 when it
+#              was not uploaded (its build group failed, or its checks were
+#              skipped), 4 when the release-gate preflights were blocked (3
+#              when its report does not allow the upload either) and 6 when
+#              the local-area build stopped for a reviewed-fill ruling. A run
+#              that built the local-area build exits with the worse of the
+#              two builds' outcomes, in the order 3, 4, 5, 0.
 # --resolve    fetches refs, hashes inputs, and checks commit pins; no stages.
 # --rebuild    sets the accepted builds aside (they stay on disk) and builds
 #              both releases again on the accepted base, under new build IDs.
 # --probe      probes the accepted sparse build on a 5% household sample with
 #              certification's own post-export checks (about 10 hours), and
 #              stops. It certifies nothing.
-# --certify    runs every stage, certification included; accepted stages are
-#              skipped, so after a build it certifies the sparse build.
 # --sample     builds no base: draws a household sample (5% by default) of
 #              the base H5 SAMPLE_BASE_H5 names, which SAMPLE_BASE_SHA pins,
 #              with tools/sample_us_base_households.py, dry-runs the release's
@@ -73,12 +92,13 @@ TOKEN_WRAPPER=$SCRIPT_DIR/with_hf_token.sh
 GIB=1073741824
 
 MODE=run
-CERTIFY_FLAG=0
 REBUILD=0
-USAGE="usage: $0 [--resolve|--rebuild|--probe|--certify|--sample]"
+USAGE="usage: $0 [--resolve|--rebuild|--probe|--sample]"
 case "${1:-}" in
   --resolve|--dry-run) MODE=resolve ;;
-  --certify) CERTIFY_FLAG=1 ;;
+  # Every run certifies its build unless its build mode is skip, then
+  # verifies, stages and uploads it (tracker task 3.1 · 6).
+  --certify) echo "--certify is refused: every run certifies its build, unless ROUTE_A_CHECKS skips its checks, then verifies, stages and uploads it; leave the option out" >&2; exit 64 ;;
   --rebuild) REBUILD=1 ;;
   --probe) MODE=probe ;;
   --sample) MODE=sample ;;
@@ -108,41 +128,65 @@ for retired in RELEASE_RAM_GIB SAMPLE_RAM_GIB; do
   fi
 done
 case "$ROUTE_A_STAGING" in 0|1) ;; *) echo "ROUTE_A_STAGING must be 0 or 1" >&2; exit 64 ;; esac
-: "${ROUTE_A_CERTIFY=0}"
-[ "$CERTIFY_FLAG" = 1 ] && ROUTE_A_CERTIFY=1
-case "$ROUTE_A_CERTIFY" in 0|1) ;; *) echo "ROUTE_A_CERTIFY must be 0 or 1" >&2; exit 64 ;; esac
-# The tier certification chooses (microcosm#1585 item 11): certified, into the
-# national release, or evidence, into the evidence release, with the per-run
-# owners file ROUTE_A_EVIDENCE_FAILURE_OWNERS (an absolute path) checked ahead
-# of the standing register.
-: "${ROUTE_A_CERTIFY_TIER=certified}" "${ROUTE_A_EVIDENCE_FAILURE_OWNERS=}"
-case "$ROUTE_A_CERTIFY_TIER" in certified|evidence) ;; *) echo "ROUTE_A_CERTIFY_TIER must be certified or evidence" >&2; exit 64 ;; esac
-if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
-  [ "$ROUTE_A_CERTIFY_TIER" = evidence ] || { echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS needs ROUTE_A_CERTIFY_TIER=evidence" >&2; exit 64; }
-  case "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" in /*) ;; *) echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS must be an absolute path" >&2; exit 64 ;; esac
+# Every run certifies its build into the national release unless its build
+# mode is skip, a build that failed its checks in report mode, and then
+# verifies, stages and uploads it (tracker task 3.1 · 6). So the settings that
+# asked for certification or chose the evidence tier are refused by name;
+# ROUTE_A_CERTIFY_TIER=certified and an empty setting change nothing and are
+# accepted.
+if [ -n "${ROUTE_A_CERTIFY:-}" ]; then
+  echo "ROUTE_A_CERTIFY is refused: every run certifies its build, unless ROUTE_A_CHECKS skips its checks, then verifies, stages and uploads it. Remove ROUTE_A_CERTIFY from $ROUTE_A_ENV or the environment" >&2
+  exit 64
 fi
-# How the base's and the release's checks run, passed to both tools as their
-# --checks option (the README's settings table). enforce, the default, passes
-# nothing, so the tools stop on a failed check as they always have; report
-# runs every check and records the failures without stopping on them; skip
-# runs none. The release-dry-run stage runs only at enforce, the
-# preflight-base and preflight-release stages also accept their failure (exit
-# 1) at report and do not run at skip. A build whose checks were skipped is
-# never certified, and one whose checks were reported is certified only at the
-# evidence tier.
+case "${ROUTE_A_CERTIFY_TIER:-certified}" in
+  certified) ;;
+  *) echo "ROUTE_A_CERTIFY_TIER is refused: every build is certified into the national release, one that failed its checks in report mode, and is staged with its verification report, which keeps a failed build from being uploaded. Remove ROUTE_A_CERTIFY_TIER from $ROUTE_A_ENV or the environment" >&2; exit 64 ;;
+esac
+if [ -n "${ROUTE_A_EVIDENCE_FAILURE_OWNERS:-}" ]; then
+  echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS is refused: no build is certified at the evidence tier; one that failed its checks is certified in report mode and staged with its failed verification report. Remove ROUTE_A_EVIDENCE_FAILURE_OWNERS from $ROUTE_A_ENV or the environment" >&2
+  exit 64
+fi
+# How the build's checks run, and how verification decides its promotion group
+# (the README's settings table). One mode sets both; build=<mode> and
+# promotion=<mode> set one each, at most once each, and the other is enforce,
+# the rules microcosm-verify-release-build reads its --checks by. The build
+# mode, ROUTE_A_BUILD_CHECKS, is the base's and the release's --checks:
+# enforce, the default, passes nothing, so the tools stop on a failed check as
+# they always have; report runs every check and records the failures without
+# stopping on them; skip runs none. The release-dry-run stage runs only at
+# enforce, the preflight-base and preflight-release stages also accept their
+# failure (exit 1) at report and do not run at skip, and a build whose checks
+# were skipped is never certified. The promotion mode,
+# ROUTE_A_PROMOTION_CHECKS, reaches only verification, as
+# --checks promotion=<mode>.
 : "${ROUTE_A_CHECKS:=enforce}"
-case "$ROUTE_A_CHECKS" in enforce|report|skip) ;; *) echo "ROUTE_A_CHECKS must be enforce, report or skip" >&2; exit 64 ;; esac
-if [ "$ROUTE_A_CHECKS" = skip ] && [ "$ROUTE_A_CERTIFY" = 1 ]; then
-  echo "--certify (ROUTE_A_CERTIFY=1) does not certify a build with ROUTE_A_CHECKS=skip, which runs none of its checks: set ROUTE_A_CHECKS to enforce or report" >&2
-  exit 64
-fi
-if [ "$ROUTE_A_CHECKS" = report ] && [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" = certified ]; then
-  echo "--certify (ROUTE_A_CERTIFY=1) does not certify a build with ROUTE_A_CHECKS=report at the certified tier: its checks, or its base's, may have failed without stopping it. Set ROUTE_A_CERTIFY_TIER=evidence, or ROUTE_A_CHECKS=enforce" >&2
-  exit 64
-fi
+CHECKS_USAGE="ROUTE_A_CHECKS must be enforce, report or skip, or build=<mode> and promotion=<mode> with one of those modes, each at most once and separated by one space, not '$ROUTE_A_CHECKS'"
+ROUTE_A_BUILD_CHECKS=
+ROUTE_A_PROMOTION_CHECKS=
+read -r -a CHECKS_WORDS <<<"$ROUTE_A_CHECKS"
+[ "${CHECKS_WORDS[*]-}" = "$ROUTE_A_CHECKS" ] || { echo "$CHECKS_USAGE" >&2; exit 64; }
+for checks_word in "${CHECKS_WORDS[@]}"; do
+  case "$checks_word" in
+    enforce|report|skip)
+      [ ${#CHECKS_WORDS[@]} = 1 ] || { echo "$CHECKS_USAGE" >&2; exit 64; }
+      ROUTE_A_BUILD_CHECKS=$checks_word
+      ROUTE_A_PROMOTION_CHECKS=$checks_word
+      ;;
+    build=enforce|build=report|build=skip)
+      [ -z "$ROUTE_A_BUILD_CHECKS" ] || { echo "$CHECKS_USAGE" >&2; exit 64; }
+      ROUTE_A_BUILD_CHECKS=${checks_word#build=}
+      ;;
+    promotion=enforce|promotion=report|promotion=skip)
+      [ -z "$ROUTE_A_PROMOTION_CHECKS" ] || { echo "$CHECKS_USAGE" >&2; exit 64; }
+      ROUTE_A_PROMOTION_CHECKS=${checks_word#promotion=}
+      ;;
+    *) echo "$CHECKS_USAGE" >&2; exit 64 ;;
+  esac
+done
+: "${ROUTE_A_BUILD_CHECKS:=enforce}" "${ROUTE_A_PROMOTION_CHECKS:=enforce}"
 # The base command's --checks, empty at enforce.
 BASE_CHECKS_ARGS=()
-[ "$ROUTE_A_CHECKS" = enforce ] || BASE_CHECKS_ARGS=(--checks "$ROUTE_A_CHECKS")
+[ "$ROUTE_A_BUILD_CHECKS" = enforce ] || BASE_CHECKS_ARGS=(--checks "$ROUTE_A_BUILD_CHECKS")
 # --sample: the base H5 it samples, pinned by its sha256, the fraction of its
 # source households it draws and the draw's seed. Its stages are stopped at the
 # memory budget, as a full build's are: 24 GiB on a 32 GiB machine by default.
@@ -164,7 +208,6 @@ if [ "$MODE" = sample ]; then
   fi
   [[ $SAMPLE_FRACTION =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || { echo "SAMPLE_FRACTION must be a decimal above 0 and at most 1, such as 0.05" >&2; exit 64; }
   [[ $SAMPLE_SEED =~ ^[0-9]+$ ]] || { echo "SAMPLE_SEED must be a whole number" >&2; exit 64; }
-  [ "$ROUTE_A_CERTIFY" = 0 ] || { echo "--sample stops at the build record and certifies nothing: set ROUTE_A_CERTIFY=0" >&2; exit 64; }
   [ -z "${BASE_FROM_RUN:-}" ] || { echo "BASE_FROM_RUN does not combine with --sample, which draws its base from SAMPLE_BASE_H5" >&2; exit 64; }
   ROUTE_A_STAGING=0
 fi
@@ -206,17 +249,13 @@ REFERENCE_RESOLVER_FLAGS="--output-dir${REFERENCE_BUILD:+ --build}"
 # targets again only when the frame's identity no longer matches (README,
 # "Building on another run's base").
 : "${BASE_FROM_RUN:=}"
-if [ -n "${BASE_FROM_RUN:-}" ]; then
-  case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
-  [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
-  [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
-  # The mode the base's checks ran in: the value of the last --checks in the
-  # base command its supervisor recorded in COMMAND.json, as argparse reads it,
-  # or enforce when the command has none. The command may start with a
-  # launcher (with_hf_token.sh and its helper, or env without the token
-  # variables), so the whole command is searched.
-  recorded_checks_mode() {
-    "$PYTHON" -I - "$1" <<'PY'
+# The mode the base's checks ran in: the value of the last --checks in the
+# base command its supervisor recorded in COMMAND.json, as argparse reads it,
+# or enforce when the command has none. The command may start with a
+# launcher (with_hf_token.sh and its helper, or env without the token
+# variables), so the whole command is searched.
+recorded_checks_mode() {
+  "$PYTHON" -I - "$1" <<'PY'
 import json
 import sys
 
@@ -238,14 +277,18 @@ for index, token in enumerate(argv):
         mode = token.split("=", 1)[1]
 print(mode)
 PY
-  }
+}
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
+  [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
+  [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
   BASE_FROM_CHECKS=$(recorded_checks_mode "$BASE_FROM_RUN/base-sup/COMMAND.json" 2>&1) \
     || { echo "BASE_FROM_RUN $BASE_FROM_RUN: $BASE_FROM_CHECKS" >&2; exit 64; }
   # A base whose checks were relaxed is used only by a run whose checks are
   # relaxed the same way, so a run that enforces its checks never builds its
   # release on a base that did not.
-  if [ "$BASE_FROM_CHECKS" != enforce ] && [ "$BASE_FROM_CHECKS" != "$ROUTE_A_CHECKS" ]; then
-    echo "BASE_FROM_RUN $BASE_FROM_RUN built its base with --checks $BASE_FROM_CHECKS, and this run has ROUTE_A_CHECKS=$ROUTE_A_CHECKS: build on it only with ROUTE_A_CHECKS=$BASE_FROM_CHECKS, or unset BASE_FROM_RUN to build a base with this run's checks" >&2
+  if [ "$BASE_FROM_CHECKS" != enforce ] && [ "$BASE_FROM_CHECKS" != "$ROUTE_A_BUILD_CHECKS" ]; then
+    echo "BASE_FROM_RUN $BASE_FROM_RUN built its base with --checks $BASE_FROM_CHECKS, and this run has ROUTE_A_CHECKS=$ROUTE_A_BUILD_CHECKS: build on it only with ROUTE_A_CHECKS=$BASE_FROM_CHECKS, or unset BASE_FROM_RUN to build a base with this run's checks" >&2
     exit 64
   fi
 fi
@@ -260,9 +303,9 @@ case "$STOP_BEFORE_RELEASE" in 0|1) ;; *) echo "STOP_BEFORE_RELEASE must be 0 or
 # 1, the default, dry-runs the release's gates on the fresh base as a stage
 # of its own before the release starts (tools/dry_run_us_release_gates.py):
 # exit 0 (clean) or 2 (AT-RISK only) lets the release start, and 1, a
-# certain failure, stops the run. 0 skips it. It runs only when
-# ROUTE_A_CHECKS is enforce: a run that reports or skips its checks does not
-# stop on a failure the dry run predicts.
+# certain failure, stops the run. 0 skips it. It runs only when the build
+# mode is enforce: a run that reports or skips its checks does not stop on a
+# failure the dry run predicts.
 : "${ROUTE_A_DRY_RUN:=1}"
 case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2; exit 64 ;; esac
 # The sparse national build (tracker task 3.1 · 5): after its dense release,
@@ -502,19 +545,19 @@ PREFLIGHT_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --export-input-m
 # The preflights get --checks only at report, and PREFLIGHT_COMMIT may be
 # another commit than the build's, so its preflight tool is required to
 # declare it only then.
-[ "$ROUTE_A_CHECKS" = report ] && PREFLIGHT_FLAGS="$PREFLIGHT_FLAGS --checks"
+[ "$ROUTE_A_BUILD_CHECKS" = report ] && PREFLIGHT_FLAGS="$PREFLIGHT_FLAGS --checks"
 # The flags certify_command passes beside the build directory, which the
-# certification parser (_certify_parser) at the build commit must declare.
-CERTIFY_FLAGS=
-[ "$ROUTE_A_STAGING" = 0 ] && CERTIFY_FLAGS="--no-staging"
-if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
-  CERTIFY_FLAGS="$CERTIFY_FLAGS --evidence-release"
-  [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ] && CERTIFY_FLAGS="$CERTIFY_FLAGS --evidence-failure-owners"
-fi
+# certification parser (_certify_parser) at the build commit must declare:
+# --checks always, since a build whose release stage fails its checks is
+# certified in report mode, and --reference-build when the run pins its
+# reference.
+CERTIFY_FLAGS=--checks
+[ "$ROUTE_A_STAGING" = 0 ] && CERTIFY_FLAGS="$CERTIFY_FLAGS --no-staging"
+[ -n "$REFERENCE_BUILD" ] && CERTIFY_FLAGS="$CERTIFY_FLAGS --reference-build"
 # The release tool's exit status for a build that failed release gates once
 # its H5 and record were written (US_BUILD_FAILED_RELEASE_GATES_EXIT): the
-# release stage accepts it, so the build is kept for evaluation and for an
-# evidence-tier certification rather than built again.
+# release stage accepts it, so the build is kept and certified in report mode,
+# then verified and staged with its failed report, rather than built again.
 BUILT_FAILED_GATES_RC=3
 
 # The base's raw inputs, then the release's own. A run that builds on another
@@ -811,18 +854,17 @@ check_commit() {  # $1 = build ref, $2 = preflight ref, $3 = local-area ref; fil
   else
     COMMIT_BLOCKERS+=("release parser at $full does not declare every driver flag")
   fi
-  # The build is certified at this commit (--certify), whatever the tier and
-  # whether or not this run certifies, so a commit that cannot certify is
-  # refused before the build: check_flags.py refuses a source without
-  # _certify_parser even when the tier passes no flag (review of #1681).
+  # Every run whose build mode is not skip certifies its build at this
+  # commit, so a commit that cannot certify is refused before the build:
+  # check_flags.py refuses a source without _certify_parser (review of #1681).
   # shellcheck disable=SC2086 # flags are a whitespace-separated option list
   if ! git -C "$MAIN" cat-file -e "$full:tools/certify_build.py" 2>/dev/null; then
     COMMIT_BLOCKERS+=("tools/certify_build.py is absent at $full, so its build could not be certified")
   elif git -C "$MAIN" show "$full:tools/build_us_fiscal_refresh_release.py" | \
       "$PYTHON" "$SCRIPT_DIR/check_flags.py" --in-function _certify_parser $CERTIFY_FLAGS; then
-    COMMIT_NOTES+=("certification parser at $full declares every flag the driver passes ($ROUTE_A_CERTIFY_TIER tier)")
+    COMMIT_NOTES+=("certification parser at $full declares every flag the driver passes")
   else
-    COMMIT_BLOCKERS+=("certification parser at $full does not declare every flag the $ROUTE_A_CERTIFY_TIER tier passes")
+    COMMIT_BLOCKERS+=("certification parser at $full does not declare every flag the driver passes ($CERTIFY_FLAGS)")
   fi
   if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
     if git -C "$MAIN" cat-file -e "$full:tools/dry_run_us_release_gates.py" 2>/dev/null; then
@@ -1049,12 +1091,13 @@ release_command() {  # $1 = dense (the default) or sparse
     ;;
   *) fail "ROUTE_A_STAGING must be 0 or 1" ;;
   esac
-  # How the release's checks run: nothing at enforce, the default, so an
-  # enforcing run's command is that of a run before ROUTE_A_CHECKS existed.
-  case "${ROUTE_A_CHECKS-enforce}" in
+  # How the release's checks run, its build mode: nothing at enforce, the
+  # default, so an enforcing run's command is that of a run before
+  # ROUTE_A_CHECKS existed.
+  case "${ROUTE_A_BUILD_CHECKS-enforce}" in
   enforce) ;;
-  report|skip) checks=(--checks "$ROUTE_A_CHECKS") ;;
-  *) fail "ROUTE_A_CHECKS must be enforce, report or skip" ;;
+  report|skip) checks=(--checks "$ROUTE_A_BUILD_CHECKS") ;;
+  *) fail "ROUTE_A_BUILD_CHECKS must be enforce, report or skip" ;;
   esac
   # --checks comes before --seed, where it has always been: a rerun keeps an
   # accepted build only while its recorded command is the one given here.
@@ -1082,8 +1125,13 @@ certify_command() {
   # Certification stages where its build staged, in a run of its own, so it
   # needs the release stage's staging credential. Without staging it runs as
   # the release stage does: online, without the HF tokens (microcosm#1585
-  # item 11, PR 4a). ROUTE_A_CERTIFY_TIER chooses the tier.
-  local -a staging=() launcher=() tier=()
+  # item 11, PR 4a). It certifies into the national release. A build whose
+  # release stage failed its checks, or whose build mode is report, is
+  # certified in report mode, which records each failure, so the build
+  # reaches verification and is staged with a failed report; a pinned
+  # REFERENCE_BUILD is named, so the record says the comparison was pinned and
+  # verification's promotion group fails (tracker task 3.1 · 6).
+  local -a staging=() launcher=() checks=() reference=()
   case "${ROUTE_A_STAGING-1}" in
   0)
     staging=(--no-staging)
@@ -1094,16 +1142,182 @@ certify_command() {
     ;;
   *) fail "ROUTE_A_STAGING must be 0 or 1" ;;
   esac
-  case "${ROUTE_A_CERTIFY_TIER-certified}" in
-  certified) ;;
-  evidence)
-    tier=(--evidence-release)
-    [ -n "${ROUTE_A_EVIDENCE_FAILURE_OWNERS-}" ] && tier+=(--evidence-failure-owners "$ROUTE_A_EVIDENCE_FAILURE_OWNERS")
-    ;;
-  *) fail "ROUTE_A_CERTIFY_TIER must be certified or evidence" ;;
-  esac
+  if [ "${BUILD_FAILED_GATES:-0}" = 1 ] || [ "${ROUTE_A_BUILD_CHECKS-enforce}" = report ]; then
+    checks=(--checks report)
+  fi
+  if [ -n "${REFERENCE_BUILD:-}" ]; then
+    reference=(--reference-build "$REFERENCE_BUILD")
+  fi
   CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_build.py
-    "$REL_OUT" ${staging[@]+"${staging[@]}"} ${tier[@]+"${tier[@]}"})
+    "$REL_OUT" ${staging[@]+"${staging[@]}"} ${checks[@]+"${checks[@]}"} ${reference[@]+"${reference[@]}"})
+}
+
+# The start check (tracker task 3.1 · 6): the builder's own token, which every
+# stage runs with, must write the US staging repository unless staging is off,
+# and the US release repository unless the run stops before its upload
+# (--probe, --sample, or build mode skip). microcosm-check-release-write-access
+# prints one line per check, naming each repository and what it found, and
+# exits 1 when one fails, which stops the run before any long step. It is no
+# recorded stage: a token can lose its access between starts.
+check_release_write_access() {
+  local -a switches=()
+  local answer line
+  if [ "${ROUTE_A_STAGING-1}" = 0 ]; then
+    switches+=(--no-staging)
+  fi
+  if [ "$MODE" = probe ] || [ "$MODE" = sample ] || [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then
+    switches+=(--no-upload)
+  fi
+  if [ ${#switches[@]} = 2 ]; then
+    log "write access: not checked; this run neither stages nor uploads"
+    return 0
+  fi
+  answer=$("$TOKEN_WRAPPER" "$AGENT_SECRET" "$W/.venv/bin/microcosm-check-release-write-access" \
+    --release microcosm-us-2024-national ${switches[@]+"${switches[@]}"} 2>&1) \
+    || fail "the builder's Hugging Face token (HUGGING_FACE_TOKEN_MAX, through AGENT_SECRET) cannot do what this run needs: $(printf '%s' "$answer" | tr '\n' ';')"
+  while IFS= read -r line; do log "write access: $line"; done <<<"$answer"
+}
+
+# The verify stage's command (microcosm-verify-release-build): the build's
+# verification report, from the check results of every part the run wrote:
+# the base's, the release's, certification's national_release part and the
+# release-gate preflight's on the certified build (not the one on the base,
+# and none when the preflights were blocked). Verification reads the build
+# mode from the parts, so it gets only the promotion mode.
+# What a rerun with changed release settings should do, REBUILD_ADVICE: a
+# sample run moves its run directory aside; an uncertified build is set aside
+# by --rebuild; a certified one, which --rebuild refuses, is built again under
+# a fresh RUN_ROOT on this run's base (BASE_FROM_RUN).
+rebuild_advice() {
+  if [ "$MODE" = sample ]; then
+    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+  elif [ -f "$RUN/certify-sup/ACCEPTED" ]; then
+    REBUILD_ADVICE="the build is certified, so build again with these under a fresh RUN_ROOT with BASE_FROM_RUN=$RUN, which builds on this run's base"
+  else
+    REBUILD_ADVICE="rerun with --rebuild to build again with these"
+  fi
+}
+
+# A base this RUN_ROOT accepted is built on again only under the rule
+# BASE_FROM_RUN follows: a base whose checks were relaxed is used only by a
+# run whose build mode is relaxed the same way. A run whose build mode is
+# stricter would certify a build whose verification takes the least strict
+# mode of its parts, the base's, and fails its build group, so it would not be
+# uploaded; --rebuild keeps the base, so the run stops at its start (review
+# round 3 of tracker task 3.1 · 6).
+refuse_a_relaxed_accepted_base() {  # $1 = the run directory
+  local base_checks
+  [ -f "$1/base-sup/ACCEPTED" ] || return 0
+  base_checks=$(recorded_checks_mode "$1/base-sup/COMMAND.json" 2>&1) \
+    || fail "the base accepted in $1: $base_checks"
+  if [ "$base_checks" != enforce ] && [ "$base_checks" != "$ROUTE_A_BUILD_CHECKS" ]; then
+    fail "the base accepted in $1 was built with --checks $base_checks, and this run's build mode is $ROUTE_A_BUILD_CHECKS: rerun with build mode $base_checks (ROUTE_A_CHECKS), or build again with these checks under a fresh RUN_ROOT without BASE_FROM_RUN (--rebuild keeps the base)"
+  fi
+}
+
+verify_command() {
+  local -a parts=() candidates=()
+  local part
+  VERIFY_PARTS=()
+  candidates=("${BASE_H5%/*}/check_results.json" "$REL_OUT/check_results.json"
+    "$REL_DIR/national_release.check_results.json")
+  [ "${PF_BLOCKED:-0}" = 1 ] || candidates+=("$RUN/preflight-release.check_results.json")
+  for part in "${candidates[@]}"; do
+    if [ -f "$part" ]; then
+      parts+=(--part-results "$part")
+      VERIFY_PARTS+=("$part")
+    else
+      log "verify: no part file $part; the report reads no check results from it"
+    fi
+  done
+  VERIFY_ARGV=("$TOKEN_WRAPPER" "$AGENT_SECRET" "$W/.venv/bin/microcosm-verify-release-build"
+    "$REL_DIR" --artifact-root "$REL_OUT/artifacts" ${parts[@]+"${parts[@]}"}
+    --checks "promotion=$ROUTE_A_PROMOTION_CHECKS")
+}
+
+# The stage-bundle stage's command (microcosm-stage-release-build), and the
+# staged run it stages under, STAGED_RUN_ID: the release stage's telemetry
+# run, which its build record names (staging.run_id), so the staging pages
+# pair the bundle with that run. Without one, or when that run already holds
+# this build with another verification report (the build was verified again
+# on a resumed run), the command's own run ID, <build>-v<verified_at>, with
+# no --run-id: the staging pages then show that bundle as an entry of its own.
+stage_bundle_command() {
+  local -a run=()
+  local telemetry_run held
+  telemetry_run=$("$PY" - "$REL_OUT/build_record.json" <<'EOF'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    staging = json.load(handle).get("staging")
+print((staging.get("run_id") if isinstance(staging, dict) else None) or "")
+EOF
+) || fail "stage-bundle: cannot read the release stage's run from $REL_OUT/build_record.json"
+  STAGED_RUN_ID=
+  if [ -n "$telemetry_run" ]; then
+    held=$(staged_state "$telemetry_run") \
+      || fail "stage-bundle: cannot read what staged/$telemetry_run/ holds"
+    if [ "$held" != other_report ]; then
+      STAGED_RUN_ID=$telemetry_run
+      run=(--run-id "$telemetry_run")
+    fi
+  fi
+  if [ -z "$STAGED_RUN_ID" ]; then
+    STAGED_RUN_ID=$("$PY" -c 'import sys
+from pathlib import Path
+from microcosm.build.build_folder_staging import default_staged_run_id
+print(default_staged_run_id(Path(sys.argv[1]), artifact_root=Path(sys.argv[2])))' "$REL_DIR" "$REL_OUT/artifacts") \
+      || fail "stage-bundle: cannot tell the run ID $REL_DIR stages under"
+    if [ -n "$telemetry_run" ]; then
+      log "stage-bundle: staged/$telemetry_run/ holds this build with another verification report, so it is staged under its own run ID, $STAGED_RUN_ID"
+    fi
+  fi
+  STAGE_BUNDLE_ARGV=("$TOKEN_WRAPPER" "$AGENT_SECRET" "$W/.venv/bin/microcosm-stage-release-build"
+    "$REL_DIR" --artifact-root "$REL_OUT/artifacts" ${run[@]+"${run[@]}"})
+}
+
+# The upload stage's command (microcosm-publish-release-build). The upload
+# simulates a sample of the build in a temporary uv environment, which finds
+# uv through UV, so the stage names the driver's uv.
+upload_command() {
+  UPLOAD_ARGV=("$TOKEN_WRAPPER" "$AGENT_SECRET" /usr/bin/env "UV=$UV"
+    "$W/.venv/bin/microcosm-publish-release-build" "$REL_DIR"
+    --repo-id "$US_RELEASE_REPO" --artifact-root "$REL_OUT/artifacts")
+}
+
+# Whether the US release repository's releases.json lists build $1 of the
+# national release, and whether it names it as the current build: "1 1",
+# "1 0" or "0 0".
+upload_state() {  # $1 = build ID
+  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "$1" "$US_RELEASE_REPO" <<'EOF'
+import sys
+from pathlib import Path
+
+from huggingface_hub import hf_hub_download
+from microcosm.data.releases_record import RELEASES_RECORD_PATH, parse_releases_record
+
+build, repository = sys.argv[1:]
+path = hf_hub_download(repo_id=repository, filename=RELEASES_RECORD_PATH, repo_type="dataset")
+release = parse_releases_record(Path(path).read_bytes()).releases.get("microcosm-us-2024-national")
+listed = release is not None and build in release.builds
+print(int(listed), int(listed and release.current == build))
+EOF
+}
+
+# What staged/<run ID $1>/ in the release's staging repository holds,
+# compared with the verified $REL_DIR: absent, same_report (this folder's
+# report) or other_report (this build with another report). The staging
+# command reads the same staged manifest, with the same token, and refuses
+# to stage under a run that holds other_report.
+staged_state() {  # $1 = run ID
+  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "$REL_DIR" "$1" <<'EOF'
+import sys
+
+from microcosm.build.build_folder_staging import staged_report_state
+
+print(staged_report_state(sys.argv[1], run_id=sys.argv[2]))
+EOF
 }
 
 dry_run_command() {  # $1 = the release stage, release (the default) or sparse-release
@@ -1129,8 +1343,8 @@ dry_run_command() {  # $1 = the release stage, release (the default) or sparse-r
 # What checked a release's settings before it started, for the hand-offs: its
 # dry run's result, or why none ran.
 dry_run_outcome() {  # $1 = release-dry-run or sparse-release-dry-run
-  if [ "${ROUTE_A_CHECKS-enforce}" != enforce ]; then
-    echo "not run (ROUTE_A_CHECKS=$ROUTE_A_CHECKS)"
+  if [ "${ROUTE_A_BUILD_CHECKS-enforce}" != enforce ]; then
+    echo "not run (ROUTE_A_CHECKS=${ROUTE_A_BUILD_CHECKS-enforce})"
   else
     cat "$RUN/$1-sup/ACCEPTED" 2>/dev/null || echo "not run"
   fi
@@ -1291,13 +1505,19 @@ if local_area_builds; then
   LC=$(git -C "$MAIN" rev-parse --verify --quiet "${LOCAL_COMMIT:-$C}^{commit}") || fail "LOCAL_COMMIT $LOCAL_COMMIT not found after git fetch origin"
 fi
 refuse_bad_release_args
-# Certifying an accepted build reads none of the raw inputs, which the build
-# verified when it ran, so they are not hashed again (microcosm#1585 item 11,
-# PR 4a): once both the dense and the sparse build are accepted. A sparse
-# release such a run builds again, for other sparse settings, hashes them
-# first.
+# A run that builds on its RUN_ROOT's own accepted base checks the base's mode
+# first; one on BASE_FROM_RUN was checked as the settings were read.
+if [ "$MODE" = run ] && [ -z "${BASE_FROM_RUN:-}" ]; then
+  refuse_a_relaxed_accepted_base "$RUN_ROOT/run-${C:0:12}"
+fi
+# A run on accepted builds goes on to certify, verify, stage and upload the
+# sparse build, which read none of the raw inputs the builds verified when
+# they ran, so they are not hashed again (microcosm#1585 item 11, PR 4a):
+# once both the dense and the sparse build are accepted. A sparse release
+# such a run builds again, for other sparse settings, hashes them first;
+# --rebuild, which builds both again, hashes them.
 CERTIFY_ONLY=0
-if [ "$ROUTE_A_CERTIFY" = 1 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
+if [ "$MODE" = run ] && [ "$REBUILD" != 1 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
   if [ -f "$RUN_ROOT/run-${C:0:12}/sparse-release-sup/ACCEPTED" ]; then
     CERTIFY_ONLY=1
   fi
@@ -1384,7 +1604,10 @@ PY=$W/.venv/bin/python
 CROSSWALK_ACTUAL=$(sha_of "$W/$CROSSWALK_REL") || fail "could not read $W/$CROSSWALK_REL to hash it"
 [ "$CROSSWALK_ACTUAL" = "$CROSSWALK_SHA" ] || fail "packaged crosswalk digest in $W"
 PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-us"))')
-[ -x "$W/.venv/bin/microcosm-publish-release-build" ] || fail "no microcosm-publish-release-build in $W/.venv"
+for console_script in microcosm-check-release-write-access microcosm-verify-release-build \
+    microcosm-stage-release-build microcosm-publish-release-build; do
+  [ -x "$W/.venv/bin/$console_script" ] || fail "no $console_script in $W/.venv"
+done
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 prepare_local_area_worktree
 # The pool planner plans every pooled stage this run will start, now, before
@@ -1428,18 +1651,18 @@ RUN_BUILD_RECORD=()
 if [ "$CERTIFY_ONLY" != 1 ] || [ "$REBUILD" = 1 ]; then
   if [ "$MODE" != sample ] && stage_will_start base 0; then RUN_STAGES+=(base); fi
   if release_will_run; then
-    [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECKS" = enforce ] && RUN_STAGES+=(release-dry-run)
+    [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_BUILD_CHECKS" = enforce ] && RUN_STAGES+=(release-dry-run)
     RUN_STAGES+=(release)
   fi
 fi
 if [ "$MODE" = run ] && sparse_release_will_run; then
-  [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECKS" = enforce ] && RUN_STAGES+=(sparse-release-dry-run)
+  [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_BUILD_CHECKS" = enforce ] && RUN_STAGES+=(sparse-release-dry-run)
   RUN_STAGES+=(sparse-release)
 fi
 if [ "$MODE" = probe ] && stage_will_start probe 0; then RUN_STAGES+=(probe); fi
 # A sparse release that builds sets aside a certification on disk, which
 # read another build, so certification then runs again.
-if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] \
+if [ "$MODE" = run ] && [ "$ROUTE_A_BUILD_CHECKS" != skip ] \
     && { sparse_release_will_run || stage_will_start certify 0; }; then
   RUN_STAGES+=(certify)
   if sparse_release_kept && SPARSE_ACCEPTED_OUT=$(accepted_release_id sparse-release --out 2>/dev/null) \
@@ -1457,6 +1680,9 @@ RUN_PLANS=$("$PY" "$STAGE_MEMORY" --build-worktree "$W" check ${RUN_STAGES[@]+"$
   --release-args="$RELEASE_EXTRA_ARGS" ${RUN_BUILD_RECORD[@]+"${RUN_BUILD_RECORD[@]}"} 2>&1) \
   || fail "the pool planner refuses this run: $RUN_PLANS"
 while IFS= read -r plan; do log "$plan"; done <<<"$RUN_PLANS"
+# The builder's token must write the repositories this run stages and uploads
+# to: checked on every start, before any long step (tracker task 3.1 · 6).
+check_release_write_access
 
 
 # --- 2. Wait for the overnight chain to leave the machine. ---
@@ -1514,7 +1740,7 @@ wait_resources() {  # $1 stage config, $2 label, $3 disk hint
   done
 }
 
-AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Opus 5.5 subagent; builds a local release candidate only; publication is Max's call. Build commit $C."
+AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Opus 5.5 subagent; builds, certifies, verifies and stages the US national release, and uploads it with the builder's token when its verification report allows it; the report decides whether it becomes the current build. Build commit $C."
 
 # The free memory a stage waits for, in bytes (stage_memory.py): for a stage
 # that runs a pooled stage, that pool's parent and one worker as the pool
@@ -1872,13 +2098,13 @@ PF_COMMON=(--base-h5 "$BASE_H5" --ledger-facts "$FEED" --ledger-facts-sha256 "$F
 # The preflight runs offline, so it reads the run's resolved copy.
 [ -f "$EXPORT_MASS_REF_RECORD" ] && PF_COMMON+=(--export-input-mass-reference-record "$EXPORT_MASS_REF_RECORD")
 PF_ACCEPT="0 2"
-if [ "$ROUTE_A_CHECKS" = report ]; then
+if [ "$ROUTE_A_BUILD_CHECKS" = report ]; then
   PF_COMMON+=(--checks report)
   PF_ACCEPT="0 1 2"
 fi
 if [ "$MODE" = sample ]; then
   log "preflight-base: not run (--sample runs no release-gate preflight; the dry run below checks the release's gates on the sample)"
-elif [ "$ROUTE_A_CHECKS" = skip ]; then
+elif [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then
   log "preflight-base: not run (ROUTE_A_CHECKS=skip)"
 elif [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then
   PF_BLOCKED=1
@@ -1948,8 +2174,8 @@ fi
 # hours. 0 (clean) and 2 (AT-RISK only) let the release start; 1, a certain
 # failure, stops the run (stop point S1). A dry run holds for the release
 # settings it checked: a restart with other settings dry-runs them again. It
-# runs only when ROUTE_A_CHECKS is enforce. ---
-if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECKS" = enforce ]; then
+# runs only when the build mode is enforce. ---
+if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_BUILD_CHECKS" = enforce ]; then
   wait_prior_supervisor release-dry-run
   DRY_KEY=$(release_settings_key "$RID" "${RELEASE_ARGV[@]}" "inputs=$INPUTS_KEY") || fail "cannot digest the release settings"
   # A dry run counts only for the settings it checked, whether a driver
@@ -1971,8 +2197,8 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECK
   log "release-dry-run: $(cat "$RUN/release-dry-run-sup/ACCEPTED") (0 clean, 2 AT-RISK only); report $RUN/release-dry-run.json"
 fi
 if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then
-  if [ "$ROUTE_A_CHECKS" != enforce ]; then
-    log "STOP_BEFORE_RELEASE=1: stopped before the release, with no dry run of its checks (ROUTE_A_CHECKS=$ROUTE_A_CHECKS); rerun with STOP_BEFORE_RELEASE=0 to build"
+  if [ "$ROUTE_A_BUILD_CHECKS" != enforce ]; then
+    log "STOP_BEFORE_RELEASE=1: stopped before the release, with no dry run of its checks (ROUTE_A_CHECKS=$ROUTE_A_BUILD_CHECKS); rerun with STOP_BEFORE_RELEASE=0 to build"
   elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
     log "STOP_BEFORE_RELEASE=1: stopped before the release, after its gates' dry run ($RUN/release-dry-run.json); rerun with STOP_BEFORE_RELEASE=0 to build"
   else
@@ -1987,8 +2213,8 @@ if ! stage_done release; then
   # the hand-over describes the build, not a later rerun. A release that the
   # supervisor of an earlier, stopped driver finished keeps that driver's.
   if [ "$RELEASE_PENDING" = 1 ]; then
-    if [ "$ROUTE_A_CHECKS" != enforce ]; then
-      echo "not run (ROUTE_A_CHECKS=$ROUTE_A_CHECKS)" > "$RUN/release-dry-run.result"
+    if [ "$ROUTE_A_BUILD_CHECKS" != enforce ]; then
+      echo "not run (ROUTE_A_CHECKS=$ROUTE_A_BUILD_CHECKS)" > "$RUN/release-dry-run.result"
     elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
       cat "$RUN/release-dry-run-sup/ACCEPTED" > "$RUN/release-dry-run.result" 2>/dev/null \
         || echo "not run" > "$RUN/release-dry-run.result"
@@ -2000,16 +2226,13 @@ if ! stage_done release; then
 fi
 RID=$(accepted_release_id) || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
-# A rerun to build keeps an accepted build only for the settings it was built
-# with; with other settings it would otherwise keep that build without a word
-# (review of #1681). So does a sample rerun, which builds again in a sample
-# run directory of its own, since --rebuild is a mode of its own.
-if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then
-  if [ "$MODE" = sample ]; then
-    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
-  else
-    REBUILD_ADVICE="rerun with --rebuild to build again with these"
-  fi
+# A rerun keeps an accepted build only for the settings it was built with;
+# with other settings it would otherwise certify, verify, stage and upload
+# that build without a word (review of #1681). So does a sample rerun, which
+# builds again in a sample run directory of its own, since --rebuild is a mode
+# of its own.
+if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$RELEASE_PENDING" = 0 ]; then
+  rebuild_advice
   release_command
   release_ran "${RELEASE_ARGV[@]}" \
     || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
@@ -2023,9 +2246,8 @@ if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$ROUTE_A_CERTIFY" != 1 ]
 fi
 # The release tool builds and stops: its build record is what certification
 # reads (microcosm#1585 item 11, PR 4a). A build has no tier, so it writes its
-# own files to $REL_OUT/build; certification places them in the release
-# directory of the tier it chooses, the national release's or the evidence
-# release's, and $RID is the build ID (microcosm#1570).
+# own files to $REL_OUT/build; certification places them in the national
+# release's directory, and $RID is the build ID (microcosm#1570).
 [ -f "$REL_OUT/build_record.json" ] || fail "release accepted but $REL_OUT/build_record.json is missing"
 REL_RC=$(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\) .*/\1/p' "$RUN/release-sup/ACCEPTED")
 BUILD_FAILED_GATES=0
@@ -2091,7 +2313,8 @@ fi
 # its own under $RUN/sparse-<households>-out. It has a dry run of its own, and
 # it runs whether or not the dense build passed its release gates. From here
 # on RID, REL_OUT and REL_DIR name the sparse build, which the probe,
-# certification, the preflights and the hand-offs read; the dense build is
+# certification, the preflights, verification, staging, the upload and
+# the hand-offs read; the dense build is
 # the run's household file, named beside it, which local_area.sh's stages
 # certify after the national hand-off. ---
 DENSE_RID=$RID
@@ -2151,7 +2374,7 @@ if [ "$MODE" != probe ]; then
     fi
     # The sparse release's gates, dry-run as the dense release's are (6a),
     # and kept only for the settings they checked.
-    if [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_CHECKS" = enforce ]; then
+    if [ "$ROUTE_A_DRY_RUN" = 1 ] && [ "$ROUTE_A_BUILD_CHECKS" = enforce ]; then
       wait_prior_supervisor sparse-release-dry-run
       SPARSE_DRY_KEY=$(release_settings_key "$RID" "${RELEASE_ARGV[@]}" "inputs=$INPUTS_KEY") \
         || fail "cannot digest the sparse release settings"
@@ -2184,7 +2407,7 @@ if [ "$MODE" != probe ]; then
     # release makes (a run stopped while it set an earlier sparse build
     # aside), so it is set aside as well. A hand-off file another commit's
     # run wrote in RUN_ROOT stays.
-    SPARSE_SET_ASIDE_STAGES="probe-sample probe certify preflight-release publisher-preflight"
+    SPARSE_SET_ASIDE_STAGES="probe-sample probe certify preflight-release verify stage-bundle upload"
     if [ "$SPARSE_STALE" = 1 ]; then
       SPARSE_SET_ASIDE_STAGES="sparse-release $SPARSE_SET_ASIDE_STAGES"
       OLD_SPARSE_RID=$(accepted_release_id sparse-release 2>/dev/null) || OLD_SPARSE_RID="of unknown ID"
@@ -2237,8 +2460,8 @@ if [ "$MODE" != probe ]; then
     # starts, as the dense release's is: a dry run an earlier sparse build of
     # other settings left on disk checked none of them.
     if [ "$SPARSE_PENDING" = 1 ]; then
-      if [ "$ROUTE_A_CHECKS" != enforce ]; then
-        echo "not run (ROUTE_A_CHECKS=$ROUTE_A_CHECKS)" > "$RUN/sparse-release-dry-run.result"
+      if [ "$ROUTE_A_BUILD_CHECKS" != enforce ]; then
+        echo "not run (ROUTE_A_CHECKS=$ROUTE_A_BUILD_CHECKS)" > "$RUN/sparse-release-dry-run.result"
       elif [ "$ROUTE_A_DRY_RUN" = 1 ]; then
         cat "$RUN/sparse-release-dry-run-sup/ACCEPTED" > "$RUN/sparse-release-dry-run.result" 2>/dev/null \
           || echo "not run" > "$RUN/sparse-release-dry-run.result"
@@ -2275,14 +2498,11 @@ if [ "$DENSE_BUILD_FAILED_GATES" = 1 ]; then
 else
   log "dense build $DENSE_RID at $DENSE_REL_OUT: the run's household file; the local-area stages certify it after the national hand-off when LOCAL_AREA=1"
 fi
-if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
-  REL_RELEASE=microcosm-us-2024-evidence
-else
-  REL_RELEASE=microcosm-us-2024-national
-fi
+REL_RELEASE=microcosm-us-2024-national
 REL_DIR=$REL_OUT/releases/$REL_RELEASE
+US_RELEASE_REPO=policyengine/populace-us
 if [ "$BUILD_FAILED_GATES" = 1 ]; then
-  log "build $RID at $REL_OUT failed its release gates (exit $REL_RC); its H5 and record are kept, and only an evidence-tier certification can ship the failures (see $REL_OUT/build_record.json)"
+  log "build $RID at $REL_OUT failed its release gates (exit $REL_RC); its H5 and record are kept, and certification records the failures in report mode, so it is verified and staged with a failed report and not uploaded (see $REL_OUT/build_record.json)"
 else
   log "build $RID at $REL_OUT"
 fi
@@ -2312,23 +2532,26 @@ if [ "$MODE" = probe ]; then
   exit 0
 fi
 
-# --- 6b. Certification, only when asked (--certify or ROUTE_A_CERTIFY=1): the
-# release's post-export checks on the written H5 and the manifests publication
-# requires. Without it the run hands the build over and stops. ---
-if [ "$ROUTE_A_CERTIFY" != 1 ]; then
+# --- 6b. Certification: the release's post-export checks on the written H5
+# and the manifests verification and the upload read, into the national
+# release. Every run whose build mode is not skip certifies its build; one
+# that failed its release gates, or whose build mode is report, is certified
+# in report mode, which records each failure (tracker task 3.1 · 6). A build
+# whose checks were skipped is not certified: certification refuses it, and
+# verification needs certification's part, so the run hands the build over
+# and stops. ---
+if [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then
   "$PY" - "$RUN_ROOT/ROUTE_A_BUILT.json" "$C" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_OUT" \
-    "$(if [ "$ROUTE_A_CHECKS" = skip ]; then echo "not run (ROUTE_A_CHECKS=skip)"; else cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED; fi)" \
     "$BUILD_FAILED_GATES" "$(cat "$RUN/sparse-release-dry-run.result" 2>/dev/null || dry_run_outcome sparse-release-dry-run)" \
     "${BASE_FROM_RUN:-}" "$SPARSE_BUILT_HOUSEHOLDS" "$SPARSE_KEPT_HOUSEHOLDS" \
     "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" <<'EOF'
 import json, sys
-(out, commit, peus, base_h5, base_sha, rid, rel_out, pfb, failed, dry, base_from_run, households,
+(out, commit, peus, base_h5, base_sha, rid, rel_out, failed, dry, base_from_run, households,
  kept, dense_rid, dense_out, dense_failed, dense_dry) = sys.argv[1:]
 failed = failed == "1"
 json.dump({
     "state": "built",
     "certified": False,
-    "published": False,
     "build_commit": commit,
     "policyengine_us": peus,
     "base_h5": base_h5,
@@ -2344,7 +2567,7 @@ json.dump({
     "build_dir": rel_out,
     "build_record": rel_out + "/build_record.json",
     "release_gates_failed": failed,
-    "preflight_base": pfb,
+    "preflight_base": "not run (ROUTE_A_CHECKS=skip)",
     "release_dry_run": dry,
     # The run's household file: never certified.
     "dense_build": {
@@ -2355,44 +2578,19 @@ json.dump({
         "release_dry_run": dense_dry,
     },
     "next": (
-        "The sparse build failed its release gates, which build_record.json lists; "
-        "its H5 and record are kept, so it can be evaluated. A build has no "
-        "tier, and only an evidence-tier certification can ship its failures: "
-        "rerun this driver with --certify and ROUTE_A_CERTIFY_TIER=evidence on "
-        "the same RUN_ROOT once each failure has an owner "
-        "(ROUTE_A_EVIDENCE_FAILURE_OWNERS, or the standing register). To "
-        "build both builds again, rerun it with --rebuild; to make another "
-        "sparse build from the dense one, set another SPARSE_HOUSEHOLDS in "
-        "route_a.env and rerun it."
-        if failed
-        else "The sparse build is written and checked by its own gates; it is not "
-        "publishable. A build has no tier. To check it first, rerun this "
-        "driver with --probe; to certify it, rerun it with --certify on the "
-        "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
-        "tools/certify_build.py on build_dir. To make another sparse build "
-        "from the dense one, set another SPARSE_HOUSEHOLDS in route_a.env and "
-        "rerun it."
+        "The sparse build's checks were skipped (ROUTE_A_CHECKS=skip), so it "
+        "is never certified, verified, staged or uploaded: certification "
+        "refuses a build whose checks were skipped. Its H5 and record are "
+        "kept, so it can be evaluated, or probed with --probe. To ship a "
+        "build, build it again with its checks under a fresh RUN_ROOT, with "
+        "ROUTE_A_CHECKS=enforce or report and without BASE_FROM_RUN: this "
+        "run's base was built with its checks skipped, so a run that checks "
+        "its build does not build on it, and --rebuild keeps the base."
     ),
 }, open(out, "w"), indent=1)
 EOF
-  if [ "$BUILD_FAILED_GATES" = 1 ]; then
-    log "ROUTE A BUILT, RELEASE GATES FAILED: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; kept; certifiable only at the evidence tier; nothing published"
-    exit 3
-  fi
-  if [ "$PF_BLOCKED" = 1 ]; then
-    log "ROUTE A BUILT, BLOCKED: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; the release-gate preflight needs the new-lineage mode; not certified; nothing published"
-    exit 4
-  fi
-  log "ROUTE A BUILT: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; not certified (rerun with --probe to probe it, --certify to certify it); nothing published"
-  exit 0
-fi
-if [ "$BUILD_FAILED_GATES" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" != evidence ]; then
-  fail "build $RID failed its release gates, so certification refuses it at the certified tier; set ROUTE_A_CERTIFY_TIER=evidence (with ROUTE_A_EVIDENCE_FAILURE_OWNERS for failures the standing register does not own) to certify it at the evidence tier, or build again"
-fi
-if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
-  [ -f "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ] || fail "ROUTE_A_EVIDENCE_FAILURE_OWNERS $ROUTE_A_EVIDENCE_FAILURE_OWNERS is not a file"
-  OWNERS_SHA=$(sha_of "$ROUTE_A_EVIDENCE_FAILURE_OWNERS") || fail "could not read $ROUTE_A_EVIDENCE_FAILURE_OWNERS to hash it"
-  log "certification owners file $ROUTE_A_EVIDENCE_FAILURE_OWNERS sha256 $OWNERS_SHA"
+  log "ROUTE A BUILT, CHECKS SKIPPED: sparse build $RID ($SPARSE_SIZE) at $REL_OUT, from the dense build $DENSE_RID; not certified, verified, staged or uploaded (ROUTE_A_CHECKS=skip)"
+  exit 3
 fi
 wait_prior_supervisor certify
 if ! stage_done certify; then
@@ -2405,14 +2603,19 @@ if ! stage_done certify; then
   fi
   run_stage certify 0 "Certification scores the written H5; free disk beside the build."
 fi
-[ -f "$REL_DIR/release_manifest.json" ] || fail "certify accepted but $REL_DIR/release_manifest.json is missing ($ROUTE_A_CERTIFY_TIER tier)"
-# The build is certified now, so the build-only hand-off an earlier run
-# without --certify left no longer holds, whatever the preflights find.
+[ -f "$REL_DIR/release_manifest.json" ] || fail "certify accepted but $REL_DIR/release_manifest.json is missing"
+# The build is certified now, so the build-only hand-off an earlier skip run
+# left no longer holds, whatever the stages after it find.
 rm -f "$RUN_ROOT/ROUTE_A_BUILT.json"
-log "release candidate $RID at $REL_DIR ($ROUTE_A_CERTIFY_TIER tier)"
+if [ "$BUILD_FAILED_GATES" = 1 ]; then
+  log "build $RID certified at $REL_DIR in report mode, with the release gates it failed"
+else
+  log "release candidate $RID certified at $REL_DIR"
+fi
 
-# --- 7. Release-gate preflight against the built release manifest. ---
-if [ "$ROUTE_A_CHECKS" = skip ]; then
+# --- 7. Release-gate preflight against the built release manifest. A skip
+# run ends before certification, so it never reaches this section. ---
+if [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then
   log "preflight-release: not run (ROUTE_A_CHECKS=skip)"
 elif [ "$PF_BLOCKED" = 1 ]; then
   log "preflight-release BLOCKED: no new-lineage preflight mode"
@@ -2427,43 +2630,187 @@ else
   log "preflight-release: $(cat "$RUN/preflight-release-sup/ACCEPTED"); report $RUN/preflight-release.json"
 fi
 
-# --- 8. Publisher preflight, reading nothing from the Hub:
-# microcosm-publish-release-build checks the build with its release contract,
-# simulates a sample of it in a throwaway uv environment (which installs the
-# build's model and policyengine-core from PyPI, so the stage names the
-# driver's uv), and lists what it would publish when --preflight-only is set,
-# and starts no emitter. Secrets are stripped as overnight_chain.sh does. It
-# takes no --extra-file: the command publishes every artifact the release
-# manifest lists, a --scf-education-debt build's two fit tables included. ---
-if ! stage_done publisher-preflight; then
-  write_config publisher-preflight 22 7200 14400 "$W" "$PF_ENV" -- "${NOSECRETS[@]}" \
-    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "UV=$UV" "$W/.venv/bin/microcosm-publish-release-build" \
-    "$REL_DIR" --repo-id policyengine/populace-us --artifact-root "$REL_OUT/artifacts" --preflight-only
-  run_stage publisher-preflight 0
+# --- 8. Verification, staging and upload (tracker task 3.1 · 6). Each stage
+# runs online with the builder's own token, as the release stage does.
+# verify writes the build's verification report from every part's check
+# results and exits 1 when it fails, which the stage accepts: a failed report
+# is still staged, so its failure is on the staging pages. stage-bundle stages
+# the build folder with its report, unless ROUTE_A_STAGING=0: under the
+# release stage's telemetry run, or under its own run ID once that run holds
+# the build with another report (a build verified again). upload hands a
+# build whose report's build group passed, as a release candidate's, to
+# microcosm-publish-release-build, which checks it with its release contract,
+# simulates a sample of it, uploads it and makes it the release's current
+# build when the report's promotion group passed. A build whose preflights
+# were blocked is verified and staged, not uploaded. ---
+REPORT=$REL_DIR/verification_report.json
+# What this run gives verification and the folder's report: the checks
+# modes, each part file's SHA-256 and the report's
+# (build_verification.verification_record). Given a recorded verification
+# as $1, it prints instead why that verification no longer stands for this
+# run's, or nothing when it does.
+verification_record_now() {  # [$1 = the recorded verification]
+  "$PY" - "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" "${1:-}" \
+    ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"} <<'EOF'
+import json
+import sys
+
+from microcosm.build.build_verification import (
+    verification_record,
+    verification_record_change,
+)
+
+release_dir, checks, recorded_path, *parts = sys.argv[1:]
+current = verification_record(release_dir, part_results=parts, checks=[checks])
+if not recorded_path:
+    print(json.dumps(current, sort_keys=True))
+    sys.exit(0)
+try:
+    with open(recorded_path, encoding="utf-8") as handle:
+        recorded = json.load(handle)
+except (OSError, ValueError):
+    recorded = None
+print(verification_record_change(recorded, current) or "")
+EOF
+}
+report_sha256() {  # the report's SHA-256, or "none"
+  "$PY" -c 'import hashlib, os, sys
+path = sys.argv[1]
+print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else "none")' "$REPORT"
+}
+# The verify stage records what it gave verification once the report is
+# written. A resumed run keeps an accepted verification only while the
+# folder holds that report and the checks modes and part files are the ones
+# it was given; otherwise it sets the stage aside, with the bundle staged
+# with that report, and verifies again, unless the build is already
+# uploaded. A stage that exits without writing a new report is set aside
+# and stops the run, so an earlier report is never taken for this run's
+# (review of tracker task 3.1 · 6).
+VERIFY_RECORD=$RUN/verify-sup/GIVEN.json
+verify_command
+if stage_done verify; then
+  VERIFY_CHANGE=$(verification_record_now "$VERIFY_RECORD") \
+    || fail "verify: cannot compare the accepted verification with this run's: $VERIFY_CHANGE"
+  if [ -n "$VERIFY_CHANGE" ]; then
+    BUILD=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["build"])' "$REL_DIR/release_manifest.json") \
+      || fail "cannot read the build ID from $REL_DIR/release_manifest.json"
+    # Uploaded means releases.json lists the build, whatever the upload stage
+    # recorded: an upload can list it and then fail its own check after the
+    # hand-over (the rule tracker task 3.1 · 7 keeps for the UK drivers).
+    HUB_STATE=$(upload_state "$BUILD") \
+      || fail "cannot read whether $US_RELEASE_REPO's releases.json lists build $BUILD"
+    read -r LISTED _ <<<"$HUB_STATE"
+    [ "$LISTED" != 1 ] \
+      || fail "verify: build $BUILD is already uploaded to $US_RELEASE_REPO, with the verification report its upload carries, so a resumed run does not verify it again; what verification is given changed since: $VERIFY_CHANGE"
+    log "verify: verifying $REL_DIR again: $VERIFY_CHANGE"
+    SET_ASIDE=$(date +%s)
+    mv "$RUN/verify-sup" "$RUN/verify-sup.superseded-$SET_ASIDE"
+    if [ -d "$RUN/stage-bundle-sup" ]; then
+      mv "$RUN/stage-bundle-sup" "$RUN/stage-bundle-sup.superseded-$SET_ASIDE"
+    fi
+  fi
 fi
-PUB_VERDICT=$(grep -E '^\{"valid"' "$RUN/publisher-preflight-sup/run.log" | tail -1)
-log "publisher --preflight-only: $PUB_VERDICT"
+if ! stage_done verify; then
+  REPORT_BEFORE=$(report_sha256) || fail "verify: cannot read $REPORT"
+  write_config verify 22 7200 14400 "$W" "$BUILD_ENV" -- "${VERIFY_ARGV[@]}"
+  run_stage verify "0 1"
+  REPORT_AFTER=$(report_sha256) || fail "verify: cannot read $REPORT"
+  if [ "$REPORT_AFTER" = none ] || [ "$REPORT_AFTER" = "$REPORT_BEFORE" ]; then
+    VERIFY_SET_ASIDE=$RUN/verify-sup.failed-$(date +%s)
+    mv "$RUN/verify-sup" "$VERIFY_SET_ASIDE"
+    fail "verify exited $(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\).*/\1/p' "$VERIFY_SET_ASIDE/ACCEPTED"), but wrote no new verification report into $REL_DIR, so it is not accepted (a failed token lookup exits 1 as well); log $VERIFY_SET_ASIDE/run.log"
+  fi
+  verification_record_now > "$VERIFY_RECORD" \
+    || fail "verify: cannot record what verification was given in $VERIFY_RECORD"
+fi
+[ -f "$REPORT" ] || fail "verify accepted but $REPORT is missing"
+# Read into a variable first: a read from a here-string succeeds whatever the
+# command printing it did.
+VERDICTS=$("$PY" - "$REPORT" <<'EOF'
+import json, sys
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+print(report["groups"]["build"]["verdict"], int(report.get("release_candidate") is True), report["verdict"])
+EOF
+) || fail "cannot read the verdicts of $REPORT"
+read -r BUILD_VERDICT RELEASE_CANDIDATE VERDICT <<<"$VERDICTS"
+log "verification: $VERDICT (build group $BUILD_VERDICT); report $REPORT"
+STAGED_RUN_ID=
+STAGED_TEXT="not staged (ROUTE_A_STAGING=0)"
+if [ "$ROUTE_A_STAGING" = 1 ]; then
+  if ! stage_done stage-bundle; then
+    stage_bundle_command
+    # The command waits up to three hours for the emitter to stage the
+    # bundle (RESTAGE_WAIT_SECONDS), so the stage gets four.
+    write_config stage-bundle 22 14400 14400 "$W" "$BUILD_ENV" -- "${STAGE_BUNDLE_ARGV[@]}"
+    # The command's own error names what to do, so the failure carries it.
+    ( run_stage stage-bundle 0 ) \
+      || fail "stage-bundle did not stage $REL_DIR: $(grep '^error:' "$RUN/stage-bundle-sup/run.log" 2>/dev/null | tail -1); log $RUN/stage-bundle-sup/run.log"
+    # The run it staged under, which a resumed run reads back instead of
+    # asking the staging repository again.
+    printf '%s\n' "$STAGED_RUN_ID" > "$RUN/stage-bundle-sup/STAGED_RUN_ID" \
+      || fail "stage-bundle: cannot record its run ID in $RUN/stage-bundle-sup/STAGED_RUN_ID"
+  elif [ -s "$RUN/stage-bundle-sup/STAGED_RUN_ID" ]; then
+    STAGED_RUN_ID=$(cat "$RUN/stage-bundle-sup/STAGED_RUN_ID")
+  else
+    # Accepted before its run ID was recorded: what the staging repository
+    # holds names the run again.
+    stage_bundle_command
+  fi
+  STAGED_TEXT="staged under run $STAGED_RUN_ID"
+  log "stage-bundle: staged $REL_DIR under run $STAGED_RUN_ID"
+else
+  log "stage-bundle: not run (ROUTE_A_STAGING=0)"
+fi
+UPLOADED=0; MADE_CURRENT=0
+if [ "$PF_BLOCKED" = 1 ]; then
+  log "upload: not run; the release-gate preflights were blocked"
+elif [ "$BUILD_VERDICT" != passed ] || [ "$RELEASE_CANDIDATE" != 1 ]; then
+  log "upload: not run; the report's build group $BUILD_VERDICT, release candidate $RELEASE_CANDIDATE"
+else
+  if ! stage_done upload; then
+    upload_command
+    # The command can take an hour simulating each file, three hours waiting
+    # for the emitter (PUBLICATION_WAIT_SECONDS), ten minutes waiting for the
+    # collector and an hour for its load check, so the stage gets eight.
+    write_config upload 22 28800 14400 "$W" "$BUILD_ENV" -- "${UPLOAD_ARGV[@]}"
+    run_stage upload 0
+  fi
+  BUILD=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["build"])' "$REL_DIR/release_manifest.json") \
+    || fail "cannot read the build ID from $REL_DIR/release_manifest.json"
+  HUB_STATE=$(upload_state "$BUILD") \
+    || fail "cannot read whether $US_RELEASE_REPO's releases.json lists build $BUILD"
+  read -r UPLOADED MADE_CURRENT <<<"$HUB_STATE"
+  [ "$UPLOADED" = 1 ] || fail "upload accepted but $US_RELEASE_REPO's releases.json does not list build $BUILD"
+  log "upload: build $BUILD uploaded to $US_RELEASE_REPO; current build: $MADE_CURRENT"
+fi
 
 # --- 9. Hand-off. ---
 STATE="done"; [ "$PF_BLOCKED" = 1 ] && STATE=blocked
 OUTF=$RUN_ROOT/ROUTE_A_DONE.json; [ "$STATE" = blocked ] && OUTF=$RUN_ROOT/ROUTE_A_BLOCKED.json
 PFB=BLOCKED; PFR=BLOCKED
 if [ "$PF_BLOCKED" = 0 ]; then
-  PFB=$(cat "$RUN/preflight-base-sup/ACCEPTED"); PFR=$(cat "$RUN/preflight-release-sup/ACCEPTED")
+  PFB=$(cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo "not run"); PFR=$(cat "$RUN/preflight-release-sup/ACCEPTED")
 fi
 "$PY" - "$OUTF" "$STATE" "$C" "$PC" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_DIR" "$REL_OUT/artifacts" \
-  "$PFB" "$PFR" "$PUB_VERDICT" "$ROUTE_A_CERTIFY_TIER" "${BASE_FROM_RUN:-}" "$SPARSE_BUILT_HOUSEHOLDS" \
-  "$SPARSE_KEPT_HOUSEHOLDS" "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" <<'EOF'
-import json, os, shlex, sys
-(out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr, pub, tier, base_from_run,
- households, kept, dense_rid, dense_out, dense_failed, dense_dry) = sys.argv[1:]
-# The build certification published: the build ID, with an -evidence- segment
-# at the evidence tier (microcosm#1585 item 11).
-published = json.load(open(os.path.join(rel_dir, "release_manifest.json"))).get("build")
+  "$PFB" "$PFR" "${BASE_FROM_RUN:-}" "$REPORT" "$STAGED_RUN_ID" "$UPLOADED" "$MADE_CURRENT" \
+  "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" "$STAGED_TEXT" "$RUN" "$SPARSE_BUILT_HOUSEHOLDS" \
+  "$SPARSE_KEPT_HOUSEHOLDS" "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" \
+  "$BUILD_VERDICT" "$RELEASE_CANDIDATE" \
+  <<'EOF' || fail "cannot write the hand-off record $OUTF"
+import hashlib, json, os, re, shlex, sys
+(out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr,
+ base_from_run, report_path, staged_run_id, uploaded, made_current, repository,
+ reference_build, staged_text, run, households, kept, dense_rid, dense_out,
+ dense_failed, dense_dry, build_verdict, release_candidate) = sys.argv[1:]
+manifest = json.load(open(os.path.join(rel_dir, "release_manifest.json")))
+build = manifest.get("build")
 release = os.path.basename(rel_dir)
-json.dump({
+report = json.load(open(report_path, encoding="utf-8"))
+uploaded = uploaded == "1"
+made_current = made_current == "1"
+promotion_blocking = report["groups"]["promotion"].get("blocking") or []
+done = {
     "state": state,
-    "published": False,
     "build_commit": commit,
     "preflight_commit": pcommit,
     "policyengine_us": peus,
@@ -2477,16 +2824,20 @@ json.dump({
     "sparse_households": int(households),
     "sparse_households_kept": int(kept) if kept else None,
     "release_id": rid,
-    "tier": tier,
     "release": release,
-    "build": published,
+    "build": build,
     "release_dir": rel_dir,
     "artifact_root": art,
     "preflight_base": pfb,
     "preflight_release": pfr,
-    "publisher_preflight_only": pub,
-    "publish_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--artifact-root", art]),
-    "promote_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--promote"]),
+    "verdict": report["verdict"],
+    "report": {
+        "path": report_path,
+        "sha256": hashlib.sha256(open(report_path, "rb").read()).hexdigest(),
+    },
+    "staged_run_id": staged_run_id or None,
+    "uploaded": uploaded,
+    "made_current": made_current,
     # The run's household file: never probed. The local_area.sh stages
     # certify, verify, stage and upload it, and add their results here.
     "dense_build": {
@@ -2496,13 +2847,79 @@ json.dump({
         "release_gates_failed": dense_failed == "1",
         "release_dry_run": dense_dry,
     },
-    "next": (
-        "Publication is Max's call: publish_command publishes the build into "
-        f"its folder of {release}, the "
-        + ("evidence release, never the US default" if tier == "evidence" else "national release")
-        + ", and promote_command then makes it the release's current build."
-    ),
-}, open(out, "w"), indent=1)
+}
+if state == "blocked":
+    done["next"] = (
+        "The release-gate preflights need the new-lineage mode, so the build "
+        f"was verified, {staged_text}, and not uploaded."
+    )
+    if build_verdict != "passed" or release_candidate != "1":
+        # The run exits 3, as one that was not uploaded does (tracker task
+        # 3.1 · 9's target 2): the build is fixed first.
+        done["next"] += (
+            " Its report does not allow the upload either: the report's build "
+            "group failed, or the build is no release candidate, and its "
+            "blocking entries name the failures. Fix them first, then build "
+            f"again under a fresh RUN_ROOT with BASE_FROM_RUN={run}."
+        )
+elif not uploaded:
+    done["next"] = (
+        "The report's build group failed, or the build is no release "
+        f"candidate, so it was verified, {staged_text}, and not uploaded; the "
+        "report's blocking entries name the failures. The build is "
+        "certified, so once they are fixed build it again under a fresh "
+        f"RUN_ROOT with BASE_FROM_RUN={run}, which builds on this run's base; "
+        "to make another sparse build from the dense one, set another "
+        "SPARSE_HOUSEHOLDS in route_a.env and rerun this driver."
+    )
+elif made_current:
+    done["next"] = f"The build is uploaded and is the current build of {release}."
+elif report["groups"]["promotion"].get("verdict") == "passed":
+    # The upload keeps a build whose promotion group passed from becoming
+    # current when releases.json could not be read, when the current build
+    # changed after verification, or when the report lists waived outcomes
+    # (3.1 · 4); its outcome's not_current_reason says which, and what to do
+    # (review round 3 of tracker task 3.1 · 6).
+    upload_log = os.path.join(run, "upload-sup", "run.log")
+    upload_reason = None
+    try:
+        with open(upload_log, encoding="utf-8", errors="replace") as handle:
+            logged = handle.read()
+    except OSError:
+        logged = ""
+    for found in re.finditer(r'^\s*"not_current_reason": (.+?),?$', logged, re.M):
+        try:
+            value = json.loads(found.group(1))
+        except ValueError:
+            continue
+        if isinstance(value, str):
+            upload_reason = value
+    done["next"] = (
+        f"The build is uploaded to {release} and is not its current build, "
+        "though the report's promotion group passed: the upload kept it from "
+        "becoming current"
+        + (f": {upload_reason}." if upload_reason else f"; its log, {upload_log}, says why.")
+    )
+else:
+    promotion_verdict = report["groups"]["promotion"].get("verdict")
+    done["next"] = (
+        f"The build is uploaded to {release} and is not its current build: the "
+        f"report's promotion group did not pass ({promotion_verdict})"
+        + (", as its blocking entries say." if promotion_blocking else ".")
+    )
+    # A pinned reference fails the promotion entry that checks the reference
+    # is the current build, and the promotion refuses --forced-reason for
+    # it, so no command that would be refused is printed.
+    if not reference_build and "us_national_reference_is_current_build" not in promotion_blocking:
+        done["promote_command"] = shlex.join([
+            "microcosm-promote-release-build", repository, release, build,
+            "--forced-reason", "<reason>",
+        ])
+        done["next"] += (
+            " A person who accepts those failures may make it current with "
+            "promote_command, giving the reason."
+        )
+json.dump(done, open(out, "w"), indent=1)
 EOF
 
 # --- 9a. The dense build and the US local-area build (tracker task 3.1 · 9;
@@ -2515,15 +2932,22 @@ EOF
 run_dense_and_local_area_stages "$OUTF"
 # The national outcome, then the local-area build's: the run exits with the
 # worse of them, in the order 3, 4, 5, 0 (local_area.sh).
-if [ "$STATE" = blocked ]; then
-  log "ROUTE A BLOCKED: base and release candidate built, release-gate preflight needs the new-lineage mode; nothing published"
+if [ "$STATE" = blocked ] && { [ "$BUILD_VERDICT" != passed ] || [ "$RELEASE_CANDIDATE" != 1 ]; }; then
+  # Its report does not allow the upload either, which the build must fix
+  # first, so the run exits 3, as before 3.1 · 6 (target 2 of 3.1 · 9).
+  log "ROUTE A BLOCKED, NOT UPLOADED: build $RID verified ($VERDICT, build group $BUILD_VERDICT, release candidate $RELEASE_CANDIDATE), $STAGED_TEXT; its report does not allow the upload, and the release-gate preflight needs the new-lineage mode; see $OUTF"
+  NATIONAL_EXIT=3
+elif [ "$STATE" = blocked ]; then
+  log "ROUTE A BLOCKED: build $RID verified ($VERDICT), $STAGED_TEXT; the release-gate preflight needs the new-lineage mode; not uploaded"
   NATIONAL_EXIT=4
+elif [ "$UPLOADED" != 1 ]; then
+  log "ROUTE A DONE, NOT UPLOADED: sparse build $RID ($SPARSE_SIZE) from the dense build $DENSE_RID verified ($VERDICT, build group $BUILD_VERDICT), $STAGED_TEXT; see $OUTF"
+  NATIONAL_EXIT=3
+elif [ "$MADE_CURRENT" != 1 ]; then
+  log "ROUTE A DONE, NOT CURRENT: build $RID uploaded to $US_RELEASE_REPO and not made current; see next in $OUTF"
+  NATIONAL_EXIT=5
 else
-  if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
-    log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, certified at the evidence tier, its failures owned, and checked by both preflights; nothing published (Max's call)"
-  else
-    log "ROUTE A DONE: release candidate $RID, the sparse build ($SPARSE_SIZE) from the dense build $DENSE_RID, passed the release tool's gates and both preflights; nothing published (Max's call)"
-  fi
+  log "ROUTE A DONE: sparse build $RID ($SPARSE_SIZE) from the dense build $DENSE_RID verified, $STAGED_TEXT, and uploaded; it is the current build of $REL_RELEASE"
   NATIONAL_EXIT=0
 fi
 log_local_area_outcome

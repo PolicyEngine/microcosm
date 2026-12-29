@@ -1219,7 +1219,9 @@ certified US builds. Route A's `prefetch`,
 in the `policyengine` workspace, and the files they make from the PUF may sit
 on its volumes (see "Data placement"). Each paid launch, its cost cap and its
 placement class still need his go. The yes doesn't cover publishing, the
-`publisher-preflight` stage included. "A US national build on Modal" covers
+`publisher-preflight` stage included; Route A's `upload` stage, which took
+that stage's place (tracker task 3.1 · 6), publishes, so the yes doesn't
+cover it either. "A US national build on Modal" covers
 `prefetch`, `preflight-base` and `release`, and "Certifying a US national build
 on Modal" covers `certify` and `preflight-release`.
 

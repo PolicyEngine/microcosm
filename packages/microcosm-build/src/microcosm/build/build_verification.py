@@ -86,6 +86,8 @@ __all__ = [
     "main",
     "parse_check_group_modes",
     "release_is_verified",
+    "verification_record",
+    "verification_record_change",
     "verify_release_build",
 ]
 
@@ -272,6 +274,96 @@ def parse_check_group_modes(values: Sequence[str]) -> CheckGroupModes:
     return CheckGroupModes(
         build=modes.get("build"), promotion=modes.get("promotion", "enforce")
     )
+
+
+# ---------------------------------------------------------------------------
+# What a driver gave verification
+# ---------------------------------------------------------------------------
+
+
+def verification_record(
+    release_dir: Path | str,
+    *,
+    part_results: Iterable[Path | str],
+    checks: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """What a driver gives verification, and the report the folder holds.
+
+    ``given`` is the checks modes ``checks`` names (``build`` is ``None``
+    when it names none) and each part file's SHA-256, by its path;
+    ``report_sha256`` is the SHA-256 of the folder's verification report, or
+    ``None`` when it holds none. A driver records it once verification has
+    written the report, and on a resumed run verifies the folder again when
+    :func:`verification_record_change` finds a difference, so a report is
+    never kept for checks or part results it did not read (review of tracker
+    task 3.1 · 6).
+
+    Raises:
+        ValueError: ``checks`` is not a form ``--checks`` takes.
+    """
+
+    modes = parse_check_group_modes(list(checks or ()))
+    report = Path(release_dir) / VERIFICATION_REPORT_FILE
+    return {
+        "given": {
+            "checks": {"build": modes.build, "promotion": modes.promotion},
+            "part_results": {
+                str(Path(part)): _file_sha256(Path(part)) for part in part_results
+            },
+        },
+        "report_sha256": _file_sha256(report) if report.is_file() else None,
+    }
+
+
+def verification_record_change(
+    recorded: object, current: Mapping[str, Any]
+) -> str | None:
+    """Why the report ``recorded`` names doesn't stand for ``current``.
+
+    Both are :func:`verification_record`'s; ``recorded`` is the one a driver
+    kept when verification wrote the report. Returns ``None`` when the
+    folder still holds that report and the checks modes and part files are
+    the ones it was given; otherwise each difference, joined by ``"; "``.
+    """
+
+    if not isinstance(recorded, Mapping) or not isinstance(
+        recorded.get("given"), Mapping
+    ):
+        return "no record of what verification was given"
+    given = recorded["given"]
+    changes: list[str] = []
+    if current["report_sha256"] is None:
+        changes.append("the folder holds no verification report")
+    elif recorded.get("report_sha256") != current["report_sha256"]:
+        changes.append(
+            "the folder's verification report is not the report this run's "
+            "verification wrote"
+        )
+    then_checks = (
+        given.get("checks") if isinstance(given.get("checks"), Mapping) else {}
+    )
+    now_checks = current["given"]["checks"]
+    for group in ("build", "promotion"):
+        then_mode, now_mode = then_checks.get(group), now_checks[group]
+        if then_mode != now_mode:
+            changes.append(
+                f"{group} checks: {then_mode or 'none named'} when verified, "
+                f"{now_mode or 'none named'} now"
+            )
+    then_parts = (
+        given.get("part_results")
+        if isinstance(given.get("part_results"), Mapping)
+        else {}
+    )
+    now_parts = current["given"]["part_results"]
+    for part in sorted(set(then_parts) | set(now_parts)):
+        if part not in then_parts:
+            changes.append(f"{part}: given now, not when verified")
+        elif part not in now_parts:
+            changes.append(f"{part}: given when verified, not now")
+        elif then_parts[part] != now_parts[part]:
+            changes.append(f"{part}: changed since it was verified")
+    return "; ".join(changes) or None
 
 
 # ---------------------------------------------------------------------------

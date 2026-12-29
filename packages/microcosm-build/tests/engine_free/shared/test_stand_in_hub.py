@@ -81,6 +81,27 @@ def test_answered_requests_are_not_reported(stand_in_hub: StandInHub) -> None:
     assert stand_in_hub.stray_requests() == []
 
 
+def test_an_organisation_role_set_for_one_owner_is_reported_for_it_alone(
+    stand_in_hub: StandInHub,
+) -> None:
+    """``whoami`` names the account's role in each organisation that owns a
+    repository, ``write`` unless ``set_organisation_role`` set another, as the
+    emitter's write-access check reads it (from microcosm-emitter 0.25.0)."""
+    stand_in_hub.create_repository("other-owner/staged-bundles")
+    stand_in_hub.set_organisation_role("microcosm-tests", "read")
+
+    status, body = _send(stand_in_hub, "GET", "/api/whoami-v2")
+
+    assert status == 200
+    answer = json.loads(body)
+    assert sorted(answer["orgs"], key=lambda org: org["name"]) == [
+        {"type": "org", "name": "microcosm-tests", "roleInOrg": "read"},
+        {"type": "org", "name": "other-owner", "roleInOrg": "write"},
+    ]
+    # The token's own role is unchanged: it is a write token.
+    assert answer["auth"]["accessToken"]["role"] == "write"
+
+
 def test_whoami_lists_each_repositorys_owner_with_the_write_role(
     stand_in_hub: StandInHub,
 ) -> None:
