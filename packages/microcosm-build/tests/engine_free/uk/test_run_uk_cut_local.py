@@ -789,6 +789,24 @@ def test_another_promotion_mode_after_the_upload_is_refused(tmp_path, local_run)
     assert fake.calls == []
 
 
+def test_another_promotion_mode_on_a_listed_build_is_refused(tmp_path, local_run):
+    """The publisher listed the build, then its check after the hand-over
+    failed (exit 1), so the upload step isn't done. The listed build never
+    changes, so verifying it again with other modes is refused as it is
+    after a finished upload, and nothing runs."""
+
+    fake = FakeLocal(_paths(tmp_path), upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run(fake=fake)
+    assert fake.published == [ATTEMPT[1]]
+    fake.calls.clear()
+
+    with pytest.raises(cut.CutError, match="already uploaded"):
+        local_run("--checks", "promotion=skip", fake=fake)
+
+    assert fake.calls == []
+
+
 def test_a_build_mode_other_than_enforce_is_refused():
     with pytest.raises(SystemExit):
         cut._parse(["local", "--label", LABEL, "--checks", "report"])
