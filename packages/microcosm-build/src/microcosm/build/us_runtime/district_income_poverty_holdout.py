@@ -1,8 +1,8 @@
 """Held-out congressional-district income and poverty, never a calibration target.
 
-The US local-area build fits district population, age bands and tax amounts,
-and no district income or poverty statistic. A file can meet every target and
-still rank districts wrongly: over 30 districts, one release's SPM poverty
+The US local-area build fits district population, age bands, tax amounts and
+returns by adjusted gross income. It fits neither median household income nor
+poverty. A file can meet every target and still rank districts wrongly: over 30 districts, one release's SPM poverty
 rates correlated with ACS district poverty at 0.08 (microcosm#1673). This
 module compares a file's districts with ACS 2024 1-year estimates for the
 119th Congress. It reports; it fits, gates and simulates nothing.
@@ -85,8 +85,9 @@ _REFERENCE_COUNTS = (
     "children",
     "children_below_poverty",
 )
-#: One row per household. ``people`` and ``children`` count the members with a
-#: measured SPM poverty indicator, ``poor_*`` those of them in poverty.
+#: One row per household. ``people`` and ``children`` count the members in the
+#: SPM universe with a measured poverty indicator, ``poor_*`` those of them in
+#: poverty. ``group_quarters`` marks a record that is no household for B19013.
 DISTRICT_HOUSEHOLD_COLUMNS = (
     "district",
     "weight",
@@ -104,18 +105,25 @@ WIDE_MISS_CHILD_POVERTY_GAP = 0.20
 WIDE_MISS_INCOME_RATIO = (0.6, 1.5)
 WIDE_MISS_LOW_POVERTY = 0.03
 WIDE_MISS_ACS_POVERTY = 0.09
+#: Two figures this close are equal: a gap of exactly 20 points isn't over 20.
+_TIE = 1e-9
 
 
 def district_code(value: Any) -> str:
     """A district as Microcosm writes it: ``SSDD``, an at-large seat ``00``.
 
-    Census numbers the District of Columbia's delegate seat 98.
+    Census numbers the District of Columbia's delegate seat 98. No other state
+    has a seat of that number.
     """
     number = float(value)
     if not number.is_integer() or not 0 < number < 10_000:
         raise ValueError(f"{value!r} is no four-digit congressional district.")
     code = f"{int(number):04d}"
-    return f"{code[:2]}00" if code[2:] == "98" else code
+    if code[2:] != "98":
+        return code
+    if code[:2] != "11":
+        raise ValueError(f"{value!r}: only the District of Columbia has a seat 98.")
+    return "1100"
 
 
 def acs_district_reference(path: Path | str | None = None) -> pd.DataFrame:
@@ -148,12 +156,17 @@ def acs_district_reference(path: Path | str | None = None) -> pd.DataFrame:
 
 
 def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
-    """The lowest value that at least half the weight is at or below."""
+    """The lowest value that at least half the weight is at or below.
+
+    Sums of weights carry rounding errors, so a share that misses half by less
+    than one part in a trillion is half.
+    """
     order = np.argsort(values, kind="stable")
     cumulative = np.cumsum(weights[order])
     if not len(cumulative) or cumulative[-1] <= 0:
         return math.nan
-    return float(values[order][np.searchsorted(cumulative, cumulative[-1] / 2)])
+    half = cumulative[-1] / 2 * (1 - 1e-12)
+    return float(values[order][np.searchsorted(cumulative, half)])
 
 
 def _weighted_share(weights: np.ndarray, part: pd.Series, whole: pd.Series) -> float:
@@ -166,9 +179,13 @@ def _weighted_share(weights: np.ndarray, part: pd.Series, whole: pd.Series) -> f
 def district_measures(households: pd.DataFrame) -> pd.DataFrame:
     """The model's figures per district from :data:`DISTRICT_HOUSEHOLD_COLUMNS`.
 
-    Group quarters are left out: B19013 covers households, and the SPM leaves
-    them out of its universe. A share with no weight behind it is missing.
-    ``effective_households`` is the Kish effective sample size of the weights.
+    Group quarters are left out of the median, which B19013 takes over
+    households. The poverty shares count whoever ``people`` counts, so the
+    caller decides who is in the SPM universe. A share with no weight behind it
+    is missing. ``households`` and ``effective_households``, the Kish effective
+    sample size, count rows outside group quarters: copies of one survey
+    household are rows of their own, so neither says how many distinct
+    households stand behind a figure.
     """
     missing = [c for c in DISTRICT_HOUSEHOLD_COLUMNS if c not in households]
     if missing:
@@ -185,17 +202,21 @@ def district_measures(households: pd.DataFrame) -> pd.DataFrame:
     codes = np.asarray([district_code(value) for value in values], dtype=object)[
         position
     ]
-    kept = ~households["group_quarters"].to_numpy(dtype=bool)
+    numbers["housing_unit"] = ~households["group_quarters"].to_numpy(dtype=bool)
     rows = {}
-    for code, group in numbers.loc[kept].groupby(codes[kept], sort=True):
+    for code, group in numbers.groupby(codes, sort=True):
         weight = group["weight"].to_numpy()
-        total = float(weight.sum())
+        housed = group[group["housing_unit"]]
+        housed_weight = housed["weight"].to_numpy()
+        total = float(housed_weight.sum())
         rows[code] = {
-            "households": len(group),
+            "households": len(housed),
             "effective_households": (
-                total**2 / float((weight**2).sum()) if total > 0 else 0.0
+                total**2 / float((housed_weight**2).sum()) if total > 0 else 0.0
             ),
-            MEDIAN_INCOME: _weighted_median(group["market_income"].to_numpy(), weight),
+            MEDIAN_INCOME: _weighted_median(
+                housed["market_income"].to_numpy(), housed_weight
+            ),
             POVERTY: _weighted_share(weight, group["poor_people"], group["people"]),
             CHILD_POVERTY: _weighted_share(
                 weight, group["poor_children"], group["children"]
@@ -205,19 +226,29 @@ def district_measures(households: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame.from_dict(rows, orient="index", columns=columns)
 
 
+def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
+    """Each value less its mean, or less its group's mean.
+
+    A constant such as 0.1 leaves a rounding error behind, and two such rests
+    correlate perfectly. What is that small against the values is zero.
+    """
+    mean = values.mean() if groups is None else values.groupby(groups).transform("mean")
+    rest = (values - mean).to_numpy(copy=True)
+    rest[np.abs(rest) <= 1e-12 * values.abs().max()] = 0.0
+    return rest
+
+
 def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:
-    """Pearson's r, or ``None`` for under three pairs or a constant side."""
+    """Pearson's r of two sets of deviations.
+
+    ``None`` for under three pairs or a side that doesn't vary.
+    """
     if len(x) < 3:
         return None
-    x, y = x - x.mean(), y - y.mean()
     spread = math.sqrt(float((x**2).sum()) * float((y**2).sum()))
     if spread <= 0:
         return None
     return float(np.clip((x * y).sum() / spread, -1.0, 1.0))
-
-
-def _within_state(values: pd.Series, states: np.ndarray) -> np.ndarray:
-    return (values - values.groupby(states).transform("mean")).to_numpy()
 
 
 def _correlations(model: pd.Series, acs: pd.Series) -> dict[str, Any]:
@@ -225,11 +256,11 @@ def _correlations(model: pd.Series, acs: pd.Series) -> dict[str, Any]:
     shared = pd.Series(states).duplicated(keep=False).to_numpy()
     return {
         "districts": len(model),
-        "pearson": _pearson(model.to_numpy(), acs.to_numpy()),
-        "spearman": _pearson(model.rank().to_numpy(), acs.rank().to_numpy()),
+        "pearson": _pearson(_deviations(model), _deviations(acs)),
+        "spearman": _pearson(_deviations(model.rank()), _deviations(acs.rank())),
         "within_state_pearson": _pearson(
-            _within_state(model[shared], states[shared]),
-            _within_state(acs[shared], states[shared]),
+            _deviations(model[shared], states[shared]),
+            _deviations(acs[shared], states[shared]),
         ),
     }
 
@@ -240,11 +271,11 @@ def _wide_misses(model: pd.DataFrame, acs: pd.DataFrame) -> dict[str, list[str]]
     conditions = {
         "child_poverty_gap": (
             (model[CHILD_POVERTY] - acs[CHILD_POVERTY]).abs()
-            > WIDE_MISS_CHILD_POVERTY_GAP
+            > WIDE_MISS_CHILD_POVERTY_GAP + _TIE
         ),
-        "income_ratio": (ratio < low) | (ratio > high),
-        "low_poverty": (model[POVERTY] < WIDE_MISS_LOW_POVERTY)
-        & (acs[POVERTY] >= WIDE_MISS_ACS_POVERTY),
+        "income_ratio": (ratio < low - _TIE) | (ratio > high + _TIE),
+        "low_poverty": (model[POVERTY] < WIDE_MISS_LOW_POVERTY - _TIE)
+        & (acs[POVERTY] >= WIDE_MISS_ACS_POVERTY - _TIE),
     }
     return {
         name: sorted(model.index[condition]) for name, condition in conditions.items()
@@ -255,8 +286,9 @@ def district_comparison(model: pd.DataFrame, acs: pd.DataFrame) -> dict[str, Any
     """How a file's districts track ACS: correlations, gaps and wide misses.
 
     Both tables are indexed by ``SSDD`` code with :data:`DISTRICT_MEASURES`
-    columns. A district outside the ACS table raises, because the file is then
-    on another district plan. A district with no figure is left out of that
+    columns. A district outside the ACS table raises. Two plans share most of
+    their numbers, so the numbers alone don't show that a file is on the 119th
+    Congress's plan: the caller has to know that. A district with no figure is left out of that
     measure's statistics, whose ``districts`` says how many entered.
     """
     unknown = sorted(set(model.index) - set(acs.index))
@@ -302,7 +334,7 @@ def _group_payload(households: pd.DataFrame, acs: pd.DataFrame) -> dict[str, Any
     effective = model["effective_households"]
     return {
         "households": len(households),
-        "group_quarters_households_left_out": int(
+        "group_quarters_records_outside_the_median": int(
             households["group_quarters"].astype(bool).sum()
         ),
         "districts": len(model),
@@ -346,7 +378,10 @@ def district_income_poverty_holdout_payload(
         "used_for_calibration": False,
         "definitions": {
             **DISTRICT_MEASURES,
-            "effective_households": "Kish effective sample size of the weights",
+            "effective_households": (
+                "Kish effective sample size of the rows' weights; copies of one "
+                "survey household count as rows of their own"
+            ),
             "within_state_pearson": (
                 "Pearson's r of the districts' differences from their state's "
                 "mean, over states with two or more districts"
@@ -377,9 +412,12 @@ def district_income_poverty_holdout_payload(
             "The levels are not expected to agree: market income leaves out the "
             "benefits B19013 counts, and SPM poverty is not official poverty. "
             f"The model's figures are for {int(period)} and ACS's for 2024. "
-            "The model's figures leave out every group-quarters record; B17001 "
-            "leaves out institutions, military quarters, college dormitories and "
-            "unrelated people under 15."
+            "The model's median leaves out every record that the file marks as "
+            "group quarters. Its "
+            "poverty shares leave out the ACS's group quarters and keep the "
+            "ASEC's, which belong to the CPS's SPM universe. B17001 leaves out "
+            "institutions, military quarters, college dormitories and unrelated "
+            "people under 15."
         ),
         "all": _group_payload(households, acs),
     }

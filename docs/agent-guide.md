@@ -827,7 +827,9 @@ Each delivered County Files year also gets a household measures sidecar
 districts with ACS 2024 1-year median household income (B19013) and poverty
 (B17001), overall and for each household spine (microcosm#1673). It is a check
 outside the loss, with no threshold. No build stage runs it: run it on a local
-or published H5, with the engine installed.
+or published H5, with the engine installed. The H5's root attributes have to
+name the 119th Congress's plan; for a file that names none, state it with
+`--district-plan 119th_congress` once you know it.
 
 The independent US annual static-aging candidate builder lives in
 `microcosm.build.us_annual_static_aging`; it consumes a pinned published parent
