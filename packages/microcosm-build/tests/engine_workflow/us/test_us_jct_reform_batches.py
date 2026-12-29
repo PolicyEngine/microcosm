@@ -5,7 +5,8 @@ of each household batch's current-law simulation, with the reform's variable
 set to zero by ``set_input``. These tests count the tax-benefit systems built
 and cloned during the branches, and exercise the refusals: a branch that
 calculated a formula reading the ``baseline`` simulation, which no simulation
-here has, and a branch for a variable the batch simulation has not calculated.
+here has, whether or not the batch simulation calculated it first, and a
+branch for a variable the batch simulation has not calculated.
 The comparison of each reform's branches with simulations given the reform
 that replaces the variable's formula with zero, as ``reform=`` as well as
 through their system (given both, policyengine-us 2.2.1 clones the supplied
@@ -136,20 +137,32 @@ def _calculate_array_reaching_medicaid(builder, monkeypatch, *, in_branches_only
     monkeypatch.setattr(builder, "_calculate_array", calculate_array_reaching_medicaid)
 
 
+@pytest.mark.parametrize(
+    "batch_simulation_calculated_it", [False, True], ids=["branches_only", "both"]
+)
 def test_jct_reform_batch_refuses_a_baseline_branch_reader_on_policyengine_us(
-    monkeypatch,
+    monkeypatch, batch_simulation_calculated_it
 ) -> None:
     """A JCT reform branch that calculated a formula reading the ``baseline``
     simulation is refused, in one batch, where the population-aggregate
     refusal is off: given ``reform=``, ``medicaid_slcsp_relative_cost_index``
-    would be read from the ``baseline`` simulation."""
+    would be read from the ``baseline`` simulation.
+
+    It is refused also when the batch simulation calculated the index before
+    the branch: calculating it stores ``salt_deduction`` first
+    (policyengine-us 2.180.7), and policyengine-core 3.43.0's ``set_input`` on
+    the branch drops every value stored at or after that, so the branch
+    calculates the index again itself."""
 
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     builder = _load_builder_module()
-    _calculate_array_reaching_medicaid(builder, monkeypatch, in_branches_only=True)
+    _calculate_array_reaching_medicaid(
+        builder, monkeypatch, in_branches_only=not batch_simulation_calculated_it
+    )
     frame = _medicaid_frame()
     reform_spec = builder.US_JCT_TAX_EXPENDITURE_REFORMS[0]
+    assert reform_spec.neutralized_variable == "salt_deduction"
     with pytest.raises(
         ValueError,
         match=(
@@ -167,36 +180,6 @@ def test_jct_reform_batch_refuses_a_baseline_branch_reader_on_policyengine_us(
             refuse_population_aggregates=False,
             reforms=(reform_spec,),
         )
-
-
-def test_a_reader_the_batch_simulation_held_is_not_refused_in_a_branch(
-    monkeypatch,
-) -> None:
-    """A formula reading the ``baseline`` simulation that the batch
-    simulation calculated before the branch, and that the branch keeps, is
-    not refused: the branch's value is the batch simulation's, which no JCT
-    reform changes."""
-
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
-
-    builder = _load_builder_module()
-    _calculate_array_reaching_medicaid(builder, monkeypatch, in_branches_only=False)
-    frame = _medicaid_frame()
-    reform_spec = builder.US_JCT_TAX_EXPENDITURE_REFORMS[0]
-    base_columns, reform_income_tax = builder._batch_target_columns(
-        frame,
-        (),
-        system=CountryTaxBenefitSystem(),
-        microsimulation_cls=Microsimulation,
-        batch=1,
-        batches=1,
-        refuse_population_aggregates=False,
-        reforms=(reform_spec,),
-    )
-    assert list(reform_income_tax) == [reform_spec.measure]
-    values = reform_income_tax[reform_spec.measure]
-    assert values.shape == base_columns["income_tax"].shape == (frame.n("household"),)
-    assert values.dtype == np.float64
 
 
 def test_a_branch_is_refused_for_a_variable_the_batch_simulation_has_not_calculated(

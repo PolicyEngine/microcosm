@@ -11144,15 +11144,18 @@ def _jct_branch_income_tax(
 
     ``simulation`` has calculated the batch's base target columns, the
     reform's variable among them (:func:`_batch_target_columns` refuses one
-    that has not). The branch keeps every value the simulation holds that was
-    not calculated from the variable, and calculates the others again, so its
-    income tax is the one a new simulation of the batch computes when given a
-    reform that replaces the variable's formula with zero:
+    that has not). The branch keeps the values the simulation stored before
+    it first stored the variable, or first read its default, and calculates
+    the others again, so its income tax is the one a new simulation of the
+    batch computes when given a reform that replaces the variable's formula
+    with zero:
 
     - policyengine-core 3.43.0's ``set_input`` on a branch drops every value,
-      other than an input, stored at or after the variable's first store, and
-      a value is stored after every value it was calculated from; so each
-      value kept was calculated without the variable. policyengine-us 2.180.7
+      other than an input, stored at or after the variable's first store or
+      first default, and a value is stored after every value it was
+      calculated from; so each value kept was calculated without the
+      variable. It drops by store order, so it also drops values stored later
+      that do not depend on the variable. policyengine-us 2.180.7
       also drops its long-term-care Medicaid values on any ``set_input``, and
       calculates them again from the same inputs.
     - No formula draws random numbers (policyengine-core raises from

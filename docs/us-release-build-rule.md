@@ -1354,16 +1354,20 @@ known violations at run time:
 Target compilation's JCT tax-expenditure reforms (`_jct_branch_income_tax`,
 microcosm#2429) build no reform system: each is a temporary branch of the
 batch's current-law simulation, made after the batch's base target columns,
-with `set_input` of zeros for the reform's variable. The branch keeps every
-value the simulation holds that was not calculated from that variable, and
-calculates the others again, so it scores what a new simulation given a
-reform that replaces the variable's formula with zero scores; the function's
+with `set_input` of zeros for the reform's variable. The branch keeps the
+values the simulation stored before it first stored that variable, or first
+read its default, and calculates the others again, so it scores what a new
+simulation given a reform that replaces the variable's formula with zero
+scores; the function's
 docstring gives the reasons, read from policyengine-core 3.43.0 and
 policyengine-us 2.180.7. The branch shares current law's
 behavioral-response parameters, and has no `baseline`. It refuses, at every
 batch count, a baseline-branch reader it calculated itself; one the batch
 simulation calculated before the branch, and the branch kept, is current
-law's, as a `baseline` gives it. The batch refuses to branch for a reform
+law's, as a `baseline` gives it. In the engine tests the branch keeps none:
+calculating the Medicaid relative cost index stores `salt_deduction` first,
+so a branch for the SALT reform drops the index the batch simulation held,
+and is refused when it calculates the index again. The batch refuses to branch for a reform
 whose variable the simulation has not calculated, because policyengine-us
 2.180.7's IRA formulas count a value set on a branch as supplied: they agree
 with the reform only when the simulation calculated
