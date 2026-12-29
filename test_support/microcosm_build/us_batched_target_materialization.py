@@ -314,7 +314,7 @@ def _install_fake_engine(
         zero_variables=(),
         system=None,
         assert_no_formula_owned_columns=True,
-        period_only=False,
+        through_year,
     ):
         return {"frame": frame_arg, "zero_variables": tuple(zero_variables)}
 

@@ -13744,10 +13744,10 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         zero_variables=(),
         system=None,
         assert_no_formula_owned_columns=True,
-        period_only=False,
+        through_year,
     ):
         # The base simulation and the reform read PERIOD alone.
-        assert period_only
+        assert through_year == builder.PERIOD
         datasets.append(
             (
                 frame_arg,
@@ -18130,7 +18130,7 @@ def test_dataset_from_frame_rejects_formula_owned_columns_by_default(
     )
 
     with pytest.raises(ValueError, match="formula-owned guard fired"):
-        builder._dataset_from_frame(small_frame)
+        builder._dataset_from_frame(small_frame, through_year=builder.PERIOD)
 
 
 def test_export_frame_accepts_leaf_only_columns(monkeypatch, small_frame) -> None:
@@ -19433,7 +19433,7 @@ def _install_multi_reform_fakes(
         zero_variables=(),
         system=None,
         assert_no_formula_owned_columns=True,
-        period_only=False,
+        through_year,
     ):
         return {"frame": frame_arg, "zero_variables": tuple(zero_variables)}
 

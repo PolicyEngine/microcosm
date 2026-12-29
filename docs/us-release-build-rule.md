@@ -1312,14 +1312,17 @@ stops certification.
     workers than fit, never more; Anthony kept that figure on 8 December
     2026, and the printed plan and a refusal say what it covers. Reporting
     the process's peak while the workers run is microcosm#1968.
-- Each batch engine keeps policyengine-us's projection of the release year to
-  its last CPI-U year (2035), because the plans request keys in later years
-  (reform validation reaches past 2025). The build's own simulations hold
-  `PERIOD` alone instead: the six in-build sites (target frame, JCT reforms,
-  ACA source inputs, Medicaid, SNAP and December SSI) ask
-  `_dataset_from_frame(..., period_only=True)`. By default it keeps the
-  projection, so a new caller that reads a later year gets the engine's own
-  projected inputs.
+- Each batch engine's dataset holds the release year through the last year
+  its pass's keys read (`_score_post_export_batches` passes it as
+  `through_year`), at most 2027 in today's plans: reform validation and the
+  reform-coverage check read up to 2027, the holdouts and demographics 2024
+  alone. policyengine-us builds each later year from the year before, so the
+  years kept hold the same inputs as its projection to its last CPI-U year
+  (2036 in policyengine-us 2.180.7), and the scored values are the same. The
+  build's own simulations hold `PERIOD` alone: the in-build sites (target
+  frame, JCT reforms, ACA source inputs, Medicaid, SNAP and December SSI) ask
+  `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no
+  default, so every caller names the last year it reads.
 - Each reform builds one tax-benefit system and scores its measures batch by
   batch: one pass per measure, or one pass for the measures a stage asks for
   together (`prefetch`). Reform validation asks the pre-OBBBA state (every

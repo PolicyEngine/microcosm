@@ -117,8 +117,8 @@ def build_fake_parameter_reform(changes):
     return build_fake_reform(ParameterChangesReform(changes))
 
 
-def identity_dataset(batch_frame):
-    """Each batch frame is its own dataset."""
+def identity_dataset(batch_frame, *, through_year):
+    """Each batch frame is its own dataset, whatever years its pass reads."""
     return batch_frame
 
 

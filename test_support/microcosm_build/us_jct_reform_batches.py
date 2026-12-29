@@ -231,7 +231,7 @@ def _income_tax_given_reform_argument(
                 zero_variables=(reform_spec.neutralized_variable,),
                 system=system,
                 assert_no_formula_owned_columns=False,
-                period_only=True,
+                through_year=builder.PERIOD,
             ),
             reform=reform,
         )
@@ -321,7 +321,7 @@ def jct_baseline() -> JctBaseline:
     builder._assert_no_formula_owned_columns(frame)
     baseline = Microsimulation(
         dataset=builder._dataset_from_frame(
-            frame, assert_no_formula_owned_columns=False, period_only=True
+            frame, assert_no_formula_owned_columns=False, through_year=builder.PERIOD
         )
     )
     try:

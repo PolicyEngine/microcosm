@@ -1747,7 +1747,7 @@ def test_scorer_refuses_a_household_count_other_than_planned(builder, tmp_path) 
             maximum_microsim_batch_size=3,
             expected_n_households=8,
             microsimulation_cls=_fake_engine(_EngineLog()),
-            dataset_from_frame=lambda batch_frame: batch_frame,
+            dataset_from_frame=lambda batch_frame, *, through_year: batch_frame,
             load_frame=lambda path, *, expected_sha256: _nested_frame(),
         )
 
@@ -1851,7 +1851,7 @@ def test_guard_sweep_baseline_worker_scores_its_plans_in_one_pass(
             dataset_path,
             **options,
             microsimulation_cls=_fake_engine(log),
-            dataset_from_frame=lambda batch_frame: batch_frame,
+            dataset_from_frame=lambda batch_frame, *, through_year: batch_frame,
             load_frame=lambda path, *, expected_sha256: frame,
         )
 
