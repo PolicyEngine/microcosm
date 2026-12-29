@@ -62,6 +62,12 @@ class FakeLocal:
     exits 3, as the publisher does. ``upload_exits`` gives the codes the
     first uploads exit with after they list the build, as a publisher whose
     check after the hand-over failed exits 1.
+
+    The fake verification records the modes ``--checks`` names in its
+    report's groups, and a skipped promotion group fails, as
+    ``microcosm-verify-release-build`` reports it. The fake upload makes a
+    build current only when the report it uploaded passed, as the
+    publisher does.
     """
 
     def __init__(
@@ -89,6 +95,8 @@ class FakeLocal:
         #: The run IDs the fake staging staged, and the builds it uploaded.
         self.staged: set[str] = set()
         self.published: list[str] = []
+        #: The verdict of the report each build was uploaded with.
+        self.uploaded_verdicts: dict[str, str] = {}
 
     def __call__(
         self, argv: list[str], cwd: Path, log_path: Path, env: dict[str, str]
@@ -237,9 +245,14 @@ class FakeLocal:
         """What ``microcosm-verify-release-build`` writes: the report in the
         release folder, listed in its release manifest; exit 1 when it fails."""
 
+        from microcosm.build.build_verification import parse_check_group_modes
+
         release_dir = Path(argv[3])
         build = self._build_in(release_dir)
-        passed = self.build_verdict == "passed"
+        checks = argv[argv.index("--checks") + 1 :] if "--checks" in argv else []
+        modes = parse_check_group_modes(checks)
+        promotion_verdict = "failed" if modes.promotion == "skip" else "passed"
+        passed = self.build_verdict == "passed" and promotion_verdict == "passed"
         report = json.dumps(
             {
                 "release": cut.LOCAL_RELEASE_ID,
@@ -248,8 +261,14 @@ class FakeLocal:
                 "verdict": "passed" if passed else "failed",
                 "release_candidate": True,
                 "groups": {
-                    "build": {"verdict": self.build_verdict},
-                    "promotion": {"verdict": "passed"},
+                    "build": {
+                        "mode": modes.build or "enforce",
+                        "verdict": self.build_verdict,
+                    },
+                    "promotion": {
+                        "mode": modes.promotion,
+                        "verdict": promotion_verdict,
+                    },
                 },
             }
         )
@@ -277,9 +296,12 @@ class FakeLocal:
         return 0
 
     def upload(self, argv, log_path) -> int:
-        build = self._build_in(Path(argv[3]))
+        release_dir = Path(argv[3])
+        build = self._build_in(release_dir)
         if build not in self.published:
             self.published.append(build)
+        report = json.loads((release_dir / "verification_report.json").read_text())
+        self.uploaded_verdicts[build] = report["verdict"]
         if self.upload_exits:
             return self.upload_exits.pop(0)
         if (
@@ -322,7 +344,8 @@ def local_run(tmp_path, monkeypatch, capsys):
 
     The preflight passes; the staging and upload done-checks read the fake's
     own record of what it staged and uploaded, and the upload makes the build
-    current unless the fake says otherwise.
+    current when the report it uploaded passed, unless the fake says
+    otherwise.
     """
 
     from microcosm.build import build_folder_staging
@@ -337,8 +360,10 @@ def local_run(tmp_path, monkeypatch, capsys):
 
     def release_upload_state(build, *, release, hub_download=None):
         assert release == cut.LOCAL_RELEASE_ID
-        uploaded = build in fakes[-1].published
-        return uploaded, uploaded and fakes[-1].current
+        fake = fakes[-1]
+        uploaded = build in fake.published
+        passed = fake.uploaded_verdicts.get(build) == "passed"
+        return uploaded, uploaded and fake.current and passed
 
     monkeypatch.setattr(
         build_folder_staging, "staged_report_state", staged_report_state
@@ -703,6 +728,65 @@ def test_checks_reach_the_verification(tmp_path, local_run):
     assert code == 0, printed
     verify = fake.argv["verify"]
     assert verify[verify.index("--checks") :][:2] == ["--checks", "promotion=report"]
+
+
+def test_a_rerun_with_another_promotion_mode_verifies_again(tmp_path, local_run):
+    """Run 1 verified with the promotion checks enforced, and its upload
+    failed before the publisher listed the build. A rerun with
+    ``--checks promotion=skip`` doesn't reuse run 1's report: it verifies
+    again, uploads the report whose promotion group was skipped, and the
+    build isn't made current (exit 5)."""
+
+    paths = _paths(tmp_path)
+    fake = FakeLocal(paths, upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run(fake=fake)
+    # The upload failed before the publisher listed the build.
+    fake.published.clear()
+    fake.uploaded_verdicts.clear()
+    fake.calls.clear()
+
+    code, printed = local_run("--checks", "promotion=skip", fake=fake)
+
+    assert code == 5, printed
+    assert "verify" in fake.calls and fake.calls[-1] == "upload"
+    verify = fake.argv["verify"]
+    assert verify[verify.index("--checks") :][:2] == ["--checks", "promotion=skip"]
+    release_dir = Path(fake.argv["upload"][3])
+    report = json.loads((release_dir / "verification_report.json").read_text())
+    assert report["groups"]["promotion"]["mode"] == "skip"
+    assert fake.uploaded_verdicts == {ATTEMPT[1]: "failed"}
+
+
+def test_a_rerun_with_the_same_check_modes_reuses_the_report(tmp_path, local_run):
+    """``--checks promotion=enforce`` names the default modes: the report
+    run 1 wrote, with no ``--checks``, is this run's, so verification
+    doesn't run again."""
+
+    fake = FakeLocal(_paths(tmp_path), upload_exits=(1,))
+    with pytest.raises(cut.CutError, match="upload exited 1"):
+        local_run(fake=fake)
+    fake.calls.clear()
+
+    code, printed = local_run("--checks", "promotion=enforce", fake=fake)
+
+    assert code == 0, printed
+    assert fake.calls == ["upload"]
+
+
+def test_another_promotion_mode_after_the_upload_is_refused(tmp_path, local_run):
+    """The build is uploaded with run 1's report: verifying it again with
+    other modes would leave the folder holding a report the uploaded build
+    doesn't have, so the rerun is refused and nothing runs."""
+
+    fake = FakeLocal(_paths(tmp_path))
+    assert local_run(fake=fake)[0] == 0
+    fake.calls.clear()
+
+    with pytest.raises(cut.CutError, match="already uploaded"):
+        local_run("--checks", "promotion=skip", fake=fake)
+
+    assert fake.calls == []
 
 
 def test_a_build_mode_other_than_enforce_is_refused():
