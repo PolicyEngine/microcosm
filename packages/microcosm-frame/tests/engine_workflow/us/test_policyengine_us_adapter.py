@@ -846,7 +846,7 @@ class TestMigratedSocialSecurityInputs:
         ]
 
     def test_both_stored_names_give_the_same_values(self, adapter, tmp_path) -> None:
-        """policyengine-us 2.180.7 calculates the same arrays from a dataset
+        """policyengine-us calculates the same arrays from a dataset
         storing the ``_reported`` names as from one storing the old names,
         whether the dataset is a written file or ``build_microsimulation``'s,
         in the dataset's own year and in a later year, which policyengine-us

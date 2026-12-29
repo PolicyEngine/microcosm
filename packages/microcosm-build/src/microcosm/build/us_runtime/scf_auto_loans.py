@@ -384,7 +384,13 @@ def load_scf_2022_auto_loan_donor(
 
 
 def _scf_reference_person_mask(person: pd.DataFrame) -> np.ndarray:
-    """Select one recipient per household using the retired SCF rules."""
+    """Select one recipient per household using the retired SCF rules.
+
+    The rule stands in for the SCF's reference person, whose age, sex and race
+    the donor rows carry, so it does not use the declared household head
+    (``is_household_head``). The auto-loan outputs are household columns: the
+    pick only sets predictors, and no amount lands on a person.
+    """
 
     required = {
         _HOUSEHOLD_ID_COLUMN,

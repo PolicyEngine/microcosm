@@ -1,0 +1,1 @@
+`PolicyEngineUSVariableMetadataIndex.consumer_receipts` names the variables whose formulas call an engine helper function as the readers of what the helper reads, at the line in the helper where it happens. It used to name the helper, which is not a variable. The dependency graphs, and every pin on them, stay as they were.

@@ -105,7 +105,7 @@ def _stages_with_operation(
 def build_seed_site_bindings(
     source_document: Mapping[str, Any],
 ) -> list[dict[str, object]]:
-    """Bind all 81 legacy-v1.1 sites to their concrete execution owners."""
+    """Bind every legacy-v1.1 site to its concrete execution owners."""
 
     source_ids = _source_stage_ids(source_document)
     transfer_nodes = tuple(group.name for group in CANONICAL_US_LATE_TRANSFER_GROUPS)
@@ -132,6 +132,10 @@ def build_seed_site_bindings(
         "puf_clone_attachment": pipeline("prepare_multispine_source_inputs_for_clone"),
         "puf_archived_aggregate_disaggregation": source("puf_tax_detail"),
         "puf_live_aggregate_disaggregation": source("puf_tax_detail"),
+        "puf_rental_carriers": source("puf_tax_detail"),
+        "puf_farm_rent_carriers": source("puf_tax_detail"),
+        "puf_ordinary_gains_carriers": source("puf_tax_detail"),
+        "survey_rental_line_26": source("puf_tax_detail"),
         "ssi_weighted_replacement_training": source("ssi_disability_criteria"),
         "ssi_archived_qrf_model": source("ssi_disability_criteria"),
         "sipp_vehicle_training_cap": source("vehicle_assets"),
@@ -230,9 +234,9 @@ def build_seed_site_bindings(
     }
 
     protocol_site_ids = tuple(site.id for site in LEGACY_V1_1_PROTOCOL.sites)
-    if len(protocol_site_ids) != 81 or set(owners) != set(protocol_site_ids):
+    if len(protocol_site_ids) != 85 or set(owners) != set(protocol_site_ids):
         raise RuntimeError(
-            "legacy-v1.1 seed owner ledger must cover exactly 81 protocol sites; "
+            "legacy-v1.1 seed owner ledger must cover exactly 85 protocol sites; "
             f"missing={sorted(set(protocol_site_ids) - owners.keys())!r}, "
             f"extra={sorted(owners.keys() - set(protocol_site_ids))!r}"
         )

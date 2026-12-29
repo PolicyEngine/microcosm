@@ -447,6 +447,7 @@ def _recipient_frame(household_weights: list[float]) -> Frame:
                 "person_spm_unit_id": ids,
                 "person_family_id": ids,
                 "person_marital_unit_id": ids,
+                "tax_unit_role_input": ["HEAD"] * count,
             }
         ),
         "household": pd.DataFrame(

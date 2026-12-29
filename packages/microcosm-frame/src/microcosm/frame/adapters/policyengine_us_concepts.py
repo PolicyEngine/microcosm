@@ -34,7 +34,7 @@ __all__ = ["POLICYENGINE_US_CONCEPT_MAPPING"]
 # ---------------------------------------------------------------------------
 #
 # Which PolicyEngine-US inputs each engine-neutral concept feeds
-# (microcosm.frame.concepts), reviewed against policyengine-us 2.180.7. Every
+# (microcosm.frame.concepts), reviewed against policyengine-us 2.247.2. Every
 # target is a pure input (in ``PolicyEngineUSVariableMetadataIndex.variables``),
 # never a formula-owned aggregate: totals such as ``interest_income`` or
 # ``employment_income`` are fed through their input leaves. Notes quote the
@@ -52,6 +52,7 @@ _US_PERSON_TAKE_UP = (
     "medicaid",
     "medicare",
     "medicare_part_d",
+    "part_d_lis",
     "ssi",
     "wic",
 )
@@ -89,7 +90,7 @@ def _us_take_up(program: str, entity: str, engine_input: str) -> InputBinding:
 
 POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
     engine="policyengine-us",
-    engine_version="2.180.7",
+    engine_version="2.247.2",
     entity_correspondence={"person": "person", "household": "household"},
     input_declaration=InputDeclaration.ENGINE_TYPED,
     bindings=(
@@ -286,7 +287,10 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
             (
                 "Engine documentation 'Income from rental of property' does not "
                 "say whether subletting part of the own dwelling counts; the "
-                "concept excludes it. Builds copy CPS RNT_VAL."
+                "concept excludes it. In the US national base, tax-file copies "
+                "supply Schedule E line 26 amounts. Survey heads and spouses "
+                "receive amounts from that distribution by CPS RNT_VAL rank "
+                "within income groups. Dependents keep their own CPS reports."
             ),
         ),
         bind(
@@ -643,22 +647,24 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
             "deposits. In the donor (microcosm.build.us_runtime.scf_wealth and "
             "sipp_financial_assets), each household takes its whole "
             "three-column vector from either the SCF or the SIPP, about half "
-            "each, and the vector sits on the member with the lowest CPS line "
-            "number (the householder is line 1), with every other member at "
-            "zero. SCF-sourced households carry a draw of an SCF family-unit "
-            "total, whose bank column comes from SCF liq (checking, savings, "
-            "money-market and call accounts) and so leaves out term deposits. "
+            "each, and the vector sits on the member flagged "
+            "is_household_head (the lowest CPS line number when a household "
+            "doesn't have exactly one), with every other member at zero. "
+            "SCF-sourced households carry a draw of an SCF family-unit "
+            "total, whose bank column sums SCF liq (checking, savings, "
+            "money-market and call accounts) and cds (certificates of deposit). "
             "SIPP-sourced households carry a draw from a model trained on "
             "individual SIPP holdings (December person records, each with that "
-            "person's own TVAL_BANK, TVAL_STMF and TVAL_BOND), whose bank leaf "
-            "includes certificates of deposit: its quality screen reads the "
+            "person's own TVAL_BANK, TVAL_STMF and TVAL_BOND). TVAL_BANK "
+            "includes certificates of deposit. Its quality screen reads the "
             "SIPP CD value allocation flags (AJSCDVAL, AJOCDVAL, AOCDVAL). "
             "Neither half holds each owner's share. "
             "spm_unit_assets (SPM unit; read by the federal CCDF asset test "
             "is_ccdf_asset_eligible, the Massachusetts, Indiana, Iowa and Texas "
             "child-care asset tests ma_ccfa_asset_eligible, "
             "in_ccdf_asset_eligible, ia_cca_asset_eligible and "
-            "tx_ccs_asset_eligible, and Illinois's HBI resource test "
+            "tx_ccs_asset_eligible, Kentucky's child-care eligibility "
+            "ky_ccap_eligible, and Illinois's HBI resource test "
             "il_hbi_resource_eligible) "
             "is a unit stock the engine defines only by its label 'SPM unit "
             "assets', so feeding it would be a modelling choice. No transform "

@@ -924,6 +924,35 @@ def test_every_transfer_declares_predictors_and_optional_absence_receipts() -> N
         )
 
 
+@pytest.mark.parametrize(
+    "label,feature",
+    [
+        ("optional_social_security_income", "_SOCIAL_SECURITY_FEATURE"),
+        ("optional_retirement_income", "_RETIREMENT_FEATURE"),
+        ("optional_investment_income", "_INVESTMENT_FEATURE"),
+    ],
+)
+def test_every_transfer_declares_the_donor_columns_the_transfer_sums(
+    label: str, feature: str
+) -> None:
+    feature = getattr(acs_transfer_module, feature)
+    expected = {
+        frozenset(acs_transfer_module._DONOR_COMBINED_COMPONENTS[feature]),
+        frozenset({acs_transfer_module._RECIPIENT_COMBINED_SOURCES[feature]}),
+    }
+    for group in CANONICAL_US_LATE_TRANSFER_GROUPS:
+        (requirement,) = (
+            item
+            for item in US_LATE_TRANSFER_INPUT_INVENTORIES[group.name].requirements
+            if item.label == label
+        )
+        declared = {
+            frozenset(item.column for item in alternative)
+            for alternative in requirement.alternatives
+        }
+        assert declared == expected, group.name
+
+
 def test_immigration_transfer_declares_source_scoped_raw_evidence() -> None:
     producer = transfer_producer_name("person", "source_operator_immigration")
     inventory = US_LATE_TRANSFER_INPUT_INVENTORIES[producer]

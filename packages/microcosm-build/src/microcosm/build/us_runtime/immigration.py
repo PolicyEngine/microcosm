@@ -10,7 +10,8 @@ The stage writes three PolicyEngine-US person input columns:
 
 - ``ssn_card_type``: ``CITIZEN`` / ``NON_CITIZEN_VALID_EAD`` /
   ``OTHER_NON_CITIZEN`` / ``NONE`` (likely undocumented, i.e. ITIN-filer
-  territory for tax purposes).
+  territory for tax purposes). The value says what the tax rules need, not
+  which document the person holds: see step 7 of the method.
 - ``immigration_status_str``: ``CITIZEN`` / ``LEGAL_PERMANENT_RESIDENT`` /
   ``CUBAN_HAITIAN_ENTRANT`` / ``DACA`` / ``UNDOCUMENTED`` plus the supported
   humanitarian and temporary-protection statuses listed below.
@@ -80,6 +81,21 @@ narrowly-scoped control where the survey carries no signal at all:
    nationality-plus-arrival class to documented non-citizens; every other
    documented non-citizen stays ``LEGAL_PERMANENT_RESIDENT`` (the modal true
    status).
+7. **The card follows the status, last.** Green card holders, refugees,
+   people granted asylum or withholding of deportation, and TPS holders may
+   work, so their Social Security numbers are valid for work. The pinned
+   engine reads that from the card alone: its credits and deductions that ask
+   for such a number accept ``CITIZEN`` and ``NON_CITIZEN_VALID_EAD`` and
+   refuse ``OTHER_NON_CITIZEN`` whatever the status (later engines read the
+   status too, policyengine-us#12889). Once both labels are settled,
+   :func:`with_us_immigration_inputs` therefore writes
+   ``NON_CITIZEN_VALID_EAD`` for an ``OTHER_NON_CITIZEN`` person with one of
+   those statuses. The list is the later engines' own; it also names
+   conditional entrants and Compact of Free Association citizens, whom this
+   stage never labels. ``OTHER_NON_CITIZEN`` is left for Cuban/Haitian entrants
+   and parolees who hold no permit card. ``immigration_status_str`` never
+   changes and is the column that tells a green card from a work permit. The
+   steps above assign the codes, so nothing that they draw moves.
 
 Selection draws are seeded blake2b hashes keyed by the person's stable source
 identity (``source_year``/``source_household_id``/``source_person_id`` when
@@ -421,6 +437,27 @@ _PEW_UNAUTHORIZED_STATUS_VALUES: tuple[str, ...] = (
 _PEW_INCLUDED_HUMANITARIAN_STATUS_VALUES: tuple[str, ...] = (
     "PAROLED_ONE_YEAR",
     "DEPORTATION_WITHHELD",
+    "TPS",
+)
+
+#: Statuses whose holders may work because of the status itself, so their
+#: Social Security numbers are valid for work (42 U.S.C. 405(c)(2)(B)(i)(I)).
+#: The list is policyengine-us's own, in its order: the values since 1990 of
+#: ``gov.dhs.immigration.work_authorized_status``, which policyengine-us#12889
+#: (commit 46b079323b) added and reads with ``OTHER_NON_CITIZEN``. It follows
+#: 8 CFR 274a.12(a)(1), (3), (5), (8), (10) and (12). The pinned engine has no
+#: such list, so this copy stands in for it. The stage gives nobody
+#: ``CONDITIONAL_ENTRANT`` or ``COFA_RESIDENT``; the rule names them so that
+#: both lists say the same. People with any other status (a Cuban/Haitian
+#: entrant, a parolee, a DACA recipient) need a permit of their own, so the
+#: card decides.
+_WORK_AUTHORIZED_STATUS_VALUES: tuple[str, ...] = (
+    "LEGAL_PERMANENT_RESIDENT",
+    "REFUGEE",
+    "ASYLEE",
+    "DEPORTATION_WITHHELD",
+    "CONDITIONAL_ENTRANT",
+    "COFA_RESIDENT",
     "TPS",
 )
 
@@ -1768,13 +1805,58 @@ def _ssn_name_codes(person: pd.DataFrame) -> np.ndarray:
     )
 
 
+def _ssn_card_type_by_status(card: np.ndarray, status: np.ndarray) -> np.ndarray:
+    """Card values with the statuses that allow work read into them.
+
+    An ``OTHER_NON_CITIZEN`` person whose status is one of
+    :data:`_WORK_AUTHORIZED_STATUS_VALUES` gets ``NON_CITIZEN_VALID_EAD``.
+    Every other card stays as it is, so the function changes nothing the
+    second time. ``status`` is only read.
+    """
+
+    result = np.array(card, dtype=object)
+    result[
+        (result == "OTHER_NON_CITIZEN")
+        & np.isin(status, _WORK_AUTHORIZED_STATUS_VALUES)
+    ] = "NON_CITIZEN_VALID_EAD"
+    return result
+
+
+def _ssn_codes_before_status(person: pd.DataFrame) -> np.ndarray:
+    """SSN codes as the draws and cohort rules know them, for checks only.
+
+    :func:`_ssn_card_type_by_status` gives green card holders, refugees and
+    the other statuses that allow work the permit card's value. The cohort
+    rules mean the card before that: a refugee comes from the
+    indicator-documented pool (code 3), and only a permit holder (code 2) who
+    came young is a DACA recipient. So a permit card on one of those statuses
+    reads as code 3. The labels as assigned read the same either way, because
+    no draw gives code 2 to a refugee, an asylee or a withholding holder, the
+    TPS cohort takes both pools, a permit holder in the DACA cohort is never
+    left a green card holder, and the stage gives nobody the list's other two
+    statuses.
+
+    Only the composition gate and :func:`_humanitarian_emitted_mask`, which
+    check finished labels, may read this. The ACS transfer must not: its
+    recipients carry a permit card and no DACA status yet, and
+    :func:`reconcile_us_immigration_humanitarian_transfer` finds the DACA
+    recipients among them by :func:`_ssn_name_codes`.
+    """
+
+    codes = _ssn_name_codes(person)
+    status = person["immigration_status_str"].astype(str).to_numpy()
+    return np.where(
+        (codes == 2) & np.isin(status, _WORK_AUTHORIZED_STATUS_VALUES), 3, codes
+    )
+
+
 def _humanitarian_emitted_mask(
     person: pd.DataFrame,
     *,
     draw: HumanitarianDraw,
     profile: _ImmigrationEvidenceProfile,
 ) -> np.ndarray:
-    ssn_codes = _ssn_name_codes(person)
+    ssn_codes = _ssn_codes_before_status(person)
     candidates = _humanitarian_draw_candidates(
         draw,
         ssn_codes=ssn_codes,
@@ -2550,8 +2632,15 @@ def with_us_immigration_inputs(
     seed: int,
     time_period: int,
     person_weight_scale: float = 1.0,
+    feeds_acs_transfer: bool = False,
 ) -> Frame:
     """Run the ``immigration_status`` manifest stage over a US frame.
+
+    The stage settles both labels; then the card follows the status
+    (:func:`_ssn_card_type_by_status`): a green card holder, a refugee, a
+    person granted asylum or withholding of deportation or a TPS holder whose
+    card is ``OTHER_NON_CITIZEN`` gets ``NON_CITIZEN_VALID_EAD``, the value
+    the engine reads as a number valid for work.
 
     Existing output columns are preserved, making the transform idempotent —
     a base H5 built with this stage passes through untouched at release time.
@@ -2570,6 +2659,10 @@ def with_us_immigration_inputs(
             full pool's person mass so absolute national controls contribute
             only that source's mass share. Standalone frames keep the default
             multiplier of one.
+        feeds_acs_transfer: Whether these rows teach the ACS transfer their
+            labels, as the multispine pool's ASEC rows do. The transfer reads
+            a permit card on a person who came young as DACA, so its donors
+            keep the cards the stage assigned.
 
     Returns:
         A new frame whose person table carries ``ssn_card_type``,
@@ -2630,13 +2723,15 @@ def with_us_immigration_inputs(
                 f"{column!r}."
             )
 
-    return frame.with_columns(
-        "person",
-        **{
-            column: aligned[column].to_numpy()
-            for column in US_IMMIGRATION_OWNED_PERSON_COLUMNS
-        },
-    )
+    labels = {
+        column: aligned[column].to_numpy()
+        for column in US_IMMIGRATION_OWNED_PERSON_COLUMNS
+    }
+    if not feeds_acs_transfer:
+        labels["ssn_card_type"] = _ssn_card_type_by_status(
+            labels["ssn_card_type"], labels["immigration_status_str"]
+        )
+    return frame.with_columns("person", **labels)
 
 
 def _pew_unauthorized_rows(person: pd.DataFrame) -> np.ndarray:
@@ -2788,6 +2883,12 @@ def us_immigration_composition_gate(
     entry-clock distribution (including the weighted LPR share under the
     five-year bar) is reported in ``details["summary"]``.
 
+    The cohort contracts read the card as it was before it followed the
+    status (:func:`_ssn_codes_before_status`), so a frame passes or fails the
+    same with and without that last step. What the card no longer tells, the
+    gate cannot see: a permit holder in the DACA cohort who is labelled a
+    green card holder looks like a green card holder with a permit card.
+
     ``time_period`` must be the period the stage ran for: the source-aware
     cohort evidence (the DACA arrival windows in particular) is re-derived at
     that period, exactly as ``with_us_immigration_inputs`` derived it.
@@ -2880,7 +2981,7 @@ def us_immigration_composition_gate(
                 "citizenship disagreeing with their source PRCITSHP/CIT evidence."
             )
         expected_cuban_haitian, expected_daca = _special_status_masks(
-            ssn_codes=_ssn_name_codes(person),
+            ssn_codes=_ssn_codes_before_status(person),
             birth_country=evidence.birth_country,
             arrival_year=evidence.arrival_year,
             age_at_entry=evidence.age_at_entry,

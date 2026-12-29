@@ -7,7 +7,7 @@ from hypothesis import strategies as st
 from test_support.microcosm_build.us_housing_inputs import *
 
 
-def test_stage_manifest_pins_exact_archived_sources_and_two_qrfs() -> None:
+def test_stage_manifest_pins_archived_sources_and_property_tax_qrf() -> None:
     spec = us_housing_inputs_stage_spec()
 
     assert spec.stage == "acs_rent"
@@ -16,6 +16,7 @@ def test_stage_manifest_pins_exact_archived_sources_and_two_qrfs() -> None:
         "derive_housing_tenure_inputs",
         "read_acs_rent_donor",
         "fit_weighted_acs_rent_qrf",
+        "fit_weighted_acs_property_tax_qrf",
         "impute_housing_assistance_to_puf_support",
     ]
     rent_fit = spec.operations[2]
@@ -25,7 +26,17 @@ def test_stage_manifest_pins_exact_archived_sources_and_two_qrfs() -> None:
     assert rent_fit.parameters["allocation_flag"] == "rent_is_allocated"
     assert rent_fit.parameters["max_train_samples"] == 10_000
     assert rent_fit.parameters["weight"] == "household_weight"
-    puf_fit = spec.operations[3]
+    tax_fit = spec.operations[3]
+    for key in ("predictors", "max_train_samples", "weight", "n_estimators"):
+        assert tax_fit.parameters[key] == rent_fit.parameters[key]
+    assert tax_fit.parameters["tenure_filter"] == "OWNED_WITH_MORTGAGE"
+    assert tax_fit.parameters["allocation_flag"] == "real_estate_taxes_is_allocated"
+    assert tax_fit.parameters["target"] == "real_estate_taxes"
+    assert tax_fit.parameters["head_carry_output"] == "real_estate_taxes"
+    assert rent_fit.parameters["training_seed_salt"] == "rent"
+    assert tax_fit.parameters["training_seed_salt"] == "real_estate_taxes"
+    assert "real_estate_taxes" in spec.nonnegative_outputs
+    puf_fit = spec.operations[4]
     assert puf_fit.parameters["tenure_filter"] == "RENTER"
     assert puf_fit.parameters["max_train_samples"] == 5_000
     assert puf_fit.parameters["reduction"] == "value_from_first_person"
@@ -235,6 +246,9 @@ def _with_rent_in_person_order(frame: Frame) -> tuple[Frame, int]:
     rent = np.zeros(len(person), dtype=np.float64)
     rent[head] = draws
     person["pre_subsidy_rent"] = rent
+    person["real_estate_taxes"] = np.where(
+        head & person.person_household_id.ge(6), 4_000.0, 0.0
+    )
     head_tenure = (
         person.loc[head, "person_household_id"]
         .map(pd.Series(tenure, index=household["household_id"].to_numpy()))
@@ -832,6 +846,7 @@ def test_signal_gate_rejects_missing_or_invalid_take_up(bad_value: object) -> No
             1.0,
             0.0,
         ),
+        real_estate_taxes=np.zeros(result.n("person")),
     )
 
     gate = us_housing_inputs_signal_gate(result)
@@ -885,7 +900,7 @@ def test_acs_loader_retains_zero_weight_heads_for_archived_sampling(
     assert donor["household_weight"].tolist() == [100.0, 0.0, 300.0]
 
 
-def test_release_wiring_promotes_all_five_inputs_and_probes() -> None:
+def test_release_wiring_promotes_housing_inputs_and_probes() -> None:
     manifest = load_release_input_coverage_manifest()
     for column in US_HOUSING_INPUTS_OUTPUT_COLUMNS:
         assert column in RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS
@@ -958,8 +973,9 @@ def test_rent_reaches_its_own_household_when_person_order_differs(
 
 class _OneDrawPerHouseholdFitted:
     def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+        draws = 1_000.0 * np.arange(1, len(test) + 1)
         return pd.DataFrame(
-            {"rent": 1_000.0 * np.arange(1, len(test) + 1)}, index=test.index
+            {"rent": draws, "real_estate_taxes": draws / 2}, index=test.index
         )
 
 
@@ -1013,6 +1029,208 @@ def _frame_with_members(
         frame.schema,
         {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
     )
+
+
+def test_pinned_donor_supports_property_tax_band(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "synthetic.h5"
+    _write_tiny_acs(path)
+    monkeypatch.setattr(module, "_sha256", lambda _: ACS_2022_RENT_ARTIFACT_SHA256)
+    # The outright owner is eligible. The other owner has allocated tax.
+    with h5py.File(path, "r+") as h5:
+        h5["real_estate_taxes"][2] = 0
+    with pytest.raises(ValueError, match="real_estate_taxes.*share"):
+        load_acs_2022_rent_donor(path)
+
+
+def test_property_tax_preserves_rent_bit_for_bit() -> None:
+    # Run the rent-only path and the complete stage with the same real QRF.
+    donor = _donor(600)
+    renters = donor.tenure_type.eq("RENTED")
+    donor.loc[renters, "rent"] = 6_000.0 + np.arange(renters.sum()) * 100
+    frame = _frame_with_members([1] * 20, order_seed=4)
+    before = module.impute_us_pre_subsidy_rent(frame, donor, seed=37, n_estimators=7)
+    after = with_us_housing_inputs(
+        frame, seed=37, n_estimators=7, time_period=2026, acs_rent_donor=donor
+    ).table("person")
+    # Positive values recorded on d1268d05ce before adding the tax draw.
+    assert before[before > 0].tolist() == [6_300.0, 6_300.0, 6_300.0, 19_000.0]
+    assert after.pre_subsidy_rent.to_numpy().tobytes() == before.tobytes()
+    assert after.real_estate_taxes.sum() == 15 * 4_000.0
+
+
+def test_property_tax_fits_only_unallocated_owners_and_places_by_household_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _donor(36_000)
+    owners = donor.index[donor.tenure_type.eq("OWNED_WITH_MORTGAGE")]
+    donor.loc[owners, "rent_is_allocated"] = True
+    donor.loc[owners[:1_000], "real_estate_taxes_is_allocated"] = True
+    donor.loc[owners[::10], "real_estate_taxes"] = 0.0
+    fits = {}
+
+    class Forest:
+        def __init__(self, *, seed, n_estimators):
+            self.seed = seed
+            assert n_estimators == 7
+
+        def fit(self, training, *, targets, predictors, weights):
+            (self.target,) = targets
+            assert weights == "household_weight"
+            fits[self.target] = self.seed, training, predictors
+            return self
+
+        def predict(self, test):
+            if self.target == "real_estate_taxes":
+                assert test.index.tolist() == list(range(6, 21))
+            return pd.DataFrame({self.target: test.index * 100.0}, index=test.index)
+
+    monkeypatch.setattr(module, "QRF", Forest)
+    frame = _frame_with_members([1] * 20, order_seed=2)
+    result = with_us_housing_inputs(
+        frame, seed=42, n_estimators=7, time_period=2024, acs_rent_donor=donor
+    )
+    assert set(fits) == {"rent", "real_estate_taxes"}
+    seed, training, predictors = fits["real_estate_taxes"]
+    assert seed != fits["rent"][0] == 42
+    assert predictors == fits["rent"][2]
+    assert len(training) == 10_000
+    # Age uniquely identifies each synthetic donor, even after sampling.
+    expected = donor.loc[owners[1_000:]].set_index("age").loc[training.age]
+    assert expected.index.is_unique
+    assert training.real_estate_taxes.eq(0).any()
+    for column in ("household_weight", "real_estate_taxes"):
+        np.testing.assert_array_equal(training[column], expected[column])
+    person = result.table("person")
+    ids = person.person_household_id
+    np.testing.assert_array_equal(
+        person.real_estate_taxes,
+        np.where(person.is_household_head & ids.ge(6), ids * 100.0, 0.0),
+    )
+
+
+@pytest.mark.parametrize("existing", [None, 0.0])
+def test_rent_alone_cannot_skip_property_tax(
+    monkeypatch: pytest.MonkeyPatch, existing: float | None
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    frame = derive_us_housing_inputs(_frame()).with_columns(
+        "person", pre_subsidy_rent=[12_000.0] * 4 + [0.0] * 16
+    )
+    if existing is not None:
+        frame = frame.with_columns("person", real_estate_taxes=existing)
+    assert not us_housing_inputs_signal_gate(frame).passed
+    kwargs = dict(seed=0, time_period=2024, acs_rent_donor=_donor())
+    restored = with_us_housing_inputs(frame, **kwargs)
+    assert restored.table("person").real_estate_taxes.tolist() == (
+        [0.0] * 5 + [4_000.0] * 15
+    )
+    assert with_us_housing_inputs(restored, **kwargs) is restored
+
+
+def test_property_tax_gate_counts_only_survey_owner_households() -> None:
+    frame = _frame_with_members([0] * 5 + [1] * 15, order_seed=3)
+    people = frame.table("person")
+    heads = people.is_household_head
+    ids = people.person_household_id
+    frame = frame.with_columns(
+        "person",
+        pre_subsidy_rent=np.where(heads & ids.le(4), 12_000.0, 0.0),
+        real_estate_taxes=np.where(heads & ids.ge(7), 4_000.0, 0.0),
+    )
+    cloned = clone_us_frame_for_puf_support(frame)
+    person = cloned.table("person")
+    puf = person[support_channel_column("person")].eq(PUF_TAX_DETAIL_SUPPORT_CHANNEL)
+    # Tax units can carry tax on nonheads and follow SPM tenure instead.
+    person.loc[puf, "real_estate_taxes"] = 999.0
+    gate = us_housing_inputs_signal_gate(cloned.replace_tables(person=person))
+    assert gate.passed, gate.failures
+    assert gate.details["real_estate_taxes_owner_share"] == 14 / 15
+    assert gate.details["real_estate_taxes_owner_mean"] == pytest.approx(
+        14 * 4_000.0 / 15
+    )
+    # With only 13 of 15 survey owners left, the tax-file half cannot rescue it.
+    positive = ~puf & person.real_estate_taxes.gt(0)
+    person.loc[person.index[positive][0], "real_estate_taxes"] = 0.0
+    gate = us_housing_inputs_signal_gate(cloned.replace_tables(person=person))
+    assert gate.failures == (
+        "positive real_estate_taxes share among survey owner households 0.867 "
+        "outside plausibility band [0.9, 1.0].",
+    )
+
+
+@pytest.mark.parametrize(
+    "amount, plausible",
+    [
+        (1.0, False),
+        (4_000.0 / 12, False),
+        (1_999.0, False),
+        (2_000.0, True),
+        (8_000.0, True),
+        (8_001.0, False),
+        (1e7, False),
+    ],
+)
+def test_property_tax_gate_rejects_amounts_of_the_wrong_scale(
+    amount: float, plausible: bool
+) -> None:
+    frame = _frame_with_members([1] * 20, order_seed=5)
+    person = frame.table("person")
+    heads, ids = person.is_household_head, person.person_household_id
+    gate = us_housing_inputs_signal_gate(
+        frame.with_columns(
+            "person",
+            pre_subsidy_rent=np.where(heads & ids.le(4), 12_000.0, 0.0),
+            real_estate_taxes=np.where(heads & ids.ge(6), amount, 0.0),
+        )
+    )
+    assert gate.details["real_estate_taxes_owner_share"] == 1.0
+    assert gate.details["real_estate_taxes_owner_mean"] == pytest.approx(amount)
+    assert gate.passed is plausible, gate.failures
+    if not plausible:
+        (failure,) = gate.failures
+        assert failure.startswith(
+            "mean real_estate_taxes among survey owner households "
+        )
+
+
+def test_property_tax_gate_averages_over_household_weight_with_zeros() -> None:
+    frame = _frame_with_members([1] * 20, order_seed=6)
+    person = frame.table("person")
+    ids = person.person_household_id
+    # Owners are households 6 to 20. Household 6 pays nothing.
+    person["pre_subsidy_rent"] = 0.0
+    person["real_estate_taxes"] = np.where(
+        person.is_household_head & ids.ge(7), ids * 300.0, 0.0
+    )
+    weights = np.arange(1.0, 21.0)
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = person
+    details = us_housing_inputs_signal_gate(
+        Frame(tables, frame.schema, {"household": Weights(weights, WeightKind.DESIGN)})
+    ).details
+    owners = np.arange(6, 21)
+    assert details["real_estate_taxes_owner_share"] == pytest.approx(
+        owners[1:].sum() / owners.sum()
+    )
+    assert details["real_estate_taxes_owner_mean"] == pytest.approx(
+        (owners[1:] ** 2 * 300.0).sum() / owners.sum()
+    )
+
+
+@pytest.mark.parametrize(
+    "row, value", [(0, 1.0), (4, 1.0), (20, 1.0), (5, -1.0), (5, np.nan)]
+)
+def test_property_tax_gate_rejects_invalid_survey_amounts(
+    row: int, value: float
+) -> None:
+    frame = _frame_with_members([0] * 5 + [1] * 15, order_seed=0, shuffle=False)
+    person = frame.table("person")
+    person["pre_subsidy_rent"] = [12_000.0] * 4 + [0.0] * 31
+    person["real_estate_taxes"] = [0.0] * 5 + [4_000.0] * 15 + [0.0] * 15
+    person.loc[row, "real_estate_taxes"] = value
+    gate = us_housing_inputs_signal_gate(frame.replace_tables(person=person))
+    assert not gate.passed
+    assert any("real_estate_taxes" in failure for failure in gate.failures)
 
 
 @settings(max_examples=40, deadline=None)
@@ -1190,3 +1408,8 @@ def test_rent_fit_returns_zero_for_all_nonrenter_frame_without_renter_donors(
     monkeypatch.setattr(module, "QRF", FailIfCalledQRF)
     rent = module.impute_us_pre_subsidy_rent(owners_only, donor, seed=0)
     assert (rent == 0.0).all()
+    # A donor without its target column stops the step even with nobody to draw for.
+    with pytest.raises(ValueError, match=r"missing column\(s\): \['rent'\]"):
+        module.impute_us_pre_subsidy_rent(
+            owners_only, donor.drop(columns="rent"), seed=0
+        )

@@ -1,0 +1,1 @@
+Count U.S. savings bonds in the SCF half of `bond_assets` (#1136). The wealth stage adds SCF `savbnd` to `bond` in 2022 dollars. SIPP `TVAL_BOND` already includes savings bonds through government securities. The stage keeps the SCF's signed household `networth` as its separate target. The change takes effect on rebuild.

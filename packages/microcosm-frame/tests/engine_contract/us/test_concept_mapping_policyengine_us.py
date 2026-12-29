@@ -136,6 +136,7 @@ def test_the_liquid_asset_reason_names_every_spm_unit_assets_reader(engine) -> N
         "in_ccdf_asset_eligible",
         "ia_cca_asset_eligible",
         "tx_ccs_asset_eligible",
+        "ky_ccap_eligible",
         "il_hbi_resource_eligible",
     }
     reason = MAPPING.unmapped["fact:person.liquid_financial_assets"]

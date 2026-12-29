@@ -609,7 +609,9 @@ MEASURED = {
 
 @dataclass(frozen=True)
 class OptionFlag:
-    flag: str
+    # None for a setting the tool's argv builder handles itself. Such a
+    # setting cannot pass a flag through the generic option loop.
+    flag: str | None
     kind: type
     # True for a flag the tool reads once per value (argparse's ``append``).
     # The plan then gives a list, each item is checked like a single value,
@@ -631,7 +633,9 @@ class OptionFlag:
 _LONG_FLAG = re.compile(r"--[A-Za-z0-9][A-Za-z0-9-]*")
 
 
-def option_flag_problem(key: str, flag: str, owned: frozenset[str]) -> str | None:
+def option_flag_problem(
+    key: str, flag: str | None, owned: frozenset[str]
+) -> str | None:
     """Why an allowlisted option's flag could reach a runner-owned flag.
 
     Exact equality is not enough: the tools parse with argparse, whose
@@ -642,6 +646,8 @@ def option_flag_problem(key: str, flag: str, owned: frozenset[str]) -> str | Non
     prefix of one. A registry error, refused by parse_plan and option_argv.
     """
 
+    if flag is None:
+        return None
     if flag in owned:
         return f"option {key!r} maps to runner-owned flag {flag}"
     if "=" in flag:
@@ -1289,6 +1295,8 @@ def puf_support_base_argv_builder(
             "--out",
             str(state / PUF_SUPPORT_BASE_OUT),
         ]
+        if "puf_gains_level" in plan.options:
+            argv += ["--puf-gains-level", str(plan.options["puf_gains_level"])]
         return argv
 
     return build
@@ -1297,7 +1305,7 @@ def puf_support_base_argv_builder(
 _puf_support_base_argv = puf_support_base_argv_builder(PUF_SUPPORT_BASE_POOL_2022_2024)
 
 
-#: Every flag _puf_support_base_argv emits.
+#: The flags the pinned base command emits with the default settings.
 PUF_SUPPORT_BASE_BUILDER_FLAGS = frozenset(
     {
         "--stage",
@@ -1330,6 +1338,9 @@ PUF_SUPPORT_BASE_BUILDER_FLAGS = frozenset(
 PUF_SUPPORT_BASE_LOCATION_FLAGS = frozenset(
     {"--location-rule", "--location-seed", "--location-clones"}
 )
+#: The base builder alone emits this flag for a validated plan setting.
+#: The pinned command (4b57d15a2) omits it and keeps the tool's default.
+PUF_SUPPORT_BASE_GAINS_FLAGS = frozenset({"--puf-gains-level"})
 PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
     frozenset(
         {
@@ -1348,6 +1359,7 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
         }
     )
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
+    | PUF_SUPPORT_BASE_GAINS_FLAGS
 )
 
 
@@ -1381,7 +1393,7 @@ US_PUF_SUPPORT_BASE = ToolSpec(
             rest_is_resume_state=True,
         )
     },
-    options={"puf_gains_level": OptionFlag("--puf-gains-level", str)},
+    options={"puf_gains_level": OptionFlag(None, str)},
     plan_problems=_puf_support_base_problems,
     owned_flags=PUF_SUPPORT_BASE_BUILDER_FLAGS | PUF_SUPPORT_BASE_WITHHELD_FLAGS,
     argv_builder=_puf_support_base_argv,
@@ -2777,6 +2789,8 @@ def option_argv(plan: Plan) -> list[str]:
     argv: list[str] = []
     for key, value in sorted(plan.options.items()):
         option = plan.tool.options[key]
+        if option.flag is None:
+            continue
         # Registry invariant, held here too for a Plan built without parse_plan.
         flag_problem = option_flag_problem(key, option.flag, plan.tool.owned_flags)
         if flag_problem:

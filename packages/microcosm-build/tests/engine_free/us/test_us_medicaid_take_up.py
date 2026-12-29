@@ -759,6 +759,13 @@ def _labelled_state_spec(state_fips: str, state_name: str, value: float) -> Targ
     spec = _medicaid_state_spec(state_fips, value)
     return replace(
         spec,
+        metadata={
+            **spec.metadata,
+            "ledger_cell_also_given_by": f"another row of {state_name}",
+            "ledger_fact_label": f"{state_name} 2024-12 month count",
+            "ledger_geography_name": state_name,
+            "ledger_layout_groupby_value_label": state_name,
+        },
         hierarchy=CalibrationHierarchy(
             provider=HierarchyNode(id="cms_medicaid", label="CMS · Medicaid / CHIP"),
             category=HierarchyCategory(
@@ -994,8 +1001,15 @@ class TestReviewedSubstitutionRegister:
                 value_label="Total Medicaid enrollment",
             ),
         )
+        # The metadata names Rhode Island too, and California nowhere.
+        assert spec.metadata["ledger_geography_name"] == "Rhode Island"
+        assert spec.metadata["ledger_layout_groupby_value_label"] == "Rhode Island"
+        assert "ledger_fact_label" not in spec.metadata
+        assert "ledger_cell_also_given_by" not in spec.metadata
+        assert not any("California" in value for value in spec.metadata.values())
         # The template is untouched.
         assert template.hierarchy.geography.label == "California"
+        assert template.metadata["ledger_geography_name"] == "California"
 
     def test_labelled_family_refuses_a_register_entry_with_no_state_name(
         self,
@@ -1026,6 +1040,29 @@ class TestReviewedSubstitutionRegister:
             if spec.metadata.get("medicaid_enrollment_substitution") == "true"
         ]
         assert spec.hierarchy is None
+        # A feed that names no state gives the clone no name either.
+        assert "ledger_geography_name" not in spec.metadata
+
+    def test_unnamed_entry_drops_the_template_states_name(self) -> None:
+        # Without a hierarchy an entry may have no name. The clone then carries
+        # none, rather than California's.
+        template = replace(
+            _labelled_state_spec("06", "California", 600.0), hierarchy=None
+        )
+        (entry,) = US_MEDICAID_ENROLLMENT_SUBSTITUTIONS
+
+        augmented, _ = apply_us_medicaid_enrollment_substitutions(
+            _medicaid_registry({}, extra_specs=(template,)),
+            substitutions=(replace(entry, state_name=" "),),
+        )
+
+        (spec,) = [
+            spec
+            for spec in augmented.specs
+            if spec.metadata.get("medicaid_enrollment_substitution") == "true"
+        ]
+        assert "ledger_geography_name" not in spec.metadata
+        assert "ledger_layout_groupby_value_label" not in spec.metadata
 
     def test_substitution_metadata_reaches_the_compiled_spec(self) -> None:
         # The substituted value ships as a first-class compiled target whose

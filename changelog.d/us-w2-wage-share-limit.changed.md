@@ -1,0 +1,1 @@
+Lower the US QBI check's minimum share of people with W-2 wages from their own business from 0.1% to 0.04%, in the base and the national release (#2247). The old minimum could refuse a build that matches its source. The check rejects a weighted share below 4 in 10,000 people. No imputed value changes.

@@ -723,6 +723,11 @@ metric_registry:
   metric: boolean_incidence
 - entity: person
   family: take_up
+  column: takes_up_part_d_lis_if_eligible
+  clone_index: 0
+  metric: boolean_incidence
+- entity: person
+  family: take_up
   column: takes_up_ssi_if_eligible
   clone_index: 0
   metric: boolean_incidence

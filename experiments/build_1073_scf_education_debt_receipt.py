@@ -49,6 +49,7 @@ import pandas as pd
 
 import microcosm.build.us_runtime.scf_education_debt as education_debt
 from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
+from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.scf_education_debt import (
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
@@ -214,6 +215,8 @@ _HOST_PERSON_COLUMNS = (
     "person_marital_unit_id",
     "age",
     "is_female",
+    "is_household_head",
+    US_UNMARRIED_PARTNER_FLAG,
     "PRDTRACE",
     "PRDTHSP",
     "A_MARITL",

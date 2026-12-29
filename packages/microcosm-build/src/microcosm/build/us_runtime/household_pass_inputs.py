@@ -26,7 +26,15 @@ reads, so the list adds, until nothing new appears:
   defines, which policyengine-core loads under a generated module name.
   policyengine-us 2.145.3 computes the charitable deduction's ceilings, the
   capital gains tax and the self-employed health insurance limit in such
-  helpers (``add(tax_unit, period, ["resolved_charitable_..."])``).
+  helpers (``add(tax_unit, period, ["resolved_charitable_..."])``);
+* every engine variable in a parameter list that a listed formula, or a helper
+  it calls, names by its path, with each such variable's own graph. From
+  policyengine-us 2.239.23 the choice to itemize compares Maryland's tax, whose
+  nonrefundable credits are the ones
+  ``gov.states.md.tax.income.credits.non_refundable`` lists; a helper reads
+  them from that list one by one. The rule takes every dated version of a
+  list, and does not follow a path step the formula computes
+  (``p.sources[state]``).
 
 A string that names a variable without reading it only adds a column to the
 digest, which can rerun a household but never reuses a wrong value.
@@ -217,8 +225,8 @@ def _code_names(code: types.CodeType) -> set[str]:
     return names
 
 
-def _helper_strings(definition) -> set[str]:
-    """Strings in the engine helpers the formulas call by name, recursively."""
+def _helpers(definition) -> set[types.FunctionType]:
+    """The engine helpers the formulas call by name, recursively."""
 
     pending = [
         getattr(formula, "__globals__", {}).get(name)
@@ -226,21 +234,48 @@ def _helper_strings(definition) -> set[str]:
         if getattr(formula, "__code__", None) is not None
         for name in _code_names(formula.__code__)
     ]
-    strings: set[str] = set()
-    seen: set[types.FunctionType] = set()
+    helpers: set[types.FunctionType] = set()
     while pending:
         helper = pending.pop()
         if (
             not isinstance(helper, types.FunctionType)
-            or helper in seen
+            or helper in helpers
             or not _in_engine_source(helper.__code__.co_filename)
         ):
             continue
-        seen.add(helper)
-        strings |= _code_strings(helper.__code__)
+        helpers.add(helper)
         pending.extend(
             helper.__globals__.get(name) for name in _code_names(helper.__code__)
         )
+    return helpers
+
+
+def _parameter_list_strings(definition, helpers, system) -> set[str]:
+    """Strings in the parameter lists the formulas and ``helpers`` name.
+
+    A path such as ``parameters(period).gov.states.md.tax``, whether written
+    whole or through local variables, leaves each of its steps among the
+    functions' attribute names. This walks the parameter tree down the
+    children with those names, so it can also take a list no one path spells,
+    which only adds columns.
+    """
+
+    steps: set[str] = set()
+    for function in (*definition.formulas.values(), *helpers):
+        code = getattr(function, "__code__", None)
+        if code is not None:
+            steps |= _code_names(code)
+    strings: set[str] = set()
+    pending = [system.parameters]
+    while pending:
+        node = pending.pop()
+        children = getattr(node, "children", None)
+        if children is not None:
+            pending.extend(children[step] for step in steps & children.keys())
+            continue
+        for dated in getattr(node, "values_list", ()):
+            if isinstance(dated.value, (list, tuple)):
+                strings |= {item for item in dated.value if isinstance(item, str)}
     return strings
 
 
@@ -254,10 +289,19 @@ def _extra_reads(definition, system) -> set[str]:
         )
         if value in system.variables
     }
+    helpers = _helpers(definition)
+    helper_strings = {
+        value for helper in helpers for value in _code_strings(helper.__code__)
+    }
     reads |= {
         value
-        for value in _helper_strings(definition)
+        for value in helper_strings
         if value in system.variables and value not in _BEHAVIORAL_RESPONSE_READS
+    }
+    reads |= {
+        value
+        for value in _parameter_list_strings(definition, helpers, system)
+        if value in system.variables
     }
     defined_for = getattr(definition, "defined_for", None)
     if defined_for is not None:

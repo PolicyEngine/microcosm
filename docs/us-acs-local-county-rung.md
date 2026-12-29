@@ -162,8 +162,9 @@ Such a row is refused as above. Minimum support gives every county's SOI rows
 support (below), and `tools/check_us_acs_county_agi_support.py` lists, before
 R2, the counties whose AGI row would still be empty. The County Files proof of
 concept (microcosm#1647) dropped such rows with `--county-drop-empty-soi-rows`.
-That flag is removed (microcosm#1661): calibrate, finalize and package refuse a
-run identity that records it, and the checkpoint must be materialized again.
+That flag is removed (microcosm#1661): calibrate, qa, finalize and package
+refuse a run identity that records it, and the checkpoint must be materialized
+again.
 
 Calibration writes schema-3 `county_reliability.json` and a flat
 `county_reliability.csv` next to its calibration outputs, and packaging

@@ -29,6 +29,9 @@ from hypothesis import strategies as st
 
 from microcosm.build.gates import GateResult
 from microcosm.build.us_runtime import spm_measurement_gate, stored_builds
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_METHOD,
+)
 from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     load_reviewed_fill_consumer_register,
     reviewed_fill_register_failures,
@@ -138,6 +141,12 @@ def _the_release_runs_the_reviewed_engine(monkeypatch):
         return module
 
     monkeypatch.setitem(globals(), "_load_tool_module", load_with_the_reviewed_engine)
+
+
+def _this_engine(module) -> dict[str, str]:
+    """The ``engine_versions`` that staging and materialize record here."""
+
+    return {"policyengine_us": module._installed_engine_version()}
 
 
 @pytest.fixture(autouse=True)
@@ -459,9 +468,33 @@ def _snap_qa_frame(*, households, spm_unit_columns, person_spines=None):
     )
 
 
+def _write_qa_receipts(module, args) -> None:
+    """Write what qa binds the calibrated H5 to: the run identity materialize
+    writes, added to one the test wrote, and calibrate's export and summary."""
+
+    checkpoint = args.checkpoint_dir
+    identity = {
+        **module._load_json(checkpoint / "run_identity.json"),
+        "staging_sha256": module._sha256(args.staging_h5),
+        "target_roles_sha256": "roles",
+        "engine_versions": _this_engine(module),
+    }
+    export = {
+        "run_identity_sha256": module._run_identity_digest(identity),
+        "out_h5_sha256": module._sha256(args.out_h5),
+        "weights_sha256": "weights",
+    }
+    for name, receipt in (
+        ("run_identity.json", identity),
+        ("consumer_export.json", export),
+        ("calibration_summary.json", {"weights_sha256": "weights"}),
+    ):
+        (checkpoint / name).write_text(json.dumps(receipt))
+
+
 def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frames=None):
-    """Write ``frame`` as the calibrated H5 and run do_qa on it under a fake
-    engine; return (calls, payload).
+    """Write ``frame`` as the calibrated H5, with its receipts, and run do_qa
+    on it under a fake engine; return (calls, payload).
 
     qa reads the file one household chunk at a time; the whole-frame load
     fails the test. ``engine_frames``, when given, receives each frame the
@@ -529,10 +562,104 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frame
         "_load_staging_frame",
         lambda *_a, **_k: pytest.fail("qa loaded the whole calibrated frame"),
     )
-    monkeypatch.setattr(module, "_sha256", lambda *_a, **_k: "artifact-sha")
-    args = SimpleNamespace(out_h5=out_h5, hh_chunk=hh_chunk, checkpoint_dir=tmp_path)
+    staging = tmp_path / "staging.h5"
+    staging.write_bytes(b"staging")
+    args = SimpleNamespace(
+        staging_h5=staging, out_h5=out_h5, hh_chunk=hh_chunk, checkpoint_dir=tmp_path
+    )
+    _write_qa_receipts(module, args)
     module.do_qa(args)
     return calls, json.loads((tmp_path / "spine_qa.json").read_text())
+
+
+def _no_run_identity(checkpoint: Path, out_h5: Path) -> str:
+    (checkpoint / "run_identity.json").unlink()
+    return "run --stage materialize first"
+
+
+def _rematerialized(checkpoint: Path, out_h5: Path) -> str:
+    # Materialize removes the calibrate stage's receipts, not the exported H5.
+    path = checkpoint / "run_identity.json"
+    identity = {**json.loads(path.read_text()), "target_roles_sha256": "new"}
+    path.write_text(json.dumps(identity))
+    (checkpoint / "consumer_export.json").unlink()
+    (checkpoint / "calibration_summary.json").unlink()
+    return "re-run --stage calibrate before --stage qa"
+
+
+def _an_earlier_materialization_s_export(checkpoint: Path, out_h5: Path) -> str:
+    path = checkpoint / "run_identity.json"
+    identity = {**json.loads(path.read_text()), "target_roles_sha256": "new"}
+    path.write_text(json.dumps(identity))
+    return "was written for another materialization"
+
+
+def _another_calibrated_file(checkpoint: Path, out_h5: Path) -> str:
+    out_h5.write_bytes(b"earlier")
+    return "is not the calibrated H5 this checkpoint's calibrate stage wrote"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _no_run_identity,
+        _rematerialized,
+        _an_earlier_materialization_s_export,
+        _another_calibrated_file,
+    ],
+)
+def test_do_qa_opens_only_the_file_this_checkpoint_s_calibrate_stage_wrote(
+    tmp_path, monkeypatch, spoil
+) -> None:
+    """The reports name the checkpoint's materialization, so qa refuses a
+    calibrated H5 its receipts don't bind to it, as finalize and package do."""
+
+    module = _load_tool_module()
+    args = SimpleNamespace(
+        staging_h5=tmp_path / "staging.h5",
+        out_h5=tmp_path / "calibrated.h5",
+        checkpoint_dir=tmp_path,
+    )
+    args.staging_h5.write_bytes(b"staging")
+    args.out_h5.write_bytes(b"calibrated")
+    _write_qa_receipts(module, args)
+    monkeypatch.setattr(
+        module,
+        "_open_calibrated_households",
+        lambda *_a, **_k: pytest.fail("qa opened the file"),
+    )
+    with pytest.raises(SystemExit, match=spoil(tmp_path, args.out_h5)):
+        module.do_qa(args)
+
+
+@requires_pytables
+def test_do_qa_reads_only_the_bytes_it_checked_against_the_receipts(
+    tmp_path, monkeypatch
+) -> None:
+    """A calibrated H5 replaced between qa's check and its read is refused
+    before any engine pass."""
+
+    module = _load_tool_module()
+    require_current = module._require_current_artifact
+
+    def checked_then_replaced(identity, **options) -> None:
+        require_current(identity, **options)
+        with options["out_h5"].open("ab") as file:
+            file.write(b"replaced")
+
+    monkeypatch.setattr(module, "_require_current_artifact", checked_then_replaced)
+    engine_frames: list = []
+    with pytest.raises(ValueError, match="is not the file the caller hashed"):
+        _run_snap_qa(
+            module,
+            _composition_qa_frame(),
+            tmp_path,
+            monkeypatch,
+            hh_chunk=6,
+            engine_frames=engine_frames,
+        )
+    assert engine_frames == []
+    assert not (tmp_path / "spine_qa.json").exists()
 
 
 @requires_pytables
@@ -860,7 +987,8 @@ def test_do_qa_writes_the_snap_composition_for_every_row_and_each_spine(
     assert report["enforced"] is False
     assert report["used_for_calibration"] is False
     assert report["issue"] == "microcosm#1712"
-    assert report["artifact_sha256"] == "artifact-sha"
+    artifact_sha = module._sha256(tmp_path / "calibrated.h5")
+    assert payload["artifact_sha256"] == report["artifact_sha256"] == artifact_sha
     assert payload["snap_reports"][module.QA_SNAP_COMPOSITION_FILENAME] == (
         module._sha256(path)
     )
@@ -895,7 +1023,7 @@ def test_do_qa_writes_the_snap_composition_for_every_row_and_each_spine(
     )
     assert fit["status"] == "available"
     assert fit["composition_status"] == "available"
-    assert fit["artifact_sha256"] == "artifact-sha"
+    assert fit["artifact_sha256"] == artifact_sha
     california, texas = fit["states"]
     assert california["households"]["final_estimate"] == 9.0
     # California receives on units 1 (donor, weight 1, $120) and 4 (ACS,
@@ -1359,12 +1487,21 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "acs_immigration_status_method",
         "acs_work_disability_inputs",
         "acs_local_ssi_medicaid_take_up",
+        "acs_dependent_income_set_to_answers",
         "acs_spm_unit_adult_nonrelatives",
         "acs_snap_receipt_anchor",
         "acs_household_vehicle_value_default",
     ):
         assert required in by_id, required
         assert by_id[required]["calibration_blocker"] is False
+    dependent = by_id["acs_dependent_income_set_to_answers"]
+    assert dependent["status"] == "reviewed_modeling_decision"
+    assert dependent["affected_spines"] == ["acs_2024_1yr"]
+    assert dependent["columns"] == list(module.ACS_LOCAL_DEPENDENT_INCOME_COLUMNS)
+    assert "short_term_capital_gains" in dependent["columns"]
+    assert "employment_income_before_lsr" not in dependent["columns"]
+    assert "dependents' capital gains are zero" in dependent["reason"]
+    assert "acs_local_dependent_income_signal" in dependent["treatment"]
     # microcosm#1023: adult nonrelatives' own SPM units are a reviewed method.
     spm_units = by_id["acs_spm_unit_adult_nonrelatives"]
     assert spm_units["status"] == "reviewed_modeling_decision"
@@ -1574,7 +1711,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         assert fragment in ssi["reason"]
     defaults = by_id["acs_take_up_engine_defaults"]["reason"]
     # microcosm#1720: ACA take-up left the engine defaults.
-    assert "(Early Head Start, CHIP and the rest)" in defaults
+    assert "(CHIP and the rest)" in defaults
+    # A dataset that does not store Early Head Start's flag pays none of it.
+    assert "without it pays no Early Head Start" in defaults
     assert "(acs_local_aca_take_up, microcosm#1720)" in defaults
     assert "ACA, Early Head Start" not in defaults
     assert by_id["acs_take_up_engine_defaults"]["treatment"] == (
@@ -1736,6 +1875,8 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "head_start",
         "lifeline",
         "medicaid",
+        "msp",
+        "part_d_lis",
         "school_meals",
         "snap",
         "state_benefits",
@@ -3293,6 +3434,259 @@ def test_income_transfer_consumers_refuse_a_staging_run_without_the_pass(summary
         module._require_local_income_transfer(summary)
 
 
+def _dependent_income_summary(**overrides) -> dict:
+    return {
+        "acs_local_dependent_income": {
+            "method": ACS_LOCAL_DEPENDENT_INCOME_METHOD,
+            "dependents_15_plus": 3,
+            "untouched_before_sha256": "a" * 64,
+            "untouched_after_sha256": "a" * 64,
+        },
+        "acs_local_dependent_income_gate": {
+            "name": "acs_local_dependent_income_signal",
+            "passed": True,
+            "failures": [],
+        },
+        **overrides,
+    }
+
+
+def _staging_dependent_income_summary(**overrides) -> dict:
+    """A current staging run through the ACS dependents' own answers."""
+
+    return {**_staging_income_summary(), **_dependent_income_summary(), **overrides}
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {},
+        _dependent_income_summary(acs_local_dependent_income=None),
+        _dependent_income_summary(acs_local_dependent_income={}),
+        _dependent_income_summary(acs_local_dependent_income_gate=None),
+        _dependent_income_summary(
+            acs_local_dependent_income_gate={"passed": False, "failures": ["x"]}
+        ),
+        _dependent_income_summary(acs_local_dependent_income_gate={"passed": "true"}),
+    ],
+    ids=[
+        "staging-before-the-step",
+        "no-receipt",
+        "empty-receipt",
+        "no-gate",
+        "failed-gate",
+        "truthy-gate",
+    ],
+)
+def test_consumers_refuse_a_staging_run_without_dependents_answers(summary) -> None:
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match="dependent income step.*Re-run"):
+        module._require_local_dependent_income(summary)
+
+
+@pytest.mark.parametrize("output", [None, {}, {"sha256": "b" * 64}])
+def test_a_summary_covers_only_the_staging_file_it_records(output) -> None:
+    module = _load_tool_module()
+    module._require_summary_of_staging({"output": {"sha256": "a" * 64}}, "a" * 64)
+    with pytest.raises(SystemExit, match="describes another file"):
+        module._require_summary_of_staging({"output": output}, "a" * 64)
+
+
+def _older_dependents_step(summary: dict) -> str:
+    summary["acs_local_dependent_income"]["method"] = "own_answers_v1"
+    return "no passing ACS dependent income step"
+
+
+def _another_staging_file(summary: dict) -> str:
+    summary["output"]["sha256"] = "b" * 64
+    return "describes another file"
+
+
+def _another_staging_engine(summary: dict) -> str:
+    summary["engine_versions"] = {"policyengine_us": "0.0.1"}
+    return "re-run staging on this engine"
+
+
+@pytest.mark.parametrize("stage", ["finalize", "package"])
+@pytest.mark.parametrize(
+    "spoil", [_older_dependents_step, _another_staging_file, _another_staging_engine]
+)
+def test_the_last_stages_refuse_staging_without_dependents_answers(
+    tmp_path, monkeypatch, stage, spoil
+) -> None:
+    """Both stages state that dependents hold their own answers, so a resumed
+    run can't reach them on staging that doesn't show it, or that another
+    policyengine-us made."""
+
+    module = _load_tool_module()
+    if stage == "finalize":
+        args = _finalize_args(module, tmp_path)
+        (args.checkpoint_dir / "run_identity.json").write_text(
+            json.dumps(
+                {
+                    "staging_sha256": module._sha256(args.staging_h5),
+                    "engine_versions": _this_engine(module),
+                }
+            )
+        )
+        monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+        run = module.do_finalize
+    else:
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report={"passed": True}
+        )
+        run = module.do_package
+    path = module._staging_summary_path(args)
+    summary = json.loads(path.read_text())
+    reason = spoil(summary)
+    path.write_text(json.dumps(summary))
+    with pytest.raises(SystemExit, match=reason):
+        run(args)
+
+
+def _no_dependents_step(summary: dict) -> str:
+    del summary["acs_local_dependent_income"]
+    return "no passing ACS dependent income step"
+
+
+@pytest.mark.parametrize("stage", ["calibrate", "export"])
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _no_dependents_step,
+        _older_dependents_step,
+        _another_staging_file,
+        _another_staging_engine,
+    ],
+)
+def test_calibrate_and_the_export_refuse_the_same_staging_before_reading_it(
+    tmp_path, monkeypatch, stage, spoil
+) -> None:
+    """Each stage judges the summary it loaded, so one written after the run
+    began can't stand in for the staging file's own."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    identity = {"staging_sha256": "a" * 64, "acs_local_take_up": _TAKE_UP_RECEIPT}
+    summary = _staging_spm_unit_summary(output={"sha256": "a" * 64})
+    reason = spoil(summary)
+    module._staging_summary_path(args).write_text(json.dumps(summary))
+    monkeypatch.setattr(module, "_verify_run_identity", lambda a: identity)
+    for name in ("load_lean_frame", "_open_staging_for_calibrated_write"):
+        monkeypatch.setattr(
+            module, name, lambda *a, **k: pytest.fail("the stage read its frame")
+        )
+    with pytest.raises(SystemExit, match=reason):
+        if stage == "calibrate":
+            module.do_calibrate(args)
+        else:
+            module._write_calibrated_artifact(
+                args, np.ones(1), identity, {}, code=_STARTED_CODE
+            )
+
+
+@pytest.mark.parametrize("spoil", [_no_dependents_step, _older_dependents_step])
+def test_materialize_refuses_staging_without_dependents_answers_before_hashing_it(
+    tmp_path, monkeypatch, spoil
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    summary = _staging_spm_unit_summary(
+        reviewed_engine_input_nulls=[{"entity": "person"}]
+    )
+    reason = spoil(summary)
+    (tmp_path / "staging.summary.json").write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: module.AdminSurface([], [], {}),
+    )
+    for name in ("population_ladder_input", "require_one_label_per_geography"):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    for name in ("_sha256", "_load_staging_frame"):
+        monkeypatch.setattr(
+            module, name, lambda *a, **k: pytest.fail("materialize read the staging H5")
+        )
+    with pytest.raises(SystemExit, match=reason):
+        module.do_materialize(args)
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+@pytest.mark.parametrize("stage", ["finalize", "package"])
+def test_the_last_stages_judge_the_summary_they_loaded(
+    tmp_path, monkeypatch, stage
+) -> None:
+    """The summary changes between a stage's read and its identity check. The
+    stage goes on to use the one it read, so that is the one refused."""
+
+    module = _load_tool_module()
+    if stage == "finalize":
+        args = _finalize_args(module, tmp_path)
+        (args.checkpoint_dir / "run_identity.json").write_text(
+            json.dumps(
+                {
+                    "staging_sha256": module._sha256(args.staging_h5),
+                    "engine_versions": _this_engine(module),
+                }
+            )
+        )
+        monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+        run = module.do_finalize
+    else:
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report={"passed": True}
+        )
+        run = module.do_package
+    path = module._staging_summary_path(args)
+    right = path.read_text()
+    summary = json.loads(right)
+    reason = _another_staging_file(summary)
+    path.write_text(json.dumps(summary))
+    verify = module._verify_run_identity
+
+    def replaced_then_verified(a):
+        path.write_text(right)
+        return verify(a)
+
+    monkeypatch.setattr(module, "_verify_run_identity", replaced_then_verified)
+    with pytest.raises(SystemExit, match=reason):
+        run(args)
+
+
+def test_materialize_refuses_a_summary_of_another_staging_file(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"older staging")
+    summary = _staging_spm_unit_summary(
+        reviewed_engine_input_nulls=[{"entity": "person"}],
+        engine_versions={"policyengine_us": module._installed_engine_version()},
+        output={"sha256": "a" * 64},
+    )
+    (tmp_path / "staging.summary.json").write_text(json.dumps(summary))
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: module.AdminSurface([], [], {}),
+    )
+    for name in (
+        "population_ladder_input",
+        "require_one_label_per_geography",
+        "acs_local_ssi_medicaid_take_up_targets",
+        "acs_local_aca_take_up_targets",
+        "acs_local_snap_take_up_targets",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        module, "_staging_rung", lambda *a, **k: pytest.fail("the frame was loaded")
+    )
+    with pytest.raises(SystemExit, match="describes another file"):
+        module.do_materialize(args)
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
 def test_income_transfer_consumers_accept_a_current_staging_run() -> None:
     module = _load_tool_module()
     summary = _staging_income_summary()
@@ -3335,7 +3729,7 @@ def _staged_ssi_criteria(acs_true_rows: int = 0) -> dict:
 def _staging_ssi_disability_summary(**overrides) -> dict:
     """A current staging run through the SSI disability criteria (microcosm#1022)."""
 
-    summary = _staging_income_summary(
+    summary = _staging_dependent_income_summary(
         acs_local_ssi_disability=_ssi_disability_receipt(),
         acs_local_ssi_disability_gate={
             "name": "acs_local_ssi_disability_signal",
@@ -3424,8 +3818,8 @@ def test_ssi_disability_criteria_are_never_default_filled() -> None:
 def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
     tmp_path, monkeypatch
 ) -> None:
-    """A staging run through the income transfer but without the SSI
-    disability stage is refused before the staging H5 is hashed or loaded."""
+    """A staging run through the income steps but without the SSI disability
+    stage is refused before the staging H5 is hashed or loaded."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
@@ -3434,7 +3828,7 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
-                **_staging_income_summary(),
+                **_staging_dependent_income_summary(),
             }
         )
     )
@@ -3479,7 +3873,7 @@ def test_calibrate_refuses_a_pre_ssi_disability_staging_before_solving(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_income_summary())
+        json.dumps(_staging_dependent_income_summary())
     )
     monkeypatch.setattr(
         module,
@@ -3501,7 +3895,7 @@ def test_consumer_export_refuses_a_pre_ssi_disability_staging_before_loading_it(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_income_summary())
+        json.dumps(_staging_dependent_income_summary())
     )
     monkeypatch.setattr(
         module,
@@ -3641,6 +4035,47 @@ def test_materialize_accepts_a_staging_run_on_its_own_engine() -> None:
     )
 
 
+@pytest.mark.parametrize("stage", ["calibrate", "qa", "finalize", "package"])
+@pytest.mark.parametrize("engine", [None, "0.0.1"], ids=["no-record", "another-engine"])
+def test_each_later_stage_refuses_a_checkpoint_of_another_engine(
+    tmp_path, monkeypatch, stage, engine
+) -> None:
+    """The target matrix and the take-up are answers of the engine materialize
+    ran on, so a stage resumed on another one stops before it reads them, and
+    so does one whose run identity records no engine."""
+
+    module = _load_tool_module()
+    args = _package_evidence_args(module, tmp_path, monkeypatch, hours_report=None)
+    identity_path = args.checkpoint_dir / "run_identity.json"
+    identity = json.loads(identity_path.read_text())
+    if engine is None:
+        del identity["engine_versions"]
+    else:
+        identity["engine_versions"] = {"policyengine_us": engine}
+    identity_path.write_text(json.dumps(identity))
+    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
+    for name in (
+        "load_checkpoint_surface",
+        "_recorded_take_up",
+        "_recorded_ssi_medicaid_take_up",
+        "_recorded_aca_take_up",
+        "_recorded_snap_take_up",
+        "_open_calibrated_households",
+        "_load_calibrated_columns",
+    ):
+        monkeypatch.setattr(
+            module, name, lambda *a, **k: pytest.fail("the stage read the checkpoint")
+        )
+    # Staging and materialize record the same engine, so another one's
+    # checkpoint starts again at staging.
+    first = "--stage materialize" if engine is None else "staging"
+    with pytest.raises(SystemExit, match=f"Re-run {first} on this engine") as refused:
+        getattr(module, f"do_{stage}")(args)
+    # The other way out: finish the checkpoint on the engine that made it.
+    way_out = "run the stage where policyengine-us 0.0.1 is installed"
+    assert (way_out in str(refused.value)) is (engine is not None)
+
+
 def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
     tmp_path, monkeypatch
 ) -> None:
@@ -3754,6 +4189,8 @@ def _staging_spm_unit_summary(**overrides) -> dict:
             "passed": True,
             "failures": [],
         },
+        # Every tool this module loads reports this engine.
+        engine_versions={"policyengine_us": _REVIEWED_ENGINE},
         transfer_coverage={"registered_inputs": pensions},
         orchestration={
             "provenance": {
@@ -3963,7 +4400,7 @@ def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) ->
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     for name in (
         "_recorded_ssi_medicaid_take_up",
@@ -3978,7 +4415,7 @@ def test_calibrated_writer_refuses_public_only_staging(tmp_path, monkeypatch) ->
     monkeypatch.setattr(
         module, "_open_staging_for_calibrated_write", lambda *a, **k: staging
     )
-    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "synthetic"}
+    identity = {"acs_local_take_up": _TAKE_UP_RECEIPT, "staging_sha256": "s"}
     with pytest.raises(SystemExit, match="taxable_federal_pension_income.*Rebuild"):
         module._write_calibrated_artifact(
             args, np.ones(1), identity, {}, code=_STARTED_CODE
@@ -4885,7 +5322,9 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
     monkeypatch.setattr(
         module,
         "_snap_fill_reviewed_income_nulls",
-        lambda path, *, dtypes: read.append((path, dtypes)) or ("s_corp_income",),
+        lambda path, *, dtypes, summary: (
+            read.append((path, dtypes, summary)) or ("s_corp_income",)
+        ),
     )
     calls = []
 
@@ -4901,14 +5340,17 @@ def test_a_joint_snap_donor_passes_the_registers_zero_filled_income_nulls(
             name="acs_local_snap_take_up_signal", passed=True
         ),
     )
+    engine = unused_take_up_engine_runs(module, tmp_path, hh_chunk=10)
+    engine.summary = {"checked": "by materialize"}
     with open_local_check_run(module, tmp_path):
-        module._with_local_snap_take_up(
-            frame,
-            seed=3,
-            targets=targets,
-            engine=unused_take_up_engine_runs(module, tmp_path, hh_chunk=10),
+        module._with_local_snap_take_up(frame, seed=3, targets=targets, engine=engine)
+    assert read == [
+        (
+            tmp_path / "unread-staging.summary.json",
+            person.dtypes.to_dict(),
+            {"checked": "by materialize"},
         )
-    assert read == [(tmp_path / "unread-staging.summary.json", person.dtypes.to_dict())]
+    ]
     assert str(read[0][1]["is_household_head"]) == "Int64"
     assert calls[0]["reviewed_income_nulls"] == ("s_corp_income",)
 
@@ -5012,6 +5454,13 @@ def test_the_snap_fill_lists_the_person_columns_the_register_fills_with_zero(
         "is_household_head",
         "rental_income",
         "s_corp_income",
+    )
+
+    # A summary the caller has already read is used instead of the file.
+    assert module._snap_fill_reviewed_income_nulls(
+        tmp_path / "no.summary.json", engine=Engine(), system=system, summary=stored
+    ) == module._snap_fill_reviewed_income_nulls(
+        summary, engine=Engine(), system=system
     )
 
     # The probe takes each column's own type. A nullable integer or float
@@ -5785,12 +6234,12 @@ def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
         "_verify_run_identity",
-        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+        lambda a: {"staging_sha256": "s", "acs_local_take_up": _TAKE_UP_RECEIPT},
     )
     monkeypatch.setattr(
         module,
@@ -5810,12 +6259,13 @@ def test_calibrate_refuses_a_checkpoint_without_the_aca_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
         "_verify_run_identity",
         lambda a: {
+            "staging_sha256": "s",
             "acs_local_take_up": _TAKE_UP_RECEIPT,
             "acs_local_ssi_medicaid_take_up": _ssi_medicaid_receipt(
                 module, args.checkpoint_dir
@@ -5842,12 +6292,13 @@ def test_calibrate_refuses_a_checkpoint_without_the_snap_assignment(
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
         "_verify_run_identity",
         lambda a: {
+            "staging_sha256": "s",
             "acs_local_take_up": _TAKE_UP_RECEIPT,
             "acs_local_ssi_medicaid_take_up": _ssi_medicaid_receipt(
                 module, args.checkpoint_dir
@@ -5871,7 +6322,7 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
     module = _load_tool_module()
     args = module._parse_args(_calibrate_argv(tmp_path))
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     monkeypatch.setattr(
         module,
@@ -5882,7 +6333,7 @@ def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignmen
         module._write_calibrated_artifact(
             args,
             np.ones(1),
-            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {"staging_sha256": "s", "acs_local_take_up": _TAKE_UP_RECEIPT},
             {},
             code=_STARTED_CODE,
         )
@@ -6360,10 +6811,18 @@ def _record_current_materialization(module, args, identity: dict) -> dict:
     identity: the staging summary, and any checkpoint files.
     """
 
+    identity["engine_versions"] = _this_engine(module)
     identity["acs_local_take_up"] = dict(_TAKE_UP_RECEIPT)
     summary = module._staging_summary_path(args)
     summary.parent.mkdir(parents=True, exist_ok=True)
-    summary.write_text(json.dumps(_staging_spm_unit_summary()))
+    summary.write_text(
+        json.dumps(
+            _staging_spm_unit_summary(
+                output={"sha256": identity.get("staging_sha256")},
+                engine_versions=_this_engine(module),
+            )
+        )
+    )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
     )
@@ -6400,6 +6859,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
                 # No criteria-positive ACS person: the SSI take-up release
                 # block lets the run through.
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_dependent_income_summary(),
+                "output": {"sha256": module._sha256(staging)},
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -6489,6 +6951,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
             "staging_sha256": module._sha256(staging),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -7072,7 +7535,12 @@ def _package_args_before_evidence(
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
-    summary: dict = {"acs_local_ssi_disability": _staged_ssi_criteria()}
+    summary: dict = {
+        "acs_local_ssi_disability": _staged_ssi_criteria(),
+        **_dependent_income_summary(),
+        "output": {"sha256": module._sha256(staging)},
+        "engine_versions": _this_engine(module),
+    }
     if max_households is not _UNSET:
         summary["orchestration"] = {
             "max_households": max_households,
@@ -7102,6 +7570,7 @@ def _package_args_before_evidence(
                 "staging_sha256": module._sha256(staging),
                 "population_cells_dropped": [],
                 "sampling": _FULL_RUNG,
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7171,6 +7640,9 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
             {
                 "orchestration": {"max_households": None},
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_dependent_income_summary(),
+                "output": {"sha256": module._sha256(staging)},
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7197,6 +7669,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
                 "staging_sha256": module._sha256(staging),
                 "population_cells_dropped": [],
                 "sampling": _FULL_RUNG,
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7686,6 +8159,9 @@ def _finalize_args(module, tmp_path: Path, *options: str):
                 # No criteria-positive ACS person, so the package stage's SSI
                 # take-up release block lets these runs through.
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_dependent_income_summary(),
+                "output": {"sha256": module._sha256(staging)},
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -7955,7 +8431,10 @@ def _patch_finalize_collaborators(
         monkeypatch.setattr(
             module,
             "_verify_run_identity",
-            lambda a: {"ladder_sha256": module._sha256(a.ladder)},
+            lambda a: {
+                "ladder_sha256": module._sha256(a.ladder),
+                "staging_sha256": module._sha256(a.staging_h5),
+            },
         )
 
 
@@ -8386,6 +8865,7 @@ def test_do_finalize_hard_fails_on_a_failed_ssi_medicaid_take_up_gate(
         "_verify_run_identity",
         lambda a: {
             "ladder_sha256": module._sha256(a.ladder),
+            "staging_sha256": module._sha256(a.staging_h5),
             "acs_local_ssi_medicaid_take_up": recorded,
         },
     )
@@ -9237,6 +9717,7 @@ def test_the_district_ess_gate_ships_in_both_manifests(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9289,6 +9770,7 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9372,6 +9854,7 @@ def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9448,6 +9931,7 @@ def test_package_names_the_checks_of_a_step_whose_results_never_arrived(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9513,6 +9997,7 @@ def test_each_checks_mode_through_finalize_and_package(
             "ladder_sha256": module._sha256(args.ladder),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9602,6 +10087,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
         "ladder_sha256": module._sha256(args.ladder),
         "population_cells_dropped": [],
         "sampling": _FULL_RUNG,
+        "engine_versions": _this_engine(module),
         "target_registry_sha256": module._sha256(ckpt / "target_registry.json"),
         "target_roles_sha256": module._sha256(ckpt / module.TARGET_ROLES_FILENAME),
         "target_matrix": {
@@ -9810,6 +10296,7 @@ def _package_args_with_hours(
             "staging_sha256": module._sha256(args.staging_h5),
             "population_cells_dropped": [],
             "sampling": _FULL_RUNG,
+            "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
             "plain_consumption": True,
@@ -9997,6 +10484,10 @@ def test_package_refuses_historical_staging_with_incomplete_work_experience(
     identity = json.loads(identity_path.read_text())
     identity["staging_sha256"] = module._sha256(args.staging_h5)
     identity_path.write_text(json.dumps(identity))
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary["output"] = {"sha256": identity["staging_sha256"]}
+    summary_path.write_text(json.dumps(summary))
     _refresh_package_evidence_bindings(module, args)
 
     with pytest.raises(
@@ -11132,6 +11623,8 @@ def test_do_finalize_hard_fails_on_an_engine_other_than_the_reviewed_one(
     none) block simulation readiness, even when the engine tier is skipped."""
 
     module = _load_tool_module()
+    # Set before the fixture, so staging and materialize ran on it too.
+    monkeypatch.setattr(module, "_installed_engine_version", lambda: engine_version)
     args = _finalize_args(module, tmp_path)
     fills = [_reviewed_fill("household", "household_vehicles_value")]
     for name in module.REVIEWED_FILL_MANIFESTS:
@@ -11139,7 +11632,6 @@ def test_do_finalize_hard_fails_on_an_engine_other_than_the_reviewed_one(
             json.dumps({"columns_filled": 1, "fills": fills})
         )
     _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
-    monkeypatch.setattr(module, "_installed_engine_version", lambda: engine_version)
     with pytest.raises(SystemExit):
         module.do_finalize(args)
     gate = json.loads(args.gate_report.read_text())["gates"][
@@ -11167,8 +11659,9 @@ def test_package_refuses_an_engine_other_than_the_reviewed_one(tmp_path, monkeyp
     so a finalize verdict from the reviewed engine cannot carry a later one."""
 
     module = _load_tool_module()
-    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    # Set before the fixture, so staging and materialize ran on it too.
     monkeypatch.setattr(module, "_installed_engine_version", lambda: "2.3.0")
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
     with pytest.raises(
         SystemExit, match="the release runs policyengine-us 2.3.0 but the register"
     ):
@@ -11464,7 +11957,7 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
     )
     args.checkpoint_dir.mkdir()
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
@@ -11672,7 +12165,7 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     )
     args.checkpoint_dir.mkdir()
     module._staging_summary_path(args).write_text(
-        json.dumps(_staging_spm_unit_summary())
+        json.dumps(_staging_spm_unit_summary(output={"sha256": "s"}))
     )
     identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
         module, args.checkpoint_dir
@@ -12454,6 +12947,7 @@ def _write_calibrated(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
@@ -12506,6 +13000,12 @@ def _write_calibrated(
         code = module._repo_code_identity(allow_dirty=True)
     # The run identity materialize records for this staging H5.
     identity = {"staging_sha256": module._sha256(args.staging_h5)}
+    path = module._staging_summary_path(args)
+    summary = {
+        **json.loads(path.read_text()),
+        "output": {"sha256": identity["staging_sha256"]},
+    }
+    path.write_text(json.dumps(summary))
     with open_local_check_run(module, tmp_path):
         module._write_calibrated_artifact(
             args, frame.weights_for("household").values.copy(), identity, {}, code=code
@@ -12887,9 +13387,10 @@ def test_the_gate_summary_keeps_its_keys_and_values(
     ``gate_summary.json``: finalize's, on a failed take-up check, and
     package's, on checks that all pass, equal the ones the tool wrote for the
     same inputs when its old runner decided them, key order included.
-    ``generated_at`` differs on every run. One sentence of the district ESS
-    limitation changed since: it named ``--district-ess-gate-blocking``, which
-    2.1 · 5 removed."""
+    ``generated_at`` differs on every run. The recorded ``gates`` stay as the
+    old runner wrote them. The limitations are text the tool states, so a
+    change to that text updates them in the record. One sentence of the district
+    ESS limitation named ``--district-ess-gate-blocking``, which 2.1 · 5 removed."""
 
     module = _load_tool_module()
     if step == "finalize":
@@ -14365,7 +14866,9 @@ def _run_materialize_for_outputs(
     fraction, workers, county, hh_chunk = (
         _MATERIALIZE_CONFIGURATIONS[configuration] if settings is None else settings
     )
-    module = _load_tool_module()
+    # Not _load_tool_module: a pool worker loads the tool afresh and compares the
+    # engine it finds installed with the one this process does.
+    module = load_tool_module()
     # Loading the tool puts tools/ on the import path.
     import build_us_fiscal_refresh_release as fiscal
 
@@ -14419,6 +14922,7 @@ def _run_materialize_for_outputs(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
@@ -14883,6 +15387,118 @@ def test_materialize_outputs_change_with_what_a_stand_in_is_handed(
         assert digests != recorded, kind
         changed[kind] = json.dumps(digests, sort_keys=True)
     assert len(set(changed.values())) == len(changed)
+
+
+@requires_pytables
+@pytest.mark.parametrize("configuration", ["f001", _COUNTY_CONFIGURATION])
+def test_materialize_fills_nulls_from_the_summary_it_checked(
+    configuration, monkeypatch, tmp_path
+) -> None:
+    """The take-up runs, the county AGI pass and the target matrix fill the
+    nulls the staging summary registered when materialize checked it.
+
+    Once checked, the summary is replaced by one that registers no null. Read
+    again from its path, it would refuse the first null.
+    """
+
+    from test_support.microcosm_build import us_pool_stand_ins as stand_ins
+
+    staging = stand_ins.write_staging(tmp_path / "staging", stand_ins.staging_frame())
+    summary_path = staging.with_suffix(".summary.json")
+
+    def prepare(module) -> None:
+        staging_rung = module._staging_rung
+
+        def replaced_then_loaded(*arguments, **options):
+            summary = json.loads(summary_path.read_text())
+            summary_path.write_text(
+                json.dumps({**summary, "reviewed_engine_input_nulls": []})
+            )
+            return staging_rung(*arguments, **options)
+
+        monkeypatch.setattr(module, "_staging_rung", replaced_then_loaded)
+
+    digests = _run_materialize_for_outputs(
+        monkeypatch, staging, tmp_path / "checkpoint", configuration, prepare=prepare
+    )
+    assert json.loads(summary_path.read_text())["reviewed_engine_input_nulls"] == []
+    assert digests == _MATERIALIZE_OUTPUT_DIGESTS[configuration]
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    ("runs", "worker"),
+    [
+        ("_TakeUpEngineRuns", "_StagingBatchWorker"),
+        ("prepare_materialize_chunks", "_LocalMaterializeWorker"),
+    ],
+)
+def test_materialize_refuses_an_engine_replaced_and_put_back_while_it_ran(
+    runs, worker, materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """Another policyengine-us is installed when the take-up runs, or the
+    chunks, are prepared, and the first one is put back once their first worker
+    is made. The stage finds the same version when it starts and ends, so only
+    a worker told the version of the start can refuse. The staging check is
+    given that version too."""
+
+    installed = ["2.0.0"]
+    staging_checked = []
+
+    def prepare(module) -> None:
+        prepare_runs = getattr(module, runs)
+
+        def replaced_then_prepared(*arguments, **options):
+            installed[0] = "2.0.1"
+            return prepare_runs(*arguments, **options)
+
+        class _PutBackOnceMade(getattr(module, worker)):
+            def __init__(self, *arguments) -> None:
+                try:
+                    super().__init__(*arguments)
+                finally:
+                    installed[0] = "2.0.0"
+
+        monkeypatch.setattr(module, runs, replaced_then_prepared)
+        monkeypatch.setattr(module, worker, _PutBackOnceMade)
+        monkeypatch.setattr(module, "_installed_engine_version", lambda: installed[0])
+        monkeypatch.setattr(
+            module,
+            "_require_staging_engine",
+            lambda _summary, *, installed: staging_checked.append(installed),
+        )
+
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(RuntimeError, match="changed from 2.0.0 to 2.0.1 while"):
+        _run_materialize_for_outputs(
+            monkeypatch, materialize_staging, checkpoint, "f001", prepare=prepare
+        )
+    assert installed == staging_checked == ["2.0.0"]
+    assert not (checkpoint / "run_identity.json").exists()
+
+
+@requires_pytables
+def test_materialize_hands_its_pool_workers_the_engine_it_started_on(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """This process finds one version whenever it looks, and the pool's workers
+    find the one installed here, so the first take-up pool stops the stage."""
+
+    def prepare(module) -> None:
+        monkeypatch.setattr(module, "_installed_engine_version", lambda: "0.0.1")
+
+    checkpoint = tmp_path / "checkpoint"
+    with pytest.raises(
+        RuntimeError, match="A worker failed while starting: .*changed from 0.0.1 to"
+    ):
+        _run_materialize_for_outputs(
+            monkeypatch,
+            materialize_staging,
+            checkpoint,
+            "f001-2-workers",
+            prepare=prepare,
+        )
+    assert not (checkpoint / "run_identity.json").exists()
 
 
 class _StoppedAfterTakeUpError(Exception):

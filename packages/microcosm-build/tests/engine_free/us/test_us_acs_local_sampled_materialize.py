@@ -298,6 +298,7 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [],
+                "output": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
                 "transfer_coverage": {"registered_inputs": pensions},
                 "orchestration": {
                     "provenance": {
@@ -466,12 +467,13 @@ def _run_materialize(
         "_require_local_immigration",
         "_require_local_work_disability",
         "_require_local_income_transfer",
+        "_require_local_dependent_income",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
         "_require_staging_engine",
     ):
-        monkeypatch.setattr(module, check, lambda *_a: None)
+        monkeypatch.setattr(module, check, lambda *_a, **_k: None)
     # microcosm#1720: materialize compiles the feed once for both take-up
     # stages, and the invented feed is not a ledger feed.
     monkeypatch.setattr(

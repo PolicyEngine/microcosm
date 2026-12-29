@@ -1,0 +1,1 @@
+The US builds now split a tax unit's Schedule D capital gain distributions among its members by each person's own positive long-term gain. Before, the first person listed held all of them, with or without a gain.

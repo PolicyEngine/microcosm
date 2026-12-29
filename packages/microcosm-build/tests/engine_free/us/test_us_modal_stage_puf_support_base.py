@@ -713,7 +713,7 @@ def test_an_option_that_maps_to_an_owned_flag_is_refused(monkeypatch, flag) -> N
     # A registry mistake: an allowlisted option for a flag the builder sets
     # would pass it twice, and one for a withheld flag would open an escape
     # hatch (--base-h5, --allow-geography-ladder-gate-failures, ...). The
-    # plan is refused, and so is the argv, for every one of the 30 flags.
+    # plan is refused, and so is the argv, for every one of the 31 flags.
     rogue = dataclasses.replace(BASE, options={"x": plan_lib.OptionFlag(flag, str)})
     monkeypatch.setitem(plan_lib.TOOLS, BASE.name, rogue)
     with pytest.raises(plan_lib.PlanError, match=f"runner-owned flag {flag}"):
@@ -762,7 +762,7 @@ def test_an_abbreviation_of_a_withheld_flag_is_refused(monkeypatch, flag) -> Non
 
 
 def _owned_flag_parser():
-    """An argparse parser with the base's 30 owned flags, as the tool's own
+    """An argparse parser with the base's 31 owned flags, as the tool's own
     (4b57d15a2 ``_parse_args``: ``argparse.ArgumentParser()``, so
     ``allow_abbrev`` is on). Each flag takes an optional value, so a bool
     flag and a valued one both parse."""
@@ -840,16 +840,19 @@ def test_the_owned_flags_are_exactly_the_tool_s_flags() -> None:
         plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
         & plan_lib.PUF_SUPPORT_BASE_BUILDER_FLAGS
     )
-    assert len(_OWNED) == 30
+    assert len(_OWNED) == 31
     assert BASE.owned_flags == _OWNED
     assert plan_lib.TOOLS[BASE.name].owned_flags == _OWNED
     assert _tool_flags(BASE_TOOL.read_text()) == _OWNED
 
 
 def test_the_owned_flags_are_the_pinned_tool_s_flags(pinned_source: str) -> None:
-    # The location flags (#696) and --checks arrived after the pinned commit,
-    # and the plan withholds them.
-    later = plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS | {"--checks"}
+    # The pinned tool predates the location flags, gains level and --checks.
+    later = (
+        plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS
+        | plan_lib.PUF_SUPPORT_BASE_GAINS_FLAGS
+        | {"--checks"}
+    )
     assert later <= plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
     assert not _tool_flags(pinned_source) & later
     assert _tool_flags(pinned_source) | later == _OWNED == BASE.owned_flags
@@ -2754,6 +2757,7 @@ def test_base_gains_level_is_optional_and_restricted(name: str, level: str) -> N
     assert "--puf-gains-level" not in plan_lib.planned_argv(plan_lib.parse_plan(data))
     data["options"] = {"puf_gains_level": level}
     argv = plan_lib.planned_argv(plan_lib.parse_plan(data))
+    assert argv.count("--puf-gains-level") == 1
     assert _option(argv, "--puf-gains-level") == level
     data["options"]["puf_gains_level"] = "other"
     with pytest.raises(plan_lib.PlanError, match="puf_gains_level"):

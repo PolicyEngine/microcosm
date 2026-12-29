@@ -5,7 +5,8 @@ read, the variable itself included, with the table it is stored in and the
 value an absent column reads as: the engine's static dependency graph, plus
 the reads that graph does not follow (names in strings, such as a branch
 simulation's ``calculate("income_tax")``, ``get_holder("has_itin")`` and
-``all_of_variables([...])``, and ``defined_for`` state flags).
+``all_of_variables([...])``, names in the parameter lists the formulas and
+their helpers read, and ``defined_for`` state flags).
 ``microcosm.build.household_pass_reuse`` digests these columns per household
 to decide which households a later pass can take from an earlier one.
 ``engine_workflow/us/test_us_post_calibration_take_up_inputs.py`` checks the
@@ -113,6 +114,18 @@ def test_pass_inputs_add_the_reads_the_static_graph_does_not_follow(
         "refundable_payroll_tax_credit",
     ):
         assert name in medicaid_listed, name
+    # Policyengine-us 2.239.23 compares Maryland's tax to choose whether to
+    # itemize. A helper reads Maryland's nonrefundable credits from the
+    # parameter gov.states.md.tax.income.credits.non_refundable, so no formula
+    # and no helper names them.
+    for name in (
+        "md_cdcc",
+        "md_non_refundable_eitc",
+        "md_poverty_line_credit",
+        "md_senior_tax_credit",
+    ):
+        assert name in ssi_added, name
+        assert name in medicaid_added, name
 
 
 def test_only_plain_inputs_with_neutral_defaults_read_as_absent(

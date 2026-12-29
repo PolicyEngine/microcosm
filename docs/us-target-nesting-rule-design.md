@@ -83,7 +83,9 @@ registry of the pinned feed. **(measured)**
 | ACA, SSI by state, state income tax | state | No national row of the same role | none | Nothing to nest |
 | ACS district age and households | district | Not in the fit (microcosm#1731) | none | Decision 7 |
 
-CHIP has 31 state rows because a reviewed rule drops the 20 M-CHIP states.
+CHIP had 31 state rows when these sums were measured, because a reviewed rule
+drops the M-CHIP states, 20 of them then. Oregon is the 21st from
+policyengine-us 2.239.23, so 30 states bind a CHIP row now.
 TANF has 29 state rows in the compiled registry.
 
 ## 4. The nine decisions

@@ -875,6 +875,16 @@ def _normalise_transfer_execution(
         if schedule_base.get(key) == value:
             schedule_override.pop(key)
 
+    # Always active: it acts only on covered cells a transfer actually fills.
+    under_15_income = deepcopy(
+        dict(
+            _mapping_like(
+                post_transfer["under_15_income"],
+                "under-15 income post-transfer contract",
+            )
+        )
+    )
+    under_15_income.pop("enabled")
     adult_care = deepcopy(
         dict(
             _mapping_like(
@@ -932,6 +942,10 @@ def _normalise_transfer_execution(
         "housing_mandatory": "acs_person_housing_required",
     }
     result["post_transfer_features"] = {
+        "under_15_income": {
+            "activation": {"all_targets": []},
+            "contract": under_15_income,
+        },
         "adult_care": {
             "activation": {
                 "all_targets": [
@@ -2201,7 +2215,10 @@ def _assert_invariants(
     # authored primary output, one compiled output, one retirement input
     # and one optional-absence receipt (microcosm#2173). The humanitarian
     # immigration statuses add six producer inputs (microcosm#767).
-    expected_graph_counts = (2775, 94, 231, 36, 0, 216)
+    # The 19 late transfers read the survey's own rent report, RNT_VAL, where
+    # they read rental_income (microcosm#2254). That is no output of
+    # primary_puf_qrf, so each drops its second row for the column (-19 inputs).
+    expected_graph_counts = (2756, 94, 231, 36, 0, 216)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

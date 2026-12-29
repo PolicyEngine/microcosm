@@ -237,6 +237,23 @@ def test_engine_inputs_use_the_reported_social_security_names(
 # --- Functions that read a US release file ------------------------------------
 
 
+@pytest.mark.parametrize("names", ["build", "stored"])
+def test_release_readers_keep_draw_rules_and_amounts(tmp_path, names):
+    from microcosm.build.us_runtime import h5_io
+
+    builder = _load_tool("build_us_fiscal_refresh_release")
+    path = _write_table_layout(tmp_path / "release.h5", names)
+    rules = {
+        h5_io.SCF_EDUCATION_DEBT_RULE_ATTR: "debt rule",
+        h5_io.SIPP_VEHICLE_RULE_ATTR: "vehicle rule",
+    }
+    builder._write_release_reference_person_rules(path, rules)
+    for read in (builder._load_frame, h5_io.load_legacy_calibrated_us_h5):
+        loaded = read(path)
+        _assert_build_names(loaded.table("person"))
+        assert h5_io.reference_person_rule_attributes(loaded) == rules
+
+
 def _read_national_load_frame(path: Path) -> pd.DataFrame:
     builder = _load_tool("build_us_fiscal_refresh_release")
     return builder._load_frame(path).table("person")

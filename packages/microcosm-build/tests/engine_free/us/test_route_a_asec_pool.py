@@ -514,6 +514,20 @@ def test_the_base_tool_accepts_the_driver_s_block_v1_command(tmp_path: Path) -> 
     assert not args.assign_congressional_districts
 
 
+@pytest.mark.parametrize("level", ["rest_of_tax_file", "whole_tax_file"])
+def test_a_named_gains_level_adds_only_its_flag_to_the_base_command(
+    tmp_path: Path, level: str
+) -> None:
+    builder = _load_builder()
+    default = _driver_base_argv(tmp_path)
+    assert "--puf-gains-level" not in default
+    assert builder._parse_args(default[3:]).puf_gains_level == "rest_of_tax_file"
+    argv = _driver_base_argv(tmp_path, {"PUF_GAINS_LEVEL": level})
+    assert _without(argv, {"--puf-gains-level": 1}) == default
+    assert argv.count("--puf-gains-level") == 1
+    assert builder._parse_args(argv[3:]).puf_gains_level == level
+
+
 def test_the_driver_s_block_v1_base_command_is_the_block_v1_registration_s(
     tmp_path: Path,
 ) -> None:
@@ -2393,6 +2407,7 @@ def test_the_argv_builder_maps_any_pool_year_for_year(
     }
     plan = SimpleNamespace(
         stage="all",
+        options={},
         inputs={
             role: SimpleNamespace(sha256=digest) for role, digest in digests.items()
         },

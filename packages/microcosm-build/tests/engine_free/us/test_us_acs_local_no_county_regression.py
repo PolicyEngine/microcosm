@@ -7,6 +7,7 @@ neither the old builder nor git is needed to run the regression.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from types import SimpleNamespace
 
@@ -372,6 +373,7 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_local_immigration", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_work_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_income_transfer", lambda *_: None)
+    monkeypatch.setattr(module, "_require_local_dependent_income", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)
@@ -450,7 +452,9 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "write_lean_checkpoint", checkpoint)
     for filename in ("staging.h5", "feed.json", "ladder.npz"):
         (tmp_path / filename).write_bytes(b"fixture")
-    (tmp_path / "staging.summary.json").write_text("{}")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+    )
     args = module._parse_args(
         [
             "--stage",

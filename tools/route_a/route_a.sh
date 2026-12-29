@@ -106,6 +106,12 @@ case "$ROUTE_A_STAGING" in 0|1) ;; *) echo "ROUTE_A_STAGING must be 0 or 1" >&2;
 : "${ROUTE_A_CERTIFY=0}"
 [ "$CERTIFY_FLAG" = 1 ] && ROUTE_A_CERTIFY=1
 case "$ROUTE_A_CERTIFY" in 0|1) ;; *) echo "ROUTE_A_CERTIFY must be 0 or 1" >&2; exit 64 ;; esac
+# 1 makes a run that certifies treat an accepted release as a rerun that only
+# builds does: it verifies the release's inputs again, and stops unless the
+# dense and sparse builds ran with this run's commands and inputs. With 0,
+# changing the sparse settings rebuilds the sparse release.
+: "${RELEASE_MUST_MATCH:=0}"
+case "$RELEASE_MUST_MATCH" in 0|1) ;; *) echo "RELEASE_MUST_MATCH must be 0 or 1" >&2; exit 64 ;; esac
 # The tier certification chooses (microcosm#1585 item 11): certified, into the
 # national release, or evidence, into the evidence release, with the per-run
 # owners file ROUTE_A_EVIDENCE_FAILURE_OWNERS (an absolute path) checked ahead
@@ -163,7 +169,14 @@ if [ "$MODE" = sample ]; then
   [ -z "${BASE_FROM_RUN:-}" ] || { echo "BASE_FROM_RUN does not combine with --sample, which draws its base from SAMPLE_BASE_H5" >&2; exit 64; }
   ROUTE_A_STAGING=0
 fi
+for folder in RUN_ROOT BASE_FROM_RUN; do
+  case "${!folder:-}" in *$'\n'*) echo "$folder may not hold a line break" >&2; exit 64 ;; esac
+done
 mkdir -p "$RUN_ROOT"
+# From here on each folder has one name, however it was spelled (a doubled
+# slash, a link, another letter case): supervisor_running looks for the run
+# folder by its name. /bin/pwd, since bash 3.2's own keeps the letter case.
+RUN_ROOT=$(cd -- "$RUN_ROOT" && /bin/pwd -P) || { echo "cannot read RUN_ROOT" >&2; exit 64; }
 LOG=$RUN_ROOT/route_a.log
 : "${COMMIT:=}" "${REQUIRE_ON_MAIN:=1}" "${REQUIRE_SPM_ROLE:=1}" "${PREFLIGHT_COMMIT:=}"
 : "${PREFLIGHT_NEW_LINEAGE_ARGS:=}" "${EARLY_START_AFTER_HEAVY:=0}" "${PRUNE_BASE_CHECKPOINTS:=0}"
@@ -205,6 +218,7 @@ if [ -n "${BASE_FROM_RUN:-}" ]; then
   case "$BASE_FROM_RUN" in /*) ;; *) echo "BASE_FROM_RUN must be an absolute path" >&2; exit 64 ;; esac
   [ -f "$BASE_FROM_RUN/base-sup/ACCEPTED" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no accepted base (base-sup/ACCEPTED)" >&2; exit 64; }
   [ -f "$BASE_FROM_RUN/base.sha256" ] || { echo "BASE_FROM_RUN $BASE_FROM_RUN has no base.sha256" >&2; exit 64; }
+  BASE_FROM_RUN=$(cd -- "$BASE_FROM_RUN" && /bin/pwd -P) || { echo "cannot read BASE_FROM_RUN" >&2; exit 64; }
   # The mode the base's checks ran in: the value of the last --checks in the
   # base command its supervisor recorded in COMMAND.json, as argparse reads it,
   # or enforce when the command has none. The command may start with a
@@ -276,7 +290,7 @@ case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2;
 # read in its plain form, so 10 and 10.0 are the same weight cap. --sample makes no sparse build, and --probe reads the
 # accepted one, so neither needs the count.
 for retired in SPARSE_CUT_FROM_RUN SPARSE_CUT_HOUSEHOLDS SPARSE_CUT_MAX_WEIGHT_RATIO \
-    SPARSE_CUT_TARGET_LOSS_MULTIPLIERS SPARSE_CUT_RUN_ROOT; do
+    SPARSE_CUT_TARGET_LOSS_MULTIPLIERS SPARSE_CUT_RUN_ROOT SPARSE_CUT_FENCE_SSI_ADULT_BANDS; do
   if [ -n "${!retired:-}" ]; then
     echo "$retired is retired with tools/route_a/sparse_cut.sh: every run that builds makes its sparse build after the dense one. Set SPARSE_HOUSEHOLDS, SPARSE_MAX_WEIGHT_RATIO or SPARSE_TARGET_LOSS_MULTIPLIERS instead, and remove $retired from $ROUTE_A_ENV or the environment" >&2
     exit 64
@@ -389,6 +403,16 @@ case "$LOCATION_RULE" in
   legacy|block_v1) ;;
   *) echo "LOCATION_RULE must be legacy or block_v1" >&2; exit 64 ;;
 esac
+# The returns whose capital gains the base's ordinary PUF copies stand for
+# (docs/us-puf-donor-aging.md). rest_of_tax_file counts the returns that the
+# capital gains tail copies once; whole_tax_file counts them twice, as bases
+# did before that step. Empty, the default, passes nothing, so the base tool's
+# own default stands and a commit from before the step stays free of a blocker.
+: "${PUF_GAINS_LEVEL:=}"
+case "$PUF_GAINS_LEVEL" in
+  ""|rest_of_tax_file|whole_tax_file) ;;
+  *) echo "PUF_GAINS_LEVEL must be empty, rest_of_tax_file or whole_tax_file" >&2; exit 64 ;;
+esac
 # The release reads these two from its environment. Export a settings-file
 # value so the stages see what --resolve checked.
 [ -z "${MICROCOSM_TELEMETRY_REQUIRED+set}" ] || export MICROCOSM_TELEMETRY_REQUIRED
@@ -471,6 +495,7 @@ BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-s
 # block_v1 passes two more flags. Checking them only then keeps a legacy build
 # of a commit from before #1047 free of a blocker.
 [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
+[ -n "$PUF_GAINS_LEVEL" ] && BASE_FLAGS="$BASE_FLAGS --puf-gains-level"
 # --checks is required of the base and release tools whatever ROUTE_A_CHECKS
 # is: the build commit's own tools/route_a runs its build, so its tools are
 # always ones that declare it.
@@ -975,6 +1000,25 @@ base_location_args() {
   fi
 }
 
+# Stops the run unless the base it would keep was built with this run's
+# PUF_GAINS_LEVEL: a base's name and commit don't tell the levels apart, so the
+# release would read the other one without a word. The Modal hand-off
+# records the effective level in the stage context instead of COMMAND.json.
+refuse_other_gains_level() {
+  local kept='' requested=$PUF_GAINS_LEVEL context=$RUN/base-sup/modal-stage_run_context.json
+  if [ -f "$RUN/base-sup/COMMAND.json" ]; then
+    kept=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; f="--puf-gains-level"; print(a[a.index(f)+1] if f in a else "")' "$RUN/base-sup/COMMAND.json") \
+      || fail "cannot read the base's command in $RUN/base-sup/COMMAND.json"
+  elif [ -f "$context" ]; then
+    kept=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["run_config"].get("puf_gains_level", ""))' "$context") \
+      || fail "cannot read the Modal base's run config in $context"
+    # The context records the effective setting even when the plan omitted it.
+    if [ -n "$kept" ]; then : "${requested:=rest_of_tax_file}"; fi
+  fi
+  [ "$kept" = "$requested" ] \
+    || fail "the base in $RUN was built with PUF_GAINS_LEVEL=${kept:-(empty)}, not ${PUF_GAINS_LEVEL:-(empty)}: build this one in another run root (RUN_ROOT), or restore the setting"
+}
+
 # A new build's ID, in the release tool's default shape:
 # populace-us-2024-[sample-]<base digest>-<commit>-<UTC time>. The release
 # requires "-sample-" in the ID of a build with --sample-receipt and refuses it
@@ -1151,9 +1195,43 @@ with open(recorded, encoding="utf-8") as handle:
 EOF
 }
 
-# 0 when the accepted release ran exactly the given release command.
-release_ran() {  # the release argv
-  stage_ran release "$@"
+# 0 when the release that the stage records ran the given release
+# command; otherwise 1, and it prints the arguments that differ. Two paths that
+# lead to one file are the same argument. With RELEASE_MUST_MATCH=1 only what
+# changes the build counts: the release tool's own arguments, without
+# --no-staging. So a finished release can still be certified with staging
+# switched off, or after the token helper or the checkout moved.
+release_ran() {  # $1 = release or sparse-release, then the release argv
+  local stage=$1
+  shift
+  "$PY" - "${RELEASE_MUST_MATCH-0}" "$RUN/$stage-sup/COMMAND.json" "$@" <<'EOF'
+import difflib
+import json
+import os
+import sys
+
+must_match, recorded, *argv = sys.argv[1:]
+tool = "tools/build_us_fiscal_refresh_release.py"
+
+
+def compared(argv):
+    start = argv.index(tool) if tool in argv else 0
+    launcher, words = argv[:start], argv[start:]
+    if must_match == "1":
+        launcher, words = [], [word for word in words if word != "--no-staging"]
+    files = [os.path.realpath(word) if word.startswith("/") else word for word in words]
+    return launcher + words, launcher + files
+
+
+with open(recorded, encoding="utf-8") as handle:
+    ran, ran_as = compared(json.load(handle)["argv"])
+now, now_as = compared(argv)
+matcher = difflib.SequenceMatcher(None, ran_as, now_as, autojunk=False)
+for change, i, j, k, m in matcher.get_opcodes():
+    if change != "equal":
+        print(*(f"< {word}" for word in ran[i:j]), *(f"> {word}" for word in now[k:m]), sep="\n")
+sys.exit(ran_as != now_as)
+EOF
 }
 
 # The digest of what the release reads by path, beside its command: the
@@ -1169,6 +1247,46 @@ release_inputs_key() {
     input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
     printf 'export_input_mass_reference|%s\n' "$EXPORT_MASS_REF_SHA"
   } | openssl dgst -sha256 -r | cut -c1-64
+}
+
+# Stops the run unless release $RID, which it would keep, was started with this
+# run's command and inputs: kept with others, it would pass for this run's
+# without a word (review of #1681). A sample rerun builds again in a sample run
+# directory of its own, since --rebuild is a mode of its own.
+refuse_other_release() {
+  local REBUILD_ADVICE inputs_now differs arm=${1:-dense} stage=release
+  if [ "$arm" = sparse ]; then
+    stage=sparse-release
+    local RID=$2 REL_CKPT=$RUN/sparse-$SPARSE_HOUSEHOLDS-checkpoints
+    local REL_OUT=$RUN/sparse-$SPARSE_HOUSEHOLDS-out/$RID
+  fi
+  if [ "$MODE" = sample ]; then
+    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+  elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
+    REBUILD_ADVICE="build with these in another run root (RUN_ROOT)"
+    # With 0 the driver goes by sparse-release.settings alone, so it builds the
+    # sparse build again only where that file names other settings than these.
+    [ "$arm" != sparse ] || sparse_release_built_from_these || REBUILD_ADVICE="set RELEASE_MUST_MATCH=0 to build only the sparse build again with these, $REBUILD_ADVICE"
+  else
+    REBUILD_ADVICE="rerun with --rebuild to build again with these"
+  fi
+  release_command "$arm"
+  if ! differs=$(release_ran "$stage" "${RELEASE_ARGV[@]}"); then
+    if [ "$RELEASE_MUST_MATCH" = 1 ]; then
+      log "the arguments that differ, < build $RID's and > this run's:"
+      printf '%s\n' "$differs" | tee -a "$LOG"
+    fi
+    fail "build $RID was started with other release settings than this run's (its command is in $RUN/$stage-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
+  fi
+  if [ -f "$RUN/$stage-inputs.key" ]; then
+    inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
+    [ "$inputs_now" = "$(cat "$RUN/$stage-inputs.key")" ] \
+      || fail "build $RID was started with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
+  elif [ "$RELEASE_MUST_MATCH" = 1 ]; then
+    fail "build $RID cannot be compared with this run's release inputs, since $RUN/$stage-inputs.key is missing: $REBUILD_ADVICE, or restore it"
+  else
+    log "release inputs not compared: $RUN/$stage-inputs.key predates this driver"
+  fi
 }
 
 # The probe's arguments, one per line, from the build record: the export,
@@ -1258,13 +1376,19 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
   mkdir "$LOCK" || { echo "cannot take $LOCK" >&2; exit 75; }
 fi
-echo $$ > "$LOCK/pid"
+# Two starts at once can each find no live driver in the lock and take it. A
+# start never writes its pid over another's, and the one whose pid is there a
+# second later holds the lock.
+( set -C; echo $$ > "$LOCK/pid" ) 2>/dev/null || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
+sleep 1
+[ "$(cat "$LOCK/pid" 2>/dev/null)" = $$ ] || { echo "another route_a.sh took $LOCK" >&2; exit 75; }
 trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT
 rm -f "$RUN_ROOT/ROUTE_A_FAILED"
 # A sample run's hand-over holds only for the run that wrote it.
 [ "$MODE" = sample ] && rm -f "$RUN_ROOT/ROUTE_A_SAMPLED.json"
 
 log "route A driver start (pid $$)"
+log "settings: $ROUTE_A_ENV"
 if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
   log "--sample: draws no sample; builds the release without staging on the sample another run drew ($SAMPLE_FRACTION of $SAMPLE_BASE_H5, seed $SAMPLE_SEED), whose receipt is $SAMPLE_DRAWN_RECEIPT; every stage is stopped at the memory budget"
 elif [ "$MODE" = sample ]; then
@@ -1277,11 +1401,10 @@ PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}
 refuse_bad_release_args
 # Certifying an accepted build reads none of the raw inputs, which the build
 # verified when it ran, so they are not hashed again (microcosm#1585 item 11,
-# PR 4a): once both the dense and the sparse build are accepted. A sparse
-# release such a run builds again, for other sparse settings, hashes them
-# first.
+# PR 4a). RELEASE_MUST_MATCH=1 compares the release's inputs by their pins, so
+# they are.
 CERTIFY_ONLY=0
-if [ "$ROUTE_A_CERTIFY" = 1 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
+if [ "$ROUTE_A_CERTIFY" = 1 ] && [ "$RELEASE_MUST_MATCH" = 0 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
   if [ -f "$RUN_ROOT/run-${C:0:12}/sparse-release-sup/ACCEPTED" ]; then
     CERTIFY_ONLY=1
   fi
@@ -1325,8 +1448,13 @@ result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
 # of an earlier, stopped driver with a return code run_stage accepts.
 stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }
 # A supervisor an earlier, stopped driver left running the stage, which this
-# driver waits for (wait_prior_supervisor) and whose result it keeps.
-supervisor_running() { pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; }
+# driver waits for (wait_prior_supervisor) and whose result it keeps. The
+# folder's name is made literal for pgrep, which reads a pattern.
+supervisor_running() {
+  local folder
+  folder=$(printf '%s' "$RUN/$1-sup" | LC_ALL=C sed 's/[][\.*^$+?(){}|]/\\&/g')
+  pgrep -f "supervise\.py $folder " >/dev/null 2>&1
+}
 # A stage this run may start: neither kept nor still running.
 stage_will_start() { ! stage_kept "$1" "$2" && ! supervisor_running "$1"; }
 
@@ -1383,6 +1511,7 @@ log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # size its build recorded, as at its own stage; of a build this run will
 # make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
 release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
+release_kept() { [ "$REBUILD" != 1 ] && release_accepted; }
 release_will_run() { [ "$REBUILD" = 1 ] || stage_will_start release "0 $BUILT_FAILED_GATES_RC"; }
 # The sparse release is kept only for the dense build and the sparse settings
 # it was started with, which the driver records beside it as it
@@ -1601,8 +1730,9 @@ PROBE_STAGES=take_up_participation,reform_coverage_smoke,reform_validation,demog
 resolve_export_mass_reference() {
   local recorded build selection
   if [ ! -f "$REFERENCE_DIR/reference.json" ]; then
-    [ "$CERTIFY_ONLY" = 0 ] \
-      || fail "export input-mass reference: $REFERENCE_DIR holds none, so the accepted build's release inputs cannot be compared; the run that built it resolved one there"
+    if [ "$CERTIFY_ONLY" = 1 ] || { [ "$RELEASE_MUST_MATCH" = 1 ] && release_kept; }; then
+      fail "export input-mass reference: $REFERENCE_DIR holds none, so the accepted build's release inputs cannot be compared; the run that built it resolved one there"
+    fi
     if [ -n "$REFERENCE_BUILD" ]; then
       log "export input-mass reference: resolving the listed build $REFERENCE_BUILD into $REFERENCE_DIR"
     else
@@ -1814,22 +1944,30 @@ elif ! stage_done base; then
     --asec-education-source "2023=$EDU/asecpub24csv.zip" --asec-education-source "2024=$EDU/asecpub25csv.zip" \
     --asec-education-source "2025=$EDU/asecpub26csv.zip" \
     --target-year 2024 --seed 0 --n-estimators 32 \
-    "${BASE_LOCATION_ARGS[@]}" \
+    "${BASE_LOCATION_ARGS[@]}" ${PUF_GAINS_LEVEL:+--puf-gains-level "$PUF_GAINS_LEVEL"} \
     ${BASE_CHECKS_ARGS[@]+"${BASE_CHECKS_ARGS[@]}"} \
     --out "$BASE_OUT"
   run_stage base 0
 fi
+if [ -z "${BASE_FROM_RUN:-}" ] && [ "$MODE" != sample ]; then refuse_other_gains_level; fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
-if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
+if [ -n "${BASE_FROM_RUN:-}" ]; then
+  # Another run's base is hashed on every start. This run records its digest
+  # once and never rewrites it: a base replaced since is refused, and the
+  # record still names the one this run's accepted stages read.
+  BASE_NOW=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
+  FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
+  [ "$BASE_NOW" = "$FROM_BASE_SHA" ] \
+    || fail "$BASE_H5 hashes to $BASE_NOW, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+  [ -f "$RUN/base.sha256" ] || echo "$BASE_NOW  $BASE_H5" > "$RUN/base.sha256"
+elif [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
   BASE_SHA=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
   echo "$BASE_SHA  $BASE_H5" > "$RUN/base.sha256"
 fi
 BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
 [[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
-if [ -n "${BASE_FROM_RUN:-}" ]; then
-  FROM_BASE_SHA=$(cut -c1-64 "$BASE_FROM_RUN/base.sha256")
-  [ "$BASE_SHA" = "$FROM_BASE_SHA" ] \
-    || fail "$BASE_H5 hashes to $BASE_SHA, not the $FROM_BASE_SHA that $BASE_FROM_RUN/base.sha256 recorded"
+if [ -n "${BASE_FROM_RUN:-}" ] && [ "$BASE_NOW" != "$BASE_SHA" ]; then
+  fail "$RUN started on a base with sha256 $BASE_SHA, and $BASE_H5 hashes to $BASE_NOW: build on this base in another run root (RUN_ROOT), or restore the earlier one"
 fi
 log "base H5 $BASE_H5 sha256 $BASE_SHA ($(file_bytes "$BASE_H5") bytes)"
 # A run on another run's base built none, so it has no base checkpoints to prune.
@@ -1881,6 +2019,13 @@ fi
 refuse_bad_release_args
 stage_done prefetch || run_stage prefetch 0
 REL_CKPT=$RUN/release-checkpoints
+# A release can run for days, so with RELEASE_MUST_MATCH=1 one that still runs
+# is compared before the wait, once its supervisor has recorded its command.
+if [ "$RELEASE_MUST_MATCH" = 1 ] && supervisor_running release \
+    && RID=$(accepted_release_id 2>/dev/null); then
+  REL_OUT=$RUN/release-out/$RID
+  refuse_other_release
+fi
 wait_prior_supervisor release
 RELEASE_PENDING=0
 if ! release_accepted; then
@@ -1890,7 +2035,7 @@ if ! release_accepted; then
   release_command
   write_config release 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
   INPUTS_KEY=$(release_inputs_key) || fail "cannot digest the release's inputs"
-  echo "$INPUTS_KEY" > "$RUN/release-inputs.key"
+  echo "$INPUTS_KEY" > "$RUN/release-inputs.key" || fail "could not record the release inputs"
 fi
 # A release on BASE_FROM_RUN's base starts from the target frame that run's
 # release compiled and saved, and the sparse release from the one the dense
@@ -1975,28 +2120,23 @@ if ! stage_done release; then
   fi
   run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
 fi
+STARTED_RID=${RID-}
 RID=$(accepted_release_id) || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
-# A rerun to build keeps an accepted build only for the settings it was built
-# with; with other settings it would otherwise keep that build without a word
-# (review of #1681). So does a sample rerun, which builds again in a sample
-# run directory of its own, since --rebuild is a mode of its own.
-if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then
-  if [ "$MODE" = sample ]; then
-    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
-  else
-    REBUILD_ADVICE="rerun with --rebuild to build again with these"
-  fi
-  release_command
-  release_ran "${RELEASE_ARGV[@]}" \
-    || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
-  if [ -f "$RUN/release-inputs.key" ]; then
-    inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
-    [ "$inputs_now" = "$(cat "$RUN/release-inputs.key")" ] \
-      || fail "build $RID was accepted with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
-  else
-    log "release inputs not compared: $RUN/release-inputs.key predates this driver"
-  fi
+# A release that an earlier start left running is waited for before this run
+# prepares one of its own. If its supervisor was not found (one folder mounted
+# under two names, no pgrep), it can end in the meantime, and run_stage keeps
+# it. This run has then replaced its inputs' key, so nothing can compare it.
+if [ "$RELEASE_MUST_MATCH" = 1 ] && [ "$RELEASE_PENDING" = 1 ] && [ "$RID" != "$STARTED_RID" ]; then
+  rm -f "$RUN/release-inputs.key"
+  fail "build $RID was not started by this run and ended while it prepared its own, so its inputs cannot be compared: build in another run root (RUN_ROOT)"
+fi
+# A rerun to build keeps an accepted build only for the settings and inputs it
+# was built with. So does a run that certifies with RELEASE_MUST_MATCH=1, before
+# it certifies.
+if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$RELEASE_PENDING" = 0 ] \
+    && { [ "$ROUTE_A_CERTIFY" != 1 ] || [ "$RELEASE_MUST_MATCH" = 1 ]; }; then
+  refuse_other_release
 fi
 # The release tool builds and stops: its build record is what certification
 # reads (microcosm#1585 item 11, PR 4a). A build has no tier, so it writes its
@@ -2084,13 +2224,29 @@ sparse_release_built_from_these() {
   grep -qxF "dense_build=$DENSE_RID" "$RUN/sparse-release.settings" 2>/dev/null \
     && grep -qxF "sparse_settings=$(sparse_settings)" "$RUN/sparse-release.settings" 2>/dev/null
 }
+# The sparse settings identify the dense build and three options, but do
+# not attest the command or the inputs read by the sparse release.
+refuse_other_sparse_release() {
+  refuse_other_release sparse "$1"
+  sparse_release_built_from_these \
+    || fail "sparse build $1 has missing or different settings in $RUN/sparse-release.settings, or used another dense build"
+}
 if [ "$MODE" != probe ]; then
+  if [ "$RELEASE_MUST_MATCH" = 1 ] && supervisor_running sparse-release \
+      && SPARSE_RID=$(accepted_release_id sparse-release 2>/dev/null); then
+    refuse_other_sparse_release "$SPARSE_RID"
+  fi
   wait_prior_supervisor sparse-release
   SPARSE_PENDING=1
   SPARSE_STALE=0
   if stage_kept sparse-release "0 $BUILT_FAILED_GATES_RC"; then
-    if sparse_release_built_from_these; then
+    if [ "$RELEASE_MUST_MATCH" = 1 ]; then
+      SPARSE_RID=$(accepted_release_id sparse-release) || fail "cannot read the sparse build's id from sparse-release-sup/COMMAND.json"
+      refuse_other_sparse_release "$SPARSE_RID"
       SPARSE_PENDING=0
+    elif sparse_release_built_from_these; then
+      SPARSE_PENDING=0
+      [ "$ROUTE_A_CERTIFY" != 1 ] || log "release settings: an accepted build that this run keeps is certified without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
     else
       SPARSE_STALE=1
     fi
@@ -2100,7 +2256,7 @@ if [ "$MODE" != probe ]; then
     # settings and inputs given now must be the ones the dense build was made
     # with, whether this run built it or an earlier one did.
     release_command dense
-    release_ran "${RELEASE_ARGV[@]}" \
+    release_ran release "${RELEASE_ARGV[@]}" \
       || fail "the dense build $DENSE_RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json), and the sparse release takes the dense build's: restore them, or rerun with --rebuild to build both again with these"
     if [ "$CERTIFY_ONLY" = 1 ]; then
       verify_inputs
@@ -2206,6 +2362,8 @@ if [ "$MODE" != probe ]; then
     fi
     printf 'dense_build=%s\nsparse_settings=%s\n' "$DENSE_RID" "$(sparse_settings)" > "$RUN/sparse-release.settings" \
       || fail "could not record the sparse release's settings in $RUN/sparse-release.settings"
+    echo "$INPUTS_KEY" > "$RUN/sparse-release-inputs.key" \
+      || fail "could not record the sparse release's inputs in $RUN/sparse-release-inputs.key"
   fi
   rm -f "$RUN/sparse-release.STOPPED"
   if ! stage_done sparse-release; then
@@ -2225,7 +2383,13 @@ if [ "$MODE" != probe ]; then
     run_stage sparse-release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
   fi
 fi
+STARTED_SPARSE_RID=$RID
 RID=$(accepted_release_id sparse-release) || fail "cannot read the sparse build's id from sparse-release-sup/COMMAND.json"
+if [ "$MODE" != probe ] && [ "$RELEASE_MUST_MATCH" = 1 ] && [ "$SPARSE_PENDING" = 1 ] && [ "$RID" != "$STARTED_SPARSE_RID" ]; then
+  # Both files name this run's settings and inputs, not that build's.
+  rm -f "$RUN/sparse-release-inputs.key" "$RUN/sparse-release.settings"
+  fail "sparse build $RID was not started by this run and ended while it prepared its own, so its inputs cannot be compared: build in another run root (RUN_ROOT)"
+fi
 REL_OUT=$(accepted_release_id sparse-release --out) || fail "cannot read the sparse build's directory from sparse-release-sup/COMMAND.json"
 SPARSE_BUILT_HOUSEHOLDS=$(accepted_release_id sparse-release --l0-target-records) \
   || fail "cannot read the sparse build's household count from sparse-release-sup/COMMAND.json"

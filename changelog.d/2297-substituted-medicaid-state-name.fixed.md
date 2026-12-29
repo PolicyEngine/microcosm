@@ -1,0 +1,1 @@
+A Medicaid enrollment target that stands in for a state CMS left blank now names that state throughout. Rhode Island's target is built from another state's, and its metadata still carried the other state's name and row description. No target value changes ([#2297](https://github.com/PolicyEngine/microcosm/issues/2297)).

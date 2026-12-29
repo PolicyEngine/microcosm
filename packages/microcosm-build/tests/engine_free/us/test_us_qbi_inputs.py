@@ -68,28 +68,56 @@ def test_processed_puf_sstb_alias_is_carried_without_redrawing() -> None:
     assert values.tolist() == [-20.0, 0.0, 300.0]
 
 
-def test_boolean_tax_unit_counts_are_preserved_and_source_aligned() -> None:
+def _place_flags(
+    roles: list[str], self_employment: list[float], units: list[int], drawn: dict
+) -> tuple[list[float], object]:
     person = pd.DataFrame(
         {
-            "person_tax_unit_id": [1, 1, 1, 2, 2],
-            "self_employment_income_before_lsr": [0.0, 50.0, 100.0, 0.0, 25.0],
+            "person_tax_unit_id": units,
+            "tax_unit_role_input": roles,
+            "self_employment_income_before_lsr": self_employment,
             "business_is_sstb": 0.0,
         }
     )
-
-    puf_support_module._write_person_tax_unit_boolean_counts(
+    dropped = puf_support_module._write_person_tax_unit_boolean_counts(
         person,
-        mask=pd.Series(True, index=person.index),
+        # The finalizer lets only the head and spouse hold a flag.
+        mask=person["tax_unit_role_input"].ne("DEPENDENT").to_numpy(),
         column="business_is_sstb",
-        totals=pd.Series({1: 2.0, 2: 1.0}),
+        totals=pd.Series(drawn, dtype="float64"),
+        unit_weights=pd.Series(10.0, index=list(drawn)),
         fallback_basis_columns=("self_employment_income_before_lsr",),
     )
+    return person["business_is_sstb"].tolist(), dropped
 
-    assert person.groupby("person_tax_unit_id")["business_is_sstb"].sum().to_dict() == {
-        1: 2.0,
-        2: 1.0,
-    }
-    assert person["business_is_sstb"].tolist() == [0.0, 1.0, 1.0, 0.0, 1.0]
+
+def test_boolean_tax_unit_counts_are_preserved_and_source_aligned() -> None:
+    flags, dropped = _place_flags(
+        ["DEPENDENT", "SPOUSE", "HEAD", "SPOUSE", "HEAD"],
+        [0.0, 50.0, 100.0, 0.0, 25.0],
+        [1, 1, 1, 2, 2],
+        {1: 2.0, 2: 1.0},
+    )
+    assert flags == [0.0, 1.0, 1.0, 0.0, 1.0]
+    assert dropped.units == 0
+
+
+def test_a_flag_goes_to_a_filer_and_never_to_a_dependent() -> None:
+    # The dependent has the most self-employment income (microcosm#2105).
+    flags, dropped = _place_flags(
+        ["DEPENDENT", "SPOUSE", "HEAD"], [900.0, 50.0, 0.0], [1, 1, 1], {1: 1.0}
+    )
+    assert flags == [0.0, 1.0, 0.0]
+    assert dropped.units == 0
+    # With nothing to choose by, the head has it, wherever the head is listed.
+    flags, _ = _place_flags(
+        ["DEPENDENT", "SPOUSE", "HEAD"], [900.0, 0.0, 0.0], [1, 1, 1], {1: 1.0}
+    )
+    assert flags == [0.0, 0.0, 1.0]
+    # One filer holds one flag. The second has nobody, so it is counted.
+    flags, dropped = _place_flags(["HEAD", "DEPENDENT"], [0.0, 900.0], [1, 1], {1: 2.0})
+    assert flags == [1.0, 0.0]
+    assert (dropped.units, dropped.weighted_total) == (1, 10.0)
 
 
 def test_reconciliation_restores_sstb_routes_total_pools_and_exposure_caps() -> None:
@@ -489,6 +517,27 @@ def test_signal_gate_passes_reconciled_nondefault_family() -> None:
 
     assert result.passed, result.failures
     assert all(value == 0 for value in result.details["invariants"].values())
+
+
+@pytest.mark.parametrize("entry", ["us_base_qbi_inputs", "us_national_qbi_inputs"])
+@pytest.mark.parametrize(("holders", "passes"), [(3, False), (4, True), (8, True)])
+def test_signal_gate_stops_a_build_that_loses_most_w2_wage_holders(
+    entry: str, holders: int, passes: bool
+) -> None:
+    """The lower limit is 4 in 10,000 people, in both entries."""
+
+    column = "w2_wages_from_qualified_business"
+    person = _qbi_person(10_000)
+    person[column] = 0.0
+    person.loc[5_000 : 5_000 + holders - 1, column] = 2_000.0
+    frame = with_us_qbi_input_reconciliation(_frame(person))
+    gate = at_declared_thresholds(qbi_inputs_module.us_qbi_inputs_signal_gate, entry)
+
+    result = gate(frame)
+
+    assert result.details["columns"][column]["nonzero_share"] == holders / 10_000
+    assert result.passed is passes, result.failures
+    assert all(failure.startswith(f"{column}:") for failure in result.failures)
 
 
 def test_signal_gate_reports_missing_negative_and_identity_failures() -> None:

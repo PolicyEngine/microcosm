@@ -133,10 +133,13 @@ def test_the_acs_native_reasons_name_what_the_build_does_with_them():
         assert f"ACS {source_columns[0]} " in reason
         assert f"times {source_columns[1]}" in reason
         if column in by_source:
+            # The donor sums a raw survey column where the ACS row gets the
+            # model input.
+            inputs = acs_transfer.ACS_TRANSFER_SURVEY_COMPONENT_INPUTS
             components = acs_transfer._DONOR_COMBINED_COMPONENTS[by_source[column]]
             (named,) = re.findall(r"several inputs \(([^)]*)\)", reason)
             assert sorted(named.replace(" and ", ", ").split(", ")) == sorted(
-                components
+                inputs.get(component, component) for component in components
             )
         else:
             assert _ACS_NATIVE_INPUT_CONTRACTS[column][0] == "household"

@@ -177,6 +177,31 @@ def _source_frame(
     )
 
 
+def _with_tax_unit_roles(frame: Frame) -> Frame:
+    """Give every person the role the tax-unit construction stage would.
+
+    Tax detail goes to a unit's head and spouse (microcosm#2105). The first
+    person aged 15 or older is the unit's head, the second its spouse, and
+    everybody else a dependent. In a unit of children the first is the head.
+    A frame that already has roles keeps them.
+    """
+
+    person = frame.table("person")
+    if "tax_unit_role_input" in person:
+        return frame
+    person = person.copy()
+    unit = person["person_tax_unit_id"]
+    adult = person["age"].ge(15)
+    candidate = adult | ~adult.groupby(unit, sort=False).transform("any")
+    position = candidate.astype("int64").groupby(unit, sort=False).cumsum()
+    person["tax_unit_role_input"] = np.select(
+        [candidate & position.eq(1), adult & position.eq(2)],
+        ["HEAD", "SPOUSE"],
+        default="DEPENDENT",
+    )
+    return frame.replace_tables(person=person)
+
+
 def _asec_source() -> Frame:
     return _source_frame(
         household_ids=[11, 12],
@@ -231,7 +256,7 @@ def _cloned_stacked_fixture() -> Frame:
         acs_sample_fraction=1.0,
         acs_sample_seed=0,
     ).frame
-    return clone_us_frame_for_puf_support(stacked)
+    return clone_us_frame_for_puf_support(_with_tax_unit_roles(stacked))
 
 
 def _finalize_fixture_predictions(
@@ -300,14 +325,18 @@ def _cloned_acs_earnings_universe_fixture() -> Frame:
         "SEMP",
     ):
         person.loc[structural, column] = np.nan
-    cloned = cloned.replace_tables(person=person)
+    # The ages just changed, so the roles are set again from them.
+    person = person.drop(columns="tax_unit_role_input")
+    cloned = _with_tax_unit_roles(cloned.replace_tables(person=person))
     return stacked_spine_module._materialize_stacked_acs_earnings_universe(cloned).frame
 
 
 def _late_primary_entry(frame: Frame) -> Frame:
     """Materialize the declared DAG predecessor for direct primary tests."""
 
-    return stacked_spine_module._materialize_stacked_acs_earnings_universe(frame).frame
+    return stacked_spine_module._materialize_stacked_acs_earnings_universe(
+        _with_tax_unit_roles(frame)
+    ).frame
 
 
 def _asec_gap_source() -> Frame:
@@ -338,6 +367,7 @@ def _asec_gap_source() -> Frame:
         ("qualified_dividend_income", 50.0),
         ("non_qualified_dividend_income", 25.0),
         ("rental_income", 0.0),
+        ("RNT_VAL", 0.0),
         ("estate_income", 0.0),
     ):
         person[column] = np.linspace(base, base * 2 if base else 0.0, count)
@@ -650,7 +680,13 @@ def _canonical_gap_fill_calibration_receipt() -> dict[str, object]:
                 "reference_rows": scope["reference_rows"],
                 "recipient_rows": scope["recipient_rows"],
                 "mutable_rows": scope["mutable_rows"],
-                "constraint": {"constraint": "none"},
+                # Both early targets are incomes, which nobody under 15 is
+                # asked about (microcosm#2105). These made-up rows are adults.
+                "constraint": {
+                    "constraint": "none",
+                    "income_universe_minimum_age": 15,
+                    "income_universe_mutable_rows": scope["allowed_carrier_rows"],
+                },
                 "context_binding": {
                     "scope": dict(scope),
                     "weights_sha256": calibration["weights"]["sha256"],
@@ -1183,6 +1219,7 @@ def _humanitarian_late_executor_entry_fixture() -> Frame:
         ("qualified_dividend_income", 50.0),
         ("non_qualified_dividend_income", 25.0),
         ("rental_income", 0.0),
+        ("RNT_VAL", 0.0),
         ("estate_income", 0.0),
     ):
         asec_person[column] = value
@@ -1356,6 +1393,18 @@ def _run_real_late_executor_fixture(
             len(completed_person),
             dtype=np.float64,
         )
+        # A transfer leaves the ACS child none of these (microcosm#2105).
+        completed_person.loc[
+            completed_person[support_channel_column("person")].eq("acs")
+            & completed_person[support_clone_index_column("person")].eq(0)
+            & completed_person["age"].lt(15),
+            [
+                "unemployment_compensation",
+                "child_support_received",
+                "disability_benefits",
+                "workers_compensation",
+            ],
+        ] = 0.0
         completed_person["is_incapable_of_self_care"] = pd.Series(
             True,
             index=completed_person.index,
@@ -1609,7 +1658,11 @@ def _run_real_late_executor_fixture(
         calibrated_keys = sorted(set(target_receipts) & set(late_specs))
         for key in calibrated_keys:
             spec = late_specs[key]
-            constrained = spec.special_constraint != "none"
+            asked_from_15 = (
+                spec.entity == "person"
+                and spec.target in acs_transfer_module.ACS_INCOME_UNIVERSE_INPUTS
+            )
+            constrained = spec.special_constraint != "none" or asked_from_15
             live_table = frame.table(spec.entity)
             live_channel = live_table[support_channel_column(spec.entity)].astype(str)
             live_clone = pd.to_numeric(
@@ -1651,6 +1704,11 @@ def _run_real_late_executor_fixture(
                     errors="raise",
                 ).gt(0.0).to_numpy(dtype=bool)
                 addition_rows = allowed_rows.copy()
+            elif asked_from_15:
+                allowed_rows = live_recipient & live_table["age"].ge(15).to_numpy(
+                    dtype=bool
+                )
+                addition_rows = allowed_rows.copy()
             application = (
                 post_transfer_calibration_runtime.apply_post_transfer_calibration(
                     frame,
@@ -1683,6 +1741,13 @@ def _run_real_late_executor_fixture(
                 constraint["positive_unemployment_mutable_rows"] = scope[
                     "allowed_carrier_rows"
                 ]
+            elif asked_from_15:
+                constraint.update(
+                    {
+                        "income_universe_minimum_age": 15,
+                        "income_universe_mutable_rows": scope["allowed_carrier_rows"],
+                    }
+                )
             owner: dict[str, object] = {
                 "stage": "late_transfer",
                 "reference_selection": "asec_origin_clone_0",
@@ -1976,6 +2041,7 @@ def _asec_e2e_source() -> Frame:
         "qualified_dividend_income",
         "non_qualified_dividend_income",
         "rental_income",
+        "RNT_VAL",
         "estate_income",
     ):
         person[column] = 0.0

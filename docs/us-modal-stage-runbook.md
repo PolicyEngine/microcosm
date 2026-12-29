@@ -201,7 +201,8 @@ certified national build, see "Certifying a US national build on Modal".
    refused when one is already there. A stage of
    `us-acs-local-release` after materialize needs the run's
    `checkpoints/run_identity.json`, which must also pin the same staging and
-   ladder digests. That tool re-verifies the staging digest itself
+   ladder digests. That tool re-verifies the staging digest and checks
+   that materialize ran on the installed policyengine-us
    (`_verify_run_identity`).
 5. **Every output has a receipt.** `runs/<run_id>/receipts/<stage>-<utc>.json`
    (`microcosm-modal-us-stage-receipt/1`) records:
@@ -1275,11 +1276,12 @@ estimators, district seed 0, `--assign-congressional-districts`) are fixed
 in the registration, not plan options: a different setting is a different
 base, and changing it is a reviewed registry change. The tool's other flags
 (`--base-h5`, the smoke limit, the equivalence harness, the ladder escape
-hatches, and the household-location flags, which only
-`us-puf-support-base-block-v1` passes) are runner-owned, so no plan can pass
-them. A test
-refuses a registry option for each of the 29 owned flags, and another for every
-abbreviation of each withheld flag (argparse would read
+hatches, `--checks`, the capital gains level and the household-location flags)
+are runner-owned. Only `us-puf-support-base-block-v1` passes the location
+rule and seed. The runner passes the capital gains level only for an explicit
+`puf_gains_level` setting on a commit that supports it. A test refuses a
+registry option that maps directly to any of the 31 owned flags, and another
+refuses every abbreviation of each withheld flag (argparse would read
 `--allow-geography` as `--allow-geography-ladder-gate-failures`) and for a
 flag with `=` in it.
 

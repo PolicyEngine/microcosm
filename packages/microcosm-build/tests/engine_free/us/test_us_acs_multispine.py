@@ -21,6 +21,9 @@ from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_WEEKS_WORKED,
     AcsLocalDonor,
 )
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    acs_local_dependent_income_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
 )
@@ -57,6 +60,9 @@ from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
 from microcosm.build.us_runtime.relationship_inputs import US_UNMARRIED_PARTNER_FLAG
 from microcosm.build.us_runtime.spm_composition import check_spm_composition
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_esi_premiums import (
     build_lane,
@@ -288,6 +294,7 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
                 "derivation": None,
                 "reconciliation": None,
                 "structural_receipt": None,
+                "under_15_income": None,
             }
         ],
         "deferred_inputs": ["congressional_district_geoid"],
@@ -746,6 +753,166 @@ def test__given_tiny_frames__then_mapping_transfer_and_pool_interoperate(
         "qualified_dividend_income"
     }
     assert result.fit_records[0].weight_kind == "design"
+
+
+def test_dependent_income_changes_only_acs_dependents_after_the_draw(
+    monkeypatch, tmp_path
+) -> None:
+    raw = _raw_acs_frame().with_columns(
+        "person",
+        tax_unit_role_input=["HEAD", "DEPENDENT"],
+        INTP=[100.0, 300.0],
+        OIP=[0.0, 0.0],
+        taxable_interest_income=[20.0, 10.0],
+        taxable_private_pension_income=[40.0, 80.0],
+        alimony_income=[60.0, 50.0],
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+
+    def build(**options):
+        return acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+            seed=4,
+            n_estimators=2,
+            **options,
+        )
+
+    default = build()
+    off = build(dependent_income=False)
+    on = build(dependent_income=True)
+    key = "acs_local_dependent_income"
+    assert key not in default.provenance
+    assert off.provenance == default.provenance
+    for entity in default.frame.entities:
+        pd.testing.assert_frame_equal(
+            off.frame.table(entity), default.frame.table(entity)
+        )
+    assert {k: v for k, v in on.provenance.items() if k != key} == off.provenance
+    assert on.provenance[key]["dependents_15_plus"] == 1
+    assert on.provenance[key]["under_15_cleared"]["people"] == 0
+    json.dumps(on.provenance, allow_nan=False)
+    before, after = off.frame.person, on.frame.person
+    dep = before[spine_column("person")].eq("acs_2024_1yr") & before["age"].eq(15)
+    pd.testing.assert_frame_equal(after.loc[~dep], before.loc[~dep])
+    assert before.loc[dep, "taxable_private_pension_income"].item() == 80
+    assert after.loc[dep, "taxable_private_pension_income"].item() == 0
+    assert after.loc[dep, "alimony_income"].item() == 0
+    investment = ["taxable_interest_income", "qualified_dividend_income"]
+    assert after.loc[dep, investment].sum(axis=1).item() == pytest.approx(330)
+
+
+def test_dependent_income_runs_between_the_asset_and_weeks_draws(
+    monkeypatch, tmp_path
+) -> None:
+    """Each step reads the frame the one before it returned. The weeks pass
+    groups its fits by the predictors that are filled in, so a child's native
+    blanks reach it as blanks."""
+    small = _raw_acs_frame()
+    child = small.person.iloc[[1]].assign(
+        person_id=12, AGEP=10, WAGP=np.nan, SEMP=np.nan
+    )
+    tables = {entity: small.table(entity) for entity in small.entities}
+    tables["person"] = pd.concat([small.person, child], ignore_index=True)
+    raw = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.asarray([50.0]), WeightKind.DESIGN)},
+        pd.Series("acs_2024_1yr", index=range(3), dtype=object),
+    ).with_columns(
+        "person",
+        tax_unit_role_input=["HEAD", "DEPENDENT", "DEPENDENT"],
+        INTP=[100.0, 300.0, 0.0],
+        OIP=[0.0, 0.0, 0.0],
+        taxable_interest_income=[20.0, 10.0, 0.0],
+        taxable_private_pension_income=[40.0, 80.0, 0.0],
+        alimony_income=[60.0, 50.0, 0.0],
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+    calls: list[tuple[str, pd.DataFrame]] = []
+
+    receipt = {"resolved_donor_channel": "asec"}
+
+    def assets(transferred, base, **_kwargs):
+        calls.append(("assets", transferred.frame.person.copy()))
+        drawn = transferred.frame.with_columns("person", bank_account_assets=7.0)
+        return SimpleNamespace(
+            transfer=replace(transferred, frame=drawn), receipt=receipt
+        )
+
+    def weeks(frame, base, **_kwargs):
+        calls.append(("weeks", frame.person.copy()))
+        return SimpleNamespace(
+            frame=frame.with_columns("person", weeks_unemployed=9.0),
+            fit_records=(),
+            imputed_inputs=(),
+            receipt=receipt,
+        )
+
+    def car_loans(frame, **_kwargs):
+        calls.append(("car loans", frame.person.copy()))
+        return frame, {}
+
+    for name, stand_in in {
+        "require_acs_snap_asset_donor": lambda base: None,
+        "require_acs_receipt_anchor_sources": lambda raw: None,
+        "acs_cps_race_predictors": lambda person: None,
+        "require_acs_local_obbba_input_universes": lambda frame, **_kwargs: None,
+        "with_acs_local_snap_receipt_anchor": lambda frame: (frame, {}),
+        "transfer_acs_snap_asset_draws": assets,
+        "with_acs_local_weeks_deferrals": weeks,
+        "with_acs_local_auto_loans": car_loans,
+    }.items():
+        monkeypatch.setattr(acs_multispine, name, stand_in)
+
+    def build(*, dependent_income: bool):
+        calls.clear()
+        result = acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+            seed=4,
+            n_estimators=2,
+            native_receipt_anchors=True,
+            snap_asset_predictors=True,
+            weeks_deferrals=True,
+            auto_loans_donor=SimpleNamespace(table=None, identity={}),
+            dependent_income=dependent_income,
+        )
+        assert [name for name, _ in calls] == ["assets", "weeks", "car loans"]
+        people = dict(calls)
+        for name in ("weeks", "car loans"):
+            assert people[name]["bank_account_assets"].eq(7).all(), name
+        assert people["car loans"]["weeks_unemployed"].eq(9).all()
+        return result, people
+
+    _, off = build(dependent_income=False)
+    result, on = build(dependent_income=True)
+    pd.testing.assert_frame_equal(on["assets"], off["assets"])
+    pension = "taxable_private_pension_income"
+    assert off["weeks"][pension].tolist() == [40, 80, 0]
+    for name in ("weeks", "car loans"):
+        assert on[name][pension].tolist() == [40, 0, 0], name
+        pd.testing.assert_frame_equal(on[name].iloc[[0, 2]], off[name].iloc[[0, 2]])
+    native = ["employment_income_before_lsr", "self_employment_income_before_lsr"]
+    assert on["weeks"].loc[2, native].isna().all()
+
+    frame = result.frame
+    gate = acs_local_dependent_income_signal_gate(
+        frame,
+        acs_rows=frame.person[spine_column("person")].eq("acs_2024_1yr").to_numpy(),
+        receipt=result.provenance["acs_local_dependent_income"],
+    )
+    assert gate.passed, gate.failures
 
 
 def test_code_free_base_has_zero_federal_pensions_on_both_spines(
@@ -1380,6 +1547,33 @@ def test__given_a_base_without_the_attainment_columns__then_provenance_omits_the
     result = _build_tiny_multispine(monkeypatch, tmp_path, _base_donor_frame())
 
     assert "dropped_base_person_columns" not in result.provenance
+
+
+@pytest.mark.parametrize("carried", [True, False])
+def test__given_a_base_with_or_without_disability_months__then_no_acs_row_is_blank(
+    monkeypatch, tmp_path, carried
+) -> None:
+    """microcosm#876: ACS rows get 0 months when the national file has the column.
+    An older national file leaves it off both spines."""
+
+    (column,) = US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS
+    base = _base_donor_frame()
+    if carried:
+        base = base.with_columns("person", **{column: [24, 0, 0, 0]})
+
+    result = _build_tiny_multispine(monkeypatch, tmp_path, base)
+
+    person = result.frame.table("person")
+    assert (column in person) is carried
+    assert (column in base.person) is carried
+    zeroed = result.provenance.get("zeroed_acs_person_columns")
+    assert zeroed == ([column] if carried else None)
+    if carried:
+        acs = person[spine_column("person")].eq("acs_2024_1yr")
+        assert pd.api.types.is_integer_dtype(person[column])
+        assert person.loc[~acs, column].tolist() == [24, 0, 0, 0]
+        assert person.loc[acs, column].tolist() == [0, 0]
+    json.dumps(result.provenance, allow_nan=False)
 
 
 def _base_donor_frame() -> Frame:

@@ -42,7 +42,7 @@ it on whatever the batch count (``refuse_population_aggregates=True``).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from types import MethodType
 from typing import Any
@@ -248,6 +248,11 @@ def record_engine_branches(simulation: Any) -> Iterator[None]:
     rebinds it to the copy. Either way, rebind the parent's original method
     to each child before it can create its own branches. Retained branches
     are released even if a formula detached them.
+
+    A formula can empty a temporary branch once it has read it
+    (PolicyEngine/policyengine-us#12747), so keeping the branch doesn't keep
+    what it computed. Core's ``count_calculations`` records which formulas ran
+    in the engine and in every branch made here, and the check reads both.
     """
 
     retained: list[object] = []
@@ -294,10 +299,13 @@ def record_engine_branches(simulation: Any) -> Iterator[None]:
         retain(getattr(current, "baseline", None), parent=current)
 
     retain(simulation)
-    # engine_known_periods walks this attribute.
-    simulation._target_materialization_branches = retained
+    count_calculations = getattr(simulation, "count_calculations", nullcontext)
     try:
-        yield
+        with count_calculations() as counts:
+            # engine_known_periods reads these attributes.
+            simulation._target_materialization_branches = retained
+            simulation._target_materialization_counts = counts
+            yield
     finally:
         for current, original, had_instance_method in originals.values():
             if had_instance_method:
@@ -305,9 +313,13 @@ def record_engine_branches(simulation: Any) -> Iterator[None]:
             else:
                 del current.get_branch
         for current in retained:
-            # Core's shallow clone also copies the retained-list reference.
-            if "_target_materialization_branches" in vars(current):
-                del current._target_materialization_branches
+            # Core's shallow clone also copies these references.
+            for name in (
+                "_target_materialization_branches",
+                "_target_materialization_counts",
+            ):
+                if name in vars(current):
+                    delattr(current, name)
             if current is not simulation:
                 release_engine_simulation(current)
 
@@ -324,7 +336,8 @@ def refuse_batch_population_aggregates(
 
     The check reads the periods the engine, its live branches, the branches
     :func:`record_engine_branches` kept and a reform engine's ``baseline``
-    hold for each population-aggregate variable. ``work`` names the pass and
+    hold for each population-aggregate variable, and the formulas core counted
+    in them, including in a branch emptied since. ``work`` names the pass and
     ``remedy`` ends the message; it continues "here one household batch
     instead of the pool, ...".
     """

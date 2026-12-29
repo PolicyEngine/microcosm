@@ -374,13 +374,14 @@ def test_a_pinned_reference_fails_promotion(tmp_path, verify, country):
     assert report["groups"]["build"]["verdict"] == "passed"
 
 
-def test_a_build_off_main_fails_promotion(tmp_path, verify):
-    folder = write_build_folder(tmp_path, "uk_local", on_main=False)
+@pytest.mark.parametrize("case", CASES)
+def test_a_build_off_main_fails_promotion(tmp_path, verify, case):
+    folder = write_build_folder(tmp_path, case, on_main=False)
 
     assert verify(folder) == 1
 
-    outcome = _outcomes(_results(folder), "local_promotion")[
-        "uk_local_build_commit_on_main"
+    outcome = _outcomes(_results(folder), PROMOTION_PART[case])[
+        f"{case}_build_commit_on_main"
     ]
     assert outcome["status"] == "failed"
     assert folder.commit in outcome["failures"][0]

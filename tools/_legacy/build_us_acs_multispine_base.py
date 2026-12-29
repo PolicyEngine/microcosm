@@ -123,6 +123,10 @@ from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_LOCAL_OBBBA_INPUTS_ISSUE,
     AcsLocalDonor,
 )
+from microcosm.build.us_runtime.acs_local_dependent_income import (
+    ACS_LOCAL_DEPENDENT_INCOME_KEY,
+    acs_local_dependent_income_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_gate_payload,
     acs_local_esi_premium_gates,
@@ -905,6 +909,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # their own that reads household SNAP receipt (donor receives_snap,
         # ACS FS), on --donor-channel; every other draw is unchanged.
         snap_asset_predictors=True,
+        dependent_income=True,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -990,6 +995,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     del voluntary_filing_donor
     gc.collect()
     telemetry.transition_stage("audit_inputs")
+    dependent_income = _require_local_dependent_income(result)
     input_null_audit = _engine_input_null_audit(result.frame)
     gc.collect()
     hours_gate = acs_local_hours_signal_gate(
@@ -1123,6 +1129,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(income)
     summary.update(tax_scale)
     summary.update(snap_assets)
+    summary.update(dependent_income)
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
@@ -1466,6 +1473,29 @@ def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, obj
     return {
         "acs_local_income_transfer": receipt,
         "acs_local_income_transfer_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_dependent_income(result: AcsMultispineResult) -> dict[str, object]:
+    """Check dependents on the finished staging frame before writing it."""
+    receipt = result.provenance.get(ACS_LOCAL_DEPENDENT_INCOME_KEY)
+    if not isinstance(receipt, dict):
+        raise SystemExit("ACS multispine recorded no dependent income receipt.")
+    gate = acs_local_dependent_income_signal_gate(
+        result.frame, acs_rows=_acs_person_rows(result.frame), receipt=receipt
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging dependent income gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        ACS_LOCAL_DEPENDENT_INCOME_KEY: receipt,
+        f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_gate": {
             "name": gate.name,
             "passed": gate.passed,
             "failures": list(gate.failures),
@@ -2128,25 +2158,27 @@ def _require_benefit_participation_transfer(result: AcsMultispineResult) -> None
         )
 
 
-def _require_acs_self_employment_identity(frame: Frame) -> GateResult:
-    """Refuse staging whose ACS self-employment double-counts SEMP (#1380, #1387)."""
-
+def _acs_person_rows(frame: Frame) -> np.ndarray:
     person = frame.table("person")
     tag = spine_column("person")
     if tag not in person.columns:
         raise SystemExit(
-            f"Combined multispine frame has no {tag}; cannot select the ACS "
-            "rows the self-employment identity covers."
+            f"Combined multispine frame has no {tag}; cannot select the ACS rows."
         )
+    return (
+        person[tag]
+        .astype("string")
+        .eq(ACS_2024_1YR_SPINE)
+        .fillna(False)
+        .to_numpy(dtype=bool)
+    )
+
+
+def _require_acs_self_employment_identity(frame: Frame) -> GateResult:
+    """Refuse staging whose ACS self-employment double-counts SEMP (#1380, #1387)."""
+
     gate = acs_self_employment_identity_gate(
-        person,
-        rows=(
-            person[tag]
-            .astype("string")
-            .eq(ACS_2024_1YR_SPINE)
-            .fillna(False)
-            .to_numpy(dtype=bool)
-        ),
+        frame.table("person"), rows=_acs_person_rows(frame)
     )
     if not gate.passed:
         raise SystemExit(

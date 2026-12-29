@@ -154,7 +154,9 @@ def _population(
             for component in feature:
                 person[component] = 0.0
         person["taxable_interest_income"] = np.where(invest > 0, invest, 0.0)
-        person["rental_income"] = np.where(invest < 0, invest, 0.0)
+        # The donor's investment predictor reads the survey report.
+        person["RNT_VAL"] = np.where(invest < 0, invest, 0.0)
+        person["rental_income"] = person["RNT_VAL"]
         person["taxable_private_pension_income"] = pension
     tables = {"person": person, "household": household}
     for entity in _GROUP_ENTITIES:
@@ -932,6 +934,62 @@ def test_mechanism_the_shared_transfer_reads_the_aligned_predictors() -> None:
     assert not any(name.endswith("_tax_scale") for name in mortgage)
     assert "taxable_interest_income" not in acs.table("person")
     assert donor_mean > 0
+
+
+def test_both_tax_scale_calls_leave_no_drawn_income_under_15() -> None:
+    """The children draw what the donor's children hold, and the ACS and the
+    CPS ask no one under 15 about income (microcosm#2105). The rule belongs to
+    the transfer, so each of the two calls applies it to what that call drew."""
+
+    acs = _population(
+        households=1_200, seed=13, acs=True, investment=0.12, retirement=0.06
+    )
+    donor = _population(
+        households=1_500, seed=14, acs=False, investment=0.35, retirement=0.30
+    )
+    person = donor.table("person")
+    young_donor = person["age"].lt(15)
+    donor = _tagged(
+        _with_tables(
+            donor,
+            person=person.assign(
+                taxable_interest_income=np.where(
+                    young_donor, 700.0, person["taxable_interest_income"]
+                ),
+                unemployment_compensation=np.where(young_donor, 900.0, 0.0),
+                bank_account_assets=np.where(young_donor, 50.0, 60.0),
+            ),
+        )
+    )
+    result = transfer_acs_inputs_on_tax_scale(
+        acs,
+        donor,
+        seed=17,
+        target_families={
+            "person": {
+                "puf_tax_itemization": ("taxable_interest_income",),
+                "model_required_numeric": (
+                    "bank_account_assets",
+                    "unemployment_compensation",
+                ),
+            }
+        },
+        n_estimators=10,
+    )
+
+    drawn = result.transfer.frame.table("person")
+    young = drawn["age"].lt(15)
+    assert young.any()
+    records = {item.column: item for item in result.transfer.imputed_inputs}
+    for column in ("taxable_interest_income", "unemployment_compensation"):
+        assert drawn.loc[young, column].eq(0.0).all(), column
+        receipt = records[column].under_15_income
+        assert receipt["cells_cleared"] == int(young.sum()), column
+        assert receipt["people_cleared"] > 0, column
+        assert receipt["absolute_dollars_cleared"] > 0, column
+    # An asset is no income: a child keeps what was drawn.
+    assert drawn.loc[young, "bank_account_assets"].gt(0.0).all()
+    assert records["bank_account_assets"].under_15_income is None
 
 
 def test_the_split_gives_the_tax_call_the_tax_families() -> None:

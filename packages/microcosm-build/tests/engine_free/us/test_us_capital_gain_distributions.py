@@ -76,7 +76,8 @@ def _toy_us_frame() -> Frame:
             "person_family_id": person_tax_unit_ids,
             "person_marital_unit_id": person_tax_unit_ids,
             # Split tax unit 1 across two people so the test exercises the
-            # person -> tax-unit -> first-person placement seam.
+            # person -> tax-unit -> person seam: each holds their own gain's
+            # part of the memo.
             _SOURCE_COLUMN: np.asarray(
                 [6_000.0, 4_000.0, 0.0, -4_000.0, 50_000.0, 8_000.0]
             ),
@@ -271,22 +272,15 @@ class TestCapitalGainDistributionsStage:
             expected[_OUTPUT_COLUMN].to_numpy(),
         )
 
-        # PolicyEngine owns the output on Person and aggregates it to the tax
-        # unit, so the neighboring-stage convention is a deterministic
-        # first-person carry rather than an invented filer/spouse allocation.
-        memberships = actual_frame.person["person_tax_unit_id"]
-        first_person = ~memberships.duplicated()
-        expected_by_id = pd.Series(
-            expected[_OUTPUT_COLUMN].to_numpy(),
-            index=toy["tax_unit_id"].to_numpy(),
-        )
-        expected_person = np.zeros(len(actual_frame.person), dtype=float)
-        expected_person[first_person.to_numpy()] = memberships[first_person].map(
-            expected_by_id
+        # Each person holds the memo of their own gain, so tax unit 1 splits
+        # 60 to 40 (microcosm#2105). The unit with a loss and the unit with
+        # gains reported outside Schedule D have no memo.
+        share = (
+            load_capital_gain_distribution_shares().schedule_d_cgd_share_of_lt_net_gains
         )
         np.testing.assert_allclose(
             actual_frame.person[_OUTPUT_COLUMN].to_numpy(),
-            expected_person,
+            share * np.asarray([6_000.0, 4_000.0, 0.0, 0.0, 50_000.0, 0.0]),
         )
 
         context = json.loads(
@@ -414,11 +408,11 @@ class TestCapitalGainDistributionsStage:
 
 # SHA-256 of what a checkpoint of the base step's output on
 # `_toy_us_frame_with_receipts()` holds once read back
-# (`_decoded_checkpoint_sha256`), recorded with the step as it was on main at
-# 5842909 (merge of #1887), before it built its result with
-# `Frame.with_columns`.
+# (`_decoded_checkpoint_sha256`), recorded with the step that splits a unit's
+# memo by each person's own gain (microcosm#2105). A change that only rewrites
+# how the step builds its result has to reproduce it.
 _STEP_OUTPUT_CHECKPOINT_SHA256 = (
-    "355443476308e6c21d5fddfc62e2339223c488637b2dfacf4e484f1bd2965c35"
+    "11f27397a9a34a0b1419d87c1e58a9ff1481a5d1be35507c3e46f01b9f653629"
 )
 
 
@@ -535,7 +529,30 @@ def test_base_step_hands_the_split_a_shallow_copy_of_the_tax_unit_table(
     assert list(frame.table("tax_unit").columns) == input_tax_unit_columns
 
 
-def test_base_step_checkpoint_holds_the_data_main_wrote(tmp_path: Path) -> None:
+def test_base_step_puts_the_memo_on_the_person_with_the_gain(
+    tmp_path: Path,
+) -> None:
+    builder = _load_support_builder_module()
+    frame = _toy_us_frame()
+    # Tax unit 1's first person has a loss, and the second has the gain.
+    gains = np.asarray([-2_000.0, 12_000.0, 0.0, -4_000.0, 50_000.0, 8_000.0])
+
+    result, _metadata = builder._capital_gain_distributions_stage(
+        _capital_gain_stage_args(builder, tmp_path),
+        frame.with_columns("person", **{_SOURCE_COLUMN: gains}),
+    )
+
+    share = load_capital_gain_distribution_shares().schedule_d_cgd_share_of_lt_net_gains
+    memo = result.person[_OUTPUT_COLUMN].to_numpy()
+    # The unit's net gain is 10,000, as in the toy frame.
+    np.testing.assert_allclose(
+        memo, share * np.asarray([0.0, 10_000.0, 0.0, 0.0, 50_000.0, 0.0])
+    )
+    # The memo is part of its holder's own gain.
+    assert (memo <= np.clip(gains, 0.0, None)).all()
+
+
+def test_base_step_checkpoint_holds_the_recorded_data(tmp_path: Path) -> None:
     builder = _load_support_builder_module()
 
     result, _metadata = builder._capital_gain_distributions_stage(

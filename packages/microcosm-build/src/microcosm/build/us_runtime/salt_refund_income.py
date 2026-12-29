@@ -8,8 +8,9 @@ artifact coordinates are exposed below.
 There is no ASEC analogue and no synthetic fallback.  The shared PUF
 tax-detail stage reduces the processed person array to the identifiable
 tax-unit total, imputes that source-backed total only onto the dedicated PUF
-support channel, and places it on the unit's first person.  PolicyEngine-US
-sums this person input at tax-unit grain, so reproducing the retired randomized
+support channel, and places it on the unit's head, or on the spouse of a unit
+with no head.  A dependent never holds it.  Federal gross income adds this
+person input over the head and spouse, so reproducing the retired randomized
 filer/spouse ``EARNSPLIT`` allocation would add noise without changing policy
 semantics.
 """

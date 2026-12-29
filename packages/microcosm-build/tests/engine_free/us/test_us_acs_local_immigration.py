@@ -1130,6 +1130,52 @@ def test_humanitarian_draws_target_the_donor_residual_per_draw(monkeypatch):
     assert achieved["refugee"]["population"] == pytest.approx(3 * U)
 
 
+def test_a_donor_whose_card_followed_its_status_leaves_the_acs_rows_alone(
+    monkeypatch,
+) -> None:
+    """The national base writes the permit card's value for green card holders,
+    refugees and the other statuses that allow work. The state stage must read
+    such a donor as before: the same delivered counts, so the same ACS labels,
+    and a passing gate over both spines."""
+
+    _install_controls(monkeypatch, _controls(humanitarian=_DRAWS))
+    before = _humanitarian_frame()
+    # One donor green card holder came young, inside the DACA cohort.
+    person = before.table("person").copy()
+    young = person.index[person["ssn_card_type"].eq("OTHER_NON_CITIZEN")][0]
+    person.loc[young, ["PEINUSYR", "age"]] = [19.0, 29.0]
+    before = _with_person(before, person)
+    donor = person[TAG].eq(ASEC_PUF_DONOR_SPINE)
+    follows = donor & person["ssn_card_type"].eq("OTHER_NON_CITIZEN")
+    relabelled = person.copy()
+    relabelled.loc[follows, "ssn_card_type"] = "NON_CITIZEN_VALID_EAD"
+    assert set(person.loc[follows, "immigration_status_str"]) == {
+        "LEGAL_PERMANENT_RESIDENT",
+        "REFUGEE",
+    }
+
+    results, receipts = zip(
+        *(
+            with_acs_local_immigration_inputs(frame, seed=7, time_period=PERIOD)
+            for frame in (before, _with_person(before, relabelled))
+        ),
+        strict=True,
+    )
+    assert receipts[0].pop("assigned_sha256") != receipts[1].pop("assigned_sha256")
+    assert receipts[0] == receipts[1]
+    acs = _acs(results[0])
+    for column in (*LABELS, YEARS):
+        old, new = (result.table("person")[column] for result in results)
+        assert old[acs].equals(new[acs])
+    assert (
+        results[1].table("person").loc[follows, "ssn_card_type"]
+        == "NON_CITIZEN_VALID_EAD"
+    ).all()
+    for result in results:
+        gate = acs_local_immigration_signal_gate(result, time_period=PERIOD)
+        assert gate.passed, gate.failures
+
+
 def test_a_donor_over_a_humanitarian_stock_leaves_no_acs_residual(monkeypatch):
     """The ACS rows only add: a donor at 2x the stock fails the whole-file
     band, and the receipt records the excess."""

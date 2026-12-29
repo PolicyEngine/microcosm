@@ -56,6 +56,13 @@ _STOPPED_AT = {
 }
 
 
+#: Checks added after the recording. The old runner never decided them, so
+#: these tests leave them out. Each has its own tests.
+_ADDED_SINCE = frozenset(
+    {"us_base_dependent_drawn_income", "us_base_support_half_levels"}
+)
+
+
 #: What each entry's outcome keeps from the old runner.
 _COMPARED = ("status", "failures", "details", "blocking", "waived")
 
@@ -126,6 +133,7 @@ def _decided(document: dict) -> dict[str, dict]:
         outcome["entry"]: {key: outcome[key] for key in _COMPARED}
         for stage in part["stages"]
         for outcome in stage["outcomes"]
+        if outcome["entry"] not in _ADDED_SINCE
     }
 
 
@@ -151,8 +159,10 @@ def _expected(case: str) -> dict[str, dict]:
 
 
 def test_the_recording_covers_every_base_entry_and_names_each_stop() -> None:
+    entries = set(us_base_entries())
+    assert _ADDED_SINCE <= entries
     for name, case in _RECORDED["cases"].items():
-        assert sorted(case["entries"]) == sorted(us_base_entries())
+        assert set(case["entries"]) == entries - _ADDED_SINCE
         assert case["stopped"] is (name in _STOPPED_AT)
         if case["stopped"]:
             assert case["blocked_at_phase"] == _STOPPED_AT[name][0]

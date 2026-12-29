@@ -1,6 +1,11 @@
 """Tests split from packages/microcosm-build/tests/test_us_scf_wealth.py."""
 
 # ruff: noqa: F403, F405
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+
+from microcosm.build.us_runtime import sipp_financial_assets
+from microcosm.build.us_runtime.scf_wealth import _scf_financial_asset_targets
 from test_support.microcosm_build.us_scf_wealth import *
 
 
@@ -23,10 +28,37 @@ def test_output_columns_are_the_ssi_countable_resource_leaves() -> None:
     )
 
 
-def test_stock_target_sums_stocks_and_nmmf() -> None:
-    assert SCF_FINANCIAL_ASSET_TARGET_COMPONENTS["stock_assets"] == ("stocks", "nmmf")
-    assert SCF_FINANCIAL_ASSET_TARGET_COMPONENTS["bank_account_assets"] == ("liq",)
-    assert SCF_FINANCIAL_ASSET_TARGET_COMPONENTS["bond_assets"] == ("bond",)
+def test_scf_financial_asset_target_components() -> None:
+    assert SCF_FINANCIAL_ASSET_TARGET_COMPONENTS == {
+        "bank_account_assets": ("liq", "cds"),
+        "stock_assets": ("stocks", "nmmf"),
+        "bond_assets": ("bond", "savbnd"),
+    }
+
+
+def test_ssi_leaves_draw_on_distinct_scf_fin_constituents() -> None:
+    # The Fed's FIN sum in bulletin.macro.txt, line 2177.
+    constituents = {
+        "liq",
+        "cds",
+        "nmmf",
+        "stocks",
+        "bond",
+        "retqliq",
+        "savbnd",
+        "cashli",
+        "othma",
+        "othfin",
+    }
+    components = [
+        component
+        for leaf in SCF_FINANCIAL_ASSET_TARGET_COMPONENTS.values()
+        for component in leaf
+    ]
+    assert len(components) == len(set(components))
+    assert set(components) <= constituents
+    assert "cds" in SCF_FINANCIAL_ASSET_TARGET_COMPONENTS["bank_account_assets"]
+    assert "savbnd" in SCF_FINANCIAL_ASSET_TARGET_COMPONENTS["bond_assets"]
 
 
 def test_net_worth_target_is_the_direct_signed_scf_anchor() -> None:
@@ -402,10 +434,18 @@ def test_load_donor_derives_targets_predictors_and_weight(tmp_path) -> None:
         _DONOR_WEIGHT_COLUMN,
     ):
         assert column in donor.columns
+    assert (raw["cds"] > 0).any()
+    np.testing.assert_allclose(
+        donor["bank_account_assets"], raw["liq"] + raw["cds"], rtol=1e-6
+    )
     # stock_assets is the stocks + nmmf sum.
     expected_stock = raw["stocks"].to_numpy() + raw["nmmf"].to_numpy()
     np.testing.assert_allclose(
         np.sort(donor["stock_assets"].to_numpy()), np.sort(expected_stock), rtol=1e-6
+    )
+    assert (raw["savbnd"] > 0).any()
+    np.testing.assert_allclose(
+        donor["bond_assets"], raw["bond"] + raw["savbnd"], rtol=1e-6
     )
     # All weights positive; targets non-negative.
     assert (donor[_DONOR_WEIGHT_COLUMN] > 0).all()
@@ -417,12 +457,98 @@ def test_load_donor_derives_targets_predictors_and_weight(tmp_path) -> None:
     assert (donor["net_worth"] > 0).any()
 
 
-def test_load_donor_missing_column_raises(tmp_path) -> None:
-    raw = _raw_scf_summary().drop(columns=["liq"])
+_COMPONENT_COLUMNS = ("liq", "cds", "stocks", "nmmf", "bond", "savbnd")
+
+
+@pytest.mark.parametrize("column", [*_COMPONENT_COLUMNS, "networth"])
+def test_load_donor_requires_every_target_component(tmp_path, column) -> None:
+    raw = _raw_scf_summary().drop(columns=[column])
     path = tmp_path / "rscfp2022.dta"
     raw.to_stata(path, write_index=False)
-    with pytest.raises(ValueError, match="missing required column"):
+    with pytest.raises(ValueError, match=f"missing required column.*{column}"):
         load_scf_2022_financial_asset_donor(path)
+
+
+_SENTINELS = (-1.0, -7.0, -8.0, -9.0)
+_amount = st.sampled_from(_SENTINELS) | st.floats(min_value=0, max_value=1e10)
+_signed = st.floats(min_value=-1e10, max_value=1e10).filter(
+    lambda value: value not in _SENTINELS
+)
+
+
+def _component_rows(amount):
+    return st.lists(
+        st.tuples(*([amount] * len(_COMPONENT_COLUMNS))), min_size=1, max_size=12
+    )
+
+
+@settings(max_examples=200, deadline=None)
+@given(rows=_component_rows(_amount))
+@example(rows=[(-1.0, 500.0, 0.0, 0.0, -7.0, 25.0)])
+def test_scf_targets_sum_cleaned_components(rows) -> None:
+    raw = pd.DataFrame(rows, columns=_COMPONENT_COLUMNS)
+    targets = _scf_financial_asset_targets(raw)
+    assert tuple(targets.columns) == US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+    clean = raw.replace(list(_SENTINELS), 0.0)
+    np.testing.assert_allclose(
+        targets["bank_account_assets"], clean["liq"] + clean["cds"]
+    )
+    np.testing.assert_allclose(targets["stock_assets"], clean["stocks"] + clean["nmmf"])
+    np.testing.assert_allclose(targets["bond_assets"], clean["bond"] + clean["savbnd"])
+    assert np.isfinite(targets.to_numpy()).all()
+    assert (targets.to_numpy() >= 0.0).all()
+
+
+@settings(max_examples=200, deadline=None)
+@given(rows=_component_rows(_signed))
+@example(rows=[(-2.0, 5.0, 1.0, -3.0, 2.0, -3.0)])
+def test_scf_targets_floor_negative_sums_at_zero(rows) -> None:
+    raw = pd.DataFrame(rows, columns=_COMPONENT_COLUMNS)
+    targets = _scf_financial_asset_targets(raw)
+    np.testing.assert_allclose(
+        targets["bank_account_assets"], (raw["liq"] + raw["cds"]).clip(lower=0)
+    )
+    np.testing.assert_allclose(
+        targets["stock_assets"], (raw["stocks"] + raw["nmmf"]).clip(lower=0)
+    )
+    np.testing.assert_allclose(
+        targets["bond_assets"], (raw["bond"] + raw["savbnd"]).clip(lower=0)
+    )
+
+
+@settings(max_examples=200, deadline=None)
+@given(rows=_component_rows(_amount))
+@example(rows=[(0.0, 0.0, 0.0, 0.0, 0.0, 25.0)])
+def test_savings_bonds_add_to_bond_assets_and_nothing_else(rows) -> None:
+    raw = pd.DataFrame(rows, columns=_COMPONENT_COLUMNS)
+    targets = _scf_financial_asset_targets(raw)
+    without = _scf_financial_asset_targets(raw.assign(savbnd=0.0))
+    np.testing.assert_allclose(
+        targets["bond_assets"],
+        without["bond_assets"] + raw["savbnd"].replace(list(_SENTINELS), 0.0),
+    )
+    assert (targets["bond_assets"] >= without["bond_assets"]).all()
+    for leaf in ("bank_account_assets", "stock_assets"):
+        np.testing.assert_array_equal(targets[leaf], without[leaf])
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    rows=_component_rows(_amount),
+    column=st.sampled_from(_COMPONENT_COLUMNS),
+    sentinel=st.sampled_from(_SENTINELS),
+)
+@example(rows=[(0.0, 0.0, 0.0, 0.0, 1.0, 2.0)], column="bond", sentinel=-9.0)
+@example(rows=[(100.0, 0.0, 0.0, 0.0, 0.0, 0.0)], column="cds", sentinel=-8.0)
+def test_scf_sentinels_count_as_zero(rows, column, sentinel) -> None:
+    raw = pd.DataFrame(rows, columns=_COMPONENT_COLUMNS)
+    with_code = _scf_financial_asset_targets(raw.assign(**{column: sentinel}))
+    without = raw.assign(**{column: 0.0})
+    np.testing.assert_array_equal(with_code, _scf_financial_asset_targets(without))
+    clean = without.replace(list(_SENTINELS), 0.0)
+    np.testing.assert_allclose(
+        with_code["bond_assets"], clean["bond"] + clean["savbnd"]
+    )
 
 
 def test_replace_sentinels_zeroes_scf_missing_codes() -> None:
@@ -454,6 +580,97 @@ def test_household_head_mask_is_one_per_household_at_lowest_line() -> None:
     # Head of hh 5 is the A_LINENO==1 row (index 1); head of hh 9 is index 4.
     np.testing.assert_array_equal(mask, [False, True, False, False, True])
     assert mask.sum() == 2
+
+
+def test_household_head_mask_follows_the_declared_household_head() -> None:
+    # Only household 5 has one declared head. The others have none or two.
+    person = pd.DataFrame(
+        {
+            "person_household_id": [5, 5, 5, 9, 9, 12, 12, 12],
+            "A_LINENO": [1, 2, 3, 1, 2, 2, 1, 3],
+            "is_household_head": [False, True, False, False, False, True, True, False],
+        }
+    )
+    np.testing.assert_array_equal(
+        _household_head_mask(person),
+        [False, True, False, True, False, False, True, False],
+    )
+
+
+def test_both_blend_halves_share_one_carrier_selector() -> None:
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 1, 2],
+            "A_LINENO": [1, 2, 1],
+            "is_household_head": pd.array([False, True, pd.NA], dtype="boolean"),
+        }
+    )
+    np.testing.assert_array_equal(_household_head_mask(person), [False, True, True])
+    np.testing.assert_array_equal(
+        _household_head_mask(person),
+        sipp_financial_assets.household_head_carrier_mask(person),
+    )
+    assert _household_head_mask(person.iloc[:0]).shape == (0,)
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    rows=st.lists(
+        st.tuples(st.integers(0, 6), st.integers(1, 9), st.booleans()),
+        min_size=1,
+        max_size=40,
+        unique_by=lambda row: row[:2],
+    )
+)
+@example(rows=[(0, 1, False), (0, 2, True)])
+def test_household_head_mask_marks_exactly_one_carrier_per_household(rows) -> None:
+    person = pd.DataFrame(
+        rows, columns=["person_household_id", "A_LINENO", "is_household_head"]
+    )
+    mask = _household_head_mask(person)
+    groups = person.groupby("person_household_id")
+    single = groups["is_household_head"].transform("sum") == 1
+    lowest = groups["A_LINENO"].transform("min") == person["A_LINENO"]
+    np.testing.assert_array_equal(
+        mask, person["is_household_head"].where(single, lowest)
+    )
+    assert (pd.Series(mask).groupby(person["person_household_id"]).sum() == 1).all()
+    # With distinct line numbers, a permutation moves the carrier with its row.
+    order = np.random.default_rng(len(rows)).permutation(len(person))
+    np.testing.assert_array_equal(_household_head_mask(person.iloc[order]), mask[order])
+
+
+def test_household_head_mask_ignores_string_flags_and_isolates_missing_ids() -> None:
+    person = pd.DataFrame(
+        {
+            "person_household_id": [1, 1, np.nan, np.nan, 3, 3, 4, 4],
+            "A_LINENO": [2, 1, 1, 2, 1, 2, 1, 1],
+            "is_household_head": ["False", "", False, True, 0, 1, None, None],
+        }
+    )
+    # Each missing id stands alone. A tie with no flags keeps the first row.
+    np.testing.assert_array_equal(
+        _household_head_mask(person),
+        [False, True, True, True, False, True, True, False],
+    )
+    np.testing.assert_array_equal(
+        _household_head_mask(person.drop(columns="A_LINENO")),
+        [True, False, True, True, False, True, True, False],
+    )
+
+
+def test_cd_only_household_draws_positive_bank_assets(tmp_path) -> None:
+    raw = _raw_scf_summary().assign(
+        liq=0.0, cds=2_500.0, stocks=0.0, nmmf=0.0, bond=0.0, savbnd=0.0
+    )
+    path = tmp_path / "rscfp2022.dta"
+    raw.to_stata(path, write_index=False)
+    donor = load_scf_2022_financial_asset_donor(path)
+    drawn = impute_us_scf_financial_assets(
+        _person_rows(1), donor, seed=42, n_estimators=8
+    )
+    np.testing.assert_allclose(drawn["bank_account_assets"], [2_500.0, 0.0])
+    assert drawn[["stock_assets", "bond_assets"]].eq(0.0).all(axis=None)
 
 
 def test_impute_head_carries_and_zeroes_non_heads() -> None:
@@ -579,6 +796,42 @@ def test_blend_uses_one_complete_source_vector_and_reference_person_carry(
     )
 
 
+def test_blend_carries_on_a_declared_head_above_line_one(sipp_scf_blend_case) -> None:
+    person = sipp_scf_blend_case["person"].copy()
+    even = person["person_household_id"] % 2 == 0
+    person["is_household_head"] = person["A_LINENO"] == np.where(even, 2, 1)
+    head = person["is_household_head"].to_numpy()
+    blended = impute_us_sipp_scf_financial_assets(
+        person,
+        sipp_scf_blend_case["scf_donor"],
+        sipp_scf_blend_case["sipp_donor"],
+        seed=sipp_scf_blend_case["seed"],
+        time_period=TIME_PERIOD,
+        n_estimators=sipp_scf_blend_case["n_estimators"],
+    )
+    assert blended.loc[~head].eq(0.0).all(axis=None)
+    # Every fourth household reports SNAP and takes SIPP. Other even
+    # households can draw SCF. Both must have signal on second-line heads.
+    reports = recipient_household_snap_reported(person).astype(bool)
+    selected = financial_asset_source_is_scf(
+        person["person_household_id"],
+        seed=sipp_scf_blend_case["seed"],
+        time_period=TIME_PERIOD,
+        sipp_required=reports,
+    )
+    for source in (selected, reports):
+        assert blended.loc[head & even & source, "bank_account_assets"].sum() > 0
+
+    person[list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)] = blended
+    person.attrs.update(blended.attrs)
+    net_worth = np.linspace(10_000.0, 250_000.0, head.sum())
+    net_worth[:24] *= -1.0
+    frame = _us_frame(person, household_extra={"net_worth": net_worth})
+    gate = us_scf_wealth_signal_gate(frame, require_sipp_blend=True)
+    assert gate.passed, gate.failures
+    assert gate.details["financial_asset_blend"]["sipp_household_count"] > 0
+
+
 def test_impute_missing_donor_column_raises() -> None:
     person = _person_rows(10)
     donor = _donor_table().drop(columns=["bond_assets"])
@@ -623,7 +876,7 @@ def test_with_inputs_writes_asset_and_net_worth_columns() -> None:
 
 
 def test_carry_signal_tolerates_a_single_constant_leaf() -> None:
-    # Bond holdings are ~97% zero in the donor: a healthy draw on a small
+    # Most SCF households hold neither direct bonds nor savings bonds. A small
     # frame can produce an all-zero bond column. That must NOT read as an
     # engine-default surface (per-leaf nonconstancy made pass-through
     # platform-dependent — the #510 CI failure). Only an all-leaves-constant
@@ -1806,13 +2059,9 @@ def test_route_a_names_the_pinned_summary_member() -> None:
     assert defaults == [pin]
 
 
-# The nine columns the Fed restated in 2025 dollars, stated here so that a
-# column dropped from the module's list fails the conversion test.
+# Keep this list independent of the runtime so a dropped column fails the test.
 _DOLLAR_COLUMNS = (
-    "liq",
-    "stocks",
-    "nmmf",
-    "bond",
+    *_COMPONENT_COLUMNS,
     "networth",
     "wageinc",
     "intdivinc",
@@ -1837,6 +2086,9 @@ def test_read_converts_only_the_republished_extract(
 
     raw = _raw_scf_summary()
     raw.loc[0, "liq"] = -1.0  # a missing-data sentinel keeps its code
+    raw.loc[0, "cds"] = -8.0
+    raw.loc[0, "savbnd"] = -9.0
+    raw.loc[1, "cds"] = 4_789.0
     path = tmp_path / "rscfp2022.dta"
     raw.to_stata(path, write_index=False)
     digest = scf_wealth._sha256_hexdigest(path.read_bytes())
@@ -1850,8 +2102,8 @@ def test_read_converts_only_the_republished_extract(
     divisor = 4789 / 4376 if converted else 1.0
     for column in _DOLLAR_COLUMNS:
         expected = raw[column].to_numpy(dtype=np.float64) / divisor
-        if column == "liq":
-            expected[0] = -1.0
+        if column in ("liq", "cds", "savbnd"):
+            expected[0] = raw.loc[0, column]
         np.testing.assert_allclose(read[column].to_numpy(), expected, rtol=1e-12)
     for column in raw.columns:
         if column not in _DOLLAR_COLUMNS:
@@ -1927,8 +2179,10 @@ def test_signal_gate_refuses_a_blend_that_gave_a_snap_reporter_scf(
 
 # Version 2 is also what main wrote, with own children counted per household
 # but without the SNAP condition.
-@pytest.mark.parametrize("stale_version", [1, 2])
-def test_with_inputs_redraws_a_blend_audited_before_snap_conditioning(
+# Version 3 omitted certificates of deposit and savings bonds from the SCF
+# draw and carried both sources on the lowest line.
+@pytest.mark.parametrize("stale_version", [1, 2, 3])
+def test_with_inputs_redraws_a_blend_audited_under_older_rules(
     monkeypatch, stale_version: int
 ) -> None:
     person = _person_rows(60)

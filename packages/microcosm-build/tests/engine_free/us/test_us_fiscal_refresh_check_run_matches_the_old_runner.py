@@ -24,7 +24,8 @@ case makes them fail, so each passes wherever its stage runs. And it removed
 the options that waived seven of the eight failures of ``waived_failures``,
 so that case keeps the one failure its remaining option,
 ``--allow-unpinned-feed``, waives; the other seven entries are compared with
-the passing run.
+the passing run. Every entry added after the recording is left out in the same
+way; the test below that names them lists them all.
 """
 
 from __future__ import annotations
@@ -66,10 +67,22 @@ _RECORDED = json.loads(
         / "us_national_check_outcomes_before_stage_by_stage.json"
     ).read_text()
 )
-#: The entries task 2.1 · 4 added after the recording.
+#: Checks introduced after the recording that pass where their stages run.
 _ADDED_AFTER_THE_RECORDING = frozenset(
-    {"us_national_ledger_feed_pin", "us_national_dollar_target_aging"}
+    {
+        "us_national_ledger_feed_pin",
+        "us_national_dollar_target_aging",
+        "us_national_dependent_drawn_income",
+        "us_national_support_half_levels",
+    }
 )
+#: Those of them that a build reaches only late, by the recorded entry it
+#: reaches just before each. Where the build stopped earlier, each is decided
+#: as that entry is.
+_REACHED_JUST_AFTER = {
+    "us_national_dependent_drawn_income": "us_national_other_health_insurance",
+    "us_national_support_half_levels": "us_national_other_health_insurance",
+}
 #: The waiver settings task 2.1 · 4 kept, and the entries each waives.
 _KEPT_WAIVERS = {
     "allow_unpinned_feed": {
@@ -398,11 +411,10 @@ def _now_unreached(case: str) -> set[str]:
 
 
 def test_the_recording_covers_every_national_entry_and_names_each_stop() -> None:
-    assert sorted(_RECORDED["passing"]["entries"]) == sorted(
-        set(us_national_entries())
-        - set(_ADDED_SINCE_THE_RECORDING)
-        - _ADDED_AFTER_THE_RECORDING
-    )
+    entries = set(us_national_entries())
+    added = set(_ADDED_SINCE_THE_RECORDING) | _ADDED_AFTER_THE_RECORDING
+    assert added <= entries
+    assert set(_RECORDED["passing"]["entries"]) == entries - added
     for name, case in _CASES.items():
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
     assert set(_STOPPED_AT) <= set(_CASES)
@@ -524,14 +536,22 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
+    expected = _expected_entries(case)
     for entry_id in _ADDED_AFTER_THE_RECORDING:
-        assert decided[entry_id]["status"] in {"passed", "unreached"}, entry_id
-        assert decided[entry_id]["blocking"] is False, entry_id
+        row = decided[entry_id]
+        before = expected.get(_REACHED_JUST_AFTER.get(entry_id))
+        if before is not None and before["status"] == "evidence_absent":
+            assert (row["status"], row["blocking"]) == (
+                "evidence_absent",
+                before["blocking"],
+            ), entry_id
+            continue
+        assert row["status"] in {"passed", "unreached"}, entry_id
+        assert row["blocking"] is False, entry_id
     added = set(_ADDED_SINCE_THE_RECORDING) | _ADDED_AFTER_THE_RECORDING
     assert {
         entry_id: row for entry_id, row in decided.items() if entry_id not in added
-    } == _expected_entries(case)
-    expected = _expected_entries(case)
+    } == expected
     for entry_id, before in _ADDED_SINCE_THE_RECORDING.items():
         row = decided[entry_id]
         assert row["status"] != "failed", entry_id

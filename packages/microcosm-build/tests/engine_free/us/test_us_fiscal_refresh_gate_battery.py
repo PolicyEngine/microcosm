@@ -225,7 +225,7 @@ def test_the_tool_keeps_every_gate_its_bindings_call(release) -> None:
 
 
 def test_every_stage_has_one_entry_but_the_release_checks() -> None:
-    assert len(_STAGES) == 81
+    assert len(_STAGES) == 83
     assert stage_entries(NATIONAL_RELEASE_CHECKS_STAGE) == _RELEASE_CHECKS
     # The final Medicaid measurement's two guard lines are two entries of one
     # stage, which the build decides together where it makes them (2.1 · 5).
@@ -249,7 +249,7 @@ def test_only_the_stages_after_the_solve_wait_for_the_end() -> None:
     # They wait so that a failed build still writes its H5 and record; a
     # stage before the solve stops the build at its place. Two stages before
     # the solve also have a place that waits, for a build with an earlier
-    # failure on record (microcosm#547), and one always waits.
+    # failure on record (microcosm#547), and three always wait.
     places = stage_places_in_call_order(NATIONAL_PART, "_main")
     waiting = {place.stage for place in places if place.waits}
     stopping = {place.stage for place in places if not place.waits}
@@ -259,6 +259,8 @@ def test_only_the_stages_after_the_solve_wait_for_the_end() -> None:
         "national.degenerate_input",
         "national.ecps_parity",
         "national.retirement_distributions",
+        "national.support_half_levels",
+        "national.dependent_drawn_income",
     }
     assert waiting & stopping == {"national.degenerate_input", "national.ecps_parity"}
     assert stopping - before_the_solve == {NATIONAL_END_STAGE}
@@ -653,6 +655,35 @@ def test_under_checks_report_a_failure_gone_past_keeps_a_crash_one_more_line(
         "Input mass parity failed: evaluation error under earlier gate "
         "failures: KeyError: 'input mass reference'"
     ]
+
+
+@pytest.mark.parametrize(
+    "stage", ["national.support_half_levels", "national.dependent_drawn_income"]
+)
+def test_report_keeps_a_support_crash_and_an_earlier_failure(
+    tmp_path, monkeypatch, release, stage
+) -> None:
+    stand_in_gates(monkeypatch, NATIONAL_PART, release, failing={"us_pregnancy_signal"})
+    args = _args(tmp_path, checks="report")
+    _report_past_a_pregnancy_failure(release, args, stage)
+
+    def crashes(*args, **kwargs):
+        raise ValueError("missing support evidence")
+
+    (entry_id,) = stage_entries(stage)
+    spec = _SPECS[_ENTRIES[entry_id].gate]
+    monkeypatch.setitem(*gate_namespace(release, spec.gate), crashes)
+    checked = release._national_waiting_check(
+        stage, stage_evidence(stage), degraded=release._failures_on_record([])
+    )
+    assert checked.blocks
+    assert checked.error == ("ValueError", "missing support evidence")
+    assert release._reported_national_failures() == [
+        f"[{_PREGNANCY}] us_pregnancy_signal: stand-in."
+    ]
+    run = current_check_run(NATIONAL_PART)
+    assert run.outcome(_PREGNANCY).status is GateStatus.FAILED
+    assert run.outcome(entry_id).status is GateStatus.FAILED
 
 
 def test_under_checks_report_a_crash_that_stops_the_build_writes_its_results(

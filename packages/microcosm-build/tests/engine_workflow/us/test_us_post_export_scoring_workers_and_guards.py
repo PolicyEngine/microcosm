@@ -117,7 +117,7 @@ def test_additivity_guards_fire_on_the_installed_engine(builder, tmp_path) -> No
     system sets (its parameter leaves), covering API behavior that the fake
     engine does not establish.
     ``medicaid_cost`` reaches ``medicaid_slcsp_relative_cost_index`` (through
-    ``medicaid_cost_if_enrolled`` in policyengine-us 2.180.7), whose cell means
+    ``medicaid_cost_if_enrolled`` from policyengine-us 2.180.7), whose cell means
     sum over the whole population: two batches refuse it, one batch scores the
     whole-file total, and a reform engine refuses it even in one batch,
     because the index reads the baseline branch. A reform that moves the

@@ -175,7 +175,8 @@ programs:
   variable: takes_up_medicaid_if_eligible
   ownership: modeled
   documentation:
-    consumed_via: medicaid_enrolled (adds), gated by is_medicaid_eligible
+    consumed_via: 'medicaid_enrolled (formula: take-up, no retained Rhode Island postpartum CHIP and no
+      advance premium tax credit paid on an estimate that found the person eligible), gated by is_medicaid_eligible'
     scope_owner: populace#331 (medicaid_take_up stage)
     notes: 'Heals the #170 symptom (enrollment == eligibility). No administrative participation rate clears
       the provenance bar: us-data''s state values are an admin count over a model eligibility estimate
@@ -214,13 +215,17 @@ programs:
   variable: takes_up_chip_if_eligible
   ownership: engine
   documentation:
-    consumed_via: chip_enrolled (adds), gated by is_chip_eligible
+    consumed_via: 'chip_enrolled (formula: take-up and no advance premium tax credit paid on an estimate
+      that found the person eligible), gated by is_chip_eligible'
     followup: 'Blocked on populace#321: CMS total_chip_enrollment counts M-CHIP + separate CHIP while
-      the model materializes separate CHIP only (20 states zero-support), so count-calibration against
-      the current fact family would calibrate to a concept the model cannot reach. Once the ledger splits
-      M-CHIP from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern
-      (anchor: has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column
-      the split settles on).'
+      the model materializes separate CHIP only, so count-calibration against the current fact family
+      would calibrate to a concept the model cannot reach. In the 21 m_chip_state_fips states (fiscal_target_registers.json
+      gives the reasons) the model has no statewide separate CHIP for children: ten have no CHIP path,
+      DC has none until a pregnancy path starts in 2026, nine have only a pregnancy path, and California
+      has a pregnancy path and a program for children in three counties. Once the ledger splits M-CHIP
+      from separate-CHIP enrollment, CHIP follows the #331 medicaid_take_up count_calibrated pattern (anchor:
+      has_other_means_tested_health_coverage_at_interview or the CHIP-specific reported column the split
+      settles on).'
     notes: 'us-data never carried a standalone CHIP rate. The nearest published figures (Medicaid+CHIP
       combined child participation, MACPAC/InsureKidsNow) are 2017-vintage, combined, and children-only
       - not a defensible standalone CHIP take-up rate today. Left unseeded pending the #321 concept split;
@@ -238,9 +243,10 @@ programs:
   variable: takes_up_basic_health_program_if_eligible
   ownership: engine
   documentation:
-    consumed_via: basic_health_program_enrolled (adds), gated by is_basic_health_program_eligible
-    followup: Source a Basic Health Program participation rate (Ledger fact) for the two operating BHP
-      states (MN, NY, OR).
+    consumed_via: 'basic_health_program_enrolled (formula: take-up and no advance premium tax credit paid
+      on an estimate that found the person eligible), gated by is_basic_health_program_eligible'
+    followup: 'Source a Basic Health Program participation rate (Ledger fact) for the states where the
+      engine runs the program: MN and NY, OR from 2025 and DC from 2026.'
     notes: No administrative participation rate located; us-data never seeded it. Left unseeded.
   pipeline:
   - kind: engine_default
@@ -273,13 +279,36 @@ programs:
   ownership: engine
   documentation:
     consumed_via: medicare_part_d_enrolled (adds), gated by medicare_enrolled; it feeds medicare_cost
-      and income_adjusted_part_d_premium_surcharge
+      and income_adjusted_part_d_premium_surcharge, and gates part_d_lis_enrolled
     followup: No locked source measures Part D enrollment (the ASEC has no Part D item). CMS publishes
       Part D enrollment counts, so a count-calibrated stage anchored on Medicare enrollment is the route
       to seeding it.
     notes: New after policyengine-us 2.2.1. Left at the engine default (every Medicare enrollee takes
       up Part D), which keeps the Part D income-related premium charged to every enrollee above the thresholds,
       as policyengine-us 2.2.1 did.
+  pipeline:
+  - kind: engine_default
+    operation_id: legacy_seeded_input_default
+    kernel: kernel:engine_default
+    debt:
+      populace_treatment: rate_unsourced
+      rate_review:
+        status: no_source
+  final_owner_stage: policyengine_us_default
+- id: part_d_lis
+  variable: takes_up_part_d_lis_if_eligible
+  ownership: engine
+  documentation:
+    consumed_via: part_d_lis_enrolled, gated by part_d_lis_eligible and medicare_part_d_enrolled; it feeds
+      part_d_lis
+    followup: No Microcosm stage reads a source of Extra Help applications or receipt. The Medicare Trustees'
+      report publishes the subsidy's enrollment (Table IV.B9), so a count-calibrated stage on the people
+      who must apply is the route to seeding it.
+    notes: 'New after policyengine-us 2.180.7, which did not model the subsidy. Left at the engine default,
+      so everyone eligible is assumed to apply for the subsidy. People enrolled automatically skip the
+      flag: full-benefit Medicaid enrollees, SSI recipients, people with a reported Medicare Savings Program
+      payment and people deemed eligible in the second half of the prior year get the subsidy whatever
+      it says.'
   pipeline:
   - kind: engine_default
     operation_id: legacy_seeded_input_default
@@ -417,6 +446,10 @@ programs:
       begin at age 2 and do not distinguish Early Head Start, and it has no pregnancy branch. All locked
       ASEC and PUF inputs omit an individual enrollment signal. ACF cumulative enrollment includes turnover
       and funded enrollment is capacity, so allocating either aggregate would synthesize person identities.
+      From policyengine-us 2.239.23 it matters whether a dataset stores the flag. Without it, early_head_start
+      is zero (gov.simulation.assume_full_early_head_start_take_up_if_missing is off). With the default
+      True that the stacked pool's seed stage writes, every eligible person is paid. Neither is an estimate
+      of enrollment.
   pipeline:
   - kind: engine_default
     operation_id: legacy_seeded_input_default
@@ -458,7 +491,7 @@ programs:
       kernel: kernel:housing_imputed_transfer
       source_operation_ref:
         stage: acs_rent
-        operation_index: 3
+        operation_index: 4
         operation_id: impute_housing_assistance_to_puf_support
     final_owner_stage: acs_rent
 - id: wic
@@ -503,7 +536,8 @@ programs:
   variable: takes_up_school_meals_if_eligible
   ownership: engine
   documentation:
-    consumed_via: free_school_meals (defined_for), reduced_price_school_meals and school_meal_net_subsidy
+    consumed_via: free_school_meals, reduced_price_school_meals and school_meal_net_subsidy (defined_for),
+      and is_approved_for_free_or_reduced_price_school_meals
     followup: USDA FNS publishes free and reduced-price school meal participation counts, so a count-calibrated
       stage is the route to seeding it.
     notes: New after policyengine-us 2.2.1, which gave school meals to every eligible unit's K-12 children.
@@ -522,10 +556,10 @@ programs:
   ownership: modeled
   documentation:
     scope_owner: 'populace ACA family #70/#74/#75/#76/#168'
-    engine_state_note: 'As of pinned 2.2.1 the engine carries NO aca_take_up_seed and no formula on this
-      flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated PE-US
-      #76''s model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the pinned
-      engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate
+    engine_state_note: 'As of pinned 2.247.2 the engine carries NO aca_take_up_seed and no formula on
+      this flag, so by pure engine facts it is data_seeded, not model_simulated. The spec anticipated
+      PE-US #76''s model-side take-up migration (aca_take_up_seed); that migration has NOT landed in the
+      pinned engine. Microcosm already carries a native ACA take-up stage in source_stages.json (assign_binary_from_rate
       + calibrate_binary_assignment anchored on reported Marketplace coverage). This issue does not touch
       ACA flag-seeding per its scope boundary; the engine-vs-spec discrepancy is flagged for the ACA workstream
       and #313.'
@@ -679,7 +713,7 @@ programs:
   ownership: engine
   documentation:
     consumed_via: assigned_nm_puente_health_premium_assistance
-    notes: PolicyEngine-US 2.180.7 computes takes_up_nm_puente_health_if_eligible via a formula delegating
+    notes: PolicyEngine-US 2.247.2 computes takes_up_nm_puente_health_if_eligible via a formula delegating
       to effective_takes_up_aca. Microcosm must not seed it.
   pipeline:
   - kind: engine_default
@@ -695,7 +729,7 @@ programs:
   ownership: engine
   documentation:
     consumed_via: assigned_ri_rimap
-    notes: PolicyEngine-US 2.180.7 computes takes_up_ri_rimap_if_eligible via a formula delegating to
+    notes: PolicyEngine-US 2.247.2 computes takes_up_ri_rimap_if_eligible via a formula delegating to
       effective_takes_up_aca. Microcosm must not seed it.
   pipeline:
   - kind: engine_default
@@ -735,16 +769,18 @@ legacy_contract_metadata:
     #312.'
   asserted_engine:
     package: policyengine-us
-    constraint: '>=2.180.7,<3'
-    inventory_built_against: 2.180.7
+    constraint: '>=2.247.2,<3'
+    inventory_built_against: 2.247.2
     note: engine_class, entity, value_type, and default below are asserted against the installed engine
       by test. inventory_built_against records the version the curated treatments were reviewed against;
       the pin constraint is the contract the build honors.
   doctrine:
-    engine_class: Derived from engine metadata. model_simulated = policyengine-us computes the flag itself
+    engine_class: 'Derived from engine metadata. model_simulated = policyengine-us computes the flag itself
       (formula / adds / start-date formula); populace must NOT seed it. data_seeded = a default-True input
-      leaf policyengine-us reads from data; without a dataset value every eligible unit takes up (mechanical
-      100% participation). dead = no downstream variable reads the flag; seeding it changes no output.
+      leaf policyengine-us reads from data. Without a dataset value the leaf gives its default, so a formula
+      that only reads the leaf has every eligible unit take up (mechanical 100% participation). A formula
+      can set its own rule for a missing value: on a dataset, early_head_start is zero without takes_up_early_head_start_if_eligible
+      (see that program). dead = no downstream variable reads the flag; seeding it changes no output.'
     populace_treatment: 'Curated per-program decision. seed = populace assigns the flag from an administrative
       participation rate with cited provenance. count_calibrated = no administrative participation rate
       exists, but administrative enrollment counts do: populace anchors the flag on survey-reported coverage

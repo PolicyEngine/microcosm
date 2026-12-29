@@ -143,7 +143,7 @@ def _donor(n: int = 60) -> pd.DataFrame:
 class _RentFitted:
     def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
         return pd.DataFrame(
-            {"rent": np.full(len(test), 12_000.0, dtype=np.float64)},
+            {"rent": 12_000.0, "real_estate_taxes": 4_000.0},
             index=test.index,
         )
 

@@ -4,10 +4,11 @@ The retired eCPS pipeline mapped ``E24518`` directly to
 ``long_term_capital_gains_on_collectibles`` and ``E24515`` directly to
 ``unrecaptured_section_1250_gain``. The processed PUF carries the first leaf at
 person grain and the second at tax-unit grain. Microcosm reduces the person leaf
-to its identifiable tax-unit total for the shared PUF fit, then uses
-first-person placement on the PUF support channel because PolicyEngine-US sums
-it back to the tax unit. This avoids inventing the retired randomized
-filer/spouse earnings split.
+to its identifiable tax-unit total for the shared PUF fit, then places it on
+the unit's head on the PUF support channel, or on the spouse of a unit with no
+head, because PolicyEngine-US sums it back to the tax unit. A dependent never
+holds it. This avoids inventing the retired randomized filer/spouse earnings
+split.
 
 Both leaves are primary-source amounts. PolicyEngine-US owns their federal and
 Massachusetts tax formulas; this module only carries and validates the inputs.

@@ -17,6 +17,13 @@ import pytest
 
 import microcosm.build.us_runtime.puf_capital_gains_tail as tail_module
 import microcosm.build.us_runtime.puf_interest_components as interest_module
+from microcosm.build.donor_aging import (
+    LEG_POSITIVE,
+    AgingGroup,
+    AnchorLeg,
+    DonorAgingPlan,
+    age_donor,
+)
 from microcosm.build.us_runtime.capital_gain_distributions import (
     load_capital_gain_distribution_shares,
 )
@@ -51,6 +58,7 @@ from microcosm.build.us_runtime.support_provenance import (
     spine_assembly_manifest,
     spine_source_id_column,
 )
+from microcosm.build.us_runtime.unit_placement import tax_unit_role_rank
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.fragmented_tables import (
     fragmentation_warning_messages,
@@ -326,8 +334,19 @@ def _load_support_builder_module():
     return module
 
 
-@pytest.mark.parametrize("roles", [("DEPENDENT", "HEAD"), ("HEAD", "DEPENDENT")])
-def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None:
+@pytest.mark.parametrize(
+    "roles",
+    [
+        ("DEPENDENT", "HEAD"),
+        ("HEAD", "DEPENDENT"),
+        ("DEPENDENT", "SPOUSE", "HEAD"),
+        ("dependent", "head"),
+        (b"HEAD", b"DEPENDENT"),
+    ],
+)
+def test_tail_recipient_head_gets_person_amounts(
+    roles: tuple[str | bytes, ...],
+) -> None:
     donor = _donor()
     transferred, manifest = transfer_puf_capital_gains_tail(
         _expanded_recipient_frame(roles), donor, seed=567
@@ -335,17 +354,154 @@ def test_tail_recipient_head_gets_person_amounts(roles: tuple[str, str]) -> None
     person = transferred.table("person")
     donors = donor.set_index("tax_unit_id")
     assert manifest["record_count"] == 2
+    head, spouse, dependent = 0, 1, 2
     for record in manifest["records"]:
         members = person.loc[
             person["person_tax_unit_id"].eq(record["tail_tax_unit_id"])
         ]
+        originals = person.loc[
+            person["person_tax_unit_id"].eq(record["recipient_tax_unit_id"])
+        ].set_index("person_source_id")
         assert members["tax_unit_role_input"].tolist() == list(roles)
-        head = members.loc[members["tax_unit_role_input"].eq("HEAD")].iloc[0]
-        dependent = members.loc[members["tax_unit_role_input"].eq("DEPENDENT")].iloc[0]
-        for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
-            assert head[column] == donors.at[record["donor_source_id"], column]
-            assert dependent[column] == 0.0
-        assert record["tail_person_id"] == head["person_id"]
+        ranks = tax_unit_role_rank(members["tax_unit_role_input"])
+        assert members.loc[ranks == head, "person_id"].tolist() == [
+            record["tail_person_id"]
+        ]
+        for rank, (_, member) in zip(ranks, members.iterrows(), strict=True):
+            for column in PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS:
+                if rank == head:
+                    expected = donors.at[record["donor_source_id"], column]
+                elif rank == dependent and column in {
+                    "short_term_capital_gains",
+                    "long_term_capital_gains_before_response",
+                }:
+                    # The survey recorded these for the dependent, who keeps them.
+                    expected = originals.at[member["person_source_id"], column]
+                    assert expected != 0.0
+                else:
+                    assert rank in {spouse, dependent}
+                    expected = 0.0
+                assert member[column] == expected
+
+
+def test_a_missing_gain_of_a_tail_dependent_reads_as_zero() -> None:
+    frame = _expanded_recipient_frame(("HEAD", "DEPENDENT"))
+    person = frame.table("person").copy()
+    dependents = person["tax_unit_role_input"].eq("DEPENDENT")
+    person.loc[dependents, "short_term_capital_gains"] = np.nan
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        frame.replace_tables(person=person), _donor(), seed=567
+    )
+    tail_units = [record["tail_tax_unit_id"] for record in manifest["records"]]
+    after = transferred.table("person")
+    tail_dependents = after.loc[
+        after["person_tax_unit_id"].isin(tail_units)
+        & after["tax_unit_role_input"].eq("DEPENDENT")
+    ]
+    assert tail_dependents["short_term_capital_gains"].tolist() == [0.0, 0.0]
+
+
+def _candidate_proxies(frame: Frame) -> pd.Series:
+    candidates = tail_module._recipient_candidates(
+        frame, maximum_transfer_weight=1.0, seed=567
+    )
+    return candidates.set_index("recipient_tax_unit_source_id")[
+        ["recipient_agi_proxy", "recipient_agi_band_index"]
+    ]
+
+
+def test_tail_recipient_agi_proxy_adds_up_the_filers() -> None:
+    # Everybody in a unit has the same amounts here, so a dependent who counted
+    # would raise the proxy, and with it the band a donor is matched to.
+    head = _candidate_proxies(_expanded_recipient_frame(("HEAD",)))
+    couple = _candidate_proxies(_expanded_recipient_frame(("HEAD", "SPOUSE")))
+    family = _candidate_proxies(
+        _expanded_recipient_frame(("DEPENDENT", "SPOUSE", "HEAD", "DEPENDENT"))
+    )
+    assert head["recipient_agi_proxy"].tolist() == [51_110.0, 83_820.0, 8_330.0, 13_640]
+    pd.testing.assert_frame_equal(family, couple)
+    assert couple["recipient_agi_proxy"].eq(2.0 * head["recipient_agi_proxy"]).all()
+
+
+def _recipients_by_origin(ages: list[float], origins: list[str]) -> Frame:
+    """The four one-person tax units with these ages, from these surveys."""
+
+    native = _assembled_native_recipient_frame()
+    tables = {
+        entity: native.table(entity).assign(**{support_channel_column(entity): origins})
+        for entity in native.entities
+    }
+    tables["person"]["age"] = ages
+    return clone_us_frame_for_puf_support(
+        Frame(
+            tables,
+            native.schema,
+            {"household": native.weights_for("household")},
+            native.strata,
+            metadata=spine_assembly_manifest(tables, channels=("asec", "acs")),
+        )
+    )
+
+
+def test_a_unit_an_acs_child_heads_is_no_tail_recipient() -> None:
+    def candidates(ages: list[float]) -> pd.DataFrame:
+        return tail_module._recipient_candidates(
+            _recipients_by_origin(ages, ["asec", "acs", "acs", "asec"]),
+            maximum_transfer_weight=1.0,
+            seed=567,
+        )
+
+    adults = candidates([40.0, 40.0, 40.0, 40.0])
+    assert sorted(adults["recipient_tax_unit_source_id"]) == [10, 20, 30, 40]
+    # Unit 20 is an ACS 14-year-old's, unit 30 an ACS 15-year-old's and unit 40 a
+    # CPS 14-year-old's. Only the first one leaves, and nobody else's draw moves.
+    pd.testing.assert_frame_equal(
+        candidates([40.0, 14.0, 15.0, 14.0]),
+        adults.loc[adults["recipient_tax_unit_source_id"].ne(20)].reset_index(
+            drop=True
+        ),
+    )
+
+
+def test_the_tail_never_lands_on_an_acs_child() -> None:
+    donor = _donor()
+    origins = ["acs"] * 4
+
+    def single_recipient(ages: list[float]) -> tuple[int, pd.DataFrame]:
+        transferred, manifest = transfer_puf_capital_gains_tail(
+            _recipients_by_origin(ages, origins), donor, seed=567
+        )
+        (record,) = (
+            record
+            for record in manifest["records"]
+            if record["donor_source_id"] == 1_000_001
+        )
+        person = transferred.table("person")
+        holder = person.loc[person["person_id"].eq(record["tail_person_id"])].iloc[0]
+        return int(holder[support_source_id_column("person")]), person
+
+    # Units 20 and 40 are the single filers. Make a child of the one the single
+    # donor lands on, and it lands on the other.
+    first, _person = single_recipient([40.0] * 4)
+    assert first in {2, 4}
+    ages = [40.0] * 4
+    ages[first - 1] = 14.0
+    second, person = single_recipient(ages)
+    assert second == ({2, 4} - {first}).pop()
+    tail_people = person[support_clone_index_column("person")].eq(2)
+    assert person.loc[tail_people, "age"].tolist() == [40.0, 40.0]
+
+
+def test_tail_recipient_agi_proxy_needs_every_role() -> None:
+    frame = _expanded_recipient_frame()
+    person = frame.table("person")
+    for broken in (
+        person.drop(columns="tax_unit_role_input"),
+        person.assign(tax_unit_role_input="PRIMARY"),
+        person.assign(tax_unit_role_input=None),
+    ):
+        with pytest.raises(ValueError, match=r"tax_unit_role_input.*microcosm#2105"):
+            _candidate_proxies(frame.replace_tables(person=broken))
 
 
 @pytest.mark.parametrize("roles", [("DEPENDENT", "SPOUSE"), ("HEAD", "HEAD")])
@@ -435,6 +591,8 @@ def test_tail_selection_consumes_synthetic_eligibility() -> None:
     )
     assert eligible["tax_unit_id"].tolist() == [20, 1_000_001]
     assert receipt["comparison"] == "strictly_greater_than"
+    assert receipt["quantile_boundary"] == 100_000.0
+    assert receipt["boundary_source"] == "quantile"
     assert receipt["realized_boundary"] == 100_000.0
     assert receipt["next_reference_quantile"] == 0.999
     assert receipt["next_reference_boundary"] == 90_000_000.0
@@ -452,6 +610,114 @@ def test_tail_selection_consumes_synthetic_eligibility() -> None:
     assert regular_only["tax_unit_id"].tolist() == [20]
     assert not regular_receipt["synthetic_tail_support_eligible"]
     assert regular_receipt["synthetic_tail_record_count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("percentile", "rows"), [(100_000.0, [1, 2]), (1_999_998.0, [1])]
+)
+def test_tail_keeps_exact_donors_when_percentile_sets_cutoff(
+    percentile: float, rows: list[int]
+) -> None:
+    donor = _donor()
+    donor.loc[0, "long_term_capital_gains_before_response"] = percentile
+    # Include a gain below the survey ceiling when the percentile allows it.
+    donor.loc[2, "short_term_capital_gains"] = 0.0
+    donor.loc[2, "long_term_capital_gains_before_response"] = 500_000.0
+    tail, receipt = select_puf_capital_gains_tail_donors(donor)
+
+    assert receipt["quantile_boundary"] == receipt["realized_boundary"] == percentile
+    assert receipt["boundary_source"] == "quantile"
+    pd.testing.assert_frame_equal(
+        tail[donor.columns], donor.iloc[rows].reset_index(drop=True), check_exact=True
+    )
+
+
+def _donor_above_topcode() -> pd.DataFrame:
+    donor = _donor()
+    donor["weight"] = [993.0, 3.0, 3.0]
+    donor.loc[0, "long_term_capital_gains_before_response"] = 1_999_998.0
+    # One gain lies strictly between the topcode and the percentile.
+    gap = donor.iloc[:1].assign(
+        tax_unit_id=30, weight=1.0, long_term_capital_gains_before_response=1_999_999.0
+    )
+    return pd.concat([donor, gap], ignore_index=True)
+
+
+def test_tail_selects_every_eligible_gain_strictly_above_topcode() -> None:
+    donor = _donor_above_topcode()
+    tail, receipt = select_puf_capital_gains_tail_donors(donor)
+
+    assert receipt["quantile_boundary"] == 80_000_000.0
+    assert receipt["realized_boundary"] == 1_999_998.0
+    assert receipt["boundary_source"] == "recipient_topcode"
+    pd.testing.assert_frame_equal(
+        tail[donor.columns],
+        donor.iloc[[1, 3, 2]].reset_index(drop=True),
+        check_exact=True,
+    )
+
+
+def test_tail_caps_the_percentile_after_aging_net_gains() -> None:
+    donor = _donor().assign(
+        short_term_capital_gains=[-100_000.0, 500_000.0, 0.0],
+        long_term_capital_gains_before_response=[1_600_000.0, 2_000_000.0, 2_500_000.0],
+    )
+    gains = ("short_term_capital_gains", "long_term_capital_gains_before_response")
+    group = AgingGroup(
+        "net_capital_gain", gains, (AnchorLeg(LEG_POSITIVE, 3_000_000.0),)
+    )
+    aged, _ = age_donor(
+        donor,
+        weights=donor["weight"],
+        plan=DonorAgingPlan("synthetic", 2024, (group,)),
+        columns=gains,
+    )
+    before, original = select_puf_capital_gains_tail_donors(donor)
+    assert original["realized_boundary"] == 1_500_000.0
+    assert before["tax_unit_id"].tolist() == [20, 1_000_001]
+
+    tail, receipt = select_puf_capital_gains_tail_donors(aged)
+    assert receipt["quantile_boundary"] == aged.loc[0, list(gains)].sum()
+    assert receipt["quantile_boundary"] > receipt["realized_boundary"] == 1_999_998.0
+    assert receipt["boundary_source"] == "recipient_topcode"
+    pd.testing.assert_frame_equal(tail[aged.columns], aged, check_exact=True)
+
+
+@pytest.mark.parametrize("reference", [1_999_997.0, 1_999_998.0])
+def test_tail_refuses_upper_reference_at_or_below_topcode(reference: float) -> None:
+    # The last record exceeds the ceiling but has too little weight to set q99.9.
+    donor = _donor()
+    donor.loc[1, "short_term_capital_gains"] = 0.0
+    donor.loc[1, "long_term_capital_gains_before_response"] = reference
+    with pytest.raises(ValueError, match=r"q0\.999=.*no longer exceeds"):
+        select_puf_capital_gains_tail_donors(donor)
+
+
+def test_tail_transfer_at_topcode_conserves_weights_and_validates_manifest() -> None:
+    frame = _expanded_recipient_frame()
+    transferred, manifest = transfer_puf_capital_gains_tail(
+        frame, _donor_above_topcode(), seed=567
+    )
+    boundary = manifest["boundary"]
+    assert boundary["boundary_source"] == "recipient_topcode"
+    assert boundary["quantile_boundary"] == 80_000_000.0
+    assert boundary["realized_boundary"] == 1_999_998.0
+    assert {row["donor_source_id"] for row in manifest["records"]} == {
+        20,
+        30,
+        1_000_001,
+    }
+    assert sum(row["assigned_weight"] for row in manifest["records"]) == 7.0
+    assert manifest["weight_domain"]["assigned_tail_weight"] == 7.0
+    assert manifest["weight_domain"]["skipped_tail_weight"] == 0.0
+    frame.weights_for("household").assert_mass_conserved(
+        transferred.weights_for("household")
+    )
+    digest = tail_module.validate_puf_capital_gains_tail_manifest(manifest)
+    assert digest == manifest["manifest_sha256"]
+    terminal = tail_module.puf_capital_gains_tail_terminal_support_receipt(manifest)
+    assert terminal["tail_manifest_sha256"] == digest
+    tail_module.validate_puf_capital_gains_tail_terminal_support_receipt(terminal)
 
 
 def test_tail_transfer_splits_weights_and_copies_joint_vectors(

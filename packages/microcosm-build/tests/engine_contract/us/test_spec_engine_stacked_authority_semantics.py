@@ -70,13 +70,13 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
     assert projected == live
     assert stacked_identity_bytes(projected) == _canonical_bytes(live)
     assert projected["sha256"] == (
-        "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23"
+        "b0dd7e6589fab90b52a7299ccfeecdc262fb583b4085ee88e8e837146cdd792b"
     )
     assert {
         name: component["sha256"] for name, component in projected["components"].items()
     } == {
         "declared_surface": (
-            "97ba7994c84191c8df96ad15ffe91a773be73a4fac07288a7a4c717415b725ea"
+            "1af83a79d9f3b8aebca445ef126651ef2a49d4587446d148204b44c2ffe8ba50"
         ),
         "gap_fill_plan": (
             "27f0f6cbd80f4c1013e70a5176590ba2ceb8ef3b2140cb1ed9800165e9b504de"
@@ -85,10 +85,10 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "cacc6c11e114dbae3aaa2761cc6b3fcb1191cd9b689b1c2bd096614c51ebff8b"
         ),
         "late_producer_schedule": (
-            "fa7d81be61fc0e5813ab8eca32636d9173f1999e3127c58e7cca9945f93a2381"
+            "9b52ecbbb3dd56e2721c51d93dcaf5a39ea33064cdcd483c449ad47738aac311"
         ),
         "metric_registry": (
-            "800abf1d594c623ab8af2ac0f94f426687f1d7fdcbf6b8c0ed1748a219f6597f"
+            "bb64323b98c7770d74a443943596155a3006cc9d8cbcd67bfffd6189496f6baa"
         ),
         "post_puf_transfer_surface": (
             "47872b6c2fbb56e9b8516c9ddeedf8cd59b7eb9c6b46692b99b6b5d453f4d955"
@@ -97,7 +97,7 @@ def test_authority_projection_is_field_and_byte_identical_to_live_generation_zer
             "141519684c72ab84a077ae0f5716a0416f1e19da57262948e459633cbe560576"
         ),
         "puf_capital_gains_tail_support_contract": (
-            "91bc9272cb7f28c6271fb9695ddf6ec05fe55b4458070fc47ae4a1d9607f3c89"
+            "f496a88c75b99a33adc9835f8dd1a1ddc7e9214107cf7c644a2beaa6ab377ea2"
         ),
         "support_profile": (
             "fd8b92353f53f7e562a829b4d7c82b888d3ce25a436195d3b334b14132b73e46"
@@ -188,7 +188,7 @@ def test_checkpoint_projection_is_field_and_byte_identical_to_live_oracle(
     ]
     assert (
         projected["pool_code"]["late_producer_schedule"]["schedule_sha256"]
-        == "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926"
+        == "aae86e85de8b772daa893d83e4a44bc057aab693e6bd097ce470630ce75c3be0"
     )
 
 

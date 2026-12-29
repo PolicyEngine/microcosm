@@ -1255,7 +1255,7 @@
             "cannot produce (TY2022: no cell). So the concept comes before every refundable",
             "credit and leaves out the Schedule 2 Part II taxes (line 23). The evidence is",
             "experiments/1539-soi-income-tax-after-credits-receipts.md.",
-            "In policyengine-us 2.180.7 line 18 is income_tax_before_credits and line 21's",
+            "In policyengine-us 2.247.2 line 18 is income_tax_before_credits and line 21's",
             "credits are income_tax_non_refundable_credits, read before the engine caps them",
             "at the tax. The register reads the uncapped credits on purpose.",
             "income_tax_capped_non_refundable_credits equals min(income_tax_before_credits,",
@@ -1463,11 +1463,13 @@
             "it also charges eligible people who never enrolled. PolicyEngine-US",
             "documents the enrollment-gated gross_medicare_part_b_premium_if_enrolled",
             "for CMS premiums-from-enrollees targets (microcosm#1206).",
-            "The target includes income-related premiums (IRMAA). On the locked",
-            "policyengine-us 2.2.1 a 2024 release has none, because IRMAA rests on",
-            "income two years earlier and the H5 carries 2024 inputs only, so this",
-            "row reads the standard premium alone until Microcosm's engine includes",
-            "PolicyEngine/policyengine-us#10106 (see microcosm#1206 for the sums)."
+            "The target includes income-related premiums (IRMAA), and so does this",
+            "row. IRMAA rests on income two years earlier, and a release H5 carries",
+            "2024 inputs only. The engine then takes the 2024 income, deflated to",
+            "2022 by its AGI-per-capita index (medicare_irmaa_magi_two_years_prior",
+            "in policyengine-us 2.247.2, from PolicyEngine/policyengine-us#10106).",
+            "Engines before that change gave a 2024 release no IRMAA (microcosm#1206",
+            "has the sums)."
           ]
         },
         {
@@ -1551,7 +1553,30 @@
           "family": "cms_medicaid",
           "metadata": {
             "target_role": "medicaid_enrollment"
-          }
+          },
+          "note": [
+            "medicaid_enrolled counts two groups that CMS's Medicaid count leaves out,",
+            "so in a state that has them the model reaches the target with fewer of the",
+            "people CMS counts.",
+            "- Children in Medicaid-expansion CHIP, whom CMS reports under CHIP. The 21",
+            "  m_chip_state_fips states and Rhode Island have no statewide separate CHIP",
+            "  for children in the model, so their CHIP children count here, except those",
+            "  in California's program for three counties. Oregon joined them in",
+            "  policyengine-us 2.239.23, from 2024-01-01. CMS's CHIP row for Oregon has",
+            "  188,738 people in December 2024, so the gap there is up to 16.7% of the",
+            "  Medicaid target, 1,128,359. Every other state except Connecticut and",
+            "  Washington has such children too, within its Medicaid income limits for",
+            "  children: about 2.4 million of the country's 6.2 million in 2024, by the",
+            "  MACPAC counts in the engine's parameters. The target is mismatched there",
+            "  as well. The combined Medicaid and CHIP row is not affected.",
+            "- Residents a state covers with its own funds whatever their immigration",
+            "  status. From policyengine-us 2.239.23 these include children in",
+            "  Connecticut (under 13 in a 2024 build, under 16 from 2025), Maine (under",
+            "  21), Rhode Island and Vermont (under 19) and pregnant people in Vermont,",
+            "  beside those that earlier engines covered, such as New Jersey's children.",
+            "  The combined row counts them too.",
+            "The targets stay as they are. A narrower model quantity would close the gap."
+          ]
         },
         {
           "source": "cms_medicaid",
@@ -1663,19 +1688,30 @@
     "m_chip_state_fips": {
       "description": [
         "Medicaid-expansion-CHIP (M-CHIP) states whose CMS CHIP enrollment rows never",
-        "calibrate (PolicyEngine/microcosm#321). PolicyEngine-US 2.2.1 sets",
-        "gov.hhs.chip.child.income_limit to -inf in all twenty (and in Rhode Island,",
-        "which sits outside the set), covering their children through the Medicaid",
-        "child limits, so chip_enrolled there can come only from the pregnant-person",
-        "paths. The reason differs by state:",
-        "- AK DC HI NC ND NH NM OH SC VT WY: the child, pregnant and FCEP limits are",
-        "  all -inf, so the model has no CHIP path and the rows have no support.",
-        "- CA IL KY MD ME MI NE OK: the CMS count is mostly M-CHIP children (PE-US's",
-        "  MACPAC enrollment parameters), a concept only a pregnant or FCEP path could",
-        "  stand in for.",
-        "- MN: most of its count is separate CHIP (884 M-CHIP vs 4,285 separate in",
-        "  the same parameters), so the concept argument does not hold; MN is",
-        "  excluded because it is in the #321 state set.",
+        "calibrate (PolicyEngine/microcosm#321). PolicyEngine-US 2.247.2 sets",
+        "gov.hhs.chip.child.income_limit to -inf in all twenty-one, Oregon from",
+        "2024-01-01 (and in Rhode Island, which sits outside the set). None of them",
+        "has a statewide separate CHIP for children in the model, which covers their",
+        "children through the Medicaid child limits. chip_enrolled there can come only",
+        "from the pregnancy limits (pregnant and FCEP) and, in California, from the",
+        "county program for children. The reason differs by state:",
+        "- AK HI NC ND NH NM OH SC VT WY: the child, pregnant and FCEP limits are all",
+        "  -inf, so the model has no CHIP path and the rows have no support.",
+        "- DC: the same through 2025. Its FCEP limit starts on 2025-10-01 and the",
+        "  yearly formulas read 1 January, so from 2026 the model has a pregnancy path",
+        "  and the next reason applies.",
+        "- IL KY MD ME MI NE OK OR: the CMS count is mostly M-CHIP children (PE-US's",
+        "  MACPAC enrollment parameters), and the model's only CHIP path is for",
+        "  pregnancy, which cannot stand in for them.",
+        "- CA: the CMS count is mostly M-CHIP children too (1,737,421 M-CHIP vs 51,684",
+        "  separate in the same parameters). The model's CHIP paths are for pregnancy",
+        "  (FCEP) and for children in San Francisco, San Mateo and Santa Clara",
+        "  counties whose income is above the Medi-Cal limit and at most 322% of",
+        "  poverty (ca_cchip_eligible). They cannot stand in for the statewide count.",
+        "- MN: the model's only CHIP path is for pregnancy. Most of its count is",
+        "  separate CHIP (884 M-CHIP vs 4,285 separate in the same parameters), so the",
+        "  concept argument does not hold; MN is excluded because it is in the #321",
+        "  state set.",
         "_without_m_chip_state_chip_enrollment_targets drops these states' direct and",
         "derived CHIP rows at every period, after latest-vintage selection, and the",
         "derivation below never builds a derived row for them."
@@ -1733,6 +1769,9 @@
         },
         {
           "state_fips": "40"
+        },
+        {
+          "state_fips": "41"
         },
         {
           "state_fips": "45"

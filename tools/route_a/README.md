@@ -30,8 +30,8 @@ the build into `microcosm-us-2024-national`; `evidence` certifies it into
 owner, from `ROUTE_A_EVIDENCE_FAILURE_OWNERS` (an absolute path to a JSON
 object of failure pattern and owner issue) or the standing register,
 `packages/microcosm-build/src/microcosm/build/us_runtime/data/evidence_failure_owners.json`.
-Once both builds are accepted, the driver does not hash the raw inputs again,
-since certification reads none of them. It then runs
+Once both builds are accepted, the driver skips hashing the raw inputs
+unless `RELEASE_MUST_MATCH=1` or the sparse release runs again. It then runs
 `preflight_us_release_gates.py` against the release manifest and
 `microcosm-publish-release-build` with `--preflight-only`, and leaves a
 hand-off with `published: false`. Publication remains a separate manual step
@@ -100,7 +100,7 @@ All machine locations come from the settings file:
 | Setting | Purpose |
 | --- | --- |
 | `PE`, `MAIN`, `WT_ROOT` | PolicyEngine root, git repository used for fetching refs and creating worktrees, and detached build/preflight worktree parent |
-| `RUN_ROOT` | Driver lock, logs, input resolution, terminal hand-offs and `run-<12-character-commit>` directories |
+| `RUN_ROOT` | Driver lock, logs, input resolution, terminal hand-offs and `run-<12-character-commit>` directories. The driver uses the folder's own name, whatever link, doubled slash or letter case this setting reaches it by, and refuses a name with a line break. `BASE_FROM_RUN` is read the same way |
 | `CHAIN_ROOT`, `CHAIN_LOG` | Previous overnight chain's supervisor run parent and chain log |
 | `DISK_PATH` | Filesystem checked by the driver's free-space wait |
 | `UV`, `PYTHON` | uv executable and engine-free interpreter for the static parser check |
@@ -108,6 +108,7 @@ All machine locations come from the settings file:
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
 | `ROUTE_A_CHECKS` | How the base's and the release's checks run, passed to both tools as `--checks`: `enforce`, the default, passes nothing, and a failed check stops the stage; `report` runs every check and records the failures without stopping on them; `skip` runs none. The `release-dry-run` stage runs only at `enforce`. At `report` the `preflight-base` and `preflight-release` stages run with `--checks report` and also accept exit 1; at `skip` neither runs, and `--certify` is refused. At `report`, `--certify` is refused at the certified tier (`ROUTE_A_CERTIFY_TIER=certified`, the default): the build's checks, or its base's, may have failed without stopping it, so only the evidence tier certifies it. `RELEASE_EXTRA_ARGS` may not carry `--checks`. Any other value is refused. |
+| `RELEASE_MUST_MATCH` | Set to `1` to refuse a rerun when either accepted release used different settings or inputs. With the default `0`, changing the sparse settings rebuilds just the sparse release. |
 | `REFERENCE_BUILD` | Optional: a listed build of the national line for the export input-mass check to compare with, in place of its current build |
 | `SPARSE_HOUSEHOLDS` | The household count of the sparse build, a whole number above 0, passed to the sparse release as `--l0-target-records`. Required by a run that builds, `--certify`, `--rebuild` and `--resolve` included; `--sample` and `--probe` need none. Without it the driver stops before any stage. `RELEASE_EXTRA_ARGS` may not carry `--l0-target-records`, which would make the first release, the dense build of every household, a sparse one. |
 | `SPARSE_MAX_WEIGHT_RATIO` | Optional: a number above 1, passed to the sparse release as `--max-weight-ratio` in place of any `RELEASE_EXTRA_ARGS` gives the dense release. Unset, `RELEASE_EXTRA_ARGS`'s cap holds, or the release tool's default of 5. |
@@ -142,7 +143,8 @@ refused, and `QRF_TAIL_EXCLUSIONS_SHA` is not read.
 dense run in a `RUN_ROOT` of its own, is retired: every run that builds now
 makes its sparse build itself. Its settings, `SPARSE_CUT_FROM_RUN`,
 `SPARSE_CUT_HOUSEHOLDS`, `SPARSE_CUT_MAX_WEIGHT_RATIO`,
-`SPARSE_CUT_TARGET_LOSS_MULTIPLIERS` and `SPARSE_CUT_RUN_ROOT`, are refused
+`SPARSE_CUT_TARGET_LOSS_MULTIPLIERS`, `SPARSE_CUT_FENCE_SSI_ADULT_BANDS` and
+`SPARSE_CUT_RUN_ROOT`, are refused
 when set to anything but empty; `SPARSE_HOUSEHOLDS`,
 `SPARSE_MAX_WEIGHT_RATIO` and `SPARSE_TARGET_LOSS_MULTIPLIERS` take their
 place. By default
@@ -525,6 +527,17 @@ first and set what its blockers name:
   - A Modal base has the location rule of the tool its plan names: `block_v1`
     from `us-puf-support-base-block-v1`, and `legacy` from the others (see
     "Modal base hand-off").
+- **Capital gains level.** `PUF_GAINS_LEVEL` sets which returns' gains the
+  base's ordinary PUF copies stand for
+  ([the donor's levels](../../docs/us-puf-donor-aging.md#capital-gains-after-the-tail-in-the-national-base)).
+  - Empty, the default, passes nothing, and the base tool's own default stands:
+    `rest_of_tax_file` at a commit that has the step.
+  - `rest_of_tax_file` or `whole_tax_file` is passed as `--puf-gains-level`, and
+    `--resolve` also checks that the base tool at the commit declares that flag.
+    The driver refuses any other value.
+  - To compare the levels, build each base in a run root of its own. The driver
+    stops when the base it would keep was built with another setting. It has no
+    effect on a run that builds no base (`--sample`, `BASE_FROM_RUN`).
 - **Block ladder.** `LADDER_SHA` and `LADDER_BYTES` default to the published
   run's ladder (d713, rebuilt at microcosm#1072). A build with another ladder
   sets `LADDER`, `LADDER_SHA` and `LADDER_BYTES` together.
@@ -794,12 +807,30 @@ resume by completed checkpoint prefix. Failed release attempts get a new
 release ID while retaining the shared checkpoint root. A rerun without
 `--certify` or `--probe` keeps an accepted build only for the release
 settings it was built with: with others, which its
-`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`.
+`release-sup/COMMAND.json` tells apart, it stops and names `--rebuild`. Two
+paths that lead to one file are the same setting.
 It also compares `<run>/release-inputs.key`, the digest of what the
 release read by path when it was launched (the base H5, the release's
 pinned inputs and the export input-mass reference record), so a file replaced
 in place under the same path stops it too. The dry run's settings key
 carries the same digest.
+
+With both builds accepted, `--certify` normally skips the raw input checks.
+A run on another run's base still hashes that base on every start. A run
+using its own base still checks `PUF_GAINS_LEVEL`.
+
+Set `RELEASE_MUST_MATCH=1` to verify the input pins again and require the
+recorded commands and input digests of **both** releases to match before
+certification. The driver also compares a running release before waiting for
+it once its supervisor has recorded the command. A different argument,
+a missing or different `release-inputs.key` or `sparse-release-inputs.key`,
+a missing export input-mass reference or an unverified earlier build that
+finished while this run prepared its own stops the run. The driver compares
+the release tool's own arguments except `--no-staging`, so a change to
+staging, the token helper or the checkout location alone is harmless.
+`route_a.log` names the settings file and lists any arguments that differ.
+Of two drivers starting on the same `RUN_ROOT`, one exits 75.
+
 `--rebuild` moves the accepted dense and sparse releases, the probe and
 `ROUTE_A_BUILT.json` aside (`*.set-aside-<time>`), so both releases build
 again on the accepted base under new IDs, and each dry run's settings key
@@ -884,6 +915,11 @@ Hand a run only a Modal base of its own `LOCATION_RULE`: one built by
 compare them. It skips a base stage that is already accepted, so the release
 would use the base it was given.
 
+The hand-off's `base-sup/modal-stage_run_context.json` records the effective
+`puf_gains_level`. Match it with `PUF_GAINS_LEVEL` in the driver. An empty
+setting uses the base tool's default of `rest_of_tax_file`. A historical
+hand-off with no recorded level requires an empty setting.
+
 The committed Modal example plan and local reference target the historical
 `4b57d15a2` base and its `7ba39b95…` ladder. They do not qualify a new CT-fixed
 base: its plan and comparison evidence must match the chosen commit and CT
@@ -911,7 +947,7 @@ registration in `tools/modal_us_stage_plan.py` too.
 
 `BASE_FROM_RUN` names the run directory (`run-<12-character commit>`) of an
 earlier run whose accepted base this run's release builds on. It must be an
-absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
+absolute path holding `base-sup/ACCEPTED`, `base-sup/COMMAND.json` and `base.sha256`. The run then:
 
 - builds no base and reads none of the base's raw inputs, so the input check
   and `--resolve` list only the release's inputs;
@@ -919,8 +955,10 @@ absolute path holding `base-sup/ACCEPTED` and `base.sha256`. The run then:
   merged since (for example the PUF donor aging and its donor-level pin,
   microcosm#2147) does not reach it, so the release is not what the current
   commit would build from scratch, and nothing refuses such a run;
-- checks that the base H5 still hashes to the digest the earlier run recorded
-  in `base.sha256`, and stops otherwise;
+- hashes the base H5 on every start, and stops unless it has the digest the
+  earlier run recorded in `base.sha256`. It then records that digest in its
+  own `base.sha256`, once, and stops when a later start finds another base:
+  its accepted stages read the first one;
 - reads the mode the base's checks ran in from the base command the earlier
   run's supervisor recorded (`base-sup/COMMAND.json`, its last `--checks`
   wherever it is in the command, or `enforce` when it has none), and refuses
@@ -989,7 +1027,8 @@ made with, which the driver records as the sparse release starts
 (`<run>/sparse-release.settings`). The settings are compared as numbers: the
 driver reads each number in its plain form, so `10` and `10.0` are the same
 weight cap, and `=4.0` and `=4` the same loss weight. To make another sparse build from a
-finished run, set another `SPARSE_HOUSEHOLDS`, `SPARSE_MAX_WEIGHT_RATIO` or
+finished run with the default `RELEASE_MUST_MATCH=0`, set another
+`SPARSE_HOUSEHOLDS`, `SPARSE_MAX_WEIGHT_RATIO` or
 `SPARSE_TARGET_LOSS_MULTIPLIERS` in `route_a.env`, then rerun the driver on
 the same `RUN_ROOT` and commit. Set them in the settings file, not in one
 command's environment: a later `--certify` reads them again, and with the
@@ -1012,7 +1051,7 @@ wrote in `RUN_ROOT` stays. The rerun needs the dense
 build's release settings and inputs as they were: other ones stop it before
 the sparse release, which takes the dense build's. A `--certify` run that
 builds the sparse release again hashes the raw inputs first, though a
-certification of accepted builds does not. With the same sparse settings a
+certification of accepted builds skips this by default. With the same sparse settings a
 rerun keeps the sparse build, as it keeps every accepted stage.
 
 The household count is a search. The L0 penalty starts at the fixed

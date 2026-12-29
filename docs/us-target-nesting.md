@@ -434,7 +434,8 @@ itemized deductions (microcosm#1731), 34,685 and 6,405; and with the SNAP
 persons rows of microcosm#1850 (see "The invariant check at the end of
 the compile"), 34,737 and 6,457; and since the re-pin to Chronicle
 `b3e7b412` (microcosm#2147), with the tax-exempt interest pair and the age 0
-population row, 34,738 and 6,458. The district file
+population row, 34,738 and 6,458; and since policyengine-us 2.239.23, without
+Oregon's CHIP enrollment row, 34,737 and 6,457. The district file
 of tax year 2023 is on the 118th Congress's plan,
 and the compile binds 60 of its measures (no EITC amount; 49 before
 microcosm#1731, and 59 before the returns with itemized deductions).
@@ -731,7 +732,9 @@ rows take a factor (1,734 all-returns state rows of 34 quantities take one,
 1,632 of 32 before); its 2 Historic Table 2 US rows stop binding beside the
 2 Table 1.4 rows; and its 858 district rows nest in the state rows after
 them. With the age 0 population row of chronicle#464, a new national
-target, the compile holds 34,738 targets and `national_state` 6,458.
+target, the compile held 34,738 targets and `national_state` 6,458. Since
+policyengine-us 2.239.23, without Oregon's CHIP enrollment row, it holds
+34,737 and 6,457.
 
 **On the feed of the re-pin to `00151520`** (tax year 2023): 1,275 state
 rows took a factor (25 quantities, 51 states); the 25 Historic Table 2 US
@@ -1626,12 +1629,13 @@ cure: run `--stage materialize` again.
 
 ## What runs in CI, and what does not
 
-CI has no feed, no ladder and no county facts file. So these proofs run only
-on a machine where `MICROCOSM_US_CHRONICLE_FACTS`,
+The Tests workflow has no feed, no ladder and no county facts file. So these
+proofs skip there. They run where `MICROCOSM_US_CHRONICLE_FACTS`,
 `MICROCOSM_US_PUMA_LADDER_ARTIFACT` and `MICROCOSM_US_CHRONICLE_COUNTY_FACTS`
-name the pinned files, and they skip in CI:
+name the pinned files:
 
-- the pinned bytes of the four surfaces (`test_us_acs_local_surface_bytes.py`);
+- the pinned bytes of the three surfaces without county rows, `full`, `state`
+  and `state_cd` (`test_us_acs_local_surface_bytes.py`);
 - the district rows of the pinned feed against the rule, with their counts
   (`test_us_target_nesting_district.py`), and the ACS district age bands of
   the local compile against theirs (`test_us_target_nesting_district_age.py`);
@@ -1647,8 +1651,24 @@ name the pinned files, and they skip in CI:
   `test_us_target_sets.py`), and the state bands of the pinned feed
   (`test_us_soi_state_agi_bands.py`).
 
-A commit that breaks one of them keeps CI green. Run these ten files with
-the three variables set before a merge. CI does run the old code against the
+The US facts feed workflow (`.github/workflows/us-chronicle-feed.yml`)
+rebuilds both facts files and runs these tests on them. It does so only for a
+pull request that changes a pin, a scope, the feed builder or the workflow.
+It has no ladder, so these tests skip even there:
+
+- `test_pinned_feed_local_surface_bytes_are_unchanged`
+  (`test_us_acs_local_surface_bytes.py`);
+- `test_the_pinned_county_rows_are_the_old_rows`,
+  `test_the_compiled_county_rows_are_the_tier_rows` and
+  `test_the_pinned_county_rows_have_their_pinned_bytes`
+  (`test_us_target_nesting_county.py`);
+- `test_pinned_feed_local_state_mode_with_ladder_population`
+  (`test_us_target_sets.py`).
+
+So CI stays green when a pull request breaks one of the ladder tests. It also
+stays green when one breaks another of these proofs without changing a pin, a
+scope, the feed builder or the workflow. Run these ten files with the three
+variables set before a merge. CI does run the old code against the
 new code on seeded random county inputs, the district rule on seeded random
 district inputs, the bit-for-bit tests of the operator, and the
 national-to-state pass on small registries: the pass alone, the pass in the

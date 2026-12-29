@@ -54,10 +54,9 @@ from test_support.microcosm_build.us_block_location import (
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-#: main's legacy pipeline digest at ecf87ee24 (2026-11-11); this branch
-#: leaves it unchanged. A main change that moves it updates this pin.
+#: The default pipeline includes the survey rental map in QRF finalization.
 LEGACY_PIPELINE_SHA256 = (
-    "65572aa4f2ec400370387908d949982243b3710b9f41bb1234192063238d897b"
+    "9d5aa75ce85b74e62d1df7ff23e5b3a2ec6b309f95f42fed5b10d7f522ac8d4f"
 )
 LEGACY_LOCATION_STAGES = (
     "congressional_district_assignment",
@@ -625,6 +624,7 @@ def test_staged_export_records_rule_and_seed_in_summary_and_attrs(
         "qrf_finalization": {
             "weights_audit": {"passed": True},
             "puf_tax_detail_tail_bounds": [],
+            "survey_rental_map": {},
         },
         builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: {},
         "household_location_assignment": {

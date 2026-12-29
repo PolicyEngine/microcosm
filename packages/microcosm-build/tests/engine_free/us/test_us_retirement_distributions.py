@@ -239,6 +239,115 @@ def test_puf_half_uses_qrf_and_asec_half_remains_exact(
     assert gate.passed, gate.failures
 
 
+_DEPENDENT_ROWS = [1, 4, 5]
+
+
+def _cloned_households_with_dependents() -> Frame:
+    """Clone the source people, with three of them as other units' dependents.
+
+    The second person is the first person's dependent and has both a 401(k) and
+    a 403(b) distribution. The fifth (Keogh) and sixth (SEP) are the fourth's.
+    """
+
+    person = _person_source()
+    person.loc[1, ["DST_SC2", "DST_VAL2"]] = [1, 70.0]
+    person.loc[_DEPENDENT_ROWS, "tax_unit_role_input"] = "DEPENDENT"
+    groups = ("household", "tax_unit", "spm_unit", "family", "marital_unit")
+    for dependent, head in {1: 0, 4: 3, 5: 3}.items():
+        for group in groups[:-1]:
+            column = f"person_{group}_id"
+            person.loc[dependent, column] = person.loc[head, column]
+    tables = {
+        group: pd.DataFrame({f"{group}_id": person[f"person_{group}_id"].unique()})
+        for group in groups
+    }
+    tables["tax_unit"]["filing_status_input"] = "SINGLE"
+    tables["person"] = person
+    households = len(tables["household"])
+    frame = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.full(households, 10.0), WeightKind.DESIGN)},
+    )
+    return clone_us_frame_for_puf_support(
+        with_us_retirement_distribution_inputs(frame, seed=0, time_period=2024)
+    )
+
+
+def _with_known_predictions(
+    monkeypatch: pytest.MonkeyPatch, frame: Frame
+) -> tuple[Frame, pd.DataFrame]:
+    """Run the stage with a stand-in model whose prediction differs by person."""
+
+    calls: dict[str, pd.DataFrame] = {}
+
+    class KnownQRF:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        def fit(self, *_: object, **__: object) -> "KnownQRF":
+            return self
+
+        def predict(self, test: pd.DataFrame) -> pd.DataFrame:
+            calls["predicted"] = pd.DataFrame(
+                {
+                    column: 1_000.0 * (place + 1) + np.arange(len(test))
+                    for place, column in enumerate(_PUF_QRF_OUTPUTS)
+                },
+                index=test.index,
+            )
+            return calls["predicted"]
+
+    monkeypatch.setattr(module, "QRF", KnownQRF)
+    result = with_us_retirement_distribution_inputs(
+        frame, seed=7, time_period=2024, force_puf_imputation=True
+    )
+    return result, calls["predicted"]
+
+
+def test_a_copied_dependent_keeps_the_surveys_distributions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expanded = _cloned_households_with_dependents()
+    result, predicted = _with_known_predictions(monkeypatch, expanded)
+
+    outputs = list(_PUF_QRF_OUTPUTS)
+    person = result.table("person")
+    copied = person["person_support_channel"].eq("puf_tax_detail").to_numpy()
+    survey = person.loc[~copied, outputs].reset_index(drop=True)
+    # Everybody on the copied half still gets a prediction, so a filer's draw
+    # is the one they would have without this rule.
+    assert len(predicted) == int(copied.sum())
+    expected = predicted.reset_index(drop=True)
+    expected.loc[_DEPENDENT_ROWS] = survey.loc[_DEPENDENT_ROWS]
+    pd.testing.assert_frame_equal(
+        person.loc[copied, outputs].reset_index(drop=True), expected
+    )
+    assert expected.loc[_DEPENDENT_ROWS].to_dict("list") == {
+        "taxable_401k_distributions": [70.0, 0.0, 0.0],
+        "taxable_403b_distributions": [200.0, 0.0, 0.0],
+        "keogh_distributions": [0.0, 500.0, 0.0],
+        "taxable_sep_distributions": [0.0, 0.0, 600.0],
+    }
+    # The survey half is as it was.
+    pd.testing.assert_frame_equal(
+        person.loc[~copied, list(_OUTPUTS)],
+        expanded.table("person").loc[~copied, list(_OUTPUTS)],
+    )
+
+
+@pytest.mark.parametrize("role", [None, "PRIMARY"])
+def test_a_missing_or_unknown_role_stops_the_imputation(
+    monkeypatch: pytest.MonkeyPatch, role: str | None
+) -> None:
+    expanded = _cloned_households_with_dependents()
+    person = expanded.table("person")
+    copied = person["person_support_channel"].eq("puf_tax_detail")
+    person.loc[person.index[copied][0], "tax_unit_role_input"] = role
+    with pytest.raises(ValueError, match=r"tax_unit_role_input.*microcosm#2105"):
+        _with_known_predictions(monkeypatch, expanded.replace_tables(person=person))
+
+
 def test_completed_puf_surface_survives_narrowed_support_without_refit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

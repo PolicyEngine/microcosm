@@ -1070,6 +1070,13 @@ from microcosm.build.us_runtime.spm_independence_role import (
     us_spm_independence_role_summary,
     with_us_spm_independence_role,
 )
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
+    US_SSDI_MEDICARE_MONTHS_STAGE_NAME,
+    derive_us_ssdi_medicare_months_from_manifest,
+    us_ssdi_medicare_months_stage_spec,
+    with_us_ssdi_medicare_months,
+)
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_REVISION,
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
@@ -1429,6 +1436,11 @@ __all__ = [
     "us_relationship_inputs_summary",
     "with_us_relationship_inputs",
     "with_us_spm_independence_role",
+    "US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS",
+    "US_SSDI_MEDICARE_MONTHS_STAGE_NAME",
+    "derive_us_ssdi_medicare_months_from_manifest",
+    "us_ssdi_medicare_months_stage_spec",
+    "with_us_ssdi_medicare_months",
     "ALIMONY_ASEC_ARCHIVED_DERIVATION_URL",
     "ALIMONY_PUF_ARCHIVED_DERIVATION_URL",
     "STRIKE_BENEFITS_ASEC_ARCHIVED_DERIVATION_URL",
@@ -2558,6 +2570,14 @@ US_DONORS: Mapping[str, DonorSpec] = {
             "copied onto the PUF support clone; no take-up rate is applied."
         ),
     ),
+    US_SSDI_MEDICARE_MONTHS_STAGE_NAME: DonorSpec(
+        survey="Census CPS ASEC",
+        source="https://www.census.gov/programs-surveys/cps.html",
+        notes=(
+            "Use reported Medicare and Social Security with each row's final "
+            "disability benefit to infer the 24-month Medicare threshold."
+        ),
+    ),
     US_RETIREMENT_DISTRIBUTION_STAGE_NAME: DonorSpec(
         survey="Census CPS ASEC",
         source="https://www.census.gov/programs-surveys/cps.html",
@@ -2781,6 +2801,7 @@ US_STAGE_NAMES: tuple[str, ...] = (
     US_ENERGY_SUBSIDY_STAGE_NAME,
     US_PUF_SUPPORT_STAGE_NAME,
     "puf_tax_detail",
+    US_SSDI_MEDICARE_MONTHS_STAGE_NAME,
     US_CHILD_SUPPORT_STAGE_NAME,
     US_DISABILITY_BENEFITS_STAGE_NAME,
     US_WORKERS_COMPENSATION_STAGE_NAME,

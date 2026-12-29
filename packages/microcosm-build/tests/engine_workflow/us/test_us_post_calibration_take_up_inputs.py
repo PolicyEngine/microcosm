@@ -274,9 +274,8 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
     variable, period, builder, system, monkeypatch
 ) -> None:
     """Every variable policyengine-us calculates or looks up while it computes
-    the pass variable is in the reuse's input list, except the household
-    weight, which only weights the returned array, and the ID and membership
-    columns, which every household's digest covers
+    the pass variable is in the reuse's input list, except the ID and
+    membership columns, which every household's digest covers
     (``household_input_digests``). policyengine-us 2.145.3 reads those while
     it computes Medicaid eligibility."""
 
@@ -328,14 +327,32 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
         schema.membership_column(group) for group in schema.group_entities
     }
     assert len(calc_reads | holder_reads) > 100
-    # policyengine-us 2.180.7's internal ltss_inputs Simulation.clone /
-    # _drop_computed hooks look up this holder purely to remap/prune LTSS probe
+    # policyengine-us's internal ltss_inputs Simulation.clone / _drop_computed
+    # hooks (from 2.180.7) look up this holder purely to remap/prune LTSS probe
     # cache dicts whenever any branch (e.g. itemization) clones; it is never
     # calculated or read by the pass formulas.
     ltss_clone_bookkeeping = {
         "medicaid_ltss_couple_countable_resources_at_first_institutionalization"
     }
-    assert calc_reads - listed - structural == {"household_weight"}
-    assert holder_reads - listed - structural <= (
-        {"household_weight"} | ltss_clone_bookkeeping
-    )
+    # policyengine-us 2.239.23 writes this marker itself (2.180.7 had none):
+    # storing ``age`` stores True for everyone, at the same year, in that
+    # simulation. The dataset has no such column. The pass looks it up only for
+    # the year it is stored at: Medicare's income look-back
+    # (``earliest_input_year``) takes the earliest year of every stored input,
+    # and this one's year is always age's.
+    age_marker = "medicaid_ltss_age_explicit_marker"
+    assert age_marker not in frame.table("person").columns
+    assert age_marker not in calc_reads
+    assert simulation.get_array(age_marker, builder.PERIOD).all()
+    assert simulation._get_set_input_periods(
+        age_marker
+    ) == simulation._get_set_input_periods("age")
+    # Every variable the pass calculates is listed. ``household_weight`` is
+    # one: policyengine-core reads it to weight results, and the list has it
+    # since 2.239.23, whose income test for Medicaid names the program
+    # "medicaid", also a variable, in a helper. A frame keeps its weights
+    # outside its tables, so calibration's new weights rerun no household.
+    assert "household_weight" in calc_reads
+    assert "household_weight" not in frame.table("household").columns
+    assert calc_reads - listed - structural == set()
+    assert holder_reads - listed - structural <= ltss_clone_bookkeeping | {age_marker}

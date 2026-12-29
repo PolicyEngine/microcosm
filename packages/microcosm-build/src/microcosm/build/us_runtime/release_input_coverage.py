@@ -117,6 +117,9 @@ from microcosm.build.us_runtime.sipp_vehicles import US_SIPP_VEHICLE_OUTPUT_COLU
 from microcosm.build.us_runtime.spm_independence_role import (
     US_SPM_INDEPENDENCE_ROLE_OUTPUT_COLUMNS,
 )
+from microcosm.build.us_runtime.ssdi_medicare_months import (
+    US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
+)
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     US_SSI_DISABILITY_CRITERIA_OUTPUT_COLUMNS,
 )
@@ -259,6 +262,9 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         # so this gate is the structural check of every probe's binding
         # inputs.
         "passive_partnership_s_corp_income",
+        # PolicyEngine/microcosm#876: without it nobody under 65 qualifies for
+        # Medicare through disability.
+        *US_SSDI_MEDICARE_MONTHS_OUTPUT_COLUMNS,
     }
 )
 

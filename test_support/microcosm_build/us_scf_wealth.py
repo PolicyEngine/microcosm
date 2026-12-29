@@ -108,6 +108,9 @@ def _raw_scf_summary() -> pd.DataFrame:
             "bussefarminc": np.where(
                 rng.random(n) < 0.15, rng.normal(5_000.0, 20_000.0, n), 0.0
             ),
+            # Draw new components last to preserve the other synthetic columns.
+            "savbnd": np.where(rng.random(n) < 0.07, rng.gamma(1.0, 3_000.0, n), 0.0),
+            "cds": np.where(rng.random(n) < 0.10, rng.gamma(1.0, 5_000.0, n), 0.0),
         }
     )
 

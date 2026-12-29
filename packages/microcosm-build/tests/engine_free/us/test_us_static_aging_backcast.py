@@ -959,8 +959,9 @@ def test_series_files_are_read_strictly(tmp_path):
 
 SS_PATH = "calibration.gov.irs.soi.social_security"
 #: A policyengine-us version that ENGINE_OUTTURNS lists: the one these tests'
-#: engine values were read from. uv.lock now pins 2.180.7, whose population
-#: file and three ENGINE_OUTTURNS files are the same as 2.145.3's.
+#: engine values were read from. uv.lock now pins 2.247.2, whose population
+#: file is the same as 2.145.3's. Its SOI files hold two more tax years, 2022
+#: and 2023, so its ENGINE_OUTTURNS entries differ.
 ENGINE_VERSION = "2.145.3"
 POPULATION_PATH = "calibration.gov.census.populations.total"
 #: The policyengine-us 2.145.3 population parameter

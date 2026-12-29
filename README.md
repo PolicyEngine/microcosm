@@ -350,6 +350,11 @@ normal `uv run pytest` suite; the real-H5 mode above is a local/runbook step.
 
 ### Dry-running the release's registers
 
+The QRF tail check uses the receipts for the base dataset's SHA-256 in
+`us/qrf_tail_reviewed_exclusions.json`. To try a new receipt, include it in
+that file in the commit you run. A saved command with the retired per-run
+list option fails to parse and the dry-run wrapper exits `64`.
+
 The checks above read the raw base. The release's waiver registers are graded on
 something else: the *staged* frame, after the input stages the release runs
 itself. Five QRF stages run inside the release (`scf_wealth`, `org_wages`,
@@ -376,11 +381,10 @@ uv run python tools/dry_run_us_release_gates.py \
   --release-config run/release-config.json \
   --json-out run/dry-run-gates.json
 
-# A new base, or a candidate register, against that same config:
+# A new base against that same config:
 uv run python tools/dry_run_us_release_gates.py \
   --release-config run/release-config.json \
   --base-h5 base-out/base_populace_us_2024_puf_support.h5 \
-  --qrf-tail-concentration-exclusions candidate_register.json \
   --json-out dry-run-gates.json
 
 # Or the release command itself, with one flag added:
@@ -405,7 +409,7 @@ never as a release refusal. The checks:
 - **`qrf_tail_register`** covers every QRF output and every register entry. It
   reports each one's release class at base weights (`over`, `at_or_under`,
   `thin`, `dense`, `absent`, `non_numeric` or `not_qrf_output`), the verdict
-  that class gives (`used`, `stale`, `unused`, `unwaived`, `waived` or, under
+  that class gives (`used`, `stale`, `unused`, `unwaived`, `ok` or, under
   `--evidence-release`, `owned`), and every verdict the solve could still
   reach. A register file that does not load is a certain failure here: the
   release reads it only at its terminal gates. Under `--evidence-release` it
@@ -879,7 +883,7 @@ fiscal-refresh tool therefore binds the verdicts of the checks it runs after
 writing the H5 as manifest artifacts: `input_coverage.json`,
 `input_mass_parity.json`, `qrf_tail_concentration.json`,
 `reform_coverage_smoke.json` and `stored_inputs.json`. Both manifests also
-record the per-run QRF tail register (`qrf_tail_register`), the export-mass
+record the base-specific QRF tail register (`qrf_tail_register`), the export-mass
 reference and the stored-input verdict (`stored_inputs`), so a waiver ships
 with the release it waives, and a `gate_evidence` block that says of each
 verdict whether it is bound, skipped by flag or never evaluated. A
@@ -890,8 +894,9 @@ as manifest artifacts (microcosm#1074).
 The QRF tail gate checks a sparse QRF output only when it has 500 or more
 carriers, the records with positive weighted absolute mass, and reports one
 with fewer as thin. It fails a checked column whose top 100 records carry
-more than 75% of its weighted absolute mass, unless the run's register
-(`--qrf-tail-concentration-exclusions`) lists the column with a reason. That
+more than 75% of its weighted absolute mass, unless the committed
+`us/qrf_tail_reviewed_exclusions.json` has an in-force receipt for the column
+on this base. Stale and unused receipts fail a separate check. The top-100
 test cannot see one record carrying a fifth of a column: in #1259's seed-0
 rerun of the #1251 chain, one tax unit of weight 644.7 carried 21.7% of line
 32's weighted absolute mass at initial weights, while the top 100 of its
@@ -904,6 +909,10 @@ gate's verdict: the release tool measures after the gate runs and lists an
 output it cannot measure under `unmeasured` with the reason. A column with no
 mass reports no share. The dry run reports the same two numbers at base weights,
 and the post-export probe compares the block, unmeasured reasons included.
+`final_weight_report.single_record_concentration` in the same file repeats the
+measurements at final weights, and `final_weight_report.above_single_record_share`
+lists the outputs where one record carries more than 5%. That list marks outputs
+to look at and decides nothing.
 
 A US release may not store a column that looks like a policyengine-us variable
 (lowercase snake_case) unless the engine it is certified against defines that

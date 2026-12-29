@@ -120,10 +120,11 @@ def test_mixed_clone_indices_preserve_distinct_federal_shares() -> None:
 
     result = _finalize(base, [400.0, 800.0], frame=frame)
 
-    # The existing split takes the first unit's all-public share as fallback.
-    np.testing.assert_array_equal(result[PRIVATE], [0.0, 0.0])
-    np.testing.assert_array_equal(result[PUBLIC], [400.0, 800.0])
-    np.testing.assert_array_equal(result[FEDERAL], [100.0, 600.0])
+    # Filers are read by tax unit and role, so the text index changes nothing:
+    # each unit splits by its own pensions, all public and half public.
+    np.testing.assert_array_equal(result[PRIVATE], [0.0, 400.0])
+    np.testing.assert_array_equal(result[PUBLIC], [400.0, 400.0])
+    np.testing.assert_array_equal(result[FEDERAL], [100.0, 300.0])
 
 
 def test_string_clone_indices_include_weighted_federal_fallback() -> None:
@@ -139,11 +140,11 @@ def test_string_clone_indices_include_weighted_federal_fallback() -> None:
 
     result = _finalize(base, [400.0, 800.0, 600.0], frame=frame)
 
-    # Preserve the historical 50/50 split. The third person's federal share
-    # is (3 * 100) / (3 * 100 + 300) of the allocated public dollars.
-    np.testing.assert_array_equal(result[PRIVATE], [200.0, 400.0, 300.0])
-    np.testing.assert_array_equal(result[PUBLIC], [200.0, 400.0, 300.0])
-    np.testing.assert_array_equal(result[FEDERAL], [200.0, 0.0, 150.0])
+    # Every reported pension is public, so the third unit's is too. Its federal
+    # share is (3 * 100) / (3 * 100 + 300) of the allocated public dollars.
+    np.testing.assert_array_equal(result[PRIVATE], [0.0, 0.0, 0.0])
+    np.testing.assert_array_equal(result[PUBLIC], [400.0, 800.0, 600.0])
+    np.testing.assert_array_equal(result[FEDERAL], [400.0, 0.0, 300.0])
 
 
 def test_federal_shares_follow_reversed_joint_detail_rows() -> None:

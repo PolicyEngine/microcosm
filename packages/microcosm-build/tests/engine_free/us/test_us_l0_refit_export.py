@@ -57,6 +57,7 @@ def _us_frame(**person_extra: object) -> Frame:
             "child_support_received": [3_600.0, 0.0, 1_200.0],
             "child_support_expense": [0.0, 2_400.0, 600.0],
             "disability_benefits": [0.0, 5_000.0, 1_500.0],
+            "months_receiving_social_security_disability": [0, 24, 0],
             "workers_compensation": [0.0, 6_000.0, 1_000.0],
             "takes_up_wic_if_eligible": [True, False, True],
             "educator_expense": [0.0, 300.0, 150.0],
@@ -146,6 +147,7 @@ def _us_frame(**person_extra: object) -> Frame:
             "fsla_overtime_premium": [0.0, 1_000.0, 0.0],
             "takes_up_medicare_if_eligible": [False, True, False],
             "pre_subsidy_rent": [0.0, 12_000.0, 0.0],
+            "real_estate_taxes": [0.0, 1_500.0, 0.0],
             "self_employment_income_last_year": [0.0, 8_000.0, -1_000.0],
             "previous_year_income_available": [False, True, False],
             "meets_ssi_disability_criteria": [False, True, False],
@@ -878,6 +880,22 @@ def test_required_us_release_source_columns_enforces_disability_benefits_signal(
         match="person.disability_benefits: not nonconstant",
     ):
         assert_required_us_release_source_columns(raw_frame)
+
+
+@pytest.mark.parametrize(
+    ("kept", "failure"), [(False, "missing"), (True, "not nonconstant")]
+)
+def test_required_us_release_source_columns_enforces_the_disability_months(
+    kept: bool, failure: str
+) -> None:
+    column = "months_receiving_social_security_disability"
+    frame = _us_frame(**{column: 0})
+    if not kept:
+        person = frame.table("person").drop(columns=column)
+        frame = frame.replace_tables(person=person)
+
+    with pytest.raises(ValueError, match=rf"person\.{column}: {failure}$"):
+        assert_required_us_release_source_columns(frame)
 
 
 def test_required_us_release_source_columns_enforces_ssi_disability_criteria_signal() -> (

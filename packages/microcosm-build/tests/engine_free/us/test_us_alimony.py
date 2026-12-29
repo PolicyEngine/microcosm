@@ -238,6 +238,7 @@ def test_sparse_puf_splice_does_not_prune_reported_asec_alimony_income() -> None
         column="alimony_income",
         donor_positive_rate=0.0,
         household_weights=np.ones(4),
+        return_holders=np.ones(4, dtype=bool),
         person_channel="person_support_channel",
         tax_unit_channel="tax_unit_support_channel",
     )
