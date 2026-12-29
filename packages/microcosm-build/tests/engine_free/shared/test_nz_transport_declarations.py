@@ -220,9 +220,10 @@ def test_scenario_ids_agree_and_s4_appears_in_no_list():
 
 def test_h1_counts_positive_rounded_payments_and_h2_annualises_dollars():
     resources = _spec()["resources"]
+    assert resources["holdout_references"]["target_references"] == []
     rows = {
         row["metadata"]["holdout_use"]: row
-        for row in resources["holdout_references"]["target_references"]
+        for row in resources["entitlement_comparators"]["target_references"]
         if row["metadata"].get("activation_status") == "active"
     }
     h1 = rows["accommodation_supplement_recipient_comparator"]
@@ -263,10 +264,10 @@ def test_settings_export_and_receipt_profiles_declare_the_reviewed_scope():
     assert {key: settings[key] for key in _PARAMS} == {
         "epochs": 3000,
         "l2_basis": "chi_square",
-        "l2_lambda": 0.001,
+        "l2_lambda": 0.00125,
         "learning_rate": 0.05,
         "mass": "free",
-        "max_weight_ratio": 3,
+        "max_weight_ratio": 3.5,
         "weight_anchor": "design",
     }
     assert "time_period" not in settings
@@ -1998,7 +1999,8 @@ def test_the_nz_super_stage_lists_its_rules_outputs_for_r2c2():
         ("nz_super_weekly_amount_before_tax", "calibration_measure"),
     ]
     assert [row["column"] for row in stage["derived_outputs"]] == [
-        "nz_super_weekly_amount_before_tax_cents"
+        "nz_super_weekly_amount_before_tax_cents",
+        "as_precal_base_rate_weekly_amount",
     ]
     # The stand-in itself stays off S5: no stage lists its columns.
     listed = json.dumps(stages)
@@ -2246,6 +2248,7 @@ def test_cell_support_gates_require_the_three_new_variants_and_income_lists_hold
             gates[name]["parameters"]["required_scenarios"]
         )
     families = [
+        "accommodation_supplement",
         "benefit_expenditure",
         "demography",
         "household_structure",

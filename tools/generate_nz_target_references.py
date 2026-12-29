@@ -79,8 +79,10 @@ HOUSEHOLD_SIZE_SCOPE_GAP_REASON = (
 )
 YOUTH_INCOME_PARKING_REASON = (
     "G8-w4: donor f50bd5d carries 5,483 initial weighted 15-19 earners in "
-    "$40k-$60k against the IRD target 20,090 (3.66x > max_weight_ratio = 3.0, "
-    "exact algebraic ceiling -18.12%); retained as a diagnostic comparator."
+    "$40k-$60k against the IRD target 20,090, a 3.66x gap above the 3.5 weight "
+    "cap. Even with every such household at the cap the total stays 4.48% short, "
+    "so the 5% tolerance would need nearly all of them there; retained as a "
+    "diagnostic comparator."
 )
 SPS_EXPENDITURE_PARKING_REASON = (
     "G8-w4: FY2026/27 Main Estimates Sole Parent Support appropriation "
@@ -1677,6 +1679,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
     targets.extend(_nz_super_breakdown_rows(inventory, nz_super_members))
     targets.extend(_treasury_benefit_expenditure_rows(inventory, nz_super_members))
     targets.extend(_wff_rows(inventory))
+    targets.extend(_accommodation_supplement_rows(inventory))
     documents = {}
     for reference_set, rows, filename in (
         ("calibration", targets, "target_references.json"),
@@ -1732,7 +1735,8 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
         "diagnostic_references": native_income,
     }
     documents["rent_bands.json"] = rent_bands
-    documents["holdout_references.json"] = _holdout_references(inventory)
+    documents["holdout_references.json"] = _holdout_references()
+    documents["entitlement_comparators.json"] = _entitlement_comparators(inventory)
     documents["reference_selection.json"] = _reference_selection(documents)
     documents["calibration_bindings.json"] = calibration_bindings()
     documents["reference_profiles.json"] = _reference_profiles(
@@ -1745,17 +1749,107 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
     return documents
 
 
-def _holdout_references(inventory):
-    """Pin the two supported comparators; preserve the other reviewed rows."""
+def _accommodation_supplement_rows(inventory):
+    """Pin active v1 Accommodation Supplement recipient count and FY2026/27 expenditure."""
+    recipients_fact = inventory.one(
+        "msd_benefit_statistics.month2026_06.national_supplementary_assistance",
+        measure="recipients",
+        geography="NZ",
+        dimensions={"msd_supplementary_assistance_type": "accommodation_supplement"},
+    )
+    recipients_row = _reference(
+        recipients_fact,
+        name="msd_accommodation_supplement_recipients_national",
+        contract="msd_accommodation_supplement_recipients",
+        entity="family",
+        measure="accommodation_supplement_entitled_precal_indicator",
+        family="accommodation_supplement",
+        period="2026-06",
+        label="June 2026 MSD Accommodation Supplement recipients (national)",
+    )
+    recipients_row["metadata"]["measurement_basis"] = (
+        "June 2026 MSD national Accommodation Supplement recipient snapshot "
+        "stock (363,309) matched against pre-calibration statutory family "
+        "Accommodation Supplement eligibility indicator (100% observable-pool "
+        "statutory entitlement on the US donor, where omitted boarders per MC8 "
+        "and mortgage-principal housing costs already restrict the observable "
+        "statutory pool below actual NZ paid caseload; MSD 2022 Income Support "
+        "Survey Findings Pack 7 [M6] take-up rates are reserved for future NZ "
+        "HES / boarder-enriched builds)."
+    )
+    expenditure_fact = inventory.one(
+        "treasury.estimates.fy2026",
+        measure="published_expenses_nzd",
+        geography="NZ",
+        dimensions={
+            "amount_type": "Main Estimates",
+            "benefit_expense_component": "Accommodation Assistance",
+        },
+    )
+    expenditure_row = _reference(
+        expenditure_fact,
+        name="treasury_accommodation_assistance_expenditure",
+        contract="treasury_accommodation_assistance_expenditure",
+        entity="family",
+        measure="accommodation_supplement_entitled_precal_annual",
+        family="benefit_expenditure",
+        period=2026,
+        label="FY2026/27 Treasury Vote Social Development Main Estimates Accommodation Assistance expenditure",
+    )
+    expenditure_row["assertion_policy"] = "allow_source_projection"
+    expenditure_row["metadata"]["measurement_basis"] = (
+        "FY2026/27 Treasury Vote Social Development Main Estimates annual "
+        "Accommodation Assistance appropriation (NZD 2,322,160,000) matched "
+        "against 52-week annualised pre-calibration statutory family "
+        "Accommodation Supplement entitlement (100% observable-pool statutory "
+        "entitlement on the US donor, where omitted boarders per MC8 and "
+        "mortgage-principal housing costs already restrict the observable "
+        "statutory pool below the appropriation)."
+    )
+    return [recipients_row, expenditure_row]
+
+
+def _holdout_references():
+    """Return the honest empty v1 holdout document after lifting the v0 AS holdout."""
+    return {
+        "country": "nz",
+        "reference_set": "holdout",
+        "description": (
+            "tools/generate_nz_target_references.py generates the NZ v1 holdout "
+            "document. In steady state (v1, post-v0), New Zealand lifts the v0 "
+            "permanent Accommodation Supplement holdout and calibrates paid AS "
+            "recipients and FY2026/27 expenditure in target_references.json. "
+            "Full-statutory-entitlement sensitivity comparators for post-calibration "
+            "scenario bands (S0-S5, V1-VPT) live in entitlement_comparators.json; "
+            "no permanent program holdout remains in v1."
+        ),
+        "allowed_value_operations": ["identity"],
+        "target_references": [],
+        "target_profile": {
+            "schema_version": 1,
+            "hierarchy_reconciliations": [],
+        },
+    }
+
+
+def _entitlement_comparators(inventory):
+    """Pin the post-calibration full-entitlement diagnostic comparators for S0-S5/V1-VPT."""
     document = json.loads(HOLDOUT_TEMPLATES.read_text())
+    document["reference_set"] = "entitlement_comparator"
     document["description"] = (
-        "tools/generate_nz_target_references.py generates NZ v0 held-out references. "
-        "H1 counts national positive-payment recipients and H2 compares annual "
-        "model dollars with historical Accommodation Assistance expenditure. "
-        "Neither enters calibration. The Treasury comparator remains parked "
-        "pending a pinned fact and scope review."
+        "tools/generate_nz_target_references.py generates NZ post-calibration "
+        "full-statutory-entitlement diagnostic comparators for sensitivity "
+        "scenarios S0-S5 and V1-VPT. H1 compares full-entitlement national "
+        "positive-payment units with June 2026 MSD recipients and H2 compares "
+        "annualised full-entitlement model dollars with historical FY2024/25 "
+        "Accommodation Assistance expenditure. These are not held out from v1 "
+        "calibration (paid AS recipients and FY2026/27 expenditure are active "
+        "targets in target_references.json). The historical Treasury AN 24/01 "
+        "comparator remains parked pending a pinned fact and scope review."
     )
     rows = document["target_references"]
+    for row in rows:
+        row["metadata"]["reference_set"] = "entitlement_comparator"
     recipients = next(
         row
         for row in rows
@@ -1780,7 +1874,7 @@ def _holdout_references(inventory):
             ),
             "measure": "accommodation_supplement_positive_payment_indicator",
             "period": "2026-06",
-            "notes": "H1 compares the June 2026 national recipient stock with family units whose accommodation_supplement_entitled_weekly_payment exceeds zero: the rounded payment where the engine judges the non-rate entitlement requirements to hold and, outside S5, the unit is not superannuitant. The declared positive-payment indicator counts each unit once, with factor 1; it never sums dollars. The national fact avoids a Work and Income region to Stats NZ region bridge. MC5 holds this comparison outside calibration.",
+            "notes": "H1 compares the June 2026 national recipient stock with family units whose full statutory accommodation_supplement_entitled_weekly_payment exceeds zero: the rounded payment where the engine judges the non-rate entitlement requirements to hold and, outside S5, the unit is not superannuitant. The declared positive-payment indicator counts each unit once, with factor 1; it never sums dollars. In v1 this is a post-calibration full-entitlement sensitivity comparator rather than an uncalibrated holdout, because target_references.json calibrates full statutory entitlement, with no take-up adjustment, to national AS recipients and FY2026/27 expenditure.",
         }
     )
     recipients["metadata"].update(
@@ -1811,7 +1905,7 @@ def _holdout_references(inventory):
                 )
             ),
             "measure": "accommodation_supplement_entitled_weekly_payment",
-            "notes": "H2 annualises accommodation_supplement_entitled_weekly_payment by 52 and compares model dollars with the historical fiscal-year 2024/25 Accommodation Assistance line in MSD Annual Report 2025. The published appropriation may cover more than Accommodation Supplement; this comparator makes no AS-only scope claim and never uprates the historical observation. The selector pins msd.benefit_expenses.fy2024 because the feed repeats this amount in another record set.",
+            "notes": "H2 annualises full statutory accommodation_supplement_entitled_weekly_payment by 52 and compares model dollars with the historical fiscal-year 2024/25 Accommodation Assistance line in MSD Annual Report 2025. The published appropriation may cover more than Accommodation Supplement; this comparator makes no AS-only scope claim and never uprates the historical observation. The selector pins msd.benefit_expenses.fy2024 because the feed repeats this amount in another record set.",
         }
     )
     expenditure["metadata"].update(
@@ -1831,6 +1925,7 @@ def _reference_selection(documents):
         "target_references.json",
         "precal_references.json",
         "holdout_references.json",
+        "entitlement_comparators.json",
         "mass_references.json",
     ):
         exemptions = []
@@ -2852,6 +2947,7 @@ def _wff_rows(inventory):
         measure,
         label,
         filter_column=None,
+        counted="families whose take-up-adjusted TY2027 payment is positive",
     ):
         row = _reference(
             facts[0],
@@ -2867,7 +2963,7 @@ def _wff_rows(inventory):
         )
         row["metadata"]["measurement_basis"] = (
             "IRD TY2024 claims with non-zero final entitlement, compared with "
-            "calculated positive TY2027 entitlement assuming full take-up. "
+            f"{counted}. "
             "Counts retain their source levels."
         )
         row["metadata"]["criticality"] = "diagnostic"
@@ -2908,6 +3004,8 @@ def _wff_rows(inventory):
         contract="ird_wff_supported_children",
         measure="wff_supported_child",
         label=children["layout"]["measure_label"],
+        counted="supported children in families whose take-up-adjusted TY2027 "
+        "payment is positive",
     )
 
     for code, members in WFF_CHILD_COUNTS:
@@ -3792,6 +3890,7 @@ def _receipts(inventory, erp, documents, feed_pin, ta_facts, family_declaration)
         "target_references.json",
         "precal_references.json",
         "holdout_references.json",
+        "entitlement_comparators.json",
         "mass_references.json",
     ):
         rows = documents[filename]["target_references"]

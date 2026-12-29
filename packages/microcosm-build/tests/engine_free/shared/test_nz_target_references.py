@@ -13,7 +13,9 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
+from scipy import sparse
 
 from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import load_country_spec
@@ -39,6 +41,19 @@ from microcosm.build.transport.gate_bindings import (
     SURFACE,
 )
 from microcosm.build.transport.target_kernels import parse_reference_document
+from microcosm.calibrate import (
+    CalibrationProblem,
+    CalibrationResult,
+    TargetDiagnostic,
+    default_target_loss_scales,
+    diagnostics_payload,
+)
+from microcosm.calibrate.hierarchy_labels import hierarchy_label_choices
+from microcosm.diagnostics import (
+    CalibrationDiagnosticsV8,
+    catalog_calibration_diagnostics,
+)
+from microcosm.frame.weights import WeightKind, Weights
 from test_support.paths import paths_for
 from tools.generate_nz_target_references import build_reference_documents
 
@@ -174,6 +189,8 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
         "msd_nz_super_recipients_by_age": 4,
         "msd_nz_super_recipients_by_sex": 2,
         "msd_veterans_pension_recipients": 1,
+        "msd_accommodation_supplement_recipients": 1,
+        "treasury_accommodation_assistance_expenditure": 1,
         "treasury_benefit_expenditure": 5,
         "treasury_wff_expenditure": 4,
         "ird_wff_recipient_families": 5,
@@ -183,7 +200,7 @@ def test_inventory_has_exact_contract_counts_and_named_parking_reasons():
     }
     assert len(_rows("precal_references.json")) == 451
     for filename, active in (
-        ("target_references.json", 429),
+        ("target_references.json", 431),
         # G8-r2c E activates the 235 P1 wage rows and G8-x0 adds 133 rent rows.
         ("precal_references.json", 448),
     ):
@@ -316,16 +333,17 @@ def test_wff_uses_active_vote_revenue_dollars_and_parks_ty2024_counts():
 
 
 @pytest.mark.parametrize("profile", ["low", "central", "high"])
-def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile):
+def test_composed_fit_has_612_active_targets_and_parks_ty2024_wff_counts(profile):
     spec = compose.load_transport_spec("nz")
     document = compose.transport_resource(
         spec, "target_references", profile_selection={"aging_index": profile}
     )
     rows = document["target_references"]
     active = [row for row in rows if row["metadata"]["activation_status"] == "active"]
-    assert len(active) == 610
+    assert len(active) == 612
     assert Counter(row["family"] for row in active) == {
-        "benefit_expenditure": 4,
+        "accommodation_supplement": 1,
+        "benefit_expenditure": 5,
         "demography": 130,
         "household_structure": 48,
         "housing_tenure": 32,
@@ -337,9 +355,9 @@ def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile
         "wages_and_salaries": 28,
         "working_for_families": 3,
     }
-    assert all(row["family"] != "accommodation_supplement" for row in rows)
-    assert all("accommodation_supplement" not in row["name"] for row in active)
-    # Accommodation Supplement columns never enter nz.targets.problem.
+    # Wave 5 (v1): Accommodation Supplement statutory pre-calibration indicator
+    # & annual dollars enter nz.targets.problem, while post-calibration scenario
+    # columns stay downstream of calibration.
     problem_node = next(
         node
         for node in spec["resources"]["transport_graph"]["nodes"]
@@ -348,7 +366,10 @@ def test_composed_fit_has_610_active_targets_and_parks_ty2024_wff_counts(profile
     problem_cols = [
         column for entry in problem_node["inputs"] for column in entry["columns"]
     ]
-    assert all("accommodation_supplement" not in col for col in problem_cols)
+    assert "accommodation_supplement_entitled_precal_indicator" in problem_cols
+    assert "accommodation_supplement_entitled_precal_annual" in problem_cols
+    assert "accommodation_supplement_entitled_weekly_payment" not in problem_cols
+    assert "accommodation_supplement_positive_payment_indicator" not in problem_cols
     assert "minimum_family_tax_credit_paid" not in problem_cols
     exempt = {
         row["name"]
@@ -394,7 +415,25 @@ def test_wave4_wff_dollars_ta_population_and_subnational_main_benefits(artifact)
         artifact.facts, _parsed(active_rows), country="nz"
     )
     by_name = {spec.name: spec for spec in registry.specs}
-    assert len(by_name) == 610
+    assert len(by_name) == 612
+    assert by_name["msd_accommodation_supplement_recipients_national"].value == 363309
+    assert (
+        by_name["msd_accommodation_supplement_recipients_national"].family
+        == "accommodation_supplement"
+    )
+    assert (
+        by_name["msd_accommodation_supplement_recipients_national"].measure
+        == "accommodation_supplement_entitled_precal_indicator"
+    )
+    assert by_name["treasury_accommodation_assistance_expenditure"].value == 2322160000
+    assert (
+        by_name["treasury_accommodation_assistance_expenditure"].family
+        == "benefit_expenditure"
+    )
+    assert (
+        by_name["treasury_accommodation_assistance_expenditure"].measure
+        == "accommodation_supplement_entitled_precal_annual"
+    )
     rows_by_name = {row["name"]: row for row in document["target_references"]}
     # Verify the 89 empirically parked diagnostic rows are absent from active targets.
     assert "ird_taxable_income_people_by_age_band__a15_19__i40k_60k" not in by_name
@@ -564,6 +603,74 @@ def test_wave4_wff_dollars_ta_population_and_subnational_main_benefits(artifact)
     assert math.fsum(spec.value for spec in ta_mb) == 406_557
 
 
+def test_nz_active_targets_pass_schema9_hierarchy_catalog_without_conflicts(artifact):
+    """Schema-9 diagnostics cataloging refuses any family mixing providers or
+    conflicting hierarchy labels across all 612 active NZ calibration targets.
+    """
+    document = compose.transport_resource(
+        compose.load_transport_spec("nz"), "target_references"
+    )
+    active_rows = [
+        row
+        for row in document["target_references"]
+        if row["metadata"]["activation_status"] == "active"
+    ]
+    registry = compile_ledger_target_references(
+        artifact.facts, _parsed(active_rows), country="nz"
+    )
+    targets = tuple(spec.to_target() for spec in registry.specs)
+    names = tuple(f"{spec.name}@{spec.period}" for spec in registry.specs)
+    target_vector = np.array([spec.value for spec in registry.specs], dtype=float)
+    weights = np.ones(1, dtype=float)
+    problem = CalibrationProblem(
+        matrix=sparse.csr_array(np.ones((len(targets), 1), dtype=float)),
+        target_vector=target_vector,
+        names=names,
+        initial_weights=Weights(weights, WeightKind.DESIGN),
+        weight_entity="household",
+        targets=targets,
+    )
+    diagnostics = tuple(
+        TargetDiagnostic(
+            name=name,
+            target=float(value),
+            initial_estimate=float(value),
+            final_estimate=float(value),
+            relative_error=0.0,
+            within_tolerance=True,
+        )
+        for name, value in zip(names, target_vector, strict=True)
+    )
+    result = CalibrationResult(
+        frame=None,
+        weight_entity="household",
+        weights=weights,
+        initial_weights=weights,
+        diagnostics=diagnostics,
+        loss_trajectory=np.array([0.0], dtype=float),
+        skipped=(),
+        problem=problem,
+        l0_lambda=0.0,
+        n_nonzero=1,
+        closing_loss=0.0,
+        target_loss_weights=np.ones(len(targets), dtype=float),
+        target_loss_scales=default_target_loss_scales(target_vector),
+        target_loss_cap=10.0,
+        options={"method": "adam", "epochs": 1, "matrix_format": "sparse_csr"},
+    )
+    payload = diagnostics_payload(result, target_registry=registry)
+    model = catalog_calibration_diagnostics(
+        CalibrationDiagnosticsV8.model_validate(payload),
+        label_choices=hierarchy_label_choices("nz"),
+    )
+    assert model.schema_version == 9
+    assert len(model.targets) == 612
+    categories = {cat.id: cat for cat in model.hierarchy_catalogs.categories}
+    assert len(categories) == 12
+    assert categories["accommodation_supplement"].provider_id == "msd"
+    assert categories["benefit_expenditure"].provider_id == "treasury"
+
+
 def test_wff_counts_and_winter_energy_payment_match_the_pinned_feed(artifact):
     # Resolve FTC aging and the family-income measurement before compiling.
     document = compose.transport_resource(
@@ -658,7 +765,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 509
+            == 511
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -765,14 +872,14 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     ]
     assert set(effective) == set(raw) & REFERENCE_DOCUMENT_KEYS
     references = parse_reference_document(effective, country="nz")
-    assert len(references) == 821
+    assert len(references) == 823
     active = [
         row for row in references if row.metadata["activation_status"] == "active"
     ]
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 509
+    assert len(active) == 511
     assert len(parked) == 312
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
@@ -1278,7 +1385,7 @@ def test_receipt_snapshots_activate_thirteen_targets_and_keep_vp_unsupported():
             for row in _rows(filename)
             if row["ledger_selector"]["source_name"] == "msd"
         ]
-        expected_count = 296 if filename == "target_references.json" else 14
+        expected_count = 297 if filename == "target_references.json" else 14
         assert len(rows) == expected_count
         core_rows = [
             row
@@ -1655,9 +1762,10 @@ def test_reference_generation_uses_source_templates_independent_of_outputs(
 
 
 def test_h1_count_and_h2_historical_annual_dollars_pin_distinct_source_cells(artifact):
+    assert _rows("holdout_references.json") == []
     rows = [
         row
-        for row in _rows("holdout_references.json")
+        for row in _rows("entitlement_comparators.json")
         if row["metadata"]["activation_status"] == "active"
     ]
     assert [row["name"] for row in rows] == [
@@ -2044,6 +2152,7 @@ _EXECUTABLE = (
     "target_references.json",
     "precal_references.json",
     "holdout_references.json",
+    "entitlement_comparators.json",
     "mass_references.json",
 )
 

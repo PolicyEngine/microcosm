@@ -892,6 +892,29 @@ WFF_PAID_TARGET_COLUMNS = (
     WFF_PAID_CREDITS["iwtc"],
     WFF_PAID_CREDITS["bstc"],
 )
+AS_BINDING = "accommodation_supplement"
+AS_PAYMENT = "accommodation_supplement_rounded_weekly_payment"
+AS_JUDGMENT = "accommodation_supplement_non_rate_entitlement_requirements"
+# On the US donor (f50bd5d), omitted boarders (MC8) and mortgage-principal
+# housing costs already restrict the observable statutory AS pool (~245k
+# families / ~$1,595M) below NZ's actual 363,309 paid caseload / $2,322.2M
+# appropriation. Both AS calibration targets therefore bind directly to full
+# pre-calibration statutory entitlement rather than double-throttling with
+# MSD ISS Pack 7 [M6] survey take-up rates (which remain reserved for future
+# NZ HES / boarder-enriched builds).
+AS_ENTITLED_TARGET_COLUMNS = (
+    "accommodation_supplement_entitled_precal_indicator",
+    "accommodation_supplement_entitled_precal_annual",
+)
+_AS_BRIDGE_COLUMN_RENAMES = {
+    "accommodation_supplement_bridge_has_dependent_child": "as_precal_has_dependent_child",
+    "accommodation_supplement_bridge_single_without_dependent_child": "as_precal_single_without_dependent_child",
+    "accommodation_supplement_bridge_single_non_superannuitant": "as_precal_single_non_superannuitant",
+    "accommodation_supplement_bridge_partnered_non_superannuitant": "as_precal_partnered_non_superannuitant",
+    "accommodation_supplement_bridge_single_superannuitant": "as_precal_single_superannuitant",
+    "accommodation_supplement_bridge_partnered_superannuitant": "as_precal_partnered_superannuitant",
+    "accommodation_supplement_bridge_sole_parent_gross_rate": "as_precal_sole_parent_gross_rate",
+}
 
 
 def group_columns(id, population, person, family, columns):
@@ -1453,6 +1476,355 @@ def credit_and_winter_nodes(population, prefix):
     )
 
 
+def _as_bridge_unit(attribute):
+    entity, _, column = attribute.partition(".")
+    return entity, _AS_BRIDGE_COLUMN_RENAMES.get(column, column)
+
+
+def _as_bridge_mask(row):
+    entity, column = _as_bridge_unit(row["unit_attribute"])
+    return {"entity": entity, "column": column, "equals": row["equals"]}
+
+
+def _as_bridge_overrides(rows, entity="person"):
+    result = []
+    for row in rows:
+        item = {"entity": entity, "column": row["variable"]}
+        if "unit_attribute" in row:
+            source_entity, column = _as_bridge_unit(row["unit_attribute"])
+            item.update(source_entity=source_entity, source_column=column)
+        else:
+            item["value"] = row["value"]
+        if "mask" in row:
+            item["mask"] = _as_bridge_mask(row["mask"])
+        result.append(item)
+    return result
+
+
+def _as_bridge_term(row, target, primary, bindings):
+    if "source" in row:
+        entity, column = _as_bridge_unit(row["source"])
+        return {
+            "source_entity": entity,
+            "source_column": column,
+            "coefficient": float(Fraction(row["coefficient"]))
+            if isinstance(row["coefficient"], str)
+            else row["coefficient"],
+            "entity": "family",
+            "column": target,
+        }
+    item = {
+        "variable": row["variable"],
+        "coefficient": float(Fraction(row["coefficient"]))
+        if isinstance(row["coefficient"], str)
+        else row["coefficient"],
+        "entity": "family",
+        "column": target,
+    }
+    if row["binding"] != primary:
+        item["engine_ref"] = {"binding": row["binding"], "field": "engine_ref"}
+    if bindings[row["binding"]]["entity"] == "person":
+        item["aggregation"] = row["aggregation"]
+    if "mask" in row:
+        item["mask"] = _as_bridge_mask(row["mask"])
+    return item
+
+
+def as_precal_nodes(population, prefix, bindings):
+    """Evaluate central statutory Accommodation Supplement upstream of calibration."""
+    bridge = read("as_rate_bridge")
+    rate_inputs = closure_inputs("main_benefits_rates", "Person")
+    super_inputs = closure_inputs("nz_super", "Person")
+    as_encoded_inputs = [
+        entry["input"]
+        for entry in read("axiom_input_closure")["entries"]
+        if entry["rulespec_path"] == bindings[AS_BINDING]["rulespec_path"]
+        and entry.get("encoded_by") != "graph_node"
+    ]
+    yield as_encoder(population, f"{prefix}.as")
+    yield group_columns(
+        f"{prefix}.as.prep",
+        population,
+        ["receives_nz_super"],
+        ["n_dependent_children", "is_single", "is_partnered"],
+        [
+            (
+                "family",
+                "family_has_nz_super",
+                "bool",
+                ["max", "receives_nz_super"],
+            ),
+            (
+                "family",
+                "as_precal_has_dependent_child",
+                "bool",
+                ["ge", col("n_dependent_children"), 1],
+            ),
+            (
+                "family",
+                "as_precal_single_without_dependent_child",
+                "bool",
+                ["and", col("is_single"), ["eq", col("n_dependent_children"), 0]],
+            ),
+            (
+                "family",
+                "as_precal_single_non_superannuitant",
+                "bool",
+                [
+                    "and",
+                    ["eq", col("is_partnered"), False],
+                    ["eq", col("family_has_nz_super"), False],
+                ],
+            ),
+            (
+                "family",
+                "as_precal_partnered_non_superannuitant",
+                "bool",
+                [
+                    "and",
+                    col("is_partnered"),
+                    ["eq", col("family_has_nz_super"), False],
+                ],
+            ),
+            (
+                "family",
+                "as_precal_single_superannuitant",
+                "bool",
+                ["and", ["eq", col("is_partnered"), False], col("family_has_nz_super")],
+            ),
+            (
+                "family",
+                "as_precal_partnered_superannuitant",
+                "bool",
+                ["and", col("is_partnered"), col("family_has_nz_super")],
+            ),
+        ],
+    )
+
+    bridge_family_base = [
+        "n_dependent_children",
+        "is_partnered",
+        "is_single",
+        "is_sole_parent",
+        "youngest_dependent_child_age",
+        "as_precal_has_dependent_child",
+        "as_precal_single_without_dependent_child",
+    ]
+    reg18 = bridge["outputs"][1]
+    gross = reg18["gross_rate"]
+    gross_column = _AS_BRIDGE_COLUMN_RENAMES[gross["column"]]
+    gross_term = {
+        "variable": gross["variable"],
+        "coefficient": gross["coefficient"],
+        "entity": "family",
+        "column": gross_column,
+        "aggregation": gross["aggregation"],
+        "mask": _as_bridge_mask(gross["mask"]),
+    }
+    yield node(
+        f"{prefix}.as.sole_parent_gross_rate",
+        gross["kernel"],
+        population=population,
+        sources=["rulespec_nz"],
+        inputs=[slice_("person", rate_inputs), slice_("family", bridge_family_base)],
+        outputs=[owned("family", gross_column, "float64")],
+        params={
+            **component(
+                gross["binding"],
+                [gross["variable"]],
+                _as_bridge_overrides(gross["input_overrides"]),
+            ),
+            "output_coefficients": [gross_term],
+            "resource_sha256": select("as_rate_bridge", "sha256"),
+        },
+    )
+
+    solve = reg18["solve"]
+    cutout_column = "as_precal_cutout_weekly_amount"
+    solve_terms = [
+        _as_bridge_term(row, cutout_column, solve["binding"], bindings)
+        for row in solve["terms"]
+    ]
+    yield node(
+        f"{prefix}.as.cutout",
+        reg18["kernel"],
+        population=population,
+        sources=["rulespec_nz"],
+        inputs=[
+            slice_("person", rate_inputs),
+            slice_("family", [*bridge_family_base, gross_column]),
+        ],
+        outputs=[owned("family", cutout_column, "float64")],
+        params={
+            "engine_ref": {"binding": solve["binding"], "field": "engine_ref"},
+            "period": {"binding": solve["binding"], "field": "period"},
+            "variables": list(
+                dict.fromkeys(
+                    row["variable"]
+                    for row in solve_terms
+                    if "variable" in row and "engine_ref" not in row
+                )
+            ),
+            "input_overrides": _canonical(
+                _as_bridge_overrides(solve["input_overrides"])
+            ),
+            "output_coefficients": _canonical(solve_terms),
+            "solve_input": _canonical(solve["solve_input"]),
+            "bracket": solve["bracket"],
+            "tolerance": solve["tolerance"],
+            "iterations": solve["iterations"],
+            "resource_sha256": select("as_rate_bridge", "sha256"),
+        },
+    )
+
+    # Statutory reg 17(2)(b)-(e) base rate (includes NZ Super before tax for
+    # superannuitant units so calibrated AS reflects NZ's ~50k superannuitant
+    # recipients alongside main beneficiaries and working non-beneficiaries).
+    reg17 = bridge["outputs"][0]
+    s5_decl = bridge["superannuitant_units"]["s5_base_rate"]
+    base_column = "as_precal_base_rate_weekly_amount"
+    s5_components = []
+    for comp in s5_decl["components"]:
+        comp_name = comp["binding"]
+        s5_components.append(
+            component(
+                comp_name,
+                list(
+                    dict.fromkeys(
+                        row["variable"]
+                        for row in s5_decl["terms"]
+                        if row["binding"] == comp_name
+                    )
+                ),
+                _as_bridge_overrides(
+                    comp["input_overrides"], bindings[comp_name]["entity"]
+                ),
+            )
+        )
+    s5_terms = [
+        _as_bridge_term(row, base_column, s5_decl["primary_binding"], bindings)
+        for row in s5_decl["terms"]
+    ]
+    s5_masks = [
+        "as_precal_single_non_superannuitant",
+        "as_precal_partnered_non_superannuitant",
+        "as_precal_single_superannuitant",
+        "as_precal_partnered_superannuitant",
+    ]
+    yield node(
+        f"{prefix}.as.base_rate",
+        s5_decl["kernel"],
+        population=population,
+        sources=["rulespec_nz"],
+        inputs=[
+            slice_("person", [*rate_inputs, *super_inputs]),
+            slice_("family", [*bridge_family_base, *s5_masks]),
+        ],
+        outputs=[owned("family", base_column, "float64")],
+        params={
+            **component(
+                s5_decl["primary_binding"],
+                list(
+                    dict.fromkeys(
+                        row["variable"]
+                        for row in s5_terms
+                        if "variable" in row and "engine_ref" not in row
+                    )
+                ),
+                _as_bridge_overrides(reg17["input_overrides"]),
+            ),
+            "components": s5_components,
+            "output_coefficients": s5_terms,
+            "resource_sha256": select("as_rate_bridge", "sha256"),
+        },
+    )
+
+    as_calc_overrides = [
+        {
+            "entity": "family",
+            "column": "accommodation_supplement_base_rate_weekly_amount",
+            "source_entity": "family",
+            "source_column": base_column,
+        },
+        {
+            "entity": "family",
+            "column": "accommodation_supplement_non_beneficiary_income_cutout_weekly_amount",
+            "source_entity": "family",
+            "source_column": cutout_column,
+        },
+    ]
+    yield counterfactual(
+        f"{prefix}.as.calc",
+        population,
+        component(AS_BINDING, [AS_PAYMENT, AS_JUDGMENT], as_calc_overrides),
+        [
+            slice_("person", ["age"]),
+            slice_("family", [*as_encoded_inputs, base_column, cutout_column]),
+        ],
+        [
+            term("family", AS_PAYMENT, "as_precal_rounded_weekly_payment", 1),
+            term("family", AS_PAYMENT, "as_precal_rounded_annual_payment", 52),
+            term("family", AS_JUDGMENT, "as_precal_entitlement_requirements", 1),
+        ],
+    )
+
+    yield group_columns(
+        f"{prefix}.as.flags",
+        population,
+        ["age"],
+        [
+            "as_precal_rounded_weekly_payment",
+            "as_precal_rounded_annual_payment",
+            "as_precal_entitlement_requirements",
+        ],
+        [
+            (
+                "family",
+                "as_precal_positive_entitlement",
+                "bool",
+                [
+                    "and",
+                    ["gt", col("as_precal_rounded_weekly_payment"), 0],
+                    ["eq", col("as_precal_entitlement_requirements"), 1.0],
+                ],
+            ),
+            (
+                "family",
+                "accommodation_supplement_entitled_precal_weekly",
+                "float64",
+                [
+                    "where",
+                    col("as_precal_positive_entitlement"),
+                    col("as_precal_rounded_weekly_payment"),
+                    0.0,
+                ],
+            ),
+            (
+                "family",
+                "accommodation_supplement_entitled_precal_annual",
+                "float64",
+                [
+                    "where",
+                    col("as_precal_positive_entitlement"),
+                    col("as_precal_rounded_annual_payment"),
+                    0.0,
+                ],
+            ),
+            (
+                "family",
+                "accommodation_supplement_entitled_precal_indicator",
+                "float64",
+                [
+                    "where",
+                    col("as_precal_positive_entitlement"),
+                    1.0,
+                    0.0,
+                ],
+            ),
+        ],
+    )
+
+
 def calibration_nodes(
     population="nz.central",
     prefix="nz",
@@ -1588,6 +1960,7 @@ def calibration_nodes(
     rows.append(tax_schedule_1_node(population, prefix))
     rows.extend(wff_nodes(population, prefix, bindings))
     rows.extend(credit_and_winter_nodes(population, prefix))
+    rows.extend(as_precal_nodes(population, prefix, bindings))
     prep = read("calibration_bindings")
     required = {
         entity: list(names) for entity, names in prep["required_inputs"].items()
@@ -1662,7 +2035,9 @@ def calibration_nodes(
     problem_inputs["person"].extend(
         [*TRANSFER_NZD_COLUMNS, WEP, "receives_any_main_benefit"]
     )
-    problem_inputs["family"].extend(WFF_PAID_TARGET_COLUMNS)
+    problem_inputs["family"].extend(
+        [*WFF_PAID_TARGET_COLUMNS, *AS_ENTITLED_TARGET_COLUMNS]
+    )
     rows.append(
         node(
             f"{prefix}.targets.problem",
@@ -1973,7 +2348,6 @@ def documents():
                 base="nz.calibrate",
                 inputs=[slice_("person", ["age"])],
             ),
-            as_encoder(),
             node(
                 "nz.terminal",
                 "transport.boundary@1",

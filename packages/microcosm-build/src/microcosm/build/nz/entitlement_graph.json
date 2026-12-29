@@ -51,11 +51,11 @@
           ]
         },
         "references": {
-          "resource": "holdout_references",
+          "resource": "entitlement_comparators",
           "encoding": "json"
         },
         "references_sha256": {
-          "resource": "holdout_references",
+          "resource": "entitlement_comparators",
           "encoding": "sha256"
         }
       }
@@ -852,11 +852,11 @@
           ]
         },
         "references": {
-          "resource": "holdout_references",
+          "resource": "entitlement_comparators",
           "encoding": "json"
         },
         "references_sha256": {
-          "resource": "holdout_references",
+          "resource": "entitlement_comparators",
           "encoding": "sha256"
         }
       }
@@ -993,11 +993,11 @@
       "params": {
         "country": "nz",
         "references": {
-          "resource": "holdout_references",
+          "resource": "entitlement_comparators",
           "encoding": "json"
         },
         "references_sha256": {
-          "resource": "holdout_references",
+          "resource": "entitlement_comparators",
           "encoding": "sha256"
         },
         "entities": [

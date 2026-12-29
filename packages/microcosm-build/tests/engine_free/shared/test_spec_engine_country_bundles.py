@@ -330,6 +330,7 @@ def test_nz_generation_zero_views_come_from_the_country_spec_seam() -> None:
         "currency_bridge.json",
         "donor_profile.json",
         "earnings_bands.json",
+        "entitlement_comparators.json",
         "entitlement_graph.json",
         "export_contract.json",
         "export_replay_bindings.json",
