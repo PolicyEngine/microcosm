@@ -65,7 +65,7 @@ change:
 ```bash
 uv tool install microcosm-emitter   # once per machine
 uv tool upgrade microcosm-emitter   # to take a new release
-microcosm-emitter version           # the installed release; builds need 0.17.0 or later
+microcosm-emitter version           # the installed release; builds need 0.25.0 or later
 ```
 
 The build finds the `microcosm-emitter` command through
@@ -78,12 +78,18 @@ no remote staging; a UK build given
 its dataset bundle remotely, as it is by default, is refused before it
 starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
-start one older than 0.17.0. That release includes
+start one older than 0.25.0. That release sends the collector each build's
+`verification_report.json`, in its `calibration-diagnostics` submission, and
+what each change to a release's current build was, and changes the current
+build only while it is still the one the command read. 0.24.0 added the
+deletion of staged bundles, and 0.23.0 verification reports and forced
+reasons in release publications and promotions, and a `releases.json`
+submission for a publication that makes its build current. 0.17.0 added
 `parent_build_manifest.json` and `reform_validation.json`, which a release
 publication hands over when the release has them (some US releases, the UK
 national release and BE builds do),
-in the build's `calibration-diagnostics` submission to the collector; 0.16.0
-leaves both out. 0.16.0 added collector provenance
+to the build's `calibration-diagnostics` submission to the collector. 0.16.0
+added collector provenance
 on a promotion or withdrawal, so the emitter submits the `releases.json` the
 change wrote once it lands; 0.15.0 accepts that provenance but drops it.
 0.15.0 added the setting that switches the Hugging Face module's collector
@@ -109,9 +115,10 @@ another Google Cloud project; from 0.10.0 on, releases send to the
 collector's hostname, which stays the same. 0.13.0, 0.14.0, 0.15.0, 0.16.0
 and 0.17.0 were each the newest release when practically no machine ran the
 emitter yet, so requiring them cost nothing (see
-[UK graph inputs](docs/orrery-publication.md#emitter-dependency)). The
+[UK graph inputs](docs/orrery-publication.md#emitter-dependency)). Build
+machines run the emitter now, so 0.25.0 needs one upgrade on each. The
 build prints the installed and required versions, what it loses and the
-upgrade command, `uv tool install --upgrade 'microcosm-emitter>=0.17.0'`,
+upgrade command, `uv tool install --upgrade 'microcosm-emitter>=0.25.0'`,
 and continues as it does without the command. `uv tool upgrade` keeps any
 version constraint given at install time, such as `==0.7.0`; that
 `uv tool install --upgrade` command replaces it. Microcosm supplies build
@@ -134,7 +141,7 @@ if the emitter cannot be prepared or is missing, its
 `microcosm-emitter version` times out or fails, it is older than the
 minimum, it lists no protocol version 1, its `hello` fails, it exits or
 times out before it is ready, or it starts without its telemetry module.
-Every emitter a build starts (0.17.0 and later, the minimum) reads a given
+Every emitter a build starts (0.25.0 and later, the minimum) reads a given
 collector token, and exits at that point when the collector-token
 variables it inherits (`MICROCOSM_COLLECTOR_TOKEN`,
 `MICROCOSM_COLLECTOR_TOKEN_EXPIRES_AT`, `MICROCOSM_COLLECTOR_ORIGIN`) are set
@@ -236,9 +243,10 @@ like any other. Re-stage a finished run directory with
 `tools/stage_uk_rowwise_candidate.py`.
 See [docs/uk-staging-operations.md](docs/uk-staging-operations.md).
 
-A build folder of any release, as the US national, US local-area and UK
-builders write it (`<out>/releases/<release>/`), is staged as one bundle
-with `microcosm-stage-release-build`:
+A verified build folder of any release, as the US national, US local-area
+and UK builders write it (`<out>/releases/<release>/`) and
+`microcosm-verify-release-build` verifies it, is staged as one bundle with
+`microcosm-stage-release-build`:
 
 ```bash
 uv run microcosm-stage-release-build <out>/releases/<release> \
@@ -246,20 +254,26 @@ uv run microcosm-stage-release-build <out>/releases/<release> \
 ```
 
 It hands every file the folder's release manifest lists, with its role, to a
-short-lived emitter of its own, under `staged/<run ID>/` (the run ID is the
-build's name unless `--run-id` names another) in the release's
-`staged_bundle_repo`, or the repository `--repo-id` names. No check runs, and
-the build folder is never written: `staged_manifest.json`, `sha256sums.txt`
-and the delivery record `staged_dataset.json` go to `<out>/staged/<run ID>/`
-(or `--sidecar-dir`). The emitter uploads with the machine's Hugging Face
+short-lived emitter of its own, under `staged/<run ID>/` in the release's
+`staged_bundle_repo`, or the repository `--repo-id` names. A folder whose
+release manifest lists no `verification_report.json` is refused. The run ID
+is `<build>-v<verified_at>` (the report's verification time as
+`YYYYMMDDTHHMMSSZ`) unless `--run-id` names another, and the bundle carries
+the report and its `check_results.json`. No check runs, and the build folder
+is never written: `staged_manifest.json`, `sha256sums.txt` and the delivery
+record `staged_dataset.json` go to `<out>/staged/<run ID>/` (or
+`--sidecar-dir`). The emitter uploads with the machine's Hugging Face
 credential, which must be able to write the destination; the command checks
-that first. Fetch a staged bundle of any release, checking every digest, with
+that first. Every staged bundle records when it expires, 30 days after it
+was staged, and a daily job deletes expired bundles: see
+[docs/staged-bundles.md](docs/staged-bundles.md). Fetch a staged bundle of
+any release, checking every digest, with
 `tools/fetch_staged_bundle.py --release <release> --run-id <run ID>`
 (`--repo-id` names the repository directly).
 
-See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the measured memory,
-disk, and CPU footprint of developing and building locally (and what to budget
-on a build machine — RAM is the binding constraint).
+See [SYSTEM_REQUIREMENTS.md](SYSTEM_REQUIREMENTS.md) for the memory that each
+US build needs, which builds fit a 16, 32, 64 or 128 GB machine, and the
+setting that changes how much of the machine's memory a build plans to use.
 
 ## Release-gate preflight
 
@@ -336,6 +350,11 @@ normal `uv run pytest` suite; the real-H5 mode above is a local/runbook step.
 
 ### Dry-running the release's registers
 
+The QRF tail check uses the receipts for the base dataset's SHA-256 in
+`us/qrf_tail_reviewed_exclusions.json`. To try a new receipt, include it in
+that file in the commit you run. A saved command with the retired per-run
+list option fails to parse and the dry-run wrapper exits `64`.
+
 The checks above read the raw base. The release's waiver registers are graded on
 something else: the *staged* frame, after the input stages the release runs
 itself. Five QRF stages run inside the release (`scf_wealth`, `org_wages`,
@@ -362,11 +381,10 @@ uv run python tools/dry_run_us_release_gates.py \
   --release-config run/release-config.json \
   --json-out run/dry-run-gates.json
 
-# A new base, or a candidate register, against that same config:
+# A new base against that same config:
 uv run python tools/dry_run_us_release_gates.py \
   --release-config run/release-config.json \
   --base-h5 base-out/base_populace_us_2024_puf_support.h5 \
-  --qrf-tail-concentration-exclusions candidate_register.json \
   --json-out dry-run-gates.json
 
 # Or the release command itself, with one flag added:
@@ -391,7 +409,7 @@ never as a release refusal. The checks:
 - **`qrf_tail_register`** covers every QRF output and every register entry. It
   reports each one's release class at base weights (`over`, `at_or_under`,
   `thin`, `dense`, `absent`, `non_numeric` or `not_qrf_output`), the verdict
-  that class gives (`used`, `stale`, `unused`, `unwaived`, `waived` or, under
+  that class gives (`used`, `stale`, `unused`, `unwaived`, `ok` or, under
   `--evidence-release`, `owned`), and every verdict the solve could still
   reach. A register file that does not load is a certain failure here: the
   release reads it only at its terminal gates. Under `--evidence-release` it
@@ -574,12 +592,12 @@ districts whose calibrated ESS is below a quarter of their design-weight ESS
 (`--district-ess-floor`); a floor of 0 turns its check off. At the release's
 ACS share of 0.5, the unpenalized release solve leaves 15-24 districts below a
 quarter across its full-surface and two holdout solves, and every
-chi-square-penalized solve leaves none (microcosm#1078). By default the gate
-is report-only: it passes, and records what it measured in `gate_summary.json`,
-the build manifest's `gates` and the reviewed limitation
-`district_effective_sample_size_gate`. With `--district-ess-gate-blocking`, a
-failing gate stops finalize, and package refuses a gate report that finalize
-did not block on at the same floors. When the calibration summary records the
+chi-square-penalized solve leaves none (microcosm#1078). The gate is
+report-only: it passes, and records what it measured in `gate_summary.json`,
+the build manifest's `gates`, the reviewed limitation
+`district_effective_sample_size_gate` and the check results, whose entry also
+carries the effective sample sizes by state and district that the comparison
+with the release's current build reads. When the calibration summary records the
 districts' Kish ESS over distinct source households, the gate also reports
 both floors on it (`distinct_households`) and the limitation says what it
 found; that report never changes whether the gate passes.
@@ -649,6 +667,19 @@ local-area build of about 10 GB, and five minutes for a promotion.
 `--preflight-only` checks and simulates the build and lists what would be
 published, reads nothing from the Hub, and starts no emitter.
 
+For the four releases whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`), the build's verification report decides instead
+([automatic promotion](docs/automatic-promotion.md)). Upload refuses a folder
+whose report is missing, no longer matches the folder's files, disagrees with
+its check results, is not a release candidate's or failed its build checks.
+It makes the build current in
+the same change when the report passed, lists no waived outcome, and
+compared the build with the release's current build, which `releases.json`
+still names; otherwise it uploads the build only and says why
+(`not_current_reason`). A promotion names the build's report and makes
+current only such a build, unless `--forced-reason "<why>"` is given, which
+never passes failed or skipped build checks or a comparison with a pinned
+build.
+
 Before an upload or a promotion is handed over, the command runs a baseline
 of each of the build's dataset files (each projected year's file for an
 annual build) on a sample of 2,000 households chosen with a seed fixed in
@@ -689,7 +720,8 @@ A publication names its build for the
 collector: country `UK` with licensed data for the UK releases, `US`
 without for the US releases, and the release and build of its folder. The
 emitter submits the build's calibration diagnostics, with its build and
-release manifests, to the collector after the release commit, so once the
+release manifests and its verification report, to the collector after the
+release commit, so once the
 publication has landed the command waits up to ten minutes for the collector
 to accept them before it closes the emitter. The printed outcome's
 `collector_submission` gives the collector receipt's `status` and
@@ -713,8 +745,8 @@ that has not landed the command says nothing of the collector: a refused one
 sends nothing, and a pending one is sent by the emitter that lands it later. The collector then reads `releases.json` at the repository's
 head and points the country's latest calibration tree at the current build
 of its default release, older or newer, when it has that build's tree.
-`--make-current` needs no separate record: the publication's calibration
-diagnostics already name the build it made current. The calibration diagnostics dashboard posts
+An upload that makes its build current sends that record too, beside the
+build's calibration diagnostics. The calibration diagnostics dashboard posts
 these releases' Slack alerts from changes to `releases.json`. The UK
 assemblers, the US national builder and the US ACS package stage print the
 exact commands; the UK
@@ -734,7 +766,8 @@ The command hands the withdrawal to the emitter's release writer, which sets
 the build's `withdrawn` flag in `releases.json` and leaves its folder as
 published. The writer refuses the release's current build (make another
 build current first: `microcosm-promote-release-build <repository> <release>
-<that build>`) and a
+<that build>`, with `--forced-reason "<why>"` when that build's verification
+report does not allow it) and a
 build `releases.json` does not list, and never makes a withdrawn build
 current: `--promote` is refused, and publishing it again with
 `--make-current` reports it published but not current. The command refuses
@@ -850,7 +883,7 @@ fiscal-refresh tool therefore binds the verdicts of the checks it runs after
 writing the H5 as manifest artifacts: `input_coverage.json`,
 `input_mass_parity.json`, `qrf_tail_concentration.json`,
 `reform_coverage_smoke.json` and `stored_inputs.json`. Both manifests also
-record the per-run QRF tail register (`qrf_tail_register`), the export-mass
+record the base-specific QRF tail register (`qrf_tail_register`), the export-mass
 reference and the stored-input verdict (`stored_inputs`), so a waiver ships
 with the release it waives, and a `gate_evidence` block that says of each
 verdict whether it is bound, skipped by flag or never evaluated. A
@@ -861,8 +894,9 @@ as manifest artifacts (microcosm#1074).
 The QRF tail gate checks a sparse QRF output only when it has 500 or more
 carriers, the records with positive weighted absolute mass, and reports one
 with fewer as thin. It fails a checked column whose top 100 records carry
-more than 75% of its weighted absolute mass, unless the run's register
-(`--qrf-tail-concentration-exclusions`) lists the column with a reason. That
+more than 75% of its weighted absolute mass, unless the committed
+`us/qrf_tail_reviewed_exclusions.json` has an in-force receipt for the column
+on this base. Stale and unused receipts fail a separate check. The top-100
 test cannot see one record carrying a fifth of a column: in #1259's seed-0
 rerun of the #1251 chain, one tax unit of weight 644.7 carried 21.7% of line
 32's weighted absolute mass at initial weights, while the top 100 of its
@@ -949,12 +983,15 @@ declaring a range.
 
 US exact-k ladder builds are builds of the national release. Run
 `tools/build_us_exact_k_ladder_release.py`. Its config records SHA-256
-hashes of the earlier release's target names and of its target values as
+hashes of the current build's target names and of its target values as
 `targets.target_names_sha256` and `targets.target_values_sha256`, copied from
-`target_surface.names_sha256` and `values_sha256` in that release's
-`calibration_diagnostics.json`; the launcher refuses that file, and the build
-refuses its own target set, when either hash differs. The full target-set
-hash is not compared. The launcher runs the national builder,
+`target_surface.names_sha256` and `values_sha256` in that build's
+`calibration_diagnostics.json`; the build refuses its own target set when
+either hash differs. The full target-set hash is not compared. The launcher
+reads no diagnostics file: the build is compared with the current build at
+promotion, and a config that still names `targets.incumbent_diagnostics` or
+`targets.incumbent_diagnostics_sha256` is refused. The launcher runs the
+national builder,
 which writes the build's own files to `<out>/build/`, and records in
 `package_result.json` the release, the build, its directory, the release
 directory certification places it in, `<out>/releases/microcosm-us-2024-national/`,

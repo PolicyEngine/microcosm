@@ -38,11 +38,17 @@ _LOCAL_FIT_GATES = frozenset(
 )
 _LOCAL_LEVELS = frozenset({"constituency", "local_authority", "la", "brma"})
 #: The stages a full build's report leaves out: ``calibration.household_base``,
-#: which runs before the graph, the certifier's ``national_release.final``, and
+#: which runs before the graph, ``national_feed.pin``, which only the national
+#: build runs, after its graph, the certifier's ``national_release.final``, and
 #: ``local_release.final``, which the candidate pre-flight decides on the
 #: finished build.
 _OUTSIDE_THE_FULL_BUILD = frozenset(
-    {"calibration.household_base", "national_release.final", "local_release.final"}
+    {
+        "calibration.household_base",
+        "national_feed.pin",
+        "national_release.final",
+        "local_release.final",
+    }
 )
 
 
@@ -100,7 +106,8 @@ def uk_full_gate_manifest(
     """Return every UK gate the full build's graph evaluates, the same
     manifest for every build: each declared entry except those of the stages
     the build runs outside its graph, or that a later tool runs
-    (:data:`_OUTSIDE_THE_FULL_BUILD`).
+    (:data:`_OUTSIDE_THE_FULL_BUILD`), and the promotion stages, which no build
+    runs.
 
     A build whose selection has no local targets runs the three local fit
     entries under :func:`uk_full_gate_conditions`, where they record
@@ -108,14 +115,14 @@ def uk_full_gate_manifest(
     """
     source = load_country_spec("uk").gates if source is None else source
     _scope(selection_receipt)
-    phases = tuple(
-        stage for stage in source.phases if stage not in _OUTSIDE_THE_FULL_BUILD
-    )
+    outside = _OUTSIDE_THE_FULL_BUILD | frozenset(source.promotion_phases)
+    phases = tuple(stage for stage in source.phases if stage not in outside)
     return replace(
         source,
         policy=f"{source.policy}; full_build_scope",
         phases=phases,
         gates=tuple(entry for entry in source.gates if entry.phase in phases),
+        promotion_phases=(),
     )
 
 

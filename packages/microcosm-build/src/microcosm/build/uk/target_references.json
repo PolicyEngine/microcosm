@@ -2318,7 +2318,7 @@
         "contract_target_id": "hmrc.salary_sacrifice.nics_relief_employer",
         "measure_kind": "prepared_column"
       },
-      "uprating_index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.rates.employer",
+      "uprating_index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.employer_scale[1].rate",
       "uprating_from_period": "2024",
       "uprating_to_period": 2025
     },

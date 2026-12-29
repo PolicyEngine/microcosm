@@ -170,6 +170,9 @@ LEGACY_RESOURCE_PATHS = (
     "puf_aggregate_record_disaggregation.json",
     # The PUF donor's declared aging to the build year (microcosm#1248).
     "puf_donor_aging.json",
+    # The reviewed receipts of the national QRF tail concentration check, keyed
+    # by the SHA-256 of the base dataset they were measured on (microcosm#2285).
+    "qrf_tail_reviewed_exclusions.json",
     "release_input_coverage_manifest.json",
     "soca_capital_gain_distribution_shares.json",
     "soi_baseline_levels.json",

@@ -3453,6 +3453,13 @@ def test_primary_qrf_worker_identity_memo_binds_lock(
             )
 
 
+def test_worker_refuses_a_changed_repository_lock(tmp_path, monkeypatch) -> None:
+    (tmp_path / "uv.lock").write_text("changed lock")
+    monkeypatch.setattr(worker_identity_module, "_repository_root", lambda: tmp_path)
+    with pytest.raises(RuntimeError, match="unapproved uv.lock digest"):
+        worker_identity_module._approved_uv_lock_sha256()
+
+
 def test_the_approved_uv_lock_digest_is_the_repository_lock_s() -> None:
     """A worker started from this checkout refuses any other lock digest."""
 

@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "kind": "be_rsz_compared_facts_fixture",
+  "use": "test_be_family_benefits_run.py runs both comparison nodes, and the two RSZ diagnostics read these facts.",
+  "source": {
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json)",
+    "path": "consumer_facts.jsonl",
+    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
+    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
+    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+  },
+  "selection": "The 1,072 employed_workers cells of RSZ table 7 for 2025-Q1, and RSZ's ordinary remuneration and premiums for 2025, copied byte for byte in artifact order and gzipped.",
+  "artifact_lines": [
+    [
+      1533,
+      1533
+    ],
+    [
+      1547,
+      1547
+    ],
+    [
+      20087,
+      20094
+    ],
+    [
+      20118,
+      20132
+    ],
+    [
+      20165,
+      20181
+    ],
+    [
+      20218,
+      20236
+    ],
+    [
+      20274,
+      20291
+    ],
+    [
+      20326,
+      20341
+    ],
+    [
+      20374,
+      20389
+    ],
+    [
+      20425,
+      20443
+    ],
+    [
+      20481,
+      20498
+    ],
+    [
+      20535,
+      20552
+    ],
+    [
+      20588,
+      20604
+    ],
+    [
+      20630,
+      20637
+    ],
+    [
+      20682,
+      20717
+    ],
+    [
+      20792,
+      20829
+    ],
+    [
+      20906,
+      20943
+    ],
+    [
+      21019,
+      21055
+    ],
+    [
+      21128,
+      21162
+    ],
+    [
+      21236,
+      21273
+    ],
+    [
+      21346,
+      21379
+    ],
+    [
+      21451,
+      21487
+    ],
+    [
+      21562,
+      21598
+    ],
+    [
+      21669,
+      21701
+    ],
+    [
+      21765,
+      21794
+    ],
+    [
+      21862,
+      21898
+    ],
+    [
+      21973,
+      22009
+    ],
+    [
+      22085,
+      22122
+    ],
+    [
+      22199,
+      22236
+    ],
+    [
+      22313,
+      22350
+    ],
+    [
+      22427,
+      22464
+    ],
+    [
+      22541,
+      22578
+    ],
+    [
+      22654,
+      22690
+    ],
+    [
+      22765,
+      22801
+    ],
+    [
+      22877,
+      22914
+    ],
+    [
+      22991,
+      23028
+    ],
+    [
+      23105,
+      23142
+    ],
+    [
+      23219,
+      23256
+    ]
+  ],
+  "line_count": 1074,
+  "facts_sha256": "b40f74e9a064987cacb109ba5fea6e63b2ac032c5e5fcccce7baa8305407aa1c",
+  "output_sha256": "7a3f79c2698ba8947c0aaaaed88891f7edb75415f153184e1d9eb601cbde3aac",
+  "refresh": "Extract again when be/chronicle_feed.json's pin moves or either row selects another fact."
+}

@@ -86,7 +86,6 @@ RULES_WITHOUT_LAST_DAY = {
     "belgium_lgaf_amounts",
 }
 CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
-WORK_INCOME = ROOT / "tools/be_work_income.json"
 PAY_SCENARIOS = ROOT / "tools/be_pay_scenarios.json"
 RATES = "additional_tax_rates"
 REGIONS = ("BE1", "BE2", "BE3")
@@ -98,6 +97,14 @@ SECONDARY = "belgium_self_employed_is_secondary_activity"
 REGIONAL_RATE = "belgium_pit_self_employment_regional_additional_tax_rate"
 COMMUNAL_RATE = "belgium_pit_self_employment_communal_additional_tax_rate"
 REFERENCE_PAY = "belgium_worker_work_bonus_supplied_reference_annual_remuneration"
+# The contribution rule's costs input, which be.work.contribution_costs solves for.
+COSTS = "belgium_self_employed_professional_expenses"
+CREDIT = "belgium_pit_article_289ter_low_activity_income_credit"
+CREDIT_CONDITIONS = "belgium_pit_article_289ter_low_activity_credit_conditions_met"
+# The tax module takes the credit as a supplied amount, under this name.
+CREDIT_INPUT = (
+    "belgium_pit_self_employment_supplied_low_activity_income_refundable_credit"
+)
 # A labelled assumption. No legal basis found.
 REFERENCE_DAYS = 260
 # The closure records a graph_node input's node, not its type.
@@ -107,6 +114,12 @@ GRAPH_NODE_DTYPES = {
     SECONDARY: "bool",
     REGIONAL_RATE: "float64",
     COMMUNAL_RATE: "float64",
+    COSTS: "float64",
+    CREDIT_INPUT: "float64",
+    CREDIT_CONDITIONS: "bool",
+    "belgium_pit_article_289ter_activity_income": "float64",
+    "belgium_pit_article_289ter_net_professional_income": "float64",
+    "belgium_pit_article_289ter_total_net_income": "float64",
 }
 # This module also has rules for couples, on Household. The engine lists their
 # inputs, so the closure must hold them. No bound output reads them.
@@ -340,8 +353,8 @@ def calibration_nodes():
             mass="free",
             inputs=[slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,))],
             weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated", "mass": "free"},
-            # Copy NZ's engineering settings on main after #1918 using the
-            # Belgian settings resource. No method-card row specifies them.
+            # Engineering settings, with a reason for each in the resource.
+            # No method-card row specifies them.
             params={
                 name: select("calibration_settings", "value", name)
                 for name in (
@@ -816,7 +829,7 @@ AGING = "reference_aging"
 MONEY_NORMALIZER = "be.money.normalize"
 # The only other nodes that may read money, each with the columns it may read.
 # Every one must run on be.family_benefits, after calibration. The graph holds
-# none of them until pay_step_released says so, and check_pay_nodes holds it to that.
+# them because pay_step_released says so, and check_pay_nodes holds it to that.
 # The comparison comes only with an active diagnostic row.
 PAY = ("person", "employment_income")
 PAY_COMPARISON = f"be.{COMPARISON_NODES[DIAGNOSTICS]}"
@@ -954,6 +967,7 @@ def check_money_inputs(graph, bindings, closure, mapping, money):
             for row in other_bindings(bindings)
         },
         **{f"be.{name}": "takeup.compare@1" for name in COMPARISON_NODES.values()},
+        **CORRECTION_MONEY_READERS,
     }
     for row in graph["nodes"]:
         if readers.get(row["id"]) == row["kernel"]:
@@ -1285,9 +1299,9 @@ PAY_ROWS = 5
 def pay_step_released(references, selection):
     """True only when all five RSZ pay rows are active and none is exempt.
 
-    The rows are the switch, so there is no flag to forget. Pay is open with Max
-    (d4552), and test_be_decided_rows refuses active rows that no recorded
-    decision names.
+    The rows are the switch, so there is no flag to forget. They are active: Max
+    decided pay on 2026-12-23 (d4552). test_be_decided_rows refuses active rows that
+    no recorded decision names.
     """
     rows = [
         row
@@ -1319,7 +1333,7 @@ def pay_step_released(references, selection):
 
 
 def pay_nodes(released):
-    """The pay map and its cents, or nothing while d4552 is open."""
+    """The pay map and its cents, or nothing while the pay rows are parked."""
     if not released:
         return []
     entity, column = PAY
@@ -1498,7 +1512,14 @@ def person_columns_node(id_, columns, outputs):
 
 
 def work_flags_node(year, receipt="all_past_pension_age"):
-    """Pension age, the pension scenario, a second activity, and who has pay."""
+    """Pension age, the pension scenario, a second activity, pay and the credit.
+
+    The last flag says who can get the credit for low self-employment income. The
+    activity must be the main one: article 289ter leaves out a secondary activity.
+    Pensions count in total net income, and the build has no pension amounts, so
+    nobody past pension age gets it. The donor puts profits on some children, and
+    Belgium requires self-employed people to be adults.
+    """
     reached = ["column", PENSION_AGE]
     pay = ["column", PAY[1]]
     # The kernel subtracts but doesn't add.
@@ -1528,6 +1549,21 @@ def work_flags_node(year, receipt="all_past_pension_age"):
                 ],
             ),
             ("people_with_pay", "int64", ["where", ["gt", pay, 0], 1, 0]),
+            (
+                CREDIT_CONDITIONS,
+                "bool",
+                [
+                    "where",
+                    [
+                        "or",
+                        reached,
+                        ["le", ["column", "age"], 17],
+                        ["column", SECONDARY],
+                    ],
+                    False,
+                    True,
+                ],
+            ),
         ],
     )
 
@@ -1585,8 +1621,282 @@ def rate_nodes(rates, year):
     ]
 
 
+CONTRIBUTION_RULE = "self_employed_contributions"
+CREDIT_RULE = "low_income_credit"
+TAX_RULE = "individual_income_tax"
+SELF_EMPLOYED_PATH = "be/regulations/social_security/self_employed/contributions.yaml"
+TAX_PATH = "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
+CREDIT_PATH = "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml"
+SELF_EMPLOYED = "belgium_self_employed_selected_annual_social_contribution"
+FINAL_TAX = (
+    "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+)
+COSTS_NODE = "be.work.contribution_costs"
+CREDIT_INCOME_NODE = "be.work.credit_income"
+CREDIT_INPUT_NODE = "be.work.credit_input"
+BEFORE_CORRECTIONS_NODE = "be.work.before_corrections"
+# The rule files that the corrections were checked against.
+#
+# The contribution rule charges contributions on income before contributions, and
+# be.work.contribution_costs corrects that. To remove the correction once the rule
+# is fixed: the pin moves, the guard below refuses, and somebody checks the new
+# rule. Then delete be.work.contribution_costs, put the two costs entries in the
+# closure back to a default of 0, and drop the old contributions from
+# be.work.before_corrections and from the report. If the tax rule starts to read
+# the credit itself, delete be.work.credit_input in the same way.
+CORRECTED_RULES = {
+    SELF_EMPLOYED_PATH: "e1202f3d1950a7423a8388e99e6ca605472e133bfff9c677743a5a003f4edcc7",
+    TAX_PATH: "81014c8b30ea63a8c291c95f04aa50d9e49b5745b75baca447d1bef4fb506117",
+    CREDIT_PATH: "3e4e9f3819cc146a96cb1ba8e62856ff044c8e67e5fdbdccf2c97acf85d77e7d",
+}
+# A search range in euros, not a rule. The solver refuses if the answer lies above it.
+COSTS_RANGE = (0, 32_768)
+COSTS_TOLERANCE = 0.001
+COSTS_HALVINGS = 25  # 32,768 / 2**25 is below the tolerance
+# The report's columns. No node may read them.
+CONTRIBUTION_BEFORE = "self_employed_contribution_before_corrections"
+TAX_BEFORE = "income_tax_before_corrections"
+TAX_BEFORE_CREDIT = "income_tax_before_low_income_credit"
+# What be.work.credit_income writes, and the tax module's variable behind each.
+CREDIT_INCOME = {
+    "belgium_pit_article_289ter_activity_income": "belgium_pit_self_employment_net_professional_income",
+    "belgium_pit_article_289ter_net_professional_income": "belgium_pit_self_employment_current_period_worker_and_self_employment_professional_income",
+    "belgium_pit_article_289ter_total_net_income": "belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income",
+    TAX_BEFORE_CREDIT: FINAL_TAX,
+}
+# The corrections read pay and profit under the rules' names.
+CORRECTION_MONEY_READERS = {
+    COSTS_NODE: "simulate.solve_zero@1",
+    CREDIT_INCOME_NODE: "simulate.counterfactual@1",
+    BEFORE_CORRECTIONS_NODE: "simulate.counterfactual@1",
+}
+
+
+def person_inputs(closure, path):
+    """One rule file's inputs on Person."""
+    return {
+        entry["input"]
+        for entry in closure["entries"]
+        if entry["rulespec_path"] == path and entry["entity"] == "Person"
+    }
+
+
+def bound(binding):
+    """The parameters that run a rule through its one binding."""
+    return {
+        field: {"binding": binding, "field": field}
+        for field in ("engine_ref", "period")
+    }
+
+
+def person_terms(outputs, **selector):
+    """Counterfactual terms that rename an engine variable to a person column."""
+    return [
+        {
+            "variable": variable,
+            "coefficient": 1,
+            "entity": "person",
+            "column": column,
+            **selector,
+        }
+        for column, variable in outputs.items()
+    ]
+
+
+def zeros(*columns):
+    """Overrides that set person inputs to zero."""
+    return [{"entity": "person", "column": name, "value": 0.0} for name in columns]
+
+
+def contribution_costs_node(closure):
+    """Costs that equal the contributions they lead to, person by person.
+
+    The law charges contributions on income after contributions. The rule charges
+    them on income before, so they enter through its costs input, which the tax
+    module's copy of the rule reads too. The solver needs a residual that never
+    rises with the costs. Contributions less costs falls: higher costs lower the
+    base, and the rule never charges more on a lower base.
+
+    Just above the threshold for a secondary activity or a pensioner, no costs equal
+    their contributions. The solver keeps the upper end of its range there, which
+    puts the base just under the threshold, so the rule charges nothing.
+    """
+    target = {"entity": "person", "column": COSTS}
+    terms = [
+        {"variable": SELF_EMPLOYED, "coefficient": 1, **target},
+        {"trial": True, "coefficient": -1, **target},
+    ]
+    return node(
+        COSTS_NODE.removeprefix("be."),
+        "simulate.solve_zero@1",
+        population=FAMILY_BENEFITS,
+        sources=[RULESPEC],
+        inputs=[
+            slice_(
+                "person", sorted(person_inputs(closure, SELF_EMPLOYED_PATH) - {COSTS})
+            )
+        ],
+        outputs=[owned("person", COSTS, "float64")],
+        # The composer writes no JSON for this kernel, so the node writes its own.
+        params={
+            **bound(CONTRIBUTION_RULE),
+            "variables": [SELF_EMPLOYED],
+            "input_overrides": "[]",
+            "output_coefficients": canonical_json(terms).decode(),
+            "solve_input": canonical_json(target).decode(),
+            "bracket": list(COSTS_RANGE),
+            "tolerance": COSTS_TOLERANCE,
+            "iterations": COSTS_HALVINGS,
+        },
+    )
+
+
+def credit_income_node(closure):
+    """The three incomes that the credit reads, and the tax without the credit.
+
+    Net income doesn't depend on the credit, so one run of the tax module with the
+    credit at zero gives it.
+    """
+    return node(
+        CREDIT_INCOME_NODE.removeprefix("be."),
+        "simulate.counterfactual@1",
+        population=FAMILY_BENEFITS,
+        sources=[RULESPEC],
+        inputs=[
+            slice_("person", sorted(person_inputs(closure, TAX_PATH) - {CREDIT_INPUT}))
+        ],
+        outputs=[owned("person", column, "float64") for column in CREDIT_INCOME],
+        params={
+            **bound(TAX_RULE),
+            "variables": list(CREDIT_INCOME.values()),
+            "input_overrides": zeros(CREDIT_INPUT),
+            "output_coefficients": person_terms(CREDIT_INCOME),
+        },
+    )
+
+
+def credit_input_node():
+    """The credit, under the name that the tax module reads."""
+    return person_columns_node(
+        CREDIT_INPUT_NODE.removeprefix("be."),
+        (CREDIT,),
+        [(CREDIT_INPUT, "float64", ["column", CREDIT])],
+    )
+
+
+def before_corrections_node(closure):
+    """Contributions and tax as they were before both corrections, for the report."""
+    contribution = bound(CONTRIBUTION_RULE)
+    return node(
+        BEFORE_CORRECTIONS_NODE.removeprefix("be."),
+        "simulate.counterfactual@1",
+        population=FAMILY_BENEFITS,
+        sources=[RULESPEC],
+        # The contribution module's inputs are all among the tax module's.
+        inputs=[
+            slice_(
+                "person",
+                sorted(person_inputs(closure, TAX_PATH) - {COSTS, CREDIT_INPUT}),
+            )
+        ],
+        outputs=[
+            owned("person", TAX_BEFORE, "float64"),
+            owned("person", CONTRIBUTION_BEFORE, "float64"),
+        ],
+        params={
+            **bound(TAX_RULE),
+            "variables": [FINAL_TAX],
+            "input_overrides": zeros(COSTS, CREDIT_INPUT),
+            "components": [
+                {
+                    **contribution,
+                    "variables": [SELF_EMPLOYED],
+                    "input_overrides": zeros(COSTS),
+                }
+            ],
+            "output_coefficients": [
+                *person_terms({TAX_BEFORE: FINAL_TAX}),
+                *person_terms(
+                    {CONTRIBUTION_BEFORE: SELF_EMPLOYED},
+                    engine_ref=contribution["engine_ref"],
+                ),
+            ],
+        },
+    )
+
+
+def check_correction_nodes(graph, released, bindings, closure):
+    """Hold both corrections to the rules they were checked against, and to
+    themselves.
+
+    A fixed contribution rule would take contributions off twice, and nobody would
+    notice. So a changed rule file is refused, and so is a missing or changed node,
+    a second writer of its columns, and any reader that isn't named here.
+    """
+    pinned = {row["rulespec_path"]: row.get("sha256") for row in bindings["bindings"]}
+    if released and (missing := sorted(CORRECTED_RULES.keys() - pinned.keys())):
+        raise ValueError(f"Pay is on, but no binding names {missing}.")
+    for path, digest in CORRECTED_RULES.items():
+        if pinned.get(path, digest) != digest:
+            raise ValueError(
+                f"{path}: The rule has changed. Check whether it now takes "
+                "contributions off its own base, or reads the credit itself, before "
+                f"you keep {COSTS_NODE} or {CREDIT_INPUT_NODE}."
+            )
+    made = (
+        [
+            contribution_costs_node(closure),
+            credit_income_node(closure),
+            credit_input_node(),
+            before_corrections_node(closure),
+        ]
+        if released
+        else []
+    )
+    names = {COSTS_NODE, CREDIT_INCOME_NODE, CREDIT_INPUT_NODE, BEFORE_CORRECTIONS_NODE}
+    found = [row for row in graph["nodes"] if row["id"] in names]
+    if found != made:
+        raise ValueError(
+            "The correction nodes must be exactly what the builder makes: "
+            f"{[row['id'] for row in made]}. Found {[row['id'] for row in found]}."
+        )
+    evidence = "be.evidence.input_closure"
+    tax = f"be.rules.{TAX_RULE}"
+    readers = {
+        COSTS: {f"be.rules.{CONTRIBUTION_RULE}", tax, CREDIT_INCOME_NODE, evidence},
+        **{
+            name: {f"be.rules.{CREDIT_RULE}", evidence}
+            for name in CREDIT_INCOME
+            if name != TAX_BEFORE_CREDIT
+        },
+        CREDIT: {CREDIT_INPUT_NODE},
+        CREDIT_INPUT: {tax, evidence},
+        CONTRIBUTION_BEFORE: set(),
+        TAX_BEFORE: set(),
+        TAX_BEFORE_CREDIT: set(),
+    }
+    writers = {CREDIT: f"be.rules.{CREDIT_RULE}"} | {
+        output["column"]: row["id"] for row in made for output in row["outputs"]
+    }
+    for row in graph["nodes"]:
+        for output in row.get("outputs", ()):
+            name = output["column"]
+            if name in readers and row["id"] != writers.get(name):
+                raise ValueError(f"{row['id']} must not write {name}.")
+        for _, name in cells_read(row):
+            if name in readers and row["id"] not in readers[name]:
+                raise ValueError(
+                    f"{row['id']} must not read {name}: it holds pay or profit in "
+                    "another form."
+                )
+
+
 def work_rule_nodes(bindings, closure, mapping):
-    """Encode every input no graph node supplies, then run each income module."""
+    """Encode every input no graph node supplies, then run each income module.
+
+    The solver runs before the rules that read its costs. The tax rule runs last,
+    because it takes the credit, and the credit needs net income from a first run.
+    """
     others = other_bindings(bindings)
     paths = [row["rulespec_path"] for row in others]
     entries = [row for row in closure["entries"] if row["rulespec_path"] in paths]
@@ -1596,7 +1906,11 @@ def work_rule_nodes(bindings, closure, mapping):
         for entry in entries
         if entry.get("encoded_by") != "graph_node"
     }
-    return [
+    before = {
+        CREDIT_RULE: [credit_income_node(closure)],
+        TAX_RULE: [credit_input_node()],
+    }
+    nodes = [
         node(
             "encode.work",
             "concepts.encode@1",
@@ -1615,7 +1929,11 @@ def work_rule_nodes(bindings, closure, mapping):
                 "rulespec_paths": paths,
             },
         ),
-        *(
+        contribution_costs_node(closure),
+    ]
+    for row in sorted(others, key=lambda row: row["id"] == TAX_RULE):
+        nodes += before.get(row["id"], [])
+        nodes.append(
             node(
                 f"rules.{row['id']}",
                 "simulate.rules_by_ref@1",
@@ -1624,21 +1942,14 @@ def work_rule_nodes(bindings, closure, mapping):
                 rules_binding=row["id"],
                 inputs=[
                     slice_(
-                        "person",
-                        sorted(
-                            entry["input"]
-                            for entry in entries
-                            if entry["rulespec_path"] == row["rulespec_path"]
-                            and entry["entity"] == "Person"
-                        ),
+                        "person", sorted(person_inputs(closure, row["rulespec_path"]))
                     )
                 ],
                 outputs=[owned("person", name, "float64") for name in row["variables"]],
                 params={"variables": row["variables"]},
             )
-            for row in others
-        ),
-    ]
+        )
+    return [*nodes, before_corrections_node(closure)]
 
 
 # Why a run's reference pay isn't the main run's. Each follows the run's formula.
@@ -1706,7 +2017,8 @@ def run_references(name, references, change):
         {row.get("value_operation", "identity") for row in rows} - set(allowed)
     )
     references["description"] = (
-        f"Sensitivity run {name}. {change}. The rest of this text describes the "
+        f"Sensitivity run {name}. {change}. No recorded decision approves this run's "
+        "pay rows yet, whatever their labels say. The rest of this text describes the "
         f"main run's file: {references['description']}"
     )
     if name == "q4_classes":
@@ -1833,50 +2145,6 @@ def comparison_nodes(documents, selection):
     return nodes
 
 
-def merge_work_income(work_income, bindings, closure, mapping, checks):
-    """The four packaged documents with the income rules added, as copies."""
-    bindings, closure, mapping, checks = deepcopy((bindings, closure, mapping, checks))
-
-    def bound(rows):
-        return {
-            (row["module"], row["engine_entity"], row["engine_input"]) for row in rows
-        }
-
-    for packaged, added in (
-        (
-            {row["id"] for row in bindings["bindings"]},
-            {row["id"] for row in work_income["bindings"]},
-        ),
-        (set(closure["rulespec_paths"]), set(work_income["rulespec_paths"])),
-        (bound(mapping["bindings"]), bound(work_income["mapping_bindings"])),
-    ):
-        if repeated := sorted(packaged & added):
-            raise ValueError(
-                f"{WORK_INCOME.name} repeats packaged entries: {repeated}."
-            )
-    for label, period in work_income["periods"].items():
-        if bindings["periods"].setdefault(label, period) != period:
-            raise ValueError(f"{WORK_INCOME.name} changes packaged period {label!r}.")
-    bindings["bindings"] += work_income["bindings"]
-    closure["rulespec_paths"].update(work_income["rulespec_paths"])
-    closure["entries"] += work_income["entries"]
-    mapping["bindings"] += work_income["mapping_bindings"]
-    # The packaged texts describe the family-benefit modules alone. Each opening
-    # says what was added and who decided it.
-    for name, document in (("bindings", bindings), ("closure", closure)):
-        for path, opening in work_income["texts"][name].items():
-            *parents, key = path.split(".")
-            holder = document
-            for parent in parents:
-                holder = holder[parent]
-            holder[key] = f"{opening} {holder[key]}"
-    (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
-    check["parameters"]["formula_owned_columns"] = sorted(
-        {name for row in bindings["bindings"] for name in row["variables"]}
-    )
-    return bindings, closure, mapping, checks
-
-
 def reference_pay_mapping(mapping, annual_factor, days=REFERENCE_DAYS):
     """A copy whose reference pay is pay x days / annual_factor, for one run."""
     mapping = deepcopy(mapping)
@@ -1887,7 +2155,7 @@ def reference_pay_mapping(mapping, annual_factor, days=REFERENCE_DAYS):
 
 
 def validate_work_income(bindings, mapping, annual_factor, year):
-    """Refuse a missing file, another year, or a factor the pay map doesn't use."""
+    """Refuse missing rules, another year, or a factor the pay map doesn't use."""
     others = other_bindings(bindings)
     if not others:
         raise ValueError("The pay switch is on, but no income binding is declared.")
@@ -2311,6 +2579,9 @@ def validate_other_bindings(graph, bindings, closure):
     for row in graph["nodes"]:
         if row["kernel"] in OTHER_VARIABLE_READERS:
             continue
+        # It copies the credit to the tax module's input, and nothing else.
+        if row == credit_input_node():
+            continue
         for item in row.get("inputs", ()):
             if forbidden := variables.intersection(item["columns"]):
                 raise ValueError(f"{row['id']} must not read {sorted(forbidden)}.")
@@ -2445,7 +2716,6 @@ def documents():
     check_policy_year(year, money, read("target_references"), bindings, closure)
     released = pay_step_released(read("precal_references"), read("reference_selection"))
     compared = {resource: read(resource) for resource in COMPARISON_NODES}
-    merged = {}
     work = []
     if not released:
         for resource, references in compared.items():
@@ -2454,21 +2724,6 @@ def documents():
                     f"{resource} rows are active while the pay switch is off: {names}."
                 )
     else:
-        # The release pull request writes these documents into the package and
-        # deletes the file.
-        if WORK_INCOME.is_file():
-            bindings, closure, mapping, checks = merge_work_income(
-                json.loads(WORK_INCOME.read_text()),
-                bindings,
-                closure,
-                mapping,
-                read("checks"),
-            )
-            merged = {
-                f"{RULES_BINDINGS}.json": bindings,
-                f"{CLOSURE}.json": closure,
-                "checks.json": checks,
-            }
         validate_work_income(
             bindings, mapping, read("earnings_bands")["annual_factor"], year
         )
@@ -2565,8 +2820,8 @@ def documents():
             f"The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to {year} euros inside the build only.",
             "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it."
             if released
-            else "Pay waits for Max's answer to d4552. Until then it stays in raw US dollars, and no node reads or exports it.",
-            "Legal pensions wait for d4553.",
+            else "Pay is off: its rows are parked. It stays in raw US dollars, and no node reads or exports it.",
+            "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
@@ -2575,6 +2830,7 @@ def documents():
     validate_rules(graph, assignment, money)
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
+    check_correction_nodes(graph, released, bindings, closure)
     check_comparison_ancestry(graph, compared)
     check_calibration_reads(
         [read(resource) for resource in CALIBRATION_REFERENCES],
@@ -2589,7 +2845,6 @@ def documents():
     return {
         "transport_graph.json": graph,
         "concept_mapping.json": mapping,
-        **merged,
     }
 
 

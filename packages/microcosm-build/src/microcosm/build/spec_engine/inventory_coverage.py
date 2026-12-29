@@ -576,11 +576,13 @@ EXPECTED_HASHES = {
     # puf_support's attested bytes.
     # Giving the US card type the value that a status allowing work needs moves
     # both again: immigration's attested bytes change. No site joins or leaves.
-    "seed_map": 'dd0444ac13af234444833ca5696d4f49ba7dcc6f244ec0dbc6096d1a410215f1',
-    "seed_protocol": 'bcf42cd077b217b5db473f491b7036200ebbb979b1938b530872e9dfc7f6834b',
-    "source_manifest": '269e247dc20cd588209972a6c4bf2cfdc2d9b3df0e879c40d1f348f729faec45',
-    "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
-    "tail": '6ad8108bef19c7c3ab5f7a03e7260e20730896e7fc0f305bb668c3714c0d459a',
+    # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
+    # module, which moves both again. No seed changes.
+    "seed_map": "74496c841de9772572db4857dc2819583802891d27037d547856ac4d33245b78",
+    "seed_protocol": "3584196c4aad22365fcd488e4ed37325c6bc10dbf94a11ac0f3cfd48e7888112",
+    "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
+    "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
+    "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1

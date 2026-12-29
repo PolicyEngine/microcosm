@@ -107,8 +107,10 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # puf_support's attested bytes.
     # Giving the US card type the value that a status allowing work needs moves
     # it again the same way, through immigration's.
+    # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
+    # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        'b47438572a3fb2c387b06577a435506ac6ec05aadd0e8304983e6c56cad363de'
+        "16dfab5fd12642edcf898060971565cc0e5d04deea15bfacbbb6493a9b44e609"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

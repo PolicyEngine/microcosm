@@ -74,7 +74,10 @@ class DatasetSpec:
             ``releases.json``. ``microcosm-stage-release-build``, the UK
             build command and the UK re-stage command stage there unless
             told another repository, and ``tools/fetch_staged_bundle.py
-            --release`` reads from it.
+            --release`` reads from it. For the US and UK releases it is the
+            country's staging repository, never a release repository, so the
+            daily job that deletes expired bundles
+            (``microcosm-delete-expired-bundles``) can write it.
     """
 
     country: str
@@ -161,12 +164,14 @@ def spec_for_release(release: str) -> DatasetSpec:
 #: repository, which also holds the US builds' staging run files under
 #: ``runs/<run ID>/``.
 _US_STAGING_REPOSITORY = "policyengine/populace-us-staging"
-
-# The UK entries stage their builds' bundles in their own release
-# repository, where UK builds staged them before this registry named a
-# destination. Whether they move to the UK staging repository is decided
-# separately, once the collector and the calibration dashboard read staged
-# bundles from staging repositories.
+#: Where staged bundles of the UK releases' builds go: the UK staging
+#: repository, which also holds the UK builds' staging run files. The build
+#: package names it too (``microcosm.build.uk_runtime.staging``
+#: ``UK_STAGING_REPOSITORY``), and a test keeps the two equal: this package
+#: cannot import the build package. Bundles UK builds staged in the UK
+#: release repository before December 2026 stay there until they are deleted
+#: by name.
+_UK_STAGING_REPOSITORY = "policyengine/populace-uk-staging"
 
 register(
     DatasetSpec(
@@ -183,7 +188,7 @@ register(
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release="populace-uk-2023",
-        staged_bundle_repo="policyengine/populace-uk-private",
+        staged_bundle_repo=_UK_STAGING_REPOSITORY,
     )
 )
 
@@ -204,7 +209,7 @@ register(
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release="microcosm-uk-2024-25-national",
-        staged_bundle_repo="policyengine/populace-uk-private",
+        staged_bundle_repo=_UK_STAGING_REPOSITORY,
     )
 )
 
@@ -224,7 +229,7 @@ register(
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release="microcosm-uk-2024-25-dense",
-        staged_bundle_repo="policyengine/populace-uk-private",
+        staged_bundle_repo=_UK_STAGING_REPOSITORY,
     )
 )
 

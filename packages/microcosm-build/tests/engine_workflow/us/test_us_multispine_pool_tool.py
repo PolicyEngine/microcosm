@@ -484,7 +484,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Giving the US card type the value that a status allowing work needs
             # moves it again the same way, and through the immigration stage's
             # notes.
-            "spec_sha256": 'cd29712499fc7fb648bcdc3499900de311a4074c62575f0594aabfb6cb2c212f',
+            # microcosm#2285 moves it again: the package declares
+            # us/qrf_tail_reviewed_exclusions.json, and removing the relaxed SSI
+            # fences changes ssi_take_up's attested bytes; no draw changes.
+            # 2.1 · 5 moves it again: the exact-k build's selection no longer
+            # lists the incumbent diagnostics file among its required inputs.
+            "spec_sha256": "a4db98aa156b18c0653bc149302e8c6b7e21ea3eb6a02a4b07f5306e7b2d138d",
         },
     }
 

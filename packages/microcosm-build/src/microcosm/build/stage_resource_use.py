@@ -57,6 +57,18 @@ system (it reads ``resource``). Footprints and running descendants are read
 on macOS and Linux; on another Unix system no footprint is read and the CPU
 total is this process's and its waited-for children's only.
 
+On Linux a process's children are the numbers its threads'
+``/proc/<pid>/task/<tid>/children`` files list. gVisor, the sandbox that runs
+Modal's containers, lists there each child's threads as well as the child.
+Read as processes, they added the child's footprint once more for each
+thread, since every thread's ``status`` shows the memory of its whole
+process, and CPU time that the child's own reading already counts. So a
+listed number is kept only when the ``Tgid`` field of its
+``/proc/<id>/status``, the process it belongs to, is the number itself: each
+process is counted once, and no thread. A listed number is left out too
+when its ``status`` can't be read, as once its process has exited, or has
+no ``Tgid`` field. A Linux kernel lists only processes there.
+
 The background thread reads the tree whether or not a stage is open, so the
 recorder also keeps the run's own peak, ``run_tree_peak_footprint_bytes``,
 which covers the work between stages too. A build that keeps a figures file
@@ -170,29 +182,39 @@ def linux_descendant_pids(pid: int, *, proc_root: Path = _PROC) -> list[int]:
     """Every descendant of ``pid`` on Linux, children before their children.
 
     Each thread's ``/proc/<pid>/task/<tid>/children`` lists the children it
-    started. A kernel built without those files leaves the parent of every
+    started; a thread listed there, as gVisor lists them, is left out. A
+    kernel built without those files leaves the parent of every
     process in its ``stat`` instead, so then every process's ``stat`` is read.
     """
-    if _linux_children_from_files(pid, proc_root) is None:
+    listed_children = _linux_children_from_files(pid, proc_root)
+    if listed_children is None:
         parents = _linux_parents(proc_root)
         return _descendants(pid, lambda parent: parents.get(parent, ()))
-    return _descendants(
-        pid, lambda parent: _linux_children_from_files(parent, proc_root) or ()
-    )
+    own_children: list[int] = listed_children
+
+    def children_of(parent: int) -> Iterable[int]:
+        # ``pid``'s own list is read once, above.
+        if parent == pid:
+            return own_children
+        return _linux_children_from_files(parent, proc_root) or ()
+
+    return _descendants(pid, children_of)
 
 
 def _linux_children_from_files(pid: int, proc_root: Path) -> list[int] | None:
     """``pid``'s children from its threads' ``children`` files.
 
-    ``None`` when ``pid`` runs but none of its threads has the file; an empty
-    list when it has exited.
+    Only the listed numbers that are their own thread group: gVisor also
+    lists each child's threads there (see the module's description). ``None``
+    when ``pid`` runs but none of its threads has the file; an empty list
+    when it has exited, or when none of the listed numbers is kept.
     """
     task = proc_root / str(pid) / "task"
     try:
         threads = os.listdir(task)
     except OSError:
         return []
-    children: list[int] = []
+    listed: list[int] = []
     found = False
     for thread in threads:
         try:
@@ -200,8 +222,36 @@ def _linux_children_from_files(pid: int, proc_root: Path) -> list[int] | None:
         except OSError:
             continue
         found = True
-        children.extend(int(word) for word in text.split())
-    return children if found else None
+        listed.extend(int(word) for word in text.split())
+    if not found:
+        return None
+    return [
+        number for number in listed if _linux_thread_group(number, proc_root) == number
+    ]
+
+
+def _linux_thread_group(pid: int, proc_root: Path) -> int | None:
+    """The ``Tgid`` field of ``/proc/<pid>/status``: the process ``pid`` belongs to.
+
+    A process's own ID, or for a thread its process's. ``None`` when the file
+    can't be read, as once the process has exited, or has no such field.
+    Each field ends with a newline, and only there: a command name may hold
+    other characters that ``str.splitlines`` also ends a line at.
+    """
+    try:
+        text = (proc_root / str(pid) / "status").read_text(
+            encoding="ascii", errors="replace", newline=""
+        )
+    except OSError:
+        return None
+    for line in text.split("\n"):
+        name, _, value = line.partition(":")
+        if name == "Tgid":
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
 
 
 def _linux_stat_fields(pid: int, proc_root: Path) -> list[str] | None:

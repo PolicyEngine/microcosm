@@ -5,9 +5,10 @@
 its stage's name and evidence, and the run stops the build only where an entry
 blocks under the run's release-candidate status, conditions and waivers. A
 full build is a release candidate and a sample build is not; the geography
-ladder and the block draw apply on the runs that assign them; and
+ladder and the block draw apply on the runs that assign them;
 ``--allow-geography-ladder-gate-failures`` waives exactly the two location
-entries. The single-process build opens one check run around its pipeline and
+entries; and ``--checks`` sets the mode the run's checks run in, which every
+step's process takes from its parent. The single-process build opens one check run around its pipeline and
 writes ``<out>/check_results.json``; a checkpointed build opens one in each
 step's process, which saves its stages to
 ``<checkpoint dir>/check_results/<step>.json`` for the steps after it. These
@@ -680,3 +681,102 @@ def test_the_run_config_holds_no_shadow_switch(tmp_path, monkeypatch, base) -> N
         base, "_builder_code_identity", lambda: {"source_sha256": "builder"}
     )
     assert "gate_battery_shadow" not in base._stage_run_config(args)
+
+
+# ---------------------------------------------------------------------------
+# --checks: the mode of the run's checks
+# ---------------------------------------------------------------------------
+
+
+def _parsed_build(base, root, *options: str):
+    """A checkpointed build's arguments, parsed by the tool."""
+
+    root.mkdir(parents=True, exist_ok=True)
+    puf = root / "puf.h5"
+    puf.write_bytes(b"puf")
+    return base._parse_args(
+        [
+            "--base-h5",
+            str(root / "base.h5"),
+            "--puf-h5",
+            str(puf),
+            "--out",
+            str(root / "out"),
+            "--without-block-ladder",
+            "--stage",
+            "all",
+            "--checkpoint-dir",
+            str(root / "checkpoints"),
+            *options,
+        ]
+    )
+
+
+@pytest.mark.parametrize("mode", ["enforce", "report", "skip"])
+def test_each_step_process_runs_its_checks_in_the_runs_mode(
+    tmp_path, base, mode
+) -> None:
+    command = base._stage_cli_args(
+        _parsed_build(base, tmp_path, "--checks", mode), "qrf_finalization"
+    )
+    enforcing = base._stage_cli_args(_parsed_build(base, tmp_path), "qrf_finalization")
+    assert base._parse_args(command).checks == mode
+    if mode == "enforce":
+        # Passed only off the default, so an enforcing build's step command
+        # lines are what they were before --checks.
+        assert command == enforcing
+        return
+    position = command.index("--checks")
+    assert command[position + 1] == mode
+    assert command[:position] + command[position + 2 :] == enforcing
+
+
+def test_a_resume_runs_the_checks_in_the_mode_the_first_run_recorded(
+    tmp_path, monkeypatch, base
+) -> None:
+    monkeypatch.setattr(
+        base, "_builder_code_identity", lambda: {"source_sha256": "builder"}
+    )
+    first = tmp_path / "first"
+    enforcing = _parsed_build(base, first)
+    reporting = _parsed_build(base, first, "--checks", "report")
+    config = base._stage_run_config(enforcing)
+    # Recorded only off the default, so a run config recorded before --checks
+    # existed is an enforcing run's.
+    assert "checks" not in config
+    assert base._stage_run_config(reporting) == {**config, "checks": "report"}
+    base._open_stage_runtime(reporting)
+    base._open_stage_runtime(reporting)
+    with pytest.raises(ValueError, match="run_config differs"):
+        base._open_stage_runtime(enforcing)
+    # A checkpoint directory an enforcing run started, or one started before
+    # --checks existed, resumes only at enforce.
+    earlier = tmp_path / "earlier"
+    base._open_stage_runtime(_parsed_build(base, earlier))
+    base._open_stage_runtime(_parsed_build(base, earlier, "--checks", "enforce"))
+    for mode in ("report", "skip"):
+        with pytest.raises(ValueError, match="run_config differs"):
+            base._open_stage_runtime(_parsed_build(base, earlier, "--checks", mode))
+
+
+def test_a_report_run_prints_the_stages_that_failed_and_goes_on(
+    tmp_path, monkeypatch, base, capsys
+) -> None:
+    stand_in_gates(monkeypatch, "base", base, failing={"us_qbi_inputs_signal"})
+    args = _args(tmp_path, checks="report")
+    with base._base_check_run(args):
+        _run_stages(base, args)
+        base._finish_check_run()
+    printed = capsys.readouterr().err
+    assert (
+        "--checks report: the base part's checks failed at stage(s) "
+        "base.qbi_inputs; the build goes on and writes the base"
+    ) in printed
+    assert "[us_base_qbi_inputs]" in printed
+    part = _part(base, args)
+    assert (part["run"]["mode"], part["finished"], part["stopped_at"]) == (
+        "report",
+        True,
+        None,
+    )
+    assert _outcomes(part)["us_base_qbi_inputs"]["blocking"] is True

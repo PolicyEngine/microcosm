@@ -55,6 +55,7 @@ __all__ = [
     "download",
     "download_build_file",
     "download_certified",
+    "huggingface_download_function",
     "load",
     "resolve_certified",
 ]
@@ -179,6 +180,19 @@ def _hub_download() -> _HubDownload:
             "reinstall microcosm-data with its dependencies."
         ) from exc
     return hf_hub_download
+
+
+def huggingface_download_function() -> _HubDownload:
+    """The function the loader downloads Hub files with, ``hf_hub_download``.
+
+    Packages that may not import ``huggingface_hub`` themselves (Microcosm's
+    ruff rule TID251) download through it, so they read the Hub as the
+    loader does, and tests pass a stand-in in its place.
+
+    Raises:
+        ImportError: If ``huggingface_hub`` is not installed.
+    """
+    return _hub_download()
 
 
 def _load_manifest(path: Path, *, repo_id: str, release_id: str) -> Mapping[str, Any]:

@@ -1,8 +1,9 @@
 """The US release dry run's certainty model, register diffs and report.
 
 Route A release run ``310842b986d7`` (2026-09-26) ran 13,707 s and failed on
-one input it had carried from the start: the per-run QRF tail-concentration
-waiver register (``--qrf-tail-concentration-exclusions``). After
+one input it had carried from the start: the QRF tail-concentration waiver
+register it was given (a per-run file then; since 2.1 · 4 the committed list
+``us/qrf_tail_reviewed_exclusions.json``, keyed by base dataset). After
 microcosm#1033 changed the QRF draws, four columns crossed the 0.75 top-100
 share unwaived (``bond_assets``, ``domestic_production_ald``,
 ``estate_income``, ``w2_wages_from_qualified_business``), two entries went
@@ -303,18 +304,16 @@ TailClass = Literal[
 #:   threshold.
 #: * ``unused``: any other register entry.
 #: * ``unwaived``: a concentrated column with no entry.
-#: * ``waived``: an unwaived column under ``--allow-qrf-tail-concentration``.
 #: * ``owned``: an unwaived column under ``--evidence-release`` whose release
 #:   line an owner pattern matches, so the evidence tier ships it as a known
 #:   failure instead of refusing.
 #: * ``ok``: anything else.
-TailVerdict = Literal["ok", "used", "unwaived", "waived", "owned", "stale", "unused"]
+TailVerdict = Literal["ok", "used", "unwaived", "owned", "stale", "unused"]
 
 #: Verdicts the release refuses. ``stale`` and ``unused`` ride the
-#: register-mismatch line, which is appended whatever
-#: ``--allow-qrf-tail-concentration`` says and which ``--evidence-release``
-#: always refuses. ``unwaived`` rides the gate's own line, which that flag
-#: suppresses (into ``waived``) and an evidence owner can own (into ``owned``).
+#: register-mismatch line, which ``--evidence-release`` always refuses.
+#: ``unwaived`` rides the gate's own line, which an evidence owner can own
+#: (into ``owned``).
 FAILING_TAIL_VERDICTS: frozenset[str] = frozenset({"unwaived", "stale", "unused"})
 
 _TAIL_CLASSES: tuple[str, ...] = get_args(TailClass)
@@ -325,7 +324,6 @@ def tail_register_verdict(
     tail_class: TailClass,
     *,
     in_register: bool,
-    allow_concentration: bool = False,
     evidence_owned: bool = False,
 ) -> TailVerdict:
     """The release's verdict on a column in ``tail_class``.
@@ -336,8 +334,8 @@ def tail_register_verdict(
 
     Args:
         tail_class: The column's class under the release's tail gate.
-        in_register: Whether the per-run register names the column.
-        allow_concentration: ``--allow-qrf-tail-concentration``.
+        in_register: Whether an in-force receipt of the committed list names
+            the column, for the build's base.
         evidence_owned: ``--evidence-release`` with an owner pattern matching
             this column's ``QRF tail concentration failed:`` line.
 
@@ -354,8 +352,6 @@ def tail_register_verdict(
             return "stale"
         return "unused"
     if tail_class == "over":
-        if allow_concentration:
-            return "waived"
         return "owned" if evidence_owned else "unwaived"
     return "ok"
 
@@ -530,7 +526,6 @@ def classify_tail_column(
     *,
     base_class: TailClass,
     in_register: bool,
-    allow_concentration: bool,
     top_share: float | None,
     nonzero_share: float | None,
     carriers: int | None,
@@ -562,14 +557,12 @@ def classify_tail_column(
         base_verdict=tail_register_verdict(
             base_class,
             in_register=in_register,
-            allow_concentration=allow_concentration,
             evidence_owned=evidence_owned,
         ),
         possible_verdicts=frozenset(
             tail_register_verdict(
                 tail_class,
                 in_register=in_register,
-                allow_concentration=allow_concentration,
                 evidence_owned=evidence_owned,
             )
             for tail_class in possible
@@ -671,7 +664,6 @@ _VERDICT_PHRASES: Mapping[str, str] = {
     "stale": "a stale register entry",
     "unused": "an unused register entry",
     "unwaived": "an unwaived concentrated column",
-    "waived": "a concentrated column waived by --allow-qrf-tail-concentration",
     "owned": (
         "a concentrated column the evidence tier would ship as an owned known failure"
     ),
@@ -682,7 +674,8 @@ _REMEDIES: Mapping[str, str] = {
     "stale": "remove the entry",
     "unused": "remove the entry",
     "unwaived": (
-        "fix the imputation or add a reviewed register entry naming the tracked defect"
+        "fix the imputation or add a reviewed receipt for the base to "
+        "us/qrf_tail_reviewed_exclusions.json naming the tracked defect"
     ),
 }
 
@@ -741,11 +734,11 @@ def qrf_tail_register_check(
     release_lines_at_base_weights: Sequence[str],
     support_fixed: bool,
     margins: DryRunMargins,
-    allow_concentration: bool,
     register_source: Mapping[str, Any],
     evidence_owner: Callable[[str], str | None] | None = None,
 ) -> CheckResult:
-    """The per-run QRF tail register against the staged frame at base weights.
+    """The committed QRF tail list's receipts for the build's base, against
+    the staged frame at base weights.
 
     Every QRF output and every register entry is graded. Rows carry the base
     class, the classes and verdicts the margins allow, and the measured
@@ -755,7 +748,8 @@ def qrf_tail_register_check(
 
     Args:
         qrf_outputs: ``_qrf_imputed_source_outputs()``.
-        register: The loaded per-run register (column -> reason).
+        register: The in-force receipts of the committed list for the build's
+            base (column -> reason).
         surface: The surface dict from ``_qrf_tail_concentration_gate``, which
             must carry ``nonzero_shares`` and ``nonzero_records``. Its
             ``single_record_concentration`` block, when present, gives each
@@ -766,8 +760,8 @@ def qrf_tail_register_check(
             these weights.
         support_fixed: True on the full-pool path.
         margins: The stated bounds.
-        allow_concentration: ``--allow-qrf-tail-concentration``.
-        register_source: The register's path, sha256 and entry count.
+        register_source: The committed list's path and SHA-256, the base
+            key, and the in-force receipt count.
         evidence_owner: Under ``--evidence-release``, the owner (or ``None``) of
             a column's ``QRF tail concentration failed:`` line; ``None`` outside
             the evidence tier. The register-mismatch line is never ownable.
@@ -818,7 +812,6 @@ def qrf_tail_register_check(
                     column,
                     base_class=base_class,
                     in_register=column in register,
-                    allow_concentration=allow_concentration,
                     top_share=top_share.get(column),
                     nonzero_share=nonzero_shares.get(column),
                     carriers=carriers,
@@ -870,7 +863,6 @@ def qrf_tail_register_check(
         details={
             "register": dict(register_source),
             "calibration_path": "full_pool" if support_fixed else "l0_selection",
-            "allow_qrf_tail_concentration": bool(allow_concentration),
             "top_k": int(gate["top_k"]),
             "max_top_share": float(gate["max_top_share"]),
             "min_nonzero_records": int(gate["min_nonzero_records"]),
@@ -892,9 +884,9 @@ def qrf_tail_register_unloadable_check(
     *,
     evidence_owner: str | None = None,
 ) -> CheckResult:
-    """The QRF tail register does not load.
+    """The committed QRF tail list does not load.
 
-    The release reads ``--qrf-tail-concentration-exclusions`` only at its
+    The release reads ``us/qrf_tail_reviewed_exclusions.json`` only at its
     terminal gates, after target materialization and the solve
     (``_record_qrf_tail_concentration_gate``). On a certified build it fails
     there: a certain refusal. Under ``--evidence-release`` it refuses only when
@@ -909,7 +901,7 @@ def qrf_tail_register_unloadable_check(
             name="qrf_tail_register",
             status="AT_RISK",
             summary=(
-                "the per-run register does not load; under --evidence-release "
+                "the committed list does not load; under --evidence-release "
                 "the release refuses it or ships it as an owned failure, "
                 "depending on the other terminal failures"
             ),
@@ -919,8 +911,8 @@ def qrf_tail_register_unloadable_check(
                 "solve. With no other terminal failure on record it refuses the "
                 "run there; otherwise it records a 'QRF tail concentration "
                 f"failed: evaluation error' line, which {evidence_owner} owns, "
-                "and the evidence tier ships it. Fix the file (a JSON object of "
-                "column -> non-empty reason).",
+                "and the evidence tier ships it. Fix the list (a schema-3 "
+                "register of reviewed receipts keyed by base dataset SHA-256).",
             ),
             details={
                 "register": dict(register_source),
@@ -931,14 +923,15 @@ def qrf_tail_register_unloadable_check(
         name="qrf_tail_register",
         status="FAIL",
         summary=(
-            "the per-run register does not load; the release reads it only "
+            "the committed list does not load; the release reads it only "
             "after the solve and fails there"
         ),
         failures=(
             f"{register_source.get('path')}: {type(error).__name__}: {error}. The "
             "release loads this register at its terminal gates, after target "
             "materialization and the solve, and refuses the run there: fix the "
-            "file (a JSON object of column -> non-empty reason).",
+            "list (a schema-3 register of reviewed receipts keyed by base "
+            "dataset SHA-256).",
         ),
         details={"register": dict(register_source)},
     )
@@ -960,7 +953,6 @@ def export_input_mass_check(
     minimum_reference_total: float,
     maximum_relative_drop: float,
     margin: float,
-    allow_drift: bool,
     reference_label: str | None,
 ) -> CheckResult:
     """The export input-mass gate and its register, previewed at base weights.
@@ -1081,9 +1073,6 @@ def export_input_mass_check(
             verdict, status = "in_band_near_edge", "AT_RISK"
         else:
             verdict, status = "in_band", "PASS"
-        if allow_drift and status != "PASS":
-            status = "PASS"
-            verdict = f"{verdict} (waived by --allow-input-mass-drift)"
         rows.append(
             {
                 "column": name,
@@ -1161,7 +1150,6 @@ def export_input_mass_check(
             "maximum_relative_drop": float(maximum_relative_drop),
             "minimum_reference_total": float(minimum_reference_total),
             "margin": float(margin),
-            "allow_input_mass_drift": bool(allow_drift),
             "gate_at_base_weights": {
                 "failures": list(gate.failures),
                 "stale_exclusions": sorted(stale),
@@ -1257,13 +1245,11 @@ def ecps_parity_register_check(
     gate_passed: bool,
     gate_details: Mapping[str, Any],
     release_lines: Sequence[str],
-    waived: bool,
 ) -> CheckResult:
     """The eCPS parity known-gap register, as the release grades it.
 
     The release runs ``_ecps_parity_gate`` on this staged frame before the solve,
-    so the verdict is certain. ``--allow-ecps-parity-gaps`` unenforces it and
-    the rows still record it.
+    so the verdict is certain.
     """
 
     exempted = set(gate_details.get("exempted", ()))
@@ -1287,20 +1273,15 @@ def ecps_parity_register_check(
         }
         for name, entry in sorted(known.items())
     )
-    status: PreflightStatus = "PASS" if gate_passed or waived else "FAIL"
+    status: PreflightStatus = "PASS" if gate_passed else "FAIL"
     return CheckResult(
         name="ecps_parity_register",
         status=status,
         summary=(
             f"{len(known)} known-gap entries: {len(stale)} stale, {len(dormant)} "
             f"dormant; {gate_details.get('gaps', 0)} unexempted gap(s)"
-            + (
-                " (unenforced: --allow-ecps-parity-gaps)"
-                if waived and not gate_passed
-                else ""
-            )
         ),
-        failures=() if waived else tuple(release_lines),
+        failures=tuple(release_lines),
         rows=rows,
         details={
             "reference_populated_layers": gate_details.get(
@@ -1309,7 +1290,6 @@ def ecps_parity_register_check(
             "candidate_populated_layers": gate_details.get(
                 "candidate_populated_layers"
             ),
-            "waived": bool(waived),
             "release_lines": list(release_lines),
         },
     )
@@ -1321,7 +1301,6 @@ def input_coverage_register_check(
     gate_failures: Sequence[str],
     gate_details: Mapping[str, Any],
     support_fixed: bool,
-    waived: bool,
     signal_counts: Mapping[str, int] | None = None,
     margins: DryRunMargins | None = None,
 ) -> CheckResult:
@@ -1362,10 +1341,9 @@ def input_coverage_register_check(
             for column, count in sorted(signal_counts.items())
             if column not in failing_columns and not margins.keeps_a_record(count)
         }
-    if waived:
-        failures: tuple[str, ...] = ()
-        at_risks: tuple[str, ...] = ()
-    elif support_fixed:
+    failures: tuple[str, ...]
+    at_risks: tuple[str, ...]
+    if support_fixed:
         failures = tuple(gate_failures)
         at_risks = ()
     else:
@@ -1391,11 +1369,6 @@ def input_coverage_register_check(
             f"{len(gate_details.get('degenerate_required', ()))} degenerate required "
             f"column(s); {len(stale)} stale and "
             f"{len(gate_details.get('dormant_exclusions', ()))} dormant exclusion(s)"
-            + (
-                " (unenforced: --allow-input-coverage-gaps)"
-                if waived and not gate_passed
-                else ""
-            )
         ),
         failures=failures,
         at_risks=at_risks,
@@ -1409,7 +1382,6 @@ def input_coverage_register_check(
             for name in gate_details.get("degenerate_required", ())
         ),
         details={
-            "waived": bool(waived),
             "reviewed_exclusions": dict(gate_details.get("reviewed_exclusions", {})),
             "dormant_exclusions": list(gate_details.get("dormant_exclusions", ())),
             "calibration_path": "full_pool" if support_fixed else "l0_selection",
@@ -1683,10 +1655,6 @@ NOT_PREVIEWABLE_GATES: tuple[tuple[str, str], ...] = (
         "infant_support",
         "grades the weighted age-0 persons against the PEP age-0 target "
         "at calibrated weights (microcosm#1888)",
-    ),
-    (
-        "exact_k_frozen_register_fit",
-        "compares the solved loss with the incumbent's (exact-k builds)",
     ),
     (
         "post_export_scoring_plan",

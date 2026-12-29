@@ -50,7 +50,7 @@ inherit. Each option names the run of a stand-in (:data:`STAND_IN_RUNS`):
   of the ACA target tables);
 - :data:`FAILURES`: JSON ``{"<run>": {"<batch>": "<message>"}}``; that batch
   raises ``ValueError(message)``, or, for the message ``"tool error"``, the
-  national tool's own ``IncumbentLossBasisMismatchError``;
+  national tool's own ``PoolReleaseIdentityMismatchError``;
 - :data:`FAIL_ON_HOUSEHOLD`: a household ID; a batch that holds it raises
   ``RuntimeError``;
 - :data:`REFUSE_ON_HOUSEHOLD`: a household ID; a batch that holds it raises
@@ -392,7 +392,7 @@ def _handed(
             raise MemoryError("stand-in batch ran out of memory")
     message = json.loads(os.environ.get(FAILURES) or "{}").get(run, {}).get(str(batch))
     if message == "tool error":
-        raise tool.IncumbentLossBasisMismatchError(
+        raise tool.PoolReleaseIdentityMismatchError(
             f"stand-in {run} batch {batch} refused"
         )
     if message is not None:

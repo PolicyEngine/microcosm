@@ -128,19 +128,23 @@ def test_release_fixture_passes_the_models_and_the_committed_schema(
 def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> None:
     # What the models can't check, because they don't read check_results.json:
     # the report binds the file by its bytes, is a release candidate exactly
-    # when every part is, lists every reduced part's reduction, gives the build
-    # group the least strict mode of its parts, and counts every entry and names
-    # each one that blocks.
+    # when the release's deciding part ran as one and no part is reduced
+    # (report_release_candidate), lists every reduced part's reduction, gives
+    # the build group the least strict mode of its parts, and counts every
+    # entry and names each one that blocks and each one a waiver excused.
     report = _fixture(release)
     check_results_text = _fixture_text("check_results", release)
     parts = load_strict_json(check_results_text)["parts"]
+    check_results = diagnostics.CheckResultsV1.model_validate(
+        load_strict_json(check_results_text)
+    )
 
     assert report["check_results"] == {
         "path": "check_results.json",
         "sha256": hashlib.sha256(check_results_text.encode("utf-8")).hexdigest(),
     }
-    assert report["release_candidate"] is all(
-        part["run"]["release_candidate"] for part in parts
+    assert report["release_candidate"] is diagnostics.report_release_candidate(
+        release, check_results.parts
     )
     assert report["reduced_parts"] == {
         part["part"]: part["run"]["reduced_build"]
@@ -154,14 +158,38 @@ def test_release_fixture_reports_on_its_check_results_fixture(release: str) -> N
         for outcome in stage["outcomes"]
     ]
     groups = report["groups"]
-    assert groups["build"]["mode"] == max(
-        (part["run"]["mode"] for part in parts),
-        key=diagnostics.CHECK_GROUP_MODES.index,
+    assert groups["build"]["mode"] == diagnostics.least_strict_check_group_mode(
+        part["run"]["mode"]
+        for part in parts
+        if part["part"] not in {"national_promotion", "local_promotion"}
     )
     assert groups["build"]["entries"] + groups["promotion"]["entries"] == len(outcomes)
     assert groups["build"]["blocking"] + groups["promotion"]["blocking"] == [
         outcome["entry"] for outcome in outcomes if outcome["blocking"]
     ]
+    assert groups["build"]["waived"] + groups["promotion"]["waived"] == [
+        outcome["entry"] for outcome in outcomes if outcome["waived"]
+    ]
+
+
+def test_a_fixture_lists_a_waived_outcome() -> None:
+    # 3.1 · 3's automatic promotion refuses a build with a waived outcome, so
+    # the report names each one beside the entries that block.
+    assert _fixture(REDUCED)["groups"]["build"]["waived"] == [
+        "us_base_geography_ladder"
+    ]
+
+
+def test_a_waived_entry_is_never_also_blocking() -> None:
+    # A waiver excuses a measured failure, so the outcome it excuses never
+    # blocks: an id listed as both is refused, as are repeats and more ids
+    # than the group's entries.
+    document = _fixture(FAILED)
+    document["groups"]["build"]["waived"] = ["uk_local_weight_ess"]
+
+    with pytest.raises(ValidationError, match="both waived and blocking"):
+        diagnostics.VerificationReportV1.model_validate(document)
+    assert "waived" in _generated_schema()["$defs"]["ReportGroupV1"]["required"]
 
 
 def test_a_fixture_covers_parts_that_ran_in_different_modes() -> None:
@@ -481,6 +509,30 @@ GAP_CASES = [
         id="more-blocking-entries-than-entries",
     ),
     pytest.param(
+        "group-waived",
+        FAILED,
+        set_value(("groups", "build", "waived"), ["uk_local_weight_ess"]),
+        r"entries \['uk_local_weight_ess'\] are both waived and blocking",
+        id="waived-entry-that-blocks",
+    ),
+    pytest.param(
+        "group-waived",
+        REDUCED,
+        set_value(
+            ("groups", "build", "waived"),
+            ["us_base_geography_ladder", "us_base_geography_ladder"],
+        ),
+        r"waived entries \['us_base_geography_ladder'\] are repeated",
+        id="repeated-waived-entry",
+    ),
+    pytest.param(
+        "group-waived",
+        REDUCED,
+        set_value(("groups", "build", "entries"), 0),
+        "1 blocking or waived entries are more than the group's 0 entries",
+        id="more-waived-entries-than-entries",
+    ),
+    pytest.param(
         "report-verdict",
         PASSED,
         set_value(("verdict",), "failed"),
@@ -591,3 +643,10 @@ def test_committed_schema_lives_at_its_documented_path() -> None:
     )
     assert committed.name == diagnostics.VERIFICATION_REPORT_V1_JSON_SCHEMA_ID
     assert f"`{PUBLISHED_SCHEMA_PATH}`" in package_readme
+
+
+def test_the_largest_report_is_the_collectors_limit() -> None:
+    """The collector takes a ``verification_report`` of at most 4 MiB, and
+    the build verification command writes none larger (3.1 · 1)."""
+
+    assert diagnostics.VERIFICATION_REPORT_MAX_BYTES == 4 * 1024 * 1024 == 4_194_304

@@ -220,7 +220,7 @@ def _local_release_failures(
         results_path=candidate_dir / LOCAL_RELEASE_RESULTS,
         release_candidate=True,
         registry=check_bindings("uk"),
-        enforcing=True,
+        mode="enforce",
     ) as run:
         try:
             run.run_stage(
