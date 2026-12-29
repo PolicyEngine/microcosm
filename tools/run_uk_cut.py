@@ -2731,7 +2731,12 @@ def release_stage_done(target: ReleaseFolder) -> tuple[bool, str]:
 
 
 def run_release_verify(
-    runner: Runner, target: ReleaseFolder, build: str, *, checks: Sequence[str]
+    runner: Runner,
+    target: ReleaseFolder,
+    build: str,
+    *,
+    checks: Sequence[str],
+    hub_download: Callable[..., str] | None = None,
 ) -> dict[str, Any]:
     """Verify the release folder and return its verification report.
 
@@ -2740,10 +2745,11 @@ def run_release_verify(
     folder's report only when its check groups ran in the modes ``checks``
     names: a rerun with other modes (``--checks promotion=skip`` after a
     run that enforced them) verifies again, so the upload carries the
-    report of the modes asked for. Once the upload step has finished, the
-    build is uploaded with the folder's report, and verifying again would
-    leave the folder holding a report the uploaded build doesn't have:
-    the run is refused.
+    report of the modes asked for. Once ``releases.json`` lists the build,
+    it is uploaded with the folder's report and never changes, whether or
+    not the upload step finished (its check after the hand-over can fail),
+    and verifying again would leave the folder holding a report the
+    uploaded build doesn't have: the run is refused.
     """
 
     done, detail = release_verify_done(target, build, checks=checks)
@@ -2751,11 +2757,17 @@ def run_release_verify(
         runner.log(f"[verify] done: {detail}")
     else:
         report = release_verification_report(target)
-        uploaded = runner.state()["steps"].get("upload", {}).get("status") == "done"
-        if report is not None and report.get("build") == build and uploaded:
+        if report is not None and report.get("build") == build:
+            uploaded, _ = release_upload_state(
+                build, release=target.release, hub_download=hub_download
+            )
+        else:
+            uploaded = False
+        if uploaded:
             raise CutError(
-                f"{build} is already uploaded with the verification report "
-                f"its folder lists: {detail}. Verifying it again would leave "
+                f"{build} is already uploaded (releases.json lists it) with the "
+                f"verification report its folder lists: {detail}. Verifying it "
+                "again would leave "
                 "the folder holding a report the uploaded build doesn't have; "
                 "rerun with the modes that report records."
             )
@@ -3649,7 +3661,9 @@ def local_command(
             "so the build is not verified or uploaded."
         )
     target = local_release_folder(paths, final)
-    report = run_release_verify(runner, target, build, checks=args.checks)
+    report = run_release_verify(
+        runner, target, build, checks=args.checks, hub_download=hub_download
+    )
     if args.no_staging:
         runner.log("[stage] skipped: --no-staging")
         staged = "not staged (--no-staging)"
