@@ -243,7 +243,15 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
     baseline pass, with every key of the six consumers' baseline plans, and,
     for each year in which a reform-coverage or reform-validation pass reads
     its last key, the pass with the most keys (reform validation's shared
-    pre-OBBBA pass for its year)."""
+    pre-OBBBA pass for its year).
+
+    A local run compares every recorded reform pass instead when
+    ``MICROCOSM_COMPARE_EVERY_REFORM_PASS`` is set: ``1`` for all of them, or
+    ``k/n`` for the k-th of n shares (the merged baseline pass in the first),
+    so n processes can share the run. It ran once, for tracker task 6.2 · 2;
+    CI doesn't set it."""
+    import os
+
     from policyengine_us import Microsimulation
     from policyengine_us.data import USSingleYearDataset, extend_single_year_dataset
 
@@ -264,10 +272,12 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
     latest = max(key[1] for key in baseline)
     assert latest > builder.PERIOD
 
+    recorded: list[tuple[str, int, tuple, object]] = []
     reform_passes: dict[tuple[str, int], tuple[int, tuple, object]] = {}
     for consumer in ("reform_coverage_smoke", "reform_validation"):
         requests = plan.consumer_requests[consumer]
         for simulation, keys in requests.reform_passes:
+            recorded.append((consumer, simulation, keys, requests.reforms[simulation]))
             pass_year = (consumer, max(key[1] for key in keys))
             if pass_year not in reform_passes or len(keys) > len(
                 reform_passes[pass_year][1]
@@ -286,6 +296,17 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
             reform_passes.items()
         )
     ]
+    every = os.environ.get("MICROCOSM_COMPARE_EVERY_REFORM_PASS")
+    if every:
+        share, shares = (
+            (int(part) for part in every.split("/")) if "/" in every else (1, 1)
+        )
+        assert 1 <= share <= shares, every
+        passes = passes[:1] if share == 1 else []
+        passes += [
+            (f"{consumer} reform {simulation}", keys, reform)
+            for consumer, simulation, keys, reform in recorded[share - 1 :: shares]
+        ]
 
     held: list[tuple[int, list[int]]] = []
     through = builder.us_dataset_through
@@ -348,7 +369,6 @@ def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projecti
         rule_modules.close()
 
     assert compared == sum(len(keys) for _, keys, _ in passes)
-    assert compared > len(baseline)
 
 
 def test_batches_read_from_their_files_equal_the_written_h5s_batches(
