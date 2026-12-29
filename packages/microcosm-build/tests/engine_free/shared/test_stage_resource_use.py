@@ -248,8 +248,8 @@ def test_figures_so_far_for_a_stage_that_ended_are_none() -> None:
 def test_a_stage_s_figures_say_threads_are_left_out() -> None:
     """Tracker task 5.2 · 3: since ac7dd7c76 the Linux process list keeps only
     processes, leaving out the threads gVisor lists as children, and each
-    stage's figures say so, so that a reader can tell figures recorded
-    before then."""
+    stage's figures now say so, so that a reader can tell them from figures
+    that may have been recorded before then."""
     readings = ChosenReadings()
     recorder = _recorder(readings)
     recorder.start_stage("materialize")
@@ -560,6 +560,7 @@ def _ended(stage_id: str, run_id: str = "run-1", status: str = "completed") -> d
         "stage_id": stage_id,
         "status": status,
         **{name: 1 for name in FIGURE_NAMES},
+        "linux_threads_left_out": True,
     }
 
 

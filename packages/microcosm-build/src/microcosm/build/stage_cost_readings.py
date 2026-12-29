@@ -113,7 +113,10 @@ which runs Modal's containers, lists each worker's threads as children of the
 build process, and before commit ``ac7dd7c76`` the recorder
 (:mod:`microcosm.build.stage_resource_use`) read each of them as a process:
 those figures count each worker's memory and CPU time once for each of its
-threads. Since then each stage's figures say that the threads were left out.
+threads. Each stage's figures have said that the threads were left out only
+since tracker task 5.2 · 3, so a Modal run at a commit between the two, which
+counts each process once but says nothing, is skipped too: nothing in its
+figures tells it from an earlier run.
 A Modal run that sent no stage figures, only heartbeats, is read: the
 emitter reads each process once. A run off Modal is read whatever its
 commit, since a Linux kernel and macOS list only processes.
@@ -216,8 +219,9 @@ UK_COUNTRY_CODE: Final = "GB"
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
 #: The stage-end figure that says the recorder's Linux process list left out
 #: the threads gVisor lists as children
-#: (:data:`microcosm.build.stage_resource_use.FIGURE_NAMES`, since
-#: ``ac7dd7c76``).
+#: (:data:`microcosm.build.stage_resource_use.FIGURE_NAMES`). The recorder has
+#: left them out since ``ac7dd7c76`` and has said so since tracker task
+#: 5.2 · 3.
 _THREADS_LEFT_OUT: Final = "linux_threads_left_out"
 #: The machine kind the emitter records for a Modal container
 #: (``environment.kind``).
@@ -441,9 +445,10 @@ def _counts_threads_as_processes(
     machine: Mapping[str, Any], events: Sequence[Mapping[str, Any]]
 ) -> bool:
     """Whether the run ran in a Modal container and one of its completed
-    stages ended with the build's figures recorded before the recorder left
-    out the threads gVisor lists as children (``ac7dd7c76``): figures that do
-    not set ``linux_threads_left_out`` to ``True``."""
+    stages ended with the build's figures without ``linux_threads_left_out``
+    set to ``True``: figures that do not say the recorder left out the
+    threads gVisor lists as children, as figures recorded before
+    ``ac7dd7c76`` did not."""
     if machine.get("kind") != _MODAL_CONTAINER_KIND:
         return False
     for event in events:
@@ -998,9 +1003,11 @@ def readings_from_run(document: Mapping[str, Any]) -> RunReadings:
         return _skip(
             run,
             "it ran in a Modal container, whose process list gives each "
-            "worker's threads as processes, and its stage figures were recorded "
-            "before the recorder left those threads out (commit ac7dd7c76): its "
-            "memory and CPU totals count each worker once for each of its threads",
+            "worker's threads as processes, and its stage figures do not say "
+            f"that the recorder left those threads out ({_THREADS_LEFT_OUT}): "
+            "figures recorded before commit ac7dd7c76 count each worker's memory "
+            "and CPU time once for each of its threads, and nothing tells these "
+            "figures from those",
         )
     threads = _mapping(plan.get("threads")).get("MICROCOSM_THREADS")
     commit = identity.get("git_commit")

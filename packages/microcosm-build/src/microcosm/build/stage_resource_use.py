@@ -29,9 +29,10 @@ figures, named the same everywhere:
 - ``wall_seconds``: the stage's elapsed time;
 - ``linux_threads_left_out``: always ``True``. It is a statement, not a
   figure: the Linux process list below leaves out the threads that gVisor
-  lists as children (since commit ``ac7dd7c76``), so that a reader can tell
-  figures recorded before then, which count each such worker once for each
-  of its threads.
+  lists as children. It has done so since commit ``ac7dd7c76``, and figures
+  recorded before then count each such worker once for each of its threads.
+  The statement came later (tracker task 5.2 · 3), so figures without it may
+  be such figures.
 
 A process's footprint is the memory it holds whether or not it is in RAM, the
 reading the worker pool's memory caps take
@@ -136,7 +137,8 @@ FIGURE_NAMES: Final = (
     "wall_seconds",
     # A statement, not a figure: always true, since the Linux process list
     # keeps only thread-group leaders (``_linux_children_from_files``, since
-    # ``ac7dd7c76``). Figures without it were recorded before then.
+    # ``ac7dd7c76``). Added by tracker task 5.2 · 3: figures without it may
+    # have been recorded before ``ac7dd7c76``, when threads were counted.
     "linux_threads_left_out",
 )
 #: The status of an open stage's entry, which a reading listener receives and
