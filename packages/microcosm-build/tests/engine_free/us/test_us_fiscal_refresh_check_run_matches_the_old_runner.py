@@ -76,6 +76,13 @@ _ADDED_AFTER_THE_RECORDING = frozenset(
         "us_national_support_half_levels",
     }
 )
+#: Those of them that a build reaches only late, by the recorded entry it
+#: reaches just before each. Where the build stopped earlier, each is decided
+#: as that entry is.
+_REACHED_JUST_AFTER = {
+    "us_national_dependent_drawn_income": "us_national_other_health_insurance",
+    "us_national_support_half_levels": "us_national_other_health_insurance",
+}
 #: The waiver settings task 2.1 · 4 kept, and the entries each waives.
 _KEPT_WAIVERS = {
     "allow_unpinned_feed": {
@@ -529,14 +536,22 @@ def test_each_entry_is_decided_as_the_old_runner_decided_it(
         for stage in part["stages"]
         for outcome in stage["outcomes"]
     }
+    expected = _expected_entries(case)
     for entry_id in _ADDED_AFTER_THE_RECORDING:
-        assert decided[entry_id]["status"] in {"passed", "unreached"}, entry_id
-        assert decided[entry_id]["blocking"] is False, entry_id
+        row = decided[entry_id]
+        before = expected.get(_REACHED_JUST_AFTER.get(entry_id))
+        if before is not None and before["status"] == "evidence_absent":
+            assert (row["status"], row["blocking"]) == (
+                "evidence_absent",
+                before["blocking"],
+            ), entry_id
+            continue
+        assert row["status"] in {"passed", "unreached"}, entry_id
+        assert row["blocking"] is False, entry_id
     added = set(_ADDED_SINCE_THE_RECORDING) | _ADDED_AFTER_THE_RECORDING
     assert {
         entry_id: row for entry_id, row in decided.items() if entry_id not in added
-    } == _expected_entries(case)
-    expected = _expected_entries(case)
+    } == expected
     for entry_id, before in _ADDED_SINCE_THE_RECORDING.items():
         row = decided[entry_id]
         assert row["status"] != "failed", entry_id
