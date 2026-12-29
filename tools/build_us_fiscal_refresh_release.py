@@ -790,6 +790,7 @@ from microcosm.frame.adapters.engine_release import (
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
+    policyengine_us_current_law_system,
     us_dataset_through,
 )
 from microcosm.frame.units import US_SCHEMA
@@ -11697,7 +11698,8 @@ class _TargetCompilationWorker:
     each unit is then one :meth:`run`, which runs the serial loop's own
     per-batch code (:func:`_base_batch_household_columns`,
     :func:`_reform_batch_income_tax`) on each of its batches. The worker
-    builds policyengine-us's baseline system once, and keeps the rules of the
+    reads variables from policyengine-us's own current-law system
+    (:func:`policyengine_us_current_law_system`), and keeps the rules of the
     last JCT reform it built, with the variable modules their build
     registered, until a unit of another reform arrives. (A plain class, for
     the reason :class:`_ReleaseDryRun` gives.)
@@ -11708,7 +11710,7 @@ class _TargetCompilationWorker:
         batch_files: Sequence[tuple[str, str]],
         target_specs: tuple[TargetSpec, ...],
     ) -> None:
-        from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+        from policyengine_us import Microsimulation
 
         self._batches = HouseholdBatchFiles.written(
             batch_files,
@@ -11716,7 +11718,7 @@ class _TargetCompilationWorker:
             writer=_TARGET_COMPILATION_BATCH_FILE_WRITER,
         )
         self._target_specs = tuple(target_specs)
-        self._system = CountryTaxBenefitSystem()
+        self._system = policyengine_us_current_law_system()
         self._microsimulation_cls = Microsimulation
         self._reform: tuple[str, str] | None = None
         self._reform_system = None
@@ -12366,9 +12368,9 @@ def _compile_targets_here(
     added to ``target_rows`` as a sparse row, in write order; only the base
     income tax is kept whole, for the reform loop. Returns the base pass's
     receipt and the reform passes run."""
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+    from policyengine_us import Microsimulation
 
-    system = CountryTaxBenefitSystem()
+    system = policyengine_us_current_law_system()
     n_households = base_frame.n("household")
     # The base simulation uses the JCT reform loop's household partition.
     whole_columns, base_simulation_batching = _materialize_base_simulation_rows(

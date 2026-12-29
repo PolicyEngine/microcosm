@@ -2146,12 +2146,6 @@ def _default_reviewed_null_engine():
     return PolicyEngineUSEngine()
 
 
-def _default_reviewed_null_system():
-    from policyengine_us import CountryTaxBenefitSystem
-
-    return CountryTaxBenefitSystem()
-
-
 def _reviewed_null_context(
     summary_path: Path, *, engine=None, system=None
 ) -> _ReviewedNullContext:
@@ -2179,7 +2173,11 @@ def _reviewed_null_context(
     if engine is None:
         engine = _default_reviewed_null_engine()
     if system is None:
-        system = _default_reviewed_null_system()
+        from microcosm.frame.adapters.policyengine_us import (
+            policyengine_us_current_law_system,
+        )
+
+        system = policyengine_us_current_law_system()
     declared = us_declared_dataset_source_inputs(engine)
     registered_declared = sorted(
         f"{entity}.{column}" for entity, column in register if column in declared
@@ -2767,12 +2765,13 @@ def _household_agi(
     filing. If a move leaves a county SOI row empty, attach_surface refuses it.
     """
 
-    from policyengine_us import CountryTaxBenefitSystem
-
-    from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+    from microcosm.frame.adapters.policyengine_us import (
+        PolicyEngineUSEngine,
+        policyengine_us_current_law_system,
+    )
 
     engine = PolicyEngineUSEngine()
-    system = CountryTaxBenefitSystem()
+    system = policyengine_us_current_law_system()
     require_soi_filer_inputs(system, frame.table("tax_unit"))
 
     def prepare(chunk):
@@ -5853,16 +5852,23 @@ class _TakeUpEngineRuns:
     def tax_benefit_system(self):
         """The policyengine-us tax-benefit system a run reads an ACA input's
         engine default from (:func:`_with_prepass_pending_defaults`): the one
-        the reviewed-null rules read, or one built for it, once."""
+        the reviewed-null rules read, or else policyengine-us's own
+        current-law system."""
 
         if self._system is None:
+            from microcosm.frame.adapters.policyengine_us import (
+                policyengine_us_current_law_system,
+            )
+
             rules = self._rules
             read = (
                 rules.context.system
                 if rules is not None and rules.context is not None
                 else None
             )
-            self._system = read if read is not None else _default_reviewed_null_system()
+            self._system = (
+                read if read is not None else policyengine_us_current_law_system()
+            )
         return self._system
 
     def reviewed_null_rules(self) -> ReviewedNullRules:
@@ -6485,11 +6491,12 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
     materialize stage assigns reads its engine default where it is still
     null (:func:`_with_prepass_pending_defaults`).
     Only such a cell needs the policyengine-us tax-benefit system here, so
-    ``system`` is built for it alone when not given; otherwise the
-    reviewed-null fill resolves its own, as it did before the ACA stage
-    existed. The engine pass that follows refuses population aggregates on
-    every view, which also refuses a view whose groups or Medicaid claims
-    cross households, so the contract adds no nesting check of its own.
+    when ``system`` is not given, policyengine-us's own current-law system is
+    read for such a cell alone; otherwise the reviewed-null fill reads that
+    system itself, as it did before the ACA stage existed. The engine pass
+    that follows refuses population aggregates on every view, which also
+    refuses a view whose groups or Medicaid claims cross households, so the
+    contract adds no nesting check of its own.
     """
 
     formula_owned = _formula_owned_columns(view)
@@ -6507,9 +6514,11 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
     if projected_tables:
         view = view.replace_tables(**projected_tables)
     if system is None and _prepass_pending_nulls(view):
-        from policyengine_us import CountryTaxBenefitSystem
+        from microcosm.frame.adapters.policyengine_us import (
+            policyengine_us_current_law_system,
+        )
 
-        system = CountryTaxBenefitSystem()
+        system = policyengine_us_current_law_system()
     if system is not None:
         view, pending = _with_prepass_pending_defaults(view, system)
         if pending:
