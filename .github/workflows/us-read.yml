@@ -1,0 +1,32 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  surveys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --quiet "pandas==2.3.3" "numpy==2.3.4"
+      - name: Fetch the household file
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs" && cd "$RUNNER_TEMP/acs"
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o hus.zip https://www2.census.gov/programs-surveys/acs/data/pums/2024/1-Year/csv_hus.zip
+          sha256sum hus.zip && unzip -q hus.zip && rm hus.zip && ls -la
+      - name: Hidden homes, with ranks and without
+        run: python -B .github/us-read/cause.py "$RUNNER_TEMP/acs" "$RUNNER_TEMP/hidden2.json" 2>&1 | tee "$RUNNER_TEMP/hidden2.txt"; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hidden2
+          path: |
+            ${{ runner.temp }}/hidden2.json
+            ${{ runner.temp }}/hidden2.txt
+          retention-days: 30
