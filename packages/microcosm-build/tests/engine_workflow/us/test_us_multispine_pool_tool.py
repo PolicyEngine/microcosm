@@ -483,6 +483,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # fences changes ssi_take_up's attested bytes; no draw changes.
             # 2.1 · 5 moves it again: the exact-k build's selection no longer
             # lists the incumbent diagnostics file among its required inputs.
+            # The SSI screen in ssi_disability_criteria reading policyengine-us's
+            # own current-law system (tracker task 6.2 · 3) moves it again
+            # through the seed protocol; no draw changes.
             "spec_sha256": "24ff8932236c28a2bd003364c7495bfdfdbd3d6cbe571257984eee83b1b6d345",
         },
     }

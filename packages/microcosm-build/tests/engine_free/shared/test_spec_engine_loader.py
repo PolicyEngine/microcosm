@@ -100,6 +100,9 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again through the seed protocol; no draw changes.
+    # The SSI screen in ssi_disability_criteria reading policyengine-us's own
+    # current-law system (tracker task 6.2 · 3) moves it again through the seed
+    # protocol; no draw changes.
     assert first.spec_sha256 == (
         "e026f8def22a4c89921d6788c0ba06992258cbb7a60940dddca998c4ea710f32"
     )

@@ -642,6 +642,9 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again: its bytes change, and no draw does.
+    # The SSI screen in ssi_disability_criteria reading policyengine-us's own
+    # current-law system (tracker task 6.2 · 3) moves it again: its bytes
+    # change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
         == "c3c089da23f2ecbd332dd6646051dbbabd98586a2d729b563d52cf000cc730d0"

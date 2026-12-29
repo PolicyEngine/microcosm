@@ -451,10 +451,9 @@ class PolicyEngineUSVariableMetadataIndex:
     """Import-free PolicyEngine-US variable metadata read from installed source.
 
     Importing :mod:`policyengine_us` constructs a complete tax-benefit system,
-    and constructing an adapter system registers thousands more variable
-    modules. Ownership and physical-dtype guards need only the variable class
-    declarations, so this index parses those declarations once and retains only
-    compact metadata. The default system's generated variables come from a
+    which registers thousands of variable modules. Ownership and
+    physical-dtype guards need only the variable class declarations, so this
+    index parses those declarations once and retains only compact metadata. The default system's generated variables come from a
     compact audited snapshot whose source and activation files are fingerprinted;
     an unreviewed wheel version or source change fails closed.
 

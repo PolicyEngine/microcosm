@@ -764,10 +764,11 @@ in its own process, as before.
   one reform (`target_compilation_units` in
   `microcosm.build.us_runtime.target_compilation_pool`). A worker reads each
   batch from its file and runs the serial loop's own per-batch code on it.
-  It builds policyengine-us's baseline system once, and keeps the rules of
-  the last reform it built until it gets a unit of another reform. It checks
-  a reform's behavioral-response parameters where it builds the reform's
-  rules, as the serial pass does.
+  It reads policyengine-us's own current-law system, which policyengine-us
+  builds when it is imported, and keeps the rules of the last reform it built
+  until it gets a unit of another reform. It checks a reform's
+  behavioral-response parameters where it builds the reform's rules, as the
+  serial pass does.
 - The build process takes each unit's values in unit order, as the serial
   loop does: it adds a base unit's household columns to the target rows,
   keeping only the base `income_tax` for every household (tracker task

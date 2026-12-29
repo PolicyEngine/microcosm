@@ -10,8 +10,9 @@ mode for a system, so a reader that changed it in place, with a
 the process, and nothing would fail.
 
 The test records a fingerprint of the shared system (each variable object's
-identity and formulas, and every parameter's value on fixed dates), runs a
-small fixture through each reader, and requires the same fingerprint after
+identity, formulas and the attributes readers read, and every parameter's
+values on every date and its metadata), runs a small fixture through each
+reader, and requires the same fingerprint after
 each one, with no current-law ``CountryTaxBenefitSystem`` built on the way.
 Static aging (``build_annual_static_aging``) is a whole candidate build; it
 hands the system only to ``uprating_series`` and ``series_provenance``, which
@@ -57,7 +58,24 @@ from test_support.paths import paths_for
 _TEST_PATHS = paths_for("microcosm-build")
 #: The dates each parameter is read on: the builds' year, a projected year
 #: and static aging's last year.
-_FINGERPRINT_DATES = ("2024-01-01", "2026-01-01", "2035-01-01")
+# The variable attributes the readers read, and those a simulation reads
+# when it computes or stores a variable.
+_FINGERPRINT_VARIABLE_ATTRIBUTES = (
+    "entity",
+    "value_type",
+    "default_value",
+    "definition_period",
+    "defined_for",
+    "adds",
+    "subtracts",
+    "uprating",
+    "set_input",
+    "is_neutralized",
+    "end",
+    "label",
+    "unit",
+    "metadata",
+)
 _STATIC_AGING_YEARS = tuple(range(2024, 2036))
 
 
@@ -85,8 +103,9 @@ def _county_agi_fixtures():
 
 
 def _fingerprint(system) -> dict[str, dict]:
-    """Each variable object and its formulas, by identity, and each
-    parameter's value on :data:`_FINGERPRINT_DATES`."""
+    """Each variable object and its formulas, by identity, with the
+    attributes in :data:`_FINGERPRINT_VARIABLE_ATTRIBUTES`; and each
+    parameter's values, with the date each starts on, and its metadata."""
 
     from policyengine_core.parameters import Parameter
 
@@ -94,11 +113,21 @@ def _fingerprint(system) -> dict[str, dict]:
         name: (
             id(variable),
             tuple((start, id(formula)) for start, formula in variable.formulas.items()),
+            tuple(
+                repr(getattr(variable, attribute, None))
+                for attribute in _FINGERPRINT_VARIABLE_ATTRIBUTES
+            ),
         )
         for name, variable in system.variables.items()
     }
     parameters = {
-        parameter.name: tuple(repr(parameter(date)) for date in _FINGERPRINT_DATES)
+        parameter.name: (
+            tuple(
+                (value_at_instant.instant_str, repr(value_at_instant.value))
+                for value_at_instant in parameter.values_list
+            ),
+            repr(parameter.metadata),
+        )
         for parameter in system.parameters.get_descendants()
         if isinstance(parameter, Parameter)
     }

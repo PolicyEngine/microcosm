@@ -6965,8 +6965,8 @@ def _formula_owned_gate_adapter() -> PolicyEngineUSVariableMetadataIndex:
     """One import-free source metadata index for every gate call.
 
     The export gate needs variable ownership only. Parsing the installed
-    variable declarations avoids importing ``policyengine_us`` (which creates
-    a module-global tax-benefit system) or constructing a second adapter system.
+    variable declarations avoids importing ``policyengine_us``, which builds a
+    complete tax-benefit system when it is imported.
     """
     global _FORMULA_OWNED_GATE_ADAPTER
     if _FORMULA_OWNED_GATE_ADAPTER is None:
