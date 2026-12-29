@@ -608,9 +608,10 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    accepted `verify` stage is kept only while the checks modes and part
    files the run gives verification are the ones it was given: a run resumed
    with another promotion mode, or once its blocked preflights ran, verifies
-   the build again. Staging it again under the release stage's run is then
-   refused, and the stop names the command that stages it by hand under
-   another run ID. The run
+   the build again. The release stage's run already holds the build with
+   the first report, so the bundle is staged under its own run ID,
+   `<build>-v<verified_at>`, which the staging pages show as an entry of
+   its own, and the run goes on to the upload. The run
    ends with `ROUTE_A_DONE.json` (or `ROUTE_A_BLOCKED.json`), which records
    the verification report's verdict, the staged run, and whether the build
    was uploaded and made the release's current build. Exit 0: the build is

@@ -1218,11 +1218,14 @@ verify_command() {
 # The stage-bundle stage's command (microcosm-stage-release-build), and the
 # staged run it stages under, STAGED_RUN_ID: the release stage's telemetry
 # run, which its build record names (staging.run_id), so the staging pages
-# pair the bundle with that run; without one, the command's own run ID,
-# <build>-v<verified_at>.
+# pair the bundle with that run. Without one, or when that run already holds
+# this build with another verification report (the build was verified again
+# on a resumed run), the command's own run ID, <build>-v<verified_at>, with
+# no --run-id: the staging pages then show that bundle as an entry of its own.
 stage_bundle_command() {
   local -a run=()
-  STAGED_RUN_ID=$("$PY" - "$REL_OUT/build_record.json" <<'EOF'
+  local telemetry_run held
+  telemetry_run=$("$PY" - "$REL_OUT/build_record.json" <<'EOF'
 import json
 import sys
 
@@ -1231,14 +1234,24 @@ with open(sys.argv[1], encoding="utf-8") as handle:
 print((staging.get("run_id") if isinstance(staging, dict) else None) or "")
 EOF
 ) || fail "stage-bundle: cannot read the release stage's run from $REL_OUT/build_record.json"
-  if [ -n "$STAGED_RUN_ID" ]; then
-    run=(--run-id "$STAGED_RUN_ID")
-  else
+  STAGED_RUN_ID=
+  if [ -n "$telemetry_run" ]; then
+    held=$(staged_state "$telemetry_run") \
+      || fail "stage-bundle: cannot read what staged/$telemetry_run/ holds"
+    if [ "$held" != other_report ]; then
+      STAGED_RUN_ID=$telemetry_run
+      run=(--run-id "$telemetry_run")
+    fi
+  fi
+  if [ -z "$STAGED_RUN_ID" ]; then
     STAGED_RUN_ID=$("$PY" -c 'import sys
 from pathlib import Path
 from microcosm.build.build_folder_staging import default_staged_run_id
 print(default_staged_run_id(Path(sys.argv[1]), artifact_root=Path(sys.argv[2])))' "$REL_DIR" "$REL_OUT/artifacts") \
       || fail "stage-bundle: cannot tell the run ID $REL_DIR stages under"
+    if [ -n "$telemetry_run" ]; then
+      log "stage-bundle: staged/$telemetry_run/ holds this build with another verification report, so it is staged under its own run ID, $STAGED_RUN_ID"
+    fi
   fi
   STAGE_BUNDLE_ARGV=("$TOKEN_WRAPPER" "$AGENT_SECRET" "$W/.venv/bin/microcosm-stage-release-build"
     "$REL_DIR" --artifact-root "$REL_OUT/artifacts" ${run[@]+"${run[@]}"})
@@ -1269,6 +1282,21 @@ path = hf_hub_download(repo_id=repository, filename=RELEASES_RECORD_PATH, repo_t
 release = parse_releases_record(Path(path).read_bytes()).releases.get("microcosm-us-2024-national")
 listed = release is not None and build in release.builds
 print(int(listed), int(listed and release.current == build))
+EOF
+}
+
+# What staged/<run ID $1>/ in the release's staging repository holds,
+# compared with the verified $REL_DIR: absent, same_report (this folder's
+# report) or other_report (this build with another report). The staging
+# command reads the same staged manifest, with the same token, and refuses
+# to stage under a run that holds other_report.
+staged_state() {  # $1 = run ID
+  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "$REL_DIR" "$1" <<'EOF'
+import sys
+
+from microcosm.build.build_folder_staging import staged_report_state
+
+print(staged_report_state(sys.argv[1], run_id=sys.argv[2]))
 EOF
 }
 
@@ -2574,7 +2602,9 @@ fi
 # verify writes the build's verification report from every part's check
 # results and exits 1 when it fails, which the stage accepts: a failed report
 # is still staged, so its failure is on the staging pages. stage-bundle stages
-# the build folder with its report, unless ROUTE_A_STAGING=0. upload hands a
+# the build folder with its report, unless ROUTE_A_STAGING=0: under the
+# release stage's telemetry run, or under its own run ID once that run holds
+# the build with another report (a build verified again). upload hands a
 # build whose report's build group passed, as a release candidate's, to
 # microcosm-publish-release-build, which checks it with its release contract,
 # simulates a sample of it, uploads it and makes it the release's current
@@ -2679,11 +2709,18 @@ if [ "$ROUTE_A_STAGING" = 1 ]; then
     # The command waits up to three hours for the emitter to stage the
     # bundle (RESTAGE_WAIT_SECONDS), so the stage gets four.
     write_config stage-bundle 22 14400 14400 "$W" "$BUILD_ENV" -- "${STAGE_BUNDLE_ARGV[@]}"
-    # The command's own error names what to do, such as staging a build
-    # verified again under another --run-id, so the failure carries it.
+    # The command's own error names what to do, so the failure carries it.
     ( run_stage stage-bundle 0 ) \
       || fail "stage-bundle did not stage $REL_DIR: $(grep '^error:' "$RUN/stage-bundle-sup/run.log" 2>/dev/null | tail -1); log $RUN/stage-bundle-sup/run.log"
+    # The run it staged under, which a resumed run reads back instead of
+    # asking the staging repository again.
+    printf '%s\n' "$STAGED_RUN_ID" > "$RUN/stage-bundle-sup/STAGED_RUN_ID" \
+      || fail "stage-bundle: cannot record its run ID in $RUN/stage-bundle-sup/STAGED_RUN_ID"
+  elif [ -s "$RUN/stage-bundle-sup/STAGED_RUN_ID" ]; then
+    STAGED_RUN_ID=$(cat "$RUN/stage-bundle-sup/STAGED_RUN_ID")
   else
+    # Accepted before its run ID was recorded: what the staging repository
+    # holds names the run again.
     stage_bundle_command
   fi
   STAGED_TEXT="staged under run $STAGED_RUN_ID"
