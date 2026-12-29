@@ -1003,7 +1003,9 @@ def test_the_attainment_stage_gates_through_its_entry(
     monkeypatch.setattr(
         release,
         "load_asec_attainment_sources",
-        lambda years, paths: calls.append(sorted(years)) or "sources",
+        lambda years, paths, *, partner_pointer: (
+            calls.append((sorted(years), partner_pointer)) or "sources"
+        ),
     )
     monkeypatch.setattr(
         release,
@@ -1022,7 +1024,11 @@ def test_the_attainment_stage_gates_through_its_entry(
             failures=() if passed else ("stand-in failure.",),
         ),
     )
-    args = SimpleNamespace(cps_educational_attainment=True, attainment_asec_source=[])
+    args = SimpleNamespace(
+        cps_educational_attainment=True,
+        attainment_asec_source=[],
+        scf_education_debt_by_attainment=False,
+    )
     if passed:
         assert (
             release._cps_educational_attainment_stage_if_requested(
@@ -1037,7 +1043,7 @@ def test_the_attainment_stage_gates_through_its_entry(
             release._cps_educational_attainment_stage_if_requested(
                 frame, args=args, telemetry=None, receipt_path=None
             )
-    assert calls == [[2024, 2025]]
+    assert calls == [([2024, 2025], False)]
     outcome = check_run.outcome(_ATTAINMENT)
     expected = GateStatus.PASSED if passed else GateStatus.FAILED
     assert outcome is not None and outcome.status is expected
