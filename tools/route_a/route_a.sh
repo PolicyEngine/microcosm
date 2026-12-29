@@ -1419,7 +1419,7 @@ if [ "$MODE" = probe ]; then
 fi
 if [ "$CERTIFY_ONLY" = 1 ]; then
   log "inputs: not hashed again; the build at ${C:0:12} is accepted and neither certification nor the probe reads them"
-  [ "$MODE" = probe ] || log "release settings: certifying the accepted builds as they were made, without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
+  [ "$MODE" = probe ] || log "release settings: an accepted build that this run keeps is certified without comparing RELEASE_EXTRA_ARGS or the inputs with this run's; RELEASE_MUST_MATCH=1 compares both first"
 else
   verify_inputs
 fi

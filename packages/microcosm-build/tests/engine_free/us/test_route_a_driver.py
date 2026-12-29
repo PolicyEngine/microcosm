@@ -4955,8 +4955,11 @@ def test_a_release_this_start_neither_compared_nor_started_is_never_certified(
     if stage == "sparse-release":
         # The settings file named the refused run's settings, not this build's,
         # so a later run that compares only that file must build again.
+        # The fixture's stage has no result once the driver sets it aside.
+        assert not (run / "sparse-release.settings").exists()
         loose = _strict_run(tmp_path, base, env={**unseen, "RELEASE_MUST_MATCH": "0"})
-        assert _certified(loose, built=True) != older
+        assert "the sparse release builds again" in loose.stdout, loose.stderr
+        assert "CERTIFIES" not in loose.stdout
 
 
 @pytest.mark.parametrize("ended", ["failed", "refused admission"])
