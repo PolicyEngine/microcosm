@@ -648,6 +648,8 @@ _RECIPIENT_HOUSEHOLD_INCOME_COLUMNS: tuple[str, ...] = (
     "veterans_benefits",
     "workers_compensation",
     "disability_benefits",
+    "survivor_benefits",
+    "financial_assistance",
 )
 _RECIPIENT_INTEREST_DIVIDEND_COLUMNS = (
     "taxable_interest_income",

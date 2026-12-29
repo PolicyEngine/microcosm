@@ -671,6 +671,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # with a release's current build (2.1 · 5): they read written files and
         # never a build stage, so they treat no release population.
         "stored_builds.py",
+        # Survivor income by source and outside help (CPS): the
+        # eligibility_inputs stage's split, and the survey half's pensions and
+        # estate income after the tax-file copies are final. It resolves the
+        # survey half through support_copy_rank_series. Outside the registry.
+        "survivor_income.py",
         # Survey-to-survey backcast reader: reads one observed ASEC year per
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.
@@ -4343,10 +4348,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # module that compared the pool's verdicts with the shared checks'
         # went, and pool_checks.py, which gives the stages' results the
         # record names the pool's receipts use, came.
-        # 97 adds the SCF retirement reader, the joint donor draw and
-        # education_tuition.py, which places both education credits.
-        assert len(runtime_graph) == 97, (
-            f"{tool.name} must reach the pinned 97-module runtime graph; "
+        # 98 adds the SCF retirement reader, the joint donor draw,
+        # education_tuition.py, which places both education credits, and
+        # survivor_income.py, which eligibility_inputs.py reads.
+        assert len(runtime_graph) == 98, (
+            f"{tool.name} must reach the pinned 98-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

@@ -23,6 +23,10 @@ from microcosm.build.us_runtime.eligibility_inputs import _own_children_in_house
 from microcosm.build.us_runtime.puf_support import clone_us_frame_for_puf_support
 from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
 from microcosm.build.us_runtime.support_provenance import support_clone_index_column
+from microcosm.build.us_runtime.survivor_income import (
+    US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+    US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS,
+)
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
 
@@ -165,11 +169,15 @@ class TestManifestDeclaration:
     def test_stage_is_declared_with_its_output_columns(self) -> None:
         spec = us_eligibility_inputs_stage_spec()
         assert spec.stage == US_ELIGIBILITY_INPUTS_STAGE_NAME
-        assert tuple(spec.outputs) == US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS
+        assert tuple(spec.outputs) == (
+            *US_ELIGIBILITY_INPUTS_OUTPUT_COLUMNS,
+            *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+        )
         assert set(spec.nonnegative_outputs) == {
             "own_children_in_household",
             *US_ELIGIBILITY_INPUTS_PARENT_ID_COLUMNS,
             "veterans_benefits",
+            *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
         }
 
     def test_parent_ids_are_declared_outputs(self) -> None:
@@ -536,6 +544,68 @@ class TestGate:
         assert summary["full_time_college_student_share"] == pytest.approx(0.04)
         assert summary["parent_share"] == pytest.approx(0.20)
         assert summary["veterans_benefits_share"] == pytest.approx(0.02)
+
+    def test_a_frame_built_with_the_two_incomes_must_carry_both(self) -> None:
+        """A frame without their Census columns passes without them (the test
+        above); once one of those columns is there, a lost or empty input is a
+        defect of the build."""
+
+        rows = _plausible_rows()
+        for row in rows:
+            row.update(dict.fromkeys(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS, 0))
+        rows[30].update(FIN_VAL=3_000)
+        rows[31].update(SRVS_VAL=8_000, SUR_SC1=6, SUR_VAL1=8_000)
+        frame = with_us_eligibility_inputs(
+            _us_frame(rows), seed=0, time_period=TIME_PERIOD
+        )
+        gate = us_eligibility_inputs_signal_gate(frame)
+        assert gate.passed, gate.failures
+        person = frame.table("person")
+        for column in US_SURVIVOR_AND_ASSISTANCE_INPUTS:
+            assert gate.details["unique_counts"][column] == 2
+            lost = us_eligibility_inputs_signal_gate(
+                _replace_person(frame, person.drop(columns=[column]))
+            )
+            assert lost.failures == (f"person columns missing: {[column]}.",)
+            empty = us_eligibility_inputs_signal_gate(
+                _replace_person(frame, person.assign(**{column: 0.0}))
+            )
+            assert [line.split(":")[0] for line in empty.failures] == [column]
+
+    def test_a_small_sample_can_hold_nobody_with_survivor_income(self) -> None:
+        """Nobody told survivor income of codes 6, 7 or 10, so an input of zeros
+        is right. Without the Census columns, or with a value that isn't zero,
+        the check stops as before."""
+
+        rows = _plausible_rows()
+        for row in rows:
+            row.update(dict.fromkeys(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS, 0))
+        rows[30].update(FIN_VAL=3_000)
+        # A survivor's pension: survivor income, and none of it a benefit.
+        rows[31].update(SRVS_VAL=8_000, SUR_SC1=1, SUR_VAL1=8_000)
+        frame = with_us_eligibility_inputs(
+            _us_frame(rows), seed=0, time_period=TIME_PERIOD
+        )
+        person = frame.table("person")
+        assert person["survivor_benefits"].eq(0.0).all()
+        gate = us_eligibility_inputs_signal_gate(frame)
+        assert gate.passed, gate.failures
+        assert gate.details["unique_counts"]["survivor_benefits"] == 1
+
+        without_answers = person.drop(
+            columns=list(US_SURVIVOR_AND_ASSISTANCE_SOURCE_COLUMNS)
+        )
+        without_one = person.drop(columns=["SUR_SC2"])
+        for damaged in (
+            without_answers,
+            without_one,
+            person.assign(survivor_benefits=500.0),
+            person.assign(survivor_benefits=np.nan),
+        ):
+            gate = us_eligibility_inputs_signal_gate(_replace_person(frame, damaged))
+            assert [line.split(":")[0] for line in gate.failures] == [
+                "survivor_benefits"
+            ]
 
     def test_missing_columns_fail(self) -> None:
         gate = us_eligibility_inputs_signal_gate(_us_frame([{}]))

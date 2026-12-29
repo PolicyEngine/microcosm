@@ -2216,10 +2216,10 @@ class TestParityKnownGapRenameProjection:
         self,
     ) -> None:
         assert project_ecps_parity_known_gap_names(
-            ["would_claim_wic", "survivor_benefits"]
+            ["would_claim_wic", "takes_up_dc_ptc"]
         ) == {
             "takes_up_wic_if_eligible": "would_claim_wic",
-            "survivor_benefits": "survivor_benefits",
+            "takes_up_dc_ptc": "takes_up_dc_ptc",
         }
 
     @pytest.mark.parametrize(
@@ -2227,7 +2227,7 @@ class TestParityKnownGapRenameProjection:
         (
             _WIC_SPELLINGS,
             _WIC_SPELLINGS[::-1],
-            ("survivor_benefits", "survivor_benefits"),
+            ("takes_up_dc_ptc", "takes_up_dc_ptc"),
         ),
     )
     def test_projection_refuses_two_entries_for_one_live_layer(self, names) -> None:

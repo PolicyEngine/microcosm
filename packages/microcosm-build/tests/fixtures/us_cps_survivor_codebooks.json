@@ -1,0 +1,84 @@
+{
+ "source": "https://api.census.gov/data/<survey year>/cps/asec/mar/variables/<name>.json",
+ "retrieved": "2026-12-25",
+ "answers": {
+  "2024": {
+   "FIN_VAL": {
+    "sha256": "6af240a0bd80d13c8eefc5a712ca02402122b43f8ea854f637e2c824def16fe9",
+    "text": "{\n  \"name\": \"FIN_VAL\",\n  \"label\": \"Financial assistance income amount\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   },
+   "SRVS_VAL": {
+    "sha256": "68bf69700a0604d6479bb214bff2d62598a667862f7fc974949257ddbeeda0b3",
+    "text": "{\n  \"name\": \"SRVS_VAL\",\n  \"label\": \"Survivor's income, total amount - Person\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"0\": \"None or not in universe\"\n    },\n    \"range\": [\n      {\n        \"min\": \"1\",\n        \"max\": \"199998\",\n        \"description\": \"Range\"\n      }\n    ]\n  }\n}"
+   },
+   "SUR_SC1": {
+    "sha256": "0dc30d1ad1818b17a00d6efb5719256a92b44fd5be3c72fa58743001dbad5cf0",
+    "text": "{\n  \"name\": \"SUR_SC1\",\n  \"label\": \"Survivor income source 1\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"0\": \"none or niu\",\n      \"2\": \"Federal Government\",\n      \"6\": \"worker compensation survivor\",\n      \"9\": \"regular payments from annuities or paid-up life insurance\",\n      \"8\": \"Regular payments from estates or trusts\",\n      \"3\": \"US Military Retirement survivor pension\",\n      \"5\": \"US Railroad Retirement survivor pension\",\n      \"7\": \"black lung\",\n      \"1\": \"company or union survivor pension\",\n      \"10\": \"Other or don't know\",\n      \"4\": \"state or local gov't survivor pension\"\n    }\n  }\n}"
+   },
+   "SUR_SC2": {
+    "sha256": "c3aa5a4a5691fea202a179f9051dbbc0225187d63181df558429f7f07de2eaeb",
+    "text": "{\n  \"name\": \"SUR_SC2\",\n  \"label\": \"Survivor income source 2\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"9\": \"regular payments from annuities or paid-up life insurance\",\n      \"5\": \"US Railroad Retirement survivor pension\",\n      \"10\": \"Other or don't know\",\n      \"4\": \"state or local gov't survivor pension\",\n      \"8\": \"Regular payments from estates or trusts\",\n      \"6\": \"worker compensation survivor\",\n      \"1\": \"company or union survivor pension\",\n      \"0\": \"none or niu\",\n      \"3\": \"US Military Retirement survivor pension\",\n      \"2\": \"Federal Government\",\n      \"7\": \"black lung\"\n    }\n  }\n}"
+   },
+   "SUR_VAL1": {
+    "sha256": "8f5dcca22a549752d935c0b8438916f0d22f96a99de4c82e9378f94abe38f326",
+    "text": "{\n  \"name\": \"SUR_VAL1\",\n  \"label\": \"Survivor income amount from source 1\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   },
+   "SUR_VAL2": {
+    "sha256": "98aa391721045fc214127557acee74c39b03320a5cbdb929a7aa2c05113c1c72",
+    "text": "{\n  \"name\": \"SUR_VAL2\",\n  \"label\": \"Survivor income amount from source 2\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   }
+  },
+  "2025": {
+   "FIN_VAL": {
+    "sha256": "6af240a0bd80d13c8eefc5a712ca02402122b43f8ea854f637e2c824def16fe9",
+    "text": "{\n  \"name\": \"FIN_VAL\",\n  \"label\": \"Financial assistance income amount\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   },
+   "SRVS_VAL": {
+    "sha256": "68bf69700a0604d6479bb214bff2d62598a667862f7fc974949257ddbeeda0b3",
+    "text": "{\n  \"name\": \"SRVS_VAL\",\n  \"label\": \"Survivor's income, total amount - Person\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"0\": \"None or not in universe\"\n    },\n    \"range\": [\n      {\n        \"min\": \"1\",\n        \"max\": \"199998\",\n        \"description\": \"Range\"\n      }\n    ]\n  }\n}"
+   },
+   "SUR_SC1": {
+    "sha256": "0dc30d1ad1818b17a00d6efb5719256a92b44fd5be3c72fa58743001dbad5cf0",
+    "text": "{\n  \"name\": \"SUR_SC1\",\n  \"label\": \"Survivor income source 1\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"0\": \"none or niu\",\n      \"2\": \"Federal Government\",\n      \"6\": \"worker compensation survivor\",\n      \"9\": \"regular payments from annuities or paid-up life insurance\",\n      \"8\": \"Regular payments from estates or trusts\",\n      \"3\": \"US Military Retirement survivor pension\",\n      \"5\": \"US Railroad Retirement survivor pension\",\n      \"7\": \"black lung\",\n      \"1\": \"company or union survivor pension\",\n      \"10\": \"Other or don't know\",\n      \"4\": \"state or local gov't survivor pension\"\n    }\n  }\n}"
+   },
+   "SUR_SC2": {
+    "sha256": "c3aa5a4a5691fea202a179f9051dbbc0225187d63181df558429f7f07de2eaeb",
+    "text": "{\n  \"name\": \"SUR_SC2\",\n  \"label\": \"Survivor income source 2\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"9\": \"regular payments from annuities or paid-up life insurance\",\n      \"5\": \"US Railroad Retirement survivor pension\",\n      \"10\": \"Other or don't know\",\n      \"4\": \"state or local gov't survivor pension\",\n      \"8\": \"Regular payments from estates or trusts\",\n      \"6\": \"worker compensation survivor\",\n      \"1\": \"company or union survivor pension\",\n      \"0\": \"none or niu\",\n      \"3\": \"US Military Retirement survivor pension\",\n      \"2\": \"Federal Government\",\n      \"7\": \"black lung\"\n    }\n  }\n}"
+   },
+   "SUR_VAL1": {
+    "sha256": "8f5dcca22a549752d935c0b8438916f0d22f96a99de4c82e9378f94abe38f326",
+    "text": "{\n  \"name\": \"SUR_VAL1\",\n  \"label\": \"Survivor income amount from source 1\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   },
+   "SUR_VAL2": {
+    "sha256": "98aa391721045fc214127557acee74c39b03320a5cbdb929a7aa2c05113c1c72",
+    "text": "{\n  \"name\": \"SUR_VAL2\",\n  \"label\": \"Survivor income amount from source 2\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   }
+  },
+  "2026": {
+   "FIN_VAL": {
+    "sha256": "6af240a0bd80d13c8eefc5a712ca02402122b43f8ea854f637e2c824def16fe9",
+    "text": "{\n  \"name\": \"FIN_VAL\",\n  \"label\": \"Financial assistance income amount\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   },
+   "SRVS_VAL": {
+    "sha256": "68bf69700a0604d6479bb214bff2d62598a667862f7fc974949257ddbeeda0b3",
+    "text": "{\n  \"name\": \"SRVS_VAL\",\n  \"label\": \"Survivor's income, total amount - Person\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"0\": \"None or not in universe\"\n    },\n    \"range\": [\n      {\n        \"min\": \"1\",\n        \"max\": \"199998\",\n        \"description\": \"Range\"\n      }\n    ]\n  }\n}"
+   },
+   "SUR_SC1": {
+    "sha256": "0dc30d1ad1818b17a00d6efb5719256a92b44fd5be3c72fa58743001dbad5cf0",
+    "text": "{\n  \"name\": \"SUR_SC1\",\n  \"label\": \"Survivor income source 1\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"0\": \"none or niu\",\n      \"2\": \"Federal Government\",\n      \"6\": \"worker compensation survivor\",\n      \"9\": \"regular payments from annuities or paid-up life insurance\",\n      \"8\": \"Regular payments from estates or trusts\",\n      \"3\": \"US Military Retirement survivor pension\",\n      \"5\": \"US Railroad Retirement survivor pension\",\n      \"7\": \"black lung\",\n      \"1\": \"company or union survivor pension\",\n      \"10\": \"Other or don't know\",\n      \"4\": \"state or local gov't survivor pension\"\n    }\n  }\n}"
+   },
+   "SUR_SC2": {
+    "sha256": "c3aa5a4a5691fea202a179f9051dbbc0225187d63181df558429f7f07de2eaeb",
+    "text": "{\n  \"name\": \"SUR_SC2\",\n  \"label\": \"Survivor income source 2\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"item\": {\n      \"9\": \"regular payments from annuities or paid-up life insurance\",\n      \"5\": \"US Railroad Retirement survivor pension\",\n      \"10\": \"Other or don't know\",\n      \"4\": \"state or local gov't survivor pension\",\n      \"8\": \"Regular payments from estates or trusts\",\n      \"6\": \"worker compensation survivor\",\n      \"1\": \"company or union survivor pension\",\n      \"0\": \"none or niu\",\n      \"3\": \"US Military Retirement survivor pension\",\n      \"2\": \"Federal Government\",\n      \"7\": \"black lung\"\n    }\n  }\n}"
+   },
+   "SUR_VAL1": {
+    "sha256": "8f5dcca22a549752d935c0b8438916f0d22f96a99de4c82e9378f94abe38f326",
+    "text": "{\n  \"name\": \"SUR_VAL1\",\n  \"label\": \"Survivor income amount from source 1\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   },
+   "SUR_VAL2": {
+    "sha256": "98aa391721045fc214127557acee74c39b03320a5cbdb929a7aa2c05113c1c72",
+    "text": "{\n  \"name\": \"SUR_VAL2\",\n  \"label\": \"Survivor income amount from source 2\",\n  \"predicateType\": \"int\",\n  \"group\": \"N/A\",\n  \"limit\": 0,\n  \"suggested-weight\": \"MARSUPWT\",\n  \"values\": {\n    \"range\": [\n      {\n        \"min\": \"0\",\n        \"max\": \"999999\",\n        \"description\": \"0:999999\"\n      }\n    ]\n  }\n}"
+   }
+  }
+ }
+}

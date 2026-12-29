@@ -59,7 +59,8 @@ def install_stand_in_gates(
     The gates fail by the name of the function each calls
     (:func:`_stand_in_fails`), so the failing set does not depend on the check
     names. A failing refusal-style check raises its refusal instead of
-    returning.
+    returning. A function that reads an argument from the frame gives nothing,
+    because the frame is a stand-in too; the older registry's specs have none.
 
     Raises:
         ValueError: If two specs call one function but read its return value
@@ -109,6 +110,9 @@ def install_stand_in_gates(
                 return _value
 
         set_item(namespace, name, gate)
+        for reference in getattr(spec, "frame_arguments", {}).values():
+            reader, reader_name = _gate_namespace(tool, reference)
+            set_item(reader, reader_name, lambda _frame: None)
 
 
 def _artifact_keys(gates: Any, registry: Mapping[str, GateBinding]) -> set[str]:

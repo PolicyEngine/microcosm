@@ -61,7 +61,7 @@ import functools
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
@@ -95,7 +95,10 @@ from microcosm.build.us_runtime.medicare_take_up import (
 from microcosm.build.us_runtime.other_health_insurance import (
     US_OTHER_HEALTH_INSURANCE_NONCONSTANT_PERSON_COLUMNS,
 )
-from microcosm.build.us_runtime.parity_reference import load_ecps_parity_known_gaps
+from microcosm.build.us_runtime.parity_reference import (
+    ParityKnownGap,
+    load_ecps_parity_known_gaps,
+)
 from microcosm.build.us_runtime.prior_year_income import (
     US_PRIOR_YEAR_INCOME_PERSISTED_OUTPUT_COLUMNS,
 )
@@ -124,6 +127,12 @@ from microcosm.build.us_runtime.ssi_disability_criteria import (
     US_SSI_DISABILITY_CRITERIA_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.ssi_take_up import US_SSI_TAKE_UP_OUTPUT_COLUMNS
+from microcosm.build.us_runtime.survivor_income import (
+    US_FINANCIAL_ASSISTANCE_INPUT,
+    US_SURVIVOR_AND_ASSISTANCE_INPUTS,
+    us_financial_assistance_report,
+    us_inputs_older_files_lack,
+)
 from microcosm.build.us_runtime.voluntary_filing import (
     US_VOLUNTARY_FILING_OUTPUT_COLUMNS,
 )
@@ -158,6 +167,7 @@ __all__ = [
     "project_ecps_parity_known_gap_names",
     "resolve_list_parameter_edit",
     "resolve_probe_parameter_changes",
+    "us_ecps_parity_known_gaps_for",
     "us_release_input_coverage_gate",
     "us_release_input_coverage_required_columns",
     "us_release_input_coverage_reviewed_exclusions",
@@ -306,6 +316,9 @@ RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         *US_QBI_OUTPUT_COLUMNS,
         *US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
         *US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
+        # Required of every file built with their Census columns; a file built
+        # before them is graded without (us_inputs_older_files_lack).
+        *US_SURVIVOR_AND_ASSISTANCE_INPUTS,
     }
 )
 
@@ -1257,7 +1270,11 @@ def us_release_input_coverage_gate(
     fails the gate, and a reviewed exclusion whose column now carries signal is
     stale and fails too (#286 cannot-rot). Run on the calibrated export frame
     just before ``write_dataset``, it hard-fails the release like the export-mass
-    parity gate.
+    parity gate. A required column that the frame was built before is graded as
+    a reviewed exclusion, and the details give the reason under
+    ``built_before``. The details also put the file's financial assistance from
+    outside the household beside Census's published total, under
+    ``reported_only``; that comparison never moves the verdict.
 
     Args:
         frame: The export :class:`microcosm.frame.Frame`.
@@ -1268,17 +1285,52 @@ def us_release_input_coverage_gate(
         The ``"us_release_input_coverage"`` gate result.
     """
     manifest = manifest or load_release_input_coverage_manifest()
-    required = manifest.required_columns
-    reviewed = manifest.reviewed_exclusions
+    built_before = {
+        column: reason
+        for column, reason in us_inputs_older_files_lack(frame).items()
+        if column in manifest.required_columns
+    }
+    required = manifest.required_columns - built_before.keys()
+    reviewed = {**manifest.reviewed_exclusions, **built_before}
     present_values = _coverage_present_values(frame, required | set(reviewed))
     degenerate, no_observed = _degenerate_columns(present_values, engine)
-    return input_column_coverage_gate(
+    gate = input_column_coverage_gate(
         present_values.keys(),
         required_columns=required,
         degenerate_columns=degenerate,
         no_observed_columns=no_observed,
         reviewed_exclusions=reviewed,
         name="us_release_input_coverage",
+    )
+    details = dict(gate.details)
+    if built_before:
+        details["built_before"] = built_before
+    outside_help = us_financial_assistance_report(frame)
+    if outside_help is not None:
+        details["reported_only"] = {US_FINANCIAL_ASSISTANCE_INPUT: outside_help}
+    return replace(gate, details=details)
+
+
+def us_ecps_parity_known_gaps_for(frame: Any) -> tuple[ParityKnownGap, ...] | None:
+    """The eCPS parity gaps of a file older than some of its layers.
+
+    A file built before survivor income and financial assistance were fetched
+    can't populate either layer, so each is a known gap of that file, with the
+    reason, beside the register's. ``None`` for a file built since: the register
+    alone, which the gate loads itself.
+    """
+
+    older = us_inputs_older_files_lack(frame)
+    if not older:
+        return None
+    return (
+        *load_ecps_parity_known_gaps(),
+        *(
+            ParityKnownGap(
+                variable=column, reason=reason, issue="PolicyEngine/microcosm#38"
+            )
+            for column, reason in older.items()
+        ),
     )
 
 

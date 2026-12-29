@@ -19,6 +19,7 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
     SIPP_SNAP_FILL_PROPENSITY_SOURCE_COLUMNS,
     SNAP_FILL_ASSET_BAND_LABELS,
     SNAP_FILL_INCOME_BAND_EDGES,
+    SNAP_FILL_INCOME_BAND_LABELS,
     SNAP_FILL_INCOME_COLUMNS,
     SNAP_FILL_PERSON_INPUT_COLUMNS,
     SnapFillAssetOnlyPropensity,
@@ -1122,9 +1123,48 @@ def test_a_base_without_strike_benefits_counts_them_as_zero() -> None:
     np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(person)), [1])
 
 
+OUTSIDE_HELP_AND_SURVIVOR_INCOME = ["financial_assistance", "survivor_benefits"]
+
+
+@pytest.mark.parametrize("column", OUTSIDE_HELP_AND_SURVIVOR_INCOME)
+def test_outside_help_and_survivor_income_count_as_income(column) -> None:
+    """An adult living alone on 30,000 from family outside the home, or from
+    survivor income, isn't poor: 30,000 over 16,320, between 130% and 200%."""
+
+    person = _one_person(**{column: 30_000.0})
+    ratio = us_snap_unit_income_ratio(_frame(person))
+    np.testing.assert_allclose(ratio, [30_000 / 16_320])
+    band = np.searchsorted(SNAP_FILL_INCOME_BAND_EDGES[1:-1], ratio, side="right")
+    assert [SNAP_FILL_INCOME_BAND_LABELS[i] for i in band] == ["130_to_200"]
+    both = _one_person(
+        **dict.fromkeys(OUTSIDE_HELP_AND_SURVIVOR_INCOME, 4_080.0),
+        veterans_benefits=8_160.0,
+    )
+    np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(both)), [1])
+
+
+def test_a_base_from_before_outside_help_was_fetched_keeps_its_ratio() -> None:
+    person = _one_person(veterans_benefits=8_160.0)
+    older = person.drop(columns=OUTSIDE_HELP_AND_SURVIVOR_INCOME)
+    np.testing.assert_allclose(us_snap_unit_income_ratio(_frame(older)), [0.5])
+    assert set(us_snap_fill_income_columns(person)) - set(
+        us_snap_fill_income_columns(older)
+    ) == set(OUTSIDE_HELP_AND_SURVIVOR_INCOME)
+
+
+@pytest.mark.parametrize("column", OUTSIDE_HELP_AND_SURVIVOR_INCOME)
+def test_a_base_with_one_of_the_two_incomes_is_refused(column) -> None:
+    with pytest.raises(ValueError, match=rf"\['{column}'\]"):
+        us_snap_unit_income_ratio(_frame(_one_person().drop(columns=[column])))
+
+
 def test_only_the_older_base_groups_can_be_missing() -> None:
     columns = set(_one_person().columns)
-    optional = {*PUBLIC_PENSIONS, "strike_benefits"}
+    optional = {
+        *PUBLIC_PENSIONS,
+        "strike_benefits",
+        *OUTSIDE_HELP_AND_SURVIVOR_INCOME,
+    }
     needed = {*SNAP_FILL_PERSON_INPUT_COLUMNS, *SOCIAL_SECURITY_COMPONENTS}
     for column in sorted(needed - optional):
         with pytest.raises(ValueError, match=rf"\['{column}'\]"):

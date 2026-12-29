@@ -1868,6 +1868,28 @@ def test_first_receipt_definition_reproduces_the_oldest_adult_rule() -> None:
     assert recipients.features["own_children_in_household"].tolist() == [0.0, 0.0]
 
 
+@pytest.mark.parametrize("column", ["financial_assistance", "survivor_benefits"])
+def test_outside_help_and_survivor_income_are_household_income(column) -> None:
+    """Somebody who lives on 30,000 from family outside the home, or on survivor
+    income, has a household income of 30,000. A file built before the two inputs
+    has neither column and counts none."""
+
+    alone = [{"age": 40.0, column: 30_000.0}]
+    frame = _us_frame(pd.DataFrame.from_records(_household(alone)))
+    features = education_debt._recipients(frame).features
+    assert features["household_income"].tolist() == [30_000.0]
+    # It is no wage, interest or pension.
+    for other in (
+        "employment_income",
+        "interest_dividend_income",
+        "social_security_pension_income",
+    ):
+        assert features[other].tolist() == [0.0]
+    older = frame.replace_tables(person=frame.table("person").drop(columns=[column]))
+    features = education_debt._recipients(older).features
+    assert features["household_income"].tolist() == [0.0]
+
+
 def test_income_units_sum_the_declared_members() -> None:
     frame = _definition_frame()
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}

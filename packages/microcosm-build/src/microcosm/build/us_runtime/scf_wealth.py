@@ -1289,11 +1289,10 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
 #: these leaves, and ``farm_income`` is Schedule J averaging, so none is added.
 #: On ACS rows ``acs_self_employment_identity_gate`` requires all of ``SEMP``
 #: to sit on one Schedule C leaf and none on farm operations, so farm income is
-#: counted once on either spine. ASEC rows carry only Schedule C, F and rent:
-#: partnership, S-corp, SSTB, estate and farm-rent leaves come from PUF
-#: records, and ASEC survivor payments from estates and trusts (``SUR_SC1`` or
-#: ``SUR_SC2`` == 8, amounts ``SUR_VAL1`` and ``SUR_VAL2``) are not carried at
-#: all.
+#: counted once on either spine. ASEC rows carry only Schedule C, F and rent,
+#: and survivors' regular payments from estates and trusts (``SUR_SC`` code 8)
+#: in the estate leaf: partnership, S-corp, SSTB and farm-rent leaves come from
+#: PUF records.
 _RECIPIENT_BUSINESS_FARM_RENTAL_COLUMNS = (
     "self_employment_income_before_lsr",
     "sstb_self_employment_income_before_lsr",

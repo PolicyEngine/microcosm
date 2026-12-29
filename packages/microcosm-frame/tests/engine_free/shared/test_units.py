@@ -107,6 +107,27 @@ class TestTaxUnits:
         assert ids == [1, 2, 3, 4]
         assert bundle.table("tax_unit")["tax_unit_id"].tolist() == [1, 2, 3, 4]
 
+    @pytest.mark.parametrize("column", ["FIN_VAL", "SRVS_VAL"])
+    def test_outside_help_and_survivor_income_move_no_unit(
+        self, three_household_frame, column
+    ) -> None:
+        """Every ``*_VAL`` column is handed to microunit, whose list of income
+        items has neither. A dependent's own money of this kind, far above the
+        gross-income limit, leaves the units, roles and statuses as they were."""
+
+        frame = three_household_frame
+        plain = _assign(frame)
+        with_income = _assign(frame.assign(**{column: 60_000}))
+        assert column in _microunit_input_frame(frame.assign(**{column: 60_000}))
+        assert column not in _microunit_input_frame(frame)
+        pd.testing.assert_frame_equal(
+            with_income.person.drop(columns=[column]), plain.person
+        )
+        for entity in ("tax_unit", "spm_unit", "family", "marital_unit"):
+            pd.testing.assert_frame_equal(
+                with_income.table(entity), plain.table(entity)
+            )
+
 
 class TestSpmUnitsAndFamilies:
     def test_distinct_spm_ids_within_household_split(self, married_with_kids) -> None:
