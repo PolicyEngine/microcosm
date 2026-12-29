@@ -90,14 +90,18 @@ def _edge_cases() -> dict[str, tuple[str, dict, dict]]:
     """Per check: its entry, then figures just inside and just outside its
     threshold. The thresholds are us/checks.json's: 5% below SSA's count,
     1.25 times SOI's loss returns, 25% below SOI's tip returns, a sparse
-    selection, the per-record check's pass, and 77.9% of people aged 65 and
-    over receiving Social Security."""
+    selection, the per-record check's pass, and, without role marks, 77.9%
+    of people aged 65 and over receiving Social Security with no CPS reporter
+    erased."""
 
     roles_marked = {"build_wide": {}, "support_roles_marked": True}
 
-    def unmarked(share: float) -> dict:
+    def unmarked(share: float, erased: int = 0) -> dict:
         return {
-            "build_wide": {"share_aged_65_and_over_with_modelled_receipt": share},
+            "build_wide": {
+                "share_aged_65_and_over_with_modelled_receipt": share,
+                "erased_reporters": {"records": erased},
+            },
             "support_roles_marked": False,
         }
 
@@ -132,6 +136,11 @@ def _edge_cases() -> dict[str, tuple[str, dict, dict]]:
             unmarked(0.779),
             unmarked(0.7789),
         ),
+        "social_security_unmarked_erased": (
+            "us_local_donor_social_security",
+            unmarked(0.80),
+            unmarked(0.80, erased=1),
+        ),
     }
 
 
@@ -144,6 +153,7 @@ def _edge_cases() -> dict[str, tuple[str, dict, dict]]:
         "sparse_selection",
         "social_security_marked",
         "social_security_unmarked",
+        "social_security_unmarked_erased",
     ],
 )
 def test_each_check_decides_at_its_threshold(case) -> None:
@@ -653,3 +663,89 @@ def test_the_support_role_columns_come_from_the_provenance_module() -> None:
         "person_source_id",
         "person_spine_source_id",
     )
+
+
+def _unmarked_aged_reporters(*, kept: int, erased: int):
+    """A donor of ``kept + erased`` people aged 70, one to a household of
+    weight 1, who all report Social Security in the CPS (``SS_VAL``); only
+    the ``kept`` have a positive component. Its H5 marks no PUF-support row."""
+
+    from microcosm.build.us_runtime.donor_limitations import DonorBuild
+    from microcosm.build.us_runtime.social_security_erasure_check import (
+        US_SOCIAL_SECURITY_COMPONENTS,
+    )
+
+    people = kept + erased
+    household_ids = list(range(1, people + 1))
+    person = pd.DataFrame(
+        {
+            "person_household_id": household_ids,
+            "person_tax_unit_id": household_ids,
+            "age": [70] * people,
+            "SS_VAL": [12_000.0] * people,
+            **{
+                component: [0.0] * people for component in US_SOCIAL_SECURITY_COMPONENTS
+            },
+            "miscellaneous_income": [0.0] * people,
+            "tip_income": [0.0] * people,
+        }
+    )
+    person.loc[: kept - 1, US_SOCIAL_SECURITY_COMPONENTS[0]] = 12_000.0
+    household = pd.DataFrame(
+        {"household_id": household_ids, "household_weight": [1.0] * people}
+    )
+    return DonorBuild(
+        h5_sha256="0" * 64,
+        household=household,
+        person=person,
+        release_manifest=None,
+        build_manifest=None,
+        diagnostics=None,
+    )
+
+
+def test_an_unmarked_donor_with_an_erased_reporter_keeps_the_limitation() -> None:
+    """Vahid's example (microcosm#2420): 100 people aged 70 report Social
+    Security, 90 keep it and 10 have it erased. 90% receive it, above the
+    77.9% floor, but an erased reporter keeps the limitation, and its reason
+    gives the count."""
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        donor_limitation_figures,
+        soi_reference_counts,
+    )
+    from test_support.microcosm_build.us_donor_build import donor_outcomes
+
+    module = _module()
+    figures = donor_limitation_figures(
+        _unmarked_aged_reporters(kept=90, erased=10), soi_reference_counts(None)
+    )
+    measured = figures.figures["donor_social_security"]
+    assert measured["support_roles_marked"] is False
+    build_wide = measured["build_wide"]
+    assert build_wide["share_aged_65_and_over_with_modelled_receipt"] == 0.9
+    assert build_wide["erased_reporters"] == {"records": 10}
+
+    outcome = donor_outcomes(figures.artifacts())["us_local_donor_social_security"]
+
+    assert outcome.status.value == "failed"
+    assert outcome.result.details["compared"]["erased_reporters"] == 10
+    reason = module.donor_limitation_reason(_SOCIAL_SECURITY, outcome)
+    assert "10 of its 100 CPS reporters have no Social Security component" in reason
+    assert "90.0% of its weighted people aged 65 and over" in reason
+
+
+def test_an_unmarked_donor_without_an_erased_count_does_not_pass() -> None:
+    """Without role marks the check needs the count of erased reporters: a
+    share at the floor alone does not drop the limitation."""
+
+    figures = {
+        "build_wide": {"share_aged_65_and_over_with_modelled_receipt": 0.90},
+        "support_roles_marked": False,
+    }
+
+    verdict = grade_donor_entry(
+        "us_local_donor_social_security", {"donor_social_security": figures}
+    )
+
+    assert verdict.passed is False
