@@ -323,6 +323,13 @@ def test_stored_rows_compile_from_their_sparse_entries_with_the_dense_bytes(
             "toarray",
             lambda *args, **kwargs: pytest.fail("a stored row was densified"),
         )
+        patch.setattr(
+            artifacts._CompiledRow,
+            "__call__",
+            lambda *args, **kwargs: pytest.fail(
+                "a stored row was evaluated at full length"
+            ),
+        )
         compiled = build_constraint_matrix(frame, targets, "household")
 
     assert_same_problem_bytes(compiled, expected)
@@ -492,6 +499,42 @@ def test_stored_rows_that_repeat_a_column_compile_to_the_rows_scipy_densifies():
     full_rows = rows.toarray()
     for index, target in enumerate(stored):
         assert target.measure(frame).tobytes() == full_rows[index].tobytes()
+    assert_same_problem_bytes(
+        build_constraint_matrix(frame, stored, "household"),
+        problem_from_full_length_rows(full_rows, stored, frame),
+    )
+
+
+@pytest.mark.parametrize(
+    ("values", "value_type"),
+    [
+        ([1.0, 1e8, 1.0, -1e8, 2.0], np.float32),
+        ([1, 2**53, 1, 1, 2], np.int64),
+    ],
+)
+def test_stored_rows_of_another_value_type_sum_their_repeats_in_that_type(
+    values, value_type
+):
+    """A stored matrix of float32 or integer values that repeats a column
+    compiles to the rows SciPy densifies in that type, converted to float64."""
+    frame = households_frame()
+    rows = sparse.csr_array(
+        (
+            np.asarray(values, dtype=value_type),
+            np.array([0, 1, 1, 1, 2], dtype=np.int64),
+            np.array([0, 5], dtype=np.int64),
+        ),
+        shape=(1, len(HOUSEHOLD_IDS)),
+    )
+    stored = artifacts.compiled_row_targets(
+        [Target("repeats", "household", "money", value=1.0)],
+        rows,
+        entity="household",
+        entity_ids=HOUSEHOLD_IDS,
+    )
+    full_rows = rows.toarray().astype(np.float64)
+    (stored_target,) = stored
+    assert stored_target.measure(frame).tobytes() == full_rows[0].tobytes()
     assert_same_problem_bytes(
         build_constraint_matrix(frame, stored, "household"),
         problem_from_full_length_rows(full_rows, stored, frame),
