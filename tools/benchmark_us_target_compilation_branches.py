@@ -50,7 +50,7 @@ The script refuses to start while the one-minute load average is at or above
 ``--maximum-load-average`` (default 10), since other processes then take CPU
 time from the worker. While the worker runs, the script reads the one-minute
 load average every 10 seconds; ``--compare`` names each run whose readings
-reached its limit, and the work fields (households, batches, seed, target
+reached its limit, and the work fields (households, batches, seed, packages, target
 surface and spec counts) in which the two runs differ. It reads and writes nothing but the feed, its batch
 files in a new temporary directory, which it removes, and ``--output``.
 """
@@ -84,12 +84,14 @@ DEFAULT_TARGET_SURFACE = "national_state"
 #: How often the parent process reads the one-minute load average while the
 #: worker runs.
 LOAD_READING_SECONDS = 10.0
-#: The fields of a result that say what work a run measured; two runs compare
-#: only when they agree on every one.
+#: The fields of a result that say what work a run measured, and with which
+#: packages. ``compare`` names those in which two runs differ; its ratios
+#: measure one change only when it names none.
 WORK_FIELDS = (
     "batch_size",
     "batches",
     "households",
+    "packages",
     "seed",
     "target_specs",
     "target_specs_left_out",

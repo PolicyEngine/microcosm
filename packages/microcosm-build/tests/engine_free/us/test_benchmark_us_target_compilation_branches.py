@@ -70,8 +70,9 @@ def test_compare_gives_the_ratios_and_the_digests_that_differ(benchmark) -> None
 
 
 def test_compare_names_the_work_two_runs_differ_in(benchmark) -> None:
-    """Two runs compare only when they measured the same work: the same
-    households, batches and target specs."""
+    """The ratios of two runs measure one change only when the runs measured
+    the same work, so ``compare`` names the fields in which they differ: here
+    the households, batches and target specs."""
 
     compared = benchmark.compare(
         _result(),
