@@ -222,13 +222,14 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert not leftover.exists()
         assert _batch_directories(out, builder) == []
         if workers == 1:
-            # One worker builds the fake's baseline system when it starts,
-            # then each reform's rules once, while that reform's units follow.
+            # One worker reads variables from the fake engine's shared
+            # system and builds each reform's rules once, while that reform's
+            # units follow.
             (events,) = engine_log(log).values()
             systems = [
                 event["reform"] for event in events if event["event"] == "system"
             ]
-            assert systems == [None, "mock_credit", "eitc"]
+            assert systems == ["mock_credit", "eitc"]
             engines = [event for event in events if event["event"] == "engine"]
             assert [event["households"] for event in engines] == [
                 [household] for household in (1, 2, 3, 4, 5)

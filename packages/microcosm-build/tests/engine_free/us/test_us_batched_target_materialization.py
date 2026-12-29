@@ -211,12 +211,9 @@ def test_batched_base_engines_partition_the_pool_and_are_released(
         ledger.constructions
     )
     assert all(simulation.dataset is None for simulation in ledger.simulations)
-    # One metadata system plus one reform system for the family, never one
-    # per batch.
-    assert [system.reform for system in ledger.reform_systems] == [
-        None,
-        "mock_credit",
-    ]
+    # One reform system for the family, never one per batch. Variables are
+    # read from the fake engine's shared system, which builds no other.
+    assert [system.reform for system in ledger.reform_systems] == ["mock_credit"]
 
     assert compilation["target_materialization_batching"] == {
         "method": "household_position_batches",
@@ -577,8 +574,8 @@ def test_jct_reform_engines_get_the_family_system_alone(
     builder = _load_builder_module()
     _, _, _, _, ledger = _materialize(builder, monkeypatch, _nested_frame(), batch_size)
 
-    family_system = ledger.reform_systems[1]
-    assert family_system.reform == "mock_credit"
+    assert [system.reform for system in ledger.reform_systems] == ["mock_credit"]
+    (family_system,) = ledger.reform_systems
     reform_constructions = [
         entry for entry in ledger.constructions if entry["reform"] is not None
     ]
@@ -668,7 +665,7 @@ def test_jct_reform_refuses_moved_behavioral_responses_before_its_engines(
         )
     assert [entry for entry in ledger.constructions if entry["reform"]] == []
     assert ledger.behavioral_response_checks == [
-        (ledger.reform_systems[1], ledger.shared_baseline_system, builder.PERIOD)
+        (ledger.reform_systems[0], ledger.shared_baseline_system, builder.PERIOD)
     ]
     assert all(simulation.dataset is None for simulation in ledger.simulations)
 

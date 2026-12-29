@@ -116,10 +116,14 @@ class _FakeEngineLedger:
     def __init__(self) -> None:
         self.simulations: list[object] = []
         self.constructions: list[dict[str, object]] = []
+        # Every tax-benefit system built after the fake engine was installed.
         self.reform_systems: list[object] = []
-        # The fake engine's shared baseline system, which a JCT reform system's
-        # behavioral-response parameters are compared with.
-        self.shared_baseline_system = SimpleNamespace(name="shared baseline system")
+        # The fake engine's shared baseline system, which policyengine-us builds
+        # when it is imported (``Microsimulation.default_tax_benefit_system_instance``):
+        # the system target compilation reads variables from, and the one a JCT
+        # reform system's behavioral-response parameters are compared with.
+        # ``_install_fake_engine`` sets it.
+        self.shared_baseline_system: object = None
         self.behavioral_response_checks: list[tuple[object, object, int]] = []
 
 
@@ -204,9 +208,12 @@ def _install_fake_engine(
             name: FakeVariable(entity) for name, entity in _VARIABLE_ENTITIES.items()
         }
 
-        def __init__(self, reform=None) -> None:
+        def __init__(self, reform=None, *, built_on_import: bool = False) -> None:
             self.reform = reform
-            ledger.reform_systems.append(self)
+            if not built_on_import:
+                ledger.reform_systems.append(self)
+
+    ledger.shared_baseline_system = FakeSystem(built_on_import=True)
 
     class FakeMicrosimulation(_FakeHolders):
         default_tax_benefit_system = FakeSystem

@@ -13677,10 +13677,10 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     )
     datasets = []
     simulations = []
+    # Every system built after policyengine-us was imported.
     reform_systems = []
     formula_owned_assertions: list[int] = []
     behavioral_response_checks: list[tuple[object, object, int]] = []
-    shared_baseline_system = SimpleNamespace(name="shared baseline system")
 
     class FakeVariable:
         entity = SimpleNamespace(key="tax_unit")
@@ -13691,9 +13691,13 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
             "mock_credit": FakeVariable(),
         }
 
-        def __init__(self, reform=None):
+        def __init__(self, reform=None, *, built_on_import: bool = False):
             self.reform = reform
-            reform_systems.append(self)
+            if not built_on_import:
+                reform_systems.append(self)
+
+    # The current-law system policyengine-us builds when it is imported.
+    shared_baseline_system = FakeSystem(built_on_import=True)
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
@@ -13850,22 +13854,23 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     assert [dataset[3] for dataset in datasets] == [False, False, False, False]
     assert formula_owned_assertions == [2, 2]
     assert len(simulations) == 4
-    # microcosm#456: one reform system per target family (the metadata system
-    # plus one family system), shared by every batch simulation of the family
-    # — not one engine build per batch.
-    assert len(reform_systems) == 2
-    assert [system.reform is not None for system in reform_systems] == [False, True]
+    # microcosm#456: one reform system per target family, shared by every
+    # batch simulation of the family, not one engine build per batch.
+    # Variables are read from policyengine-us's own system, so no other
+    # system is built.
+    assert [system.reform is not None for system in reform_systems] == [True]
+    (family_system,) = reform_systems
     assert [simulation.tax_benefit_system for simulation in simulations] == [
         None,
         None,
-        reform_systems[1],
-        reform_systems[1],
+        family_system,
+        family_system,
     ]
     # Each reform batch engine gets the family system alone, not ``reform=``
     # as well, which would make policyengine-us clone that system per batch.
     assert [simulation.reform for simulation in simulations] == [None] * 4
     assert behavioral_response_checks == [
-        (reform_systems[1], shared_baseline_system, builder.PERIOD)
+        (family_system, shared_baseline_system, builder.PERIOD)
     ]
     # Each simulation was released (dataset reference severed), not merely
     # cache-invalidated.
@@ -13908,13 +13913,8 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     assert formula_owned_assertions == [2, 2, 2]
     assert len(simulations) == 6
     # The cache hit skips reform materialization entirely, so the second run
-    # adds only its metadata system — no new family system is built.
-    assert len(reform_systems) == 3
-    assert [system.reform is not None for system in reform_systems] == [
-        False,
-        True,
-        False,
-    ]
+    # builds no system at all.
+    assert reform_systems == [family_system]
     assert len(behavioral_response_checks) == 1
     assert [simulation.dataset for simulation in simulations] == [None] * 6
     assert [simulation.cache_invalidations for simulation in simulations] == [0] * 6
@@ -14448,6 +14448,7 @@ def test_soi_filtered_targets_keep_mortgage_and_broad_interest_distinct(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
+        default_tax_benefit_system_instance = FakeSystem()
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset
@@ -14697,6 +14698,7 @@ def test_soi_ctc_targets_materialize_nonrefundable_credit(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
+        default_tax_benefit_system_instance = FakeSystem()
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset
@@ -14874,6 +14876,7 @@ def test_soi_income_tax_after_credits_targets_materialize_line_22(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
+        default_tax_benefit_system_instance = FakeSystem()
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset
@@ -15098,6 +15101,7 @@ def test_population_age_targets_materialize_person_age_counts(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
+        default_tax_benefit_system_instance = FakeSystem()
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset
@@ -19388,9 +19392,8 @@ def _install_multi_reform_fakes(
 
     class FakeMicrosimulation:
         default_tax_benefit_system = FakeSystem
-        default_tax_benefit_system_instance = SimpleNamespace(
-            name="shared baseline system"
-        )
+        # The current-law system policyengine-us builds when it is imported.
+        default_tax_benefit_system_instance = FakeSystem()
 
         def __init__(self, *, dataset, reform=None, tax_benefit_system=None):
             self.dataset = dataset

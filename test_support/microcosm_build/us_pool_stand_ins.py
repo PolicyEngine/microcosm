@@ -880,6 +880,16 @@ def _no_engine(*_args, **_kwargs):
     raise AssertionError("A stand-in replaces every policyengine-us engine here.")
 
 
+class _StandInMicrosimulation:
+    """``policyengine_us.Microsimulation``: no simulation runs here, and its
+    current-law system is the fixture's engine inputs."""
+
+    default_tax_benefit_system_instance = StandInSystem()
+
+    def __init__(self, *_args, **_kwargs):
+        _no_engine()
+
+
 def install_policyengine_us(patch: pytest.MonkeyPatch) -> None:
     """Stand in for policyengine-us: its adapter, system and module."""
 
@@ -892,7 +902,8 @@ def install_policyengine_us(patch: pytest.MonkeyPatch) -> None:
         sys.modules,
         "policyengine_us",
         SimpleNamespace(
-            CountryTaxBenefitSystem=StandInSystem, Microsimulation=_no_engine
+            CountryTaxBenefitSystem=StandInSystem,
+            Microsimulation=_StandInMicrosimulation,
         ),
     )
 
