@@ -128,8 +128,8 @@ def _profile_text(donor, *, version=1, **choices) -> str:
     """The document as composition hands it to CREATE: canonical JSON text.
 
     Version 2 adds the school-enrollment choices, version 3 adds
-    ``zero_rent_in_rented_tenure=keep_zero`` and version 4 adds version 2's
-    and ``weeks_looking_not_asked=read_zero``; ``choices`` override any.
+    ``zero_rent_in_rented_tenure=keep_zero`` and versions 4 and 5 add version
+    2's and ``weeks_looking_not_asked=read_zero``; ``choices`` override any.
     """
     return canonical_json(
         {
@@ -139,8 +139,12 @@ def _profile_text(donor, *, version=1, **choices) -> str:
             "donor_sha256": donor_pin(donor)["sha256"],
             "choices": {
                 **CHOICES,
-                **(SCHOOL_CHOICES if version in (2, 4) else {}),
-                **({"weeks_looking_not_asked": "read_zero"} if version == 4 else {}),
+                **(SCHOOL_CHOICES if version in (2, 4, 5) else {}),
+                **(
+                    {"weeks_looking_not_asked": "read_zero"}
+                    if version in (4, 5)
+                    else {}
+                ),
                 **({RENT_ZERO: KEEP_ZERO} if version == 3 else {}),
                 **choices,
             },
@@ -840,6 +844,74 @@ def test_a_version_4_profile_adds_only_the_job_search_concepts_through_create(
     canonical_json(version4.receipt)
 
 
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_a_version_5_profile_adds_only_the_two_pension_concepts_through_create(
+    tmp_path, kernel
+):
+    def edit_tables(tables):
+        nz_baseline_module.add_job_search_columns(tables)
+        person = tables["person"]
+        person["age"] = [72, 68, 10, 45, 66, 12]
+        person["SS_VAL"] = [900, 400, 0, 300, 700, 50]
+        person["RESNSS1"] = [1, 3, 0, 2, 8, 6]
+        person["RESNSS2"] = [0, 0, 0, 0, 0, 0]
+
+    sources = write_population_sources(
+        tmp_path, edit_tables=edit_tables, time_period=2024
+    )
+    params = _params_for_kernel(kernel, sources)
+    version4, version5 = (
+        run_create(
+            kernel.ref,
+            {**params, "donor_profile": _profile_text(sources.donor, version=version)},
+            _paths(sources),
+        )
+        for version in (4, 5)
+    )
+    added = ["us_pension_record", "us_pension_rank"]
+    person = version5.frame.table("person")
+    assert "take_up_seed" in person
+    pd.testing.assert_frame_equal(
+        person.drop(columns=added), version4.frame.table("person"), check_exact=True
+    )
+    for entity in ENTITIES:
+        if entity != "person":
+            pd.testing.assert_frame_equal(
+                version5.frame.table(entity), version4.frame.table(entity)
+            )
+    by_age = person.set_index("age")
+    assert by_age["us_pension_record"].to_dict() == {
+        72: "retirement",
+        68: "survivor",
+        10: "none",
+        45: "none",
+        66: "no_reason",
+        12: "dependent",
+    }
+    # The two women of 65 to 69 share a group, at household weights 1 and 3. The
+    # man is alone in his, so he is in its middle.
+    assert by_age["us_pension_rank"].to_dict() == {
+        72: 0.5,
+        68: 0.125,
+        10: 0.0,
+        45: 0.0,
+        66: 0.625,
+        12: 0.0,
+    }
+    assert str(person["us_pension_rank"].dtype) == "float64"
+    assert person["us_pension_record"].dtype == person["legal_marital_status"].dtype
+    # The raw answers stay in the donor.
+    assert not {"SS_VAL", "RESNSS1", "RESNSS2"} & set(person)
+    record4, record5 = (
+        result.receipt["donor_profile"] for result in (version4, version5)
+    )
+    assert _without(record5, DECLARED_ONLY | set(added)) == _without(
+        record4, DECLARED_ONLY
+    )
+    assert record5["us_pension_rank"]["ranked_by_source_year"] == {"2024": 3}
+    canonical_json(version5.receipt)
+
+
 def test_a_profiled_create_runs_under_the_executor_with_declared_columns(tmp_path):
     sources = _sources(tmp_path / "sources")
     params = {**create_params(sources), "donor_profile": _profile_text(sources.donor)}
@@ -1066,7 +1138,7 @@ def test_a_malformed_profile_refuses_before_any_source_is_read(
     ("edit", "message"),
     [
         (lambda d: d.update(profile="populace-us-cps-asec-nz"), "Unknown donor"),
-        (lambda d: d.update(version=5), "Unknown donor profile"),
+        (lambda d: d.update(version=99), "Unknown donor profile"),
         (lambda d: d.update(format="microcosm.donor-profile/0"), "format"),
         (lambda d: d.update(country="nz"), "unknown field"),
         (lambda d: d["choices"].update(rent="x"), "declares no choice field"),
