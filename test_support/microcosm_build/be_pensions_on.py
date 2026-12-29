@@ -1,7 +1,7 @@
 """Belgium's pension step switched on, in memory only and on made-up facts.
 
-The pinned feed holds neither PensionStat's counts nor SFPD's bands by sex, so the
-package holds no active pension row and the step is off. ``turn_pensions_on`` starts
+The generator doesn't write the step's rows into the package yet, although the pinned
+feed holds their facts. So the step is off. ``turn_pensions_on`` starts
 from the job step switched on (``be_jobs_on``). It lets the generator write the 72 rate
 rows, and with ``amounts`` the 98 band rows too, from the facts below, marks them active
 in copies, and serves the copies to the builder. With ``unemployment`` it starts from
@@ -361,14 +361,10 @@ def pensions_on_documents(amounts=False, unemployment=False):
         listed["resolved_reads"] = [
             entry for entry in listed["resolved_reads"] if entry["name"] not in old
         ]
-        selection = documents.get("reference_selection") or builder.read(
-            "reference_selection"
-        )
-        exempt = selection["resources"]["precal_references"]
+        exempt = documents["reference_selection"]["resources"]["precal_references"]
         exempt["exempt"] = [
             entry for entry in exempt["exempt"] if entry["name"] not in old
         ]
-        documents["reference_selection"] = selection
         added += activate(
             generator.pension_band_references(inventory, REMOVED, STRETCH, TAIL)
         )

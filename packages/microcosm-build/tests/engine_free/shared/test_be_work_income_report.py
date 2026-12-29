@@ -31,7 +31,7 @@ COMPARED = {
 PUBLISHED = {
     "eurostat_d51a_c1_individual_income_tax": 75_791_100_000,
     "fpb_net_mixed_income": 39_834_000_000,
-    "onss_worker_personal_contributions": 21_671_032_608.14,
+    "onss_worker_personal_contributions": 21_567_379_042.37,
     "fpb_gross_wages_and_salaries": 240_536_000_000,
 }
 
@@ -741,6 +741,10 @@ def test_each_comparator_names_its_accounts_and_its_people():
     assert "a line of its own: EUR 1,333.3m in 2025" in contributions
     assert "special social security contribution is in neither figure" in contributions
     assert "we don't expect it" not in contributions
+    row = report.ROWS["onss_worker_personal_contributions"]
+    assert row["label"] == "worker contributions before the work bonus"
+    assert row["published_as"] == "ONSS declared contributions, 2025"
+    assert "pinned" not in contributions
     mixed = text("fpb_net_mixed_income")
     assert "From an equal 2024 base" in mixed
     assert "4.98% below the mixed-income-indexed one" in mixed
@@ -819,12 +823,7 @@ def test_each_run_makes_its_one_change(switch_on, run):
             assert after["description"].endswith(before["description"])
             before["description"] = after["description"]
         if run in _COMBINED:
-            assert before["allowed_value_operations"] == ["identity", "sum"]
-            before["allowed_value_operations"] = [
-                "identity",
-                "sum",
-                "linear_combination",
-            ]
+            assert "linear_combination" in after["allowed_value_operations"]
         if run == "q4_classes":
             labels = before["hierarchy"]["target_labels"]
             pay = "rsz_employed_workers_by_daily_wage_class"
@@ -863,11 +862,17 @@ def test_a_run_declares_the_operations_its_rows_use(switch_on, run):
     used = {
         row.get("value_operation", "identity")
         for row in references["target_references"]
+        if row["metadata"].get("precal_use") == builder.PAY_USE
     }
     assert used <= set(references["allowed_value_operations"])
     assert ("linear_combination" in used) == (run in _COMBINED)
-    # The packaged list stays restricted.
-    assert READ("precal_references")["allowed_value_operations"] == ["identity", "sum"]
+    # The packaged list holds what the unemployment step's rows add, and no more.
+    assert READ("precal_references")["allowed_value_operations"] == [
+        "identity",
+        "sum",
+        "scaled_by_ratio",
+        "linear_combination",
+    ]
 
 
 @pytest.mark.parametrize("run", _RUNS)

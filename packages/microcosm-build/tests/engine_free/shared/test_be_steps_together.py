@@ -147,12 +147,21 @@ def _a_pool_without_pensions(graph):
     rows[rows.index(_node(graph, POOL))] = plain
 
 
+def _a_pool_that_bars_no_pensioners(graph):
+    params = _node(graph, POOL)["params"]
+    pension = f'["column","{PENSION}"]'
+    params["declaration"] = params["declaration"].replace(
+        f'["eq",{pension},false]', f'["eq",{pension},{pension}]'
+    )
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
         (_pension_last, r"pool must run after \['be.pensions.receipt'\]"),
         (_unemployment_first, r"pool must run after \['be.pensions.receipt'\]"),
         (_a_pool_without_pensions, r"pool must .* differs in \['receives_legal_"),
+        (_a_pool_that_bars_no_pensioners, "unemployment nodes must match"),
     ],
 )
 def test_a_pool_that_misses_the_pension_is_refused(

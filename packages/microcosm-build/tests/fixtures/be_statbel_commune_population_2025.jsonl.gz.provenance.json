@@ -4,9 +4,9 @@
   "use": "test_be_geography.py compiles Belgium's 565 atomic_geography_support precal rows from these facts, builds the support from be/transport_atomic_geography_support.json, runs assignment, derivation and the gate, and checks region sums against the NUTS1 facts.",
   "source": {
     "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json)",
-    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+    "chronicle_source_commit": "49ebaf3377e2f35eae2c44c661949a1bf022c2af",
+    "facts_sha256": "0112ade95951bbb56351dae974a17b80b625087fd7d6a7bd974ede2055d17aa8",
+    "manifest_sha256": "dfb8a9c4b3e0c0e3189a2ce2aa0d0e9d7cd00be49bfe98ec422291689c243876"
   },
   "selection": "The artifact's consumer_facts.jsonl lines whose layout.record_set_id is statbel.population_structure.cy2025.people.by_commune_nis2025.total (565 lines, record_set commune_total) or statbel.population_structure.cy2025.people.by_nuts1_age_sex (18 lines, record_set nuts1_age_sex), copied byte for byte in artifact order (the two sets interleave) and gzipped at level 9 with mtime 0 and no file name.",
   "record_sets": [
@@ -16,4088 +16,4088 @@
   "line_sha256": "Each lines entry's sha256 is of that line's bytes without its trailing newline.",
   "lines": [
     {
-      "artifact_line": 83122,
+      "artifact_line": 87909,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE1",
       "value": 137223,
-      "sha256": "051a2cb8faf7670ab339cb3ef60821566c70029828750fd6016ae8a163934c15"
+      "sha256": "96501239471e135cb4bae5050de6e5689f58b40762527689bb9e07a77b391635"
     },
     {
-      "artifact_line": 83123,
+      "artifact_line": 87910,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE1",
       "value": 409193,
-      "sha256": "539257ee64d5e94f1a91b05b8797bc46e756a3b1c70a4c5e3d7b36f32c142dc8"
+      "sha256": "65010f3199b2efe69e04979b7efe53a751a43dd67a55e97e2180865b710c251c"
     },
     {
-      "artifact_line": 83124,
+      "artifact_line": 87911,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE1",
       "value": 68929,
-      "sha256": "a75be97de7686a512dfd23d64df7bc2fc474e6c60d96fe44ecfcea0ba222373d"
+      "sha256": "560d353f2ce81edb28be5ae216a8136bba4890e55e21fd7cc09495aea2e9317f"
     },
     {
-      "artifact_line": 83125,
+      "artifact_line": 87912,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE1",
       "value": 131517,
-      "sha256": "5ab75820c1e4cab905175b84d2b09575af1d64384b11a760a4ae51bb928e65a2"
+      "sha256": "7bc6e60f5253cac0af4d0aec486bd08231f2da4f0e36fa32f1f6915fc0f06cae"
     },
     {
-      "artifact_line": 83126,
+      "artifact_line": 87913,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE1",
       "value": 412811,
-      "sha256": "66d2c7e439c5423b15644dc1e0e37a5dd96335ea71af0fbc5e81774eff4b34c6"
+      "sha256": "56b521e41cf96e723416f9ba5936950adb05526fa8f0ece2d3f1d647287d8927"
     },
     {
-      "artifact_line": 83127,
+      "artifact_line": 87914,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE1",
       "value": 96122,
-      "sha256": "2217852e9c3aff202c904b9290f7d4433b11d2f7cb755161369f03dce9b87b37"
+      "sha256": "fdb39b62d5e99cc50575070440ca842685afdfd34eac3cd6bb70bddb1fbbe43d"
     },
     {
-      "artifact_line": 83128,
+      "artifact_line": 87915,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE2",
       "value": 673449,
-      "sha256": "c83b8c20b411b977b921b5cd88d80c17e07d8d5640f91babd84311a39316fda7"
+      "sha256": "e238994c9e8309670a34ab075a03b5d04504c27188f0d20b5720450ff9f15edf"
     },
     {
-      "artifact_line": 83129,
+      "artifact_line": 87916,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE2",
       "value": 2042553,
-      "sha256": "1f857f5723a07be60d55b02cda2db1505153c3c6dca248164130fcc02047df2e"
+      "sha256": "70612166929c2cd141ddab248bad1a5dc3e0f307a663b1664711d6e81fbc342b"
     },
     {
-      "artifact_line": 83130,
+      "artifact_line": 87917,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE2",
       "value": 683817,
-      "sha256": "4a72fe227228c5b185a190c84522dbe4d6fc3146fc1c8ee257f6397d509811d0"
+      "sha256": "e4fb830e82df14c3585c80bb144549fe181514fa37e3aa9d677b1e51ee99e93f"
     },
     {
-      "artifact_line": 83131,
+      "artifact_line": 87918,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE2",
       "value": 642319,
-      "sha256": "fc3abe072b6fe08ca196b61cefc15e635aee696fdff47dc7b40f340a49eb063c"
+      "sha256": "ac34c167f4979fa00ae7e7c7f9ec48a5035cce6de8d7bad5f4d5af16eda2a6e7"
     },
     {
-      "artifact_line": 83132,
+      "artifact_line": 87919,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE2",
       "value": 2014794,
-      "sha256": "421290879cee5a89c1e8adc50c245557ee74041f9b19e090847f2ff510c0929d"
+      "sha256": "b39d92d452c54dbea92ad7f9e3d6bfac6ebfbfa6f70bed8f1b4c3860ae69c787"
     },
     {
-      "artifact_line": 83133,
+      "artifact_line": 87920,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE2",
       "value": 807834,
-      "sha256": "d56fb17d2a05a65cf67b485e9b2831a69c5924aa15b189acf5b79aff433b5f23"
+      "sha256": "3d1b8112382ebc2837945f1d28aa4d99ae3ea4c0e3001680eb00e09d0983e4c0"
     },
     {
-      "artifact_line": 83134,
+      "artifact_line": 87921,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE3",
       "value": 376599,
-      "sha256": "18df89b4dfcc9346e129a199a2251f37f92c47907f51a3fd89e4425bb4341595"
+      "sha256": "6b5a68809946925b47cbdfe384a63b346a6180d3415547f2b2883bacb06c3546"
     },
     {
-      "artifact_line": 83135,
+      "artifact_line": 87922,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE3",
       "value": 1111407,
-      "sha256": "ecf875d2554201504afe9c6d4b8d39ed1f3b2a67cb7d1a05792d076d643b22d0"
+      "sha256": "352d6402ea67027458250c643774e3a3d02ac76a9bc0c7bc894d61121fc4803e"
     },
     {
-      "artifact_line": 83136,
+      "artifact_line": 87923,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE3",
       "value": 326852,
-      "sha256": "0ba577341050c0792c4e032f3b94ce53d7fb3329000fc9e7671a39ef2056ce0f"
+      "sha256": "57f638a75a1ffa8105015b34fd49d921eb99691c93ccde1fd4cd31438115f718"
     },
     {
-      "artifact_line": 83137,
+      "artifact_line": 87924,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE3",
       "value": 359663,
-      "sha256": "7d838daca5706187b343a495baf5296fbab7ac28485bf1128e4bdaca2d0a70c2"
+      "sha256": "c32b88b0089f89ef27a3daa95a305f9fccb60929943943cdb48694b2a5963275"
     },
     {
-      "artifact_line": 83138,
+      "artifact_line": 87925,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE3",
       "value": 1108708,
-      "sha256": "343d212f59af4d4ec67c67e2a0711fc49bda6e47a2190feb5331aa550743e60c"
+      "sha256": "4831e8c38c0513292b1531262df591a57fe084e374005d7a883aa1d71baa805e"
     },
     {
-      "artifact_line": 83139,
+      "artifact_line": 87926,
       "record_set": "nuts1_age_sex",
       "geography_id": "BE3",
       "value": 421761,
-      "sha256": "8d5ba2cfab74686fd5154bf723a2303d59ab148731ace65eb19bac711f431769"
+      "sha256": "7ad068804749a5ad133fce99636efb67bbdf30726280af595c4428dbf29c0103"
     },
     {
-      "artifact_line": 83158,
+      "artifact_line": 87981,
       "record_set": "commune_total",
       "geography_id": "11001",
       "value": 15093,
-      "sha256": "2108f5cee601f2ba54bd8b1dae2d1f08217df0bbf7f90753cbefbcfd35120146"
+      "sha256": "baf7f6fef3ad73f3afc52a4deca063aa50b38af922e2b80b4227124f88e05e01"
     },
     {
-      "artifact_line": 83159,
+      "artifact_line": 87982,
       "record_set": "commune_total",
       "geography_id": "11002",
       "value": 562002,
-      "sha256": "b3e888a4d3ff61b7886022522df0bc57a20a01577df2726ba2116ebe52919a2b"
+      "sha256": "cc27858ddf42e667dda2a0fa2bed156ba4019ac0edb59d81190330e4796b4097"
     },
     {
-      "artifact_line": 83160,
+      "artifact_line": 87983,
       "record_set": "commune_total",
       "geography_id": "11004",
       "value": 14084,
-      "sha256": "77f02405a583377217d4e605dd0307677d2d25a55ff577b61c7a854761311b62"
+      "sha256": "1a7e960a64be684defbe06f0bb54fd7eb51753e5ccc88df0cf7ff4c4f7b65452"
     },
     {
-      "artifact_line": 83161,
+      "artifact_line": 87984,
       "record_set": "commune_total",
       "geography_id": "11005",
       "value": 19699,
-      "sha256": "4504bb1a3a72c3af5d2efb4306d53015e2d6d21a27442401cabceee6704cca3e"
+      "sha256": "0549d8a5d1f49463a4e7ca61fa84377f548f3a78e013c86f407d050c64acd642"
     },
     {
-      "artifact_line": 83162,
+      "artifact_line": 87985,
       "record_set": "commune_total",
       "geography_id": "11008",
       "value": 38416,
-      "sha256": "b1bc50eff0669f09924ef980b502f5cbbaa0cacb703e188af2cb76e3951639da"
+      "sha256": "d0da9935e1a78d47874950c761260981a9509dea558dc53a552790f2246d3174"
     },
     {
-      "artifact_line": 83163,
+      "artifact_line": 87986,
       "record_set": "commune_total",
       "geography_id": "11009",
       "value": 30664,
-      "sha256": "bbb9ad151b569cda925d1a59a4f24fb75e855946fc2a217130831a2c114740b5"
+      "sha256": "f7465145cbc66f296724820099d35331d301ccab35d8ee673698e03e2515716f"
     },
     {
-      "artifact_line": 83164,
+      "artifact_line": 87987,
       "record_set": "commune_total",
       "geography_id": "11013",
       "value": 23502,
-      "sha256": "394e4bff79cbfc5aeb7956fd262be7ce5ac79f97b17538e853156c80c92a47a4"
+      "sha256": "7bf15337b78f85b7ca2d4b0fb7a1957557a8ddfb2b199bff9261138dd194dfd0"
     },
     {
-      "artifact_line": 83165,
+      "artifact_line": 87988,
       "record_set": "commune_total",
       "geography_id": "11016",
       "value": 19606,
-      "sha256": "8a9523248130384f14601928b01743e301d03e10f1dd0c155ef7c2d6f5eb34d7"
+      "sha256": "ed4f142360916aace38b790aae363c293bd4f0149ea7b7092ee4aacbd252868e"
     },
     {
-      "artifact_line": 83166,
+      "artifact_line": 87989,
       "record_set": "commune_total",
       "geography_id": "11018",
       "value": 12428,
-      "sha256": "ac65253cbb00d344cc517ebd6b58452ab2568134be81b638a09a8bfd996dd796"
+      "sha256": "991281f4e0ae8ebcd960b05f2dbd1e5a64a21c225c7b0aaabd939a0c5172db86"
     },
     {
-      "artifact_line": 83167,
+      "artifact_line": 87990,
       "record_set": "commune_total",
       "geography_id": "11021",
       "value": 8366,
-      "sha256": "598668ad60540f752da6d5ed8088fcf7a2f2b265e3bba74b718756fd0670b413"
+      "sha256": "ebfb6b72e24c9151a6acb3bbdea0176e4fea3fe4241aff58e9d461436b307812"
     },
     {
-      "artifact_line": 83168,
+      "artifact_line": 87991,
       "record_set": "commune_total",
       "geography_id": "11022",
       "value": 19712,
-      "sha256": "9cd58c19bce4b077c3170ed06338aa8160e71c6fcf9dff24a3210fafb36c8613"
+      "sha256": "f2a0d0f62612f31dc4e04d91a09e533f674b16265e0324a9b98bb7f41ae6524d"
     },
     {
-      "artifact_line": 83169,
+      "artifact_line": 87992,
       "record_set": "commune_total",
       "geography_id": "11023",
       "value": 27976,
-      "sha256": "4005211f0397fab45e2585968e26ac32a34b1d07ea0607b2081763cae0314a94"
+      "sha256": "674f8a217cff0c6bea30079321ccbb851836ac232e6c7d6e4a17ab9bf5f92397"
     },
     {
-      "artifact_line": 83170,
+      "artifact_line": 87993,
       "record_set": "commune_total",
       "geography_id": "11024",
       "value": 21801,
-      "sha256": "ee8deabac58487f74578983969974f466e499f5a12ccf95bd58bdd45d48cc82a"
+      "sha256": "a962d9c215861afade18b164e47d582050f5ddf99fe759ac2d713669e24cbaea"
     },
     {
-      "artifact_line": 83171,
+      "artifact_line": 87994,
       "record_set": "commune_total",
       "geography_id": "11025",
       "value": 8499,
-      "sha256": "f97ae884a9a4ba7f68620b80edc4ed40a95f8a17a3cd6bf94a0c05821380f3c3"
+      "sha256": "665aa1c9b78f9cd14b33166d1f3b844abe3e5d5e2de6ea1b0f5c7de94ce657a8"
     },
     {
-      "artifact_line": 83172,
+      "artifact_line": 87995,
       "record_set": "commune_total",
       "geography_id": "11029",
       "value": 26736,
-      "sha256": "82378c5f21f81f3a2d2f097c0746b1869ae05c97d84b96964bbcb97b01361a13"
+      "sha256": "396004d851c63e6ac49b818842107aae384bd264d1a0c02dca74a16ac07a55e3"
     },
     {
-      "artifact_line": 83173,
+      "artifact_line": 87996,
       "record_set": "commune_total",
       "geography_id": "11030",
       "value": 11032,
-      "sha256": "ea5f594a0db8a11b33be565d20826f9b4a84883d3093e28346086eb92a5fcca7"
+      "sha256": "439e48112b29d2e10dfe253e67cbd870fe730957504f59ac1d386a88801ba216"
     },
     {
-      "artifact_line": 83174,
+      "artifact_line": 87997,
       "record_set": "commune_total",
       "geography_id": "11035",
       "value": 19755,
-      "sha256": "a2662f4b99797a74c18fc63c071f2ae53d9fc6753a1b3de58fa47f32df524b1a"
+      "sha256": "88644241c116cef8dd590e957db548b441e5b966f97869913eae76ddeb5bf419"
     },
     {
-      "artifact_line": 83175,
+      "artifact_line": 87998,
       "record_set": "commune_total",
       "geography_id": "11037",
       "value": 15692,
-      "sha256": "55a2131c42b09c4bce03e82e61d51d64026dd8c9b6d6a38273daf0d82ff8ef93"
+      "sha256": "5ee32b51961e0c180fe7f37b6d78e0fdb1b2c90405dadcfff2ee81009570a0d0"
     },
     {
-      "artifact_line": 83176,
+      "artifact_line": 87999,
       "record_set": "commune_total",
       "geography_id": "11038",
       "value": 8682,
-      "sha256": "4067593f6d9475499d42d32d1ee7a0ca5c101542fcd91e41dc0110e41a445959"
+      "sha256": "d0293de5de6b8e1ebe1aad7b427eb509839aa3ee61c56cf29a6527bf944571ea"
     },
     {
-      "artifact_line": 83177,
+      "artifact_line": 88000,
       "record_set": "commune_total",
       "geography_id": "11039",
       "value": 20508,
-      "sha256": "9c23a98f5f276c6c63361ea93189bb89807560ec262893c4fbac91a7941a1b22"
+      "sha256": "cfe4b88f494f78f5696f7b84fd912a47dc12688f0b9c97a7e8d4ef5af1a49e16"
     },
     {
-      "artifact_line": 83178,
+      "artifact_line": 88001,
       "record_set": "commune_total",
       "geography_id": "11040",
       "value": 34926,
-      "sha256": "4a69bc54b51173d0692b446355d36e77d7b3f7e48303231616e074c3501dd141"
+      "sha256": "e36d04455ea4dcb6f18819482269b165c893e180750358b0359fee7d12e4dba7"
     },
     {
-      "artifact_line": 83179,
+      "artifact_line": 88002,
       "record_set": "commune_total",
       "geography_id": "11044",
       "value": 18970,
-      "sha256": "9304e9869156200b79ecfaa3894ef967458c8ead9a51042dc8105dbef17dd99e"
+      "sha256": "7800624b362068c05bb5eaf7d6ee4495f2ba029e16840cb8e2b182b75d959677"
     },
     {
-      "artifact_line": 83180,
+      "artifact_line": 88003,
       "record_set": "commune_total",
       "geography_id": "11050",
       "value": 10650,
-      "sha256": "829e0a987973fe119a7984bf9149c16974b389e037cc2840528e6d7a89f0d03d"
+      "sha256": "07ed13630b1174bf456e92942fea86f3f72f6af7afde7b745003ea126d728ce0"
     },
     {
-      "artifact_line": 83181,
+      "artifact_line": 88004,
       "record_set": "commune_total",
       "geography_id": "11052",
       "value": 13564,
-      "sha256": "7df462fb05472ffcd337d1bae23ed03f2860f5e5371dbdb949e9cddfa76eb3b7"
+      "sha256": "dc77ac93acefb192dee87c0668566c23ea371f5bb619c875b1821b71da6d0cbe"
     },
     {
-      "artifact_line": 83182,
+      "artifact_line": 88005,
       "record_set": "commune_total",
       "geography_id": "11053",
       "value": 21941,
-      "sha256": "e99b7bfe0f3a119af3067d7dd2cd14d37c39a7c9e2a7f934789153829f0580f7"
+      "sha256": "59d1b026db7bb0292c903990ac21d1af367ccfe6901524343d1df7919ff1c4a9"
     },
     {
-      "artifact_line": 83183,
+      "artifact_line": 88006,
       "record_set": "commune_total",
       "geography_id": "11054",
       "value": 13423,
-      "sha256": "b34578d6496f81897be51e9974c8527adbb5acf92a3434e206af00e0804474f6"
+      "sha256": "291dd985ac1d75d1bf90f15c0ed05fcb968a9489b0ba361760214d895d958b9c"
     },
     {
-      "artifact_line": 83184,
+      "artifact_line": 88007,
       "record_set": "commune_total",
       "geography_id": "11055",
       "value": 22770,
-      "sha256": "68c1c9f1f2bda636fbb6125bc8b4bec283f8ee546533db4b4102929f41e2d396"
+      "sha256": "c0749b2a8b4e4cb823e0f628861ac07ea652e9688b21c0fd19ffc739e11682da"
     },
     {
-      "artifact_line": 83185,
+      "artifact_line": 88008,
       "record_set": "commune_total",
       "geography_id": "11057",
       "value": 16248,
-      "sha256": "03de599c7170529bbc0f7d033f12ad69199ce3a417ec4d8712911d3070d91327"
+      "sha256": "8387c2513590321ffdc1a0ba4da5550735adc7e3f313a76cc32729e3090dcdb8"
     },
     {
-      "artifact_line": 83186,
+      "artifact_line": 88009,
       "record_set": "commune_total",
       "geography_id": "12002",
       "value": 12115,
-      "sha256": "067497e4da4d9d9c2d5fa08511e8d462cba1b7a7c1016c26d579ef0ba0354fc3"
+      "sha256": "bc4e35ed4e1867a7650c5e0825f63152e068cdc49291f011616ac42e291ac74b"
     },
     {
-      "artifact_line": 83187,
+      "artifact_line": 88010,
       "record_set": "commune_total",
       "geography_id": "12005",
       "value": 15641,
-      "sha256": "0bf7da46722625f6c57a1bc9c7f3a42587af654a623e22a18c3b8b0a88c84dfc"
+      "sha256": "eb990dd54fa8ba7ee8cf5b8c5ba8e65cf2a9b1e418adbb1bc6100011a0db3cab"
     },
     {
-      "artifact_line": 83188,
+      "artifact_line": 88011,
       "record_set": "commune_total",
       "geography_id": "12007",
       "value": 22232,
-      "sha256": "811749b0324493194cea20513c4d1d15705a9a15454d275ab902f9f08c88bf97"
+      "sha256": "2170348c44de08072572bdf57db9501f94ee80cf43f888a677adcbe12c09a655"
     },
     {
-      "artifact_line": 83189,
+      "artifact_line": 88012,
       "record_set": "commune_total",
       "geography_id": "12009",
       "value": 18100,
-      "sha256": "a65e146b6a363d59728a8363fa2d147752ac5dedc53519335c9081c78ce298fb"
+      "sha256": "0ba730b47df6ebeea6baf1512847b41c098eadb2acdb8efcebea275be630bc8a"
     },
     {
-      "artifact_line": 83190,
+      "artifact_line": 88013,
       "record_set": "commune_total",
       "geography_id": "12014",
       "value": 44723,
-      "sha256": "0ec0cea3331942c08980f4d43c0571bef5803fcf3a49f7dd42240ae790e4c83c"
+      "sha256": "2e6eb0d3a46b90c0869f79e293554ee12a8c3b0d97e73f91a9ae0535d65e4038"
     },
     {
-      "artifact_line": 83191,
+      "artifact_line": 88014,
       "record_set": "commune_total",
       "geography_id": "12021",
       "value": 38517,
-      "sha256": "4927a7828a08de5a22071f951086269f440862459f6b2e090a53e13337ba4b5d"
+      "sha256": "31182df62495e494a2479b17232dadd2bfbeefde00a17b782d9c830e847b97ab"
     },
     {
-      "artifact_line": 83192,
+      "artifact_line": 88015,
       "record_set": "commune_total",
       "geography_id": "12025",
       "value": 89655,
-      "sha256": "01d68ec5c8e0aae313bc1f920706cdc8cd29662ef2cb0e54caf8fc2ab2520786"
+      "sha256": "57aa003c21b0aa05d5bf6e9442d4133cfbc8fca34bbd5a2c7d0f812114f548ae"
     },
     {
-      "artifact_line": 83193,
+      "artifact_line": 88016,
       "record_set": "commune_total",
       "geography_id": "12026",
       "value": 23747,
-      "sha256": "4fbd16e76b5c7b55c282b6fd6c70b6e7d97eda219e8cd68da82299bea81c2037"
+      "sha256": "d01ca37d3527e2ef0b0e4d5989e094cf9fbf4cf6b5e07a0cf619774e314b065f"
     },
     {
-      "artifact_line": 83194,
+      "artifact_line": 88017,
       "record_set": "commune_total",
       "geography_id": "12029",
       "value": 19091,
-      "sha256": "3a53f13d2d6d2d4cd82c718afa5c034a47303f011ec659008b572d3c1283a3fc"
+      "sha256": "df5bc102241f8ace4f7407cfff268edaedb67ccc566aaf6e8707af91631aee74"
     },
     {
-      "artifact_line": 83195,
+      "artifact_line": 88018,
       "record_set": "commune_total",
       "geography_id": "12035",
       "value": 21917,
-      "sha256": "df387679a59ca581bf99d2a1cf1815618d5d66199d22ffeef40254d9be39fed8"
+      "sha256": "2afa3babfa6ba5686a9abebda78bd4db8dae1f6ea420b37bc93696b6a82a7649"
     },
     {
-      "artifact_line": 83196,
+      "artifact_line": 88019,
       "record_set": "commune_total",
       "geography_id": "12040",
       "value": 28620,
-      "sha256": "99cd2ee2222a4d3ff691decd9ce31a1f80c00ba913fff0128bfc3c5b2f60b2f6"
+      "sha256": "7800a13ae039ebd4c32e98da0e72f382642508c815e2a62b767f91644babf293"
     },
     {
-      "artifact_line": 83197,
+      "artifact_line": 88020,
       "record_set": "commune_total",
       "geography_id": "12041",
       "value": 27066,
-      "sha256": "8bf7cd70653e265008c5ca893cfc90897d3e3aefcb562253be306231c533bd02"
+      "sha256": "dd941e3c4ad567439c942b07287303f18bad6d8dc9bd29599d5f498c045a7cfb"
     },
     {
-      "artifact_line": 83198,
+      "artifact_line": 88021,
       "record_set": "commune_total",
       "geography_id": "13001",
       "value": 13323,
-      "sha256": "8bd01c3d03433c46c9eb0d4f397ae69163786c6e4c99f908d97b956bc5615d79"
+      "sha256": "2579726893772d266cf48cde20d83324ce9bb1d6bf299b3f448bdc47bdafbe6c"
     },
     {
-      "artifact_line": 83199,
+      "artifact_line": 88022,
       "record_set": "commune_total",
       "geography_id": "13002",
       "value": 3083,
-      "sha256": "95142fed2e862cee8d4072c0754b52e01c42359f4fa2ade11335bffb58972f6a"
+      "sha256": "fbf53219aa941e11078b732d6fe2da1958f98a9fa9687ecd27706e9f01e0ffcb"
     },
     {
-      "artifact_line": 83200,
+      "artifact_line": 88023,
       "record_set": "commune_total",
       "geography_id": "13003",
       "value": 23777,
-      "sha256": "3159298afeca2d9e8f07f32714de4dbde0d98e4a70df84caad21ec62d2ab0bf6"
+      "sha256": "09741777c58ac1f4f50b3da4682157581f8ade8bbe5e996cf56c07f4d6ae9544"
     },
     {
-      "artifact_line": 83201,
+      "artifact_line": 88024,
       "record_set": "commune_total",
       "geography_id": "13004",
       "value": 18710,
-      "sha256": "04ef6d29ae1fe1c31e06f4d5a4f351aa3496209ef454c1ac2ec74674ea425362"
+      "sha256": "7c2bb6573e8a636df21cb608f53f4d5206124edd8e7d64c7ed99e0270c6a3b47"
     },
     {
-      "artifact_line": 83202,
+      "artifact_line": 88025,
       "record_set": "commune_total",
       "geography_id": "13006",
       "value": 10076,
-      "sha256": "acc862e6d82570738b1921d31c27075f45bdf18ffb43e2bd4c484076b8dac6db"
+      "sha256": "5e44044c67c52e7ccf468270130c6f9e81fe67754cee33c1db423dc5f6a5604d"
     },
     {
-      "artifact_line": 83203,
+      "artifact_line": 88026,
       "record_set": "commune_total",
       "geography_id": "13008",
       "value": 42427,
-      "sha256": "65d7b0b1d0325eb96759d6875a743287640fd2e192268d74174550b46c279bf5"
+      "sha256": "6388b25cff9911540414fd6ed1dc8b51a80739d6bba0a10fdafaff9f7f37922b"
     },
     {
-      "artifact_line": 83204,
+      "artifact_line": 88027,
       "record_set": "commune_total",
       "geography_id": "13010",
       "value": 11609,
-      "sha256": "fcd51f3599a49a5c8427dc52d0a59669f60838d3df02d779de21100b02b37de9"
+      "sha256": "ee64e80c01100dbfeed2e5833dcfbbd9be710d7b0dc811feb51db75e1d1173d5"
     },
     {
-      "artifact_line": 83205,
+      "artifact_line": 88028,
       "record_set": "commune_total",
       "geography_id": "13011",
       "value": 29001,
-      "sha256": "1c119d5f3218123ea59eea8de48e50f82e6eee2a66def70950517b8d59150049"
+      "sha256": "87b5d24174f0c38d6fe56b22481400dd7b5687d705d42575918d4d70b2a204f2"
     },
     {
-      "artifact_line": 83206,
+      "artifact_line": 88029,
       "record_set": "commune_total",
       "geography_id": "13012",
       "value": 9504,
-      "sha256": "711292de52ed32b4f9b96733539098b143ed61ac131e89e4b493d18406cb097d"
+      "sha256": "512f8f8dff414c312d4a5091666a2507f65ca2d8d38586344f111296942dfff7"
     },
     {
-      "artifact_line": 83207,
+      "artifact_line": 88030,
       "record_set": "commune_total",
       "geography_id": "13013",
       "value": 14829,
-      "sha256": "6205a115ca6e2532170e7291d69473899aca6027d3df160a55ca396027cd7f91"
+      "sha256": "b61cf77bc2d029b9989afa19951c56657b4391af6b5c6ed01ba784ee74ff4d66"
     },
     {
-      "artifact_line": 83208,
+      "artifact_line": 88031,
       "record_set": "commune_total",
       "geography_id": "13014",
       "value": 22403,
-      "sha256": "844873639a8d789a586fee88a4eb6cf5157bf90293544d3da13af1e67ce55b9d"
+      "sha256": "355c13cc3ca4c1b062924a60567ba2167fa15580a7513280a4620bb3bdcb5c4a"
     },
     {
-      "artifact_line": 83209,
+      "artifact_line": 88032,
       "record_set": "commune_total",
       "geography_id": "13016",
       "value": 10634,
-      "sha256": "dce58d7c673ab4d360d81f8d609334e4731953e3c228968c420685e7b1304f19"
+      "sha256": "295843ad4430cd5014ba06001270ba3a4d776dbe94e8f0eae5ce89e7e68b0f9d"
     },
     {
-      "artifact_line": 83210,
+      "artifact_line": 88033,
       "record_set": "commune_total",
       "geography_id": "13017",
       "value": 19802,
-      "sha256": "980504fa20666a856b37b8c16bae5e62414b1fedae9f2481c84cbaf15b28ce8c"
+      "sha256": "799ff33ff212d1323d53b9b8e9efa958f259107d12dbe231a56bf34c62333993"
     },
     {
-      "artifact_line": 83211,
+      "artifact_line": 88034,
       "record_set": "commune_total",
       "geography_id": "13019",
       "value": 17130,
-      "sha256": "a681ecb75d7c82e2eaac085adbb2d487baa53f32a4b17b1dea732ec1b277e978"
+      "sha256": "8656b449756f8b355adc4559cbe5f221625c01adabeca28e65282e9b18d2d943"
     },
     {
-      "artifact_line": 83212,
+      "artifact_line": 88035,
       "record_set": "commune_total",
       "geography_id": "13021",
       "value": 10377,
-      "sha256": "219679bc9ad967af874cf329984dbea2beb08f37d634eab0b0c635ba6d370051"
+      "sha256": "dcf328975004cb0cf0c00c2b6f933a061210e7c78f78d92baeb472d5b29970a3"
     },
     {
-      "artifact_line": 83213,
+      "artifact_line": 88036,
       "record_set": "commune_total",
       "geography_id": "13023",
       "value": 8921,
-      "sha256": "4a1d9928c6050e676d136dc8658dbc4a3b1e04889872b3231204b6453139bc86"
+      "sha256": "4efca118a34a70ba5d43f2091fa3b6ce81c0b21896bdb3491d3b42d60b29f6bc"
     },
     {
-      "artifact_line": 83214,
+      "artifact_line": 88037,
       "record_set": "commune_total",
       "geography_id": "13025",
       "value": 38701,
-      "sha256": "bef4069452da0e608e5740601618bc5a272c6c9450bd7622fbf32dcf56479996"
+      "sha256": "d7676c60c39ee94ed9442fff7787c76f4273a227aaff9bf972f4a4952b0f7f38"
     },
     {
-      "artifact_line": 83215,
+      "artifact_line": 88038,
       "record_set": "commune_total",
       "geography_id": "13029",
       "value": 12915,
-      "sha256": "aa8232e3ba516636dd40eb24b8b77cab8442ea6cd7a1d6813bbe381080b77683"
+      "sha256": "fd8aab0122ddd3dd88a21286914d6b558bae2a4a3815f7ef962e436e06f10cca"
     },
     {
-      "artifact_line": 83216,
+      "artifact_line": 88039,
       "record_set": "commune_total",
       "geography_id": "13031",
       "value": 15045,
-      "sha256": "7e0d31dc453511b4de3a33fe28d22fa63ac84472d4fc31584a7bc4f26f6e32ee"
+      "sha256": "df1bdccfa76a7bfb5f457ef25c3df0b3f379288f0ce2efebaca498272d51ebce"
     },
     {
-      "artifact_line": 83217,
+      "artifact_line": 88040,
       "record_set": "commune_total",
       "geography_id": "13035",
       "value": 15712,
-      "sha256": "981461b826f0d06fc499885182d5a7abdd09d69c5f12cd586e929fe25c42ff10"
+      "sha256": "0372b50757f7827d719bbd3a06685fcae7cdc4e37116558d6bcf3988a0a386fc"
     },
     {
-      "artifact_line": 83218,
+      "artifact_line": 88041,
       "record_set": "commune_total",
       "geography_id": "13036",
       "value": 11995,
-      "sha256": "3c0eff87f492aafd88f85808c8f7861c7bcb21a9879be051c9c966e9963add4c"
+      "sha256": "5cdcf131170f83a01c6018cd34d3930d6a927b226c9be1a7ff2d0354819876bc"
     },
     {
-      "artifact_line": 83219,
+      "artifact_line": 88042,
       "record_set": "commune_total",
       "geography_id": "13037",
       "value": 12560,
-      "sha256": "15dfcfef63d2f493352b9bf34309815a4a8d2843b2fdb485fb8aedb5d8f56750"
+      "sha256": "0ca926aa1991c37fb4a6f7cd53428ec997b3c05f2a1cc0e2e3032681adad6e5d"
     },
     {
-      "artifact_line": 83220,
+      "artifact_line": 88043,
       "record_set": "commune_total",
       "geography_id": "13040",
       "value": 47965,
-      "sha256": "ce155bc5165871f9fa519edbfad8ec7aa44118d00c74bef0b73557938590dacb"
+      "sha256": "7bff07fb2b93104997cef23c42103fa7dcd296b1c50965830ac3fef4adf2e96f"
     },
     {
-      "artifact_line": 83221,
+      "artifact_line": 88044,
       "record_set": "commune_total",
       "geography_id": "13044",
       "value": 8079,
-      "sha256": "55298da361204b639bda42e858a1d8cb6f9336f27be45e62818190127e448568"
+      "sha256": "0b2a30cda72a10339da0197e9fddbf3aa69823beae9749e5554bc01bf2bf72f3"
     },
     {
-      "artifact_line": 83222,
+      "artifact_line": 88045,
       "record_set": "commune_total",
       "geography_id": "13046",
       "value": 11816,
-      "sha256": "ee9899e83ecd5599acdd33306aa303b0dbdf595d2d35f85fa2d71e0e371a877c"
+      "sha256": "5bd054ce8d0a4e78b75a46c0ed50b8c68b478188260051f821fe28dc118c5100"
     },
     {
-      "artifact_line": 83223,
+      "artifact_line": 88046,
       "record_set": "commune_total",
       "geography_id": "13049",
       "value": 25691,
-      "sha256": "0c9ef48e076f5efca1a7665551444196a83e133b7fb05d26a1055c0f2eeace62"
+      "sha256": "304b1989b23ea8974b4456e73297bdc2cfda3e6bf3b5e66e854a418272c7c660"
     },
     {
-      "artifact_line": 83224,
+      "artifact_line": 88047,
       "record_set": "commune_total",
       "geography_id": "13053",
       "value": 16935,
-      "sha256": "63689b6f1223d0f39d649a24bc37267b05390ffb38c458e6a72eca9e958bd841"
+      "sha256": "1e855da9006159df6ce8a32c1ce9a4abd301553fc3c33d635d10f6e6a8259d9b"
     },
     {
-      "artifact_line": 83225,
+      "artifact_line": 88048,
       "record_set": "commune_total",
       "geography_id": "21001",
       "value": 128724,
-      "sha256": "936c552301a6c565a063e1d229e72f3d40e4a777c58ccda039d796a391bc2a49"
+      "sha256": "41db555bbd3e7e62cedadc0c7b6c7146d41e500f49b1a21d5a6f5d91354c1c70"
     },
     {
-      "artifact_line": 83226,
+      "artifact_line": 88049,
       "record_set": "commune_total",
       "geography_id": "21002",
       "value": 35698,
-      "sha256": "4c544c134c65d0040032e89d0dd948274223493e72a8fac9145aed1de22118e7"
+      "sha256": "a48e04594408dfc11d324e5b34f9b8166714dc9e77ca9f6bc656e145838cefce"
     },
     {
-      "artifact_line": 83227,
+      "artifact_line": 88050,
       "record_set": "commune_total",
       "geography_id": "21003",
       "value": 25803,
-      "sha256": "4daf1047cb917f9cc6f94dc69ac566968b55bdc7a4fe002febb5898d85d90a5f"
+      "sha256": "d07bca7fff7c494de4cb5c676cffc2ae0454426c5d40318f216470a68ff2d567"
     },
     {
-      "artifact_line": 83228,
+      "artifact_line": 88051,
       "record_set": "commune_total",
       "geography_id": "21004",
       "value": 198314,
-      "sha256": "af564fc271905249fe340f73091c7e627c18511dc1b4dc81e96bf9cb4d371ac6"
+      "sha256": "8065e78851ca0a0d87ff62c5702ece8310a6745eaae255b0a6ed180356bd16ec"
     },
     {
-      "artifact_line": 83229,
+      "artifact_line": 88052,
       "record_set": "commune_total",
       "geography_id": "21005",
       "value": 49131,
-      "sha256": "c882ebcb9598c7b67080a4f1877404bcd963fc87be256a265b069a9779dcaff9"
+      "sha256": "d76ce65f3082a5594f572737e3696e810d00cc870b563026a2ff921050ed702e"
     },
     {
-      "artifact_line": 83230,
+      "artifact_line": 88053,
       "record_set": "commune_total",
       "geography_id": "21006",
       "value": 45892,
-      "sha256": "19bb729db38b2b13c2fbb5421f2a526e1b030242b4dd0317a4db559acbfca985"
+      "sha256": "aa84b424272cdac28ecd9d75cfaea42f20d858237979ccd496e9e9e7804e9ef7"
     },
     {
-      "artifact_line": 83231,
+      "artifact_line": 88054,
       "record_set": "commune_total",
       "geography_id": "21007",
       "value": 58675,
-      "sha256": "297f18c000fc819b5d5525f01ca798ddf3e4468ad1f999e40cc62691bf5866df"
+      "sha256": "0f0444586fef96b89f10c9357c9b0493ff68705164d993954d2d77aeaf29fab6"
     },
     {
-      "artifact_line": 83232,
+      "artifact_line": 88055,
       "record_set": "commune_total",
       "geography_id": "21008",
       "value": 25693,
-      "sha256": "1b604937a7b1e9f75722b5dbf021c0bfac2f72b8a0845d0d411a1e47f7e086d3"
+      "sha256": "c34a70777971cd86d6d1cd005c716ee095812beac5213cc3c3c0a6dfa906b2ed"
     },
     {
-      "artifact_line": 83233,
+      "artifact_line": 88056,
       "record_set": "commune_total",
       "geography_id": "21009",
       "value": 89897,
-      "sha256": "3f9fb25046c174ad94ab66a204a1344a00735e9e8c303e9c72d6088c4cb18af1"
+      "sha256": "9d5334ef917a1a022df98d6b1d88e481778c78b5df8d29ff3f8cd8e90d305ddc"
     },
     {
-      "artifact_line": 83234,
+      "artifact_line": 88057,
       "record_set": "commune_total",
       "geography_id": "21010",
       "value": 54390,
-      "sha256": "fe4b27da7dc7cc561f5228e23ed870972b523dda203599de80d2c810520e90ff"
+      "sha256": "0f92f833b7e01f2f13796b8842af295146f8f6c17c6c8869bfc67a29dea4727d"
     },
     {
-      "artifact_line": 83235,
+      "artifact_line": 88058,
       "record_set": "commune_total",
       "geography_id": "21011",
       "value": 22979,
-      "sha256": "8e129c97146acd1c75922498662db793f0d0d77b266df83728140dadbfa79623"
+      "sha256": "aee0b70473414d26778af95df5327cf43c249acb604c4609b9d7f994b6f6f58b"
     },
     {
-      "artifact_line": 83236,
+      "artifact_line": 88059,
       "record_set": "commune_total",
       "geography_id": "21012",
       "value": 98713,
-      "sha256": "54ccb86dd435abad2a5d20f72662e7ef1ce1ba7a6d95cbc80d96ff4b76839a91"
+      "sha256": "8a9438b670932027f69e2bda388d94ee0b28788b52296243d0cfa8ecb7ce566a"
     },
     {
-      "artifact_line": 83237,
+      "artifact_line": 88060,
       "record_set": "commune_total",
       "geography_id": "21013",
       "value": 48827,
-      "sha256": "aca0bdc156bff5e76ec59d27830bf42689788ad53f028a7a51a4cfdb4666e1d8"
+      "sha256": "14182b8fa1422840d119b74078e940948466f66e80fcd6d547753f971e0335ad"
     },
     {
-      "artifact_line": 83238,
+      "artifact_line": 88061,
       "record_set": "commune_total",
       "geography_id": "21014",
       "value": 27258,
-      "sha256": "976f1cc1734c14d53687b9ecf7f337b08ec5b64b569d3b532b7569c86c9aeda1"
+      "sha256": "ad2ff5d8d53770de2cd996a583d5e8a8cd5c9971396433594c9370a1093d21c2"
     },
     {
-      "artifact_line": 83239,
+      "artifact_line": 88062,
       "record_set": "commune_total",
       "geography_id": "21015",
       "value": 129775,
-      "sha256": "3c5e94c0d9ef855fa31cfcab076e2e34e91676a8824bc7e51fc51f1bf09e8fcf"
+      "sha256": "1b9d27dd7ff6a3d513edadf39dfb3db71ac95cc54f7fb5d90c4781b5991ba6c0"
     },
     {
-      "artifact_line": 83240,
+      "artifact_line": 88063,
       "record_set": "commune_total",
       "geography_id": "21016",
       "value": 87194,
-      "sha256": "c79bce1ccf24452082b793e97130baa5f71762f90ceef4cbc6b4ad9885715cff"
+      "sha256": "caee9e45b4de7dde12fb68f1bb616b6e5ea2a1d221a877591880892e80393455"
     },
     {
-      "artifact_line": 83241,
+      "artifact_line": 88064,
       "record_set": "commune_total",
       "geography_id": "21017",
       "value": 25327,
-      "sha256": "b02c844594e863be3c97ad585014c91b12e2a0c675ebf53994a198db6ce7f608"
+      "sha256": "2d4c5728145fed836e0dc8ee392b6530f494151fa58a82d35f83e18a7179fe5c"
     },
     {
-      "artifact_line": 83242,
+      "artifact_line": 88065,
       "record_set": "commune_total",
       "geography_id": "21018",
       "value": 60956,
-      "sha256": "18087a037ad8489aa17c3f756e9da5169ef56e4bed473c970c7c6dfbddbda8ca"
+      "sha256": "2df3a1b36076c79edbbc216f4a1c3e9739863f1eb3ad888c1de136d8b7b977c2"
     },
     {
-      "artifact_line": 83243,
+      "artifact_line": 88066,
       "record_set": "commune_total",
       "geography_id": "21019",
       "value": 42549,
-      "sha256": "20befbcb276a946370bd49e7e9ced1fbced79504fa602728b6966543df7b066b"
+      "sha256": "5a7c4be5477894d91453317e673187ac37e0b34cd0508c85aa8d9270a7ed66bc"
     },
     {
-      "artifact_line": 83244,
+      "artifact_line": 88067,
       "record_set": "commune_total",
       "geography_id": "23002",
       "value": 35882,
-      "sha256": "84002611365a1b2de6ac5074f55f77988567861db867281596d9b80632f42c26"
+      "sha256": "dace6503d3d68343107cce52ea5375a5ad6f33c0a32d308899da9bb3215f225d"
     },
     {
-      "artifact_line": 83245,
+      "artifact_line": 88068,
       "record_set": "commune_total",
       "geography_id": "23003",
       "value": 26593,
-      "sha256": "b8d554bb38d9c920097386daca47761c900cd2a915739f72e3a47a20f2b749e1"
+      "sha256": "e5b46c75913beb7ee374193174175114712796f958de131e907c5833a0d81b3e"
     },
     {
-      "artifact_line": 83246,
+      "artifact_line": 88069,
       "record_set": "commune_total",
       "geography_id": "23009",
       "value": 2266,
-      "sha256": "276b8b66db0ec6974299b80752fece7decde2d90de4972c2ef9ec5211db81f50"
+      "sha256": "6a530f4f0489162a3d6e7e253e83a38761b5f3c91a6366edbc72d3675aaf8d22"
     },
     {
-      "artifact_line": 83247,
+      "artifact_line": 88070,
       "record_set": "commune_total",
       "geography_id": "23016",
       "value": 45069,
-      "sha256": "0293deeb97f3999463acdc1c9569ad4419b0619b85248639b513b79037332bc2"
+      "sha256": "315dfdbce2cd26e97afdef35845b1abb22ab25458bbc424e75e00fdedbb4b993"
     },
     {
-      "artifact_line": 83248,
+      "artifact_line": 88071,
       "record_set": "commune_total",
       "geography_id": "23025",
       "value": 40062,
-      "sha256": "96276a598de085746f9297c77e545ad0e028ab7066eb3466cc158a85a1eed476"
+      "sha256": "a6881f77a90f3401caaa5d2c4d71dbabf46e0d1f60bbd675276b7cee84bf35a0"
     },
     {
-      "artifact_line": 83249,
+      "artifact_line": 88072,
       "record_set": "commune_total",
       "geography_id": "23027",
       "value": 42884,
-      "sha256": "544a8c2ed26a68f6aacbe92c8f5297db84f78c66eb19f567edc015c24f74000e"
+      "sha256": "b5df6a7a62b7e802478ddc524173a80ded133fbf76f3fc3ff1f4acebf377d2d8"
     },
     {
-      "artifact_line": 83250,
+      "artifact_line": 88073,
       "record_set": "commune_total",
       "geography_id": "23033",
       "value": 11565,
-      "sha256": "26631736ccad49aa1b713c3096d6818676ded28082b655266cb99aea85c2c245"
+      "sha256": "a2a415f345cb7f07e9edc4ea11d4ce372b38d72d8820e8af2cf077cdabf2222e"
     },
     {
-      "artifact_line": 83251,
+      "artifact_line": 88074,
       "record_set": "commune_total",
       "geography_id": "23038",
       "value": 12606,
-      "sha256": "9ac143b90e5d48460865a8727ba487abab934f1f6514e0556376d735e6ee1d65"
+      "sha256": "3cb00195ee9aa266a68d4f0a79eb4b243cef02d295b94da76b23862d48ef72af"
     },
     {
-      "artifact_line": 83252,
+      "artifact_line": 88075,
       "record_set": "commune_total",
       "geography_id": "23039",
       "value": 9806,
-      "sha256": "2ab6678cdfe1e199347f5c4a0d19e7d5d9edd629bdf79992bc29af2a6ea58ae5"
+      "sha256": "3701d9e08ab1d6d5d6d37039365ca659a6ecbbf544598629b83c7ba3694b85cb"
     },
     {
-      "artifact_line": 83253,
+      "artifact_line": 88076,
       "record_set": "commune_total",
       "geography_id": "23044",
       "value": 14155,
-      "sha256": "9e16782e1b36925ebf96bc0e04746afd34197f4b6cc5bd9daa41f8b55e89f99d"
+      "sha256": "bcf19718ba9abbd82816f1409aff026b55f1651269843b5d7c1c2de41e20a369"
     },
     {
-      "artifact_line": 83254,
+      "artifact_line": 88077,
       "record_set": "commune_total",
       "geography_id": "23045",
       "value": 19491,
-      "sha256": "6409f4867e6abd6ee76667ece73feec569da3aad3be42f3d3a3a8c1a48ad7dcc"
+      "sha256": "863771d3c46a4e5b64966ee5fbd67ddd2d2a2f373a9bef9643d281027da89273"
     },
     {
-      "artifact_line": 83255,
+      "artifact_line": 88078,
       "record_set": "commune_total",
       "geography_id": "23047",
       "value": 16784,
-      "sha256": "c8fb59b04a763ec32cd6beb1ea41974d7ae77e9a8ae1c37a767b9e611837c2e6"
+      "sha256": "09e0dad24015805e645023cf43c5a8fafa670f30200ac1cad9dca9f1dc754718"
     },
     {
-      "artifact_line": 83256,
+      "artifact_line": 88079,
       "record_set": "commune_total",
       "geography_id": "23050",
       "value": 20392,
-      "sha256": "0744a355547eff2ea6350c850402f6c89ef2500b4984df31b284bcbbe786e6b2"
+      "sha256": "cb795b89568a02ba19375d148273bebf63cfb04b3692f48398e6f5332c33e57e"
     },
     {
-      "artifact_line": 83257,
+      "artifact_line": 88080,
       "record_set": "commune_total",
       "geography_id": "23052",
       "value": 18361,
-      "sha256": "6323ceda1c2c98b26a9c8c548e8fb188d7f5d35707384e5c7d5f3c7463849897"
+      "sha256": "662cb02b445aa8812178279f3d6f5a14a62ea77552fa8551008b3b815cc40260"
     },
     {
-      "artifact_line": 83258,
+      "artifact_line": 88081,
       "record_set": "commune_total",
       "geography_id": "23060",
       "value": 15006,
-      "sha256": "cdcba103fd3e646659029b0c8c5202d5ec6a37f51623436d3422c42ac59c6afd"
+      "sha256": "49a706f2c2c11cf635a09386393a6147baf7c7635d816fc6822afe192f760035"
     },
     {
-      "artifact_line": 83259,
+      "artifact_line": 88082,
       "record_set": "commune_total",
       "geography_id": "23062",
       "value": 26250,
-      "sha256": "588b17022411b2d206fdce4b589596f5b4cca0a4e70670ff68ffcb6647bc97b8"
+      "sha256": "144b45cc59320ea59e732cbf69299723837893834f24f8273e6a01c61e3c11e2"
     },
     {
-      "artifact_line": 83260,
+      "artifact_line": 88083,
       "record_set": "commune_total",
       "geography_id": "23064",
       "value": 4564,
-      "sha256": "66ea3d00d8fb81a95f9c6b985619778841ff8d361222254399bdcd9d09d29ff2"
+      "sha256": "10f069b0fcf62aeadd78de12d91428989b863945fe05abad8489c32714a838ba"
     },
     {
-      "artifact_line": 83261,
+      "artifact_line": 88084,
       "record_set": "commune_total",
       "geography_id": "23077",
       "value": 36732,
-      "sha256": "fb677eda901c9acee84dd368c0fdb2915beee59fb0ecce65ecfe6fdbca512722"
+      "sha256": "8c2c4300fb04647637351ddd28c45fb66af54ca1870417a5ccab0caac9d00cbd"
     },
     {
-      "artifact_line": 83262,
+      "artifact_line": 88085,
       "record_set": "commune_total",
       "geography_id": "23081",
       "value": 12727,
-      "sha256": "69f4270c9f8994710ae53f962595f44ce20478381760a4b4658d1088418f1b9e"
+      "sha256": "79da1e0a983002d6d5f64415deaba964865a740e6ba5997a26a7c2c9ceb66f41"
     },
     {
-      "artifact_line": 83263,
+      "artifact_line": 88086,
       "record_set": "commune_total",
       "geography_id": "23086",
       "value": 16691,
-      "sha256": "804e3d593499171f8da2dd3766ec47c6373f695adad28ef0f967bd605f71bade"
+      "sha256": "614ad01cf9802734b1ed0d4ff69f0aa7989155e60d8a721963ea86bc2d950d6f"
     },
     {
-      "artifact_line": 83264,
+      "artifact_line": 88087,
       "record_set": "commune_total",
       "geography_id": "23088",
       "value": 48040,
-      "sha256": "8e1e274adb86f0c54ae0175e9938b67b0fd434914bbbd6d88856b2bb8421798c"
+      "sha256": "6bc0f31d3bb86801ec4e7d362b9e5989217bc3722438316cc99d7c46e6b7a239"
     },
     {
-      "artifact_line": 83265,
+      "artifact_line": 88088,
       "record_set": "commune_total",
       "geography_id": "23094",
       "value": 37271,
-      "sha256": "19c8fdee71d11dc7090056fb4fd81ebda0974031d87a1a030e570aa3bcfcf6da"
+      "sha256": "f516a2e4499307db8ad4f20ed8d63b64f7ceac451866c430302e121df4f28d32"
     },
     {
-      "artifact_line": 83266,
+      "artifact_line": 88089,
       "record_set": "commune_total",
       "geography_id": "23096",
       "value": 23369,
-      "sha256": "49657c4759a50c7592464f9536c9cb95fe03da91357885e93ef7b061baecf680"
+      "sha256": "492bb4d0966d505dc76320a4c4b00be1467a86bd959507586cd598aeb6b65b6b"
     },
     {
-      "artifact_line": 83267,
+      "artifact_line": 88090,
       "record_set": "commune_total",
       "geography_id": "23097",
       "value": 12021,
-      "sha256": "5ff789773764677492e3e0d77e05f9c14bbf31fe082b13f4ad16dbd625ec3026"
+      "sha256": "076099d759935493b7de7f6705780e58fbe7ecdb6f8148d8f06e9d292bd50884"
     },
     {
-      "artifact_line": 83268,
+      "artifact_line": 88091,
       "record_set": "commune_total",
       "geography_id": "23098",
       "value": 6040,
-      "sha256": "055e2665d18d11813fc6a8bc73cc9a527c4319b161cae40c83fcad50e98b078c"
+      "sha256": "c5b159544e4e809619a0eac2c2b9f83368e8bbf23c3ebf1d9587424557c8556f"
     },
     {
-      "artifact_line": 83269,
+      "artifact_line": 88092,
       "record_set": "commune_total",
       "geography_id": "23099",
       "value": 13940,
-      "sha256": "3fe1ed000e6d4a82e8fd9d7fa528129d713d52d8de294694b280ce5de56024c1"
+      "sha256": "3fd8b8acd732e61ff1dbee77471f6e1d2f422f2ed0e53fc4b2f7c72b732a0059"
     },
     {
-      "artifact_line": 83270,
+      "artifact_line": 88093,
       "record_set": "commune_total",
       "geography_id": "23100",
       "value": 4646,
-      "sha256": "e425d7e8766de5be321a5573428166b0657800de5822b29bc04e5e4471dd2b7d"
+      "sha256": "860ca909ee48ae7438eda2449e635bc1a9caecb53a72248ade6da6091d1a807d"
     },
     {
-      "artifact_line": 83271,
+      "artifact_line": 88094,
       "record_set": "commune_total",
       "geography_id": "23101",
       "value": 18700,
-      "sha256": "82322b55ab059a03157fd1e9013f9b0081ac7d93e0c1c36115b4f2bead2b0529"
+      "sha256": "03849345cd375172f95f2732a426444717137b0f8363175e35a32c3049643aa2"
     },
     {
-      "artifact_line": 83272,
+      "artifact_line": 88095,
       "record_set": "commune_total",
       "geography_id": "23102",
       "value": 18292,
-      "sha256": "79d39f80a8cdfd205c2bd417398d304c43a2bb5cf93f2d5c85eaf53c99247ced"
+      "sha256": "73ff7daf59a63eb5cc16c6d3000eca5e1c483d64734c08da458b6f96cafbe7cb"
     },
     {
-      "artifact_line": 83273,
+      "artifact_line": 88096,
       "record_set": "commune_total",
       "geography_id": "23103",
       "value": 14760,
-      "sha256": "07bd072966e1c40d13609894e388f11ed754c4e73956f6236cbd27a984552e85"
+      "sha256": "b8166a6fbacd204dc653a68cd75d85a25e1b4a9583b4c5a4d591cb08da255cbf"
     },
     {
-      "artifact_line": 83274,
+      "artifact_line": 88097,
       "record_set": "commune_total",
       "geography_id": "23104",
       "value": 9481,
-      "sha256": "158f494361b29e7f32c5dc7e60af7fe2eae9f6a8864d88e28bed06cefe3d857d"
+      "sha256": "2c4103e4044957a3317c7491f448739d33a07126fc86c15d7b9d0e4e79e52301"
     },
     {
-      "artifact_line": 83275,
+      "artifact_line": 88098,
       "record_set": "commune_total",
       "geography_id": "23105",
       "value": 13770,
-      "sha256": "2f51754e17e69d2f9651a5d3dc3f8e3ca8a08065599f55521fcba25e1191083e"
+      "sha256": "58395138d962a05d3228f54d8598db7e7020c112512021e74858e04a91499895"
     },
     {
-      "artifact_line": 83276,
+      "artifact_line": 88099,
       "record_set": "commune_total",
       "geography_id": "23106",
       "value": 25287,
-      "sha256": "37ca2a1afa380ddcb704e94c1c0a9bfe905db86518e6ea048ed73adf4daea034"
+      "sha256": "383f23c51e706455c31f1a91e6e756a05bee51a0de9406f006d9aa5fe4e44923"
     },
     {
-      "artifact_line": 83277,
+      "artifact_line": 88100,
       "record_set": "commune_total",
       "geography_id": "24001",
       "value": 31514,
-      "sha256": "85b102de39f422f7d865741bab4630305e72b63553c32d595e7f4f9b9ff02292"
+      "sha256": "c14a968ff3aec557b56b0aac7e91347e837037464c490a2622650aacde6b1951"
     },
     {
-      "artifact_line": 83278,
+      "artifact_line": 88101,
       "record_set": "commune_total",
       "geography_id": "24007",
       "value": 10642,
-      "sha256": "b6700fb18f619ba7b361d569dc758db0f04deb7e5e72560c3e4b9957c8dc24b7"
+      "sha256": "41d2763c89e3b56fa666468b8b629632f46b1267652f36850d8a3d832ee86a17"
     },
     {
-      "artifact_line": 83279,
+      "artifact_line": 88102,
       "record_set": "commune_total",
       "geography_id": "24008",
       "value": 6922,
-      "sha256": "42f7cad3e5925a2850f05e5fc2c582a886394d3f828350b04ff372dae029b80c"
+      "sha256": "b7583c74f087d6507e17737c31b57efa85db12919eff2d3275b05e731da4a7df"
     },
     {
-      "artifact_line": 83280,
+      "artifact_line": 88103,
       "record_set": "commune_total",
       "geography_id": "24009",
       "value": 10342,
-      "sha256": "4787c31ffc73897437673168d5c90231a7e93cfa808ec8b91339c0d114750846"
+      "sha256": "ce3a24f22eff31cd2d8a5f8031a561661bd811634edaf53551fc93995d8aeb9c"
     },
     {
-      "artifact_line": 83281,
+      "artifact_line": 88104,
       "record_set": "commune_total",
       "geography_id": "24011",
       "value": 10778,
-      "sha256": "d58ec0c003e8c265d8e92e9797863d9c4e7556835a90af41351e6613f42dac71"
+      "sha256": "b1b87881368285b997e42a83178cb9431e0b428fa5b49f33870008d73339478c"
     },
     {
-      "artifact_line": 83282,
+      "artifact_line": 88105,
       "record_set": "commune_total",
       "geography_id": "24014",
       "value": 13400,
-      "sha256": "63ef8777edde1f45b2dff7a4f6c69a374bc61e6e3f554dba245a4921b22222c0"
+      "sha256": "7f1c8a4dfea16d75d9f5e01fb96cc08fb9eaac78ef7e461697267f17a5e820e0"
     },
     {
-      "artifact_line": 83283,
+      "artifact_line": 88106,
       "record_set": "commune_total",
       "geography_id": "24016",
       "value": 8709,
-      "sha256": "35628d3bee8deb6a67db78577d898802eb8ac780d9d0a2f03df8a0b3a6ec944c"
+      "sha256": "5d7b898e8c299a1cd49c12fe6361d7fabaa6936f67c195b6e257629fa9930b5a"
     },
     {
-      "artifact_line": 83284,
+      "artifact_line": 88107,
       "record_set": "commune_total",
       "geography_id": "24020",
       "value": 25141,
-      "sha256": "106c90d444548a5f530be73ab457c81a132de9b3021c255a04d300c62811178b"
+      "sha256": "cde89410baaf29a46558baef4a8764a512adee118afcbfba91c5270a9bf03edb"
     },
     {
-      "artifact_line": 83285,
+      "artifact_line": 88108,
       "record_set": "commune_total",
       "geography_id": "24028",
       "value": 6342,
-      "sha256": "2d40f049779a665172d7e452973b3deca8c181bfe625eee84ec2ba875d044f7c"
+      "sha256": "488b3e1b04f3ab0e3307e1450e315bffe8f43916246969ae459a78105ea1431a"
     },
     {
-      "artifact_line": 83286,
+      "artifact_line": 88109,
       "record_set": "commune_total",
       "geography_id": "24033",
       "value": 15671,
-      "sha256": "755b89cee25fe43c7f1edd1db278ef239367fbce0ccc3790c01ddb5012c49ec1"
+      "sha256": "eaa228ff2f5c75103741251c1ed352d17698a5f08092fe5e12b29b6b415d72df"
     },
     {
-      "artifact_line": 83287,
+      "artifact_line": 88110,
       "record_set": "commune_total",
       "geography_id": "24038",
       "value": 23081,
-      "sha256": "849e9a45d1e7751e2edb803043eb08e66f6ddf61e428a75eeb0229a1215f21e0"
+      "sha256": "9c2c9e3f6f5112085919fcd3f8ce51f15d26ad56c820ab59310ff4b6e4ebbcc0"
     },
     {
-      "artifact_line": 83288,
+      "artifact_line": 88111,
       "record_set": "commune_total",
       "geography_id": "24041",
       "value": 6963,
-      "sha256": "f84a7ee49071944820a87c9d6d460c23685d7db492ba6c6541754815a308c776"
+      "sha256": "5158188e8287566d5081cd444341e6c7a5408e20a1d0550e9ca8a3eec7aa8cf1"
     },
     {
-      "artifact_line": 83289,
+      "artifact_line": 88112,
       "record_set": "commune_total",
       "geography_id": "24043",
       "value": 10234,
-      "sha256": "61262b9884ccee8f4f7bd49f51382caf3512db0781772ee8f2f4592903d8cbde"
+      "sha256": "de21a5ec81129ba2ac6eb478094186a2487d218e86cfee9da49829ab97687ec5"
     },
     {
-      "artifact_line": 83290,
+      "artifact_line": 88113,
       "record_set": "commune_total",
       "geography_id": "24045",
       "value": 10071,
-      "sha256": "b6a5103b309904a582fdda7698185c99d49ba5e88dfc1f076c4f7784c406dfd6"
+      "sha256": "4495e11c99126ff27ed341e6adf1ce73a0b51a159785af8418368f7c8e233ff2"
     },
     {
-      "artifact_line": 83291,
+      "artifact_line": 88114,
       "record_set": "commune_total",
       "geography_id": "24048",
       "value": 13355,
-      "sha256": "564d6ef045f126925d4d14b84207519d436adc90e1754ab0d4351406225bedb6"
+      "sha256": "d3195bf104c8ac7eac13a25e3ae31ebb862a7b3c9e298621a5cf9ab694fedbd9"
     },
     {
-      "artifact_line": 83292,
+      "artifact_line": 88115,
       "record_set": "commune_total",
       "geography_id": "24054",
       "value": 7984,
-      "sha256": "d32996a2dd637cbd4b4d75548e91503309712eed87c6c5774e733cb4a2aff01e"
+      "sha256": "6242792c961952cfb6adb6d6c4187701aadcb82a20dfacfa09bd62a7472f8025"
     },
     {
-      "artifact_line": 83293,
+      "artifact_line": 88116,
       "record_set": "commune_total",
       "geography_id": "24055",
       "value": 21386,
-      "sha256": "512ba58576b36f3938d95180c4faf5c1c3d155f322a865bbeea2ed9311ee0dcb"
+      "sha256": "187098cc27a33e19be6005f442972059eb8682fd9ae3157c6f492536aa0698df"
     },
     {
-      "artifact_line": 83294,
+      "artifact_line": 88117,
       "record_set": "commune_total",
       "geography_id": "24059",
       "value": 16375,
-      "sha256": "50088771857e6b1eec37cb61fb2cfd07eb4954f419b83b917dc76f846909fcb3"
+      "sha256": "3ed6c1495c6d3b9d17c84c9d6a55e90b61caba861092d6c4b2a8dcd1e392ded3"
     },
     {
-      "artifact_line": 83295,
+      "artifact_line": 88118,
       "record_set": "commune_total",
       "geography_id": "24062",
       "value": 104906,
-      "sha256": "77a179188514181eeceaa83889e3a22d6dc0f80a584570d309ad427408e03cac"
+      "sha256": "cd50f4a6a5bae7b29a75d36e71f503c2e7684d1f18ee375e7436a699913ccec5"
     },
     {
-      "artifact_line": 83296,
+      "artifact_line": 88119,
       "record_set": "commune_total",
       "geography_id": "24066",
       "value": 15236,
-      "sha256": "301c9497ae83acd56e9365323da58a9c9c02d38a2edce58f4b057e9c96f4b861"
+      "sha256": "5d12da6833a4247ebf2972016d5ccfd59e3f0e63d7eaea4c6b74439a9ea4b9b2"
     },
     {
-      "artifact_line": 83297,
+      "artifact_line": 88120,
       "record_set": "commune_total",
       "geography_id": "24086",
       "value": 11406,
-      "sha256": "00f36d9aed459770fc43ac2c25435c1a6f566086491ba973a1aeed771e93fca4"
+      "sha256": "737edace512537c476b120b47918fc6a34a03e486eed4e413e4b976b4450a765"
     },
     {
-      "artifact_line": 83298,
+      "artifact_line": 88121,
       "record_set": "commune_total",
       "geography_id": "24094",
       "value": 17689,
-      "sha256": "b83d3ce9f86e8753ff98a497e4203e13d9108d11a8838506169b91804223f8a4"
+      "sha256": "93194c84f20c0f98e2475bbf112ce60a1c2c6539cc3260809026b95a0ad9be13"
     },
     {
-      "artifact_line": 83299,
+      "artifact_line": 88122,
       "record_set": "commune_total",
       "geography_id": "24104",
       "value": 23246,
-      "sha256": "9c8f31259bd3e240eab090faf0afac7eb86c7a11e148358190168e9d956b450c"
+      "sha256": "a55588c24b5abd3684fbc99ac4f00b60539fb81c10e4d90033827801569c60e0"
     },
     {
-      "artifact_line": 83300,
+      "artifact_line": 88123,
       "record_set": "commune_total",
       "geography_id": "24107",
       "value": 36890,
-      "sha256": "7e5b5b80145079e5f311711b24eb7260cebb7f95755e8ee68c883e6c8ee57cdd"
+      "sha256": "5fb0706ad9792b525b4dc25cf5aac89419439b9d0839693209cd4db8906ce4b9"
     },
     {
-      "artifact_line": 83301,
+      "artifact_line": 88124,
       "record_set": "commune_total",
       "geography_id": "24109",
       "value": 15418,
-      "sha256": "3235aa2ebc9ad7e125326e3d9038b9331d622135cc4bcf3bbae7b829ffc54c99"
+      "sha256": "aa931fd94123446e24d98aec86091e0399a3ad10a94c61cf6f87c84e53ac405a"
     },
     {
-      "artifact_line": 83302,
+      "artifact_line": 88125,
       "record_set": "commune_total",
       "geography_id": "24130",
       "value": 8766,
-      "sha256": "87a5b9ad2da13134c8fd17e7fb0841553fc1e63a82cb4a694e083438b8d48b7a"
+      "sha256": "863e8155ed8d05c2d5399707f95ded4adf79ba414e72063115e8e900f56e2088"
     },
     {
-      "artifact_line": 83303,
+      "artifact_line": 88126,
       "record_set": "commune_total",
       "geography_id": "24133",
       "value": 7354,
-      "sha256": "d62ee3efdc186e41b75c211473ff0e26f6420ca5b9f481c08d941ed15fbeea20"
+      "sha256": "b1254a7b9490027f72ab7a689426e657f8a1ff5883aaee9c5b0e84383e549a0f"
     },
     {
-      "artifact_line": 83304,
+      "artifact_line": 88127,
       "record_set": "commune_total",
       "geography_id": "24134",
       "value": 24200,
-      "sha256": "3297cb887c8932ed8a3937c1d9b8bdf541159209880e9c9d802bb8f274adcfbc"
+      "sha256": "b93614f17fa58b31b17aaf3f24acbc43c05ce9579ba894b655b42601253bf49f"
     },
     {
-      "artifact_line": 83305,
+      "artifact_line": 88128,
       "record_set": "commune_total",
       "geography_id": "24135",
       "value": 11568,
-      "sha256": "86940df4a4095aafc4ab61c3a817f70c3f0e4cf3d9b01f8c1a7eb5aede30d2a9"
+      "sha256": "da9241dcdf8388f8fa843dfc9c0679a9f57ed8d3e6c9bc6fa9630766e12029e4"
     },
     {
-      "artifact_line": 83306,
+      "artifact_line": 88129,
       "record_set": "commune_total",
       "geography_id": "24137",
       "value": 5449,
-      "sha256": "40575b1ddef2143bbd32841e07a2885c4e167120ec206a817b33863a6222a6ef"
+      "sha256": "e009143aa06384a4b096446def65fc13537a8bebb699b5b9f7261b15e79dd4d9"
     },
     {
-      "artifact_line": 83307,
+      "artifact_line": 88130,
       "record_set": "commune_total",
       "geography_id": "25005",
       "value": 7242,
-      "sha256": "2aa81adce0f583f1646e8338511dd131e6235cb07a194a175069ef89a27d3ee7"
+      "sha256": "48e4b4212bb06b5fed8d10cb016a7e12ad4dd208b91bec5522b208a9025c57b7"
     },
     {
-      "artifact_line": 83308,
+      "artifact_line": 88131,
       "record_set": "commune_total",
       "geography_id": "25014",
       "value": 40756,
-      "sha256": "7229a7649612e321f3b524c392a72f6b89efbedea6bc9179cfd045bc9124aa02"
+      "sha256": "82a9bd132ed03847ddfd9a2a8c3d6f45210348928170cb43799fa626b0aa94fe"
     },
     {
-      "artifact_line": 83309,
+      "artifact_line": 88132,
       "record_set": "commune_total",
       "geography_id": "25015",
       "value": 10638,
-      "sha256": "e870ded9e3670b5f8b201ea64d49ecbfd9c20a4883a0a4d3a42f7b913813baa9"
+      "sha256": "4260afcd6162b107d72195b4132982b4e57dc2fc8c97b2570a689d7fc9ec9a11"
     },
     {
-      "artifact_line": 83310,
+      "artifact_line": 88133,
       "record_set": "commune_total",
       "geography_id": "25018",
       "value": 11894,
-      "sha256": "dfd343f99ad50e3adcf756b15792285054284a7f301699ddeab9fc05cd01b509"
+      "sha256": "6f81aee53ab8c2bee9eec3fef8870dd0d614422219fa0f7264aa9d8f52582e4a"
     },
     {
-      "artifact_line": 83311,
+      "artifact_line": 88134,
       "record_set": "commune_total",
       "geography_id": "25023",
       "value": 10927,
-      "sha256": "7a26931d564d8bdb4a09906c8e33abc64e80dffafe47f24249df71872e8b5ca2"
+      "sha256": "ae56448e3f1a7801a9f4ac827ab7f2de7b8775e09784f5891f960279c61d95c3"
     },
     {
-      "artifact_line": 83312,
+      "artifact_line": 88135,
       "record_set": "commune_total",
       "geography_id": "25031",
       "value": 16160,
-      "sha256": "871b14ff22ff94fd32526f938c7c946ed13012bd1686137ca1c9fec0dbe15107"
+      "sha256": "7efd28deb4f4d4a72596b08c899ae13f6acb4617793fdb4608e60448051d28fc"
     },
     {
-      "artifact_line": 83313,
+      "artifact_line": 88136,
       "record_set": "commune_total",
       "geography_id": "25037",
       "value": 14014,
-      "sha256": "a93e78f62440e422d1bc5444008bcfac9812d034ca10bd1b86052aae8eb67c1d"
+      "sha256": "d03cbec5968c1f21378c5374d249dcab01e4fdbc18e8c43a11bd0dddfd8818a7"
     },
     {
-      "artifact_line": 83314,
+      "artifact_line": 88137,
       "record_set": "commune_total",
       "geography_id": "25043",
       "value": 5658,
-      "sha256": "d5f87ef2e5bef3e76ab8969555acab453484ac189dca0c8dc3117f07d0d559b9"
+      "sha256": "5aa31a5299b3c24ec9348a2a0e42ca74bd0695c0f5ab241cea2237231a06806d"
     },
     {
-      "artifact_line": 83315,
+      "artifact_line": 88138,
       "record_set": "commune_total",
       "geography_id": "25044",
       "value": 6963,
-      "sha256": "a6f6c83b95b8027a3c27a7d2a2921cab6efc668b12fc39f413618a7521eb9f60"
+      "sha256": "61f5eef46e237f47f6290af483cde5ff7695aadede73ac4b0e54cc46538adbb9"
     },
     {
-      "artifact_line": 83316,
+      "artifact_line": 88139,
       "record_set": "commune_total",
       "geography_id": "25048",
       "value": 14935,
-      "sha256": "5409c43b50727ebe573c50441a129a84b5c2fbe38c013c6240eaffbc678991a0"
+      "sha256": "f1b566d07134026e250608c017bd3f51aa883b973ef350b455fbb936272f712f"
     },
     {
-      "artifact_line": 83317,
+      "artifact_line": 88140,
       "record_set": "commune_total",
       "geography_id": "25050",
       "value": 7482,
-      "sha256": "50a0fb1d88e82dbbf9e031b68ea9aaf21734345b487707c8ee21943fd7c7e292"
+      "sha256": "2d80ed903aefe2e2f1b109dee7010dd84634f7d990197f6026e363ffff0f2327"
     },
     {
-      "artifact_line": 83318,
+      "artifact_line": 88141,
       "record_set": "commune_total",
       "geography_id": "25068",
       "value": 8451,
-      "sha256": "6c436fa8559fea6e074d2f39954dd6095b34148895e3a98afea5b94a3a58ccf2"
+      "sha256": "cdaa71ee459157a8fef36d4d43336861109e16760430cb09584f1bf6dc3fe7a0"
     },
     {
-      "artifact_line": 83319,
+      "artifact_line": 88142,
       "record_set": "commune_total",
       "geography_id": "25072",
       "value": 29429,
-      "sha256": "6f741462b9b2c55f9414e4436d801d1e665bad4aef2ea1db9ad005f78ec6a1d8"
+      "sha256": "a26ff82c8d5914f0901599a161ea85943fa20b65fa1c3dd65c111e751028a037"
     },
     {
-      "artifact_line": 83320,
+      "artifact_line": 88143,
       "record_set": "commune_total",
       "geography_id": "25084",
       "value": 9844,
-      "sha256": "f124844ae8369b2296cb614eaee766ac8a7cb7fc0ef74d4689b79bc06a83aafe"
+      "sha256": "3a6a221ee858e1d71ea51d8acb2f076dfea56e791a27374fcd46eaabb595b350"
     },
     {
-      "artifact_line": 83321,
+      "artifact_line": 88144,
       "record_set": "commune_total",
       "geography_id": "25091",
       "value": 23052,
-      "sha256": "6efb14abddc68a418e05dc032cf9d558a0e823711eea57a819f2381934d7e08e"
+      "sha256": "fa7f672bfd8bcb03de586afa10ae42410b9cd09eee2ba44e0e0335b5a4c83483"
     },
     {
-      "artifact_line": 83322,
+      "artifact_line": 88145,
       "record_set": "commune_total",
       "geography_id": "25105",
       "value": 28716,
-      "sha256": "e431c00a2f56deb1b0cdb889057df7ef842bc00d40f658dd89814b23d8b2ee6d"
+      "sha256": "1f7078b778115a704c87bdddc1c3ea2976c0af23ffbac2d3215c792f8f4fefae"
     },
     {
-      "artifact_line": 83323,
+      "artifact_line": 88146,
       "record_set": "commune_total",
       "geography_id": "25107",
       "value": 11059,
-      "sha256": "5fcbf642ce4cf8d6df57b9d168704ea86807db21a11daaef59551249310aa747"
+      "sha256": "fa292b5401c963763b34d284c634a2b461095f65ee36e9b820c9f2b438656301"
     },
     {
-      "artifact_line": 83324,
+      "artifact_line": 88147,
       "record_set": "commune_total",
       "geography_id": "25110",
       "value": 30389,
-      "sha256": "d8f9fdf4ca14e1c12d675ad8a16ce0e8988c871b2c11622b2c73c778154dfc9a"
+      "sha256": "45e810f7397d779b32aab8a6ee05a8ee56362c5f175eba09760fcdd808143cb1"
     },
     {
-      "artifact_line": 83325,
+      "artifact_line": 88148,
       "record_set": "commune_total",
       "geography_id": "25112",
       "value": 35581,
-      "sha256": "6e57aa9873790a7c92b809f4a7083478b34ee0ba939e0d1aedf07d2d313a1a25"
+      "sha256": "b6bf1f12ef3705a92ecd59a9d264b6cfa875a2e667bc34d226714d39fe1c6594"
     },
     {
-      "artifact_line": 83326,
+      "artifact_line": 88149,
       "record_set": "commune_total",
       "geography_id": "25117",
       "value": 7813,
-      "sha256": "2153b5f40103ff4f6b804ab65b26f78d1b41173348354eefd49ed1d7452fecaf"
+      "sha256": "54465fb00e40ab0952a8dd9570e01367b110e0b3d6c038d1ba6873ba948c7674"
     },
     {
-      "artifact_line": 83327,
+      "artifact_line": 88150,
       "record_set": "commune_total",
       "geography_id": "25118",
       "value": 3894,
-      "sha256": "64d831a51a0104eb4f2ca9735c110fe4e2f57a1cca2f92ee251bfa093a3d3b4a"
+      "sha256": "3bf45fb751f93dcdc807930c7502d0301a84ed1362cd3bbab26ab1e175dbf1bc"
     },
     {
-      "artifact_line": 83328,
+      "artifact_line": 88151,
       "record_set": "commune_total",
       "geography_id": "25119",
       "value": 14175,
-      "sha256": "ecb84473e147af91cc56d0a726b46a2deb179836d87d747d2c9667aad5b574fb"
+      "sha256": "7ffd795638834d224592f9080ac6cb4abdd6d53ef8b4dfccf0751454b77692a3"
     },
     {
-      "artifact_line": 83329,
+      "artifact_line": 88152,
       "record_set": "commune_total",
       "geography_id": "25120",
       "value": 9092,
-      "sha256": "4b2069d108213d23d462b526a7b212fdc0f643cae4f91ec671f32b57c34bc605"
+      "sha256": "fe8725de28cc74d8fab62d4803f4152a0ba45e061941ab69af87659edb0fadf8"
     },
     {
-      "artifact_line": 83330,
+      "artifact_line": 88153,
       "record_set": "commune_total",
       "geography_id": "25121",
       "value": 31766,
-      "sha256": "11fd70386c987333371f8742a576589a81b7ac20e44fcf431a5b0167333cf4fc"
+      "sha256": "e9f906adad4e3bf704b0755e76e259c19c14faade0f614de92cd4a8939029b2e"
     },
     {
-      "artifact_line": 83331,
+      "artifact_line": 88154,
       "record_set": "commune_total",
       "geography_id": "25122",
       "value": 6710,
-      "sha256": "c27b8e024d8b649a639e522b40c5f98d6ac667ad6ed2057ae28ca4889a4476ed"
+      "sha256": "9f7aa0b280e44caf465a10f80e1eed736b6b8e95fc967efaf24c5eff0d88d063"
     },
     {
-      "artifact_line": 83332,
+      "artifact_line": 88155,
       "record_set": "commune_total",
       "geography_id": "25123",
       "value": 11185,
-      "sha256": "4c310f6db7794a3afeaa770ad12e5f3714437e55a61910ca6ce7fee247ed0208"
+      "sha256": "b9ec1824600b5f44189ed01ab1893f67be35ef1fa1088a8390b80d8d28cc3fa6"
     },
     {
-      "artifact_line": 83333,
+      "artifact_line": 88156,
       "record_set": "commune_total",
       "geography_id": "25124",
       "value": 7556,
-      "sha256": "26822e14cdf7825a732f6447076f718ac99814833d3b8c11964cea8b72216f60"
+      "sha256": "3a8c7ed3d8e6d6bd9905e97b2e21099922804ab6f77de5b6dea116d3f1c1d9ae"
     },
     {
-      "artifact_line": 83334,
+      "artifact_line": 88157,
       "record_set": "commune_total",
       "geography_id": "31003",
       "value": 16318,
-      "sha256": "c98a7a64cf4121038ec1d8daae7dfb3cf4b17286937c899c34d7d3e807f3c019"
+      "sha256": "12056a890f2fda42721b85b6dfe2f05cb18d0a09cb3f8b10cc90b2bebef900d3"
     },
     {
-      "artifact_line": 83335,
+      "artifact_line": 88158,
       "record_set": "commune_total",
       "geography_id": "31004",
       "value": 20654,
-      "sha256": "898c9e16507bb18d4bdd4b29b82bdadc5769c704e15d0a134fbb702cc8bdcce5"
+      "sha256": "7f38fa76f6200db85768324c3d4e78101b5046eeec53fd13effd515e1165372d"
     },
     {
-      "artifact_line": 83336,
+      "artifact_line": 88159,
       "record_set": "commune_total",
       "geography_id": "31005",
       "value": 120283,
-      "sha256": "3eaa4fd734bca4b2ec46164e89b80a13d445486a62650d5c6dace7af9886c39b"
+      "sha256": "7b56541821ba99811f1d2176c0161572f322de4291eb99a91726ca163c858034"
     },
     {
-      "artifact_line": 83337,
+      "artifact_line": 88160,
       "record_set": "commune_total",
       "geography_id": "31006",
       "value": 11278,
-      "sha256": "3f50c52a384ade66687bdc42b2e2cd44b6b331334b4f6f23c95007c49a454f42"
+      "sha256": "33c0cd9d340f08087ecfec3da40f9b7a2fb01a74156f897f3fe4333c4bea0e59"
     },
     {
-      "artifact_line": 83338,
+      "artifact_line": 88161,
       "record_set": "commune_total",
       "geography_id": "31012",
       "value": 14932,
-      "sha256": "581451a529946a000a584b695edf8b63dd1d87701baae5acec50b4bd912027d2"
+      "sha256": "cfd7ca93a0bc2eb14df04c09c543c6237586ac4340fa5ca58422b024090c5b52"
     },
     {
-      "artifact_line": 83339,
+      "artifact_line": 88162,
       "record_set": "commune_total",
       "geography_id": "31022",
       "value": 24142,
-      "sha256": "f7c3102eea5575f0a53d9adb70173505bf8f518ab62f172eb0cd47d316c9b9c4"
+      "sha256": "3bba4afb974884f7f6fafd97ca2b02875e6355169d7c4dbfb664181bcf216d3c"
     },
     {
-      "artifact_line": 83340,
+      "artifact_line": 88163,
       "record_set": "commune_total",
       "geography_id": "31033",
       "value": 21159,
-      "sha256": "38d5bb0125471b9d25ccf54d72d2492112b013fd43f4a4fe2b3320e6e23ca4fb"
+      "sha256": "169b075ee8f256dbaf93979e645c830e92f78c7f1d315fa0ca573261978054ad"
     },
     {
-      "artifact_line": 83341,
+      "artifact_line": 88164,
       "record_set": "commune_total",
       "geography_id": "31040",
       "value": 23635,
-      "sha256": "d04038c60da9f89033779d067a035251b83c38ea803f7d887835ec3cda534eb9"
+      "sha256": "6339b2b9bdfcfbe1f63e24cf2074ff459fd0bf9853d5786a061e5d71be557939"
     },
     {
-      "artifact_line": 83342,
+      "artifact_line": 88165,
       "record_set": "commune_total",
       "geography_id": "31042",
       "value": 2657,
-      "sha256": "a0237aa9254a555c2885fd1a591679ad265ced37025b537c73acfe9fcf4130cb"
+      "sha256": "d0525606420cbfac3d5609bf1e7c18b8aba3d9d634ba9661e74f9704e0e494aa"
     },
     {
-      "artifact_line": 83343,
+      "artifact_line": 88166,
       "record_set": "commune_total",
       "geography_id": "31043",
       "value": 32415,
-      "sha256": "6d93d750b5cd06f92e4e8d9db86d7bf0d29a9332aad5864e5603b07bc53daea7"
+      "sha256": "4fb0014a09090029acfff0a749dbd2bd3041b2d475890c835e7733a4b66c2c46"
     },
     {
-      "artifact_line": 83344,
+      "artifact_line": 88167,
       "record_set": "commune_total",
       "geography_id": "32003",
       "value": 17337,
-      "sha256": "a0b1e2faed2d91cfa1eb8605cfa3e8c0fa40e7e9b29fa3f05727c1a6170d2717"
+      "sha256": "40719ffab97d33c3e25a2fec4bf10b4559369592d0584c42de66b5c7833e97b5"
     },
     {
-      "artifact_line": 83345,
+      "artifact_line": 88168,
       "record_set": "commune_total",
       "geography_id": "32006",
       "value": 10525,
-      "sha256": "2aaec0803aef0aeaf56df8af708ebab912691dff56119e2379b7f165e00c31dd"
+      "sha256": "22baa61e97925627298576c23ad88587fa140213915320662e93f381ef647c67"
     },
     {
-      "artifact_line": 83346,
+      "artifact_line": 88169,
       "record_set": "commune_total",
       "geography_id": "32010",
       "value": 8801,
-      "sha256": "66919e01f466170a0c84b39f993902f78b675c111790dd025222fcecfecddc5e"
+      "sha256": "f85db9f64fc266ff9550394226ce9ce5851159b120ab9701f637d17c8485362b"
     },
     {
-      "artifact_line": 83347,
+      "artifact_line": 88170,
       "record_set": "commune_total",
       "geography_id": "32011",
       "value": 12882,
-      "sha256": "2290da13b88a49e17c1c03b6223ed8e38a6917db6649b31f50d8ddd729958dcb"
+      "sha256": "17459a10c06b216b76ee8af1c8dfe97a91ad38a0347c880a058e8a88551364ad"
     },
     {
-      "artifact_line": 83348,
+      "artifact_line": 88171,
       "record_set": "commune_total",
       "geography_id": "32030",
       "value": 3183,
-      "sha256": "f16de6c29d2a679956ffb9cfa4dd0d0b2f24368ed48a0edebf256d15f0cb793d"
+      "sha256": "2345a595cc4232369944426fea7945cb11b043e05dde7cba156cbb9650672b3a"
     },
     {
-      "artifact_line": 83349,
+      "artifact_line": 88172,
       "record_set": "commune_total",
       "geography_id": "33011",
       "value": 35587,
-      "sha256": "efa374b6395d923b76aa814f0d5ff22472956d6267375d0fbbadf07332f8c016"
+      "sha256": "cd4de0ce34bbd364b36f479f62f5cb07e3e4d05c58b8c782b253b3a68b41be61"
     },
     {
-      "artifact_line": 83350,
+      "artifact_line": 88173,
       "record_set": "commune_total",
       "geography_id": "33016",
       "value": 1071,
-      "sha256": "02fa751b8a88d9bf99f8bc04951ea8bfdc602c90541e1b659c16f0e638466c4e"
+      "sha256": "4bae09b54fa21c8209aa817f0b04a5c459455c7838a8a38ff6c1697ea6618a3d"
     },
     {
-      "artifact_line": 83351,
+      "artifact_line": 88174,
       "record_set": "commune_total",
       "geography_id": "33021",
       "value": 19962,
-      "sha256": "07fecb745f355253282a6a66c0940578fdfec590a4c03d6f931e0ef704c8b081"
+      "sha256": "1f3c7110277f28d1dd88f6d28c8078d0448af604f4d9836d6b2511267def0c27"
     },
     {
-      "artifact_line": 83352,
+      "artifact_line": 88175,
       "record_set": "commune_total",
       "geography_id": "33029",
       "value": 19207,
-      "sha256": "e231aadf5b2a4b9e5068d43a574812f4b9cd2a59e04fcd8ecbf049a3a41c9281"
+      "sha256": "93c2afaff048fd1e3fea26697982c94b9fa3c15f50725bddc2143d34652e6364"
     },
     {
-      "artifact_line": 83353,
+      "artifact_line": 88176,
       "record_set": "commune_total",
       "geography_id": "33037",
       "value": 12769,
-      "sha256": "9af9d87affe409ebc945a7ffa8dc0319b6fdb1ee3398c78aa946964d68698417"
+      "sha256": "b010bf24c55d00cab5810dbdde7e72e606bfb1a853a530d49a282d756f0c7c8c"
     },
     {
-      "artifact_line": 83354,
+      "artifact_line": 88177,
       "record_set": "commune_total",
       "geography_id": "33039",
       "value": 8021,
-      "sha256": "09c6fa848fb3e1731981e02fd4b535c58a8ff0634b31a97cc4d909cfa7faebb8"
+      "sha256": "67329d2058f1f0cc3c8d70985d93fd3f2c6592c4d378138e1c17c79f70339f97"
     },
     {
-      "artifact_line": 83355,
+      "artifact_line": 88178,
       "record_set": "commune_total",
       "geography_id": "33040",
       "value": 8202,
-      "sha256": "80b235bb5ed493f5adbfb377a71941c3b4bbf9e3202f0773b435517bb8b162af"
+      "sha256": "b0c6a937d66e2b46379dda5f3d8bcc5ad487e676843b53090dd8781c3887f3f3"
     },
     {
-      "artifact_line": 83356,
+      "artifact_line": 88179,
       "record_set": "commune_total",
       "geography_id": "33041",
       "value": 3583,
-      "sha256": "4cb9973717dc2cd2b31b8ff1ad434a55052e95a3dfde4737063d434b11ec0119"
+      "sha256": "b9988af7409074cce0ab5aa66e062c7a4ff830b968ab9ba96c431eadb520c4a4"
     },
     {
-      "artifact_line": 83357,
+      "artifact_line": 88180,
       "record_set": "commune_total",
       "geography_id": "34002",
       "value": 15246,
-      "sha256": "3cfc3cf07dd099c06f9a81d86d7bb3df41a1e7355b2ba55962afb798a2b38e43"
+      "sha256": "e87ccca90d0ac306385ef6d0058c66a1702ef3adc53dfd63425fc08cc250291a"
     },
     {
-      "artifact_line": 83358,
+      "artifact_line": 88181,
       "record_set": "commune_total",
       "geography_id": "34003",
       "value": 10450,
-      "sha256": "b053fabdb0f43fc809d6a620751a165684bc83c8c8c3747c89611a8a0ab264b8"
+      "sha256": "23327b5145dc397504a537139c9dd416224ee556a15ed602fe541879b599ed00"
     },
     {
-      "artifact_line": 83359,
+      "artifact_line": 88182,
       "record_set": "commune_total",
       "geography_id": "34009",
       "value": 12690,
-      "sha256": "b9b67bb693e67e397f1789a5d4f9f843fcea8d41e86faf503038719b2957ba76"
+      "sha256": "083adb0f33e5f9e7ba34375fcbe71f98a343bbfaf44533fe12346ecc7194dd62"
     },
     {
-      "artifact_line": 83360,
+      "artifact_line": 88183,
       "record_set": "commune_total",
       "geography_id": "34013",
       "value": 30311,
-      "sha256": "0c57a72565a6c493f668d9762ef9946c63a8f9e20d27edccb9a2fe24c8691fde"
+      "sha256": "39a996be34eb7a8bdb769e6e2714ab758fd8b2302feaad0a5f7a7b326684ae6b"
     },
     {
-      "artifact_line": 83361,
+      "artifact_line": 88184,
       "record_set": "commune_total",
       "geography_id": "34022",
       "value": 80776,
-      "sha256": "1055b6c89c968665e293f12400216a51bc1549492970fd900d1f43883f16c177"
+      "sha256": "4573a3298874423a7d49a05ffcaac1d1c82f9bae0080d6e27abeeed9da08fcce"
     },
     {
-      "artifact_line": 83362,
+      "artifact_line": 88185,
       "record_set": "commune_total",
       "geography_id": "34023",
       "value": 14244,
-      "sha256": "239667e77cb6d0c3e4446040578be0d52b5c87a0e88f4ff2dd036784d72f8ed9"
+      "sha256": "130c36c7d87644134364708323d9d20ae24449d37b2f5921a9b90571d8f1d607"
     },
     {
-      "artifact_line": 83363,
+      "artifact_line": 88186,
       "record_set": "commune_total",
       "geography_id": "34025",
       "value": 5849,
-      "sha256": "f7c29f6748941eb230d8c76ed3c6fad97d360e324da301efe3dcad8784408308"
+      "sha256": "9bad9e90b8511e99b015a23c3ddd49546d667b987f0300a2b61303d85e13f253"
     },
     {
-      "artifact_line": 83364,
+      "artifact_line": 88187,
       "record_set": "commune_total",
       "geography_id": "34027",
       "value": 34585,
-      "sha256": "efdf67be1645645318a60c74d9a92437a8b6d829e24d4c27b8b88ccf90933757"
+      "sha256": "a4ad0203cbede369ae42fc6208e46b7e953a84ba07c02f4801b79298bbdcac46"
     },
     {
-      "artifact_line": 83365,
+      "artifact_line": 88188,
       "record_set": "commune_total",
       "geography_id": "34040",
       "value": 40436,
-      "sha256": "40b0d9d9ef80171cd8dfc23bd514364053dec5339b4b696420e20befa599b5d4"
+      "sha256": "35c745517b9c25712a92fe10106bff18d4684987e3e799c33176be972a6567a0"
     },
     {
-      "artifact_line": 83366,
+      "artifact_line": 88189,
       "record_set": "commune_total",
       "geography_id": "34041",
       "value": 31940,
-      "sha256": "6374050862042d0e979eb8dbd3d6fe2411a4c15fa9de61e2dc928b9de805f354"
+      "sha256": "ff0376bbd3b7ced98bf204f8a3be59648ee4d44b467f811f473170f6d89e4eb1"
     },
     {
-      "artifact_line": 83367,
+      "artifact_line": 88190,
       "record_set": "commune_total",
       "geography_id": "34042",
       "value": 25870,
-      "sha256": "85f6f6f977f8fc0b2e74265846b3eee4b25cdc2efbbfdf740080ea6c6588076c"
+      "sha256": "19038f35aeb0870066e825f2a919a71afd083c43e0dfe50d7c11f5b33af69c66"
     },
     {
-      "artifact_line": 83368,
+      "artifact_line": 88191,
       "record_set": "commune_total",
       "geography_id": "34043",
       "value": 2053,
-      "sha256": "37e133b04970a3ec1fada313ea6207a40a733970e2e8beb5053b6501d71d6b13"
+      "sha256": "97781e086568938e7e5bf24f19884fd5238ef9f64cbb6a6ec5a1c87405fc55d2"
     },
     {
-      "artifact_line": 83369,
+      "artifact_line": 88192,
       "record_set": "commune_total",
       "geography_id": "35002",
       "value": 18196,
-      "sha256": "833ae6eeef436ae87b63cbcaafeae5d454679bbe535c90f4d574f40912116cee"
+      "sha256": "e3e0d30b00925f164f81e2f6e3a5f51948293d49ca0b794de486e8eacab4fb4f"
     },
     {
-      "artifact_line": 83370,
+      "artifact_line": 88193,
       "record_set": "commune_total",
       "geography_id": "35005",
       "value": 12117,
-      "sha256": "088088f282425b17387880fc0f4503062059851ce2df78e04df72b8dd0524fe9"
+      "sha256": "4d938f6cd5c5fa7588b7dee8dd7d2e1f68ff57a270b2e4cd4b46623569cfb98a"
     },
     {
-      "artifact_line": 83371,
+      "artifact_line": 88194,
       "record_set": "commune_total",
       "geography_id": "35006",
       "value": 14622,
-      "sha256": "cc167876d3963c78d1ce27f3b5f056e29ab1879e16aa1b18532803267655a773"
+      "sha256": "7a2e7706ed7974c65ffbe8c9b7922126a8111580ba6ff854842f8135b39e5a7f"
     },
     {
-      "artifact_line": 83372,
+      "artifact_line": 88195,
       "record_set": "commune_total",
       "geography_id": "35011",
       "value": 20023,
-      "sha256": "4f639c933b2defb59f1750eb80fd87518f54a9e04978d7b1b2506c095faa7ae0"
+      "sha256": "dc1ac3e22dd563889efffcbb3e62313636b43c90175ed05ecb01bace7efe30b8"
     },
     {
-      "artifact_line": 83373,
+      "artifact_line": 88196,
       "record_set": "commune_total",
       "geography_id": "35013",
       "value": 72817,
-      "sha256": "bfac806ffd9a80d97bf0ea8a2f22d0dc2ce1ccfb98541aa5bb5576c10601be3a"
+      "sha256": "f22ee38a235d2a1b765a423c22a28a50ec644228e1aed96eb435dd323af486d5"
     },
     {
-      "artifact_line": 83374,
+      "artifact_line": 88197,
       "record_set": "commune_total",
       "geography_id": "35014",
       "value": 10231,
-      "sha256": "6ba400bd52cee03cf6c26c032918ddbf0244f88dbde16fa7f87e5d95a925529e"
+      "sha256": "58e0d5407e17efa25f2b9f80971ccf485ac4927a123bf5006ad315f1e812493d"
     },
     {
-      "artifact_line": 83375,
+      "artifact_line": 88198,
       "record_set": "commune_total",
       "geography_id": "35029",
       "value": 12627,
-      "sha256": "9bf2d178466d1f5060d08200d6ca5dd60d841e77eb085f9c85bcb6feeadeee71"
+      "sha256": "0b0ae91fab29b3adc80559130f850bf2003fe9f1b423895125638b6191042134"
     },
     {
-      "artifact_line": 83376,
+      "artifact_line": 88199,
       "record_set": "commune_total",
       "geography_id": "36006",
       "value": 10312,
-      "sha256": "8f5b863c94fc4418c88416104abcffb2b9d18a4add96ef22dffec9fea857e8ff"
+      "sha256": "d7aa0392e164b3ad9132f9f49b61bdb0c73cb1ed860336ddcee0aa999ed89495"
     },
     {
-      "artifact_line": 83377,
+      "artifact_line": 88200,
       "record_set": "commune_total",
       "geography_id": "36007",
       "value": 11597,
-      "sha256": "6d1ea667ac7c32f470fc2ff260c7138d479c4effb07de3f2ca363e4715264405"
+      "sha256": "a016b2eeb37f814b1b01fe913ee7c0a70311b26431c71380f7761d7cc199bf7d"
     },
     {
-      "artifact_line": 83378,
+      "artifact_line": 88201,
       "record_set": "commune_total",
       "geography_id": "36008",
       "value": 29427,
-      "sha256": "20061e73d09109727a5cddcc79de544893fe3b5c203808abb63ec8667190245a"
+      "sha256": "22e3e927e6842711e6b895f2787e79a1767cefe1c07e453b6d4929af319cbbd5"
     },
     {
-      "artifact_line": 83379,
+      "artifact_line": 88202,
       "record_set": "commune_total",
       "geography_id": "36010",
       "value": 9775,
-      "sha256": "2b8bc4f163a1918d373c88b6cb3c8ebbd46aa4598128a485f8e2d3b90b5b1a37"
+      "sha256": "6519f56e5e03117bb38c17194e012d97325c431a19341587f37a496048754748"
     },
     {
-      "artifact_line": 83380,
+      "artifact_line": 88203,
       "record_set": "commune_total",
       "geography_id": "36011",
       "value": 9437,
-      "sha256": "80cd1ee1f86f241ea1ce69b30accccc15b278cb923b260ba5323e4acfc04a233"
+      "sha256": "0c8cf928445b8029f4c4dd864fbdd21ea9fea42a2f335626d19cfe73250b8338"
     },
     {
-      "artifact_line": 83381,
+      "artifact_line": 88204,
       "record_set": "commune_total",
       "geography_id": "36012",
       "value": 11504,
-      "sha256": "cb93e4161a15c96e34156eba0b5f4f684cfc88b147af6036d1b3484845a4f308"
+      "sha256": "9fd5b36a26ea6fca9b31d612402ff9bc05cc1c2d392bd69aa3d98ef52651cc8e"
     },
     {
-      "artifact_line": 83382,
+      "artifact_line": 88205,
       "record_set": "commune_total",
       "geography_id": "36015",
       "value": 66888,
-      "sha256": "13bb274233dbe4542ba291c58c01accb2800c5a37a46ca07d54617fb27169d1c"
+      "sha256": "b6841c59abcad8f9d01753f693453c05f40f0a4a401d74fc99b20b32cd180d87"
     },
     {
-      "artifact_line": 83383,
+      "artifact_line": 88206,
       "record_set": "commune_total",
       "geography_id": "36019",
       "value": 11696,
-      "sha256": "761c3915aec07c34d8078795c552274a0f33b8af4bb227be61b3d0e8fb006e48"
+      "sha256": "09b3d63b66428432fed915ddc8973f3e27a0bf4c2cdf38fa1c7d34d83f89323c"
     },
     {
-      "artifact_line": 83384,
+      "artifact_line": 88207,
       "record_set": "commune_total",
       "geography_id": "37002",
       "value": 8673,
-      "sha256": "cbe47c4fc7291af836594c487bf46fead60856313625d1614e3f94a4b2d4d758"
+      "sha256": "aeb84305ef15efa6df4c842384708400f26276df858a448c4991459c27acbb93"
     },
     {
-      "artifact_line": 83385,
+      "artifact_line": 88208,
       "record_set": "commune_total",
       "geography_id": "37010",
       "value": 8013,
-      "sha256": "cfc4a756755df609baed3dd3e95eb49a87b40957992dbfe204a9d129bb4474d3"
+      "sha256": "647387655d8f07415b7c4d453c5841e389110a1cff9e11bbc05d8b001c7bf6a6"
     },
     {
-      "artifact_line": 83386,
+      "artifact_line": 88209,
       "record_set": "commune_total",
       "geography_id": "37011",
       "value": 6971,
-      "sha256": "cff8becc79bd25fbe081040ccd55a88e67b4a5ef1bd9c6b71eb834a23ab6fe45"
+      "sha256": "80f3b87e7b8ebb6ff4ee975bc2aeca42b6eaff008a0399dd39f9936d9bb1363c"
     },
     {
-      "artifact_line": 83387,
+      "artifact_line": 88210,
       "record_set": "commune_total",
       "geography_id": "37017",
       "value": 10256,
-      "sha256": "2a7ef1deea8de945950b48a7f342a8755fb0c1519145d33b5d1053d5c02621ca"
+      "sha256": "4d60237af38e601496eff1795df1214e8b878375270abf6816efd3a5778a7305"
     },
     {
-      "artifact_line": 83388,
+      "artifact_line": 88211,
       "record_set": "commune_total",
       "geography_id": "37020",
       "value": 9514,
-      "sha256": "4aca369b2087fa8160e5763fe8ef9a0dce60deb89d8c13ad997390185447f37e"
+      "sha256": "9b1f2a76a4456af0f09a145f8020bb7b0c851221990c4a337068734fb4c1d493"
     },
     {
-      "artifact_line": 83389,
+      "artifact_line": 88212,
       "record_set": "commune_total",
       "geography_id": "37021",
       "value": 20781,
-      "sha256": "a8df7d461aa284c54a2708f666830c9ba227dd70d7c61f38a885b71b8183f82a"
+      "sha256": "6ed7869ae5eb170681be93451712bebe5aa9cba7d6f72ad2a7a5375843b03213"
     },
     {
-      "artifact_line": 83390,
+      "artifact_line": 88213,
       "record_set": "commune_total",
       "geography_id": "37022",
       "value": 31908,
-      "sha256": "ea01602d1b668ab2cfbb4cb051aeabce50ffa8d88c7b6c45fd020d5dbeb9e970"
+      "sha256": "3b44f70e13e757a975666657219089a3b54756526bb9ec77d5f66c154e1e93dc"
     },
     {
-      "artifact_line": 83391,
+      "artifact_line": 88214,
       "record_set": "commune_total",
       "geography_id": "38002",
       "value": 4966,
-      "sha256": "eac26c388b573668c162a909a520d5ebdba2fa73bdfc858ad5f853185133f004"
+      "sha256": "969fbad8c4a0e42026887988d5effdceacd99da817232220be1184191284a1d1"
     },
     {
-      "artifact_line": 83392,
+      "artifact_line": 88215,
       "record_set": "commune_total",
       "geography_id": "38008",
       "value": 10874,
-      "sha256": "33de806654dc70ef43aac49df9d2e36c57ddab58d3bb5c9fe9209c2a0eff825b"
+      "sha256": "1421d563edc945ebac407c1e7d12fc52a9aff51b4c5b3099c036c770662504a1"
     },
     {
-      "artifact_line": 83393,
+      "artifact_line": 88216,
       "record_set": "commune_total",
       "geography_id": "38014",
       "value": 21344,
-      "sha256": "a74f44968bea6deafab7c065e7e7426753cfae583a78164ea8fe23595cbe44c3"
+      "sha256": "a82fff259ecc40bc54639d1645d26460c810384a9cf192ba97adb00a9ad385e5"
     },
     {
-      "artifact_line": 83394,
+      "artifact_line": 88217,
       "record_set": "commune_total",
       "geography_id": "38016",
       "value": 11399,
-      "sha256": "80209cb0f2ee37b11acbdd9d7c5a51437b24520d401233f74da2c18ebe1defcd"
+      "sha256": "e74d8c356c69c628c291906a63eb767c36084604817e1b94bbf6860f3bf102d9"
     },
     {
-      "artifact_line": 83395,
+      "artifact_line": 88218,
       "record_set": "commune_total",
       "geography_id": "38025",
       "value": 12564,
-      "sha256": "a86f2218ed7c48b029a8511a58673b14bdc6cc73a9da3487e1c99447a446b71e"
+      "sha256": "4cae465c90be74036925fb9eef497e3a3e88337037aa4dc07055f481c3991f75"
     },
     {
-      "artifact_line": 83396,
+      "artifact_line": 88219,
       "record_set": "commune_total",
       "geography_id": "41002",
       "value": 92131,
-      "sha256": "bae0b61bd86c1dc9100ca2e2b3157c6e9cbb39c5c7c55ea5e700c5375bc0a54e"
+      "sha256": "439df80cadddffb2614e3e81e3baff0cfd4b87c57a0035a08678b6747efcffb5"
     },
     {
-      "artifact_line": 83397,
+      "artifact_line": 88220,
       "record_set": "commune_total",
       "geography_id": "41011",
       "value": 21257,
-      "sha256": "9ca3b445dfe3f69c3d0c1de884c78960bb86954a90c0f0f1df52b4012a318234"
+      "sha256": "a47ef874402ebf61721f0531cd9c8d019a4e78e39e3c47c7c2ac42feb5b078ae"
     },
     {
-      "artifact_line": 83398,
+      "artifact_line": 88221,
       "record_set": "commune_total",
       "geography_id": "41018",
       "value": 35236,
-      "sha256": "4ef5a1ff937b1c82dee1600f55bafe972d3c3e84cb12a176c77a481d3a3235ea"
+      "sha256": "4c62fe655663373debf578735009e6a065816d2d381cffb509d4284ba273cc70"
     },
     {
-      "artifact_line": 83399,
+      "artifact_line": 88222,
       "record_set": "commune_total",
       "geography_id": "41024",
       "value": 19517,
-      "sha256": "c91ff13c0f187471f7c6230a3d6c15fdee2f948eb7f5b95d43fe7e6901136f3d"
+      "sha256": "766d614c7ee1e0382e11387c44a64d0967e461152468767a7852d8e37d3c196d"
     },
     {
-      "artifact_line": 83400,
+      "artifact_line": 88223,
       "record_set": "commune_total",
       "geography_id": "41027",
       "value": 19179,
-      "sha256": "c5184d355610aacc66f06e659aa189c5047cac93106fd6fe8eea21c9ad385c40"
+      "sha256": "2960a06ff5ba41af8787efb2e4578fd338819064d179588c06fac74544dd8499"
     },
     {
-      "artifact_line": 83401,
+      "artifact_line": 88224,
       "record_set": "commune_total",
       "geography_id": "41034",
       "value": 19425,
-      "sha256": "bb73c135af8e922d710ef0cef56a99c909851824efda10ccfd99ba4c64bea4c7"
+      "sha256": "22b7c329602027173cf87edd6f5759f138ff3c7b5690a826aa55da55f16e57fe"
     },
     {
-      "artifact_line": 83402,
+      "artifact_line": 88225,
       "record_set": "commune_total",
       "geography_id": "41048",
       "value": 40580,
-      "sha256": "9d7bbd8e040399d7034e3d343b00b3122bd36ae3fee06956beef2bac059b0428"
+      "sha256": "0e623f56243f1fd5505db9167dce0f852d583209fc7f082ca9a2fa180bbd1c09"
     },
     {
-      "artifact_line": 83403,
+      "artifact_line": 88226,
       "record_set": "commune_total",
       "geography_id": "41063",
       "value": 10748,
-      "sha256": "3219a3b8abad2bf83eea120aa895b9f9a63361d96e87cba4bc90f1c14d482405"
+      "sha256": "18703608faf7611b9d930198ebd48ba75f12b995b1a8626e930b606870551568"
     },
     {
-      "artifact_line": 83404,
+      "artifact_line": 88227,
       "record_set": "commune_total",
       "geography_id": "41081",
       "value": 28236,
-      "sha256": "a850c8199df780dd04ea7234ad9aee2efaca005b31b4be8c8bd6839cebbf593c"
+      "sha256": "e7264c5ca639ba5171671d7470fcd77f3ab68ced4ca4e41b3c8362469ab72de3"
     },
     {
-      "artifact_line": 83405,
+      "artifact_line": 88228,
       "record_set": "commune_total",
       "geography_id": "41082",
       "value": 21117,
-      "sha256": "dcee8703567f17dc2be9848a7e72a2d12548e2a6a9a7310c0ee9dfa040120d35"
+      "sha256": "08f6176b8f05cc283369be9c35489bdd8ea31e0e12ea723d76fe42a76236c120"
     },
     {
-      "artifact_line": 83406,
+      "artifact_line": 88229,
       "record_set": "commune_total",
       "geography_id": "42003",
       "value": 15425,
-      "sha256": "f0d568b64e6b5d0e4edb126de26b3906032efe32d8ae7eccfd094bd67365856a"
+      "sha256": "a8226317c8fa659979b18452df118a5d01741c8aefe32717af06dfb01b32f54a"
     },
     {
-      "artifact_line": 83407,
+      "artifact_line": 88230,
       "record_set": "commune_total",
       "geography_id": "42004",
       "value": 15079,
-      "sha256": "ab41fa356b94793296aa1ddcbdb28a883e58b23e65d86f0db6837ed5023e4b35"
+      "sha256": "21107cb9d71f0f1d4b9fc4c668a4771b0d2a1d4145b4721a1b046b074bdb9a3c"
     },
     {
-      "artifact_line": 83408,
+      "artifact_line": 88231,
       "record_set": "commune_total",
       "geography_id": "42006",
       "value": 47539,
-      "sha256": "9f089a28fb848595a9eed73e83e215483bc922c29a27c798ed4c57a54f37fe0f"
+      "sha256": "0776626cdd14249402f86090ef8cf9ed5a4e4728cd969db51e7c19b58fb943ff"
     },
     {
-      "artifact_line": 83409,
+      "artifact_line": 88232,
       "record_set": "commune_total",
       "geography_id": "42008",
       "value": 25706,
-      "sha256": "f40360bc04fa93fb8458ab8c5dd54dcbaa6be543f6b41f49453a3d1fa71415d9"
+      "sha256": "5b3fc474350a3732ef6f2a2eb65addf67b94c5e03c94b1760589b38554144af4"
     },
     {
-      "artifact_line": 83410,
+      "artifact_line": 88233,
       "record_set": "commune_total",
       "geography_id": "42010",
       "value": 12496,
-      "sha256": "c1403f59b0036521d7623e38fb460388a81bcbed5af2b71033a16d113baf5f7f"
+      "sha256": "2320331d353586830041bfe542ce63e1246da898a765dee8dca59922a2c0eb61"
     },
     {
-      "artifact_line": 83411,
+      "artifact_line": 88234,
       "record_set": "commune_total",
       "geography_id": "42011",
       "value": 20298,
-      "sha256": "3a9219a1951b7100d95e0cc7d46829795b23e07063fb1733d444a6cee81c81e2"
+      "sha256": "87aef9c31e2566fbe1fdb6a97ba96af2f91838f11192a439eccb3764424532f4"
     },
     {
-      "artifact_line": 83412,
+      "artifact_line": 88235,
       "record_set": "commune_total",
       "geography_id": "42023",
       "value": 11395,
-      "sha256": "7650ed1efa9a1e226c1ac45953d8504d69a5794da0273bf2ca0ebb4dc387739b"
+      "sha256": "ee7e8e10b28e2a8cad033c4ddc7b1dfd74915592f26a78b19db4b6f4867e9003"
     },
     {
-      "artifact_line": 83413,
+      "artifact_line": 88236,
       "record_set": "commune_total",
       "geography_id": "42025",
       "value": 26926,
-      "sha256": "1f1b620bf3b0044225e71ff31ca32f8ac9c77875be6428db8a650dde27430e4f"
+      "sha256": "0c99d24270997e448f4833e21d734aa00db1eea798a495ab49966ba77ff36717"
     },
     {
-      "artifact_line": 83414,
+      "artifact_line": 88237,
       "record_set": "commune_total",
       "geography_id": "42026",
       "value": 12050,
-      "sha256": "a3fe0359cf2c28f419c70405b30261ec3c352c4146def4fa2231698fb92b098e"
+      "sha256": "2c6abdb22f81a59f991e81413e0d3878d0a345fe71e8d09becedd97d05a9ebd8"
     },
     {
-      "artifact_line": 83415,
+      "artifact_line": 88238,
       "record_set": "commune_total",
       "geography_id": "42028",
       "value": 21521,
-      "sha256": "38ea0609e2523babf8d6eca75c93ea3ddc61b75eb391bf82c54434911864e197"
+      "sha256": "0138a8386dcbd955af4622e203486f9a2d51979517cbc1fd788ddab5ce72a371"
     },
     {
-      "artifact_line": 83416,
+      "artifact_line": 88239,
       "record_set": "commune_total",
       "geography_id": "43002",
       "value": 14617,
-      "sha256": "1136bccc474e0b9624c7c908b1052d3707c2cc13a1e5cd1fea892179b4aeed94"
+      "sha256": "56896b24936513f732c541e7915090c690e35fac25d33a0e6ca85a15389e134a"
     },
     {
-      "artifact_line": 83417,
+      "artifact_line": 88240,
       "record_set": "commune_total",
       "geography_id": "43005",
       "value": 22733,
-      "sha256": "f1cea87ddc254f2c158647cad8f5809abffec9baab2b9bfa5ad8731421c98f53"
+      "sha256": "88b3f02e42c4bbbc6ae81e646370b0949cde0006da09d15735c209357f0132bd"
     },
     {
-      "artifact_line": 83418,
+      "artifact_line": 88241,
       "record_set": "commune_total",
       "geography_id": "43007",
       "value": 6638,
-      "sha256": "cfaee6f43a638546fd7bcc37add9b047c606715e69bccc3f9f4f2ca637cbb1ed"
+      "sha256": "0b9559d25ccbe3b3b0034763fda6e76944111945221cd4ca59c258ddcb82d91d"
     },
     {
-      "artifact_line": 83419,
+      "artifact_line": 88242,
       "record_set": "commune_total",
       "geography_id": "43010",
       "value": 24883,
-      "sha256": "0583c6e592102efba00e16acb71820d4740ee39187b5318211e2efd347bf010a"
+      "sha256": "d6323c8d5cf9e581564519019b74156ad39b5a8dc4dd3953c61e0c0ae80f2bc1"
     },
     {
-      "artifact_line": 83420,
+      "artifact_line": 88243,
       "record_set": "commune_total",
       "geography_id": "43014",
       "value": 6941,
-      "sha256": "9b2f8a2678e0443259fa7765e630f86d986f9ee308bfa075881e6aea23857767"
+      "sha256": "41e7245bf575ee19469fe2ee7a4d2fddb609705e44a7891db12cd9708f3456b7"
     },
     {
-      "artifact_line": 83421,
+      "artifact_line": 88244,
       "record_set": "commune_total",
       "geography_id": "43018",
       "value": 13653,
-      "sha256": "0cf7ea5bbcdb35cdd9de5e85ab82f9e33a6221afef238caf24d30bd55493491e"
+      "sha256": "99908a482bd9d118e2fa0e4e419c626e6fb8a54a20b20583547c480b916e2253"
     },
     {
-      "artifact_line": 83422,
+      "artifact_line": 88245,
       "record_set": "commune_total",
       "geography_id": "44013",
       "value": 19088,
-      "sha256": "00a8cc1e2029203b2f60ffac9b93d00fec83c566489742cb38ecc1bcd8284195"
+      "sha256": "cf59ceddff24b7fc5dc7ddf69a1ab2078c93018d0cbaab3d1a4cfaa615c151a9"
     },
     {
-      "artifact_line": 83423,
+      "artifact_line": 88246,
       "record_set": "commune_total",
       "geography_id": "44019",
       "value": 37254,
-      "sha256": "978610f201c1b53503c891b46c2258589d5908d4ac5f83e59d05783cd8e54281"
+      "sha256": "7544ed26d7ac1240a907af381ecbe3995bf49b29281414b082ffd8fec4b3a523"
     },
     {
-      "artifact_line": 83424,
+      "artifact_line": 88247,
       "record_set": "commune_total",
       "geography_id": "44020",
       "value": 13353,
-      "sha256": "b2555562f288d6f92ac513f0712577d62805ae3ca2af046e602a9e57973a53a6"
+      "sha256": "83031a3738fa27c87966ee433255eac9348d1a14d5f628526822552f55493003"
     },
     {
-      "artifact_line": 83425,
+      "artifact_line": 88248,
       "record_set": "commune_total",
       "geography_id": "44021",
       "value": 272657,
-      "sha256": "c734f3f1ef45c7147b3b63a5a8b10dc2fe4339eb4f93a2f0b3ddadc2a63ede7b"
+      "sha256": "f18c0fe8e5ab74120865553c5933b11b63b4d65f8c6794e850a50aaadf79b794"
     },
     {
-      "artifact_line": 83426,
+      "artifact_line": 88249,
       "record_set": "commune_total",
       "geography_id": "44052",
       "value": 14088,
-      "sha256": "a47d39c5e954de207ad77cc26b07fc91adc538e78b6ccf51dc7c41617f2fa045"
+      "sha256": "5ed710adbd275f18b6faee68215fa8ef8ac6ff146484d999a59517e0b4855cf4"
     },
     {
-      "artifact_line": 83427,
+      "artifact_line": 88250,
       "record_set": "commune_total",
       "geography_id": "44064",
       "value": 8149,
-      "sha256": "b10c02bdcb53b62d24d2cba791597b54a3fa4fbc7cd23ea305b4c12a1fd85c61"
+      "sha256": "be900dbbcdb7f70b6a59a6ce7a835ceafab0c96f3e2de9200758a5f5597167d4"
     },
     {
-      "artifact_line": 83428,
+      "artifact_line": 88251,
       "record_set": "commune_total",
       "geography_id": "44081",
       "value": 16233,
-      "sha256": "c74150ab52e03d997c2d6fdc8a3e4f83d25e6e82cbedebf6ba835fdb4bc772a3"
+      "sha256": "62f73e651fdfe1e120bd3b2f4b1dd4d1525456682386b9562cc5afdd357b8295"
     },
     {
-      "artifact_line": 83429,
+      "artifact_line": 88252,
       "record_set": "commune_total",
       "geography_id": "44083",
       "value": 46026,
-      "sha256": "06db63d17c3cf475450afdfd86f94b9d93d79608c64cccef53cfeb8c293a67b7"
+      "sha256": "199352d8406f24eb51b61ae07fe04f06e56e6877fe2cd6e09184877b710a94ca"
     },
     {
-      "artifact_line": 83430,
+      "artifact_line": 88253,
       "record_set": "commune_total",
       "geography_id": "44084",
       "value": 29830,
-      "sha256": "da2a442dde9236fd832d12fee8bbe1984a21fbf91de057aaf4fb59f8eed31140"
+      "sha256": "1d22e6b178dd04a244580f75ff1f57e43aa1714550cdf63e7cfaa80f1bfce1f5"
     },
     {
-      "artifact_line": 83431,
+      "artifact_line": 88254,
       "record_set": "commune_total",
       "geography_id": "44085",
       "value": 27350,
-      "sha256": "020f54ffebfc44b9d6d9962bc2aa17554a4b32b17d01baedba97c5e5a24f4655"
+      "sha256": "27752e0f79b1de798c73d1b4acb4dcfe0bb6b717ceae0f0da67d350c72a303a0"
     },
     {
-      "artifact_line": 83432,
+      "artifact_line": 88255,
       "record_set": "commune_total",
       "geography_id": "44086",
       "value": 23574,
-      "sha256": "6f32717929a64e2e1ca84a9aade9695e49e0066202b8887eeafbf38018ac4705"
+      "sha256": "e76fb509a63cb2ea2776902148b90e59cad72d3e04ce9cca5eb53fa4f47ada32"
     },
     {
-      "artifact_line": 83433,
+      "artifact_line": 88256,
       "record_set": "commune_total",
       "geography_id": "44087",
       "value": 30916,
-      "sha256": "08fda139d7db22d0faec3bd9706911015c21155bc7a904dedfd960194d0a60bf"
+      "sha256": "86f25b65c63aa52ebd2ab7ad2c58743ff6e897eeb47f758d0aaa20c93a40cc47"
     },
     {
-      "artifact_line": 83434,
+      "artifact_line": 88257,
       "record_set": "commune_total",
       "geography_id": "44088",
       "value": 37369,
-      "sha256": "a476d4d6ac2c907b608ca1b329076f57ee865e749b23c048d14ddde1924f70cc"
+      "sha256": "18260ff823e151594c04203b055dd7bf00233552a0926774aa07a7bf13e5b52d"
     },
     {
-      "artifact_line": 83435,
+      "artifact_line": 88258,
       "record_set": "commune_total",
       "geography_id": "45035",
       "value": 32930,
-      "sha256": "7c8b5baf369fe8252fa9feeb3e379849e8d55f4569c172be8eb6c5c128181c96"
+      "sha256": "c3dcc74b2cb1537102b9c6464271031ab8033d50662a1062820e14f5202e22ca"
     },
     {
-      "artifact_line": 83436,
+      "artifact_line": 88259,
       "record_set": "commune_total",
       "geography_id": "45041",
       "value": 27577,
-      "sha256": "308c7d22fc3eb97929626694eac67856c5b96c6c7bd061fd9f2720c884275042"
+      "sha256": "0a6324f384a70e64ec786d9d4c516a7f516e46b8ab666ee5b338ba0f5a8221c9"
     },
     {
-      "artifact_line": 83437,
+      "artifact_line": 88260,
       "record_set": "commune_total",
       "geography_id": "45059",
       "value": 15127,
-      "sha256": "8abe917c5b31c75c1c3892929375a0753d224e3a55e6576472f452f3a605d524"
+      "sha256": "27772e4e7a73634b598336792e284afee8d588ba1fdf4f85e3b3eb2f278d49d0"
     },
     {
-      "artifact_line": 83438,
+      "artifact_line": 88261,
       "record_set": "commune_total",
       "geography_id": "45060",
       "value": 6869,
-      "sha256": "4f97afd8cb53405c1ad24f016ca690c858d59875545539e7b3335643561db90e"
+      "sha256": "afe8fb5afa9e50fe8b1e0580113505cd0fa2ded63bd4e30c2db8375e63a31884"
     },
     {
-      "artifact_line": 83439,
+      "artifact_line": 88262,
       "record_set": "commune_total",
       "geography_id": "45061",
       "value": 6545,
-      "sha256": "44dc34fdcca1e89134735015afe640a607f3dad82ba2fc53af2f2e1ab8210325"
+      "sha256": "abe77218dfa859772741e831d50b52149512fb9a0f9a668e622087f43f9409e9"
     },
     {
-      "artifact_line": 83440,
+      "artifact_line": 88263,
       "record_set": "commune_total",
       "geography_id": "45062",
       "value": 2026,
-      "sha256": "ad302b4e4ccc31d08e894309bf6a7ea460a211c0a762b628e3609e2958a98ae0"
+      "sha256": "ee407e2f27c13128e27b8bc8fdd865c87f34225758c6bd5324094454e838d497"
     },
     {
-      "artifact_line": 83441,
+      "artifact_line": 88264,
       "record_set": "commune_total",
       "geography_id": "45063",
       "value": 6858,
-      "sha256": "e8be1c642ef6bba64d0e957c47dcacc895ed7a995e2a23213a247bd53b7aa465"
+      "sha256": "621545f1d51bc0344390dd37a14690e7a93c970480d32c3441b24a8ce4abde91"
     },
     {
-      "artifact_line": 83442,
+      "artifact_line": 88265,
       "record_set": "commune_total",
       "geography_id": "45064",
       "value": 6320,
-      "sha256": "51f21cf3730ae801ee5b92951fce08c2007ec2c4e7d142f707305df725b53201"
+      "sha256": "66aba9eae67820fbac1a1bdee03378693e1548dda578e24906892fa43617381f"
     },
     {
-      "artifact_line": 83443,
+      "artifact_line": 88266,
       "record_set": "commune_total",
       "geography_id": "45065",
       "value": 8348,
-      "sha256": "f42cc6f4aa0067143e56bda58e94cc4ff7005b86c8f3c652203b9c57d27da012"
+      "sha256": "55d8aef16cd3e1782b5aa06342fbdae0609de8bd64e3e40000b2fc43d8ddbf8e"
     },
     {
-      "artifact_line": 83444,
+      "artifact_line": 88267,
       "record_set": "commune_total",
       "geography_id": "45068",
       "value": 16006,
-      "sha256": "a07182eeb70029961fb430e1db96cf2544dda32fd7f101b4e443d9eafd3c18ca"
+      "sha256": "5ea9fe7621d35a5b201435b0242d8aa492570de9e967cb6593253473657ab3e2"
     },
     {
-      "artifact_line": 83445,
+      "artifact_line": 88268,
       "record_set": "commune_total",
       "geography_id": "46020",
       "value": 20139,
-      "sha256": "b4662b78a118c26a417125dd5a150a05002c81fc805e09765138e798677e3d3e"
+      "sha256": "d3f938f98b7add4cd18e05759930714d385c63276d62a0c1e0efcb78248c1ec3"
     },
     {
-      "artifact_line": 83446,
+      "artifact_line": 88269,
       "record_set": "commune_total",
       "geography_id": "46021",
       "value": 82661,
-      "sha256": "a06d2b846d2121fdff5090617820400878337e08bab641fc7f506b58770cf734"
+      "sha256": "36dacfdc9f48b363b1623a30a71455b067803a28ecbff75c8c6c72088b41b30e"
     },
     {
-      "artifact_line": 83447,
+      "artifact_line": 88270,
       "record_set": "commune_total",
       "geography_id": "46024",
       "value": 19767,
-      "sha256": "e057831f2b8c16924682b90127f692e45c62e34e8e159794af98c1729a45d7b7"
+      "sha256": "e2847c5fd9ca240e854a9860d208e26f2b358e1ca5d00846beecc7a5f31cb078"
     },
     {
-      "artifact_line": 83448,
+      "artifact_line": 88271,
       "record_set": "commune_total",
       "geography_id": "46025",
       "value": 31613,
-      "sha256": "b30b84737863f38b9a2d0f8b275118028bfbde0b8b2f49bb1468e09630318ca3"
+      "sha256": "87e41878684ee6bba12d51f1c406b2c201c3291d6c462a10ae25dc0b7189f301"
     },
     {
-      "artifact_line": 83449,
+      "artifact_line": 88272,
       "record_set": "commune_total",
       "geography_id": "46029",
       "value": 50606,
-      "sha256": "7bc1d15b5eff9759c469bb12db3f2246c9cc2e52a8ec7c4d3de89e34c259c87f"
+      "sha256": "d1d999f452faf3c49e7c77a975da23e875947fdaf335b1e08fc12ef25e665f0f"
     },
     {
-      "artifact_line": 83450,
+      "artifact_line": 88273,
       "record_set": "commune_total",
       "geography_id": "46030",
       "value": 87927,
-      "sha256": "593bb36109c54368c44919e724f55d71beac154d8e345df2fcc4a95a66d8a030"
+      "sha256": "5d1d05f78406540fe77358d98c8bd6ce39f19aa3834274d05b27e6529d35d18f"
     },
     {
-      "artifact_line": 83451,
+      "artifact_line": 88274,
       "record_set": "commune_total",
       "geography_id": "51004",
       "value": 30123,
-      "sha256": "5733aeefe9d44de2c20bc1994df6e33a4320b7fcd4414816a182f8add0c643e9"
+      "sha256": "11c55550eeb89287bb35918a49c8825255513bcb82ef326c592390adbcac4571"
     },
     {
-      "artifact_line": 83452,
+      "artifact_line": 88275,
       "record_set": "commune_total",
       "geography_id": "51008",
       "value": 14232,
-      "sha256": "6684f4534348ca9e114a1ff02f938ca9603c254343495566e902d310d05de0b3"
+      "sha256": "a48ce3e79b1cea0145b253562ebb2574f9002d441fc6716232d7cf551747beaa"
     },
     {
-      "artifact_line": 83453,
+      "artifact_line": 88276,
       "record_set": "commune_total",
       "geography_id": "51009",
       "value": 11894,
-      "sha256": "0df33d37f3e5cf1ed77941d41c041f4875ace468dcb3c154f919192a5b4a1c8b"
+      "sha256": "4f9180c6f5188b79f29a46c006355bdbd1e8c97274eb7975abf818098aead48e"
     },
     {
-      "artifact_line": 83454,
+      "artifact_line": 88277,
       "record_set": "commune_total",
       "geography_id": "51012",
       "value": 3878,
-      "sha256": "321ae29e02dd7eedd5259044ad0470b327b971dc86b39e0003c974a1920dd3a0"
+      "sha256": "9c5626eb2cfdeef7ce071b3bc5c3d2ba04ff4373e0d349281c93fe7322a59257"
     },
     {
-      "artifact_line": 83455,
+      "artifact_line": 88278,
       "record_set": "commune_total",
       "geography_id": "51014",
       "value": 7145,
-      "sha256": "aecd90a0b1db296833a432a90b8bfa60b32cabadd6a12112aff021d5b514e9de"
+      "sha256": "65a45b858e4e8aa7e0d153605942203b42cae48318cc82de0466927d7f8e86fc"
     },
     {
-      "artifact_line": 83456,
+      "artifact_line": 88279,
       "record_set": "commune_total",
       "geography_id": "51017",
       "value": 5948,
-      "sha256": "415d7f8ad50eb209235186b3309bd63d0a723665ccf52e5924c6e0641b0bd094"
+      "sha256": "18360b96a300fce739b0aa1578efeac32b017b89dc7ac46b2ce4422be876423c"
     },
     {
-      "artifact_line": 83457,
+      "artifact_line": 88280,
       "record_set": "commune_total",
       "geography_id": "51019",
       "value": 3441,
-      "sha256": "7fac968221f04bc290fdb447f71cc2de6f6bd46baafa7bf8e5b4c23ec69293d1"
+      "sha256": "d74e602e6430cbb50d4a439782d08f29ff48349ed1574e79227972572ac11d32"
     },
     {
-      "artifact_line": 83458,
+      "artifact_line": 88281,
       "record_set": "commune_total",
       "geography_id": "51065",
       "value": 12256,
-      "sha256": "7aaf67cb960fca4593ff306545d96e5f8d50b3d16e02432b66cf1cacc0a88f50"
+      "sha256": "55c69363104ae3d076d7461114a94e540f1229138fc8e26bed1ff286f9ec1166"
     },
     {
-      "artifact_line": 83459,
+      "artifact_line": 88282,
       "record_set": "commune_total",
       "geography_id": "51067",
       "value": 14567,
-      "sha256": "ab464e7f2a49c2c678061951a363f71725040d370dc8193385d0adbaf24e35a6"
+      "sha256": "238c6be3c5536056ea521380a0e25c9c8144a7834a0b99098687a2c7eec3192c"
     },
     {
-      "artifact_line": 83460,
+      "artifact_line": 88283,
       "record_set": "commune_total",
       "geography_id": "51068",
       "value": 8422,
-      "sha256": "f81ab1d4ecf24c0aa3e921c66ae114d591ccedec207a5fdeb435277e6926578f"
+      "sha256": "ca8afa8c95f8b9468ef4b7508f6df51d8487041d139f529f540493da004d360c"
     },
     {
-      "artifact_line": 83461,
+      "artifact_line": 88284,
       "record_set": "commune_total",
       "geography_id": "51069",
       "value": 18853,
-      "sha256": "3fd2c88d4f9e974f77a6d53f79bcf32a0fb411b6e96a2a1673875ffa8bc147e7"
+      "sha256": "20e06210ec1ec030f4c842b134240807fac87e0aca677eaa2008507925020db7"
     },
     {
-      "artifact_line": 83462,
+      "artifact_line": 88285,
       "record_set": "commune_total",
       "geography_id": "52010",
       "value": 15030,
-      "sha256": "d8e042079e8d13b88c1ff00ff0fb9ad26d543ceae6243691f7d452308d78e7c7"
+      "sha256": "c806d5584189a67ce76f19531252b173fc2a8e6fbd49de717cbe329383454ff0"
     },
     {
-      "artifact_line": 83463,
+      "artifact_line": 88286,
       "record_set": "commune_total",
       "geography_id": "52011",
       "value": 205763,
-      "sha256": "4c12cd39702486919672401cc68cc5f5fced1138bbac7e8380c95c0e3a9f3d03"
+      "sha256": "f088e78d723f987c3023898259706b4a0bc6cf7dde6470fefe959915b61aac93"
     },
     {
-      "artifact_line": 83464,
+      "artifact_line": 88287,
       "record_set": "commune_total",
       "geography_id": "52012",
       "value": 35979,
-      "sha256": "7c55962a8634ddf3500b7d85332364c7eb3ea615e01f857ecea8eec359f00b3d"
+      "sha256": "8d093deba087839a9179389cf7cb83ca4eedf4164f2d27fbee3154e5a55bb3aa"
     },
     {
-      "artifact_line": 83465,
+      "artifact_line": 88288,
       "record_set": "commune_total",
       "geography_id": "52015",
       "value": 31436,
-      "sha256": "07bde7fb94fb224342dc87b561a2c2de9a82393c4e072a650ef465f05d9a69c0"
+      "sha256": "2f0207e93a8a4439527309ebd49ed0a36057b01003da10386c84ff2c22471c3e"
     },
     {
-      "artifact_line": 83466,
+      "artifact_line": 88289,
       "record_set": "commune_total",
       "geography_id": "52018",
       "value": 11471,
-      "sha256": "8150b97af535d2cf8d6986c6ecf37c9f9738afe54c107ce88464f7d35f389aa4"
+      "sha256": "a3f7fc1ea289e46b6a3838c230c31325d28dc6548a2aaedeb9936c82d7bae547"
     },
     {
-      "artifact_line": 83467,
+      "artifact_line": 88290,
       "record_set": "commune_total",
       "geography_id": "52021",
       "value": 22922,
-      "sha256": "9055a5e20639d9d2d089baf6ce724a7b8a6491777052b5f329c84772baf9ebc4"
+      "sha256": "b36aa25fca2e6827ea1c11540467427846ddc070492f831aad5de73846a2f434"
     },
     {
-      "artifact_line": 83468,
+      "artifact_line": 88291,
       "record_set": "commune_total",
       "geography_id": "52022",
       "value": 17985,
-      "sha256": "3ff2d25ded0a66dd6a534b5e4993896f3d1ba1ea2bc8763e98a27633517fe549"
+      "sha256": "642b6e1704a7ed3b7a28e96f5d66508e4dcf6b218b96875705d59d0c6b1e93fe"
     },
     {
-      "artifact_line": 83469,
+      "artifact_line": 88292,
       "record_set": "commune_total",
       "geography_id": "52025",
       "value": 12900,
-      "sha256": "a4e0beb9356349dd91544b47b2eff4bb2776ccd72b8158dc5afeb89fb0cefcba"
+      "sha256": "3b959a5ea9c658a9624d7f276da7596bd5f88da4a5f2a3e94fa382a9ca6a936a"
     },
     {
-      "artifact_line": 83470,
+      "artifact_line": 88293,
       "record_set": "commune_total",
       "geography_id": "52048",
       "value": 10170,
-      "sha256": "9d11a703a0f5ba5ab849261b182643adb8ee365644892fbf2f2718a2a06e7cc0"
+      "sha256": "6a9a1c1fd8186a7fd3c0e710c947fe940c5d7bdfe1f413f353b8d3da5447aba8"
     },
     {
-      "artifact_line": 83471,
+      "artifact_line": 88294,
       "record_set": "commune_total",
       "geography_id": "52055",
       "value": 17662,
-      "sha256": "cfbece9f797d898e3eb9b23977a657baca7055b4c4b296f33dfa8e45b762b165"
+      "sha256": "1a8bdf561c15e0f653f5dfc4c828768b985a275c2975ad24a651500dee6d9d9a"
     },
     {
-      "artifact_line": 83472,
+      "artifact_line": 88295,
       "record_set": "commune_total",
       "geography_id": "52074",
       "value": 10956,
-      "sha256": "bbb9de20ce9d70b8cc2b427d99d5ed1e08060909588aa8d2469400eeecf8e4ca"
+      "sha256": "4f9a75a3e3a79f29e6fcfe9fa711971d024cdb2ae054add7efaf501488ddfe85"
     },
     {
-      "artifact_line": 83473,
+      "artifact_line": 88296,
       "record_set": "commune_total",
       "geography_id": "52075",
       "value": 9705,
-      "sha256": "210385e867058b1529f2e8f9996f569435aae2f55681f9f6094a5291665afdf5"
+      "sha256": "233542e49052b9ee2cd5576e9a7e5c753b1821f0d6a25f934669508aa203cf0c"
     },
     {
-      "artifact_line": 83474,
+      "artifact_line": 88297,
       "record_set": "commune_total",
       "geography_id": "53014",
       "value": 20401,
-      "sha256": "f912d5ab4351fb308c01eea19163a074734981192c90eae06b5e4080fdb90cf2"
+      "sha256": "9eaf5d00ec00b0a7dfd8c6e175a4224a6a190cb720d3cb429066aa23a1a000db"
     },
     {
-      "artifact_line": 83475,
+      "artifact_line": 88298,
       "record_set": "commune_total",
       "geography_id": "53020",
       "value": 16559,
-      "sha256": "9e8ec2c086d11d8c4b14d8b1546d6489cdf4ba7d6a52b642af9f8a06db50b69e"
+      "sha256": "bc3af0067c57f5781d405c615802ece75202940d1d843d6de5fb2c6a3ceb1d8e"
     },
     {
-      "artifact_line": 83476,
+      "artifact_line": 88299,
       "record_set": "commune_total",
       "geography_id": "53028",
       "value": 21630,
-      "sha256": "2c6a08ef2e9f1ed75ccbed285ce3604b569f3aa2f1c8f81467b1964cdeecc4c2"
+      "sha256": "5998bec593f91db0a7faf3c09a32b0980c80882f185c40dce46018e00a9fcf2d"
     },
     {
-      "artifact_line": 83477,
+      "artifact_line": 88300,
       "record_set": "commune_total",
       "geography_id": "53039",
       "value": 6776,
-      "sha256": "e135e73a8c9ff07775b3b76457acbbe32989d6befefe1ae870bba4b4f5c14ebe"
+      "sha256": "e16f17ba03161d12c6dfedee2e820857f494fcba63ed8b8b83503a527f96cd25"
     },
     {
-      "artifact_line": 83478,
+      "artifact_line": 88301,
       "record_set": "commune_total",
       "geography_id": "53044",
       "value": 10912,
-      "sha256": "01f25a45148574cadbd06d3476e2deb4d83e6ff8e7b3d1371f9feef518780bb4"
+      "sha256": "41adb374f349c8bd1c6c77705d8df84adc125cc55640e51b094b5bea8f2efc52"
     },
     {
-      "artifact_line": 83479,
+      "artifact_line": 88302,
       "record_set": "commune_total",
       "geography_id": "53046",
       "value": 4677,
-      "sha256": "ce5f298c677932d8802ef4143e900872abae83b7cef99e6f5d4db4a85245216c"
+      "sha256": "14905a9d195524a40fb2f1acb2d07bf2e271681d47efad8cf5a51097590aff19"
     },
     {
-      "artifact_line": 83480,
+      "artifact_line": 88303,
       "record_set": "commune_total",
       "geography_id": "53053",
       "value": 97120,
-      "sha256": "7e7fa73d3dc3606c3ce4f50979d240deb63761d1984a2987c1d1968071b6028c"
+      "sha256": "6132a8cd31944b5e24625afb149c34362159bd4c4b6ad955ff1ad8f1a628178f"
     },
     {
-      "artifact_line": 83481,
+      "artifact_line": 88304,
       "record_set": "commune_total",
       "geography_id": "53065",
       "value": 19022,
-      "sha256": "a60badca20e9c7a695507dc9564e1a5837bdec4a5c9c501e6174d22d0072968b"
+      "sha256": "92e4b4a447bc03b1105123e344a9f1b74a0dd592081249eb840b7465b4b56457"
     },
     {
-      "artifact_line": 83482,
+      "artifact_line": 88305,
       "record_set": "commune_total",
       "geography_id": "53068",
       "value": 6861,
-      "sha256": "c3c4948e155cd51171caf51d92371d37decdee7bb59ac77a567d5463873c07e6"
+      "sha256": "4eb65f3f154e4eb05773a9fed2cdf257254b8b688bd4e383b9d364db8a5d9b84"
     },
     {
-      "artifact_line": 83483,
+      "artifact_line": 88306,
       "record_set": "commune_total",
       "geography_id": "53070",
       "value": 23756,
-      "sha256": "c9e5e6f7757006e5ee63593bc217907897cddc4961938723038aa8e61cb906cb"
+      "sha256": "a9c6e14433c6918cc61cc2e8010a2e907b9804ef0a1f6049ebcbe70cbd06b5ed"
     },
     {
-      "artifact_line": 83484,
+      "artifact_line": 88307,
       "record_set": "commune_total",
       "geography_id": "53082",
       "value": 20813,
-      "sha256": "fb4d83404c85fd73c6e2c9e171a7c6cad019690f133d67439e6bb7354fc5d5aa"
+      "sha256": "20e98217d7ef5d4465a26392f8c067d85ab881be02d90077fff76da4ac126808"
     },
     {
-      "artifact_line": 83485,
+      "artifact_line": 88308,
       "record_set": "commune_total",
       "geography_id": "53083",
       "value": 5104,
-      "sha256": "9808d0dc52600ccd93c17c5a8ba1d782985b5b9f59a28da2266887f614daf941"
+      "sha256": "95a64ed822736b7f7593a5883da3941986f8d4cfafcc9ec5c39c5a0870ffe111"
     },
     {
-      "artifact_line": 83486,
+      "artifact_line": 88309,
       "record_set": "commune_total",
       "geography_id": "53084",
       "value": 8194,
-      "sha256": "231d62d4c8fd31d7942e38aded6e5e4ce7a965a2e0a257c6bb927a83bc0d5c1c"
+      "sha256": "76e7bf7fe7a0efc6d161ceaa34e615b8e69699db96259200af894e8a38f01897"
     },
     {
-      "artifact_line": 83487,
+      "artifact_line": 88310,
       "record_set": "commune_total",
       "geography_id": "55004",
       "value": 23604,
-      "sha256": "9a3c5aa7c94592c214faa9bcb6cd4fb78157caae929339799544a15c02b2b510"
+      "sha256": "3e14375bd84a7755d913c3a87c55044e97ca7d96792de1cb0c78e6f871315566"
     },
     {
-      "artifact_line": 83488,
+      "artifact_line": 88311,
       "record_set": "commune_total",
       "geography_id": "55035",
       "value": 8709,
-      "sha256": "e3dde090f012755b15044c35aa65e6d4ff095d3069a7ba49ebbb1e285d04d6ce"
+      "sha256": "b40e7604cdbe2bc8da804b5f5ea80c229e3dcf610a55940df1ab1eb6e4fa27a9"
     },
     {
-      "artifact_line": 83489,
+      "artifact_line": 88312,
       "record_set": "commune_total",
       "geography_id": "55040",
       "value": 29249,
-      "sha256": "9d07d952677efde98fd0699953ebcbc5178a4fcfb525b562f617c0665d7795ea"
+      "sha256": "e898b675731139f3cb117fedd762f023037b298c6e73f467654815ab07f784ed"
     },
     {
-      "artifact_line": 83490,
+      "artifact_line": 88313,
       "record_set": "commune_total",
       "geography_id": "55050",
       "value": 11622,
-      "sha256": "03a6f02f0554c9ebebc9c087c20c74211f8baad71d76f862ef56901eaf6d30d8"
+      "sha256": "e6a11e42ed45c9fbd7a6e7f870b3f0007d11ec51b48805c5c457b90f6a0333fb"
     },
     {
-      "artifact_line": 83491,
+      "artifact_line": 88314,
       "record_set": "commune_total",
       "geography_id": "55085",
       "value": 11631,
-      "sha256": "c393a3684c68eed90d4a48db1b74ae642a6b055b11387cb07d81ed9e493d635c"
+      "sha256": "f8668d02ceb7e1e523de3e1dccd63634aae91abcc7b0a82e00e7532afaa696e6"
     },
     {
-      "artifact_line": 83492,
+      "artifact_line": 88315,
       "record_set": "commune_total",
       "geography_id": "55086",
       "value": 24202,
-      "sha256": "0da1e1094cae70c64168622efa814fbc32524b2989b52b474008d287811da892"
+      "sha256": "4e760954fa668848be7687b1d9c08a41fc5c2d641fe09dc140a487da1cd80cb3"
     },
     {
-      "artifact_line": 83493,
+      "artifact_line": 88316,
       "record_set": "commune_total",
       "geography_id": "56001",
       "value": 12955,
-      "sha256": "7e7f22b664812d1c66bf58e04eec75e52014f0a1cfc896a929e5b74cfa09d55e"
+      "sha256": "6d67d410f15565995f0d8bb0a110d8eb61ef748ed5d77d1efb4d104e33df15c2"
     },
     {
-      "artifact_line": 83494,
+      "artifact_line": 88317,
       "record_set": "commune_total",
       "geography_id": "56005",
       "value": 7096,
-      "sha256": "9b1fd2adc52a9e4cb69a951d51e7f0b71d8a229a6b36eda1fabc3ebe4427a5b5"
+      "sha256": "b7bcb89b7bb1fe592dcbc57007989f1890b589c949cf4492327c97e75ccd60ee"
     },
     {
-      "artifact_line": 83495,
+      "artifact_line": 88318,
       "record_set": "commune_total",
       "geography_id": "56016",
       "value": 9673,
-      "sha256": "47166b52d309cf24d50e58e771ea4daed4cea45714a23d49e1450679b86050c1"
+      "sha256": "608e675d722843fa0fc1e1c2eb268d5536a30c98354bba16a57538b767bb68bb"
     },
     {
-      "artifact_line": 83496,
+      "artifact_line": 88319,
       "record_set": "commune_total",
       "geography_id": "56022",
       "value": 9983,
-      "sha256": "05d18ee9b7cd8a17af8142eb121fd6edb102a8f17a78201206f7868d049a6772"
+      "sha256": "03bf3e89f456e6cebee0b20e316f40839565d84902cfaa4939e48243a1a7e9ee"
     },
     {
-      "artifact_line": 83497,
+      "artifact_line": 88320,
       "record_set": "commune_total",
       "geography_id": "56029",
       "value": 4067,
-      "sha256": "38205ca53ddd7243417a557f01ec927587d8abcb8a37abf0df5683c637e5f689"
+      "sha256": "f51ed2555029ddcbc0e61c662118bc22ff052b2b2f7ab04dd17cd7fa6996db04"
     },
     {
-      "artifact_line": 83498,
+      "artifact_line": 88321,
       "record_set": "commune_total",
       "geography_id": "56044",
       "value": 5958,
-      "sha256": "b4d8ae0173ae4244a72814be91967ef9f157adea0c4736bf3e7501d51c5614bf"
+      "sha256": "82db1578a826a6d7ed92d0cefe6e151474194382e8649299a3c57c6b84674a73"
     },
     {
-      "artifact_line": 83499,
+      "artifact_line": 88322,
       "record_set": "commune_total",
       "geography_id": "56049",
       "value": 4137,
-      "sha256": "bfe7190ab2b4278b2913c7222f7d883cd65dc9a2ea07d1b81eecf24d106fa70d"
+      "sha256": "ba973ef005635b5c2f537b0c1dcae0667951a17ba425d468189b859adac83ef2"
     },
     {
-      "artifact_line": 83500,
+      "artifact_line": 88323,
       "record_set": "commune_total",
       "geography_id": "56051",
       "value": 5213,
-      "sha256": "e6ba50ee11d82f9e5f2608869d53aa842be2263f13271e1d9cb9b361e96bb218"
+      "sha256": "d92424b191df55b64031d77f3ec1c33b56657c96e89db578649eeb84f189ecdb"
     },
     {
-      "artifact_line": 83501,
+      "artifact_line": 88324,
       "record_set": "commune_total",
       "geography_id": "56078",
       "value": 14864,
-      "sha256": "3f0ec73ec952e4f8145ee7423381bbd33703c6194d1a6255366d93729e6591f6"
+      "sha256": "afb1abb6b459f5956d99d831e9da82d0b49df34ae9118155ea8f0663a2f50295"
     },
     {
-      "artifact_line": 83502,
+      "artifact_line": 88325,
       "record_set": "commune_total",
       "geography_id": "56086",
       "value": 13838,
-      "sha256": "e4a79b8338625992153ea5652470af2508ace948c1251b7bb2f34a4ca5345906"
+      "sha256": "46af4fe5c359cff0a8a82e803bfff8358755433132c9501f7e93fe5a792ae4a1"
     },
     {
-      "artifact_line": 83503,
+      "artifact_line": 88326,
       "record_set": "commune_total",
       "geography_id": "56088",
       "value": 4862,
-      "sha256": "bf242530e0aa1dab6e11667a46639683a299b18ef1ed78b9f090c6e693bbbe41"
+      "sha256": "d82ac250375482bae7c0a43e901a93d1f60ac86f18e347bb5a069eedfb06f227"
     },
     {
-      "artifact_line": 83504,
+      "artifact_line": 88327,
       "record_set": "commune_total",
       "geography_id": "57003",
       "value": 7538,
-      "sha256": "d9818f787ab5e7d9f300ba287e292e622405dbe74786f18c8ea9e168e02563e1"
+      "sha256": "394cdcb019adbb9c3e34a030006736c281720edc348d97785cba90495326e17d"
     },
     {
-      "artifact_line": 83505,
+      "artifact_line": 88328,
       "record_set": "commune_total",
       "geography_id": "57018",
       "value": 5775,
-      "sha256": "ed7af8fd5812044e0760ce866a34a5bfef2b494f0a2b3a67b2fbadf171f164c7"
+      "sha256": "fc8f391218390d728280cd8931e189a7e0013afbae732dabf47ca3ff4bfd6fbb"
     },
     {
-      "artifact_line": 83506,
+      "artifact_line": 88329,
       "record_set": "commune_total",
       "geography_id": "57027",
       "value": 10878,
-      "sha256": "d5bea18a56aee421004ce4dd20e97db3e43c47a37d4ad4218441ea587e7aa84c"
+      "sha256": "1f0a12c51c185fe9230623f1b1d6ac76cbcd476764e2cdd5861f9516ecdd7d58"
     },
     {
-      "artifact_line": 83507,
+      "artifact_line": 88330,
       "record_set": "commune_total",
       "geography_id": "57062",
       "value": 5899,
-      "sha256": "e2c19a1ce63a8ec8e7945f68329f01d4d145198aece7d39d8bdcfb4e677bc0cf"
+      "sha256": "53cd0b17d28e7fe1c041d972bc3f96375f5d6b08a29b2d7f6e4168dc893887ef"
     },
     {
-      "artifact_line": 83508,
+      "artifact_line": 88331,
       "record_set": "commune_total",
       "geography_id": "57064",
       "value": 17350,
-      "sha256": "c88731a2d27d14b17e064afa0627b1771168515496a7fc52e2fb9e882d4cdf2f"
+      "sha256": "f8e41b7274c4824e5c25d584e2ac5d2789bbb955269dcc4a36f86b9ab59d8b1c"
     },
     {
-      "artifact_line": 83509,
+      "artifact_line": 88332,
       "record_set": "commune_total",
       "geography_id": "57072",
       "value": 5345,
-      "sha256": "e942d7752242d0a6d0b4927da22c1c4f5114297709b0933314fea806cac93d67"
+      "sha256": "d77309bdb0bb6995d8e73587dcce7656556117aa8842409c637b374d9bfaff54"
     },
     {
-      "artifact_line": 83510,
+      "artifact_line": 88333,
       "record_set": "commune_total",
       "geography_id": "57081",
       "value": 68991,
-      "sha256": "7e2643d14235a3dd6a032b618556710bb159dfcb34f90dca722a3a59197acc98"
+      "sha256": "0a7b709526976573bd2256c8b1a1da25622110c790d564635d1d54182b627de3"
     },
     {
-      "artifact_line": 83511,
+      "artifact_line": 88334,
       "record_set": "commune_total",
       "geography_id": "57093",
       "value": 8129,
-      "sha256": "43a3b04ff54faa9875ccbd6da5346e12aee168627269e4113ba8001da263d002"
+      "sha256": "a9b43753419043aca75219a7122127b822f562502866919c86b2839db3c7cd88"
     },
     {
-      "artifact_line": 83512,
+      "artifact_line": 88335,
       "record_set": "commune_total",
       "geography_id": "57094",
       "value": 14200,
-      "sha256": "6bb3187b11df68df535275e6fd21009249eb3160afddb3a0e5c3f1b5cf8f90be"
+      "sha256": "b7399833964344d3b1878d1c1ea89001c939940d9b6a6bcef1f5374492b89a0d"
     },
     {
-      "artifact_line": 83513,
+      "artifact_line": 88336,
       "record_set": "commune_total",
       "geography_id": "57095",
       "value": 3838,
-      "sha256": "75f6b3031fe0a2f8802fac6b1d9fe92796dcd4e1f5b2a488136be7c7736668d2"
+      "sha256": "e2158646de40e0b56657ab34254be363b88f72d578b1259b425c7c668fb4838d"
     },
     {
-      "artifact_line": 83514,
+      "artifact_line": 88337,
       "record_set": "commune_total",
       "geography_id": "57096",
       "value": 60304,
-      "sha256": "388eeed641f4b5101a2b5ee899f906c80df1d1fec15dd3ad5726c15e3266a5df"
+      "sha256": "1c7fb6ca739ff268690d98b1de243239020d01567cb3a09ed6164ae91ef7a695"
     },
     {
-      "artifact_line": 83515,
+      "artifact_line": 88338,
       "record_set": "commune_total",
       "geography_id": "57097",
       "value": 18337,
-      "sha256": "28b7a4cd2e135b7f66c58dfa3a10c54fb0f37bd7662ce80a1f822d070856c1df"
+      "sha256": "a00ee56e6d282dd27dfc5a76319418bf4eaf3c941bc762ba3e32da25ab1c403a"
     },
     {
-      "artifact_line": 83516,
+      "artifact_line": 88339,
       "record_set": "commune_total",
       "geography_id": "58001",
       "value": 81674,
-      "sha256": "32e847be1d71b95994161cc45961cd2c1aa2c60fd704c79df96cf68c9bc02fab"
+      "sha256": "347267505a1888bdf1126b57dcfccba8cb49767ae09e74fd6e0db52dff421eea"
     },
     {
-      "artifact_line": 83517,
+      "artifact_line": 88340,
       "record_set": "commune_total",
       "geography_id": "58002",
       "value": 33784,
-      "sha256": "dcf084361a9f3a1bb3c7aa2667157a9ec95f06af0b59467eed04603e81ee3461"
+      "sha256": "2039148b5c4a8bcc1c7bac01276d56211a34fda84ecfca289b1465c97a976f38"
     },
     {
-      "artifact_line": 83518,
+      "artifact_line": 88341,
       "record_set": "commune_total",
       "geography_id": "58003",
       "value": 7947,
-      "sha256": "d27a1af2d65ac3e6ed8b170d2640d8ff539d45ad61f0620610dd5191b5fa27c8"
+      "sha256": "28cb5e481d1f32ea6a58aad171cb2e54ebe3e9da1244500271dba2629f825913"
     },
     {
-      "artifact_line": 83519,
+      "artifact_line": 88342,
       "record_set": "commune_total",
       "geography_id": "58004",
       "value": 19113,
-      "sha256": "10cfaea40eac30a97abc8b0d5da5c00e4413892fc3a56f74ccab977f7503a497"
+      "sha256": "36f3b6f9df658f5cc7f09f6434f0ec4d548928c2df990dc7850a484a58d730c2"
     },
     {
-      "artifact_line": 83520,
+      "artifact_line": 88343,
       "record_set": "commune_total",
       "geography_id": "61003",
       "value": 14494,
-      "sha256": "74fa5a5fe1c2f0899aaac6a2ba39112f9589253d8db14e8979d7b779d220bfb3"
+      "sha256": "09d215991ea0cfd788701ed562d8a71aaabb8144daff3b61b0468d2410ab9f00"
     },
     {
-      "artifact_line": 83521,
+      "artifact_line": 88344,
       "record_set": "commune_total",
       "geography_id": "61010",
       "value": 3334,
-      "sha256": "7a2662cedf3775afb8b0ad55ed3b9bf64ff851736c1bcba5887d0ab5bfcfec1a"
+      "sha256": "62159a61bb0089cf9b689753814154f60dce53b3b1025ebec06c86e8048d0a6c"
     },
     {
-      "artifact_line": 83522,
+      "artifact_line": 88345,
       "record_set": "commune_total",
       "geography_id": "61012",
       "value": 4989,
-      "sha256": "132246cfb518d330984ebb08f486b977e968d59523572650099d933c6f86c73f"
+      "sha256": "043ea7c49ce1688464ec3d4388a2f6d2d951cd2ad8ccaca24f676c5edf5b5260"
     },
     {
-      "artifact_line": 83523,
+      "artifact_line": 88346,
       "record_set": "commune_total",
       "geography_id": "61019",
       "value": 5156,
-      "sha256": "4de7cc8af1c7f083647fde5b44a700c50d6b1befb5dd5cfc551fc8568f69abbb"
+      "sha256": "9c7cf5e9590b732be04854f1c161d3704b441bb40383d0f25888120aec20bf60"
     },
     {
-      "artifact_line": 83524,
+      "artifact_line": 88347,
       "record_set": "commune_total",
       "geography_id": "61024",
       "value": 3776,
-      "sha256": "7df32cfbe7b8e5910f28744263e18421ea7ae1c058207cedc538d710427857e3"
+      "sha256": "63ea0dfee728612362d3a6b6364bfaaa892159743c0fe48bc28536c89739e5b2"
     },
     {
-      "artifact_line": 83525,
+      "artifact_line": 88348,
       "record_set": "commune_total",
       "geography_id": "61028",
       "value": 5599,
-      "sha256": "4e272df9181224a3f8a78eeef4a37e1218200a782175b55fcdb2fb024fd522a9"
+      "sha256": "90e9ef19ce8824f36cc7f10b47b0367c1712e2babfb2d8a0eeed9aa870f4fb7d"
     },
     {
-      "artifact_line": 83526,
+      "artifact_line": 88349,
       "record_set": "commune_total",
       "geography_id": "61031",
       "value": 21850,
-      "sha256": "95470c0c9b7fe7bd7ffd785962ddeb57067e6001ca8e52d304d6cd5fad26db21"
+      "sha256": "12eed1643d5121028fe765f83a8b54a6ac09d89b670844508bc2d35559ef2837"
     },
     {
-      "artifact_line": 83527,
+      "artifact_line": 88350,
       "record_set": "commune_total",
       "geography_id": "61039",
       "value": 5636,
-      "sha256": "ca584851641165fcc4d45a108ca10ed8bcc74a6ea06e49f4238bf2a747738560"
+      "sha256": "8f35fd95515f7b1993267a47e07b9d33a3ab78421dae754748559efde97e1e33"
     },
     {
-      "artifact_line": 83528,
+      "artifact_line": 88351,
       "record_set": "commune_total",
       "geography_id": "61041",
       "value": 4169,
-      "sha256": "6974954a7329e7a3abd49b9040e7cfca05111d2397320b6a8a97076db4cd5e43"
+      "sha256": "26f2e456194a455a1c8d08b0c47d8ecae920007f9b8eb32a24a048aa52df8787"
     },
     {
-      "artifact_line": 83529,
+      "artifact_line": 88352,
       "record_set": "commune_total",
       "geography_id": "61043",
       "value": 5755,
-      "sha256": "8d021714497f34a590c22a97bc760bf6b80015ef0b22ccbaa69a11b1cfa4c75f"
+      "sha256": "572f2edd693267b9ad689f8ac9578fb8cbb8cca18e93177ea4ced383379dc714"
     },
     {
-      "artifact_line": 83530,
+      "artifact_line": 88353,
       "record_set": "commune_total",
       "geography_id": "61048",
       "value": 2822,
-      "sha256": "e48c180873bfc4c6d8ce679477a58e2c80de98b3d569063d3ebe122838395afc"
+      "sha256": "1cec6935ee6e27179bf51494dce42f76c6b4c8d226c8354fdef0f0f370d38d1b"
     },
     {
-      "artifact_line": 83531,
+      "artifact_line": 88354,
       "record_set": "commune_total",
       "geography_id": "61063",
       "value": 4414,
-      "sha256": "fd06cabe69fc7b9b3a8ec5da714bb5730c3c048efd9ebe714d7f213e59331282"
+      "sha256": "60c3f630ebd27a49567e75eac477988cd230ef3c5a973d1d88a88e2f05e64883"
     },
     {
-      "artifact_line": 83532,
+      "artifact_line": 88355,
       "record_set": "commune_total",
       "geography_id": "61068",
       "value": 6869,
-      "sha256": "eb594224775dea37b2b2a4a1c6c3914bb239beb9832c84be08e8d5c29c9411da"
+      "sha256": "523dd9bdb803ed34b5f87a51eba616dee9378bdb6b82dfb7976b1c0125824371"
     },
     {
-      "artifact_line": 83533,
+      "artifact_line": 88356,
       "record_set": "commune_total",
       "geography_id": "61072",
       "value": 14005,
-      "sha256": "96ad4ba276341d059401016965b1c4b1e131912988e6ff3af8ea0df64324782f"
+      "sha256": "b96854d8548d3c5577494f4825e033584c1943bbb26ea97823cba69cff2b2631"
     },
     {
-      "artifact_line": 83534,
+      "artifact_line": 88357,
       "record_set": "commune_total",
       "geography_id": "61079",
       "value": 4204,
-      "sha256": "c8815b2ee77a16b4ba4c0fd385b2d2f5528730d2019f8c708e3d77e1c8cc17d0"
+      "sha256": "388f88045e29dadc79105c2a4b4279844d7ef66881e61f963198eafb19c35cbc"
     },
     {
-      "artifact_line": 83535,
+      "artifact_line": 88358,
       "record_set": "commune_total",
       "geography_id": "61080",
       "value": 6391,
-      "sha256": "52368b34fbfb510e5404e3ea9d5bb36d0d5fe78996679fd2058815c927574f84"
+      "sha256": "087dbc0cbb63054e3aa1c0222fb949a969be193dfde9f36e42bcebf12e23e3ac"
     },
     {
-      "artifact_line": 83536,
+      "artifact_line": 88359,
       "record_set": "commune_total",
       "geography_id": "61081",
       "value": 2782,
-      "sha256": "8af03b5872622a2b0206919d47aaab3b1b7ce4120183cd47ad6224714b661ba2"
+      "sha256": "7508410064d2d1e2e7e9f0d74034877a572a10e00ebe7d14c1d85dfa9f553bf1"
     },
     {
-      "artifact_line": 83537,
+      "artifact_line": 88360,
       "record_set": "commune_total",
       "geography_id": "62003",
       "value": 29110,
-      "sha256": "83579e8ccdaf0c20fc478a0372616c7da867daebe7de4506d7945798a68d8c44"
+      "sha256": "8c06be4f5e7b0e3bf85bc9cc682f3d40eb4a253e438bd53519f9d23652a0434e"
     },
     {
-      "artifact_line": 83538,
+      "artifact_line": 88361,
       "record_set": "commune_total",
       "geography_id": "62006",
       "value": 9373,
-      "sha256": "44fe318259c9dd2e592de8e244277cfb52ae344ebb44d80111e7c6ed651a5175"
+      "sha256": "1dce3a02f6c04ef94a37c44c0c746b4f0a3e91f6c8c592d1ab78954988002652"
     },
     {
-      "artifact_line": 83539,
+      "artifact_line": 88362,
       "record_set": "commune_total",
       "geography_id": "62009",
       "value": 12969,
-      "sha256": "7169aa999c848fc1c887974832154cf276c460901bd1812c499aed5b71f9963d"
+      "sha256": "8f04f74dcb06890c17b504487c7c8e9d241e7572e13e0cb0d423157ece315ce3"
     },
     {
-      "artifact_line": 83540,
+      "artifact_line": 88363,
       "record_set": "commune_total",
       "geography_id": "62011",
       "value": 9053,
-      "sha256": "f3d4a588512d277cf8f0f1c39aef72f9156c5ecabe09dc532793c6ab60df32bf"
+      "sha256": "893c6e74a7215ece6a6e264a1effb5572abb8f87696fc6ac28d3e4aaedd04941"
     },
     {
-      "artifact_line": 83541,
+      "artifact_line": 88364,
       "record_set": "commune_total",
       "geography_id": "62015",
       "value": 11977,
-      "sha256": "1b3a3bd7781fc0c31f5ac46d55cc067a16133045629b7b0949ac14432312b069"
+      "sha256": "464a4d7fbfe342b6f7a0de1c38ecade97be1a567d5890166803013568ef54a0a"
     },
     {
-      "artifact_line": 83542,
+      "artifact_line": 88365,
       "record_set": "commune_total",
       "geography_id": "62022",
       "value": 20523,
-      "sha256": "cdb21cb225f7e9d4f99f70ca5455d29ad72740cb45299547d7b900fc206bac1f"
+      "sha256": "7db3fc1a5a493bd3b0bffade0bfb0987452a6c04208b6b6604ad85e6ea5de2a5"
     },
     {
-      "artifact_line": 83543,
+      "artifact_line": 88366,
       "record_set": "commune_total",
       "geography_id": "62026",
       "value": 5366,
-      "sha256": "b804d3c085161f3b857f2ee5c8745c372fffd9ec6c9858b4f2c2a7debc91b188"
+      "sha256": "940324ca4a4f2591735c922ec1684b5a3b181a45830db67e0c5ea115d5922d10"
     },
     {
-      "artifact_line": 83544,
+      "artifact_line": 88367,
       "record_set": "commune_total",
       "geography_id": "62027",
       "value": 7711,
-      "sha256": "894d33737e47ed4d8014ee6469e7197bed573a2c650f7498566802bb454ed094"
+      "sha256": "4fd2ce1879d876c061058102c823b4b623c63f9b6dbe97bcec8ea1733b558c43"
     },
     {
-      "artifact_line": 83545,
+      "artifact_line": 88368,
       "record_set": "commune_total",
       "geography_id": "62032",
       "value": 12794,
-      "sha256": "4efb395eae5f4047eb38f4b3b9d5c05b1d9fd08f319ff09ee8f5e3f124fc0606"
+      "sha256": "8a2525532923292700a5e26bb1fac2b658a7419eb50443ea374ef18f19ec2531"
     },
     {
-      "artifact_line": 83546,
+      "artifact_line": 88369,
       "record_set": "commune_total",
       "geography_id": "62038",
       "value": 16374,
-      "sha256": "62b5cc999b8a03c16100a38da4135054eccf4094bb64752864f652ed370a0160"
+      "sha256": "eca5b95f186cf730c2788a84db012792c7d898856b2dc5708d4b5ceb7c405b22"
     },
     {
-      "artifact_line": 83547,
+      "artifact_line": 88370,
       "record_set": "commune_total",
       "geography_id": "62051",
       "value": 40834,
-      "sha256": "61f078c59759ba8a0fe22c683c82d416a55985a6d9e0daf3e61f1380278b8153"
+      "sha256": "d0d8e8fd1f24ada32e57455955d7a51bdd9760d61c888786fc379386d1aaa119"
     },
     {
-      "artifact_line": 83548,
+      "artifact_line": 88371,
       "record_set": "commune_total",
       "geography_id": "62060",
       "value": 9906,
-      "sha256": "a0284b24c11339ead262ae683c4e4b87cc954679d85e268658f3e568605ac3b7"
+      "sha256": "04cef2df01e964f0bd729a1e3b293622a732de9c43a9935ba8db6f4cf9183cdc"
     },
     {
-      "artifact_line": 83549,
+      "artifact_line": 88372,
       "record_set": "commune_total",
       "geography_id": "62063",
       "value": 197323,
-      "sha256": "38e4357b60cc6b77ea649bebfd32f89998ae88b7af86daf0ab90f7d7f8e1e0f8"
+      "sha256": "fee9a658a962248d07c78515678f7bb22f42e330ed04297a9b74b7f0fc7cef6a"
     },
     {
-      "artifact_line": 83550,
+      "artifact_line": 88373,
       "record_set": "commune_total",
       "geography_id": "62079",
       "value": 25846,
-      "sha256": "a0546a1413867cbb4997a79270b1601ab7af0f520363beebd6d817ba2484d558"
+      "sha256": "929cccf3c83e68fbd93315cf3dffdd4bd42e2a36498f73fda41dbcbe3fcd3783"
     },
     {
-      "artifact_line": 83551,
+      "artifact_line": 88374,
       "record_set": "commune_total",
       "geography_id": "62093",
       "value": 24517,
-      "sha256": "fc92bfd82aaacf5a23823b7776f10b42c1cb557feb1b4494fe0de4c46a133885"
+      "sha256": "29b2d840e2fd7c8fc9aaab20370169b58234cd151df9a9855b8414210a6823e1"
     },
     {
-      "artifact_line": 83552,
+      "artifact_line": 88375,
       "record_set": "commune_total",
       "geography_id": "62096",
       "value": 64609,
-      "sha256": "4fe3488b41b626c2ee78d9db68bdd4f9a84f1b669fd4095d6a5fe80dd1921aa4"
+      "sha256": "a95b086d071b3b3210e41d02d739def398fa2603986e4a2b0d0cb46f00d13a5a"
     },
     {
-      "artifact_line": 83553,
+      "artifact_line": 88376,
       "record_set": "commune_total",
       "geography_id": "62099",
       "value": 17265,
-      "sha256": "8ed30342ac395fd9bb99c989f58d624eac45e68e08bc3f276a2e2fd91b69d082"
+      "sha256": "bb6ff7daf361dd6abc051a8b9c1a9ad6644c73d1e3b16e9b51ea95ef49b3d1ae"
     },
     {
-      "artifact_line": 83554,
+      "artifact_line": 88377,
       "record_set": "commune_total",
       "geography_id": "62100",
       "value": 15171,
-      "sha256": "f6aa261bc76748e69fdca8194d66e5f293628478f2130d9b5ddf7f4b39185e33"
+      "sha256": "a988f5107b0458a0f9b889c7d9fa60e7512162c1d684beaf1d025fa2d14b06d1"
     },
     {
-      "artifact_line": 83555,
+      "artifact_line": 88378,
       "record_set": "commune_total",
       "geography_id": "62108",
       "value": 18110,
-      "sha256": "881b2ad008d49176bb3f2be61a88cb5bce366d8ccf55e2b66e845f8664594af9"
+      "sha256": "250ba86ab2545fee0bb844b675c54ea70e4d2be6bcac753cf5f3e2e16c5f212d"
     },
     {
-      "artifact_line": 83556,
+      "artifact_line": 88379,
       "record_set": "commune_total",
       "geography_id": "62118",
       "value": 23416,
-      "sha256": "7d8c1b3eb192dbb544910f6e5c33ec8679cd946ac05152025401f196fdac14ab"
+      "sha256": "c2dc9735d6ff468f4e2046496c2b9492ca8b4d9f301ae581b2bb01103a583f1a"
     },
     {
-      "artifact_line": 83557,
+      "artifact_line": 88380,
       "record_set": "commune_total",
       "geography_id": "62119",
       "value": 13579,
-      "sha256": "244ea5eef62261a217356938d4457f8985ed27063d769fb0b4729a2f89b086e4"
+      "sha256": "5de2d81b93498c914ed35fa814d95fd89edff3c74aef53859c570917772df15d"
     },
     {
-      "artifact_line": 83558,
+      "artifact_line": 88381,
       "record_set": "commune_total",
       "geography_id": "62120",
       "value": 27045,
-      "sha256": "5e634a99d85a08498bef62a25497470945d519e471cce52ff55fd5d2e56bd649"
+      "sha256": "3332d9b55ad9f3015a88e1f92a1d7e2d6574538c0ecfa4b51306aca2f782ec64"
     },
     {
-      "artifact_line": 83559,
+      "artifact_line": 88382,
       "record_set": "commune_total",
       "geography_id": "62121",
       "value": 9952,
-      "sha256": "4b5314b08fad1004c8a27415fe4bc48606d6272d0b8c3edbfee67db484c0c8c0"
+      "sha256": "48d49d64ec5b3c17205112ccd661f597e8fa92589e682d18a70235d3a9bfc7f1"
     },
     {
-      "artifact_line": 83560,
+      "artifact_line": 88383,
       "record_set": "commune_total",
       "geography_id": "62122",
       "value": 8200,
-      "sha256": "c12dc931b5f2ff9e6767c7f6a84d6c9d43db710664b00e90c77c37380a0aa495"
+      "sha256": "070f637abd013dff0fa6caf50be1756bf7ace901c84964578b2a140861412db5"
     },
     {
-      "artifact_line": 83561,
+      "artifact_line": 88384,
       "record_set": "commune_total",
       "geography_id": "63001",
       "value": 5608,
-      "sha256": "77c1577a83bae251faf08ffaa322f277a444346f67ebea9f85ed730d473eedc6"
+      "sha256": "9ef8608596b0ad12d330f6d4ded8a35544e70aef2e3209341748c1c9243beb8e"
     },
     {
-      "artifact_line": 83562,
+      "artifact_line": 88385,
       "record_set": "commune_total",
       "geography_id": "63003",
       "value": 4288,
-      "sha256": "199a7bd17f0820133a411cc250b03d42d69838ffee10b743a8f2470c134c4fc9"
+      "sha256": "4229a220b0993f256021e5e814c90cb4575f022e24f12d2aa3d1c3dc288d981a"
     },
     {
-      "artifact_line": 83563,
+      "artifact_line": 88386,
       "record_set": "commune_total",
       "geography_id": "63004",
       "value": 4529,
-      "sha256": "4a770af1292b11e264e2cdfd8a183ed7ca9f89d37e911fffac2be3a15ac14a48"
+      "sha256": "ccb758a82ee6d971a750f5cdc1796a63a7af5cca5ff708ed96f31da4175d4f72"
     },
     {
-      "artifact_line": 83564,
+      "artifact_line": 88387,
       "record_set": "commune_total",
       "geography_id": "63012",
       "value": 5533,
-      "sha256": "2e003c0fe282e00630911991a249dd13f0944c9cc5ea97846bbbff5d065833f4"
+      "sha256": "59e44c79897d56e6d2df81a398020f5402ee1142870e203a9cc4706b33f35869"
     },
     {
-      "artifact_line": 83565,
+      "artifact_line": 88388,
       "record_set": "commune_total",
       "geography_id": "63013",
       "value": 5586,
-      "sha256": "5582f4542e7c88fce3eeeeba528332280925b4823af1c3f093da27085f3b5f25"
+      "sha256": "530e5ea157ba6776bae5c49c76022eb6d66ebf9a4162baef042f7bf5c60cc862"
     },
     {
-      "artifact_line": 83566,
+      "artifact_line": 88389,
       "record_set": "commune_total",
       "geography_id": "63020",
       "value": 15226,
-      "sha256": "f897a39d215bdb4ed14bb3a3c9ddd95dabc6c132d29ca0493a273825f395a75f"
+      "sha256": "00e9dfc0f238985c0ef887846f58ead78810a9780a77cb86a07a85dff705604c"
     },
     {
-      "artifact_line": 83567,
+      "artifact_line": 88390,
       "record_set": "commune_total",
       "geography_id": "63023",
       "value": 20053,
-      "sha256": "34c0cb824008ab04b7becaa247737e97e4a513e748a6fd6e6855fb2f6132959b"
+      "sha256": "8ecbddd46e7e83df3f87dfa85b4d38a1bbaaf204119caa967d500543d3c8d63b"
     },
     {
-      "artifact_line": 83568,
+      "artifact_line": 88391,
       "record_set": "commune_total",
       "geography_id": "63035",
       "value": 17784,
-      "sha256": "76c79db8d01ea0e7a3d7f9f2d7c4294868d4506f40359ef4037a90678962ccc0"
+      "sha256": "5c3ccc10b5a3be80cfe60baf3fc4fac1f99a29b4bec6024f02bf89ff6b14811b"
     },
     {
-      "artifact_line": 83569,
+      "artifact_line": 88392,
       "record_set": "commune_total",
       "geography_id": "63038",
       "value": 8770,
-      "sha256": "0a10575c0b22cdb958beb5db4e067c963d3fa3e8e16b1d4acb0b3ae572378c8a"
+      "sha256": "ce7d169be6bb1800c4fcdb67008fc795b1ddd4d25a15704f51a82c21ab7cf51a"
     },
     {
-      "artifact_line": 83570,
+      "artifact_line": 88393,
       "record_set": "commune_total",
       "geography_id": "63040",
       "value": 11338,
-      "sha256": "5f15d14de91c89b713ddaa22c6917d25c6359eed4df06fc9384f88693ca5abb1"
+      "sha256": "109964a0870e992e4f7ab961d64a5cc9e809c9149e82b6f2b17aa564ec6cf8b8"
     },
     {
-      "artifact_line": 83571,
+      "artifact_line": 88394,
       "record_set": "commune_total",
       "geography_id": "63045",
       "value": 3611,
-      "sha256": "2b4912b2ccf891b6617f024aafee0ffdee5cf65d2d71e237e462df872e64638f"
+      "sha256": "f55c2b3844cd16871b9278b139621f14089d038659a176f010f1ea78fdaad680"
     },
     {
-      "artifact_line": 83572,
+      "artifact_line": 88395,
       "record_set": "commune_total",
       "geography_id": "63046",
       "value": 5689,
-      "sha256": "97dcd0983b62955f42ff2558923fb8573002a722469176c7e7357c5a423789c4"
+      "sha256": "98bff321a8147f2fd6eebb967e4a4cd31449a30af565ccc60b2b58fdd7d5d197"
     },
     {
-      "artifact_line": 83573,
+      "artifact_line": 88396,
       "record_set": "commune_total",
       "geography_id": "63048",
       "value": 6092,
-      "sha256": "f66524c924e3a0f5f1f12b3ed39c7e715d135bd017851c3ecac9d0d0880e7c64"
+      "sha256": "aed1948ee43801b8cd6a7fac279b16f030070bbc11beecc89c8661c2037cd5ac"
     },
     {
-      "artifact_line": 83574,
+      "artifact_line": 88397,
       "record_set": "commune_total",
       "geography_id": "63049",
       "value": 12991,
-      "sha256": "0c699e67756676ee6c88b6acf5807847ee45a89a0ff55296cf6e6044ab9411b7"
+      "sha256": "27448b8333f41082b4a655fa2e9051c252dec421be9bc6b161f144a550eb7339"
     },
     {
-      "artifact_line": 83575,
+      "artifact_line": 88398,
       "record_set": "commune_total",
       "geography_id": "63057",
       "value": 4172,
-      "sha256": "046d6d7f818368115cb3601d97006eee48831ce89370fa4ff5e335adfe9d1702"
+      "sha256": "43aab305c46fd18e2162f40af3660b0342ce941d729cc15bd79d46a65903b899"
     },
     {
-      "artifact_line": 83576,
+      "artifact_line": 88399,
       "record_set": "commune_total",
       "geography_id": "63058",
       "value": 9294,
-      "sha256": "622c89e34afaba4021d749feb25152c1382a266625e8eb0f91c50624ea6cafeb"
+      "sha256": "09a345054e044981e52c3dad4ff496f632c0f91c5ff890bc8a739119f077a969"
     },
     {
-      "artifact_line": 83577,
+      "artifact_line": 88400,
       "record_set": "commune_total",
       "geography_id": "63061",
       "value": 11185,
-      "sha256": "5a27509c3916bfd8646058b2cd6008125037ee7adc5b74b73e56a0721eb406fe"
+      "sha256": "09ecda7e67d96384159f96aba19ee64d0bd825c59424903cb9c96530d8488ec1"
     },
     {
-      "artifact_line": 83578,
+      "artifact_line": 88401,
       "record_set": "commune_total",
       "geography_id": "63067",
       "value": 10180,
-      "sha256": "15c34e6aedfbc994bf33e6a3f8b1ec4ce88bbb01ca70893a0198dfee835fba6a"
+      "sha256": "a9c0a247da9d4533d637529062926babfff94dd2c80c1d81756298ca5bb305bf"
     },
     {
-      "artifact_line": 83579,
+      "artifact_line": 88402,
       "record_set": "commune_total",
       "geography_id": "63072",
       "value": 9806,
-      "sha256": "baf71f2cb27ed667c5c5f8d0e4aa4451d338c25964c3231672d610565ce54dd9"
+      "sha256": "f5b74a6aa63a671b3b7fb344e4fbc3fcaefe87499e49e8d9e59fe513782e0bbd"
     },
     {
-      "artifact_line": 83580,
+      "artifact_line": 88403,
       "record_set": "commune_total",
       "geography_id": "63073",
       "value": 7279,
-      "sha256": "9ade330c62bff2b534dfa7fc7fe8b97d89e80d3e700ce1659edead10aacdd28b"
+      "sha256": "1efbbe55eafa9cd674718f00deadad2bf855d00e3a2df8d8ed186f83ce6e73e0"
     },
     {
-      "artifact_line": 83581,
+      "artifact_line": 88404,
       "record_set": "commune_total",
       "geography_id": "63075",
       "value": 3233,
-      "sha256": "e9bc2a263845ac71eb42b9e72e35e535dce89ba8f66db78f5dedc2da0dfe42a3"
+      "sha256": "ad136b10a81ece9a28687b0da7a9c3bb7dd97bf277eb7830f0bed5ec9e2db174"
     },
     {
-      "artifact_line": 83582,
+      "artifact_line": 88405,
       "record_set": "commune_total",
       "geography_id": "63076",
       "value": 12144,
-      "sha256": "e61f053488aba0204a3a20ef085bdd16a3b2645a2d44fb4221b3cd4ae825ee53"
+      "sha256": "351a25f6e14fec796c0caa65f17dae1e4c141ee932d13e32d33e7a91d47c5d8c"
     },
     {
-      "artifact_line": 83583,
+      "artifact_line": 88406,
       "record_set": "commune_total",
       "geography_id": "63079",
       "value": 56127,
-      "sha256": "66745ab513ef1b64bea07b3d05516c3dd52b2723fef6bc5bdef09be373b404e9"
+      "sha256": "9bd21d1dabe67714a1dc31004e9c3ca011c17a8ce4d2f988d6bae6b4d3f26222"
     },
     {
-      "artifact_line": 83584,
+      "artifact_line": 88407,
       "record_set": "commune_total",
       "geography_id": "63080",
       "value": 7560,
-      "sha256": "57ef81ea90619a3757835990db5c5be615c37a96498e6df5e6aa028d3e428dc8"
+      "sha256": "1b77d3b1e6aad4a53b762914f1d941ad38193fcf48e08f2181b5450c87050908"
     },
     {
-      "artifact_line": 83585,
+      "artifact_line": 88408,
       "record_set": "commune_total",
       "geography_id": "63084",
       "value": 10521,
-      "sha256": "874d807416b083c6ee920b4c3b92ba281806b706c233e3e98bf45c389a20113b"
+      "sha256": "cec941b905224ab7400e23a4478461de466a3d5159547fc687baa388456ab9d2"
     },
     {
-      "artifact_line": 83586,
+      "artifact_line": 88409,
       "record_set": "commune_total",
       "geography_id": "63086",
       "value": 2566,
-      "sha256": "63a0323e4903cfe6e74b26691f5b34e3c5defcd14b0672086a679222ea5b665b"
+      "sha256": "d47fbc8359ac80617996258a5225eff5e108e340a6ffd28d461de58e438a06b4"
     },
     {
-      "artifact_line": 83587,
+      "artifact_line": 88410,
       "record_set": "commune_total",
       "geography_id": "63087",
       "value": 3962,
-      "sha256": "b434ba825206a2edb02c4731b61b376307443dc164c77f4bcf9b93b2d046b39e"
+      "sha256": "fb8bd343e7c4cca9032ccb0fe5b028d1ab6de4459880454f5650458238430827"
     },
     {
-      "artifact_line": 83588,
+      "artifact_line": 88411,
       "record_set": "commune_total",
       "geography_id": "63088",
       "value": 10814,
-      "sha256": "bb3186d0ea66391ca18d2ed6584267f0797156535b783db452b0ae063d5ac471"
+      "sha256": "955879106a6116727faa6f565a4261cf182a1a9b177a9f0df88dad7f68ffc4cf"
     },
     {
-      "artifact_line": 83589,
+      "artifact_line": 88412,
       "record_set": "commune_total",
       "geography_id": "63089",
       "value": 5584,
-      "sha256": "84afea4e8a9906a40bab67baa32c5d0e22617bd0538491eb1d9af1d3da6606f9"
+      "sha256": "671c428c9346237e0ddc5d50f0b6e1c7b247a7b0e4aa12ab01a712bce8c36ab7"
     },
     {
-      "artifact_line": 83590,
+      "artifact_line": 88413,
       "record_set": "commune_total",
       "geography_id": "64008",
       "value": 3394,
-      "sha256": "8dd636946efe3d0aa0fa08b685bfc12c93643ae8fad1b15f9cd6cb6b5a9a3e79"
+      "sha256": "fb8c633880ccda7a0e6b5357543c6ba55f1eec606313cf04eb28f65317da40f2"
     },
     {
-      "artifact_line": 83591,
+      "artifact_line": 88414,
       "record_set": "commune_total",
       "geography_id": "64015",
       "value": 6476,
-      "sha256": "da5f582687bf9ce8cb2af0146dad415b48932559aa5cd5b0d81e6a96cdafacc2"
+      "sha256": "76625ef77d1210263e33d35441edbf91fe929f52ecc3256bf95730b33caefc32"
     },
     {
-      "artifact_line": 83592,
+      "artifact_line": 88415,
       "record_set": "commune_total",
       "geography_id": "64021",
       "value": 3573,
-      "sha256": "bd3e945077fc7d62060728ea31519601971a2117e3819606cc2ee84cf1f660f4"
+      "sha256": "08f93a8569f3c72aaf714ce622ff2cd81698bcecd2d0bf789cb3b5d23b9b1c66"
     },
     {
-      "artifact_line": 83593,
+      "artifact_line": 88416,
       "record_set": "commune_total",
       "geography_id": "64023",
       "value": 3128,
-      "sha256": "ec57463ef07d9bb2df965ade7fba5e9aee9339676afe193eb045e384754d8fee"
+      "sha256": "adac0061e167b70e793b68260f752b12eedc6e3c78991e3da6865bf4a1fc8846"
     },
     {
-      "artifact_line": 83594,
+      "artifact_line": 88417,
       "record_set": "commune_total",
       "geography_id": "64025",
       "value": 3399,
-      "sha256": "419920ed8825142f44aad3bece046f7517bb1730fe7d6a161e4114e908f848d6"
+      "sha256": "6ac0d781456aeadf7188a6c9ab094ccb35e0970c0a6dae882641e10d7475a4ff"
     },
     {
-      "artifact_line": 83595,
+      "artifact_line": 88418,
       "record_set": "commune_total",
       "geography_id": "64029",
       "value": 3571,
-      "sha256": "c9645f5836dc9a373ba7cccacd352b948d0db4020e3d3c6013efe28cea8f53bd"
+      "sha256": "18562abaeef0ac93c5c14d7ce018b2488c49055b720aa1e9f35a22bca278ff0f"
     },
     {
-      "artifact_line": 83596,
+      "artifact_line": 88419,
       "record_set": "commune_total",
       "geography_id": "64034",
       "value": 17202,
-      "sha256": "60abc54ca318561d4aaaa7194919f430cd62a721b09def91f254d1e305b0e798"
+      "sha256": "432681c382312aac8959a5539452f075b3247170abe5e7878878f17f46a0aaaa"
     },
     {
-      "artifact_line": 83597,
+      "artifact_line": 88420,
       "record_set": "commune_total",
       "geography_id": "64047",
       "value": 3375,
-      "sha256": "1ed399799a479de06b2929fccb1384392e53c20f690dddc81f309ee00e465145"
+      "sha256": "3d549b0ae9bcf27c9f08135edc9760b08bb97400763c533dc54fb6a33c7be5d1"
     },
     {
-      "artifact_line": 83598,
+      "artifact_line": 88421,
       "record_set": "commune_total",
       "geography_id": "64056",
       "value": 4062,
-      "sha256": "c9ed070fd5b67ea97b1207f35c42d769490f4dd925d8ece28b28b53b030902c2"
+      "sha256": "e2e664082b321e01c9a1efd95ca75f928a57bec69e75fa106ea87913a92376d6"
     },
     {
-      "artifact_line": 83599,
+      "artifact_line": 88422,
       "record_set": "commune_total",
       "geography_id": "64063",
       "value": 6023,
-      "sha256": "f22b04889dd8e9f783a767fd3b6562f2d6153275455d0bd7031cc826cff469b7"
+      "sha256": "d940d4a851391bc87ca89b4a49c21078835cea276c55cff383097b00b3165d75"
     },
     {
-      "artifact_line": 83600,
+      "artifact_line": 88423,
       "record_set": "commune_total",
       "geography_id": "64065",
       "value": 7184,
-      "sha256": "74b928fce2488df35b98cdf53ad4015885bc3c3aef6abdada2110514062cb6d2"
+      "sha256": "01b592d139c79de44e4530d6b7ee9017308ba87ed819c15b9b56f9eba6544ec3"
     },
     {
-      "artifact_line": 83601,
+      "artifact_line": 88424,
       "record_set": "commune_total",
       "geography_id": "64074",
       "value": 15366,
-      "sha256": "80ae4fbddea951caac874442540b286764e454f47577b9b5f01277ea972b9696"
+      "sha256": "c5b68c508c7ee3e2809b2e56b2bd77e8b6055be720609c4f9d5e263755ed0394"
     },
     {
-      "artifact_line": 83602,
+      "artifact_line": 88425,
       "record_set": "commune_total",
       "geography_id": "64075",
       "value": 3187,
-      "sha256": "273ba64cfe968238cb874ea1e897d3baf1d1d3c634888d76721ce82c6078123c"
+      "sha256": "5b133ad23c2891b58e1c8eae90befd154798b0435bc03a8ad06b81a5951436ee"
     },
     {
-      "artifact_line": 83603,
+      "artifact_line": 88426,
       "record_set": "commune_total",
       "geography_id": "64076",
       "value": 4192,
-      "sha256": "474b6691e0843254931e58e27daa0215a468e924155811d6f8cb895a26a8b634"
+      "sha256": "e3b3790bf1c4027fd7841b0240cfa6349b59c9d912c49e29f92414b253486840"
     },
     {
-      "artifact_line": 83604,
+      "artifact_line": 88427,
       "record_set": "commune_total",
       "geography_id": "71002",
       "value": 8298,
-      "sha256": "209080744f3ce4f944fd163155b92008e77c67f1e8cbe9198d64e73141513f6c"
+      "sha256": "40e26b7fbd1b8b9122f7fe4ef842e56320d247ac0253a868aa5becb01af9cb87"
     },
     {
-      "artifact_line": 83605,
+      "artifact_line": 88428,
       "record_set": "commune_total",
       "geography_id": "71004",
       "value": 48755,
-      "sha256": "3cf607f97e93caba12b294c5a1ad13d0ffcc5c65bee2cf5352e7de057f553262"
+      "sha256": "af89a1c39bd5a9649cba0cd969a4a29589e42df8097016dc1c3d1248d5804be1"
     },
     {
-      "artifact_line": 83606,
+      "artifact_line": 88429,
       "record_set": "commune_total",
       "geography_id": "71011",
       "value": 19788,
-      "sha256": "bb587f5cbd3e3ec185aef337b88708890807fe2f582288c73c0687c7f493134b"
+      "sha256": "9634f954310a132081b3f31418040c11d7741e010b97332df2801cb0c1f744e7"
     },
     {
-      "artifact_line": 83607,
+      "artifact_line": 88430,
       "record_set": "commune_total",
       "geography_id": "71016",
       "value": 68058,
-      "sha256": "9ae0f6076f97f03ee12c03247f787165151c9d63bbe1a00244dfa1f99dbeaab9"
+      "sha256": "89548bf9cc73956d8d6e6ae46cac8e78e05d5a0aa59d8311bfb4e685a8b2d549"
     },
     {
-      "artifact_line": 83608,
+      "artifact_line": 88431,
       "record_set": "commune_total",
       "geography_id": "71017",
       "value": 8788,
-      "sha256": "5a15fbaf7f1c2e30065cf36b9cacb203005c6038da49cebddb5ca41a98204516"
+      "sha256": "5fbfc74235be967e2d9c4fd3e8856b89fabdc886ec8162bf24aee4d5919005fa"
     },
     {
-      "artifact_line": 83609,
+      "artifact_line": 88432,
       "record_set": "commune_total",
       "geography_id": "71020",
       "value": 9490,
-      "sha256": "ee793373efef3ec91ee5858165b88ac1e683555b5fd706797588f59e9a74f169"
+      "sha256": "7575ec1b748c7bf0f925e6dfda563107d69739e0a2171f8765d378ec3f77a68c"
     },
     {
-      "artifact_line": 83610,
+      "artifact_line": 88433,
       "record_set": "commune_total",
       "geography_id": "71024",
       "value": 12927,
-      "sha256": "3f6bf1c67972fa938f0c0cf22bae63f1bfe9a4fde429cf2b439350ffb7767431"
+      "sha256": "eed436723a2b7255861579b3a8a0d9109477356612313cd5908ea4b4eb73aae4"
     },
     {
-      "artifact_line": 83611,
+      "artifact_line": 88434,
       "record_set": "commune_total",
       "geography_id": "71034",
       "value": 16858,
-      "sha256": "f081fd39aba5263219d2369f24d8e76777994ede090f2315c5faf207e15ae00e"
+      "sha256": "9b5f0306e821e7020502eea7afb66551f312d9269f6a29a7c5aa291582a34a4c"
     },
     {
-      "artifact_line": 83612,
+      "artifact_line": 88435,
       "record_set": "commune_total",
       "geography_id": "71037",
       "value": 15347,
-      "sha256": "4f2bb0e032e33759035027bca35211d8ad37cbb63ef22d7b7b4ff5d2d41dee3d"
+      "sha256": "199c74672603feb0c07269887fca5a2ebe3cd3da1da4db1835abde0234b85740"
     },
     {
-      "artifact_line": 83613,
+      "artifact_line": 88436,
       "record_set": "commune_total",
       "geography_id": "71045",
       "value": 7328,
-      "sha256": "e5cb8a820d7bbeb495387c7bf4535ec4adbd607964036294f70d35fee53a8c32"
+      "sha256": "c84c9f751ee9841d854ddfec4783f7563da6d16c2b6c08057a04189c78b4d1c0"
     },
     {
-      "artifact_line": 83614,
+      "artifact_line": 88437,
       "record_set": "commune_total",
       "geography_id": "71053",
       "value": 41743,
-      "sha256": "181c7679abe5d7bdba002a2a79c78ebd439603cc06e1ce1da9d388ab0625e56e"
+      "sha256": "afd72b1a302f2a2c2ae86b595bcf6320c253de118f2397edcd9672f5ffef1d56"
     },
     {
-      "artifact_line": 83615,
+      "artifact_line": 88438,
       "record_set": "commune_total",
       "geography_id": "71066",
       "value": 21923,
-      "sha256": "1196920fc90971e3839edab6470c626f38d069ffec3ffe2b411c459ec38a3196"
+      "sha256": "cfcb6e40e847a254f75d8ec5f21754c0ed72f897f892853077f82614539cac0b"
     },
     {
-      "artifact_line": 83616,
+      "artifact_line": 88439,
       "record_set": "commune_total",
       "geography_id": "71067",
       "value": 7404,
-      "sha256": "accf58934932896f4613488f184f259a2e83192e7849068df23d09c2f37bde8d"
+      "sha256": "2501b2104352da7ab9cdc70e30c1ab9d13bbab3ae787380832f42ae296d12c03"
     },
     {
-      "artifact_line": 83617,
+      "artifact_line": 88440,
       "record_set": "commune_total",
       "geography_id": "71070",
       "value": 34985,
-      "sha256": "1cf30dfd9c2ae7d8234548e701d7ed6d6784c0ba863e4aa67d68f5e0b4e49ac5"
+      "sha256": "e1597047cf88abfa5c8e02efd0addd72051f383fb2c04388e9bcfc4f67609305"
     },
     {
-      "artifact_line": 83618,
+      "artifact_line": 88441,
       "record_set": "commune_total",
       "geography_id": "71071",
       "value": 30645,
-      "sha256": "ab06482f1e45b2819a1e09a93667b35526c52d2b0e484b08bd00c8e80a5843c1"
+      "sha256": "08e9701371e798248a66e3ee6a45d153bad348d64612358eb5e747fd5eaf0276"
     },
     {
-      "artifact_line": 83619,
+      "artifact_line": 88442,
       "record_set": "commune_total",
       "geography_id": "71072",
       "value": 90249,
-      "sha256": "f972ebc39de064746673bc91ec71d40486fb7a54debf5a2de4793fc6efe9c7dc"
+      "sha256": "53d1b52b1e6a16095901391b96daab3758b3f9424853325b5d57e395b9c226ae"
     },
     {
-      "artifact_line": 83620,
+      "artifact_line": 88443,
       "record_set": "commune_total",
       "geography_id": "72003",
       "value": 13875,
-      "sha256": "60d86e8d45342e5d5035c56a5c321712af46f04c3262518d1d052eb1035747b3"
+      "sha256": "5ae5b79f6d5f30795cc10e528b546eeda8c97073b3de0b3602a62327f4a3fe9d"
     },
     {
-      "artifact_line": 83621,
+      "artifact_line": 88444,
       "record_set": "commune_total",
       "geography_id": "72004",
       "value": 17210,
-      "sha256": "05ed7d9116d301c9946776851dd8f2c46a234e329169e0638a11d3ae291eb09b"
+      "sha256": "e3428ca91551518263f821952083a5979bc21a9a5f2c36bda56eb7251ff797f2"
     },
     {
-      "artifact_line": 83622,
+      "artifact_line": 88445,
       "record_set": "commune_total",
       "geography_id": "72018",
       "value": 12527,
-      "sha256": "88e948d50548aff1dcfcc9a7da91179fc446264c483b36b7d67c386803905f15"
+      "sha256": "9da7b9d59a9f5d038aaa1ec22c0ff206c5662505c7737c16c2a4066df173e1fb"
     },
     {
-      "artifact_line": 83623,
+      "artifact_line": 88446,
       "record_set": "commune_total",
       "geography_id": "72020",
       "value": 35208,
-      "sha256": "05fcbde18c6ab1fe23c70748036f1a65e62d9c0dd4421b02b0e491c37e2e7ba9"
+      "sha256": "c67532ab1604f0738a9170fd74ec5878e44f6708b8660fad92da856661d0d892"
     },
     {
-      "artifact_line": 83624,
+      "artifact_line": 88447,
       "record_set": "commune_total",
       "geography_id": "72021",
       "value": 25828,
-      "sha256": "f51c1ad88384b3c4ed1767f65f8a42398f910b2c1719b6a6fb8b8f067dbb3b31"
+      "sha256": "7b83afb6ec2116a447aa523739d271e4fea1ac58982bf1a594e582c67468da64"
     },
     {
-      "artifact_line": 83625,
+      "artifact_line": 88448,
       "record_set": "commune_total",
       "geography_id": "72030",
       "value": 16685,
-      "sha256": "9e525ae2ec3c099765c58cc8ba17e0868c7e0a2e16bd1e42d4e3e4eff3329a21"
+      "sha256": "b538b7992deb8b207d9e0bfed93349b40fde7216cd69832cb52324ff899a606f"
     },
     {
-      "artifact_line": 83626,
+      "artifact_line": 88449,
       "record_set": "commune_total",
       "geography_id": "72037",
       "value": 14568,
-      "sha256": "c68da5a4b401b472cc2721be06c347def2dfffb5c155b2e80cfa48ccc58f6a71"
+      "sha256": "d1e55fba56caa9391dfebd6ec95bf84af5e383f5884f03db7fe87ff94b75e530"
     },
     {
-      "artifact_line": 83627,
+      "artifact_line": 88450,
       "record_set": "commune_total",
       "geography_id": "72038",
       "value": 13105,
-      "sha256": "da302d43a530242be9302f668e5586971a105deacff6fc2614894777d1a8fd75"
+      "sha256": "13f445e0c4baa18505826ec087494a896f79dc815801bf98ad859d3b130d86c1"
     },
     {
-      "artifact_line": 83628,
+      "artifact_line": 88451,
       "record_set": "commune_total",
       "geography_id": "72039",
       "value": 30945,
-      "sha256": "9c7c476f8b0e065bd89a82c01a96a0c69c6f24c17cebca64e86fc79a6025e2ec"
+      "sha256": "934c86654ae877e0f0bc56c41065dcb35bffa8c02cf68c326e4921422f90edb6"
     },
     {
-      "artifact_line": 83629,
+      "artifact_line": 88452,
       "record_set": "commune_total",
       "geography_id": "72041",
       "value": 21486,
-      "sha256": "982c65aabfc343f549ab60763313c4f6f40cf165dec8fe158b81e428844f6fd4"
+      "sha256": "48260bf802f8b7d19c94c7e3e5a8d8708ca4c80656d63f884fdea1a20060630c"
     },
     {
-      "artifact_line": 83630,
+      "artifact_line": 88453,
       "record_set": "commune_total",
       "geography_id": "72042",
       "value": 23871,
-      "sha256": "f401919ff2532da90719940b018a91dbf644f3d0cd7d6c3cc093b2ea3cdbb74e"
+      "sha256": "c342595af1f96ddca7e17f38b52b032fc9273e46c3afc69174d5c600efbf70a0"
     },
     {
-      "artifact_line": 83631,
+      "artifact_line": 88454,
       "record_set": "commune_total",
       "geography_id": "72043",
       "value": 34635,
-      "sha256": "7e271df6cb24e839e8fd0a33b0ed02f8a3240467d2c19c214b5154fbc735242f"
+      "sha256": "54924a5cb1bd6460e6bc72201f37a3c5821a0bd3e91cdba97f8f9792ebd2f623"
     },
     {
-      "artifact_line": 83632,
+      "artifact_line": 88455,
       "record_set": "commune_total",
       "geography_id": "73001",
       "value": 11937,
-      "sha256": "5d944475bda6ea02d64479a01c927663a24c49e6ce5cb6b9b14a8e63f726a55e"
+      "sha256": "dd8e4818a4607011e9e8d268cb2be8f696df1f548d996892fc31c76df28dbda1"
     },
     {
-      "artifact_line": 83633,
+      "artifact_line": 88456,
       "record_set": "commune_total",
       "geography_id": "73022",
       "value": 7574,
-      "sha256": "6d6cdde4a61d3fdd27b26a60387414c4203b6a5b3504dc0ccbb64b55c56ab801"
+      "sha256": "63064df8d17a7fe813b7260cb949fc03dad24d08dc888ad30b4d121d153cc5ef"
     },
     {
-      "artifact_line": 83634,
+      "artifact_line": 88457,
       "record_set": "commune_total",
       "geography_id": "73028",
       "value": 75,
-      "sha256": "7e1ef890c99020c51f1dd2c0173cdc8d87b21be97b455eb6c6fffbd306e850f9"
+      "sha256": "09cff153e44c5d099e5ac6dd4ffcc558cb500bfa3ae1ede4d1497d6fc4175702"
     },
     {
-      "artifact_line": 83635,
+      "artifact_line": 88458,
       "record_set": "commune_total",
       "geography_id": "73042",
       "value": 26457,
-      "sha256": "6c3863f7db76f9e42084fb2f518352306a3768f979c560e5e46d6f2100f9f7d6"
+      "sha256": "bae3933789285fc1f9748e413a13c97725d5266189e3538350f1f6c3b26d55d2"
     },
     {
-      "artifact_line": 83636,
+      "artifact_line": 88459,
       "record_set": "commune_total",
       "geography_id": "73066",
       "value": 16938,
-      "sha256": "177b46ab5b390ea46ab929df99776e20e7256249e6484f9c71b078a7428fb0ef"
+      "sha256": "a6966a137690e1141569fed0168baf2f9d8e7cda4823505931c86d353959c972"
     },
     {
-      "artifact_line": 83637,
+      "artifact_line": 88460,
       "record_set": "commune_total",
       "geography_id": "73098",
       "value": 7479,
-      "sha256": "e31275dad03f9a0b68c367deea32812f4a7dc0087e729b0accd05065623a6116"
+      "sha256": "2f7e8c434247303d63f4947ab1a514b03b62ac750ae54563c2d8a7f1092230ab"
     },
     {
-      "artifact_line": 83638,
+      "artifact_line": 88461,
       "record_set": "commune_total",
       "geography_id": "73107",
       "value": 40486,
-      "sha256": "e274c3d876695b8966ff08167d47e90be5358a0b6645ca5b0c1fc0b5f45a4b09"
+      "sha256": "a8d0a44bf7199885ae4b7b31fe63e4aa7f1e1f48c925c59fa49f3876ab03c985"
     },
     {
-      "artifact_line": 83639,
+      "artifact_line": 88462,
       "record_set": "commune_total",
       "geography_id": "73109",
       "value": 4412,
-      "sha256": "3510f5935699e1ea3cb0532bf9c2134d3fda14930fb0e5ceffae8b4a960cb1c0"
+      "sha256": "a8d95577a551bdda043c45ac3e6f4a8105040ff7d2545f4c96dc87a8c7b3e5ca"
     },
     {
-      "artifact_line": 83640,
+      "artifact_line": 88463,
       "record_set": "commune_total",
       "geography_id": "73110",
       "value": 43052,
-      "sha256": "5297d51a3401cddbe3ea1ad87cc861fc05b2a410cfc65b386031dcddf02c942e"
+      "sha256": "be5d3dc8b970503a8d716601b99d7249c9e7735ca9a08f2c7df81f91800a1b86"
     },
     {
-      "artifact_line": 83641,
+      "artifact_line": 88464,
       "record_set": "commune_total",
       "geography_id": "73111",
       "value": 43980,
-      "sha256": "f0ba8534a6e0051f740f5e58ca13e69d42b08ee5e576bb87069a15e65f387af3"
+      "sha256": "e2828dd572c624395dc62ae6d8ce105a3c881c06ed8b03fcfb8331ac1c14a8eb"
     },
     {
-      "artifact_line": 83642,
+      "artifact_line": 88465,
       "record_set": "commune_total",
       "geography_id": "81001",
       "value": 31492,
-      "sha256": "574c056933b96f84cdbbd51c9807e0d3f5ea2034a8ad5691bdcdac302b8693b3"
+      "sha256": "dd057b248ba55ec6a789baae26f464b177a715a986a0c1cbef6ea6926239e825"
     },
     {
-      "artifact_line": 83643,
+      "artifact_line": 88466,
       "record_set": "commune_total",
       "geography_id": "81003",
       "value": 5788,
-      "sha256": "efd6a330fec8652e05a19bdf0b522406b308bac631708fe9ebe2a7ae46982571"
+      "sha256": "21c8d0a7145f47aac6ed9635b81a2221a879899fe3552b70fa45d9e5a5afd2bc"
     },
     {
-      "artifact_line": 83644,
+      "artifact_line": 88467,
       "record_set": "commune_total",
       "geography_id": "81004",
       "value": 17871,
-      "sha256": "3bfe8355563663ef6ae0d1458c8ef5d93910392b418f5f20faac99e0d71201c4"
+      "sha256": "314f8b0201472754be0e7331937966dcbbb15cf2dfc70f29fe6f0b812becf859"
     },
     {
-      "artifact_line": 83645,
+      "artifact_line": 88468,
       "record_set": "commune_total",
       "geography_id": "81013",
       "value": 2124,
-      "sha256": "1ee2cb16ca18f626762e300f3eb71f5233ed5ebee26fceb8df7718895137f82a"
+      "sha256": "0a1955cbbdf2bb85d28a0ef8c727f7527ed81fe739c11e043415bf9a847a0a99"
     },
     {
-      "artifact_line": 83646,
+      "artifact_line": 88469,
       "record_set": "commune_total",
       "geography_id": "81015",
       "value": 8627,
-      "sha256": "7e3a47ea46f6fc15929eaa358285fdc958009abefdcccd7f5ee520e283c410d5"
+      "sha256": "fb72900f450db2d861b9604c471800038b1115ab190ec1e93b38c6b58db0df02"
     },
     {
-      "artifact_line": 83647,
+      "artifact_line": 88470,
       "record_set": "commune_total",
       "geography_id": "82009",
       "value": 2512,
-      "sha256": "4d13eefc3741e324647535f788961ef260fa2ea23abced57ac351373a61f94e2"
+      "sha256": "41e573e212f1e915efd6d041d2071a53ddfc102ae4c0a6a7b154b782f5c23e91"
     },
     {
-      "artifact_line": 83648,
+      "artifact_line": 88471,
       "record_set": "commune_total",
       "geography_id": "82014",
       "value": 5336,
-      "sha256": "552abf6858d7583f67ec0c133865f265bd33740a84a30be9b50af028e8fdc0e4"
+      "sha256": "a5c76866c333886a49ecefe53ace45e35c2f1d6ed9995680f2f878bbf99a3d4c"
     },
     {
-      "artifact_line": 83649,
+      "artifact_line": 88472,
       "record_set": "commune_total",
       "geography_id": "82032",
       "value": 7853,
-      "sha256": "d503850a8604a851510990277d0cd17fb81d529dac2b68d15cdc6b02ec232462"
+      "sha256": "d4f88c6cc2abf36c866112d7facba2c80c5f343da6bb78ca0566518ecacb113d"
     },
     {
-      "artifact_line": 83650,
+      "artifact_line": 88473,
       "record_set": "commune_total",
       "geography_id": "82036",
       "value": 6352,
-      "sha256": "ed9f947ad7f88ddeafb2870a151699c41071ececeb1cebdf48361c0054c4763a"
+      "sha256": "072c42a04153f693a74a1147c24fae4bb05c6c9c7573190b48538f314968be31"
     },
     {
-      "artifact_line": 83651,
+      "artifact_line": 88474,
       "record_set": "commune_total",
       "geography_id": "82037",
       "value": 5452,
-      "sha256": "f91fb51a14400fbd0a41799188eb759b6c1d5422e167eb133a1b2dc13d5ebceb"
+      "sha256": "c6b4d5d314cb48ec66673f7b6324173ccb4fed22a84cce0f4f7390fdd6d29eca"
     },
     {
-      "artifact_line": 83652,
+      "artifact_line": 88475,
       "record_set": "commune_total",
       "geography_id": "82038",
       "value": 2687,
-      "sha256": "c2a9247ccea1b34cd2e6164decb981c9b4fa30038060257a5c07bb61ac0e42f2"
+      "sha256": "98005de268dbd290107f528363a956b277714c86eec12c3fe4e7d1799391872e"
     },
     {
-      "artifact_line": 83653,
+      "artifact_line": 88476,
       "record_set": "commune_total",
       "geography_id": "82039",
       "value": 20940,
-      "sha256": "dffff80650e904b18b65bcb9a875b3af78621b46279e336cdb5e02a5dc06250d"
+      "sha256": "bf201b61dd285177173998e7f04620692eab804e10c385598e15a65287d139d0"
     },
     {
-      "artifact_line": 83654,
+      "artifact_line": 88477,
       "record_set": "commune_total",
       "geography_id": "83012",
       "value": 11511,
-      "sha256": "f75b0e8ef19f454a8e2409d135b69c9f40fac593f81078d4802252114c61bd3f"
+      "sha256": "55cd7801b2f4114048c166eec904f91ee59eb70dc7407cac190d47aa35969993"
     },
     {
-      "artifact_line": 83655,
+      "artifact_line": 88478,
       "record_set": "commune_total",
       "geography_id": "83013",
       "value": 3356,
-      "sha256": "aaf53a6d75e1eddf6fd595338714250bebaecaab986af52b1d0c42529000c253"
+      "sha256": "d661e9f47949e34f183e640c15ab01bf421abb03e604b53e73e0e15935c35584"
     },
     {
-      "artifact_line": 83656,
+      "artifact_line": 88479,
       "record_set": "commune_total",
       "geography_id": "83028",
       "value": 5682,
-      "sha256": "c5aa055194754040164bd724f1461de7554a2c7d3eb0adb1c984f28188564cbf"
+      "sha256": "dd9acb41fb21b9bf4dc37f7975a8058a1bc1fc6a6d9dcbc63b02ff9a828905ef"
     },
     {
-      "artifact_line": 83657,
+      "artifact_line": 88480,
       "record_set": "commune_total",
       "geography_id": "83031",
       "value": 4067,
-      "sha256": "fe3fb888c8a54415d055129f3c3220f19f8a9410ee108959140d1497001fdfbe"
+      "sha256": "8f8975738111e1ce6a9a0b82e4b84ad504d5ec404628e1052b3354db941c2d0d"
     },
     {
-      "artifact_line": 83658,
+      "artifact_line": 88481,
       "record_set": "commune_total",
       "geography_id": "83034",
       "value": 17946,
-      "sha256": "347c47b3ae2465f99215dedbf3c62129481dd5883bdeec53c9a0a6f4d284a867"
+      "sha256": "29478fd5736e7b9f9b2fec6bc27dae1cb130cad37c0331db26261dd42634ee57"
     },
     {
-      "artifact_line": 83659,
+      "artifact_line": 88482,
       "record_set": "commune_total",
       "geography_id": "83040",
       "value": 5716,
-      "sha256": "f5939dd7fc0baa233998f9c2565922d40505122992654953349661db73692a26"
+      "sha256": "7b397ec1b7bf1a308912c7ce82e40d5511d9b46072b9a8616870a72bad68e9d6"
     },
     {
-      "artifact_line": 83660,
+      "artifact_line": 88483,
       "record_set": "commune_total",
       "geography_id": "83044",
       "value": 2717,
-      "sha256": "8c5c5b2142e568e07d3cd0cd5ebde46142e5a9775372ab84e8a83f81c6d732a5"
+      "sha256": "98315d5aacfdfa3d0a162346ab1154657925865f3bcea3986b5985dd6f771971"
     },
     {
-      "artifact_line": 83661,
+      "artifact_line": 88484,
       "record_set": "commune_total",
       "geography_id": "83049",
       "value": 2876,
-      "sha256": "29ba83416c0b86d290d0b900d8020e943b9c626617fcaa49096b461b55bbad97"
+      "sha256": "b49595818718b5415a5e7c57ce408fa62b8d2b21b56f846c49a0d11723966e8a"
     },
     {
-      "artifact_line": 83662,
+      "artifact_line": 88485,
       "record_set": "commune_total",
       "geography_id": "83055",
       "value": 3762,
-      "sha256": "83283f0beb39a55919478809e53c5cc831a86ffb56edd167dccc3351a66dc3fb"
+      "sha256": "b5c27a68c2ff29fdf1f57bf2afc6732882a7382e07ebd074ce1c5bde85f8c0d8"
     },
     {
-      "artifact_line": 83663,
+      "artifact_line": 88486,
       "record_set": "commune_total",
       "geography_id": "84009",
       "value": 9057,
-      "sha256": "f1f6400d63db6fc9b5592eebd6bcf5f83a04f1508264fb7affbcf292e4280a44"
+      "sha256": "1010856b00fd21a9c7e1611289b7d141910adb5b41823cbb5af30188f1294f63"
     },
     {
-      "artifact_line": 83664,
+      "artifact_line": 88487,
       "record_set": "commune_total",
       "geography_id": "84010",
       "value": 5351,
-      "sha256": "6a846995901278836f6577d2b65a53fd37496088f45b26002a9d5903ae9fea1f"
+      "sha256": "32c91f69a8a59bae4c14e4911b6062310950b20c16ede0c34280e5f360d50257"
     },
     {
-      "artifact_line": 83665,
+      "artifact_line": 88488,
       "record_set": "commune_total",
       "geography_id": "84016",
       "value": 1416,
-      "sha256": "4db7a1d5a5e6460be44753ffd3975e480237ab65a59851bd76d33a296b8bb350"
+      "sha256": "d9442a2ad82d30a61372e49f72e10d7c065750025c2eaaf9794e96ba984ce8c8"
     },
     {
-      "artifact_line": 83666,
+      "artifact_line": 88489,
       "record_set": "commune_total",
       "geography_id": "84029",
       "value": 1743,
-      "sha256": "19c3d87343e6bf70a263784c61321b08f15c6d686e64986b2badc9a7489c6492"
+      "sha256": "9d4d2925520c5dfe62ba3c97b3cbd6bc86c68928876fea176d826310476c1206"
     },
     {
-      "artifact_line": 83667,
+      "artifact_line": 88490,
       "record_set": "commune_total",
       "geography_id": "84033",
       "value": 5868,
-      "sha256": "ecf8f166dcb0fac50407cb0cc2511e2c224da0d32d3a876768fb429ac0004e51"
+      "sha256": "dbaf2c5bbfdddbf7b30ff2c66e95f268984ce538d90a1451ba61a26f690cf654"
     },
     {
-      "artifact_line": 83668,
+      "artifact_line": 88491,
       "record_set": "commune_total",
       "geography_id": "84035",
       "value": 5367,
-      "sha256": "1b4c68ae4712b234e7728a72cab347d12804e69d6ac9dc9e6b0f95df74f67bef"
+      "sha256": "1ad79eea61206e12b1734e380cebcdfa36353572450db32dc21088b43c69e921"
     },
     {
-      "artifact_line": 83669,
+      "artifact_line": 88492,
       "record_set": "commune_total",
       "geography_id": "84043",
       "value": 8350,
-      "sha256": "6a599224179e689a13a21f1232e8a0f415b223e6b212417908c13611b421842a"
+      "sha256": "f863af36bc2d7404844a82c143668eea3c7fe18fcb280185de1c8a33386e7dfe"
     },
     {
-      "artifact_line": 83670,
+      "artifact_line": 88493,
       "record_set": "commune_total",
       "geography_id": "84050",
       "value": 5530,
-      "sha256": "64668a7090403822b973e52fef3c26674b257e873d0022914f13ae8f191fdae4"
+      "sha256": "2f9169c0cbd81e9c5dc2ebb835078ce14b09068eb1e779d2fc491b88443596c1"
     },
     {
-      "artifact_line": 83671,
+      "artifact_line": 88494,
       "record_set": "commune_total",
       "geography_id": "84059",
       "value": 5691,
-      "sha256": "46987e80cb46a03db67b1244256e7ed58c8123bba44ae209a7dba9933eef6bbe"
+      "sha256": "9d33c3137b5c933149a6139b2174e8b34600efb4a95e3938936568e9c0dc6546"
     },
     {
-      "artifact_line": 83672,
+      "artifact_line": 88495,
       "record_set": "commune_total",
       "geography_id": "84068",
       "value": 2519,
-      "sha256": "8cdab2a78077c43e511be8de52aa0fe46ea199b2de3cddd85d2b07912c000ea9"
+      "sha256": "cfa30b8b38fb9205e148fd943cd73e6019cff7f1fe194d85121ebb2151e315e3"
     },
     {
-      "artifact_line": 83673,
+      "artifact_line": 88496,
       "record_set": "commune_total",
       "geography_id": "84075",
       "value": 3207,
-      "sha256": "dad77658dba3ff2fbf9dd73497bf55428fbf31b66f14832cf1be9f2121aa8ab0"
+      "sha256": "addbe2ac57b88f0f7e695836d0d27fcd8210c8fb8c9ee2e9b918f97897872ba5"
     },
     {
-      "artifact_line": 83674,
+      "artifact_line": 88497,
       "record_set": "commune_total",
       "geography_id": "84077",
       "value": 12033,
-      "sha256": "b801e8b21c91829125216546fb4a1ce95708c4afa53b37a14cc0240d66f53df1"
+      "sha256": "83c8af8c69cbda51b0d808db0356875aa571f583fed18b85ddaa0dfa72746d68"
     },
     {
-      "artifact_line": 83675,
+      "artifact_line": 88498,
       "record_set": "commune_total",
       "geography_id": "85007",
       "value": 5265,
-      "sha256": "84d8cc63f6eeabeb77b16e7d538b75b2f8e763d29513100f39e3094f0c279c7a"
+      "sha256": "65bfe69dca0f5d61ee3c651c7f42f91ee38bc4a7f5cd8f371d4404036e92342a"
     },
     {
-      "artifact_line": 83676,
+      "artifact_line": 88499,
       "record_set": "commune_total",
       "geography_id": "85009",
       "value": 6035,
-      "sha256": "c094c3fe21e12fc9821cf8f3472f1406eef7734c1644d93953c395d7f45d9372"
+      "sha256": "1191daedcbaf4e8ba85dd38005d6f76adf7642f92d57db6ab48ef729a74ee2b0"
     },
     {
-      "artifact_line": 83677,
+      "artifact_line": 88500,
       "record_set": "commune_total",
       "geography_id": "85011",
       "value": 5705,
-      "sha256": "b65bb7b87b217c78f93c31aecbd1d0bad6f0b72e73c5904d5b0caa63e4fec21d"
+      "sha256": "c6a1c851e44e564a6a92d73e058c9d5cfdda029fa6e38bf7553e8e05ec54c93c"
     },
     {
-      "artifact_line": 83678,
+      "artifact_line": 88501,
       "record_set": "commune_total",
       "geography_id": "85024",
       "value": 2849,
-      "sha256": "61e5bab251fae092e9340c5c879cf28bce8f2ec7a48ea7bed8b275cf1b89a578"
+      "sha256": "5d2a6d5fa9f2617341d8903422cb8bcdef76e4dfd801ce71b6b2ee71b2522e94"
     },
     {
-      "artifact_line": 83679,
+      "artifact_line": 88502,
       "record_set": "commune_total",
       "geography_id": "85026",
       "value": 4708,
-      "sha256": "e52f40da02e82098900bf328d50bc7794d38ca03b17b0e9a3a593aca95f4394d"
+      "sha256": "968cd5890baa404a4f25d100b472fb1795a3df36b2bcb22cbe30e0902f86be66"
     },
     {
-      "artifact_line": 83680,
+      "artifact_line": 88503,
       "record_set": "commune_total",
       "geography_id": "85034",
       "value": 3809,
-      "sha256": "f57ff9780344dce73931a416d497b159a18dac00f9adce56e5539c0b26873e74"
+      "sha256": "f2662c26baa427850c97704cdbb56fab3883cbabd810a1bed0eb43d2705a01d7"
     },
     {
-      "artifact_line": 83681,
+      "artifact_line": 88504,
       "record_set": "commune_total",
       "geography_id": "85039",
       "value": 4593,
-      "sha256": "90f191a9c0e34e4d7f20ba6722f7dec7fde323afa533883d2ae5838f3c2f8f88"
+      "sha256": "b8e46e57601b192b35409771c000e6d4389e834723d2538b20341822eb24c11d"
     },
     {
-      "artifact_line": 83682,
+      "artifact_line": 88505,
       "record_set": "commune_total",
       "geography_id": "85045",
       "value": 11466,
-      "sha256": "ebf8fa31709032bbf9aa3bf684ce923e461c370c72257a4dbfea2620967c61c2"
+      "sha256": "cf53f2c34bc4f46133b9771ae308e4cf2d17990c7a795c22854e9dbca17f0e40"
     },
     {
-      "artifact_line": 83683,
+      "artifact_line": 88506,
       "record_set": "commune_total",
       "geography_id": "85046",
       "value": 8668,
-      "sha256": "ebc5436aafc5f70059c1fe7dbe50d7b152f8d8ce67dec969763259606957fcec"
+      "sha256": "cbebe45c4a1f6693a130a32dcfd2d2074efa08feea32ee002d0a144d71fd60f3"
     },
     {
-      "artifact_line": 83684,
+      "artifact_line": 88507,
       "record_set": "commune_total",
       "geography_id": "85047",
       "value": 2111,
-      "sha256": "0646ec07c8a8d7a3f426a711b46b27ab59487c7e0397849e0d958e4e2de75850"
+      "sha256": "de0167e4c9c2627e8135ea8c59592279829e84eed5d5172b2c5eda9942cede95"
     },
     {
-      "artifact_line": 83685,
+      "artifact_line": 88508,
       "record_set": "commune_total",
       "geography_id": "91005",
       "value": 7109,
-      "sha256": "00860c96719492823bc9055278dc4ac8cc09d581b3f7ed0d0fb316cbdaf9f6d9"
+      "sha256": "cba8fbc3c2e28c839dedad21e9c9ee445f9156208b008b044fa94dc98fb9836c"
     },
     {
-      "artifact_line": 83686,
+      "artifact_line": 88509,
       "record_set": "commune_total",
       "geography_id": "91013",
       "value": 9496,
-      "sha256": "5d3b36e019540c2e4d37926241c48ced3c0f35a9555566d6cd31e753504833de"
+      "sha256": "857708de887cdbb9fa8cf781cf10320a58860b618ec7242f7fb24da178ad9e2a"
     },
     {
-      "artifact_line": 83687,
+      "artifact_line": 88510,
       "record_set": "commune_total",
       "geography_id": "91015",
       "value": 3467,
-      "sha256": "baef6fd7eeb4352c41e951a9810c3e337b8524dbd41eae6df3dedfa689dd85ca"
+      "sha256": "5d630769411041caec3eee8aecbee9df9a082f315256f1673c0ec177c2f6fd7b"
     },
     {
-      "artifact_line": 83688,
+      "artifact_line": 88511,
       "record_set": "commune_total",
       "geography_id": "91030",
       "value": 17220,
-      "sha256": "56951f6fd145f9568af85df5c1d72f3a6eafd5fcc8748d845845e5174fca2a80"
+      "sha256": "f769d411a846e4cbcf9f60880359a8c67b0f43b932ca9c752650950bee4e0123"
     },
     {
-      "artifact_line": 83689,
+      "artifact_line": 88512,
       "record_set": "commune_total",
       "geography_id": "91034",
       "value": 13261,
-      "sha256": "f6e0334ef490484b2de588a0d172a633777533dcb9397b5043318c1ebd75c508"
+      "sha256": "ee4c73a2afb5b3e8c9c102386c4392de84abf1cacd7565790962cc082ad7dda7"
     },
     {
-      "artifact_line": 83690,
+      "artifact_line": 88513,
       "record_set": "commune_total",
       "geography_id": "91054",
       "value": 4661,
-      "sha256": "d8953c8003a3a9fe0a8760e458075c51e6a6d7fd885aa6fe5c6b642f822108df"
+      "sha256": "583ea9d980f3adeef61a47f38bcb8158e5129e69b301ed41323fa368217b8667"
     },
     {
-      "artifact_line": 83691,
+      "artifact_line": 88514,
       "record_set": "commune_total",
       "geography_id": "91059",
       "value": 7438,
-      "sha256": "5e3128bf17a505256654ff715dc95543fb38f870cc4d1a3e190d251dd95ef457"
+      "sha256": "5d55399b9d90f0988320b8745217a445f2609184ebc7dd0d4537982e2ac9ecf4"
     },
     {
-      "artifact_line": 83692,
+      "artifact_line": 88515,
       "record_set": "commune_total",
       "geography_id": "91064",
       "value": 5461,
-      "sha256": "892ef4dc406db98127eccb79c909bee1ca11bf86513251bfa1f10ec06a7ebcfc"
+      "sha256": "3aca42dc6fb690f1d2192a18735355fc943af9586cdf586f75ff8ddacd0a6c34"
     },
     {
-      "artifact_line": 83693,
+      "artifact_line": 88516,
       "record_set": "commune_total",
       "geography_id": "91072",
       "value": 5215,
-      "sha256": "3bc4b19db8ac9d3f9b5b26242bf11172d0a74e2a99bc7c541a0ccaef68db8874"
+      "sha256": "fff0cc743ca635542fbe54d44e87aee1e8dc21da8f68ffe4190eeca579ba6b80"
     },
     {
-      "artifact_line": 83694,
+      "artifact_line": 88517,
       "record_set": "commune_total",
       "geography_id": "91103",
       "value": 3243,
-      "sha256": "0cc99f097e2e3f5ec57e5d76392d79d0f8a56865a238a98e48d8f741f0d986cb"
+      "sha256": "b95770236fb271d999a0bbb71e34a9f97c7d9edd44e66b0326f6e0973883ef12"
     },
     {
-      "artifact_line": 83695,
+      "artifact_line": 88518,
       "record_set": "commune_total",
       "geography_id": "91114",
       "value": 12772,
-      "sha256": "19c1917508c6929055a181263f19dae332c7dac978c292b0ba6cf2c257609864"
+      "sha256": "b5c77ee23d0f52724a416d13bec5d8768920c044b8453b6a97bd5e365af2d546"
     },
     {
-      "artifact_line": 83696,
+      "artifact_line": 88519,
       "record_set": "commune_total",
       "geography_id": "91120",
       "value": 6191,
-      "sha256": "b6ce68510b257ec46be6aa59a28e4dc0784bfefce95bddfcda965bd9e0762b0f"
+      "sha256": "5fea957109f0f2907e48cdd5b68a4bf4dd4d92362e9f2f64f5974dd41a9e562a"
     },
     {
-      "artifact_line": 83697,
+      "artifact_line": 88520,
       "record_set": "commune_total",
       "geography_id": "91141",
       "value": 9210,
-      "sha256": "33d40ae14a260aeafce5761d41c1378ba4d5eeb64e5d06ba0d30d0be7ffa8698"
+      "sha256": "d4019aa3c502185c074106fe579fd3e807fa219766f2491c333c3e5262f0e3f8"
     },
     {
-      "artifact_line": 83698,
+      "artifact_line": 88521,
       "record_set": "commune_total",
       "geography_id": "91142",
       "value": 6081,
-      "sha256": "f4ea955c6cca7be0e4dee6af564d131c67e19d0e8ce29f956fa9d927c1fb33b3"
+      "sha256": "7dd43f63b0c7cfa4d4f8e2a96cd5ad33da651d210da3291f6a07700de764f6e7"
     },
     {
-      "artifact_line": 83699,
+      "artifact_line": 88522,
       "record_set": "commune_total",
       "geography_id": "91143",
       "value": 2549,
-      "sha256": "4cc7d99332d5346646f125f8e6112524f9aa81d5c235f0ac4ce968a3419b0998"
+      "sha256": "d88b72b752cd2f6e17f4ed92204af2df720fbf75f1cb103c8c4b39163100e621"
     },
     {
-      "artifact_line": 83700,
+      "artifact_line": 88523,
       "record_set": "commune_total",
       "geography_id": "92003",
       "value": 28231,
-      "sha256": "99aa6129c8aafc2b11620ceed72b5343b443a1b07865522e0e9e1d42ad7729a5"
+      "sha256": "4c5c60a0e6d5530f363637bd5a901cd938a3bbbf362107b610831e757f9e067f"
     },
     {
-      "artifact_line": 83701,
+      "artifact_line": 88524,
       "record_set": "commune_total",
       "geography_id": "92006",
       "value": 7343,
-      "sha256": "01a63b13026aee7abe5a727c16318e085ba93e0237162972e86976c3df434fda"
+      "sha256": "e5712c69b1f3fe38c07823ca8fe75f7b46bf061de86d65d4d24ad4d713094f6a"
     },
     {
-      "artifact_line": 83702,
+      "artifact_line": 88525,
       "record_set": "commune_total",
       "geography_id": "92035",
       "value": 16954,
-      "sha256": "e658fa3e2051d19e03430c3ae575632b1c5648c9faa9e2e605a9ab7a950ae98c"
+      "sha256": "276b239960dacf890752de36c40852000ebc21d8d2c7c2cd95aa092b2da6bb15"
     },
     {
-      "artifact_line": 83703,
+      "artifact_line": 88526,
       "record_set": "commune_total",
       "geography_id": "92045",
       "value": 8083,
-      "sha256": "7d8e32d93d9e9296e46b05acf05f2e6a8709d5917f1bc6698d2d8b5446c50b40"
+      "sha256": "845ca938085d43d95bea7bb8de8c1e1a9e564a2cd7a1174204ad205a16f0f8f6"
     },
     {
-      "artifact_line": 83704,
+      "artifact_line": 88527,
       "record_set": "commune_total",
       "geography_id": "92048",
       "value": 10436,
-      "sha256": "cf4a31ab6d853679ef584d94e1cb7217525c9ec4cf8f1e8ef90554a82d430bd7"
+      "sha256": "34d29d93d4146daea00797ec8cc14e1d4db0eb55705692687d7cc5c26bc1268f"
     },
     {
-      "artifact_line": 83705,
+      "artifact_line": 88528,
       "record_set": "commune_total",
       "geography_id": "92054",
       "value": 7445,
-      "sha256": "f8d7d4ab241bb6947c0fd05d1295ea92e363b021a4dd6a27d98072361738a307"
+      "sha256": "a38399a22720be36784e9bc74b146c5fb23aa147245116c8ae91ae38dfd4b917"
     },
     {
-      "artifact_line": 83706,
+      "artifact_line": 88529,
       "record_set": "commune_total",
       "geography_id": "92087",
       "value": 13613,
-      "sha256": "62100f5e83ddde6e175dec916bbddc3e9c82d45cdef646b5506fc5e8cce8db60"
+      "sha256": "7c652dcf406dfe6603aca365bd6fb732c3110b03d97f7de6c0253e7604b1d2ba"
     },
     {
-      "artifact_line": 83707,
+      "artifact_line": 88530,
       "record_set": "commune_total",
       "geography_id": "92094",
       "value": 115029,
-      "sha256": "8806ddd7c272d7ddfb1586a63a04eef5716c6b4ca60eb517e187f7419f407285"
+      "sha256": "137e4e3336ad4970eea4a14e5d2fc54fd396603fbf85ee5d12800901379447d9"
     },
     {
-      "artifact_line": 83708,
+      "artifact_line": 88531,
       "record_set": "commune_total",
       "geography_id": "92097",
       "value": 5316,
-      "sha256": "85b425c3a0dd1767fd9fe1b163b31b2dea5e99d7de702d1ce5b748d0bc395a51"
+      "sha256": "c64ddd3105ceb0540c5bdfad5cb174ae90949bedeb7656a7ca3d4edd3436556a"
     },
     {
-      "artifact_line": 83709,
+      "artifact_line": 88532,
       "record_set": "commune_total",
       "geography_id": "92101",
       "value": 12322,
-      "sha256": "3fa058d1abf0e3c9a37fcd61c9a09d5248e0d1e8e653cc3b3a3e1ce5247ebe35"
+      "sha256": "064d85c5076bdf7282b3bb657868b2c83c1738570a5ecbbdd7b5f809c75deccb"
     },
     {
-      "artifact_line": 83710,
+      "artifact_line": 88533,
       "record_set": "commune_total",
       "geography_id": "92114",
       "value": 8384,
-      "sha256": "d557eb074a8ff0fdc11be25eb59738d0483588977bcc3c48e02591abb9aa2c01"
+      "sha256": "c3c346807eeb9c947e41f49fc8a6a24e5fe79386abd70e8894d6d83c9aa88eea"
     },
     {
-      "artifact_line": 83711,
+      "artifact_line": 88534,
       "record_set": "commune_total",
       "geography_id": "92137",
       "value": 28638,
-      "sha256": "ae89081634d8d16b72d6cadfb97a437814692b3fdb5c914a2a2129cf5486f610"
+      "sha256": "ca5245e597a672d9e0d402a45b11b9309443279db5379da8cff64a25ae55ce91"
     },
     {
-      "artifact_line": 83712,
+      "artifact_line": 88535,
       "record_set": "commune_total",
       "geography_id": "92138",
       "value": 8175,
-      "sha256": "1a3bdcd3bcf05814a9217c421724c00bb65a841fe2205c50b5bdb59687bafac2"
+      "sha256": "dad005993aab346d0acdbc12f1beea7b3743ecb23fa3ed488455b92a5980a57d"
     },
     {
-      "artifact_line": 83713,
+      "artifact_line": 88536,
       "record_set": "commune_total",
       "geography_id": "92140",
       "value": 19225,
-      "sha256": "aa72ef039a0109df6d7edd9a014ed071c16c54527167cdccd19a3ccef9349f74"
+      "sha256": "41e29c9c9ab47b49881b3ff0f9ca36b71305becf06e888391890f840ffdfcb33"
     },
     {
-      "artifact_line": 83714,
+      "artifact_line": 88537,
       "record_set": "commune_total",
       "geography_id": "92141",
       "value": 9397,
-      "sha256": "c37953fbf8938a236f9f1f089302e1b003b2b5e73b4f9ce540619697ed050b9b"
+      "sha256": "fe7528bd971cdec1d06650aaeaa33d4f8c0fc369b9ce6e68b395770eac7d0821"
     },
     {
-      "artifact_line": 83715,
+      "artifact_line": 88538,
       "record_set": "commune_total",
       "geography_id": "92142",
       "value": 26550,
-      "sha256": "a249c0f9a38e12ee8111324d9a54175661f8d2eb13413e15a876fbaa55b8d258"
+      "sha256": "0a8bd09dac46573066cfdd2570dc1977c19829cdfd0782936a8ac22b3e02fd65"
     },
     {
-      "artifact_line": 83716,
+      "artifact_line": 88539,
       "record_set": "commune_total",
       "geography_id": "93010",
       "value": 4989,
-      "sha256": "0b10257d0e60988c17e684f3eee68d0ff5ebc57cfe8effee48e87890c61e9171"
+      "sha256": "91f407b9696aae15349a06b005bc4de1ecd1b68b9ac059f1db45ac7dcb57d2bd"
     },
     {
-      "artifact_line": 83717,
+      "artifact_line": 88540,
       "record_set": "commune_total",
       "geography_id": "93014",
       "value": 13919,
-      "sha256": "309e6b0dd63a3396eb453b94f116bfb6fba955ad1e856432530fb0062287b5e0"
+      "sha256": "b4d77556ba2ddbfa4ed3254565f2bde21297194c163639e7e108e0894a05820a"
     },
     {
-      "artifact_line": 83718,
+      "artifact_line": 88541,
       "record_set": "commune_total",
       "geography_id": "93018",
       "value": 2973,
-      "sha256": "ddd09ecad62f5ebbe6eb6c6b4eb31471081bb9bbc6df5b8abd8bc5fd905b1cb3"
+      "sha256": "68f5232c69a3186c5a5ad891f2208e1069762900049b0f784c32bca98d6e3dca"
     },
     {
-      "artifact_line": 83719,
+      "artifact_line": 88542,
       "record_set": "commune_total",
       "geography_id": "93022",
       "value": 11394,
-      "sha256": "3cb3aedfa9452332146499ddac11abed38eff6b43dc889d776f02fe553672b39"
+      "sha256": "9752d9f2ad88a6efdd70e2d8264145cfd45f83e9e671c3a5fb25892f0355c5a9"
     },
     {
-      "artifact_line": 83720,
+      "artifact_line": 88543,
       "record_set": "commune_total",
       "geography_id": "93056",
       "value": 9589,
-      "sha256": "9e971c59b5a3fb1e688be5dd426bac3f3a7700a4062570025b75cf536b394c4a"
+      "sha256": "bb3cd10f3284a5812db197ca2e0aaa51185cc7cedb36297b5434ef62b97f07c1"
     },
     {
-      "artifact_line": 83721,
+      "artifact_line": 88544,
       "record_set": "commune_total",
       "geography_id": "93088",
       "value": 18353,
-      "sha256": "ee6bb14ea7aa1a25b49a0e3baf2c40d9f700feedc5b674382635ccc2b65ccec4"
+      "sha256": "0d66bf3d9e58fe64ee99906cc3eeb85999460600a6ae4cf4c81e240585591d1c"
     },
     {
-      "artifact_line": 83722,
+      "artifact_line": 88545,
       "record_set": "commune_total",
       "geography_id": "93090",
       "value": 5616,
-      "sha256": "abee85d83d19628441275ba0379552395afb17e8e0cd8ec311f22acb21c35ff0"
+      "sha256": "c466a0ee6d8dd1754ac371d3334df11f346456ca176e2b8a91728f243e90abab"
     }
   ],
-  "output_sha256": "ddc358e457c7ad0b04112a40475825251da66e5f485b33ceb7958fdb52c979af",
-  "output_bytes": 2632030,
+  "output_sha256": "a46ed3e2e1f914c4bb5373c01d5a111241a382aa7197882f1a413f8c682ee26a",
+  "output_bytes": 2633794,
   "refresh": "Re-extract with tools/extract_be_geography_fixture.py whenever be/chronicle_feed.json's pin moves; test_be_geography.py's fixture test fails until then. The feed test, run with BE_CHRONICLE_ARTIFACT, checks that a fresh extraction gives these bytes."
 }
