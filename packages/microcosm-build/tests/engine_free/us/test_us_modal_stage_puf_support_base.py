@@ -1376,7 +1376,8 @@ def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
 def test_a_refused_clone_s_note_keeps_each_pinned_file_s_reason(
     app, tmp_path: Path, monkeypatch
 ) -> None:
-    # The longest refusal a clone gives: the branch fetch timed out, and the
+    # The longest refusal a clone at the plan's commit gives (the image is
+    # built only at that commit): the branch fetch timed out, and the
     # crosswalk and the pinned facts both differ, for a tool that pins both.
     # The record keeps the first ATTEMPT_NOTE_MAX_CHARS of it, which must
     # hold every failed check and each pinned file's reason.
