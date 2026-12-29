@@ -1334,6 +1334,37 @@ def prepare_uk_full_solve(
     )
 
 
+def _targets_follow_local_rows(
+    targets: Sequence[Target], target_frame: pd.DataFrame
+) -> bool:
+    """Whether ``targets`` are ``target_frame``'s rows, one each, in order,
+    by the area type, area code, metric and value each was declared with."""
+
+    if len(targets) != len(target_frame):
+        return False
+    declared_keys = [
+        (
+            target.metadata.get("area_type"),
+            target.metadata.get("area_code"),
+            target.metadata.get("metric"),
+        )
+        for target in targets
+    ]
+    row_keys = list(
+        zip(
+            target_frame["area_type"].astype(str),
+            target_frame["area_code"].astype(str),
+            target_frame["metric"].astype(str),
+            strict=True,
+        )
+    )
+    return declared_keys == row_keys and np.array_equal(
+        np.asarray([target.value for target in targets], dtype=np.float64),
+        target_frame["value"].to_numpy(dtype=np.float64),
+        equal_nan=True,
+    )
+
+
 def compile_uk_full_problem(prepared: UKPreparedFullSolve) -> CalibrationProblem:
     """Compile the prepared solve's targets, reading local-area rows as stored.
 
@@ -1351,13 +1382,21 @@ def compile_uk_full_problem(prepared: UKPreparedFullSolve) -> CalibrationProblem
     its skips.
 
     Raises:
-        ValueError: If the compiled row names are not the prepared targets'
-            row names in order.
+        ValueError: If the prepared targets do not begin with one local-area
+            target per row of the local-area matrix, in its order (each
+            target's area type, area code, metric and value are its row's in
+            ``prepared.problem.target_frame``), or if the compiled row names
+            are not the prepared targets' row names in order.
     """
 
     declared = prepared.target_set.targets
     local = prepared.problem
     n_local = local.matrix.shape[0]
+    if not _targets_follow_local_rows(declared[:n_local], local.target_frame):
+        raise ValueError(
+            "the prepared local-area targets are not the local-area matrix's "
+            "rows, in order."
+        )
     local_targets = compiled_row_targets(
         declared[:n_local],
         local.matrix,

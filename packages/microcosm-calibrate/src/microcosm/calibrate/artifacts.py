@@ -252,6 +252,36 @@ class _CompiledRow:
         return row
 
 
+def _rows_with_repeats_summed_in_order(rows: sparse.csr_array) -> sparse.csr_array:
+    """``rows`` with sorted columns and each row's repeated columns summed.
+
+    A row's entries for one column are added from 0.0 in their stored order,
+    as SciPy's ``toarray`` adds them, so each summed row holds the values its
+    full-length row has. SciPy's ``sum_duplicates`` sorts without keeping
+    that order, so its sums can round differently. Stored zeros stay.
+    """
+    n_rows = rows.shape[0]
+    n_entries = int(rows.indptr[-1])
+    row_of_entry = np.repeat(
+        np.arange(n_rows, dtype=np.int64), np.diff(rows.indptr).astype(np.int64)
+    )
+    columns = rows.indices[:n_entries].astype(np.int64)
+    # A stable sort: one row's entries for one column keep their stored order.
+    order = np.lexsort((columns, row_of_entry))
+    row_of_entry = row_of_entry[order]
+    columns = columns[order]
+    starts_sum = np.ones(n_entries, dtype=bool)
+    starts_sum[1:] = (row_of_entry[1:] != row_of_entry[:-1]) | (
+        columns[1:] != columns[:-1]
+    )
+    summed = np.zeros(int(starts_sum.sum()), dtype=np.float64)
+    # np.add.at adds each entry in turn, in the sorted order.
+    np.add.at(summed, np.cumsum(starts_sum) - 1, rows.data[:n_entries][order])
+    indptr = np.zeros(n_rows + 1, dtype=np.int64)
+    np.cumsum(np.bincount(row_of_entry[starts_sum], minlength=n_rows), out=indptr[1:])
+    return sparse.csr_array((summed, columns[starts_sum], indptr), shape=rows.shape)
+
+
 def compiled_row_targets(
     targets: Sequence[Target],
     matrix: sparse.csr_array | sparse.csr_matrix,
@@ -266,8 +296,9 @@ def compiled_row_targets(
     already holds the target's filter and any collapse onto ``entity``. All
     rows share one array of ``entity_ids`` and one canonical copy of the rows:
     ``matrix`` itself as a float64 CSR array, or, if its rows aren't in
-    canonical form (sorted columns, no repeated column), a copy with its
-    repeats summed. Stored zeros stay; compiling the rows drops them.
+    canonical form (sorted columns, no repeated column), a copy with each
+    row's repeats summed in their stored order, as SciPy's ``toarray`` adds
+    them. Stored zeros stay; compiling the rows drops them.
 
     Raises:
         ValueError: If ``matrix`` has a row count other than ``len(targets)``
@@ -288,8 +319,7 @@ def compiled_row_targets(
         )
     rows = sparse.csr_array(matrix, dtype=np.float64)
     if not rows.has_canonical_format:
-        rows = rows.copy()
-        rows.sum_duplicates()
+        rows = _rows_with_repeats_summed_in_order(rows)
     axis = _axis_array(ids)
     return TargetSet(
         [

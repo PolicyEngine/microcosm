@@ -300,8 +300,9 @@ def _compiled_row(
     frame cannot compile the target (a missing column, a shape mismatch, a
     stored row off the frame's entity order, or a NaN or infinite value).
 
-    A stored row (a measure with ``sparse_entries``, on the weight entity,
-    with no filter) gives its stored entries; any other target is evaluated
+    A stored row (a measure with ``sparse_entries``, stored on the weight
+    entity, of a target on the weight entity with no filter) gives its
+    stored entries; any other target is evaluated
     as a full-length row. ``checked_axes`` and ``positions_by_entity`` hold,
     for one compile, the entity orders already compared with the frame and
     the positions of each entity within ``weight_entity``'s table.
@@ -323,10 +324,13 @@ def _compiled_row(
             np.errstate(over="raise", invalid="raise") if monetary else nullcontext()
         )
         stored_entries = getattr(target.measure, "sparse_entries", None)
+        # A stored row's columns are the ids of the entity it was stored on,
+        # so only a row stored on the weight entity indexes the weights.
         if (
             stored_entries is not None
             and target.filter is None
             and target.entity == weight_entity
+            and getattr(target.measure, "entity", None) == weight_entity
         ):
             with errors:
                 stored = stored_entries(frame, checked_axes)
