@@ -1326,3 +1326,81 @@ def test_load_acs_pums_tables_requires_native_mapping_columns(
         load_acs_pums_tables(
             AcsPumsSource(household_zip=household_zip, person_zip=person_zip)
         )
+
+
+@pytest.mark.parametrize("missing", [None, "OIP", "PAP", "DEAR"])
+def test_microunit_support_and_difficulty(tmp_path, monkeypatch, missing):
+    from importlib.metadata import version
+
+    from microcosm.build.us_runtime import acs_pums
+    from microcosm.build.us_runtime.acs_release_predictors import ACS_DIFFICULTY_TO_CPS
+
+    source = AcsPumsSource(tmp_path / "h.zip", tmp_path / "p.zip")
+    homes = [_household(key, NP=2) for key in "ABCDE"]
+    people = []
+    for key, age, relation, income in (
+        ("A", 70, 29, {"SSIP": 11000}),
+        ("B", 70, 29, {}),
+        ("C", 30, 25, {"DPHY": 1, "WAGP": 40000}),
+        ("D", 30, 25, {"DPHY": 1}),
+    ):
+        people.append(_person(key, 1, 20, AGEP=50, SEX=2, MAR=5, WAGP=30000))
+        facts = {"WAGP": 0, "SEX": 2 if age == 70 else 1, **income}
+        people.append(_person(key, 2, relation, AGEP=age, MAR=5, **facts))
+    people.append(
+        _person(
+            "E",
+            1,
+            20,
+            MAR=5,
+            ADJINC=1250000,
+            WAGP=4000,
+            SEMP=-500,
+            INTP=100,
+            RETP=200,
+            SSP=300,
+            SSIP=400,
+            PAP=500,
+            OIP=600,
+        )
+    )
+    blank = dict.fromkeys(("WAGP", "SEMP", "INTP", "RETP", "SSP", "SSIP", "PAP", "OIP"))
+    people.append(_person("E", 2, 25, AGEP=9, MAR=5, **blank))
+    for row in people:
+        for item in ACS_DIFFICULTY_TO_CPS:
+            row.setdefault(item, 2)
+        row.pop(missing, None)
+    _write_csv_zip(source.household_zip, {"psam_husa.csv": homes})
+    _write_csv_zip(source.person_zip, {"psam_pusa.csv": people})
+    assign = acs_pums.assign_us_unit_structure
+
+    def inspect_inputs(person, **kwargs):
+        assert "OI_VAL" not in person
+        assert person.SSI_VAL.iloc[-2] == 500.0000
+        if missing != "PAP":
+            assert person.PAW_VAL.iloc[-2] == 625.0000
+        for item, alias in ACS_DIFFICULTY_TO_CPS.items():
+            if item != missing:
+                assert person[alias].equals(person[item])
+        # 4,000 - 500 + 100 + 200 + 300 + 400 + 500 + 600, adjusted.
+        omitted = {"PAP": 500, "OIP": 600}.get(missing, 0)
+        assert person.PTOTVAL.iloc[-2] == (5600.0000 - omitted) * 1.25
+        assert person.PTOTVAL.iloc[-1] == 0.0000
+        return assign(person, **kwargs)
+
+    monkeypatch.setattr(acs_pums, "assign_us_unit_structure", inspect_inputs)
+    frame, metadata = build_acs_pums_unit_frame(source)
+    assert metadata["microunit_version"] == version("microunit")
+    assert metadata["microunit_missing_columns"] == ([missing] if missing else [])
+    assert frame.person.tax_unit_role_input.tolist()[1:8:2] == [
+        "HEAD",
+        "DEPENDENT",
+        "HEAD",
+        "DEPENDENT",
+    ]
+    for _, unit in frame.person.groupby("person_tax_unit_id"):
+        assert unit.tax_unit_role_input.eq("HEAD").sum() == 1
+        assert unit.person_household_id.nunique() == 1
+        assert unit.person_spm_unit_id.nunique() == 1
+    assert "PTOTVAL" not in frame.person
+    assert not any(c.endswith("_VAL") or c.startswith("PEDIS") for c in frame.person)

@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import heapq
 from dataclasses import dataclass
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -33,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.acs_release_predictors import ACS_DIFFICULTY_TO_CPS
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -180,7 +182,7 @@ ACS_SOURCE_COLUMN_RENAMES: dict[str, str] = {
     "FHIMRKSP": "ACS_FHIMRKSP",
 }
 
-# Temporary aliases consumed only by microunit's dependent gross-income test.
+# Temporary aliases for microunit's income and support tests.
 # ACS combined sources stay combined: INTP is placed on one gross-income
 # component rather than split across interest/dividend/rent by invented shares.
 _MICROUNIT_INCOME_ALIASES = {
@@ -189,7 +191,13 @@ _MICROUNIT_INCOME_ALIASES = {
     "INTP": "INT_VAL",
     "RETP": "PNSN_VAL",
     "SSP": "SS_VAL",
+    "SSIP": "SSI_VAL",
+    "PAP": "PAW_VAL",
 }
+# OIP mixes child support and veterans' payments. Include it in support
+# without exposing the whole amount as taxable OI_VAL.
+_MONEY_INCOME = (*_MICROUNIT_INCOME_ALIASES, "OIP")
+_OPTIONAL_UNIT_INPUTS = frozenset({"PAP", "OIP", *ACS_DIFFICULTY_TO_CPS})
 
 _ACS_REFERENCE_PERSON = 20
 _ACS_SPOUSE_CODES = frozenset({21, 23})
@@ -305,6 +313,7 @@ def load_acs_pums_tables(
         household = _smoke_household_selection(household, source.max_households)
     selected_serials = frozenset(household["SERIALNO"].tolist())
 
+    missing_inputs: set[str] = set()
     person, person_members = _read_archive(
         source.person_zip,
         member_prefix="psam_pus",
@@ -313,6 +322,7 @@ def load_acs_pums_tables(
         chunksize=chunksize,
         valid_serials=all_household_serials,
         retained_serials=selected_serials,
+        missing_optional=missing_inputs,
     )
     person = person.rename(columns=ACS_SOURCE_COLUMN_RENAMES)
     duplicate_people = person.duplicated(["SERIALNO", "SPORDER"], keep=False)
@@ -336,6 +346,7 @@ def load_acs_pums_tables(
         "vintage": source.vintage,
         "household_csv_members": household_members,
         "person_csv_members": person_members,
+        "microunit_missing_columns": sorted(missing_inputs & _OPTIONAL_UNIT_INPUTS),
         "household_rows": int(len(household)),
         "person_rows": int(len(person)),
         "vacant_household_rows_dropped": vacant_count,
@@ -401,6 +412,7 @@ def build_acs_pums_unit_frame(
     metadata.update(
         {
             "weighted_household_population": frame.weights_for("household").total,
+            "microunit_version": version("microunit"),
             "relationship_pointer_policy": (
                 "RELSHIPP reference/spouse pairing; own/adopted/stepchildren "
                 "point to reference person and present spouse; all other "
@@ -432,6 +444,7 @@ def _read_archive(
     chunksize: int,
     valid_serials: frozenset[str] | None = None,
     retained_serials: frozenset[str] | None = None,
+    missing_optional: set[str] | None = None,
 ) -> tuple[pd.DataFrame, list[str]]:
     if not path.is_file():
         raise FileNotFoundError(f"ACS PUMS archive not found: {path}")
@@ -457,6 +470,8 @@ def _read_archive(
                     f"column(s): {missing}."
                 )
             usecols = [column for column in (*required, *optional) if column in columns]
+            if missing_optional is not None:
+                missing_optional.update(set(optional).difference(columns))
             string_columns = {
                 column: "string"
                 for column in ("SERIALNO", "ST", "STATE", "PUMA")
@@ -654,13 +669,11 @@ def _with_microunit_income_aliases(person: pd.DataFrame) -> pd.DataFrame:
     """Expose adjusted ACS income to tax-unit construction, then discard it.
 
     The aliases are not model inputs and are removed when household source
-    columns are attached. They exist solely so microunit's qualifying-relative
-    gross-income test sees the ACS amounts instead of treating every optional
-    component as absent.
+    columns are attached. Support includes signed income and benefits.
     """
 
     if "ADJINC" not in person:
-        observed = [column for column in _MICROUNIT_INCOME_ALIASES if column in person]
+        observed = [column for column in _MONEY_INCOME if column in person]
         if observed:
             raise ValueError(
                 f"ACS income column(s) {observed} require adjustment column 'ADJINC'."
@@ -670,7 +683,8 @@ def _with_microunit_income_aliases(person: pd.DataFrame) -> pd.DataFrame:
     adjustment = pd.to_numeric(result["ADJINC"], errors="coerce").to_numpy(
         dtype=np.float64
     )
-    for source, alias in _MICROUNIT_INCOME_ALIASES.items():
+    total = np.zeros(len(result))
+    for source in _MONEY_INCOME:
         if source not in result:
             continue
         amount = pd.to_numeric(result[source], errors="coerce").to_numpy(
@@ -685,7 +699,15 @@ def _with_microunit_income_aliases(person: pd.DataFrame) -> pd.DataFrame:
                 "ACS ADJINC must be finite and positive wherever "
                 f"{source!r} is observed."
             )
-        result[alias] = amount * (adjustment / 1_000_000.0)
+        total[observed] += amount[observed]
+        if source in _MICROUNIT_INCOME_ALIASES:
+            result[_MICROUNIT_INCOME_ALIASES[source]] = amount * (
+                adjustment / 1_000_000
+            )
+    result["PTOTVAL"] = np.where(total == 0, 0, total * (adjustment / 1_000_000))
+    for source, alias in ACS_DIFFICULTY_TO_CPS.items():
+        if source in result:
+            result[alias] = result[source]
     return result
 
 
@@ -728,7 +750,11 @@ def _attach_household_source_columns(
     }
     aliases = [
         alias
-        for alias in _MICROUNIT_INCOME_ALIASES.values()
+        for alias in (
+            *_MICROUNIT_INCOME_ALIASES.values(),
+            *ACS_DIFFICULTY_TO_CPS.values(),
+            "PTOTVAL",
+        )
         if alias in tables["person"]
     ]
     if aliases:
