@@ -195,14 +195,19 @@ making it current. A person makes it current, after the checks below, with
 reason with the promotion; the `microcosm-publish-release-build --promote`
 command below does the same without a reason.
 
-The tool prints the candidate's release, build, dataset and compatibility, and
-under `finished` the report's verdict, the run ID the build was staged under,
-whether it was uploaded and whether it is current; when a step failed, what
-failed and the commands of the steps left undone. It exits 0 when the build
-was uploaded (or, without wheels, left pending), 1 when the verification
-report kept it from upload (its staged bundle still holds the report), and 2
-when the start check, a blocking entry, certification or a command refused
-or failed.
+The tool prints to standard output one JSON document: the candidate's
+release, build, dataset and compatibility, and under `finished` the report's
+verdict, the run ID the build was staged under, whether it was uploaded and
+whether it is current (false when `releases.json` can't be read); when a step
+failed, what failed and the commands of the steps left undone. The commands'
+own output, and the traceback of an error, go to standard error. It exits 0
+when the build was uploaded (or, without wheels, left pending), 1 when the
+verification report kept it from upload (unless `--no-staging` was given,
+its staged bundle holds the report), and 2 when the start check, the
+candidate, a blocking entry, certification or a command refused or failed.
+With `--checks skip` the part records no entries and the report's build
+group is skipped, which fails it: the build is staged and never uploaded
+(exit 1).
 
 ## Actual compatibility, preflight, and authorized publication
 

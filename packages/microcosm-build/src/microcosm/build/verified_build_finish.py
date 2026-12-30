@@ -24,8 +24,8 @@ the rest; the result names the failure and, for each step not done, the
 command that does it, with its arguments. A command's ``main`` that raises,
 or a read of the staging repository or of ``releases.json`` that does, is a
 failed step: its traceback goes to standard error, and a ``SystemExit``
-counts as the exit code it carries. A failed read of ``releases.json`` after
-the upload leaves the build uploaded, with the failure named.
+counts as the exit code it carries. ``releases.json`` that cannot be read
+after the upload counts as the build not being current.
 
 The commands' modules are looked up when each step runs, so a test replaces
 a command's ``main`` on its module.
@@ -275,17 +275,8 @@ def finish_verified_build(
             not_done=(upload_command,),
         )
     _, release, build = build_folder_identity(folder)
-    try:
-        made_current = release_publication._current_build(repository, release) == build
-    except Exception as error:
-        return FinishedBuild(
-            verdict=verdict,
-            staged_run_id=staged_run_id,
-            uploaded=True,
-            made_current=False,
-            failure="the build was uploaded, but "
-            + _raised("reading the release's current build", error),
-        )
+    # None when releases.json can't be read: not current, as far as is known.
+    made_current = release_publication._current_build(repository, release) == build
     return FinishedBuild(
         verdict=verdict,
         staged_run_id=staged_run_id,

@@ -33,6 +33,7 @@ the part's results file is written.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 import traceback
@@ -346,11 +347,11 @@ def tool_main(
 
     Prints the candidate's release, build, dataset and compatibility, with
     ``finished`` (:meth:`FinishedBuild.as_record`) when the tool went on.
-    Exits 0 when the candidate is left pending or the build was uploaded
-    (when only the read of ``releases.json`` after the upload failed, it says
-    so), 1 when the verification report kept it from upload, and 2
-    (``refusal`` leads the message) when the start check, the candidate or a
-    later step refused or failed.
+    Exits 0 when the candidate is left pending or the build was uploaded, 1
+    when the verification report kept it from upload, and 2 (``refusal``
+    leads the message) when the start check, the candidate or a later step
+    refused or failed, whatever it raised. The commands' own output goes to
+    standard error, so standard output holds the record alone.
     """
 
     try:
@@ -371,6 +372,10 @@ def tool_main(
         report = build()
     except (ValueError, OSError) as exc:
         parser.exit(2, f"{refusal}: {exc}\n")
+    except Exception as exc:
+        # The producer record runs git, for one; its traceback helps.
+        traceback.print_exception(exc, file=sys.stderr)
+        parser.exit(2, f"{refusal}: {type(exc).__name__}: {exc}\n")
     record: dict[str, object] = {
         "release": release,
         "build": arguments.release_id,
@@ -386,19 +391,24 @@ def tool_main(
             file=sys.stderr,
         )
         return 0
-    finished = finish_enrichment(
-        arguments.output_dir / _RELEASES_FOLDER / release,
-        parent_h5=arguments.parent_h5,
-        wheels=wheels,
-        build_mode=build_mode,
-        staging=staging,
-    )
+    try:
+        # The commands print their own records; the tool's is the one
+        # document on standard output.
+        with contextlib.redirect_stdout(sys.stderr):
+            finished = finish_enrichment(
+                arguments.output_dir / _RELEASES_FOLDER / release,
+                parent_h5=arguments.parent_h5,
+                wheels=wheels,
+                build_mode=build_mode,
+                staging=staging,
+            )
+    except Exception as exc:
+        traceback.print_exception(exc, file=sys.stderr)
+        print(json.dumps(record, indent=2))
+        print(f"{refusal}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
     record["finished"] = finished.as_record()
     print(json.dumps(record, indent=2))
-    if finished.failure is not None and finished.uploaded:
-        # Only a read after the upload failed.
-        print(finished.failure, file=sys.stderr)
-        return 0
     if finished.failure is not None:
         print(f"{refusal}: {finished.failure}", file=sys.stderr)
         for command in finished.not_done:
