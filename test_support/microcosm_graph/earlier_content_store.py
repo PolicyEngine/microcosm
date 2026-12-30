@@ -455,10 +455,9 @@ def earlier_verified_meta(
             raise StoreCorrupt(
                 f"Stored object {path.name} is missing payload {name!r}."
             )
-        if (
-            payload_path.stat().st_size != raw_record.get("size")
-            or _sha256_file(payload_path) != raw_record.get("sha256")
-        ):
+        if payload_path.stat().st_size != raw_record.get("size") or _sha256_file(
+            payload_path
+        ) != raw_record.get("sha256"):
             raise StoreCorrupt(
                 f"Stored object {path.name}: payload {name!r} failed its "
                 "size/SHA-256 check."
@@ -497,9 +496,7 @@ class EarlierFormatStore(ContentStore):
     def metadata(self, key: str, *, kind: str | None = None) -> Mapping[str, Any]:
         return self._verified(key, kind)
 
-    def check_metadata(
-        self, key: str, *, kind: str | None = None
-    ) -> Mapping[str, Any]:
+    def check_metadata(self, key: str, *, kind: str | None = None) -> Mapping[str, Any]:
         return self._verified(key, kind)
 
     def load_json(self, key: str, *, kind: str = "json") -> dict[str, object]:

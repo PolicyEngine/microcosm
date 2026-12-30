@@ -181,9 +181,7 @@ def test_conversion_keeps_every_payload_table_and_byte(
         after = _meta(root, key)
         assert after == {**metadata, "format": _STORE_FORMAT}
         assert store.metadata(key)["payloads"] == metadata["payloads"]
-        assert [path.name for path in store.object_path(key).iterdir()] == [
-            "meta.json"
-        ]
+        assert [path.name for path in store.object_path(key).iterdir()] == ["meta.json"]
         for name in metadata["payloads"]:
             assert store.payload_path(key, name).read_bytes() == files[(key, name)]
     # The two objects with identical payloads now share their files.
@@ -357,9 +355,7 @@ def test_after_the_command_a_run_reads_every_step_as_a_hit(
     first = toy.run_toy(
         graph, tmp_path / "run", sources=sources, store=EarlierFormatStore(root)
     )
-    tables = {
-        key: _meta(root, key)["payloads"] for key in _object_keys(root)
-    }
+    tables = {key: _meta(root, key)["payloads"] for key in _object_keys(root)}
     with pytest.raises(StoreUnavailable, match=re.escape(str(root))):
         toy.run_toy(graph, tmp_path / "run", sources=sources, store=ContentStore(root))
 
@@ -412,3 +408,28 @@ def test_an_unknown_format_is_refused_before_anything_moves(
         store_convert.convert_store(root)
     assert _tree(root) == before
 
+
+def test_converting_back_refuses_a_damaged_shared_file(
+    earlier: tuple[Path, dict[str, object]],
+) -> None:
+    """The copy is hashed as it is read; a damaged one never reaches a folder."""
+    root, _contents = earlier
+    store_convert.convert_store(root)
+    damaged_key = _key("c")
+    damaged = ContentStore(root).payload_path(damaged_key, "payload.bin")
+    data = bytearray(damaged.read_bytes())
+    data[0] ^= 0x01
+    damaged.write_bytes(bytes(data))
+    folder = root / "objects" / damaged_key[:2] / damaged_key
+
+    relative = damaged.relative_to(root).as_posix()
+    with pytest.raises(StoreCorrupt) as caught:
+        store_convert.convert_store_back(root)
+
+    assert str(caught.value) == (
+        f"Stored object {damaged_key}: payload 'payload.bin' failed its "
+        f"size/SHA-256 check ({relative})."
+    )
+    assert [path.name for path in folder.iterdir()] == ["meta.json"]
+    assert _meta(root, damaged_key)["format"] == _STORE_FORMAT
+    assert list((root / "tmp").iterdir()) == []

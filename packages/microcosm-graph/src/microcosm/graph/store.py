@@ -1,9 +1,24 @@
 """Atomic, content-validated storage for graph artifacts.
 
-Objects live at ``objects/<key[:2]>/<key>``.  Each object contains a
-canonical ``meta.json`` whose payload table records the SHA-256 and length of
-every other file.  Loaders validate the complete table before decoding any
+Objects live at ``objects/<key[:2]>/<key>``, and that folder holds only the
+object's canonical ``meta.json``.  Its payload table names each of the
+object's files and records the file's SHA-256 and length.  The bytes of a
+payload are stored once per store, at ``payloads/<sha256[:2]>/<sha256>``, so
+objects with an identical payload, such as a column and the frame it belongs
+to, share one file.  Loaders validate the complete table before decoding any
 payload, so a damaged object is never mistaken for a cache miss.
+
+A store of the earlier layout, ``microcosm-graph-content-store-v1``, kept each
+object's payload files inside its folder.  Its objects are refused with
+:class:`StoreUnavailable`, never computed again; ``python -m
+microcosm.graph.store_convert ROOT`` converts such a store in place, and
+``--to-v1`` converts it back.
+
+A write publishes each payload file before the ``meta.json`` that names it,
+so a published object never names a file that is not on disk.  It trusts an
+existing payload file only when the same :class:`ContentStore` instance wrote
+or checked that SHA-256 earlier; otherwise it writes the file again over it,
+so a run that replaces an object also replaces damaged bytes.
 
 Persisted NumPy arrays never use pickle.  Native numeric columns use their
 exact NumPy buffer; nullable booleans and integers use a canonical value
@@ -63,7 +78,10 @@ __all__ = [
 
 type ResumePolicy = Literal["auto", "require", "forbid"]
 
-_STORE_FORMAT = "microcosm-graph-content-store-v1"
+_STORE_FORMAT = "microcosm-graph-content-store-v2"
+# The layout that kept payload files inside object folders. Only the refusal
+# message and ``store_convert`` name it; no code path reads its objects.
+_EARLIER_STORE_FORMAT = "microcosm-graph-content-store-v1"
 _FRAME_FORMAT = "microcosm-graph-frame-v2"
 _KEY = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -138,6 +156,28 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _payload_file(root: Path, digest: str) -> Path:
+    """The file under store ``root`` that holds the payload with ``digest``."""
+    return root / "payloads" / digest[:2] / digest
+
+
+def _payload_relative(digest: str) -> str:
+    """The payload file's path under the store root, for messages."""
+    return f"payloads/{digest[:2]}/{digest}"
+
+
+def _is_regular_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _fsync_file(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _payload_table(root: Path) -> dict[str, dict[str, object]]:
     payloads: dict[str, dict[str, object]] = {}
     for path in sorted(root.rglob("*")):
@@ -209,7 +249,7 @@ def _finite_json_number(token: str) -> float:
     return value
 
 
-def _load_json_file(path: Path, *, label: str) -> Any:
+def _load_json_file(path: Path | _PayloadName, *, label: str) -> Any:
     # ``_canonical_json`` writes every store JSON with ``allow_nan=False``, so
     # no valid payload can carry a non-finite value and the decode boundary is
     # the right place to refuse one.  Without these hooks a corrupt frame
@@ -225,7 +265,18 @@ def _load_json_file(path: Path, *, label: str) -> Any:
         raise StoreCorrupt(f"Stored {label} is not readable canonical JSON.") from error
 
 
-def _verified_meta(path: Path, *, expected_kind: str | None = None) -> dict[str, Any]:
+def _object_metadata(
+    path: Path,
+    *,
+    expected_kind: str | None = None,
+    store_format: str = _STORE_FORMAT,
+) -> dict[str, Any]:
+    """Read ``meta.json`` and check its fields and payload table.
+
+    Reads no payload file. An object of the earlier layout is refused with
+    the command that converts its store; ``store_convert`` alone passes
+    ``store_format`` to read such an object.
+    """
     if not path.exists():
         raise StoreMiss(f"No stored object at {path}.")
     if path.is_symlink() or not path.is_dir():
@@ -236,7 +287,16 @@ def _verified_meta(path: Path, *, expected_kind: str | None = None) -> dict[str,
     metadata = _load_json_file(metadata_path, label=f"metadata for {path.name}")
     if not isinstance(metadata, dict):
         raise StoreCorrupt(f"Stored object {path} metadata must be an object.")
-    if metadata.get("format") != _STORE_FORMAT:
+    if (
+        store_format == _STORE_FORMAT
+        and metadata.get("format") == _EARLIER_STORE_FORMAT
+    ):
+        raise StoreUnavailable(
+            f"Stored object {path.name} is in the earlier store format "
+            f"'{_EARLIER_STORE_FORMAT}'. Convert its store once, while no run "
+            f"uses it: python -m microcosm.graph.store_convert {path.parents[2]}"
+        )
+    if metadata.get("format") != store_format:
         raise StoreUnavailable(
             f"Stored object {path} needs unsupported format {metadata.get('format')!r}."
         )
@@ -250,8 +310,6 @@ def _verified_meta(path: Path, *, expected_kind: str | None = None) -> dict[str,
     raw_payloads = metadata.get("payloads")
     if not isinstance(raw_payloads, dict):
         raise StoreCorrupt(f"Stored object {path.name} has no payload table.")
-
-    expected_names: set[str] = set()
     for raw_name, raw_record in raw_payloads.items():
         name = _safe_payload_name(raw_name)
         if not isinstance(raw_record, dict):
@@ -262,37 +320,115 @@ def _verified_meta(path: Path, *, expected_kind: str | None = None) -> dict[str,
             raise StoreCorrupt(f"Payload {name!r} has an invalid SHA-256.")
         if type(expected_size) is not int or expected_size < 0:
             raise StoreCorrupt(f"Payload {name!r} has an invalid size.")
-        payload_path = path / name
-        if payload_path.is_symlink() or not payload_path.is_file():
+    return metadata
+
+
+def _verified_meta(
+    path: Path,
+    *,
+    expected_kind: str | None = None,
+    checked_digests: set[str] | None = None,
+) -> dict[str, Any]:
+    """Check an object's ``meta.json``, its folder and every payload file.
+
+    The folder must hold only ``meta.json``. Each payload's file under the
+    store's ``payloads/`` must be a regular file with the recorded size and
+    SHA-256. Each digest that passes is added to ``checked_digests``, and one
+    that fails is taken out of it.
+    """
+    metadata = _object_metadata(path, expected_kind=expected_kind)
+    metadata_path = path / "meta.json"
+    for candidate in path.iterdir():
+        if candidate != metadata_path:
             raise StoreCorrupt(
-                f"Stored object {path.name} is missing payload {name!r}."
+                f"Stored object {path.name} holds {candidate.name!r} beside "
+                "meta.json; its payloads belong under payloads/."
+            )
+    root = path.parents[2]
+    for name, record in metadata["payloads"].items():
+        digest = record["sha256"]
+        relative = _payload_relative(digest)
+        payload_path = _payload_file(root, digest)
+        if not _is_regular_file(payload_path):
+            raise StoreCorrupt(
+                f"Stored object {path.name} is missing payload {name!r} ({relative})."
             )
         try:
             actual_size = payload_path.stat().st_size
             actual_hash = _sha256_file(payload_path)
         except OSError as error:
-            raise StoreCorrupt(f"Stored payload {name!r} cannot be read.") from error
-        if actual_size != expected_size or actual_hash != expected_hash:
+            raise StoreCorrupt(
+                f"Stored payload {name!r} cannot be read ({relative})."
+            ) from error
+        if actual_size != record["size"] or actual_hash != digest:
+            if checked_digests is not None:
+                checked_digests.discard(digest)
             raise StoreCorrupt(
                 f"Stored object {path.name}: payload {name!r} failed its "
-                "size/SHA-256 check."
+                f"size/SHA-256 check ({relative})."
             )
-        expected_names.add(name)
-
-    actual_names: set[str] = set()
-    for candidate in path.rglob("*"):
-        if candidate.is_symlink():
-            raise StoreCorrupt(f"Stored object contains a symlink: {candidate}.")
-        if candidate.is_file() and candidate != metadata_path:
-            actual_names.add(candidate.relative_to(path).as_posix())
-    if actual_names != expected_names:
-        raise StoreCorrupt(
-            f"Stored object {path.name} payload table differs from files on disk."
-        )
+        if checked_digests is not None:
+            checked_digests.add(digest)
     return metadata
 
 
-def _load_array(path: Path, *, label: str) -> np.ndarray:
+class _PayloadName:
+    """A payload name of one stored object, resolved to its file by digest.
+
+    The decoders below address an object's payloads by name, with ``/``, as
+    paths inside the object's folder: ``values.npy``, ``ids/values.npy``,
+    ``tables/t00000/columns/c00001/mask.npy``. This stands in for such a
+    path. It reads the file the payload table names under ``payloads/``, and
+    lists the names below a folder from the table rather than from disk.
+    """
+
+    __slots__ = ("_files", "_name")
+
+    def __init__(self, files: Mapping[str, Path], name: str = "") -> None:
+        self._files = files
+        self._name = name
+
+    def __truediv__(self, part: str) -> _PayloadName:
+        return _PayloadName(self._files, f"{self._name}/{part}" if self._name else part)
+
+    def __lt__(self, other: _PayloadName) -> bool:
+        return PurePosixPath(self._name) < PurePosixPath(other._name)
+
+    def _file(self) -> Path:
+        try:
+            return self._files[self._name]
+        except KeyError:
+            raise FileNotFoundError(f"No stored payload {self._name!r}.") from None
+
+    def open(self, mode: str = "rb") -> Any:
+        if mode != "rb":
+            raise ValueError("Stored payloads are opened only for reading bytes.")
+        return self._file().open("rb")
+
+    def read_bytes(self) -> bytes:
+        return self._file().read_bytes()
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        return self._file().read_text(encoding=encoding)
+
+    def is_file(self) -> bool:
+        return self._name in self._files
+
+    def rglob(self, pattern: str) -> list[_PayloadName]:
+        if pattern != "*":
+            raise ValueError("Only every name below a payload folder is listed.")
+        prefix = f"{self._name}/" if self._name else ""
+        return [
+            _PayloadName(self._files, name)
+            for name in self._files
+            if name.startswith(prefix)
+        ]
+
+    def relative_to(self, other: _PayloadName) -> PurePosixPath:
+        return PurePosixPath(self._name).relative_to(other._name)
+
+
+def _load_array(path: _PayloadName, *, label: str) -> np.ndarray:
     try:
         with path.open("rb") as stream:
             values = np.load(stream, allow_pickle=False)
@@ -495,7 +631,9 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
     return {**spec, "encoding": _ENCODING_NUMPY}
 
 
-def _read_series(root: Path, spec: Mapping[str, Any], *, label: str) -> pd.Series:
+def _read_series(
+    root: _PayloadName, spec: Mapping[str, Any], *, label: str
+) -> pd.Series:
     length = spec.get("length")
     pandas_dtype = spec.get("pandas_dtype")
     encoding = spec.get("encoding")
@@ -586,7 +724,7 @@ def _read_series(root: Path, spec: Mapping[str, Any], *, label: str) -> pd.Serie
     return series
 
 
-def _load_mask(path: Path, *, length: int, label: str) -> np.ndarray:
+def _load_mask(path: _PayloadName, *, length: int, label: str) -> np.ndarray:
     mask = _load_array(path, label=f"{label}.mask")
     if mask.ndim != 1 or mask.dtype != np.dtype(np.bool_) or len(mask) != length:
         raise StoreCorrupt(f"Stored null mask for {label!r} is malformed.")
@@ -637,7 +775,7 @@ def _write_index(root: Path, index: pd.Index) -> dict[str, object]:
     }
 
 
-def _read_index(root: Path, spec: Mapping[str, Any], *, label: str) -> pd.Index:
+def _read_index(root: _PayloadName, spec: Mapping[str, Any], *, label: str) -> pd.Index:
     name = _axis_name_from_payload(spec.get("name"))
     dtype = spec.get("dtype")
     if not isinstance(dtype, str):
@@ -667,7 +805,9 @@ def _read_index(root: Path, spec: Mapping[str, Any], *, label: str) -> pd.Index:
     return result
 
 
-def _serialized_series_hash(root: Path, spec: Mapping[str, object]) -> str:
+def _serialized_series_hash(
+    root: Path | _PayloadName, spec: Mapping[str, object]
+) -> str:
     digest = hashlib.sha256(b"microcosm-graph/serialized-series/1\0")
     encoded_spec = _canonical_json(dict(spec))
     digest.update(len(encoded_spec).to_bytes(8, "little"))
@@ -692,6 +832,7 @@ class ContentStore:
     ) -> None:
         self.root = Path(root)
         self.objects = self.root / "objects"
+        self.payloads = self.root / "payloads"
         self.tmp = self.root / "tmp"
         if codecs is not None and not (
             isinstance(codecs, Mapping) or callable(getattr(codecs, "get", None))
@@ -699,8 +840,13 @@ class ContentStore:
             raise TypeError("codecs must be a mapping, codec registry, or None.")
         self.codecs = codecs
         self._write_ledgers: list[set[str]] = []
+        # Payload digests this instance has written or checked. A write
+        # trusts an existing payload file only for these, and writes any
+        # other again, over whatever bytes the file holds.
+        self._checked_digests: set[str] = set()
         if create:
             self.objects.mkdir(parents=True, exist_ok=True)
+            self.payloads.mkdir(parents=True, exist_ok=True)
             self.tmp.mkdir(parents=True, exist_ok=True)
 
     def object_path(self, key: str) -> Path:
@@ -708,6 +854,36 @@ class ContentStore:
 
         key = _require_key(key)
         return self.objects / key[:2] / key
+
+    def payload_path(self, key: str, name: str) -> Path:
+        """Return the file that holds payload ``name`` of object ``key``.
+
+        Reads the object's ``meta.json`` and checks its fields, not the
+        payload file itself, which may be missing or damaged: this is for
+        tests and tools that look at stored files. Several objects can name
+        the same file.
+        """
+
+        metadata = _object_metadata(self.object_path(key))
+        record = metadata["payloads"].get(name)
+        if record is None:
+            raise KeyError(f"Stored object {key} has no payload {name!r}.")
+        return _payload_file(self.root, record["sha256"])
+
+    def _verified(self, key: str, kind: str | None) -> dict[str, Any]:
+        return _verified_meta(
+            self.object_path(key),
+            expected_kind=kind,
+            checked_digests=self._checked_digests,
+        )
+
+    def _payload_names(self, metadata: Mapping[str, Any]) -> _PayloadName:
+        return _PayloadName(
+            {
+                name: _payload_file(self.root, record["sha256"])
+                for name, record in metadata["payloads"].items()
+            }
+        )
 
     def has(self, key: str) -> bool:
         """Whether an object path is visible.
@@ -768,6 +944,10 @@ class ContentStore:
         content-addressed and derivable, so an eviction costs recomputation
         and never a wrong answer, but it is still removal: a key another run
         also published is a miss for that run too.
+
+        The object's payload files stay under ``payloads/``, because other
+        objects may name them. Nothing removes a payload file that no object
+        names; a later write of the same bytes uses it again.
         """
 
         key = _require_key(key)
@@ -787,9 +967,38 @@ class ContentStore:
         return True
 
     def metadata(self, key: str, *, kind: str | None = None) -> Mapping[str, Any]:
-        """Return validated object metadata."""
+        """Return validated object metadata, every payload file hashed."""
 
-        return _verified_meta(self.object_path(key), expected_kind=kind)
+        return self._verified(key, kind)
+
+    def _publish_payloads(
+        self, staging: Path, payloads: Mapping[str, Mapping[str, object]]
+    ) -> None:
+        """Move each staged payload file to ``payloads/``, then empty ``staging``.
+
+        A file whose digest this instance has written or checked, and which
+        is a regular file, is kept and its staged copy dropped. Any other is
+        forced to disk and moved over whatever file holds that name.
+        """
+
+        for name, record in payloads.items():
+            digest = str(record["sha256"])
+            target = _payload_file(self.root, digest)
+            if digest in self._checked_digests and _is_regular_file(target):
+                continue
+            source = staging / name
+            _fsync_file(source)
+            if not target.parent.is_dir():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _fsync_directory(target.parent.parent)
+            os.replace(source, target)
+            _fsync_directory(target.parent)
+            self._checked_digests.add(digest)
+        for child in staging.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
 
     def _put(
         self,
@@ -803,7 +1012,7 @@ class ContentStore:
         key = _require_key(key)
         destination = self.object_path(key)
         if verify_existing and destination.exists():
-            existing = _verified_meta(destination, expected_kind=kind)
+            existing = self._verified(key, kind)
             if validate_existing is not None:
                 validate_existing(existing)
             return destination
@@ -815,12 +1024,15 @@ class ContentStore:
             reserved = {"format", "key", "kind", "payloads"}.intersection(details)
             if reserved:
                 raise ValueError(f"Store object details use reserved keys: {reserved}.")
+            payloads = _payload_table(staging)
+            # The payload files are on disk before the meta.json naming them.
+            self._publish_payloads(staging, payloads)
             metadata = {
                 "format": _STORE_FORMAT,
                 "key": key,
                 "kind": kind,
                 **details,
-                "payloads": _payload_table(staging),
+                "payloads": payloads,
             }
             _write_json(staging / "meta.json", metadata)
             _fsync_tree(staging)
@@ -834,7 +1046,7 @@ class ContentStore:
                 if verify_existing:
                     if not destination.exists():
                         raise
-                    existing = _verified_meta(destination, expected_kind=kind)
+                    existing = self._verified(key, kind)
                     if validate_existing is not None:
                         validate_existing(existing)
                     # The object standing here is the incumbent's, not ours.
@@ -950,8 +1162,8 @@ class ContentStore:
     ) -> pd.Series:
         """Load and validate an id-indexed stored column."""
 
-        path = self.object_path(key)
-        metadata = _verified_meta(path, expected_kind="column")
+        metadata = self._verified(key, "column")
+        path = self._payload_names(metadata)
         stored_dtype = metadata.get("declared_dtype")
         if stored_dtype not in _DECLARED_DTYPES:
             raise StoreCorrupt(f"Stored column {key} has an invalid dtype token.")
@@ -1041,21 +1253,41 @@ class ContentStore:
     def load_frame(self, key: str, *, node_key: str | None = None) -> Frame:
         """Load a complete, content-verified Frame population version."""
 
-        path = self.object_path(key)
-        metadata = _verified_meta(path, expected_kind="frame")
+        metadata = self._verified(key, "frame")
         if node_key is not None and metadata.get("node_key") != node_key:
             raise StoreCorrupt(f"Stored frame {key} belongs to a different node.")
-        return _read_frame(path, metadata)
+        return _read_frame(self._payload_names(metadata), metadata)
 
     read_frame = load_frame
 
     @staticmethod
     def load_frame_path(path: Path) -> Frame:
-        """Load a frame from its object directory (the ``frame-store`` codec)."""
+        """Load a frame from its object directory (the ``frame-store`` codec).
+
+        The directory, ``<root>/objects/<key[:2]>/<key>``, holds only
+        ``meta.json``; its payload files are under ``<root>/payloads/``, so
+        the frame is read through the store at ``<root>``.
+        """
 
         object_path = Path(path)
-        metadata = _verified_meta(object_path, expected_kind="frame")
-        return _read_frame(object_path, metadata)
+        if object_path.parent.parent.name != "objects":
+            raise StoreCorrupt(
+                f"Stored frame path {object_path} is not an object folder of a "
+                "content store (<root>/objects/<key[:2]>/<key>)."
+            )
+        store = ContentStore(object_path.parents[2], create=False)
+        try:
+            canonical = store.object_path(object_path.name)
+        except ValueError as error:
+            raise StoreCorrupt(
+                f"Stored frame path {object_path} is not named by a store key."
+            ) from error
+        if canonical != object_path:
+            raise StoreCorrupt(
+                f"Stored frame path {object_path} is not where its store keeps "
+                f"key {object_path.name}."
+            )
+        return store.load_frame(object_path.name)
 
     def put_bytes(
         self,
@@ -1079,10 +1311,9 @@ class ContentStore:
     def load_bytes(self, key: str) -> bytes:
         """Load one opaque byte artifact."""
 
-        path = self.object_path(key)
-        _verified_meta(path, expected_kind="bytes")
+        metadata = self._verified(key, "bytes")
         try:
-            return (path / "payload.bin").read_bytes()
+            return (self._payload_names(metadata) / "payload.bin").read_bytes()
         except OSError as error:  # verified above; protects a concurrent removal
             raise StoreCorrupt(f"Stored byte payload {key} disappeared.") from error
 
@@ -1110,9 +1341,11 @@ class ContentStore:
     def load_json(self, key: str, *, kind: str = "json") -> dict[str, object]:
         """Load a canonical JSON object."""
 
-        path = self.object_path(key)
-        _verified_meta(path, expected_kind=kind)
-        payload = _load_json_file(path / "payload.json", label=f"JSON payload {key}")
+        metadata = self._verified(key, kind)
+        payload = _load_json_file(
+            self._payload_names(metadata) / "payload.json",
+            label=f"JSON payload {key}",
+        )
         if not isinstance(payload, dict):
             raise StoreCorrupt(f"Stored JSON payload {key} is not an object.")
         return payload
@@ -1253,7 +1486,7 @@ def _write_frame(root: Path, frame: Frame) -> None:
     )
 
 
-def _read_schema(path: Path) -> EntitySchema:
+def _read_schema(path: _PayloadName) -> EntitySchema:
     payload = _load_json_file(path / "schema.json", label="frame schema")
     if not isinstance(payload, dict):
         raise StoreCorrupt("Stored frame schema is not an object.")
@@ -1282,7 +1515,7 @@ def _read_schema(path: Path) -> EntitySchema:
         raise StoreCorrupt("Stored frame schema is invalid.") from error
 
 
-def _read_frame(path: Path, metadata: Mapping[str, Any]) -> Frame:
+def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
     if metadata.get("frame_format") != _FRAME_FORMAT:
         raise StoreUnavailable(
             f"Stored frame requires unavailable codec {metadata.get('frame_format')!r}."

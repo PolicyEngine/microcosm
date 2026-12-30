@@ -10,6 +10,7 @@ written again by the runs that replace damaged files today.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import re
@@ -130,12 +131,8 @@ def test_two_objects_with_an_identical_payload_share_one_file(tmp_path: Path) ->
     # The values, the ids' values and nothing else: each stored once.
     assert len(_payload_files(store)) == 2
     for key in (_key("a"), _key("b")):
-        assert [path.name for path in store.object_path(key).iterdir()] == [
-            "meta.json"
-        ]
-        pd.testing.assert_series_equal(
-            store.load_column(key), values, check_exact=True
-        )
+        assert [path.name for path in store.object_path(key).iterdir()] == ["meta.json"]
+        pd.testing.assert_series_equal(store.load_column(key), values, check_exact=True)
 
 
 def test_evict_removes_the_object_and_leaves_the_shared_file(tmp_path: Path) -> None:
@@ -254,7 +251,9 @@ def test_an_object_of_the_earlier_format_names_the_converter(tmp_path: Path) -> 
         store=EarlierFormatStore(tmp_path / "earlier-run" / "store"),
     )
     registry = toy.toy_registry()
-    with pytest.raises(StoreUnavailable, match="python -m microcosm.graph.store_convert"):
+    with pytest.raises(
+        StoreUnavailable, match="python -m microcosm.graph.store_convert"
+    ):
         toy.run_toy(
             toy.small_graph(),
             tmp_path / "earlier-run",
@@ -263,6 +262,28 @@ def test_an_object_of_the_earlier_format_names_the_converter(tmp_path: Path) -> 
             store=ContentStore(tmp_path / "earlier-run" / "store"),
         )
     assert toy.total_calls(registry) == 0
+
+
+def _without_run_metadata(manifest):
+    """The manifest with its run metadata fixed: times, host and wall times.
+
+    The two runs compared differ in those, and the project compares runs with
+    them excluded.
+    """
+    return dataclasses.replace(
+        manifest,
+        nodes={
+            node_id: dataclasses.replace(receipt, wall_time=0.0)
+            for node_id, receipt in manifest.nodes.items()
+        },
+        started_at="",
+        finished_at="",
+        host="",
+        populations={},
+        mass_ledgers=dict(manifest.mass_ledgers),
+        source_identities=dict(manifest.source_identities),
+        verification_epoch={},
+    )
 
 
 def _evidence_files(directory: Path) -> dict[str, bytes]:
@@ -307,14 +328,17 @@ def test_payload_tables_and_run_evidence_equal_the_earlier_formats(
                 current.store.payload_path(key, name).read_bytes()
                 == (earlier.store.object_path(key) / name).read_bytes()
             ), (key, name)
-            assert record["size"] == current.store.payload_path(key, name).stat().st_size
+            assert (
+                record["size"] == current.store.payload_path(key, name).stat().st_size
+            )
 
     schema = graph_schema(current.compiled)
     overlays = []
     saved = []
     for run, label in ((current, "current"), (earlier, "earlier")):
+        manifest = _without_run_metadata(run.manifest)
         binding = record_run_binding(
-            run.compiled, run.manifest, attempt_id="attempt", phase="numerical"
+            run.compiled, manifest, attempt_id="attempt", phase="numerical"
         )
         overlays.append(
             collect_execution_evidence(schema, runs=[binding], store=run.store)
@@ -322,7 +346,7 @@ def test_payload_tables_and_run_evidence_equal_the_earlier_formats(
         directory = tmp_path / f"{label}-evidence"
         save_run_evidence(
             run.compiled,
-            run.manifest,
+            manifest,
             store=run.store,
             directory=directory,
             attempt_id="attempt",
@@ -344,9 +368,7 @@ def _run(graph, root: Path, sources: Mapping[str, Path], store, *, resume="auto"
 
 
 def test_forbid_and_evict_write_a_damaged_shared_file_again(tmp_path: Path) -> None:
-    sources = {
-        "survey": toy.toy_sources(tmp_path / "sources", name="source")["survey"]
-    }
+    sources = {"survey": toy.toy_sources(tmp_path / "sources", name="source")["survey"]}
     graph = _structural_graph()
     root = tmp_path / "run"
     first = _run(graph, root, sources, ContentStore(root / "store"))
