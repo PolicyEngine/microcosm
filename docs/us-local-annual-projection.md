@@ -258,8 +258,10 @@ step.
    `social_security_dependents` can also appear with the suffix `_reported`.
    A file with these columns must use one complete set. The runner refuses
    both names for one benefit, mixed sets and missing columns. It matches
-   the two spellings in manifests and receipts and uses the reported names
-   for carried values and totals. Column positions and type checks still apply.
+   the two spellings when it compares a year with the base or reads a
+   receipt, and uses the reported names for carried values and totals. Each
+   manifest must name the columns that its own file holds. Column positions
+   and type checks still apply.
 
    The runner reads from the installed US model which columns scale, by
    which series, whether each series is a national total or an index, and

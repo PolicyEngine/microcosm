@@ -417,11 +417,7 @@ def _base_schema(args, base, schema):
         if field in dataset and dataset[field] != actual:
             raise ValueError(f"Base build dataset.{field} differs from the H5")
     for record in (dataset, release["artifacts"][base["dataset"]]):
-        if "columns" in record and _comparison_columns(
-            record["columns"]
-        ) != _comparison_columns(schema["columns"]):
-            raise ValueError("Base build's declared columns differ from the H5")
-        for field in ("rows", "dtypes"):
+        for field in ("rows", "columns", "dtypes"):
             if field in record and record[field] != schema[field]:
                 raise ValueError(f"Base build's declared {field} differ from the H5")
 
@@ -445,16 +441,11 @@ def _base_schema(args, base, schema):
             or set(tables) != set(US_SCHEMA.entities)
         ):
             raise ValueError("Base schema manifest names another H5 or table inventory")
-        columns = {
-            name: [c["name"] for c in table["columns"]]
-            for name, table in tables.items()
-        }
-        if _comparison_columns(columns) != _comparison_columns(schema["columns"]):
-            raise ValueError("Base columns differ from schema manifest")
         for name, table in tables.items():
             if (
                 table["storage"] != "fixed"
                 or table["rows"] != schema["rows"][name]
+                or [c["name"] for c in table["columns"]] != schema["columns"][name]
                 or [c["dtype"] for c in table["columns"]] != schema["dtypes"][name]
             ):
                 raise ValueError(f"Base {name} differs from schema manifest")
@@ -558,10 +549,12 @@ def _schema(
             or name in SOCIAL_SECURITY_COLUMNS.values()
         ]
         columns = _comparison_columns(schema["columns"])
-        if columns != _comparison_columns(entry["columns"]) or (
-            original is not None and columns != _comparison_columns(original["columns"])
-        ):
+        if original is not None and columns != _comparison_columns(original["columns"]):
             raise ValueError("Stored column names or order differ from the base")
+        # Only the comparison with the base accepts either spelling. A file's
+        # own record names the columns that the file holds.
+        if schema["columns"] != entry["columns"]:
+            raise ValueError("Stored column names or order differ from the manifest")
         tables = {
             entity: store[entity].reset_index(drop=True)
             for entity in US_SCHEMA.entities

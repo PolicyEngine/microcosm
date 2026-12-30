@@ -200,6 +200,21 @@ def _checked_batches(tables, batch_households):
         ) from None
 
 
+# The shared validator's sentences can hold household IDs and amounts, so a
+# refusal names the kinds of fault that it reports, in fixed words.
+_MEASURES_FAULTS = {
+    "Sidecar columns are": "other columns",
+    "has dtype": "other column types",
+    "appear more than once": "household IDs that appear more than once",
+    "have no row": "missing households",
+    "the H5 lacks": "households that the H5 lacks",
+    "carry year": "another year",
+    "non-finite": "values that aren't finite",
+    "have gross_income": "gross income that differs from its parts",
+    "have net_income": "net income that differs from its parts",
+}
+
+
 def _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence):
     """Validate coverage once, then compare each batch without retaining scores."""
     comparison = evidence["household_measures"] = {
@@ -218,13 +233,14 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
         try:
             comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
         except measures.HouseholdMeasuresError as error:
-            message = "Invalid household measures"
-            if (
-                measures.HOUSEHOLD_ID in sidecar
-                and sidecar[measures.HOUSEHOLD_ID].duplicated().any()
-            ):
-                message = "Household IDs appear more than once"
-            raise ValueError(f"{message} ({type(error).__name__})") from None
+            faults = [
+                fault for sign, fault in _MEASURES_FAULTS.items() if sign in str(error)
+            ]
+            raise ValueError(
+                "Invalid household measures"
+                + (f", with {', '.join(faults)}" if faults else "")
+                + f" ({type(error).__name__})"
+            ) from None
         sidecar = sidecar.set_index(measures.HOUSEHOLD_ID)
         comparison.update(
             relative_to="absolute multi-year engine value",
