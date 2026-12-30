@@ -348,7 +348,7 @@ def _verified_meta(
                 "meta.json; its payloads belong under payloads/. A conversion "
                 "back that stopped part-way leaves copies here: finish it with "
                 "python -m microcosm.graph.store_convert --to-v1 "
-                f"{shlex.quote(str(root))}"
+                f"{shlex.quote(str(root))}, then convert the store again."
             )
     for name, record in metadata["payloads"].items():
         digest = record["sha256"]
