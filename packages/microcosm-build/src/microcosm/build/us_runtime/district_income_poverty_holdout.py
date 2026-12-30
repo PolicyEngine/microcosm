@@ -243,12 +243,14 @@ def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
 
     The smallest value goes off first. So a constant leaves zeros, not a
     rounding error that would correlate, and values that differ only in their
-    last digits keep their differences. Whole numbers become floats before
-    that, because their differences can be too large for their own type.
+    last digits keep their differences. Whole numbers are subtracted as Python
+    integers: a difference can be too large for their own type, and a float
+    drops the last digits of a large one.
     """
-    values = values.astype(np.float64)
+    if pd.api.types.is_integer_dtype(values):
+        values = values.astype(object)
     key = np.zeros(len(values)) if groups is None else groups
-    above = values - values.groupby(key).transform("min")
+    above = (values - values.groupby(key).transform("min")).astype(np.float64)
     return (above - above.groupby(key).transform("mean")).to_numpy()
 
 

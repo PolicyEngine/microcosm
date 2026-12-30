@@ -315,10 +315,14 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
     assert result["pearson"] == pytest.approx(9 / 84**0.5)
     assert result["within_state_pearson"] == pytest.approx(9 / 84**0.5)
     # Nor does their type or their size: whole numbers whose differences don't
-    # fit their own type, and deviations whose squares don't fit a float.
+    # fit their own type or whose last digits don't fit a float, and deviations
+    # whose squares don't fit a float.
     for rising in (
         np.array([-20_000, 0, 20_000], dtype=np.int16),
         np.array([-(2**62), 0, 2**62], dtype=np.int64),
+        np.array([2**53, 2**53 + 1, 2**53 + 2], dtype=np.int64),
+        np.array([2**60, 2**60 + 1, 2**60 + 2], dtype=np.uint64),
+        pd.array([2**60, 2**60 + 1, 2**60 + 2], dtype="Int64"),
         np.array([-1e155, 0.0, 1e155]),
     ):
         result = district_comparison(_measures(codes, rising), acs)["measures"][POVERTY]
