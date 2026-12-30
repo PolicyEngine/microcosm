@@ -1,1 +1,1 @@
-Calibrate SNAP participants to the FNS FY2024 average monthly persons, by state and nationally: the SNAP-unit members (people not excluded by `is_snap_excluded_member`) of SPM units with positive annual `snap`, the same units the household target counts (#1843).
+Calibrate SNAP participants by state and nationally to the FNS FY2024 average monthly count. Each month counts members not excluded by `is_snap_excluded_member` in SPM units with positive `snap` that month (#1843).
