@@ -874,8 +874,9 @@ the facts.
 - **Row 1, capital gains, is a pair with a concept bridge.** Historic Table
   2 and the district file give the net gain or loss of Form 1040 line 7
   (`irs_soi.form_1040_capital_gain_or_loss`). Table 1.4 gives the Schedule D
-  taxable net gain (`irs_soi.taxable_net_capital_gains`), which is what the
-  model measures. The pair declares the control's concept
+  taxable net gain (`irs_soi.taxable_net_capital_gains`). The model sums
+  person-level `capital_gains` before taking the positive part for each
+  return. The pair declares the control's concept
   (`control_concept`), so a line-7 row binds only as its share of the
   Historic Table 2 US row, at the Table 1.4 level, and every other national
   row of the line-7 concept stops binding. The pair also declares

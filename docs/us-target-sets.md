@@ -23,6 +23,26 @@ surface (see "What the declarations select" below). The UK declares its target
 sets the same way, with the same shared reader and selector
 ([UK target sets](uk-target-sets.md), microcosm#1759).
 
+## Counting dependent returns
+
+The national and ACS local builds use the original tax units by default.
+To count dependent returns on the IRS income and tax rows, supply both
+`--separate-dependent-returns` and `--dependent-voluntary-filing-share P`.
+Use the same options at every local stage. The engine decides who must file.
+For other dependents with positive wages, a stable draw by person ID selects
+filers with probability P. Set P to 0 for required filers only or 1 to include
+every wage earner. A share between them is a modeling assumption.
+
+The two returns use their own filing status, AGI band, tax and loss limit.
+Dependents take the standard deduction. The original unit retains itemized
+expenses, credit targets and the count of people on returns. Checkpoints
+record the options. Changing either requires new target rows.
+
+Certification scores both files with the candidate's settings. The standalone
+`tools/score_us_fiscal_targets.py` reads the settings from the H5 it scores.
+Pass `--filing-settings-from candidate.h5` to apply that same rule to a
+reference file. The score records the choice in `soi_population`.
+
 ## The declaration
 
 The file has one entry for each product:
@@ -631,7 +651,7 @@ CMS ACA rows in their place, and the local build fits the 51 APTC recipient
 rows of them (4,788 state rows without the `aca` clause). The state populations
 differ: the national build fits the Census Vintage 2024 age rows, and the
 local build the sums of the Vintage 2025 age groups, both for July 1, 2024
-(-0.03% in the US). `national_state` also has 462 country rows (405 of them
+(-0.03% in the US). `national_state` also has 481 country rows (423 of them
 IRS SOI). `local` `state` has none, and it has 436 district population
 rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
