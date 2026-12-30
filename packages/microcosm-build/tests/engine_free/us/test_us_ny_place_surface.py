@@ -259,3 +259,80 @@ def test_ny_place_share_materialization_preserves_parents_and_records_pin(
         children = matrix.toarray()[6:].reshape(6, 2, 2)
         np.testing.assert_array_equal(children.sum(axis=1), values)
         np.testing.assert_array_equal(children[:, 0, 0], values[:, 0])
+
+
+@pytest.fixture
+def county_surface():
+    from test_support.microcosm_build.us_acs_local_release_tool import load_tool_module
+
+    return load_tool_module().county_surface
+
+
+@pytest.fixture
+def place_records(county_surface):
+    surface = ny_place_share_surface(_ny_band_parents(), _ny_dtf_facts(), _COUNTIES)
+    return [
+        dict(county_surface.target_record(spec), role=role)
+        for spec, role in zip(surface.specs, ["train", "holdout"] * 6, strict=True)
+    ]
+
+
+def _county_cells(county_surface, records):
+    import numpy as np
+    import pandas as pd
+
+    households = pd.DataFrame(
+        {
+            county_surface.COUNTY_COLUMN: list(_COUNTIES),
+            "state_fips": 36,
+            "household_spine": county_surface.ACS_SPINE,
+            "household_source_id": list(_COUNTIES),
+        }
+    )
+    # With zero estimates, every positive target has 100% relative error.
+    return county_surface.reliability_report(
+        households,
+        records,
+        np.zeros((len(records), len(households))),
+        final_weights=np.ones(len(households)),
+    )["counties"]
+
+
+def test_place_shares_leave_all_county_cells_unchanged(county_surface, place_records):
+    records = [
+        {
+            "name": f"local_{code}",
+            "geography_level": "county",
+            "county_fips": code,
+            "family": "irs_soi",
+            "role": "holdout",
+            "value": 0,
+        }
+        for code in _COUNTIES
+    ]
+    baseline = _county_cells(county_surface, records)
+    assert _county_cells(county_surface, records + place_records) == baseline
+
+
+def test_other_combined_target_counts_for_each_member(county_surface):
+    record = {
+        "name": "combined",
+        "geography_level": "county",
+        county_surface.MEMBERS_KEY: "36005,36047",
+        "family": "irs_soi",
+        "role": "holdout",
+        "value": 100,
+    }
+    cells = _county_cells(county_surface, [record])
+    for code in ("36005", "36047"):
+        assert cells[code]["holdout"]["n_targets"] == 1
+        assert cells[code]["grade_error"] == 1
+        assert cells[code]["grade_driver"] == "holdout:combined"
+
+
+def test_place_share_alone_gives_no_county_grade_evidence(
+    county_surface, place_records
+):
+    cells = _county_cells(county_surface, [place_records[1]])
+    assert cells["36001"] == _county_cells(county_surface, [])["36001"]
+    assert cells["36001"]["grade"] == "U"

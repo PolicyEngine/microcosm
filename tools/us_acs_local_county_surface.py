@@ -1225,6 +1225,8 @@ def reliability_report(
     estimates = sparse.csr_array(matrix).astype(float) @ weights
     by_county = defaultdict(list)
     for index, record in enumerate(records):
+        if record.get("family") == NY_PLACE_SHARES_FAMILY:
+            continue
         if record.get("geography_level") == "county":
             for code in record_counties(record):
                 by_county[code].append(index)
