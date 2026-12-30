@@ -1,0 +1,65 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+env:
+  NEW: microdf-python @ git+https://github.com/PolicyEngine/microdf@9cf93f9cf06f92f35b38cf8881c7799ff576079d
+jobs:
+  pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        us: ["policyengine-us==2.247.2 policyengine-core==3.49.44", "policyengine-us==2.299.4 policyengine-core==3.63.0", "./us policyengine-core==3.63.0"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.us, './us')
+        with:
+          repository: PolicyEngine/policyengine-us
+          ref: 9ef86e9dd8bf27e43fa2d5823c973d4a02496f8b
+          path: us
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          for v in "microdf-python==1.2.1" "microdf-python==1.5.12" "$NEW"; do
+            n=$((n + 1)); uv venv --quiet --python 3.13 "$RUNNER_TEMP/v$n"
+            VIRTUAL_ENV="$RUNNER_TEMP/v$n" uv pip install --quiet --exclude-newer "2026-12-30T06:00:00Z" ${{ matrix.us }} "$v" huggingface_hub
+          done
+      - run: |
+          cp .github/us-read/pair.py "$RUNNER_TEMP/pair.py"; cd "$RUNNER_TEMP"; R=0
+          for n in 1 2 3; do /usr/bin/time -f "%M kB at most, %e s" "v$n/bin/python" -B pair.py run "$n.json" || R=1; done
+          echo "=== 1.5.12 to the new commit"; v3/bin/python -B pair.py compare 2.json 3.json || R=1
+          echo "=== 1.2.1 to the new commit"; v3/bin/python -B pair.py compare 1.json 3.json || echo "(differs; for information)"
+          exit $R
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        microdf: ["1.5.12", "new"]
+        suite: [core, us-base, us-law]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.suite == 'core' && 'PolicyEngine/policyengine-core' || 'PolicyEngine/policyengine-us' }}
+          ref: ${{ matrix.suite == 'core' && 'b69f8501214cbb0fed0e804f0da77ff76abf7dd9' || '9ef86e9dd8bf27e43fa2d5823c973d4a02496f8b' }}
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          V="microdf-python==1.5.12"; [ "${{ matrix.microdf }}" = new ] && V="$NEW"
+          uv venv --quiet --python 3.13 "$RUNNER_TEMP/v"
+          VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip install --quiet --exclude-newer "2026-12-30T06:00:00Z" -e . "$V" pytest "hypothesis>=6.62,<7" "pytest-rerunfailures>=16.2,<17" pytest-cov huggingface_hub
+          VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip list 2>/dev/null | grep -i -E "microdf|policyengine|pandas|numpy"
+      - run: |
+          T=policyengine_us/tests/microsimulation
+          case "${{ matrix.suite }}" in
+            core) A="$(ls tests/core/test_microsimulation_*.py tests/core/test_subsample_*.py) tests/core/data" ;;
+            us-base) A="$T --ignore=$T/test_social_security_current_law.py" ;;
+            us-law) A="$T/test_social_security_current_law.py --confcutdir=$T" ;;
+          esac
+          "$RUNNER_TEMP/v/bin/python" -m pytest $A --maxfail=0 -q -rfE
