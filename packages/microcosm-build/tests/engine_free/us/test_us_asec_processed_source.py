@@ -740,25 +740,40 @@ def _partition(frame: pd.DataFrame, tax_ids) -> frozenset[frozenset[tuple[int, i
 
 
 def _married_pairs(frame: pd.DataFrame) -> set[tuple[int, int, int]]:
-    """(household, first line, second line) of each married pair: a married
-    spouse-present person naming a present, married spouse-present member.
-    The pointer need not be returned."""
-
-    by_key = {(row.PH_SEQ, row.A_LINENO): row for row in frame.itertuples(index=False)}
-
-    def married(row) -> bool:
-        return row.A_MARITL in (1, 2) and row.A_SPOUSE > 0
+    """(household, first line, second line) of each couple that microunit 0.1.7
+    links: both married with a spouse present, and either naming each other or
+    linked by the only spouse code beside the only reference person, which no
+    pointer contradicts."""
 
     pairs = set()
-    for (household, line), row in by_key.items():
-        spouse = by_key.get((household, row.A_SPOUSE))
-        if (
-            married(row)
-            and spouse is not None
-            and spouse is not row
-            and married(spouse)
-        ):
-            pairs.add((household, min(line, row.A_SPOUSE), max(line, row.A_SPOUSE)))
+    for household, group in frame.groupby("PH_SEQ"):
+        rows = {row.A_LINENO: row for row in group.itertuples(index=False)}
+        couples = {
+            frozenset((line, row.A_SPOUSE))
+            for line, row in rows.items()
+            if row.A_SPOUSE != line
+            and row.A_SPOUSE in rows
+            and rows[row.A_SPOUSE].A_SPOUSE == line
+        }
+        references = [line for line, row in rows.items() if row.A_EXPRRP in (1, 2)]
+        if len(references) == 1:
+            reference = rows[references[0]]
+            by_code = [
+                line
+                for line, row in rows.items()
+                if row.A_EXPRRP in (3, 4)
+                and (reference.A_SPOUSE <= 0 or reference.A_SPOUSE == line)
+                and (row.A_SPOUSE <= 0 or row.A_SPOUSE == reference.A_LINENO)
+                and reference.A_LINENO not in (row.PEPAR1, row.PEPAR2)
+                and line not in (reference.PEPAR1, reference.PEPAR2)
+            ]
+            if len(by_code) == 1:
+                couples.add(frozenset((reference.A_LINENO, by_code[0])))
+        pairs |= {
+            (household, *sorted(couple))
+            for couple in couples
+            if all(rows[line].A_MARITL in (1, 2) for line in couple)
+        }
     return pairs
 
 
@@ -778,8 +793,11 @@ def test_tax_units_partition_people_within_households(frame, year) -> None:
     assert len(tax_ids) == len(frame)
     assert tax_ids.dtype == np.int64
     assert (tax_ids >= 1).all()
-    # Ids are dense, numbered by first appearance.
-    assert pd.unique(tax_ids).tolist() == list(range(1, tax_ids.max() + 1))
+    # Ids are dense, numbered by household and then by each unit's lowest line.
+    units = frame.groupby(tax_ids)[["PH_SEQ", "A_LINENO"]].min()
+    assert units.index.tolist() == list(range(1, tax_ids.max() + 1))
+    order = list(units.itertuples(index=False, name=None))
+    assert order == sorted(order)
     # The table holds each unit once, ascending.
     assert tax_unit["TAX_ID"].tolist() == list(range(1, tax_ids.max() + 1))
     # Units nest in households.
@@ -805,17 +823,23 @@ def test_married_pairs_file_together_and_dependents_pass_a_test(frame, year) -> 
             zip(frame["PH_SEQ"], frame["A_LINENO"], strict=True)
         )
     }
+    limit = dependent_gross_income_limit_for_year(year)
+    gross = frame[list(_INCOME_COLUMNS)].clip(lower=0).sum(axis=1).to_numpy()
     paired = set()
     for household, first, second in _married_pairs(frame):
         a, b = position[(household, first)], position[(household, second)]
         assert tax_ids[a] == tax_ids[b]
-        assert {roles[a], roles[b]} == {"HEAD", "SPOUSE"}
+        # A couple files together, or one other filer claims both of them as
+        # relatives, and then each passes the gross income test.
+        if roles[a] == "DEPENDENT" or roles[b] == "DEPENDENT":
+            assert roles[a] == roles[b]
+            assert max(gross[a], gross[b]) < limit
+        else:
+            assert {roles[a], roles[b]} == {"HEAD", "SPOUSE"}
         paired.update({a, b})
     spouses = {index for index, role in enumerate(roles) if role == "SPOUSE"}
     assert spouses <= paired
 
-    limit = dependent_gross_income_limit_for_year(year)
-    gross = frame[list(_INCOME_COLUMNS)].clip(lower=0).sum(axis=1).to_numpy()
     student = (frame["A_ENRLW"] == 1) & (
         (frame["A_FTPT"] == 1) | frame["A_HSCOL"].isin([1, 2])
     )
@@ -825,7 +849,6 @@ def test_married_pairs_file_together_and_dependents_pass_a_test(frame, year) -> 
     for index, role in enumerate(roles):
         if role != "DEPENDENT":
             continue
-        assert index not in paired
         # A claim passes the qualifying-child age test or the
         # qualifying-relative gross income test.
         assert qualifying_child_age.iloc[index] or gross[index] < limit

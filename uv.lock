@@ -828,7 +828,7 @@ requires-dist = [
     { name = "microcosm-fit", editable = "packages/microcosm-fit" },
     { name = "microcosm-frame", editable = "packages/microcosm-frame" },
     { name = "microcosm-graph", editable = "packages/microcosm-graph" },
-    { name = "microunit", marker = "extra == 'us'", specifier = ">=0.1.0" },
+    { name = "microunit", marker = "extra == 'us'", specifier = ">=0.1.7" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "openpyxl", marker = "extra == 'uk'", specifier = ">=3.1" },
     { name = "pandas", specifier = ">=2" },
@@ -1026,8 +1026,8 @@ dev = [
 requires-dist = [
     { name = "microcosm-data", editable = "packages/microcosm-data" },
     { name = "microcosm-graph", editable = "packages/microcosm-graph" },
-    { name = "microunit", marker = "extra == 'policyengine'", specifier = ">=0.1.0" },
-    { name = "microunit", marker = "extra == 'us'", specifier = ">=0.1.0" },
+    { name = "microunit", marker = "extra == 'policyengine'", specifier = ">=0.1.7" },
+    { name = "microunit", marker = "extra == 'us'", specifier = ">=0.1.7" },
     { name = "numpy", specifier = ">=2" },
     { name = "pandas", specifier = ">=2.3" },
     { name = "policyengine-core", marker = "extra == 'policyengine'", specifier = "==3.49.44" },
@@ -1040,7 +1040,7 @@ provides-extras = ["us", "policyengine", "uk", "axiom"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "microunit", specifier = ">=0.1.0" },
+    { name = "microunit", specifier = ">=0.1.7" },
     { name = "pytest", specifier = ">=8" },
     { name = "tables", specifier = ">=3" },
 ]
@@ -1110,16 +1110,16 @@ wheels = [
 
 [[package]]
 name = "microunit"
-version = "0.1.0"
+version = "0.1.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "pyyaml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/58/c1/6a8a1a1f7e90e41295e813808f170c71f0d20d36c6203722fd682d0a3387/microunit-0.1.0.tar.gz", hash = "sha256:a1e90f525e0a1a3921a3ed62ce291620bd45242f829cbd7892253dfff307eeb3", size = 21638, upload-time = "2026-05-30T18:51:35.59Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/63/44/2e5028b1ab2b784741711aeafb4beb82bcbf5839757b31f40eaf4a2e3636/microunit-0.1.7.tar.gz", hash = "sha256:aa8583b866a8ba18366effe4aec2403753251a4e13b0951e0d2040e36aa24af8", size = 82139, upload-time = "2026-12-27T14:30:52.005Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/cf/a38de31d10b1029923daa7f9271a78c965deb94519627f6dd4d9c3fbf359/microunit-0.1.0-py3-none-any.whl", hash = "sha256:1652fd43b57fb6fc803089d0da0fc4d28948d9e7d5e742e3327afd376e0a3060", size = 23581, upload-time = "2026-05-30T18:51:34.376Z" },
+    { url = "https://files.pythonhosted.org/packages/63/fd/949f294e04f476cf52eab4dc56ea980696cfbe9256ae5db10eb0963c4b1e/microunit-0.1.7-py3-none-any.whl", hash = "sha256:da618bca72ae9cffe31aeee8a10a4a90399a78081f77e0d330841586bca197c7", size = 41475, upload-time = "2026-12-27T14:30:50.702Z" },
 ]
 
 [[package]]
