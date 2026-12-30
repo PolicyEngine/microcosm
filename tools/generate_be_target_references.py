@@ -4387,13 +4387,14 @@ def _survey_packages():
     }
     if SPLIT_MOTHERS:
         # The age tables fix n_child at TOTAL. Only these sets vary it.
-        for table, what, measure, code, filters in (
-            ("lfst_hhacwnc", *residents, {"wstatus": "POP"}),
-            ("lfst_hhacwnc", *in_work, {"wstatus": "EMP"}),
+        by_children = "lfst_hhacwnc-children"
+        for package, what, measure, code, filters in (
+            (by_children, *residents, {"wstatus": "POP"}),
+            (by_children, *in_work, {"wstatus": "EMP"}),
             ("lfst_hhaceday", "residents", "people", "THS_PER", {"phhcomp": "A1_CH"}),
         ):
             name, declared = _survey_set(
-                table,
+                package.split("-")[0],
                 "female",
                 what,
                 "by_number_of_children",
@@ -4405,7 +4406,7 @@ def _survey_packages():
                 **filters,
                 **of_25_to_49,
             )
-            package = f"eurostat-{table.replace('_', '-')}-{POLICY_YEAR}"
+            package = f"eurostat-{package.replace('_', '-')}-{POLICY_YEAR}"
             packages.setdefault(package, {})[name] = declared
     return packages
 

@@ -337,18 +337,21 @@ FAMILY_LIMITS = {
 }
 
 
-def _family_mark(name):
+def _family_mark(name, if_it_misses):
     gap, limit = FAMILY_LIMITS[name]
     return {
         "kind": AIM if name == "R" else TEST,
         "weights": "calibrated",
         "unit": "verdict only",
         "passes_if": f"Within {limit:.3g} points of the published gap of {gap:.1f} points",
-        "if_it_misses": "Limit claims about large families",
+        "if_it_misses": if_it_misses,
     }
 
 
-_CHANGE = "After the P20 result, published evidence led us to make P, P20 and R aims."
+_CHANGE = (
+    "After the P20 result, published evidence led us to make P, P20 and R aims. In "
+    "builds with one rate for all mothers in a kind of home, P and P20 were tests."
+)
 WHO_MARKS = {
     "A": {
         **MARKS["A"],
@@ -446,13 +449,13 @@ WHO_MARKS = {
         "source": _HOME_TABLES,
     },
     "R": {
-        **_family_mark("R"),
+        **_family_mark("R", "Stop. Limit claims about large families"),
         "label": "Women of 25 to 49 who work, three or more children less two",
         "source": f"{_HOME_TABLES} (lfst_hheredch)",
         "note": _CHANGE,
     },
     "couples_both_work": {
-        **_family_mark("couples_both_work"),
+        **_family_mark("couples_both_work", "No figure by number of earners in a home"),
         "label": "Couples in which both work, three or more children less two",
         "source": f"{_HOME_TABLES} (lfst_hhnhwhtc)",
         "note": "The rates reach the women's side only. Count each couple once in "
@@ -461,7 +464,9 @@ WHO_MARKS = {
         "as 'other type of household'.",
     },
     "men_large_families": {
-        **_family_mark("men_large_families"),
+        **_family_mark(
+            "men_large_families", "No figure on fathers by number of children"
+        ),
         "label": "Men of 25 to 49 who work, three or more children less two",
         "source": f"{_HOME_TABLES} (lfst_hheredch)",
     },
@@ -1472,6 +1477,9 @@ def mothers_aims(person, household, *, starting, calibrated, rates):
     count = len(person)
     starting = one_per_person("The starting weights", starting, count)
     calibrated = one_per_person("The calibrated weights", calibrated, count)
+    if not (starting > 0).all():
+        # The kernel can leave a winner of weight zero without a job.
+        raise ValueError("Every starting weight must be above zero.")
     people = SimpleNamespace(
         age=one_per_person("age", person["age"], count),
         sex=pd.Index(list(JOB_SEXES)).get_indexer(person["sex"]),
