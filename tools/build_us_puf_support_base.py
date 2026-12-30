@@ -153,7 +153,6 @@ from microcosm.build.us_runtime import (
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     PUF_TAX_DETAIL_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_SUPPORT_CHANNEL,
-    US_IMMIGRATION_OUTPUT_COLUMNS,
     US_PUF_SUPPORT_FIT_NAME,
     US_SOURCE_MANIFEST,
     US_SUPPORT_SPINE_SPEC,
@@ -2617,46 +2616,14 @@ def _with_us_immigration_inputs_from_asec_source(
     seed: int,
     time_period: int,
 ) -> Frame:
-    """Run immigration with measured A_LFSR as an ephemeral raw input."""
+    """Keep measured A_LFSR for ACS donor grading, even on prelabelled rows."""
 
-    person = frame.table("person")
-    if set(US_IMMIGRATION_OUTPUT_COLUMNS).issubset(person.columns):
-        return with_us_immigration_inputs(
-            frame,
-            seed=seed,
-            time_period=time_period,
-        )
-    carried_labor_force_status = ASEC_LABOR_FORCE_STATUS_COLUMN in person
-    staged = (
-        frame
-        if carried_labor_force_status
-        else _with_asec_labor_force_status_source(frame, source)
-    )
-    result = with_us_immigration_inputs(
-        staged,
+    if ASEC_LABOR_FORCE_STATUS_COLUMN not in frame.table("person"):
+        frame = _with_asec_labor_force_status_source(frame, source)
+    return with_us_immigration_inputs(
+        frame,
         seed=seed,
         time_period=time_period,
-    )
-    if carried_labor_force_status:
-        return result
-
-    tables = {
-        entity: result.table(entity).copy(deep=True) for entity in result.entities
-    }
-    tables["person"] = tables["person"].drop(columns=[ASEC_LABOR_FORCE_STATUS_COLUMN])
-    return Frame(
-        tables,
-        result.schema,
-        {
-            entity: Weights(
-                result.weights_for(entity).values.copy(),
-                result.weights_for(entity).kind,
-            )
-            for entity in result.weighted_entities
-        },
-        result.strata.copy(deep=True),
-        mass_log=result.mass_log,
-        metadata=result.metadata,
     )
 
 

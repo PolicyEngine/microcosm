@@ -1029,7 +1029,12 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
     assert set(mappings) == {
-        "A_LFSR", "ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"
+        "A_LFSR",
+        "ED_VAL",
+        "LKWEEKS",
+        "PAW_TYP",
+        "PEN_VAL1",
+        "PEN_VAL2",
     }
     assert all(
         mapping["operation"] == "exact_source_join"
@@ -1058,7 +1063,7 @@ def test_direct_builder_attaches_measured_labor_force_status_without_mutation() 
     )
 
 
-def test_direct_immigration_path_uses_labor_force_status_ephemerally(
+def test_direct_immigration_path_keeps_labor_force_status_for_donors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     builder = _load_support_builder_module()
@@ -1079,7 +1084,7 @@ def test_direct_immigration_path_uses_labor_force_status_ephemerally(
 
     assert observed == [[1, 3, 7]]
     assert "A_LFSR" not in source.table("person")
-    assert "A_LFSR" not in result.table("person")
+    assert result.table("person")["A_LFSR"].tolist() == [1, 3, 7]
 
 
 # SHA-256 of what checkpoints of the frames these steps build from the
@@ -4133,3 +4138,17 @@ def test_stage_cli_round_trips_the_locked_run_config(tmp_path: Path) -> None:
     parent_config = builder._stage_run_config(parent)
     child_config = builder._stage_run_config(child)
     assert child_config == parent_config
+
+
+def test_prelabelled_donors_recover_work_status_without_redrawing_labels():
+    builder = _load_support_builder_module()
+    source = _raw_asec_frame()
+    person = source.table("person")
+    person["ssn_card_type"] = ["CITIZEN", "NONE", "CITIZEN"]
+    person["immigration_status_str"] = ["CITIZEN", "UNDOCUMENTED", "CITIZEN"]
+    source = source.replace_tables(person=person)
+    result = builder._with_us_immigration_inputs_from_asec_source(
+        source, _education_source(), seed=7, time_period=2024
+    )
+    assert result.table("person")["A_LFSR"].tolist() == [1, 3, 7]
+    pd.testing.assert_frame_equal(result.table("person")[person.columns], person)

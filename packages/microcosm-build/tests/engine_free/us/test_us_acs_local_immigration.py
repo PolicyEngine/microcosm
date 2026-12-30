@@ -93,6 +93,7 @@ _ASEC_BASE: dict[str, object] = {
     "PENATVTY": 57,
     "WSAL_VAL": 0.0,
     "SEMP_VAL": 0.0,
+    "A_LFSR": 7,
     "A_HSCOL": 0,
     "ssn_card_type": "CITIZEN",
     "immigration_status_str": "CITIZEN",
@@ -172,6 +173,7 @@ def _asec_population() -> list[dict[str, object]]:
                 "PEINUSYR": 24,
                 **mexico,
                 "WSAL_VAL": 20_000.0,
+                "A_LFSR": 1,
                 "ssn_card_type": "NONE",
                 "immigration_status_str": "UNDOCUMENTED",
             }
@@ -638,7 +640,7 @@ def test_acs_rows_target_the_donor_residual() -> None:
     assert controls["method"] == ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD
     assert controls["acs_person_weight_share"] == pytest.approx(2 / 3)
     assert controls["donor_status_columns"] == {
-        "worker": "WSAL_VAL > 0 or SEMP_VAL != 0",
+        "worker": "A_LFSR in [1, 2, 3, 4] and age >= 16",
         "student": "A_HSCOL == 2",
     }
     workers = controls["statuses"]["undocumented_workers"]
@@ -706,10 +708,9 @@ def test_pooled_counts_meet_the_controls_not_f_plus_a_times_them(monkeypatch):
     )
     person = result.table("person")
     unauthorized = _pew_unauthorized_rows(person)
-    # ACS rows: ESR employed or unemployed at 16+; donor rows carry no A_LFSR,
-    # so the earnings proxy.
+    # Both surveys count employed and unemployed people at 16+.
     worker = (person["ESR"].isin([1, 2, 3]) & (person["AGEP"] >= 16)) | (
-        person["WSAL_VAL"].fillna(0) > 0
+        person["A_LFSR"].isin([1, 2, 3, 4]) & (person["age"] >= 16)
     )
     student = person["SCHG"].isin([15, 16]) | person["A_HSCOL"].eq(2)
     pooled_workers = weights[unauthorized & worker.to_numpy()].sum()
@@ -789,7 +790,7 @@ def test_a_residual_over_the_acs_capacity_records_the_shortfall(monkeypatch):
     assert workers["pooled_relative_error"] == pytest.approx(-10 / 30)
 
 
-def test_losses_show_work_only_when_labor_force_status_is_missing():
+def test_mapped_losses_and_wages_cannot_replace_labor_force_status():
     person = pd.DataFrame(
         {
             "age": 40,
@@ -799,14 +800,13 @@ def test_losses_show_work_only_when_labor_force_status_is_missing():
             "sstb_self_employment_income_before_lsr": [0, -20, np.nan, 0, 0],
         }
     )
-    worker, _, tests = acs_local_immigration._donor_status_masks(person)
-    assert worker.tolist() == [True, True, False, False, True]
-    assert tests["worker"].endswith("or sstb_self_employment_income_before_lsr != 0")
+    with pytest.raises(ValueError, match="A_LFSR"):
+        acs_local_immigration._donor_status_masks(person)
     worker, _, _ = acs_local_immigration._donor_status_masks(person.assign(A_LFSR=7))
     assert not worker.any()
 
 
-def test_donor_status_columns_fall_back_to_harmonized_inputs() -> None:
+def test_only_donor_student_status_falls_back_to_harmonized_inputs() -> None:
     frame = _frame()
     person = frame.table("person").rename(
         columns={
@@ -821,7 +821,7 @@ def test_donor_status_columns_fall_back_to_harmonized_inputs() -> None:
     )
     controls = receipt["controls"]
     assert controls["donor_status_columns"]["worker"] == (
-        "employment_income_before_lsr > 0 or self_employment_income_before_lsr != 0"
+        "A_LFSR in [1, 2, 3, 4] and age >= 16"
     )
     assert controls["donor_status_columns"]["student"].startswith(
         "is_full_time_college_student (full time only"
@@ -859,8 +859,8 @@ def test_a_donor_carrying_a_lfsr_is_measured_with_the_kernels_worker_test():
 
 def test_a_donor_without_worker_or_student_columns_is_refused() -> None:
     frame = _frame()
-    person = frame.table("person").drop(columns=["WSAL_VAL"])
-    with pytest.raises(ValueError, match="worker pair"):
+    person = frame.table("person").drop(columns=["A_LFSR"])
+    with pytest.raises(ValueError, match="A_LFSR"):
         with_acs_local_immigration_inputs(
             _with_person(frame, person), seed=0, time_period=PERIOD
         )
@@ -1946,3 +1946,17 @@ def test_immigration_on_a_fragmented_table_prints_no_warning() -> None:
         _filled(frame)
 
     assert fragmentation_warning_messages(recorded) == []
+
+
+@pytest.mark.parametrize("status", [None, np.nan, 5])
+def test_donor_preflight_requires_measured_work_status_even_with_earnings(status):
+    frame = _frame(acs_rows=[])
+    person = frame.table("person").copy()
+    if status is None:
+        person = person.drop(columns="A_LFSR")
+    else:
+        person.loc[person["WSAL_VAL"] > 0, "A_LFSR"] = status
+    with pytest.raises(ValueError, match="A_LFSR"):
+        require_acs_local_immigration_donor(
+            _with_person(frame, person), time_period=PERIOD
+        )

@@ -28,10 +28,8 @@ donor-spine immigration values and any stored ACS value are kept unchanged.
   ``A_LFSR`` (employed or unemployed) at age 16 or older, the universe of
   Pew's unauthorized labor force. ACS ``ESR`` carries the same current
   status (:data:`ACS_TO_CPS_INDICATOR_MAPPING`). The donor's delivered
-  workers are measured the same way when the donor carries ``A_LFSR``; the
-  support base drops that column after its immigration stage, so such a
-  donor falls back to the earnings pair, and the receipt names the test it
-  used (microcosm#1554).
+  workers must use the same test, recorded in the receipt. Rebuild donors
+  missing measured ``A_LFSR`` from the pinned ASEC source (microcosm#1554).
 - **The ACS rows target the donor residual.** The Pew worker and Higher Ed
   student controls are national counts, and so is every cited humanitarian
   stock (microcosm#767). The donor spine was labelled against the full
@@ -108,6 +106,7 @@ from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.immigration import (
     _ARRIVAL_YEAR_MIDPOINTS,
     _CPS_LABOR_FORCE_STATUS_CODES,
+    _CPS_LABOR_FORCE_STATUS_DOMAIN,
     _ENGINE_DEFAULT_YEARS_SINCE_US_ENTRY,
     _FIVE_YEAR_BAR,
     _FOREIGN_BORN_CITIZENSHIP_CODES,
@@ -240,39 +239,19 @@ _CONTROLLED_STATUSES: tuple[str, ...] = (
     "undocumented_students",
 )
 #: The kernel's worker test: ASEC ``A_LFSR`` in the labor force at 16 or
-#: older. The ASEC-by-PUF support base attaches ``A_LFSR`` only while its own
-#: immigration stage runs and drops it afterwards
-#: (``tools/build_us_puf_support_base.py``), so a donor built there carries
-#: none and falls back to :data:`_DONOR_WORKER_COLUMNS`.
+#: older.
 _DONOR_LABOR_FORCE_COLUMN = "A_LFSR"
 _LABOR_FORCE_MIN_AGE = 16
-#: Earnings-proxy donor columns for the worker test (positive wages or
-#: nonzero self-employment), used when the donor carries no ``A_LFSR``: the raw ASEC
-#: fields first, then harmonized inputs with the same sign. Prior-year
-#: earnings and current labor-force status differ at the margins (a worker
-#: laid off this year, a new entrant without last year's earnings), so the
-#: worker residual is then approximate; the receipt names the test used.
-_DONOR_WORKER_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("WSAL_VAL", "SEMP_VAL"),
-    ("employment_income_before_lsr", "self_employment_income_before_lsr"),
-    ("employment_income", "self_employment_income"),
-)
-_DONOR_SERVICE_COLUMNS = {
-    "self_employment_income_before_lsr": "sstb_self_employment_income_before_lsr",
-    "self_employment_income": "sstb_self_employment_income",
-}
 #: Donor columns for the kernel's student test: the raw ASEC ``A_HSCOL == 2``
 #: the kernel reads, else the harmonized full-time college flag (``A_HSCOL ==
 #: 2`` and full time, so narrower: the donor count can only be understated).
 _DONOR_STUDENT_COLUMNS: tuple[str, ...] = ("A_HSCOL", "is_full_time_college_student")
 #: Donor columns the delivered counts read: the kernel's labor-force test
-#: (``A_LFSR`` and age), the worker and student columns above, and the stored
+#: (``A_LFSR`` and age), the student columns above, and the stored
 #: labels Pew's broad unauthorized universe reads.
 _DONOR_DELIVERED_COLUMNS: tuple[str, ...] = (
     _DONOR_LABOR_FORCE_COLUMN,
     _AGE,
-    *(column for pair in _DONOR_WORKER_COLUMNS for column in pair),
-    *_DONOR_SERVICE_COLUMNS.values(),
     *_DONOR_STUDENT_COLUMNS,
     *US_IMMIGRATION_OUTPUT_COLUMNS,
 )
@@ -595,52 +574,34 @@ def _acs_draw_keys(household: pd.DataFrame, person: pd.DataFrame) -> pd.Series:
 def _donor_status_masks(
     person: pd.DataFrame,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
-    """The kernel's worker and student tests on donor rows, and their columns.
+    """Measure donor workers and students and describe both tests for the receipt."""
 
-    The worker test is the kernel's own (``A_LFSR`` in the labor force at 16
-    or older) when the donor carries ``A_LFSR``, else the earnings proxy of
-    :data:`_DONOR_WORKER_COLUMNS`.
-
-    Raises:
-        ValueError: If neither ``A_LFSR`` nor a worker pair of
-            :data:`_DONOR_WORKER_COLUMNS`, or no student column of
-            :data:`_DONOR_STUDENT_COLUMNS`, is present: the donor's delivered
-            counts could not be measured.
-    """
-
-    labor_force = _DONOR_LABOR_FORCE_COLUMN in person
-    worker_columns = next(
-        (pair for pair in _DONOR_WORKER_COLUMNS if all(c in person for c in pair)),
-        None,
+    if (
+        _DONOR_LABOR_FORCE_COLUMN not in person
+        or not np.isin(
+            _numeric(person[_DONOR_LABOR_FORCE_COLUMN]),
+            _CPS_LABOR_FORCE_STATUS_DOMAIN,
+        ).all()
+    ):
+        raise ValueError(
+            "The donor spine needs valid measured A_LFSR on every donor row. "
+            "Rebuild the support base from the pinned ASEC source."
+        )
+    worker = _is_any(
+        person[_DONOR_LABOR_FORCE_COLUMN], _CPS_LABOR_FORCE_STATUS_CODES
+    ) & (_numeric(person[_AGE]) >= _LABOR_FORCE_MIN_AGE)
+    worker_test = (
+        f"{_DONOR_LABOR_FORCE_COLUMN} in "
+        f"{list(_CPS_LABOR_FORCE_STATUS_CODES)} and {_AGE} >= "
+        f"{_LABOR_FORCE_MIN_AGE}"
     )
     student_column = next((c for c in _DONOR_STUDENT_COLUMNS if c in person), None)
-    if (not labor_force and worker_columns is None) or student_column is None:
+    if student_column is None:
         raise ValueError(
-            f"The donor spine needs {_DONOR_LABOR_FORCE_COLUMN} or a worker pair "
-            f"from {[list(pair) for pair in _DONOR_WORKER_COLUMNS]} and a "
+            "The donor spine needs a "
             f"student column from {list(_DONOR_STUDENT_COLUMNS)} to measure the "
-            "undocumented worker and student counts it already delivers."
+            "undocumented student count it already delivers."
         )
-    if labor_force:
-        worker = _is_any(
-            person[_DONOR_LABOR_FORCE_COLUMN], _CPS_LABOR_FORCE_STATUS_CODES
-        ) & (_numeric(person[_AGE]) >= _LABOR_FORCE_MIN_AGE)
-        worker_test = (
-            f"{_DONOR_LABOR_FORCE_COLUMN} in "
-            f"{list(_CPS_LABOR_FORCE_STATUS_CODES)} and {_AGE} >= "
-            f"{_LABOR_FORCE_MIN_AGE}"
-        )
-    else:
-        wages, business = worker_columns
-        worker = _positive(person[wages])
-        worker_test = f"{wages} > 0"
-        # A loss is evidence of work. A blank is not. Raw survey earnings
-        # already include service businesses, but mapped earnings can split them.
-        for column in (business, _DONOR_SERVICE_COLUMNS.get(business)):
-            if column is not None and column in person:
-                amounts = _numeric(person[column])
-                worker |= np.isfinite(amounts) & (amounts != 0)
-                worker_test += f" or {column} != 0"
     if student_column == "A_HSCOL":
         student = _is_any(person["A_HSCOL"], (_CPS_COLLEGE,))
         student_test = "A_HSCOL == 2"
@@ -1080,9 +1041,9 @@ def with_acs_local_immigration_inputs(
         frame: The local lane's multispine US frame. Its person table must
             carry complete origin tags, the donor's two immigration columns,
             the raw ACS fields of :data:`ACS_IMMIGRATION_SOURCE_COLUMNS` on ACS
-            rows, the ASEC ``PRCITSHP``/``PENATVTY``/``PEINUSYR`` codes and a
-            worker and a student column (:data:`_DONOR_WORKER_COLUMNS`,
-            :data:`_DONOR_STUDENT_COLUMNS`) on donor rows, and ``age``; the
+            rows, the ASEC ``PRCITSHP``/``PENATVTY``/``PEINUSYR`` codes, measured
+            ``A_LFSR`` and a student column (:data:`_DONOR_STUDENT_COLUMNS`)
+            on donor rows, and ``age``; the
             household table carries ``SERIALNO``.
         seed: The build seed for the humanitarian and EAD draws.
         time_period: The dataset year, against which entry years are read.
