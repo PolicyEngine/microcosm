@@ -24,6 +24,7 @@ from microcosm.build.us_runtime.pension_source import (
 )
 from microcosm.build.us_runtime.public_assistance_type_source import (
     PAW_TYPE_TANF_CODES,
+    PAW_TYPE_VALID_CODES,
     fill_asec_public_assistance_type_source,
 )
 from microcosm.frame import (
@@ -291,7 +292,15 @@ def reported_tanf_enrollment_by_spm_unit(
         )
     amounts = _source(person, CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN)
     if CPS_REPORTED_TANF_TYPE_RAW_COLUMN in person.columns:
-        types = _integer_source(person, CPS_REPORTED_TANF_TYPE_RAW_COLUMN)
+        reported = pd.to_numeric(
+            person[CPS_REPORTED_TANF_TYPE_RAW_COLUMN], errors="coerce"
+        )
+        if not reported.isin(PAW_TYPE_VALID_CODES).all():
+            raise ValueError(
+                "Reported TANF enrollment requires complete PAW_TYP codes "
+                f"in {sorted(PAW_TYPE_VALID_CODES)}."
+            )
+        types = reported.to_numpy(dtype=np.int64)
     elif not (amounts > 0.0).any():
         types = np.zeros(len(person), dtype=np.int64)
     elif public_assistance_type_source is not None:

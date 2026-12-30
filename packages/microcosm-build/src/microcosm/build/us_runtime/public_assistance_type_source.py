@@ -8,6 +8,11 @@ PAW-positive SPM units — 39.7% unweighted, 42.6% SPM-weighted — have no
 member reporting a TANF type, so gating the ``receives_tanf`` input on
 ``PAW_VAL > 0`` alone would mark non-TANF cash welfare as TANF enrollment.
 
+The Census Bureau's 2022–2024 CPS ASEC public-use data dictionaries give
+these PAW_TYP meanings (microcosm#602). For survey 2025 the archive counts
+are pinned, but the person-record entry in the 2025 CPS ASEC Data Dictionary
+(``asec2025_ddl_pub_full.pdf``) has not been independently verified.
+
 The frozen ``census_cps_*.h5`` inputs microcosm builds from never carried
 ``PAW_TYP``, so this module restores it from the official, immutable Census
 ASEC public-use archives — the same repair class as
@@ -424,6 +429,11 @@ def fill_asec_public_assistance_type_source(
         year_donor = donor.loc[
             pd.to_numeric(donor["source_year"], errors="coerce").eq(year)
         ].set_index("PERIDNUM")
+        if not year_donor.index.is_unique:
+            raise ValueError(
+                "ASEC public-assistance-type sidecar PERIDNUM must be unique "
+                f"within income year {year}."
+            )
         keys = _fixed_width_peridnum(
             result.loc[year_mask, "PERIDNUM"],
             label="ASEC public-assistance-type frame",
