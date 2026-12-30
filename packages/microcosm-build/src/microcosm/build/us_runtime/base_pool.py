@@ -30,6 +30,7 @@ from microcosm.build.us_runtime.county_vintage import (
     county_fips_2023_from_tracts,
 )
 from microcosm.build.us_runtime.puf_support import (
+    shift_person_references,
     support_channel_column,
     support_clone_index_column,
     support_source_id_column,
@@ -1374,6 +1375,7 @@ def _prepared_source_view(
         if person_offset is not None:
             id_column = US_SCHEMA.person_id_column
             table[id_column] = source[id_column].to_numpy() + person_offset
+            shift_person_references(table, person_offset)
         for group in US_SCHEMA.group_entities:
             offset = id_offsets.get(group)
             if offset is not None:

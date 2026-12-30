@@ -2102,7 +2102,6 @@ def _stacked_checkpoint_base_identity(
         "geography_assignment": geography,
         "stacked_authority": stacked_spine_authority_receipt(),
         "pool_code": {
-            "spine_integer_contract": _SPINE_INTEGER_CONTRACT,
             "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(_stacked_operator_order_for_contract(geography)),
             "pre_clone_source_operator_order": list(
@@ -2236,10 +2235,7 @@ def _discover_stacked_checkpoint_identity(
                 "stage_index"
             ) != POOL_CHECKPOINT_STAGE_ORDER.index(stage):
                 raise ValueError("checkpoint manifest stage identity changed")
-            base_identity = dict(stage_identity)
-            del base_identity["stage"]
-            del base_identity["stage_index"]
-            sampling = base_identity.get("sampling")
+            sampling = stage_identity.get("sampling")
             if not isinstance(sampling, Mapping):
                 raise ValueError("checkpoint identity has no sampling object")
             stack_manifest = sampling.get("stack_manifest")
@@ -2254,7 +2250,7 @@ def _discover_stacked_checkpoint_identity(
                 clone_attachment_seed=clone_attachment_seed,
                 geography_contract=geography_contract,
             )
-            if base_identity != expected:
+            if stage_identity != _pool_checkpoint_stage_identity(expected, stage):
                 raise ValueError("checkpoint base identity is stale")
             return expected
         except Exception as error:
@@ -3313,11 +3309,16 @@ def _pool_checkpoint_stage_identity(
 ) -> dict[str, object]:
     if stage not in POOL_CHECKPOINT_STAGE_ORDER:
         raise ValueError(f"Unknown pool checkpoint stage {stage!r}.")
-    return {
-        **dict(base_identity),
+    # Stacked checkpoints share a static base contract with the spec compiler.
+    # Bind the serialized column types to the stage that writes the frame.
+    identity = {
+        **base_identity,
         "stage": stage,
         "stage_index": POOL_CHECKPOINT_STAGE_ORDER.index(stage),
     }
+    if base_identity.get("artifact_kind") == _STACKED_CHECKPOINT_IDENTITY_ARTIFACT_KIND:
+        identity["spine_integer_contract"] = _SPINE_INTEGER_CONTRACT
+    return identity
 
 
 def _pool_checkpoint_identity_sha256(identity: Mapping[str, object]) -> str:

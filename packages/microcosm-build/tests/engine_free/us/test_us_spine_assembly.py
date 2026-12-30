@@ -669,3 +669,15 @@ def test_padded_parent_ids_remain_exact_in_large_puf_clones():
     people = clone_us_frame_for_puf_support(assembled).table("person")
     assert people["parent_1_id"].dtype == np.int64
     assert people["parent_1_id"].tolist() == [0, 0, 1, 0, 0, 0, 10**16 + 1, 0]
+
+
+def test_overlapping_families_keep_both_parents_on_their_spine():
+    assembled = assemble_spines(
+        {"asec": _family_spine(), "acs": _family_spine()},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    people = assembled.table("person")
+    assert people["person_id"].tolist() == [1, 2, 3, 4, 5, 6]
+    assert people["parent_1_id"].tolist() == [0, 0, 1, 0, 0, 4]
+    assert people["parent_2_id"].tolist() == [0, 0, 2, 0, 0, 5]
+    assert people[spine_source_id_column("person")].tolist() == [1, 2, 3] * 2

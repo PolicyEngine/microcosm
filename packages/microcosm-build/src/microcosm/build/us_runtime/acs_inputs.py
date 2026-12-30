@@ -94,9 +94,7 @@ _SPM_TENURE = {
 #: the spouse's, and every other record — grandchild, foster child, child of a
 #: non-reference adult — gets nothing. That is a reference-person link, not the
 #: ASEC's measured parent pointer, so exporting it under the same name would
-#: conflate two constructions; and an ACS-minted ``person_id`` is renumbered by
-#: the assembly offset after this mapping runs, so a resolved id would be stale
-#: before it reached the pool. The ACS spine therefore reports the pointer as
+#: conflate two constructions. The ACS spine therefore reports the pointer as
 #: unknown (0), which is exactly the value PolicyEngine-US reads as "fall back
 #: to the count-based proxy" (microcosm#884, policyengine-us#9404).
 _ACS_UNRESOLVED_PARENT_POINTER_TRANSFORMATION = (

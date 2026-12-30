@@ -169,6 +169,7 @@ __all__ = [
     "prepare_us_puf_tax_detail_chain_inputs",
     "resolve_formula_owned_outputs",
     "spine_source_id_column",
+    "shift_person_references",
     "support_channel_column",
     "support_clone_index_column",
     "support_role_series",
@@ -3566,6 +3567,19 @@ def _person_reference_columns(
     return tuple(
         column for column in US_PERSON_REFERENCE_ID_COLUMNS if column in table.columns
     )
+
+
+def shift_person_references(person: pd.DataFrame, offset: int) -> None:
+    """Move known parent IDs with their spine, preserving zeros and nulls."""
+    for column in US_PERSON_REFERENCE_ID_COLUMNS:
+        if column not in person:
+            continue
+        values = person[column]
+        known = values.notna() & values.ne(0)
+        if known.any():
+            # Widen small source integers before adding the person offset.
+            ids = values.astype("Int64" if values.hasnans else "int64")
+            person[column] = ids.where(~known, ids + offset)
 
 
 def _remap_person_reference_ids(

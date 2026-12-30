@@ -1337,3 +1337,18 @@ def test__preflight_validates_geography_before_transfer() -> None:
     unknown_puma["puma"] = ["0999901"]
     with pytest.raises(ValueError, match="absent from the ladder"):
         preflight_pooled_ladder_geography(good_base, unknown_puma, ladder)
+
+
+@pytest.mark.parametrize("column", ["parent_1_id", "parent_2_id"])
+def test_overlapping_families_keep_parent_on_appended_spine(column):
+    base = _base_frame()
+    base = base.replace_tables(
+        person=base.table("person").assign(**{column: [0, 1, 0]})
+    )
+    acs = _acs_frame()
+    acs = acs.replace_tables(person=acs.table("person").assign(**{column: [0, 1]}))
+
+    people = with_optional_acs_spine(base, acs).table("person")
+    assert people["person_id"].tolist() == [1, 2, 3, 4, 5]
+    assert people[column].tolist() == [0, 1, 0, 0, 4]
+    assert people[support_source_id_column("person")].tolist() == [1, 2, 3, 1, 2]

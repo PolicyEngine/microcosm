@@ -4086,3 +4086,10 @@ def test_pool_checkpoint_binds_spine_integer_contract(pool_tool, tmp_path, monke
     current = digest()
     monkeypatch.setattr(pool_tool, "_SPINE_INTEGER_CONTRACT", "object_padding")
     assert digest() != current
+
+
+def test_stacked_stage_binds_spine_integer_contract(pool_tool, monkeypatch):
+    base = pool_tool.stacked_checkpoint_artifact_protocol_identity()
+    current = pool_tool._pool_checkpoint_stage_identity(base, "assembled")
+    monkeypatch.setattr(pool_tool, "_SPINE_INTEGER_CONTRACT", "object_padding")
+    assert pool_tool._pool_checkpoint_stage_identity(base, "assembled") != current

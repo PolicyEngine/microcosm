@@ -17,6 +17,7 @@ import pandas as pd
 
 from microcosm.build.us_runtime.puf_support import (
     PUF_SUPPORT_MAX_CLONE_SAFE_SOURCE_ID,
+    shift_person_references,
 )
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
@@ -426,6 +427,7 @@ def _prepared_tables(
             person_offset = offsets.get(entity)
             if person_offset is not None:
                 table[id_column] = source[id_column].to_numpy() + person_offset
+                shift_person_references(table, person_offset)
             for group in US_SCHEMA.group_entities:
                 group_offset = offsets.get(group)
                 if group_offset is not None:
