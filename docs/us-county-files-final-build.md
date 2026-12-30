@@ -309,7 +309,10 @@ clean && r2 --stage package --out "$RUN/release"
   its remaining CMS APTC recipient count; as on the donor, the other takers
   follow each state's CMS 2024 FPL-band mix (microcosm#1905). Its grade in
   `run_identity.json` is report-only: it never stops the run.
-- After the ACA take-up, materialize assigns the ACS SPM units' SNAP take-up
+- After ACA, a run including `tanf` in `--families` first assigns TANF
+  take-up in [two additional passes](us-acs-local-soi-target-surface.md#take-up-runs-in-the-worker-pool).
+  SNAP reads the resulting flags because TANF counts as income.
+- Materialize then assigns the ACS SPM units' SNAP take-up
   with the national's state stage (microcosm#1712) and writes
   `acs_local_snap_take_up.npz` to the checkpoint. Two more engine pre-passes
   come first, over the donor households and then the ACS households, for

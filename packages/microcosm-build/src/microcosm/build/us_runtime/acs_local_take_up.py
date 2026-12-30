@@ -21,7 +21,7 @@ ACS-spine rows; donor-spine values and any stored ACS value are kept.
   the QRF transfer
   (:mod:`~microcosm.build.us_runtime.acs_local_receipt_anchors`,
   microcosm#1022).
-- TANF uses the take-up contract's seeded Bernoulli draw at its
+- TANF initially uses the take-up contract's seeded Bernoulli draw at its
   administrative rate, with no receipt anchor, exactly as the contract seeds
   it elsewhere. Because the draw is independent of the transferred
   ``receives_tanf``, the receipt cross-tabs the two on ACS units and reports
@@ -1358,6 +1358,7 @@ def _grade_take_up_flag(
 def acs_local_take_up_signal_gate(
     frame: Frame,
     *,
+    state_tanf: bool = False,
     discretionary_share_factors: tuple[float, float],
     medicare_aged_share_floor: float,
     head_start_share_factors: tuple[float, float],
@@ -1366,8 +1367,8 @@ def acs_local_take_up_signal_gate(
 
     For each spine, fails when a flag is missing, has missing cells, or is
     constant (the engine-default universal take-up this lane shipped). On the
-    ACS spine, whose cells this stage assigns, it also fails when the TANF
-    share leaves its plausibility band or a ``receives_snap`` reporter does
+    ACS spine, whose cells this stage assigns, it also fails when the seeded
+    TANF share (without state TANF) leaves its band or a ``receives_snap`` reporter does
     not take SNAP up. The ACS SNAP share is reported, not graded: the ACS
     SNAP take-up stage (microcosm#1712 part B) assigns those cells to each
     state's FNS count, and its gate grades the counts at materialize; the
@@ -1455,7 +1456,10 @@ def acs_local_take_up_signal_gate(
                 if column not in spm_unit:
                     failures.append(f"{spine}: missing {column}.")
                     continue
-                band = _SHARE_BANDS.get(column)
+                state_assigned = (
+                    graded and state_tanf and column == US_TANF_TAKE_UP_OUTPUT_COLUMN
+                )
+                band = None if state_assigned else _SHARE_BANDS.get(column)
                 flags, present = _flags(spm_unit.loc[selected, column])
                 share = _share(weights[selected], flags)
                 unique = len(np.unique(flags[present]))
@@ -1471,7 +1475,7 @@ def acs_local_take_up_signal_gate(
                         f"{spine}: {column} has missing rows; an engine-default "
                         "fill is universal take-up."
                     )
-                if unique < 2:
+                if unique < 2 and not state_assigned:
                     failures.append(
                         f"{spine}: {column} is constant; universal take-up is the "
                         "engine-default landmine."

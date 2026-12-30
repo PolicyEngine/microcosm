@@ -7043,6 +7043,42 @@ def _spm_unit_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(aligned.to_numpy())
 
 
+def _tanf_benefit_month_share_values(frame: Frame, simulation) -> np.ndarray:
+    """Fraction of paid months if taken up, before applying the unit's flag."""
+    from policyengine_core.model_api import MONTH, YEAR
+    from policyengine_us.variables.gov.hhs.tanf.cash.tanf_if_takes_up import (
+        STATE_TANF_VARIABLES,
+    )
+
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    programs = {name[:2].upper(): name for name in STATE_TANF_VARIABLES}
+    if len(programs) != len(STATE_TANF_VARIABLES) or set(programs) != set(
+        US_STATE_FIPS_TO_POSTAL.values()
+    ):
+        raise ValueError("Expected one TANF program per state and DC.")
+    variables = simulation.tax_benefit_system.variables
+    for name in programs.values():
+        if name not in variables:
+            raise ValueError(f"Missing state TANF program {name}.")
+        if variables[name].definition_period not in (MONTH, YEAR):
+            raise ValueError(f"Unsupported TANF period for {name}.")
+
+    states = _spm_unit_state_fips(frame)
+    shares = np.zeros(len(states), dtype=np.float64)
+    for code in np.unique(states):
+        name = programs[US_STATE_FIPS_TO_POSTAL[code]]
+        here = states == code
+        if variables[name].definition_period == YEAR:
+            shares[here] = np.asarray(simulation.calculate(name, PERIOD))[here] > 0
+        else:
+            for month in range(1, 13):
+                values = simulation.calculate(name, f"{PERIOD}-{month:02d}")
+                shares[here] += np.asarray(values)[here] > 0
+            shares[here] /= 12
+    return shares
+
+
 def _snap_eligibility_batch(
     batch_frame: Frame,
     *,
@@ -7050,6 +7086,7 @@ def _snap_eligibility_batch(
     batches: int,
     refuse_population_aggregates: bool,
     benefit_month_share: bool = False,
+    tanf_month_share: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One household batch of the SNAP eligibility run: the batch's SPM-unit
     IDs and their ``is_snap_eligible`` (with ``benefit_month_share``, their
@@ -7066,10 +7103,16 @@ def _snap_eligibility_batch(
         refuse_population_aggregates=refuse_population_aggregates,
         batch=batch,
         batches=batches,
-        work=_SNAP_ELIGIBILITY_PASS,
+        work="The TANF eligibility pass"
+        if tanf_month_share
+        else _SNAP_ELIGIBILITY_PASS,
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
-        eligible = unit_values(batch_simulation)
+        eligible = (
+            _tanf_benefit_month_share_values(batch_frame, batch_simulation)
+            if tanf_month_share
+            else unit_values(batch_simulation)
+        )
     return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
 
 
@@ -11369,6 +11412,25 @@ def _base_simulation_household_columns(
             "" if less_than is None else str(less_than),
             month_mean,
         )
+        if (
+            month_mean
+            and base_variables == ("tanf",)
+            and cache_key not in direct_value_cache
+        ):
+            if (
+                mode != "indicator_sum"
+                or filter_variable != "takes_up_tanf_if_eligible"
+            ):
+                raise ValueError("TANF month counts require the SPM take-up flag.")
+            # Both national TANF amounts are annual. Only state programs
+            # preserve the months, and they ignore the unit's take-up flag.
+            shares = _tanf_benefit_month_share_values(frame, simulation)
+            takes_up = _calculate_array(simulation, filter_variable)
+            direct_value_cache[cache_key] = _collapse_group(
+                shares * (takes_up > 0),
+                group_to_household_positions(frame, "spm_unit"),
+                frame.n("household"),
+            )
         if cache_key not in direct_value_cache:
             variables_to_check = (
                 *base_variables,

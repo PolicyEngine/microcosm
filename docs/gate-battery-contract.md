@@ -762,7 +762,11 @@ and to any other caller outside the battery (a receipt script, a test). A
 threshold that other code still reads (the pool tool,
 the deprecated ACS staging builder, the release-gate preflight, the bundle
 contract, a stage's own helpers), such as the take-up check's TANF share
-band, stays pinned until no code reads it.
+band, stays pinned until no code reads it. That band grades only the
+engine-free TANF assignment. With `tanf` in `--families`, the local tool
+checks the TANF residuals before SNAP and checks the assignment again
+within `us_local_snap_take_up_materialize`. Both checks use the declared
+residual tolerance. State saturation can produce a constant ACS flag.
 The verifier and head-to-head certification are the next steps.
 
 ## The reference rule

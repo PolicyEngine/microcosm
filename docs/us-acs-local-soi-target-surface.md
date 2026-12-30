@@ -920,11 +920,9 @@ read from a file of its own:
 
 ### Take-up runs in the worker pool
 
-Before the chunks, materialize assigns take-up on the ACS rows in three
-steps: SSI and Medicaid take-up to the persons (microcosm#1022), the ACA
-inputs to the tax units (#1720), and SNAP take-up to the SPM units
-(microcosm#1712 part B). The steps run policyengine-us eight times, one run
-after another, through one context that materialize makes for the three
+Before the chunks, materialize assigns take-up on the ACS rows. Its three
+default steps run policyengine-us eight times. Adding `tanf` to `--families`
+adds two runs between ACA and SNAP. All steps share one context
 (`_TakeUpEngineRuns`, tracker task 3.1 · 5):
 
 - the SSI and Medicaid step, four runs: December `uncapped_ssi` and
@@ -934,6 +932,21 @@ after another, through one context that materialize makes for the three
 - the ACA step, two runs: the national release tool's ACA source-input run
   over the donor households, then over the ACS households, each with its
   target tables (the full tables, then what the donor rows leave of them);
+- the optional TANF step runs the state programs on donors and then ACS.
+  It reads each program's period from the engine. Positive yearly payments
+  count for twelve months and monthly payments count only in paid months.
+  Each participating donor contributes its pooled weight times that share.
+  ACS units with a positive share fill the remaining FY2024 state count,
+  floored at zero. Any member's positive PAP puts a unit first. Other units
+  follow in ascending order of adjusted wages plus net self-employment
+  income per member. Only reviewed zero defaults fill income blanks.
+  SERIALNO and the lowest SPORDER break ties. Include the crossing unit only
+  if it brings the total closer. A short state takes every eligible unit and
+  records its deficit. For future eligibility expansions, other units draw
+  at the official count divided by the full donor and ACS domain, capped at
+  one (zero for an empty domain). PAP includes general assistance and leaves
+  `receives_tanf` unchanged. The checkpoint binds `acs_local_tanf_take_up.npz`
+  and its replay by digest. Without this family the seeded TANF flags stand.
 - the SNAP step, two runs: `snap_benefit_month_share`, each SPM unit's share
   of 2024's twelve months with a positive `snap_if_takes_up`, over the donor
   households, then over the ACS households.

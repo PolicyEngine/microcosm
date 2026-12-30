@@ -3101,7 +3101,7 @@
         "residual_relative_tolerance": 1e-09,
         "us_snap_caseload_tolerance": 0.02
       },
-      "notes": "US ACS local release (tools/build_us_acs_local_release.py): ACS SNAP take-up after materialize assigns it with the national state stage (microcosm#1712 part B); the verdict is recorded in run_identity.json. Exits at once on failure."
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): check ACS SNAP take-up and, with family tanf, acs_local_tanf_take_up_signal using the same residual_relative_tolerance. TANF must pass before SNAP runs and still match after SNAP. Record both verdicts in run_identity.json and stop on failure."
     },
     {
       "id": "us_local_hours_calibrate",

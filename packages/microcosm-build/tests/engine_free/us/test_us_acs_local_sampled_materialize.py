@@ -1274,3 +1274,79 @@ def test_materialize_refuses_a_worker_setting_before_it_hashes_the_staging_input
             seen=seen,
         )
     assert seen == []
+
+
+def test_materialize_tanf_between_aca_and_snap_and_replay(
+    module, monkeypatch, tmp_path
+):
+    frame = _staging_frame(households_per_stratum=100)
+    people = frame.table("person")
+    frame = frame.replace_tables(
+        person=people.assign(AGEP=people.age, PAP=0, employment_income_before_lsr=0.0)
+    )
+    staging = _write_staging(tmp_path, frame)
+    parse = module._parse_args
+    calls = {}
+    seen = []
+    checkpoint = tmp_path / "checkpoint"
+    targets = pd.DataFrame({"state_fips": [6, 36], "target": [0, 0]})
+
+    def share(self, run):
+        assert run == module.TANF_ELIGIBILITY_RUN
+        assert "aca" in calls and "snap" not in calls
+        units = self._frame.table("person").person_spm_unit_id
+
+        def paid(mask, columns):
+            return pd.Series(1.0, index=units[mask].unique())
+
+        return paid
+
+    monkeypatch.setattr(
+        module, "_parse_args", lambda args: parse([*args, "--families", "tanf"])
+    )
+    monkeypatch.setattr(module, "acs_local_tanf_take_up_targets", lambda _: targets)
+    monkeypatch.setattr(module, "_snap_fill_reviewed_income_nulls", lambda *a, **k: ())
+    monkeypatch.setattr(module._TakeUpFrameRuns, "values", share)
+    _run_materialize(
+        module, monkeypatch, staging, checkpoint, 1.0, seen=seen, take_up_calls=calls
+    )
+    identity = json.loads((checkpoint / "run_identity.json").read_text())
+    receipt, path = module._recorded_tanf_take_up(identity, checkpoint)
+    assert receipt["gate"]["passed"]
+    assert calls["snap"]["targets"]["tanf_receipt"] == receipt
+    exported = module._with_recorded_tanf_take_up(seen[0], receipt, path)
+    assert (
+        _frame_digest(exported) == identity["acs_local_snap_take_up"]["assigned_sha256"]
+    )
+    assert _frame_digest(exported) != _frame_digest(seen[0])
+    with pytest.raises(SystemExit, match="TANF assignment"):
+        module._recorded_tanf_take_up({}, checkpoint)
+    path.write_bytes(b"changed assignment")
+    with pytest.raises(SystemExit, match="TANF assignment"):
+        module._recorded_tanf_take_up(identity, checkpoint)
+
+
+def test_default_materialization_matches_before_tanf(module, monkeypatch, tmp_path):
+    """Digests from 2c8afd2 on the existing fixed-seed 400-household fixture."""
+    frame = _staging_frame(households_per_stratum=100)
+    staging = _write_staging(tmp_path, frame)
+    seen = []
+    checkpoint = tmp_path / "checkpoint"
+    _run_materialize(module, monkeypatch, staging, checkpoint, 1.0, seen=seen)
+    assert _frame_digest(seen[0]) == (
+        "e5658905161d424a4a044ff0edda58ae85acd510a08cddee8fde7377391c1a03"
+    )
+    identity = json.loads((checkpoint / "run_identity.json").read_text())
+    # Exclude run-specific paths, engine installation and timestamped HDF files.
+    for key in (
+        "staging_h5",
+        "feed",
+        "lean_h5_sha256",
+        "staging_sha256",
+        "engine_versions",
+    ):
+        identity.pop(key)
+    assert hashlib.sha256(json.dumps(identity, indent=2).encode()).hexdigest() == (
+        "fac5909b214051a7a0b2b9abc7a3a3cf46bca3933f56516bf3023f5d2b608f4d"
+    )
+    assert not (checkpoint / module.ACS_TANF_TAKE_UP_FILENAME).exists()

@@ -345,6 +345,15 @@ from microcosm.build.us_runtime.acs_local_take_up import (
     acs_local_take_up_signal_gate,
     with_acs_local_take_up_inputs,
 )
+from microcosm.build.us_runtime.acs_local_tanf_take_up import (
+    ACS_LOCAL_TANF_TAKE_UP_COLUMN,
+    ACS_LOCAL_TANF_TAKE_UP_GATE_NAME,
+    ACS_LOCAL_TANF_TAKE_UP_METHOD,
+    acs_local_tanf_take_up_assignment,
+    acs_local_tanf_take_up_signal_gate,
+    with_acs_local_tanf_take_up,
+    with_recorded_acs_local_tanf_take_up,
+)
 from microcosm.build.us_runtime.acs_local_tips import (
     ACS_LOCAL_TIPS_COLUMNS,
     ACS_LOCAL_TIPS_ISSUE,
@@ -582,6 +591,7 @@ ACA_FAMILY = "aca"
 #: federal SSI payments (microcosm#1973). Not in the default: a run asks for
 #: it, as the County Files runbook does.
 SSA_FAMILY = "ssa"
+TANF_FAMILY = "tanf"
 DEFAULT_FAMILIES = f"snap,medicaid,soi,{AGE_FAMILY},{ACA_FAMILY}"
 #: The families every build used before microcosm#1528 added ``age``: the
 #: parser default from microcosm#528 until then. A record that names no
@@ -975,6 +985,7 @@ def _compiled_fiscal_registry(
     facts=None,
     county_facts=None,
     population_ladder=None,
+    local_tanf_targets=False,
 ):
     """The production compile path and its reviewed substitution records.
 
@@ -1030,6 +1041,7 @@ def _compiled_fiscal_registry(
         age_targets=True,
         state_age_band_targets=True,
         district_age_band_targets=True,
+        local_tanf_targets=local_tanf_targets,
         county_facts=county_facts,
         population_ladder=population_ladder,
     )
@@ -1100,7 +1112,15 @@ class AdminSurface:
 #: A mode's other compiled clauses are always on: the county rows of
 #: ``state_county`` (microcosm#1760), and the population clauses of the
 #: run's geographies.
-FAMILY_CLAUSES = ("snap", "medicaid", "soi", AGE_FAMILY, ACA_FAMILY, SSA_FAMILY)
+FAMILY_CLAUSES = (
+    "snap",
+    "medicaid",
+    "soi",
+    AGE_FAMILY,
+    ACA_FAMILY,
+    SSA_FAMILY,
+    TANF_FAMILY,
+)
 #: The compiled clauses that ``--families`` turns on with another clause's
 #: id: the district age bands of ``full`` and ``state_cd`` go with ``age``
 #: (microcosm#1731).
@@ -1130,8 +1150,8 @@ def state_admin_surface(
     Vintage 2025 state age groups, with ``aca`` the CMS 2024 APTC recipients
     (cms_aca[aca_ptc_recipients], microcosm#1994), and with ``ssa`` SSA's
     state SSI rows (microcosm#1973). The clauses ``snap``, ``medicaid``,
-    ``soi``, ``age``, ``aca`` and ``ssa`` of the mode's declaration in
-    ``us/spec/target_sets.yaml`` (product ``local``, microcosm#1728) pick
+    ``soi``, ``age``, ``aca``, ``ssa`` and the local runtime's optional ``tanf``
+    (product ``local``, microcosm#1728) pick
     them, in that order; ``families`` turns clauses on by id, and an id that
     names no family clause of the mode is refused before the compile
     (microcosm#1973). The SOI slice follows :func:`soi_surface_predicate`.
@@ -1250,6 +1270,7 @@ def state_admin_surface(
             crosswalk=crosswalk,
             county_facts=None if county_facts is None else county_facts.rows,
             population_ladder=population_ladder,
+            local_tanf_targets=TANF_FAMILY in clause_ids,
         )
         district_surface = target_nesting.last_pass_receipt(
             receipts, target_nesting.DISTRICT_SOI
@@ -1578,6 +1599,30 @@ def acs_local_aca_take_up_targets(
             "ACA stage needs it too."
         )
     return {"target_tables": tables}
+
+
+def acs_local_tanf_take_up_targets(registry) -> pd.DataFrame:
+    """Require both FY2024 controls in each state and DC before the pre-pass."""
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    controls = {"tanf_families": {}, "tanf_total": {}}
+    for spec in registry.specs:
+        if (
+            spec.family != "hhs_acf_tanf"
+            or spec.metadata.get("ledger_geography_level") != "state"
+        ):
+            continue
+        role = spec.metadata["target_role"]
+        state = spec.metadata["state_fips"]
+        if role not in controls or state in controls[role]:
+            raise ValueError(f"Unexpected or duplicate TANF target {role} in {state}")
+        controls[role][state] = float(spec.value)
+    for role, rows in controls.items():
+        if rows.keys() != US_STATE_FIPS_TO_POSTAL.keys():
+            raise ValueError(f"{role} requires all 50 states and DC")
+    return pd.DataFrame(
+        sorted(controls["tanf_families"].items()), columns=["state_fips", "target"]
+    )
 
 
 def acs_local_snap_take_up_targets(
@@ -1941,6 +1986,7 @@ ACS_SSI_MEDICAID_TAKE_UP_FILENAME = "acs_local_ssi_medicaid_take_up.npz"
 ACS_ACA_TAKE_UP_FILENAME = "acs_local_aca_take_up.npz"
 #: Likewise the ACS SPM units' SNAP take-up (microcosm#1712 part B).
 ACS_SNAP_TAKE_UP_FILENAME = "acs_local_snap_take_up.npz"
+ACS_TANF_TAKE_UP_FILENAME = "acs_local_tanf_take_up.npz"
 
 
 def _formula_owned_columns(base_frame) -> set[str]:
@@ -4454,6 +4500,18 @@ def _open_local_check_run(args, step: str) -> CheckRun:
     """
 
     index = _LOCAL_GATE_STAGES.index(step)
+    tool = globals()
+    if step == "finalize" and _has_tanf(
+        _load_json(Path(args.checkpoint_dir) / "materialize_rss.json").get(
+            "families", ()
+        )
+    ):
+        tool = {
+            **tool,
+            "acs_local_take_up_signal_gate": functools.partial(
+                acs_local_take_up_signal_gate, state_tanf=True
+            ),
+        }
     return open_check_run(
         us_part_manifest(US_LOCAL_PART),
         US_LOCAL_PART,
@@ -4469,7 +4527,7 @@ def _open_local_check_run(args, step: str) -> CheckRun:
             _local_step_check_results_path(args, later)
             for later in _LOCAL_GATE_STAGES[index + 1 :]
         ],
-        tool=globals(),
+        tool=tool,
         release_candidate=_local_gate_release_candidate(args, step),
         reduced_build=_local_gate_reduced_build(args, step),
         conditions=_local_gate_conditions(args),
@@ -4878,10 +4936,13 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     parts is loaded whole.
     """
 
+    columns = _materialize_columns()
+    if _has_tanf(getattr(args, "families", "")):
+        columns["person"] = (*columns["person"], "AGEP", "PAP")
     return _checked_staging_rung(
         _load_staging_columns(
             args.staging_h5,
-            _materialize_columns(),
+            columns,
             expected_sha256=staging_sha256,
             column_prefixes=_MATERIALIZE_COLUMN_PREFIXES,
         ),
@@ -5269,6 +5330,10 @@ class _TakeUpRun:
         self.pass_name = pass_name
         self.dtype = dtype
         self.arguments = MappingProxyType(dict(arguments or {}))
+
+
+# Local TANF uses the SPM-unit batch protocol and pool plan of SNAP.
+TANF_ELIGIBILITY_RUN = "tanf_eligibility"
 
 
 #: The take-up steps' engine runs, by the national input run each runs as
@@ -5674,10 +5739,11 @@ class _TakeUpEngineRuns:
     and 3.1 · 7), and the household batch files they read.
 
     One context serves the SSI and Medicaid step, the ACA step and the SNAP
-    step: eight runs of policyengine-us, the December SSI and Medicaid
-    eligibility runs over the donor households and then over the ACS
+    step, plus optional TANF. The eight standard runs of policyengine-us
+    are the December SSI and Medicaid eligibility runs over donor and ACS
     households, and the ACA source-input run and the SNAP month-share run
-    over each. Each step hands it the frame it was given (:meth:`with_frame`),
+    over each, plus two TANF month-share runs if selected.
+    Each step hands it the frame it was given (:meth:`with_frame`),
     which holds only the columns the steps read
     (:func:`_materialize_columns`); the callables of that block compute each
     run from batch files (:class:`_TakeUpFrameRuns`).
@@ -5743,6 +5809,7 @@ class _TakeUpEngineRuns:
         )
         self.report_pool = report_pool
         self._sets: list[_StagingBatchFiles] | None = None
+        self._tanf_prepass = False
         self._frame_person_ids: np.ndarray | None = None
         self._formula_owned: set[str] = set()
         self._system = None
@@ -6080,9 +6147,17 @@ class _TakeUpFrameRuns:
 
         engine = self._engine
         started = time.time()
+        stage = run
+        if stage == TANF_ELIGIBILITY_RUN:
+            engine._tanf_prepass = True
+            run = SNAP_ELIGIBILITY_RUN
         take_up_run = _TAKE_UP_RUNS[run]
         entity = take_up_run.entity
         handed = tuple(columns)
+        if stage == SNAP_ELIGIBILITY_RUN and engine._tanf_prepass:
+            # The cached batches predate the TANF draw. Overlay the current
+            # flag before computing SNAP income, including in worker pools.
+            handed += (ACS_LOCAL_TANF_TAKE_UP_COLUMN,)
         view = self._view(mask, columns, entity=entity)
         del columns
         staging_set, written = engine.staging_set(
@@ -6104,7 +6179,7 @@ class _TakeUpFrameRuns:
         if engine.report_pool is not None and plan is not None:
             engine.report_pool(run, {"plan": plan.record()})
         record: dict[str, object] = {
-            "run": run,
+            "run": stage,
             "households": int(view.n("household")),
             "persons": int(view.n("person")),
             "plan": None if plan is None else plan.record(),
@@ -6115,6 +6190,8 @@ class _TakeUpFrameRuns:
             record["entity"] = entity
             record[f"{entity}s"] = int(view.n(entity))
         arguments = dict(take_up_run.arguments)
+        if stage == TANF_ELIGIBILITY_RUN:
+            arguments = {"tanf_month_share": True}
         row_ids = None
         if target_tables is None:
             result, filled, place = self._new_values(run, view)
@@ -6177,8 +6254,13 @@ class _TakeUpFrameRuns:
             result = release_tool._with_state_take_up_rates(result, target_tables)
         record["wall_s"] = round(time.time() - started, 1)
         self.records.append(record)
+        label = (
+            "TANF eligibility"
+            if stage == TANF_ELIGIBILITY_RUN
+            else INPUT_RUN_LABELS[run]
+        )
         log(
-            f"Engine pre-pass {INPUT_RUN_LABELS[run]} run: {len(result):,} "
+            f"Engine pre-pass {label} run: {len(result):,} "
             f"{entity} rows of {record['households']:,} households "
             f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
         )
@@ -6855,6 +6937,94 @@ def _fill_reads_as_snap_null(column: str, null, fill_value, value_type) -> bool:
     )
 
 
+def _has_tanf(families) -> bool:
+    if not families:
+        return False
+    if isinstance(families, str):
+        families = families.split(",")
+    return any(item.strip() == TANF_FAMILY for item in families)
+
+
+def _with_local_tanf_take_up(frame, *, seed, targets, engine):
+    started = time.time()
+    reviewed = _snap_fill_reviewed_income_nulls(
+        engine.summary_path,
+        dtypes=frame.table("person").dtypes.to_dict(),
+        summary=engine.summary,
+    )
+    with engine.with_frame(frame) as runs:
+        try:
+            frame, receipt = with_acs_local_tanf_take_up(
+                frame,
+                seed=seed,
+                state_targets=targets,
+                benefit_month_share=runs.values(TANF_ELIGIBILITY_RUN),
+                reviewed_income_nulls=reviewed,
+            )
+        except ValueError as exc:
+            raise SystemExit(f"ACS local TANF take-up failed: {exc}") from exc
+    receipt["engine_prepass"].update(
+        stage_wall_s=round(time.time() - started, 1),
+        hh_chunk=engine.hh_chunk,
+        peak_rss_gb=round(rss(), 2),
+    )
+    if engine.workers is not None:
+        receipt["engine_prepass"]["engine_runs"] = runs.records
+    gate = acs_local_tanf_take_up_signal_gate(
+        frame,
+        receipt=receipt,
+        **_local_entry_thresholds("us_local_snap_take_up_materialize"),
+    )
+    receipt["gate"] = {
+        "name": ACS_LOCAL_TANF_TAKE_UP_GATE_NAME,
+        "passed": gate.passed,
+        "failures": list(gate.failures),
+    }
+    if not gate.passed:
+        raise SystemExit(f"ACS local TANF take-up failed: {gate.failures}")
+    return frame, receipt
+
+
+def _recorded_tanf_take_up(identity, checkpoint_dir):
+    receipt = identity.get("acs_local_tanf_take_up")
+    families = _load_json(Path(checkpoint_dir) / "materialize_rss.json").get(
+        "families", ()
+    )
+    if receipt is None and not (
+        _has_tanf(families) or _has_tanf(identity.get("families"))
+    ):
+        return None, None
+    path = Path(checkpoint_dir) / ACS_TANF_TAKE_UP_FILENAME
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("method") != ACS_LOCAL_TANF_TAKE_UP_METHOD
+        or type(receipt.get("seed")) is not int
+        or not receipt.get("assigned_sha256")
+        or not isinstance(receipt.get("gate"), dict)
+        or receipt["gate"].get("name") != ACS_LOCAL_TANF_TAKE_UP_GATE_NAME
+        or receipt["gate"].get("passed") is not True
+        or not path.is_file()
+        or receipt.get("assignment_file")
+        != {"name": path.name, "sha256": _sha256(path)}
+    ):
+        raise SystemExit(
+            "Missing or changed local TANF assignment. Re-run --stage materialize."
+        )
+    return receipt, path
+
+
+def _with_recorded_tanf_take_up(frame, receipt, path):
+    try:
+        with np.load(path, allow_pickle=False) as recorded:
+            columns = ("spm_unit_id", ACS_LOCAL_TANF_TAKE_UP_COLUMN)
+            table = pd.DataFrame({column: recorded[column] for column in columns})
+        return with_recorded_acs_local_tanf_take_up(
+            frame, table, assigned_sha256=receipt["assigned_sha256"]
+        )
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit(f"Consumer export cannot reproduce TANF: {exc}") from exc
+
+
 def _with_local_snap_take_up(
     frame, *, seed: int, targets: dict, engine: _TakeUpEngineRuns
 ):
@@ -6921,9 +7091,12 @@ def _with_local_snap_take_up(
         receipt["engine_prepass"]["engine_runs"] = runs.records
     # The check run stops the step here when the check blocks; the receipt
     # records the verdict under the gate's own name.
+    evidence = receipt
+    if "tanf_receipt" in targets:
+        evidence = {**receipt, "tanf_receipt": targets["tanf_receipt"]}
     gate = _local_check(
         "local.snap_take_up_materialize",
-        EvidenceContext(frame=frame, artifacts={"snap_receipt": receipt}),
+        EvidenceContext(frame=frame, artifacts={"snap_receipt": evidence}),
     )
     receipt["gate"] = {
         "name": ACS_LOCAL_SNAP_TAKE_UP_GATE_NAME,
@@ -6948,6 +7121,10 @@ def _write_snap_take_up(frame, path: Path) -> str:
     """Record the ACS SPM units' SNAP take-up; return the file sha256."""
 
     assignment = acs_local_snap_take_up_assignment(frame)
+    return _write_spm_assignment(assignment, ACS_LOCAL_SNAP_TAKE_UP_COLUMN, path)
+
+
+def _write_spm_assignment(assignment, column, path):
     spm_unit_ids = assignment["spm_unit_id"].to_numpy()
     if spm_unit_ids.dtype == object:
         spm_unit_ids = spm_unit_ids.astype(str)
@@ -6955,11 +7132,7 @@ def _write_snap_take_up(frame, path: Path) -> str:
         np.savez(
             handle,
             spm_unit_id=spm_unit_ids,
-            **{
-                ACS_LOCAL_SNAP_TAKE_UP_COLUMN: assignment[
-                    ACS_LOCAL_SNAP_TAKE_UP_COLUMN
-                ].to_numpy(dtype=bool)
-            },
+            **{column: assignment[column].to_numpy(dtype=bool)},
         )
     return _sha256(path)
 
@@ -7327,6 +7500,11 @@ def do_materialize(
         args.feed, compiled=compiled
     )
     aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
+    tanf_targets = (
+        acs_local_tanf_take_up_targets(surface.compiled_registry)
+        if TANF_FAMILY in families
+        else None
+    )
     # microcosm#1712 part B: and the FNS state households the ACS SNAP
     # take-up stage scales, with the donor's fill factors.
     snap_targets = acs_local_snap_take_up_targets(
@@ -7419,6 +7597,21 @@ def do_materialize(
             ),
         }
         gc.collect()
+        tanf = None
+        if tanf_targets is not None:
+            frame, tanf = _with_local_tanf_take_up(
+                frame, seed=args.seed, targets=tanf_targets, engine=take_up_engine
+            )
+            tanf["assignment_file"] = {
+                "name": ACS_TANF_TAKE_UP_FILENAME,
+                "sha256": _write_spm_assignment(
+                    acs_local_tanf_take_up_assignment(frame),
+                    ACS_LOCAL_TANF_TAKE_UP_COLUMN,
+                    args.checkpoint_dir / ACS_TANF_TAKE_UP_FILENAME,
+                ),
+            }
+            snap_targets["tanf_receipt"] = tanf
+            gc.collect()
         # microcosm#1712 part B: assign the ACS SPM units' SNAP take-up with the
         # national state stage, after its own engine pre-passes. It comes last
         # of the take-up stages, so the pre-passes read the SSI, Medicaid and
@@ -7636,6 +7829,7 @@ def do_materialize(
                 "acs_local_take_up": take_up,
                 "acs_local_ssi_medicaid_take_up": ssi_medicaid,
                 "acs_local_aca_take_up": aca,
+                **({"acs_local_tanf_take_up": tanf} if tanf is not None else {}),
                 "acs_local_snap_take_up": snap,
             },
             indent=2,
@@ -7683,6 +7877,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
                 "--stage materialize first."
             )
         return {}
+    _recorded_tanf_take_up(identity, args.checkpoint_dir)
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
     # microcosm#1731: older code gave no scored-only roles, so its district
@@ -9585,6 +9780,7 @@ def _write_calibrated_artifact(
         identity, args.checkpoint_dir
     )
     aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
+    tanf, tanf_path = _recorded_tanf_take_up(identity, args.checkpoint_dir)
     snap, snap_path = _recorded_snap_take_up(identity, args.checkpoint_dir)
     staging = _open_staging_for_calibrated_write(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
@@ -9620,6 +9816,8 @@ def _write_calibrated_artifact(
         )
         # microcosm#1720: and the ACS ACA take-up and plan ratio, likewise.
         frame = _with_recorded_aca_take_up(frame, aca, aca_path)
+        if tanf is not None:
+            frame = _with_recorded_tanf_take_up(frame, tanf, tanf_path)
         # microcosm#1712 part B: and the ACS SNAP take-up, which replaces the
         # engine-free draw re-derived above on ACS rows.
         frame = _with_recorded_snap_take_up(frame, snap, snap_path)
@@ -9718,6 +9916,16 @@ def _write_calibrated_artifact(
                     "assigned_sha256": aca["assigned_sha256"],
                     "assignment_file": aca["assignment_file"],
                 },
+                **(
+                    {
+                        "acs_local_tanf_take_up": {
+                            "assigned_sha256": tanf["assigned_sha256"],
+                            "assignment_file": tanf["assignment_file"],
+                        }
+                    }
+                    if tanf is not None
+                    else {}
+                ),
                 "acs_local_snap_take_up": {
                     "assigned_sha256": snap["assigned_sha256"],
                     "assignment_file": snap["assignment_file"],
@@ -11089,6 +11297,28 @@ def finalize_reviewed_limitations(
     donor_release = (staging_summary.get("base") or {}).get("donor_release") or {}
     household_location = staging_household_location(staging_summary)
     limitations = list(staging_summary.get("reviewed_limitations", []))
+    state_tanf = _has_tanf((materialize_rss or {}).get("families"))
+    if state_tanf:
+        limitations.append(
+            {
+                "id": "acs_local_tanf_take_up",
+                "status": "reviewed_known_gap",
+                "affected_spines": ["acs_2024_1yr"],
+                "columns": [ACS_LOCAL_TANF_TAKE_UP_COLUMN],
+                "reason": (
+                    "PAP includes general assistance. It gives priority without "
+                    "establishing TANF receipt. The state draw replaces the seeded "
+                    "TANF flags after ACA and before SNAP. Remaining units rank "
+                    "by wages plus self-employment income per member."
+                ),
+                "treatment": (
+                    "Match FY2024 average monthly families net of participating "
+                    "donors using paid-month shares. Report insufficient support "
+                    "by state in run_identity.json. Keep receives_tanf unchanged."
+                ),
+                "calibration_blocker": False,
+            }
+        )
     aged_ssi = (spine_qa or {}).get("per_spine", {})
     register = reviewed_fill_register_summary(load_reviewed_fill_consumer_register())
     limitations += [
@@ -11151,9 +11381,14 @@ def finalize_reviewed_limitations(
             "status": "reviewed_known_gap",
             "affected_spines": ["acs_2024_1yr"],
             "reason": (
-                "TANF take-up on ACS rows is seeded by the local runtime and "
-                "gated by acs_local_take_up_signal (microcosm#1019), "
-                "Medicare take-up is native ACS HINS3 and Head Start take-up "
+                (
+                    "State TANF take-up replaces the seeded ACS draw "
+                    "(acs_local_tanf_take_up), "
+                    if state_tanf
+                    else "TANF take-up on ACS rows is seeded by the local runtime and "
+                    "gated by acs_local_take_up_signal (microcosm#1019), "
+                )
+                + "Medicare take-up is native ACS HINS3 and Head Start take-up "
                 "a keyed draw at the donor spine's share among ages 3-5 "
                 "(acs_engine_free_default_fills), SSI and Medicaid take-up "
                 "are assigned after an engine pre-pass "
@@ -13609,11 +13844,16 @@ def do_finalize(args) -> None:
         ),
         stage_results,
     )
-    # microcosm#1019: likewise refuse SNAP/TANF take-up that is missing or
-    # constant (the engine-default universal take-up) on either spine, or on
-    # the ACS spine this tool seeds unanchored SNAP or a TANF share out of
-    # band. It reports the ACS SNAP share: materialize's SNAP stage gate
-    # grades the counts (microcosm#1712).
+    # The seeded TANF band applies only without state TANF. On a state run,
+    # check the exported flags against the materialized assignment instead.
+    if "acs_local_tanf_take_up" in identity:
+        tanf_gate = acs_local_tanf_take_up_signal_gate(
+            frame,
+            receipt=identity["acs_local_tanf_take_up"],
+            **_local_entry_thresholds("us_local_snap_take_up_materialize"),
+        )
+        if not tanf_gate.passed:
+            raise SystemExit(f"Exported TANF assignment failed: {tanf_gate.failures}")
     take_up_gate = _finalize_check(
         "local.take_up", EvidenceContext(frame=frame), stage_results
     )
@@ -15140,7 +15380,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             f"and {ACA_FAMILY} (the CMS 2024 Marketplace APTC recipients of "
             "each state, the counts the ACA take-up stage aims at; "
             "microcosm#1994) by default, and "
-            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for. "
+            f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) and "
+            f"{TANF_FAMILY} (FY2024 cash assistance and average monthly "
+            "families, with ACS take-up before SNAP) when asked for. "
             "The state population targets are the Vintage 2025 age groups' "
             "totals whatever the families (microcosm#1760)."
         ),

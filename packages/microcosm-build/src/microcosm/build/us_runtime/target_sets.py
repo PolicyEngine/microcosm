@@ -68,8 +68,9 @@ def us_target_sets_path() -> Path:
 def us_target_set_declarations() -> TargetSetDeclarations:
     """The packaged US declarations, read and checked once.
 
-    They come through :func:`microcosm.build.country_spec.load_country_target_sets`,
-    which reads the one typed resource as the bundle loader does.
+    The shared bundle declares the baseline. Add the same optional state
+    TANF clause after SSA in every local mode before validating the result.
+    This keeps the national bundle and its field inventory unchanged.
     """
 
     # Imported here: the country spec module is large, and this module is
@@ -79,6 +80,23 @@ def us_target_set_declarations() -> TargetSetDeclarations:
     document = load_country_target_sets("us")
     if document is None:  # pragma: no cover - the package declares the resource
         raise RuntimeError("The US package declares no target_sets resource.")
+    local = next(p for p in document["products"] if p["id"] == LOCAL_PRODUCT)
+    for mode in local["modes"]:
+        clauses = mode["compiled"]
+        after_ssa = [c["id"] for c in clauses].index("ssa") + 1
+        clauses.insert(
+            after_ssa,
+            {
+                "id": "tanf",
+                "families": ["hhs_acf_tanf"],
+                "levels": ["state"],
+                "metadata": {"state_fips": {"present": True}},
+                "left_out_levels": [
+                    {"level": "country", "rationale": "The US total has no state."}
+                ],
+                "rationale": "Fit FY2024 cash assistance and average monthly families.",
+            },
+        )
     return load_target_set_declarations(document)
 
 

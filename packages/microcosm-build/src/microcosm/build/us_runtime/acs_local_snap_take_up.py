@@ -874,6 +874,16 @@ def acs_local_snap_take_up_signal_gate(
     failures += _receipt_failures(
         receipt, residual_relative_tolerance=residual_relative_tolerance
     )
+    if "tanf_receipt" in receipt:
+        from .acs_local_tanf_take_up import acs_local_tanf_take_up_signal_gate
+
+        tanf = acs_local_tanf_take_up_signal_gate(
+            frame,
+            receipt=receipt["tanf_receipt"],
+            residual_relative_tolerance=residual_relative_tolerance,
+        )
+        details[tanf.name] = {"passed": tanf.passed, "failures": list(tanf.failures)}
+        failures.extend(tanf.failures)
     diagnostics = receipt.get("diagnostics")
     if isinstance(diagnostics, Mapping):
         national = us_snap_state_take_up_gate(

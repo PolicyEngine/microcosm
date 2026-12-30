@@ -184,13 +184,13 @@ PART_PINS: dict[str, dict[str, str]] = {
         # Moved by the policy text dropping its sentence on tools that had
         # not switched, once every US tool decides its part (2.1 · 3).
         "gates_manifest_sha256": (
-            "252b7295fdbf1f2470f11b2a3632dc166cd7b82becddd6628d36b9acc7a31b20"
+            "81ce320984b5bf5b66012085bf5f5f8647e51bbfc643e054d8b05abf65a0133a"
         ),
         "policy_sha256": (
             "2ed117a57155441a992567bc635c9fcdf081518f09804c1d66ed3d087b116d7e"
         ),
         "spec_fingerprint": (
-            "f545c76bc94426294bdf60bbbd6c3b5c5dfa981a04caba1455b22f414128c4e7"
+            "5c4b031c61fc9948bb6f52acfc48f703b70518fee93fe16fe998092b97645af1"
         ),
     },
 }

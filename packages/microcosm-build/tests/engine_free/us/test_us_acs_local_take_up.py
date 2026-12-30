@@ -1337,3 +1337,13 @@ def test_take_up_result_contents_are_unchanged() -> None:
     _, result = _take_up_input_and_result()
 
     assert frame_contents_sha256(result) == _TAKE_UP_RESULT_SHA256
+
+
+def test_state_tanf_saturation_can_pass_only_with_the_family_on():
+    frame = _filled()
+    flags = frame.table("spm_unit")[TANF]
+    saturated = _with_spm(frame, **{TANF: flags.where(~_acs(frame), True)})
+    assert not acs_local_take_up_signal_gate(saturated).passed
+    assert acs_local_take_up_signal_gate(saturated, state_tanf=True).passed
+    missing = _with_spm(frame, **{TANF: flags.where(~_acs(frame))})
+    assert not acs_local_take_up_signal_gate(missing, state_tanf=True).passed

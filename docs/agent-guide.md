@@ -806,7 +806,10 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its materialize also reads the donor's `us_snap_state_take_up.json`
 (`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
-stage, so materialize runs locally.
+stage, so materialize runs locally. Including `tanf` in `--families` adds
+[state TANF controls](us-target-sets.md#tanf-cash-assistance-and-families)
+and two engine passes between ACA and SNAP. Keep the recorded
+`acs_local_tanf_take_up.npz` with the checkpoint for export.
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;

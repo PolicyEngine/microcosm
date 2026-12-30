@@ -1609,6 +1609,22 @@
           }
         },
         {
+          "source": "hhs_acf_tanf",
+          "measure_id": "total_families",
+          "base_variables": "tanf",
+          "family": "hhs_acf_tanf",
+          "metadata": {
+            "target_role": "tanf_families",
+            "fact_aggregation": "time_mean",
+            "indicator_months": "mean",
+            "indicator_filter_variable": "takes_up_tanf_if_eligible"
+          },
+          "note": [
+            "Local opt-in only. Each participating SPM unit contributes its",
+            "share of months paid by its state program."
+          ]
+        },
+        {
           "source": "usda_snap",
           "measure_id": "average_monthly_households",
           "base_variables": "snap",

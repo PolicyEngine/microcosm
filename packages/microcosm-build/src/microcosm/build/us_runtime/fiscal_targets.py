@@ -605,6 +605,7 @@ def compile_us_fiscal_target_registry(
     district_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
+    local_tanf_targets: bool = False,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     population_ladder: object | None = None,
 ) -> TargetRegistry:
@@ -656,6 +657,8 @@ def compile_us_fiscal_target_registry(
             ``--cps-educational-attainment``; otherwise the facts are inert.
             The release tool then holds the compiled cells to the reviewed
             set (:func:`require_complete_us_s1501_attainment_cells`).
+        local_tanf_targets: Include FY2024 state family counts and restore
+            cash assistance in states excluded for lack of national support.
         county_facts: The rows of the pinned county facts
             (``us/chronicle_county_facts.json``), which a run passes only
             when a mode selects county rows (microcosm#922). The one call
@@ -726,6 +729,7 @@ def compile_us_fiscal_target_registry(
             target_period=target_period,
             restamps=restamps,
             attainment_targets=attainment_targets,
+            local_tanf_targets=local_tanf_targets,
         ),
         *_references_for_target_period(
             US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES,
@@ -4223,12 +4227,14 @@ def _dynamic_us_fiscal_target_references(
     target_period: int | str,
     restamps: Mapping[str, SourceVintageCorrection] | None = None,
     attainment_targets: bool = False,
+    local_tanf_targets: bool = False,
 ) -> tuple[LedgerTargetReference, ...]:
     selected = _latest_dynamic_target_references(
         facts,
         target_period=target_period,
         restamps=restamps,
         attainment_targets=attainment_targets,
+        local_tanf_targets=local_tanf_targets,
     )
     _check_exclusion_vintage_scope(source_record_id for source_record_id, _ in selected)
     return tuple(reference for _, reference in selected)
@@ -4240,6 +4246,7 @@ def _latest_dynamic_target_references(
     target_period: int | str,
     restamps: Mapping[str, SourceVintageCorrection] | None = None,
     attainment_targets: bool = False,
+    local_tanf_targets: bool = False,
 ) -> tuple[tuple[str, LedgerTargetReference], ...]:
     """Select one fact per model target shape: the latest eligible period.
 
@@ -4293,6 +4300,7 @@ def _latest_dynamic_target_references(
         reference = _reference_from_ledger_fact(
             fact,
             target_period=target_period,
+            local_tanf_targets=local_tanf_targets,
         )
         if reference is not None and _is_unanchored_stale_interest_slice(
             fact, stale_interest_totals
@@ -4884,15 +4892,37 @@ def _reference_from_ledger_fact(
     fact: object,
     *,
     target_period: int | str,
+    local_tanf_targets: bool = False,
 ) -> LedgerTargetReference | None:
     source_record_id = _source_record_id(fact)
-    if source_record_id in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS:
+    # Only the national base lacks support in these states. Keep every
+    # other exclusion, including the all-vintage and concept checks below.
+    source_name = _source_name(fact)
+    local_tanf_state = (
+        local_tanf_targets
+        and source_name == "hhs_acf_tanf"
+        and _geography_level(fact) == "state"
+    )
+    if source_record_id in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS and not (
+        local_tanf_state
+        and source_record_id.startswith("hhs_acf_tanf.fy2024.cash_assistance.")
+        and _measure_id(fact) == "all_funds"
+    ):
         return None
     if _is_all_vintage_support_exclusion(source_record_id):
         return None
     if _is_source_column_concept_exclusion(fact):
         return None
-    source_name = _source_name(fact)
+    if source_name == "hhs_acf_tanf" and _measure_id(fact) == "total_families":
+        if (
+            not local_tanf_state
+            or _str_at(fact, "layout", "record_set_id")
+            != "hhs_acf_tanf.fy2024.average_monthly_families.state"
+        ):
+            return None
+    if local_tanf_state and _measure_id(fact) in {"all_funds", "total_families"}:
+        if str(_period_value(fact)) != "2024" or str(target_period) != "2024":
+            raise ValueError("Local TANF targets require FY2024 facts at 2024.")
     if source_name == "irs_soi":
         return _soi_reference_from_fact(
             fact,

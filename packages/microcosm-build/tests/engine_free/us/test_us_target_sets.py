@@ -565,7 +565,7 @@ def test_every_local_mode_declares_the_families_option_clauses(
     local_tool, tmp_path: Path
 ) -> None:
     """``--families`` turns the local clauses on by id. Its default names all
-    but ``ssa``, SSA's state SSI rows, which a run asks for (microcosm#1973)."""
+    but the optional state SSI and TANF controls."""
 
     args = local_tool._parse_args(
         [
@@ -580,10 +580,11 @@ def test_every_local_mode_declares_the_families_option_clauses(
         ]
     )
     assert args.families == local_tool.DEFAULT_FAMILIES == "snap,medicaid,soi,age,aca"
-    # Every family clause but ssa, which a run asks for (microcosm#1973).
+    # Keep the default fixed and pin both optional clauses in order.
     assert (
         *args.families.split(","),
         local_tool.SSA_FAMILY,
+        local_tool.TANF_FAMILY,
     ) == local_tool.FAMILY_CLAUSES
     # The families before microcosm#1528 are the default without ``age`` and
     # ``aca`` (microcosm#1994).
@@ -1928,3 +1929,102 @@ def test_pinned_feed_local_state_mode_with_ladder_population(
     assert totals.keys() == groups.keys()
     for state, total in totals.items():
         assert total == pytest.approx(math.fsum(groups[state]), rel=1e-12), state
+
+
+def _tanf_controls():
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+    from test_support.microcosm_build.us_fiscal_targets import _dynamic_ledger_fact
+
+    cells = [*US_STATE_FIPS_TO_POSTAL.items(), ("", "US")]
+    for index, (fips, postal) in enumerate(cells, 1):
+        area = postal.lower()
+        for count in (False, True):
+            if count:
+                scope = "state" if fips else "us"
+                table = f"hhs_acf_tanf.fy2024.average_monthly_families.{scope}"
+                cell = area
+                measure = "total_families"
+            else:
+                table = f"hhs_acf_tanf.fy2024.cash_assistance.{area}"
+                cell = (
+                    "basic_assistance_excluding_relative_foster_care_and_"
+                    "adoption_guardianship"
+                )
+                measure = "all_funds"
+            fact = _dynamic_ledger_fact(
+                source_record_id=f"{table}.{cell}.{measure}",
+                source_name="hhs_acf_tanf",
+                measure_id=measure,
+                value=index if count else index * 1000,
+                geography_level="state" if fips else "country",
+                geography_id=f"0400000US{fips}" if fips else "0100000US",
+                layout_record_set_id=table,
+                groupby_value_id=cell,
+            )
+            fact["period"]["type"] = "fiscal_year"
+            if count:
+                fact["observed_measure"]["unit"] = "count"
+                fact["aggregation"]["method"] = "mean"
+            yield fact
+
+
+def test_local_tanf_controls_are_opt_in(local_tool, monkeypatch, tmp_path):
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
+        compile_us_fiscal_target_registry,
+    )
+    from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+
+    facts = [*packaged_reference_facts(), *_cms_aca_state_facts()]
+    controls = list(_tanf_controls())
+    previous = [
+        fact
+        for fact in controls
+        if fact["layout"]["measure_id"] == "all_funds"
+        and fact["lineage"]["source_record_id"]
+        not in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS
+    ]
+    assert len(previous) == 29 + 1
+    monkeypatch.setattr(local_tool, "_ledger_feed_facts", lambda feed: feed)
+    before = local_tool.state_admin_surface(facts + previous, ["aca"])
+    off = local_tool.state_admin_surface(facts + controls, ["aca"])
+    for attr in ("registry", "compiled_registry"):
+        old = getattr(before, attr).to_json(tmp_path / "old")
+        current = getattr(off, attr).to_json(tmp_path / "off")
+        assert old.read_bytes() == current.read_bytes()
+    national = compile_us_fiscal_target_registry(facts + controls, age_targets=True)
+    original = compile_us_fiscal_target_registry(facts + previous, age_targets=True)
+    assert (
+        national.to_json(tmp_path / "national").read_bytes()
+        == original.to_json(tmp_path / "before").read_bytes()
+    )
+    assert {s.name for s in national.specs if s.family == "hhs_acf_tanf"} == {
+        f["lineage"]["source_record_id"] for f in previous
+    }
+    on = local_tool.state_admin_surface(facts + controls, ["tanf"])
+    assert len(on.registry.specs) == 102
+    expected = dict(zip(US_STATE_FIPS_TO_POSTAL, range(1, 52), strict=True))
+    for spec in on.registry.specs:
+        assert spec.metadata["ledger_geography_level"] == "state"
+        assert spec.metadata["base_variable"] == "tanf"
+        assert float(spec.metadata["aging_factor"]) == 1
+        index = expected[spec.metadata["state_fips"]]
+        if spec.metadata["target_role"] == "tanf_total":
+            assert spec.value == index * 1000
+        else:
+            assert spec.metadata["target_role"] == "tanf_families"
+            assert spec.metadata["indicator_months"] == "mean"
+            assert (
+                spec.metadata["indicator_filter_variable"]
+                == "takes_up_tanf_if_eligible"
+            )
+            assert spec.value == index
+    table = local_tool.acs_local_tanf_take_up_targets(on.compiled_registry)
+    assert table.set_index("state_fips")["target"].to_dict() == expected
+    for mode in local_tool.SOI_MODES:
+        declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
+        selection = select_target_set(
+            declaration, on.compiled_registry.specs, clause_ids=["tanf"]
+        )
+        assert list(selection.specs) == list(on.registry.specs)
+        assert dict(selection.left_out_by_level) == {("hhs_acf_tanf", "country"): 1}

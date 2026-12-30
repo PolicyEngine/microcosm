@@ -52,7 +52,7 @@ Each mode states three things:
    The selection is each clause's targets in declaration order, and the
    compile order inside a clause. The local `--families` option turns
    clauses on by id: `snap`, `medicaid`, `soi`, `age` and `aca` by default,
-   and `ssa` when asked for. The tool refuses an id that no family clause of
+   and `ssa` and `tanf` when asked for. The tool refuses an id that no family clause of
    the mode has, before it compiles. The two county clauses of `state_county`
    (`county_soi` and `acs_households`) are always on. They select the county
    rows that the compile makes from the county facts, which only this mode
@@ -604,7 +604,7 @@ builds use `state`. Their state rows, by family:
 | `cms_aca` | 153 | 51 (APTC recipients only, microcosm#1994) |
 | `ssa` | 102 | — (102 with `--families ssa`) |
 | `state_income_tax` | 44 | — |
-| `hhs_acf_tanf` | 29 | — |
+| `hhs_acf_tanf` | 29 | — (102 with `--families tanf`) |
 | **State rows** | **6,064** | **4,839** |
 
 The two modes have the same IRS SOI state rows, with the same values.
@@ -627,6 +627,29 @@ clause of microcosm#1994). The two products bind
 different age rows: `national_state` the Vintage 2024 groups in 18 five-year
 bands, and `local` the Vintage 2025 groups in 15 bands (single years to age
 5, then 6 to 11, 12 to 17, 18 to 24, ten-year groups to 74, and 75 and over).
+
+### TANF cash assistance and families
+
+Add `tanf` to the comma-separated `--families` list in any local mode.
+The US runtime reader (`us_runtime/target_sets.py`) adds this clause
+after SSA when it reads the local modes. The shared bundle stays unchanged.
+For example, `--families snap,medicaid,soi,age,aca,tanf` adds 102 rows to
+the default surface. The HHS ACF financial table supplies `all_funds` for
+basic assistance excluding relative foster care and adoption guardianship.
+The caseload table supplies `total_families` from
+`hhs_acf_tanf.fy2024.average_monthly_families.state`. Each table contributes
+one row per state and DC. Both are FY2024 controls at source values.
+The 22 cash assistance exclusions for zero support in the national base
+still apply to the national build and to the local compile with `tanf` off.
+
+The dollar target sums `tanf`. For the family target, a participating
+SPM unit contributes the share of months its state program pays a positive
+amount. A positive annual program counts for all twelve months. The build
+reads each program and its period from the installed model. Both `tanf`
+and `tanf_if_takes_up` are annual, so neither measures monthly participation.
+The ACS take-up stage uses these same state counts after ACA and before
+SNAP. A state can fall short when the eligible ACS units cannot cover what
+remains after donor participation. Its target stays at the published value.
 
 ### SSA's state SSI rows
 
@@ -718,8 +741,8 @@ it:
 - The national modes use `"*"` for families and levels. `full` keeps every
   compiled target. `national_state` keeps every compiled target that the
   congressional-district classifier does not drop.
-- The local clauses name their families and levels. The SNAP, Medicaid and
-  SSA clauses keep state rows. The SOI clause keeps state rows in `state` and
+- The local clauses name their families and levels. The SNAP, Medicaid, SSA
+  and TANF clauses keep state rows. The SOI clause keeps state rows in `state` and
   `state_county`, and state and district rows in `full` and `state_cd`.
   The age clause keeps the state rows of one record set, the
   Census Vintage 2025 state age groups, so the compile's other
@@ -779,6 +802,7 @@ On the pinned feed:
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 | `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |
 | `ssa` | `country` | 9 | every local mode, with `--families ssa` |
+| `hhs_acf_tanf` | `country` | 1 | every local mode, with `--families tanf` |
 
 The SSA rows are counted only when `--families` turns the `ssa` clause on.
 The SOI district rows are the rows that the compile nests (microcosm#1760):

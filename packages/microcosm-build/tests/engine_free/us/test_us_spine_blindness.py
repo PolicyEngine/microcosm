@@ -323,6 +323,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Local-lane SNAP take-up from the national state stage and its
         # release gate (#1712 part B); outside the registry.
         "acs_local_snap_take_up.py",
+        # Uses the SNAP boundary to preserve donor flags in the local draw.
+        "acs_local_tanf_take_up.py",
         # Legacy local-lane native FS receipt anchor and release gate (#1022);
         # outside the registry.
         "acs_local_receipt_anchors.py",
