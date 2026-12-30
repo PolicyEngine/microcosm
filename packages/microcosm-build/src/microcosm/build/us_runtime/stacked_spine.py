@@ -4281,6 +4281,10 @@ def _validate_post_transfer_live_output_context(
     recipient_rows = (
         channel.eq(ACS_STACKED_SUPPORT_CHANNEL) & clone_index.eq(0)
     ).to_numpy(dtype=bool)
+    if spec.special_constraint == "weeks_prefer_compensation":
+        weeks = pd.to_numeric(table.loc[recipient_rows, target], errors="raise")
+        if not weeks.between(0, 52).fillna(False).all():
+            raise ValueError(f"{boundary}: weeks_unemployed outside [0, 52].")
     expected_scope = _post_transfer_live_scope_binding(
         frame,
         entity=entity,

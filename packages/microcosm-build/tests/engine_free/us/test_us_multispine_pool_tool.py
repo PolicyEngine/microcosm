@@ -355,7 +355,7 @@ def test_late_transfer_validator_rejects_forged_pregnancy_policy(
             "weeks_unemployed",
             "unemployment_compensation",
             0.0,
-            "positive weeks-unemployed carriers lack positive unemployment",
+            None,
         ),
         (
             "pre_subsidy_care_expenses",
@@ -363,6 +363,8 @@ def test_late_transfer_validator_rejects_forged_pregnancy_policy(
             False,
             "live adult-care carriers violate qualifying-person",
         ),
+        ("weeks_unemployed", "weeks_unemployed", -1.0, "weeks_unemployed outside"),
+        ("weeks_unemployed", "weeks_unemployed", 53.0, "weeks_unemployed outside"),
     ),
 )
 def test_late_transfer_validator_recomputes_live_coupled_constraints(
@@ -370,7 +372,7 @@ def test_late_transfer_validator_recomputes_live_coupled_constraints(
     target: str,
     constraint_column: str,
     replacement: object,
-    error_match: str,
+    error_match: str | None,
 ) -> None:
     frame, impute, _transition = _authorized_late_impute_fixture(
         pool_tool,
@@ -398,6 +400,13 @@ def test_late_transfer_validator_recomputes_live_coupled_constraints(
         metadata=frame.metadata,
     )
 
+    if error_match is None:
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            receipt,
+            boundary="positive weeks without compensation",
+            frame=corrupted,
+        )
+        return
     with pytest.raises(ValueError, match=error_match):
         stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
             receipt,

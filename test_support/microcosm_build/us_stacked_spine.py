@@ -1696,13 +1696,8 @@ def _run_real_late_executor_fixture(
                 )
                 allowed_rows = allowed_series.to_numpy(dtype=bool)
                 addition_rows = addition_series.to_numpy(dtype=bool)
-            elif spec.special_constraint == (
-                "weeks_requires_positive_unemployment_compensation"
-            ):
-                allowed_rows = live_recipient & pd.to_numeric(
-                    live_table["unemployment_compensation"],
-                    errors="raise",
-                ).gt(0.0).to_numpy(dtype=bool)
+            elif spec.special_constraint == "weeks_prefer_compensation":
+                allowed_rows = live_recipient.copy()
                 addition_rows = allowed_rows.copy()
             elif asked_from_15:
                 allowed_rows = live_recipient & live_table["age"].ge(15).to_numpy(
@@ -1735,12 +1730,6 @@ def _run_real_late_executor_fixture(
                         ],
                     }
                 )
-            elif spec.special_constraint == (
-                "weeks_requires_positive_unemployment_compensation"
-            ):
-                constraint["positive_unemployment_mutable_rows"] = scope[
-                    "allowed_carrier_rows"
-                ]
             elif asked_from_15:
                 constraint.update(
                     {
