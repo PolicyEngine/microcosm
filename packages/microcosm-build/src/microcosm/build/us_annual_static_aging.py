@@ -2391,13 +2391,13 @@ def build_annual_static_aging(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
     benefits = _benefit_columns(frame.person, mapping, local=local)
-    parts = _part_columns(frame.person, mapping)
+    part_to_whole = _part_columns(frame.person, mapping)
     excess_rows = {
         part: int((frame.person[part] > frame.person[whole]).sum())
-        for part, whole in parts.items()
+        for part, whole in part_to_whole.items()
     }
     independent = {
-        k: v for k, v in mapping.items() if k not in benefits and k not in parts
+        k: v for k, v in mapping.items() if k not in benefits and k not in part_to_whole
     }
     if benefits:
         path_name = mapping[benefits[0]]
@@ -2585,7 +2585,7 @@ def build_annual_static_aging(
                 projection = result.year(year)
                 year_weights = projection.weights.values
                 factors = dict(projection.factors)
-                for part, whole in parts.items():
+                for part, whole in part_to_whole.items():
                     factors[part] = factors[whole]
                 if benefits:
                     factor = _benefit_factor(
@@ -2600,7 +2600,7 @@ def build_annual_static_aging(
                     "year": year,
                     "base_year": base_year,
                     "column_series": mapping,
-                    "part_to_whole": parts,
+                    "part_to_whole": part_to_whole,
                     "base_rows_part_exceeds_whole": excess_rows,
                     "totals": totals,
                     "indices": indices,
