@@ -1,0 +1,23 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  cps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --quiet --python 3.13 "$RUNNER_TEMP/venv" && VIRTUAL_ENV="$RUNNER_TEMP/venv" uv pip install --quiet "pandas==2.3.3" "numpy==2.3.4"
+      - run: |
+          mkdir -p "$RUNNER_TEMP/cps" && cd "$RUNNER_TEMP/cps"
+          for y in 23 24 25 26; do
+            curl -sSfL --retry 3 -A "microcosm-research/1.0" -o cps.zip "https://www2.census.gov/programs-surveys/cps/datasets/20$y/march/asecpub${y}csv.zip"
+            sha256sum cps.zip && unzip -q -j cps.zip "pppub$y.csv" && rm cps.zip; sleep 1
+          done
+      - run: '"$RUNNER_TEMP/venv/bin/python" -B .github/us-read/large.py "$RUNNER_TEMP/cps" 23 24 25 26'
