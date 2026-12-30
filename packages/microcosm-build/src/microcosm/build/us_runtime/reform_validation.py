@@ -596,7 +596,9 @@ def federal_eitc_state_level_specs(
     The measured variable is the national federal ``eitc`` sliced to each
     state's households (``state`` field). Flat-match state EITCs inherit this
     geography mechanically, so the cross-check isolates federal-geography
-    error from state-rule error in the state-program suite.
+    error from state-rule error in the state-program suite. The build
+    calibrates each state's EITC to an earlier IRS count, so every row is in
+    sample.
     """
     return _baseline_level_specs_from_config(
         path or _federal_eitc_by_state_config_path(),
