@@ -32,6 +32,8 @@ from tools.build_be_transport_graph import (
     CREDIT_CONDITIONS,
     HAS_PROFIT,
     MAIN_WORK_FLAG,
+    RECEIPT,
+    SECONDARY,
     SELF_EMPLOYMENT_AMOUNTS,
     SELF_OFF,
     SELF_READERS,
@@ -548,11 +550,13 @@ SIGNED = {SELF_EMPLOYMENT, TAX, TAX_BEFORE, TAX_BEFORE_CREDIT}
 CENT = 0.01
 
 
-def corrections(values, person_ids, weights, under_18, *, internal=False):
+def corrections(values, person_ids, weights, under_18, may_owe_none, *, internal=False):
     """Old and new contributions and tax side by side, and who gets the credit.
 
-    ``values`` has one array per column. A person whose amounts don't fit together
-    is refused by id. ``internal`` withholds nothing.
+    ``values`` has one array per column. ``may_owe_none`` marks a secondary activity
+    and a pensioner: only they have a threshold below which nothing is due. Everybody
+    else owes at least the minimum. A person whose amounts don't fit together is
+    refused by id. ``internal`` withholds nothing.
     """
     old, new, costs = (
         values[name] for name in (CONTRIBUTION_BEFORE, SELF_EMPLOYED, COSTS)
@@ -574,6 +578,10 @@ def corrections(values, person_ids, weights, under_18, *, internal=False):
         (
             (new > 0) & (np.abs(costs - new) > CENT),
             "has contributions that differ from the solved costs",
+        ),
+        (
+            (new == 0) & ~may_owe_none,
+            "is self-employed as a main activity and owes no contributions",
         ),
     ):
         if wrong.any():
@@ -607,7 +615,8 @@ def corrections(values, person_ids, weights, under_18, *, internal=False):
         return figures
 
     def changed(one, other):
-        return np.abs(one - other) > CENT
+        # Every difference counts, because the totals hold it, however small.
+        return one != other
 
     # Who is behind each figure. The names that figures lacks are not shown, but a
     # subtraction gives them.
@@ -698,6 +707,11 @@ def work_income_totals(person, weights, *, state, internal=False):
         few = any(small(group) for group in groups)
         return WITHHELD if few and not internal else figure
 
+    flags = [RECEIPT, SECONDARY]
+    if missing := [name for name in flags if name not in person]:
+        raise ValueError(f"The person table has no {missing}.")
+    if person[flags].isna().any(axis=None):
+        raise ValueError(f"Somebody has no value for one of {flags}.")
     corrected = corrections(
         {
             column: held(column)
@@ -714,6 +728,7 @@ def work_income_totals(person, weights, *, state, internal=False):
         person["person_id"].to_numpy(),
         weights,
         under_18,
+        person[flags].to_numpy(dtype=bool).any(axis=1),
         # With the state "who" this only checks each person. Nothing of it is written.
         internal=everything,
     )

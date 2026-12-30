@@ -282,6 +282,8 @@ def person():
             report.CREDIT: [0.0, 0.0, 0.0],
             "partner_person_id": pd.array([2, 1, None], "Int64"),
             "legal_marital_status": ["married", "married", "never_married"],
+            builder.RECEIPT: False,
+            builder.SECONDARY: [True, False, False],
         }
     )
 
@@ -419,6 +421,8 @@ def corrected():
             report.TAX: [10_902.75, 2_088.72, 6_819.66],
             "partner_person_id": pd.array([None] * 3, "Int64"),
             "legal_marital_status": ["never_married"] * 3,
+            builder.RECEIPT: False,
+            builder.SECONDARY: [False, False, True],
         }
     )
 
@@ -455,6 +459,7 @@ def test_the_corrections_count_children_and_people_just_above_a_threshold(correc
     # 2,000 from a secondary activity: 410 before, nothing now, though the solver
     # found costs. The person is 17.
     corrected.loc[1, "age"] = 17
+    corrected.loc[1, builder.SECONDARY] = True
     for name, amount in {
         report.CONTRIBUTION_BEFORE: 410.0,
         report.SELF_EMPLOYED: 0.0,
@@ -487,6 +492,7 @@ def _just_above(table, row):
     """The person's secondary activity is charged 410 before and nothing now."""
     table.loc[row, [report.CONTRIBUTION_BEFORE, report.SELF_EMPLOYED]] = [410.0, 0.0]
     table.loc[row, report.COSTS] = 118.24
+    table.loc[row, builder.SECONDARY] = True
 
 
 @pytest.mark.parametrize(
@@ -593,6 +599,43 @@ def test_a_small_change_cannot_be_worked_out(corrected, people, withheld, age):
     assert _held(value["income_tax"]) == linked
     assert _held(value["under_18"]) == ({"before"} if withheld and age == 17 else set())
     assert totals["self_employed_contributions"] == pytest.approx(2_000 * 2 * 3_486.82)
+
+
+def test_a_change_of_less_than_a_cent_is_a_change(corrected):
+    """One person's EUR 0.008 would stand in the difference, and lead to them."""
+    minimum = [report.CONTRIBUTION_BEFORE, report.SELF_EMPLOYED, report.COSTS]
+    corrected.loc[[0, 1], minimum] = 3_486.82
+    corrected.loc[1, report.CONTRIBUTION_BEFORE] = 3_486.828
+    value = _crowd(corrected, 2_000, 1, 2_000)["self_employment_corrections"]
+    assert _held(value["contributions"]) == {"before", "difference"}
+    value = _crowd(corrected, 2_000, 1_000, 2_000)["self_employment_corrections"]
+    assert _held(value["contributions"]) == set()
+
+
+@pytest.mark.parametrize("flag", [None, "RECEIPT", "SECONDARY"])
+def test_only_a_pensioner_or_a_second_activity_may_owe_nothing(corrected, flag):
+    corrected.loc[1, report.SELF_EMPLOYED] = 0.0
+    if flag:
+        corrected.loc[1, getattr(builder, flag)] = True
+        _crowd(corrected, 1, 1, 1, internal=True)
+        return
+    with pytest.raises(ValueError, match="Person 2 is self-employed as a main"):
+        _crowd(corrected, 1, 1, 1, internal=True)
+    # Also when nobody solved any costs.
+    corrected.loc[1, report.COSTS] = 0.0
+    with pytest.raises(ValueError, match="Person 2 is self-employed as a main"):
+        _crowd(corrected, 1, 1, 1, internal=True)
+
+
+@pytest.mark.parametrize("flag", ["RECEIPT", "SECONDARY"])
+def test_the_report_needs_both_flags(corrected, flag):
+    name = getattr(builder, flag)
+    corrected[name] = corrected[name].astype("boolean")
+    corrected.loc[0, name] = pd.NA
+    with pytest.raises(ValueError, match="Somebody has no value"):
+        _crowd(corrected, 1, 1, 1, internal=True)
+    with pytest.raises(ValueError, match="The person table has no"):
+        _crowd(corrected.drop(columns=name), 1, 1, 1, internal=True)
 
 
 @pytest.mark.parametrize(
@@ -1093,6 +1136,8 @@ def who_table():
             "source_household_id": ((ids - 1) // 3).astype(str),
             "partner_person_id": pd.array(partner, "Int64"),
             "legal_marital_status": "married",
+            builder.RECEIPT: False,
+            builder.SECONDARY: True,
         }
     ).assign(
         partner_person_id=lambda table: table["partner_person_id"].mask(
@@ -1342,6 +1387,8 @@ def test_the_state_is_told_and_never_guessed(who_table, person):
 
 def test_a_build_without_the_step_may_have_no_self_employment(person):
     """Zero for everybody is a possible answer, and says nothing about the state."""
+    # The graph calls nobody without a profit self-employed as a main activity.
+    person[builder.SECONDARY] = True
     for name in (
         report.SELF_EMPLOYMENT,
         report.SELF_EMPLOYED,
