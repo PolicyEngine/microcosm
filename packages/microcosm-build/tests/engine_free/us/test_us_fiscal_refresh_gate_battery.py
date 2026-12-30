@@ -1806,3 +1806,193 @@ def test_a_place_keeps_what_its_gate_returned(tmp_path, monkeypatch, release) ->
         ),
     )
     assert (kept.value, kept.returned) == (receipt, True)
+
+
+def _stub_dry_run_inputs(monkeypatch, release, pool):
+    """Enter through the pooled H5 path with no feed, donors or engine."""
+    from unittest.mock import Mock
+
+    def stub(name, value=None):
+        replacement = Mock(return_value=value)
+        monkeypatch.setattr(release, name, replacement)
+        return replacement
+
+    stub("start_local_telemetry_emitter_service", Mock())
+    stub("_BuildProgress")
+    stub("_git_dirty", False)
+    stub("_git_output", "a" * 40)
+    authenticated = SimpleNamespace(
+        path=Path("pool.h5"),
+        publication_run_id="synthetic",
+        verified_digest=lambda **kw: "b" * 64,
+    )
+    stub("_load_base_pool_if_identified", (pool, {}, authenticated))
+    stub("_person_population", 1)
+    stub("load_ledger_consumer_artifact", Mock(facts=()))
+    registry = release.TargetRegistry((), country="us")
+    compile_targets = stub("compile_us_fiscal_target_registry", registry)
+    stub("apply_us_medicaid_enrollment_substitutions", (registry, ()))
+    stub("_ssi_take_up_band_targets_from_registry", {"under_18": 1})
+    stub("_se_health_columns", {})
+    stub("_package_or_workspace_version", "test")
+    stub("_staged_frame_sha256", "c" * 64)
+    stub("_ssi_take_up_assignment_digest", "d" * 64)
+    for name in (
+        "require_se_health_draw",
+        "_refuse_base_without_snap_fill_inputs",
+        "_assert_cd_vintage_support_matches",
+        "_read_base_location_attributes",
+        "assert_validation_leaf_registry_current",
+        "assert_release_input_coverage_manifest_current",
+        "assert_take_up_contract_current",
+        "assert_take_up_treatments_consistent",
+        "_check_us_ledger_feed_row_contracts",
+        "require_national_pension_deduction",
+        "require_complete_us_s1501_attainment_cells",
+        "us_fiscal_target_exclusion_receipt",
+        "assert_target_parity_manifest_current",
+        "_target_compilation_pooling",
+        "_input_run_pooling",
+        "us_ssi_take_up_reporter_source_ids",
+        "fetch_scf_2022_summary_extract",
+        "require_pinned_scf_2022_summary_extract",
+        "fetch_sipp_2023_financial_asset_donor",
+        "read_sipp_december_person_rows",
+        "_snap_fill_asset_propensity",
+        "load_scf_2022_financial_asset_donor",
+        "build_sipp_2023_financial_asset_donor",
+        "_scf_wealth_gate_record",
+        "build_sipp_2023_ssi_disability_donor",
+        "build_sipp_2023_head_start_donor",
+        "build_sipp_2023_child_disability_donor",
+        "_child_ssi_probe_amounts",
+        "_ssi_person_uncapped_amount",
+        "_ssi_assignment_priors_from_diagnostics",
+        "ssi_take_up_prior_basis_from_diagnostics",
+        "fetch_scf_2022_full_extract",
+        "load_scf_2022_auto_loan_donor",
+        "build_sipp_2023_vehicle_donor",
+        "reference_person_rule_attributes",
+        "build_sipp_2023_voluntary_filing_donor",
+        "fetch_sipp_2023_tip_donor",
+        "load_sipp_2023_tip_donor",
+        "fetch_org_2024_donor",
+        "load_org_2024_donor",
+        "_check_se_health_columns",
+        "PolicyEngineUSEngine",
+        "_spm_composition_report",
+    ):
+        stub(name)
+    return compile_targets
+
+
+def _pass_frames_through_unrelated_stages(monkeypatch, release):
+    # Always forward the incoming frame so a lost stage result stays lost.
+    for name in (
+        "with_us_snap_take_up_inputs",
+        "with_us_snap_discretionary_exemption_inputs",
+        "with_us_scf_wealth_inputs",
+        "with_us_ssi_disability_criteria",
+        "with_us_sipp_head_start_input",
+        "with_us_scf_auto_loan_inputs",
+        "with_us_sipp_vehicle_inputs",
+        "with_us_voluntary_filing_input",
+        "with_us_sipp_tip_inputs",
+        "with_us_org_wages_inputs",
+        "_with_aca_marketplace_source_outputs",
+        "with_us_other_health_insurance_inputs",
+    ):
+        monkeypatch.setattr(release, name, lambda frame, *a, **kw: frame)
+    for name in (
+        "_with_social_security_component_value_repair",
+        "_with_non_sch_d_cgd_value_repair",
+        "with_us_ssdi_medicare_months",
+        "with_us_se_health_inputs",
+        "_with_medicaid_take_up_outputs",
+        "_with_snap_state_take_up_outputs",
+    ):
+        monkeypatch.setattr(release, name, lambda frame, *a, **kw: (frame, {}))
+    monkeypatch.setattr(
+        release,
+        "join_acs_release_predictors",
+        lambda frame, **kw: SimpleNamespace(frame=frame, receipt={}),
+    )
+    reference = {"eligible_under_18": 1, "reporter_floor": 0}
+    band = {
+        "age_band": "under_18",
+        "candidate_capacity": 1,
+        "reporter_candidate_floor": 0,
+        "assignment_prior": 1,
+    }
+    monkeypatch.setattr(
+        release,
+        "with_us_child_disability",
+        lambda frame, **kw: (frame, {"reference": reference}),
+    )
+    monkeypatch.setattr(
+        release,
+        "with_us_ssi_take_up",
+        lambda frame, **kw: (frame, {"age_bands": [band]}),
+    )
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_main_dry_run_grades_the_attainment_frame(
+    tmp_path, monkeypatch, release, enabled
+) -> None:
+    from unittest.mock import Mock
+
+    def frame(person):
+        tables = {"person": person, "household": pd.DataFrame({"household_id": [1]})}
+        return SimpleNamespace(table=tables.__getitem__, n=lambda key: len(tables[key]))
+
+    person = pd.DataFrame({"source_year": [2024]})
+    pool = frame(person)
+    joined = frame(person.assign(**{release.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: [1]}))
+    stand_in_gates(monkeypatch, NATIONAL_PART, release)
+    compile_targets = _stub_dry_run_inputs(monkeypatch, release, pool)
+    _pass_frames_through_unrelated_stages(monkeypatch, release)
+    stage = Mock(wraps=release._cps_educational_attainment_stage_if_requested)
+    monkeypatch.setattr(
+        release, "_cps_educational_attainment_stage_if_requested", stage
+    )
+    load = Mock(return_value=object())
+    join = Mock(return_value=(joined, {}))
+    grade = Mock(return_value=())
+    monkeypatch.setattr(release, "load_asec_attainment_sources", load)
+    monkeypatch.setattr(release, "with_us_cps_educational_attainment", join)
+    monkeypatch.setattr(release, "_release_dry_run_checks", grade)
+    args = _dry_args(tmp_path)
+    argv = [
+        "--out",
+        str(args.out),
+        "--ledger-facts",
+        str(tmp_path / "facts"),
+        "--base-h5",
+        str(tmp_path / "pool.h5"),
+        "--dry-run-gates-report",
+        str(args.dry_run_gates_report),
+    ]
+    if enabled:
+        argv.append("--cps-educational-attainment")
+
+    assert release._main(argv) == 0
+    assert compile_targets.call_args.kwargs["attainment_targets"] is enabled
+    stage.assert_called_once()
+    assert stage.call_args.args[0] is pool
+    assert stage.call_args.kwargs["receipt_path"] is None
+    grade.assert_called_once()
+    assert grade.call_args.kwargs["base_frame"] is (joined if enabled else pool)
+    assert json.loads(args.dry_run_gates_report.read_text())["exit_code"] == 0
+    row = _outcomes(_results(release, args))[_ATTAINMENT]
+    if enabled:
+        load.assert_called_once()
+        assert list(load.call_args.args[0]) == [2024]
+        join.assert_called_once_with(pool, sources=load.return_value)
+        assert row["status"] == "passed"
+    else:
+        load.assert_not_called()
+        join.assert_not_called()
+        assert row["status"] == "not_applicable"
+        assert "--cps-educational-attainment" in row["reason"]
+    assert not args.out.exists()
