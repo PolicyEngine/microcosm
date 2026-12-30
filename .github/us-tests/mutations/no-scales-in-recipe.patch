@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: a build with the scales names them in its recipe
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -15419,7 +15419,7 @@
+             refresh_recipe["release"] += f" --target-loss-cap {cap!r}"
+     income = (recorded_settings.get("target_loss") or {}).get("net_income_scale")
+     if income is not None:
+-        refresh_recipe["release"] += f" --net-income-scale-rows {income['rows']}"
++        pass
+         if income["cap"] is not None:
+             refresh_recipe["release"] += f" --net-income-scale-cap {income['cap']!r}"
+     if (recorded_settings.get("target_loss") or {}).get("rule") is not None:
