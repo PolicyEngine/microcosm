@@ -216,6 +216,8 @@ from microcosm.build.us_runtime import (
     build_sipp_2023_voluntary_filing_donor,
     compile_us_fiscal_target_registry,
     default_congressional_district_vintage_crosswalk_path,
+    dependent_filing,
+    dependent_returns,
     fetch_asec_2023_weeks_unemployed_source,
     fetch_org_2024_donor,
     fetch_scf_2022_full_extract,
@@ -971,6 +973,8 @@ REFORM_VECTOR_CACHE_CONTEXT_KEYS: tuple[str, ...] = (
     # materialized baseline. Bind them to the complete target-frame identity
     # so pre-#557 release-refitted surfaces cannot mix with preserved surfaces.
     "target_frame_materializer_identity_sha256",
+    "separate_dependent_returns",
+    "dependent_voluntary_filing_share",
 )
 # The layout of the target cache file. 1: the target frame's tables, one
 # dataset per column. 2: nullable booleans as bool values plus an explicit
@@ -2223,7 +2227,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             help=f"Dry run only: {meaning} (default {default}).",
         )
     host_resources.add_resource_arguments(parser)
+    dependent_filing.add_arguments(parser)
     args = parser.parse_args(argv)
+    dependent_filing.validate(args, parser)
     _configure_sample_build(parser, args)
     margin_overrides = {
         flag: getattr(args, flag.removeprefix("--").replace("-", "_"))
@@ -3981,8 +3987,10 @@ def _target_frame_checkpoint_identity(
     staged_frame_sha256: str,
     selection_mass_protections: tuple[str, ...] = (),
     ssi_take_up_prior_weight_basis_sha256: object = None,
+    dependent_voluntary_filing_share: float | None = None,
 ) -> dict[str, object]:
     identity: dict[str, object] = {
+        **dependent_filing.settings(dependent_voluntary_filing_share),
         "schema_version": TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION,
         "materializer_version": TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
         # Invalidate any v14 development checkpoint predating PTC-only filers.
@@ -4222,6 +4230,7 @@ def _read_target_frame_checkpoint(
     _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
+        **dependent_filing.settings(identity.get("dependent_voluntary_filing_share")),
         "target_frame_checkpoint": {
             "enabled": True,
             "status": "hit",
@@ -4709,7 +4718,7 @@ def _write_release_location_attributes(
 def _write_release_reference_person_rules(
     dataset_path: Path, rules: Mapping[str, str]
 ) -> None:
-    """Record on the release H5 which rule made its debt and vehicle draws."""
+    """Record the release's debt, vehicle and dependent filing rules."""
 
     if not rules:
         return
@@ -10893,6 +10902,11 @@ def _load_or_materialize_target_frame(
         _materialize_target_frame_and_rows(
             base_frame,
             target_specs,
+            **dependent_filing.options(
+                (target_frame_checkpoint_identity or {}).get(
+                    "dependent_voluntary_filing_share"
+                )
+            ),
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             target_materialization_cache_dir=target_materialization_cache_dir,
             target_materialization_cache_context=target_materialization_cache_context,
@@ -10952,6 +10966,10 @@ def _base_simulation_household_columns(
     soi_population: str = "filers",
     simulation,
     system,
+    dependent_voluntary_filing_share: float | None = None,
+    dependent_year: int = PERIOD,
+    simulate_dependents=_input_batch_engine,
+    dependent_batch: tuple[int, int] | None = None,
 ) -> dict[str, np.ndarray]:
     """Household target columns that one base simulation materializes.
 
@@ -11280,6 +11298,120 @@ def _base_simulation_household_columns(
             ),
         )
 
+    if not soi_specs:
+        return columns
+    moving = [
+        spec
+        for spec in soi_specs
+        if dependent_voluntary_filing_share is not None
+        and spec.metadata.get("source_variable", spec.metadata["variable"])
+        in dependent_returns.RETURN_SOURCES
+    ]
+    sources = {
+        spec.metadata.get("source_variable", spec.metadata["variable"])
+        for spec in moving
+    }
+    if moving:
+        variable_cache.update(
+            dependent_returns.components(
+                frame,
+                simulation,
+                sources,
+                dependent_year,
+                dependent_returns.head_or_spouse(frame),
+            )
+        )
+    columns.update(
+        _soi_household_columns(
+            soi_specs,
+            variable_cache,
+            tax_unit_positions,
+            n_households,
+            soi_population_mask,
+            agi_tax_unit,
+            income_tax_tax_unit,
+            taxable_income_tax_unit,
+            filing_status,
+            eitc_child_count,
+            tax_unit_itemizes,
+            tax_unit_state_fips,
+            tax_unit_congressional_district_geoid,
+        )
+    )
+    if not moving:
+        return columns
+    with ExitStack() as engines:
+
+        def simulate(singles):
+            batch, batches = dependent_batch or (1, 1)
+            return engines.enter_context(
+                checked_batch_engine(
+                    simulate_dependents(singles),
+                    refuse_population_aggregates=dependent_batch is not None,
+                    batch=batch,
+                    batches=batches,
+                    work=TARGET_MATERIALIZATION_PASS,
+                    remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
+                )
+            )
+
+        extra = dependent_returns.own_returns(
+            frame,
+            simulation,
+            dependent_year,
+            dependent_voluntary_filing_share,
+            simulate,
+        )
+        if extra is None:
+            return columns
+        singles, own, units, filers = extra
+        positions = _tax_unit_to_household_positions(singles)[units]
+
+        def read(name):
+            return _calculate_array(own, name, period=dependent_year)[units]
+
+        values = dependent_returns.components(
+            singles, own, sources | {"eitc"}, dependent_year
+        )
+        additions = _soi_household_columns(
+            moving,
+            {name: value[units] for name, value in values.items()},
+            positions,
+            n_households,
+            filers,
+            read("adjusted_gross_income"),
+            read("income_tax"),
+            read("taxable_income"),
+            _filing_status_names(read("filing_status")),
+            read("eitc_child_count"),
+            np.zeros(len(filers), dtype=bool),
+            household["state_fips"].to_numpy()[positions],
+            household_congressional_district_geoid[positions]
+            if needs_congressional_district_mask
+            else None,
+        )
+        for measure, addition in additions.items():
+            columns[measure] += addition
+    return columns
+
+
+def _soi_household_columns(
+    soi_specs,
+    variable_cache,
+    tax_unit_positions,
+    n_households,
+    soi_population_mask,
+    agi_tax_unit,
+    income_tax_tax_unit,
+    taxable_income_tax_unit,
+    filing_status,
+    eitc_child_count,
+    tax_unit_itemizes,
+    tax_unit_state_fips,
+    tax_unit_congressional_district_geoid,
+):
+    """Apply all row tests to returns before collapsing to households."""
+    columns = {}
     for spec in soi_specs:
         if _unsupported_soi_ledger_filters(spec.metadata):
             continue
@@ -11413,6 +11545,7 @@ def _materialize_base_simulation_rows(
     target_specs: tuple,
     *,
     soi_population: str = "filers",
+    dependent_voluntary_filing_share: float | None = None,
     system,
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
@@ -11486,6 +11619,7 @@ def _materialize_base_simulation_rows(
                 batch_frame,
                 target_specs,
                 soi_population=soi_population,
+                dependent_voluntary_filing_share=dependent_voluntary_filing_share,
                 system=system,
                 microsimulation_cls=microsimulation_cls,
                 batch=batch,
@@ -11570,6 +11704,7 @@ def _base_batch_household_columns(
     target_specs: tuple[TargetSpec, ...],
     *,
     soi_population: str = "filers",
+    dependent_voluntary_filing_share: float | None = None,
     system,
     microsimulation_cls,
     batch: int,
@@ -11595,12 +11730,20 @@ def _base_batch_household_columns(
             if refuse_population_aggregates
             else nullcontext()
         ):
+            options = dependent_filing.options(dependent_voluntary_filing_share)
+            if options:
+                options["simulate_dependents"] = partial(
+                    _input_batch_engine, microsimulation_cls=microsimulation_cls
+                )
+                if refuse_population_aggregates:
+                    options["dependent_batch"] = (batch, batches)
             batch_columns = _base_simulation_household_columns(
                 batch_frame,
                 target_specs,
                 soi_population=soi_population,
                 simulation=batch_simulation,
                 system=system,
+                **options,
             )
             if refuse_population_aggregates:
                 # Before the release below drops the engine's holders.
@@ -11848,6 +11991,7 @@ class _TargetCompilationWorker:
         self,
         batch_files: Sequence[tuple[str, str]],
         target_specs: tuple[TargetSpec, ...],
+        dependent_voluntary_filing_share: float | None = None,
     ) -> None:
         from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
@@ -11857,6 +12001,7 @@ class _TargetCompilationWorker:
             writer=_TARGET_COMPILATION_BATCH_FILE_WRITER,
         )
         self._target_specs = tuple(target_specs)
+        self._dependent_share = dependent_voluntary_filing_share
         self._system = CountryTaxBenefitSystem()
         self._microsimulation_cls = Microsimulation
         self._reform: tuple[str, str] | None = None
@@ -11905,6 +12050,7 @@ class _TargetCompilationWorker:
                 values = _base_batch_household_columns(
                     batch_frame,
                     self._target_specs,
+                    dependent_voluntary_filing_share=self._dependent_share,
                     system=self._system,
                     microsimulation_cls=self._microsimulation_cls,
                     batch=batch + 1,
@@ -12018,6 +12164,7 @@ def _compile_targets_in_pool(
     base_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
+    dependent_voluntary_filing_share: float | None = None,
     pooling: _TargetCompilationPooling,
     plan: PooledStagePlan,
     maximum_microsim_batch_size: int | None,
@@ -12108,6 +12255,7 @@ def _compile_targets_in_pool(
                 "_TargetCompilationWorker",
                 files.files,
                 tuple(target_specs),
+                dependent_voluntary_filing_share,
             ),
             describe_unit=_describe_target_compilation_unit,
             report_hold=partial(_print_pool_hold, "Target compilation"),
@@ -12289,6 +12437,7 @@ def _materialize_target_frame_and_rows(
     target_specs: tuple,
     *,
     soi_population: str = "filers",
+    dependent_voluntary_filing_share: float | None = None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_materialization_cache_dir: Path | None = None,
     target_materialization_cache_context: Mapping[str, object] | None = None,
@@ -12320,6 +12469,12 @@ def _materialize_target_frame_and_rows(
     report. The frame, the rows, the registry and the rest of the record are
     the same either way.
     """
+    if soi_population.startswith(dependent_filing.PREFIX):
+        dependent_voluntary_filing_share = float(
+            soi_population.removeprefix(dependent_filing.PREFIX)
+        )
+        soi_population = "filers"
+    filing_settings = dependent_filing.settings(dependent_voluntary_filing_share)
     # Scorers partition their own work. The release compilation pool always
     # uses the filing population, including its serial fallback.
     if target_compilation_workers is not None and soi_population != "filers":
@@ -12379,6 +12534,11 @@ def _materialize_target_frame_and_rows(
     target_rows = TargetRowAssembler(
         base_frame.table("household")["household_id"].to_numpy()
     )
+    if filing_settings and target_materialization_cache_context is not None:
+        target_materialization_cache_context = {
+            **target_materialization_cache_context,
+            **filing_settings,
+        }
     cache = _ReformIncomeTaxCache(
         target_materialization_cache_dir,
         target_materialization_cache_context,
@@ -12389,6 +12549,7 @@ def _materialize_target_frame_and_rows(
             base_frame,
             target_specs,
             soi_population=soi_population,
+            dependent_voluntary_filing_share=dependent_voluntary_filing_share,
             requested_reforms=requested_reforms,
             cache=cache,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -12424,6 +12585,7 @@ def _materialize_target_frame_and_rows(
             base_frame,
             target_specs,
             pooling=target_compilation_workers,
+            dependent_voluntary_filing_share=dependent_voluntary_filing_share,
             plan=plan,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             refuse_population_aggregates=refuse_population_aggregates,
@@ -12467,6 +12629,7 @@ def _materialize_target_frame_and_rows(
     _refuse_targets_filtered_by_stored_rows(registry, rows)
     compilation = {
         **compilation,
+        **filing_settings,
         "target_materialization_cache": cache.stats,
         "target_materialization_population_aggregate_guard": {
             "armed": base_simulation_batching["population_aggregate_guard_armed"],
@@ -12497,6 +12660,7 @@ def _compile_targets_here(
     target_specs: tuple[TargetSpec, ...],
     *,
     soi_population: str = "filers",
+    dependent_voluntary_filing_share: float | None = None,
     requested_reforms: tuple[SimpleTaxExpenditureReform, ...],
     cache: _ReformIncomeTaxCache,
     maximum_microsim_batch_size: int | None,
@@ -12518,6 +12682,7 @@ def _compile_targets_here(
         base_frame,
         target_specs,
         soi_population=soi_population,
+        dependent_voluntary_filing_share=dependent_voluntary_filing_share,
         system=system,
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
@@ -15743,6 +15908,7 @@ def _assert_export_matches_calibration(
     result,
     target_specs: tuple,
     *,
+    dependent_voluntary_filing_share: float | None = None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     target_compilation_workers: _TargetCompilationPooling | None = None,
 ) -> None:
@@ -15750,6 +15916,7 @@ def _assert_export_matches_calibration(
         _materialize_target_frame_and_rows(
             _load_frame(dataset_path),
             target_specs,
+            dependent_voluntary_filing_share=dependent_voluntary_filing_share,
             maximum_microsim_batch_size=maximum_microsim_batch_size,
             target_compilation_workers=target_compilation_workers,
         )
@@ -19578,7 +19745,23 @@ def _us_build_record(
             role: {"path": relative(path), "sha256": _sha256(path)}
             for role, path in files.items()
         },
-        "settings": {name: getattr(args, name) for name in US_BUILD_RECORD_SETTINGS},
+        "settings": {
+            **{name: getattr(args, name) for name in US_BUILD_RECORD_SETTINGS},
+            **dependent_filing.settings(
+                getattr(args, "dependent_voluntary_filing_share", None)
+            ),
+        },
+        **(
+            {
+                "dependent_return_recipe": [
+                    "--separate-dependent-returns",
+                    "--dependent-voluntary-filing-share",
+                    str(args.dependent_voluntary_filing_share),
+                ]
+            }
+            if getattr(args, "dependent_voluntary_filing_share", None) is not None
+            else {}
+        ),
         "ledger_facts_path": ledger_facts_path,
         "terminal_gate_failures": list(terminal_gate_failures),
         # The ones the written H5 failed in its own checks, which no tier
@@ -23993,6 +24176,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # so a checkpoint hit proves the same staged inputs, not only the same base.
     staged_frame_sha256 = _staged_frame_sha256(base_frame)
     target_frame_checkpoint_identity = _target_frame_checkpoint_identity(
+        dependent_voluntary_filing_share=args.dependent_voluntary_filing_share,
         base_dataset_sha256=base_dataset_sha256,
         policyengine_us_version=policyengine_us_version,
         seed=args.seed,
@@ -25438,6 +25622,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # base's household-location rule onto it (root attributes only; no
     # column moves, so the stored-input verdict above still holds).
     _write_release_location_attributes(dataset_path, base_location_attributes)
+    if args.separate_dependent_returns:
+        reference_person_rules = {
+            **reference_person_rules,
+            **dependent_filing.h5_attributes(args.dependent_voluntary_filing_share),
+        }
     _write_release_reference_person_rules(dataset_path, reference_person_rules)
     # The build ends here (microcosm#1585 item 11, PR 4a). The optional export
     # audit and the calibration NPZ read the calibration result, which only
@@ -25455,6 +25644,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 dataset_path,
                 result,
                 _sample_audited_target_specs(target_specs, sample_state_targets),
+                **dependent_filing.options(args.dependent_voluntary_filing_share),
                 maximum_microsim_batch_size=args.maximum_microsim_batch_size,
                 target_compilation_workers=export_audit_pooling,
             )
@@ -25969,6 +26159,9 @@ def _head_to_head_command(
         "--out-prefix",
         str(out_prefix),
     ]
+    share = record.settings.get("dependent_voluntary_filing_share")
+    if share is not None:
+        command += ["--soi-population", dependent_filing.population(share)]
     if post_export_pooling is None:
         return command
     options = _comparison_worker_options(post_export_pooling)
@@ -26052,7 +26245,9 @@ def _score_against_comparison_build(
         ),
         "age_targets": comparison.age_targets,
         "allow_unaged_dollar_targets": comparison.allow_unaged_dollar_targets,
-        "soi_population": "filers",
+        "soi_population": dependent_filing.population(
+            record.settings.get("dependent_voluntary_filing_share")
+        ),
         "microcosm_commit": certification.commit,
     }
     kept = record.release_root / US_CERTIFICATION_COMPARISON_DIRECTORY

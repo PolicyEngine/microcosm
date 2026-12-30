@@ -225,6 +225,7 @@ from microcosm.build.stage_resource_use import (
     StageResourceFile,
     stage_resource_use_block,
 )
+from microcosm.build.us_runtime import dependent_filing
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -2682,16 +2683,64 @@ def _needs_county_soi_support(args, geographies) -> bool:
     )
 
 
-def _soi_filed_agi(simulation, period: int) -> tuple[np.ndarray, np.ndarray]:
-    """Each tax unit's ID and its AGI where it files a return, 0 where it does
-    not, as the state SOI row masks it."""
+def _soi_filed_agi(
+    simulation,
+    period: int,
+    *,
+    frame=None,
+    dependent_voluntary_filing_share=None,
+    batch=1,
+    batches=1,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Filed AGI by original tax unit, masking each return separately."""
 
     tax_unit_ids = np.asarray(simulation.calculate("tax_unit_id", period))
     filers = np.asarray(simulation.calculate(SOI_FILER_VARIABLE, period), dtype=bool)
     agi = np.asarray(
         simulation.calculate("adjusted_gross_income", period), dtype=np.float64
     )
-    return tax_unit_ids, agi * filers
+    filed = agi * filers
+    if dependent_voluntary_filing_share is not None:
+        import build_us_fiscal_refresh_release as fiscal
+        from policyengine_us import Microsimulation
+
+        from microcosm.build.us_runtime.dependent_returns import own_returns
+
+        with ExitStack() as engines:
+
+            def simulate(singles):
+                dataset = fiscal._dataset_from_frame(
+                    singles, assert_no_formula_owned_columns=False, period_only=True
+                )
+                return engines.enter_context(
+                    checked_batch_engine(
+                        Microsimulation(dataset=dataset),
+                        refuse_population_aggregates=True,
+                        batch=batch,
+                        batches=batches,
+                        work="county SOI dependent AGI",
+                        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+                    )
+                )
+
+            returns = own_returns(
+                frame, simulation, period, dependent_voluntary_filing_share, simulate
+            )
+            if returns is not None:
+                singles, own, rows, files = returns
+                amounts = np.asarray(
+                    own.calculate("adjusted_gross_income", period), dtype=np.float64
+                )[rows]
+                # Separate units follow the original units in person order.
+                # Restore the staging IDs only after applying each filing mask.
+                separate = singles.person.person_tax_unit_id.to_numpy() > len(filed)
+                parents = pd.Index(tax_unit_ids).get_indexer(
+                    frame.person.person_tax_unit_id.to_numpy()[separate]
+                )
+                if (parents < 0).any():
+                    raise RuntimeError("Dependent references an absent tax unit.")
+                np.add.at(filed, parents, amounts * files)
+    return tax_unit_ids, filed
 
 
 def _household_soi_agi(
@@ -2713,14 +2762,29 @@ def _household_soi_agi(
     )
 
 
-def _soi_agi_by_household(frame, simulation, period: int) -> np.ndarray:
+def _soi_agi_by_household(
+    frame, simulation, period: int, *, dependent_voluntary_filing_share=None
+) -> np.ndarray:
     """Mask each tax unit before the same household sum as the state SOI row."""
 
-    return _household_soi_agi(frame, *_soi_filed_agi(simulation, period))
+    return _household_soi_agi(
+        frame,
+        *_soi_filed_agi(
+            simulation,
+            period,
+            frame=frame,
+            dependent_voluntary_filing_share=dependent_voluntary_filing_share,
+        ),
+    )
 
 
 def _soi_agi_batch(
-    part, *, period: int, batch: int, batches: int
+    part,
+    *,
+    period: int,
+    batch: int,
+    batches: int,
+    dependent_voluntary_filing_share=None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One household batch of the county AGI pass on policyengine-us.
 
@@ -2747,7 +2811,14 @@ def _soi_agi_batch(
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
         household_ids = np.asarray(simulation.calculate("household_id", period))
-        tax_unit_ids, filed_agi = _soi_filed_agi(simulation, period)
+        tax_unit_ids, filed_agi = _soi_filed_agi(
+            simulation,
+            period,
+            frame=part,
+            dependent_voluntary_filing_share=dependent_voluntary_filing_share,
+            batch=batch,
+            batches=batches,
+        )
     return household_ids, tax_unit_ids, filed_agi
 
 
@@ -2761,6 +2832,7 @@ def _household_agi(
     batch: int = county_surface.DEFAULT_MATERIALIZE_BATCH,
     period: int = PERIOD,
     summary: dict | None = None,
+    dependent_voluntary_filing_share: float | None = None,
 ) -> np.ndarray:
     """Each household's AGI as the state SOI AGI row stores it, before the
     engine pass (microcosm#1661).
@@ -2808,7 +2880,12 @@ def _household_agi(
 
     started = time.time()
     agi = _chunked_soi_agi(
-        frame, period=period, hh_chunk=hh_chunk, batch=batch, prepare_chunk=prepare
+        frame,
+        period=period,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        prepare_chunk=prepare,
+        dependent_voluntary_filing_share=dependent_voluntary_filing_share,
     )
     log(
         f"household AGI for county SOI support: {len(agi)} households, "
@@ -2818,7 +2895,15 @@ def _household_agi(
     return agi
 
 
-def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
+def _chunked_soi_agi(
+    frame,
+    *,
+    period,
+    hh_chunk,
+    batch,
+    prepare_chunk=None,
+    dependent_voluntary_filing_share=None,
+):
     """Run bounded simulations for R2 or the pre-check's already filled frame.
 
     Each batch runs in :func:`_soi_agi_batch`; this checks that the engine
@@ -2826,6 +2911,9 @@ def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
     summing each tax unit's filed AGI into its household.
     """
 
+    options = {}
+    if dependent_voluntary_filing_share is not None:
+        options["dependent_voluntary_filing_share"] = dependent_voluntary_filing_share
     if min(hh_chunk, batch) <= 0:
         raise ValueError("--hh-chunk and --batch must be positive for county SOI AGI.")
     household_ids = frame.table("household")["household_id"].to_numpy()
@@ -2858,7 +2946,7 @@ def _chunked_soi_agi(frame, *, period, hh_chunk, batch, prepare_chunk=None):
                 else select_households_by_position(chunk, rows)
             )
             batch_household_ids, tax_unit_ids, filed_agi = _soi_agi_batch(
-                part, period=period, batch=number, batches=len(batches)
+                part, period=period, batch=number, batches=len(batches), **options
             )
             if not np.array_equal(batch_household_ids, household_ids[low + rows]):
                 raise RuntimeError(
@@ -2972,6 +3060,7 @@ def _materialize_chunk(
     plan,
     chunk,
     *,
+    dependent_voluntary_filing_share: float | None = None,
     batch: int,
     refuse_population_aggregates,
     expected_compiled_names=None,
@@ -3020,6 +3109,7 @@ def _materialize_chunk(
         plan.engine_specs + check_specs,
         maximum_microsim_batch_size=batch,
         refuse_population_aggregates=refuse_population_aggregates,
+        **dependent_filing.options(dependent_voluntary_filing_share),
     )
     compiled = {spec.name for spec in compiled_registry.specs}
     compiled_names = frozenset(compiled - {spec.name for spec in check_specs})
@@ -3206,6 +3296,7 @@ class _MaterializeChunks:
         fills_manifest_path: Path | None,
         period: int,
         plan: cd_surface.DistrictSplitPlan,
+        dependent_voluntary_filing_share: float | None = None,
         specs: Sequence[TargetSpec],
         hh_chunk: int,
         batch: int,
@@ -3225,6 +3316,7 @@ class _MaterializeChunks:
         self._period = period
         self._plan = plan
         self._specs = specs
+        self._dependent_share = dependent_voluntary_filing_share
         self._hh_chunk = hh_chunk
         self._batch = batch
         self._workers = workers
@@ -3386,6 +3478,7 @@ class _MaterializeChunks:
             None,
             self._fills,
             self._engine_version,
+            self._dependent_share,
         )
         assembly = _ChunkAssembly(self._plan, len(self._household_ids), self._n_chunks)
         for chunk_index in range(len(self._files)):
@@ -3451,6 +3544,7 @@ class _MaterializeChunks:
                 self._worker_setup,
                 self._fills,
                 self._engine_version,
+                self._dependent_share,
             ),
             describe_unit=lambda _position, chunk_index: (
                 f"materialize chunk {chunk_index + 1}/{n_chunks}"
@@ -3520,6 +3614,7 @@ class _LocalMaterializeWorker:
         worker_setup: Callable[[ModuleType], None] | None,
         fills: Mapping[str, Mapping[str, tuple[object, type | None]]],
         engine_version: str,
+        dependent_voluntary_filing_share: float | None = None,
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
@@ -3534,6 +3629,7 @@ class _LocalMaterializeWorker:
             writer=_MATERIALIZE_CHUNK_FILE_WRITER,
         )
         self._plan = cd_surface.plan_district_split(specs)
+        self._dependent_share = dependent_voluntary_filing_share
         self._batch = batch
         self._refuse = refuse_population_aggregates
         self._fills = {
@@ -3589,6 +3685,7 @@ class _LocalMaterializeWorker:
             chunk,
             batch=self._batch,
             refuse_population_aggregates=self._refuse,
+            dependent_voluntary_filing_share=self._dependent_share,
             expected_compiled_names=expected_compiled_names,
         )
         _require_started_engine(self._engine_version)
@@ -3605,6 +3702,7 @@ def prepare_materialize_chunks(
     base_frame,
     specs,
     *,
+    dependent_voluntary_filing_share: float | None = None,
     staging,
     staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
@@ -3728,6 +3826,7 @@ def prepare_materialize_chunks(
         fills_manifest_path=fills_manifest_path,
         period=period,
         plan=cd_surface.plan_district_split(specs),
+        dependent_voluntary_filing_share=dependent_voluntary_filing_share,
         specs=specs,
         hh_chunk=hh_chunk,
         batch=batch,
@@ -3745,6 +3844,7 @@ def materialize_chunked(
     base_frame,
     specs,
     *,
+    dependent_voluntary_filing_share: float | None = None,
     staging,
     staging_h5: Path,
     hh_chunk: int = county_surface.DEFAULT_MATERIALIZE_HH_CHUNK,
@@ -3790,6 +3890,7 @@ def materialize_chunked(
     with prepare_materialize_chunks(
         base_frame,
         specs,
+        dependent_voluntary_filing_share=dependent_voluntary_filing_share,
         staging=staging,
         staging_h5=staging_h5,
         hh_chunk=hh_chunk,
@@ -7603,11 +7704,13 @@ def do_materialize(
         # On a county SOI surface, a county whose households all store an AGI
         # of 0 gets households with an AGI too (microcosm#1661), so the AGI
         # comes first.
+        dependent_share = getattr(args, "dependent_voluntary_filing_share", None)
         household_agi = (
             _household_agi(
                 frame,
                 staging,
                 summary_path,
+                **dependent_filing.options(dependent_share),
                 staging_h5=args.staging_h5,
                 period=PERIOD,
                 hh_chunk=args.hh_chunk,
@@ -7630,6 +7733,7 @@ def do_materialize(
         with prepare_materialize_chunks(
             frame,
             engine_specs,
+            **dependent_filing.options(dependent_share),
             staging=staging,
             staging_h5=args.staging_h5,
             hh_chunk=args.hh_chunk,
@@ -7772,6 +7876,7 @@ def do_materialize(
                 "population_cells_dropped": pop_dropped,
                 "state_population": state_population,
                 "soi_mode": args.soi_mode,
+                **dependent_filing.settings(dependent_share),
                 "cd_holdout": holdout_identity,
                 "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
@@ -7788,6 +7893,7 @@ def do_materialize(
         json.dumps(
             {
                 "soi_mode": args.soi_mode,
+                **dependent_filing.settings(dependent_share),
                 "families": families,
                 "n_admin": len(compiled_specs),
                 "n_population": len(pop_specs),
@@ -7828,6 +7934,14 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    share = getattr(args, "dependent_voluntary_filing_share", None)
+    if identity.get("dependent_voluntary_filing_share") != share or identity.get(
+        "separate_dependent_returns", False
+    ) != (share is not None):
+        raise SystemExit(
+            "Dependent return settings differ from the checkpoint. "
+            "Re-run --stage materialize."
+        )
     # microcosm#1731: older code gave no scored-only roles, so its district
     # rows of those measures would train.
     if (
@@ -7959,6 +8073,9 @@ def _solver_settings(args, target_loss: dict, l2_anchor: dict | None = None) -> 
         "seed": args.seed,
         "epoch_batch": args.epoch_batch,
         "target_loss": target_loss,
+        **dependent_filing.settings(
+            getattr(args, "dependent_voluntary_filing_share", None)
+        ),
         **(
             {"county_solver_profile": args.county_solver_profile}
             if getattr(args, "county_solver_profile", None) is not None
@@ -9844,6 +9961,13 @@ def _write_calibrated_artifact(
             staging_summary,
             targets_ladder_sha256=identity.get("ladder_sha256"),
         )
+        if identity.get("separate_dependent_returns"):
+            location_attributes = {
+                **(location_attributes or {}),
+                **dependent_filing.h5_attributes(
+                    identity["dependent_voluntary_filing_share"]
+                ),
+            }
         tables = {
             entity: StreamedEntityTable(
                 columns=tuple((column, plan.dtypes[column]) for column in plan.columns),
@@ -15121,6 +15245,12 @@ def do_package(
     refresh_recipe["release"] = county_surface.refresh_recipe(
         refresh_recipe["release"], materialize_rss
     )
+    dependent_share = identity.get("dependent_voluntary_filing_share")
+    if dependent_share is not None:
+        refresh_recipe["release"] += (
+            " --separate-dependent-returns"
+            f" --dependent-voluntary-filing-share {dependent_share}"
+        )
     county_profile = (diagnostics.get("solver_settings") or {}).get(
         "county_solver_profile"
     )
@@ -15228,6 +15358,7 @@ def do_package(
         },
         "materialize": {
             "soi_mode": soi_mode,
+            **dependent_filing.settings(dependent_share),
             "soi_surface_counts": (materialize_rss.get("soi_surface") or {}).get(
                 "counts"
             ),
@@ -15556,6 +15687,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
     county_surface.add_arguments(parser)
+    dependent_filing.add_arguments(parser)
     parser.add_argument(
         "--soi-mode",
         choices=SOI_MODES,
@@ -15822,6 +15954,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
+    dependent_filing.validate(args, parser)
     try:
         args.target_family_loss_multipliers = (
             loss_weighting.parse_target_family_loss_multipliers(

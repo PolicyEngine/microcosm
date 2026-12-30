@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gate_battery import EvidenceContext
+from microcosm.build.us_runtime import dependent_filing
 from microcosm.calibrate import score_targets
 from microcosm.calibrate.diagnostics import (
     target_fit_counts,
@@ -34,7 +35,8 @@ from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
 def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--soi-population",
-        choices=("filers", "all-tax-units"),
+        type=dependent_filing.parse_population,
+        metavar="{filers,all-tax-units,filers+dependent-returns@SHARE}",
         default="filers",
         help=(
             "Score IRS SOI counts and amounts for filers (default). Filer scoring "
@@ -48,6 +50,11 @@ def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     add_soi_population_argument(parser)
+    parser.add_argument(
+        "--filing-settings-from",
+        type=Path,
+        help="Use the candidate H5's dependent filing settings when scoring another file.",
+    )
     parser.add_argument(
         "--h5",
         type=Path,
@@ -380,7 +387,7 @@ def _check_legacy_aca_inputs(layout: Mapping[str, Any], soi_population: str) -> 
     # With all four inputs absent, the engine uses the stored take-up flag.
     # A failed read must not silently select that behavior for filers.
     unread = layout.get("unreadable_aca_price_response_inputs")
-    if soi_population == "filers" and unread:
+    if soi_population != "all-tax-units" and unread:
         raise ValueError(
             "legacy flat H5 has ACA price-response inputs that cannot be read: "
             f"{', '.join(unread)}"
@@ -434,6 +441,30 @@ def _assert_legacy_cd_provenance_options(
         )
 
 
+def _recorded_population(h5: Path) -> str:
+    """A release predating the opt-in flag has the original filer population."""
+    if h5py.is_hdf5(h5):
+        with h5py.File(h5, "r") as dataset:
+            enabled = dataset.attrs.get("separate_dependent_returns", False)
+            if enabled in (True, "True", b"True"):
+                share = float(dataset.attrs["dependent_voluntary_filing_share"])
+                dependent_filing.settings(share)
+                return dependent_filing.population(share)
+    return "filers"
+
+
+def _scoring_population(h5, soi_population, filing_settings_from):
+    if filing_settings_from is not None:
+        if soi_population != "filers" or not h5py.is_hdf5(filing_settings_from):
+            raise ValueError(
+                "--filing-settings-from requires a candidate H5 and filer scoring."
+            )
+        return _recorded_population(filing_settings_from)
+    if soi_population == "filers":
+        return _recorded_population(h5)
+    return soi_population
+
+
 def score_frame(
     *,
     h5: Path,
@@ -448,7 +479,9 @@ def score_frame(
     target_materialization_cache_dir: Path | None = None,
     legacy_pe_flat_h5: bool = False,
     soi_population: str = "filers",
+    filing_settings_from: Path | None = None,
 ) -> tuple[CalibrationResult, object, dict[str, object], dict[str, object]]:
+    soi_population = _scoring_population(h5, soi_population, filing_settings_from)
     if congressional_district_vintage_crosswalk is None:
         congressional_district_vintage_crosswalk = (
             release.default_congressional_district_vintage_crosswalk_path()
@@ -667,6 +700,7 @@ def main() -> None:
         ),
         legacy_pe_flat_h5=args.legacy_pe_flat_h5,
         soi_population=args.soi_population,
+        filing_settings_from=args.filing_settings_from,
         target_materialization_cache_dir=(
             None
             if args.no_target_materialization_cache
