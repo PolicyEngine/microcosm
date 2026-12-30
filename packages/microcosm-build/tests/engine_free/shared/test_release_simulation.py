@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import h5py
 import numpy as np
@@ -852,3 +852,109 @@ def test_the_year_is_the_one_the_file_stores(tmp_path, make_file, year) -> None:
     make_file(source)
 
     assert release_simulation_script.stored_year(source) == year
+
+
+# --- Python's recursion limit, inside the environment -----------------------
+
+
+@pytest.fixture
+def default_recursion_limit():
+    """Python's default limit, whatever the test session runs with."""
+    before = sys.getrecursionlimit()
+    sys.setrecursionlimit(1_000)
+    yield 1_000
+    sys.setrecursionlimit(before)
+
+
+def _simulate_with_stand_in(
+    monkeypatch, tmp_path, country: str, *, depth: int, import_limit: int | None = None
+) -> dict:
+    """The script's result for a model whose totals need ``depth`` nested calls.
+
+    ``import_limit`` is the recursion limit the model sets when imported.
+    """
+
+    def nested(calls: int) -> float:
+        return 1.0 if calls <= 1 else nested(calls - 1)
+
+    class Microsimulation:
+        def __init__(self, dataset) -> None:
+            assert Path(dataset.file_path).is_file()
+
+        def calculate(self, variable: str, period: int) -> pd.Series:
+            return pd.Series([nested(depth)])
+
+    def attribute(name: str):
+        if name != "Microsimulation":
+            raise AttributeError(name)
+        if import_limit is not None:
+            sys.setrecursionlimit(import_limit)
+        return Microsimulation
+
+    package = {"us": "policyengine_us", "uk": "policyengine_uk"}[country]
+    dataset_class = {"us": "USSingleYearDataset", "uk": "UKSingleYearDataset"}[country]
+    model, data = ModuleType(package), ModuleType(f"{package}.data")
+    model.__getattr__ = attribute
+    setattr(data, dataset_class, lambda file_path: SimpleNamespace(file_path=file_path))
+    monkeypatch.setitem(sys.modules, package, model)
+    monkeypatch.setitem(sys.modules, f"{package}.data", data)
+    monkeypatch.setattr(release_simulation_script, "version", lambda name: "0.0.0")
+
+    source, output = tmp_path / "data.h5", tmp_path / "result.json"
+    {"us": _us_like_file, "uk": _uk_like_file}[country](source)
+    release_simulation_script.main(
+        [
+            "simulate",
+            "--country",
+            country,
+            "--dataset",
+            str(source),
+            "--outputs",
+            "household_net_income",
+            "--households",
+            "5",
+            "--seed",
+            "0",
+            "--output",
+            str(output),
+        ]
+    )
+    result = json.loads(output.read_text())
+    assert result["error"] is None
+    return result
+
+
+def test_a_us_calculation_deeper_than_pythons_default_limit_runs(
+    tmp_path, monkeypatch, default_recursion_limit
+) -> None:
+    result = _simulate_with_stand_in(monkeypatch, tmp_path, "us", depth=1_100)
+
+    assert result["outputs"]["household_net_income"] == {
+        "total": 1.0,
+        "missing": 0,
+        "error": None,
+    }
+    assert result["recursion_limit"] == {
+        "after_import": default_recursion_limit,
+        "used": release_simulation_script.US_RECURSION_LIMIT,
+    }
+
+
+def test_a_higher_limit_that_the_us_model_sets_stays(
+    tmp_path, monkeypatch, default_recursion_limit
+) -> None:
+    result = _simulate_with_stand_in(
+        monkeypatch, tmp_path, "us", depth=10, import_limit=5_000
+    )
+
+    assert result["recursion_limit"] == {"after_import": 5_000, "used": 5_000}
+    assert sys.getrecursionlimit() == 5_000
+
+
+def test_a_uk_simulation_keeps_the_recursion_limit_it_finds(
+    tmp_path, monkeypatch, default_recursion_limit
+) -> None:
+    result = _simulate_with_stand_in(monkeypatch, tmp_path, "uk", depth=10)
+
+    assert "recursion_limit" not in result
+    assert sys.getrecursionlimit() == default_recursion_limit
