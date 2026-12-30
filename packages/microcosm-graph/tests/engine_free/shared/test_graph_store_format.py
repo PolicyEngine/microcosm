@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -187,8 +188,28 @@ def test_an_object_folder_must_hold_only_its_metadata(tmp_path: Path) -> None:
     store.put_bytes(_key("d"), b"payload")
     (store.object_path(_key("d")) / "payload.bin").write_bytes(b"payload")
 
-    with pytest.raises(StoreCorrupt, match="meta.json"):
+    with pytest.raises(StoreCorrupt) as caught:
         store.load_bytes(_key("d"))
+    assert str(caught.value) == (
+        f"Stored object {_key('d')} holds 'payload.bin' beside meta.json; its "
+        "payloads belong under payloads/. A conversion back that stopped "
+        "part-way leaves copies here: finish it with "
+        f"python -m microcosm.graph.store_convert --to-v1 {store.root}"
+    )
+
+
+def test_the_converter_command_in_a_message_is_quoted_for_the_shell(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "a store"
+    EarlierFormatStore(root).put_bytes(_key("a"), b"payload")
+
+    with pytest.raises(StoreUnavailable) as caught:
+        ContentStore(root).load_bytes(_key("a"))
+
+    assert str(caught.value).endswith(
+        f"python -m microcosm.graph.store_convert {shlex.quote(str(root))}"
+    )
 
 
 def test_a_missing_payload_file_is_corrupt_and_names_its_file(tmp_path: Path) -> None:

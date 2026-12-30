@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -484,3 +485,83 @@ def test_a_conversion_after_a_stopped_conversion_back_names_the_command(
     assert f"python -m microcosm.graph.store_convert --to-v1 {root}" in message
     store_convert.convert_store_back(root)
     store_convert.convert_store(root)
+
+
+# Ends the process at its first matching os.replace with no cleanup, as a kill
+# or a power loss does: no finally block runs.
+_KILLED_CONVERSION = """
+import os
+import sys
+from pathlib import Path
+
+import microcosm.graph.store_convert as store_convert
+
+root, direction, stop_at = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+real_replace = os.replace
+
+
+def replace(source, destination):
+    if (Path(destination).name == "meta.json") == (stop_at == "meta.json"):
+        os._exit(3)
+    real_replace(source, destination)
+
+
+os.replace = replace
+if direction == "forward":
+    store_convert.convert_store(root)
+else:
+    store_convert.convert_store_back(root)
+"""
+
+
+@pytest.mark.parametrize(
+    ("direction", "stop_at"), [("forward", "meta.json"), ("back", "payload")]
+)
+def test_a_conversion_killed_part_way_leaves_nothing_once_run_again(
+    earlier: tuple[Path, dict[str, object]],
+    tmp_path: Path,
+    direction: str,
+    stop_at: str,
+) -> None:
+    root, _contents = earlier
+    if direction == "forward":
+        finished = _copy(root, tmp_path / "finished")
+        store_convert.convert_store(finished)
+        expected = _tree(finished)
+    else:
+        expected = _tree(root)
+        store_convert.convert_store(root)
+
+    killed = subprocess.run(
+        [sys.executable, "-c", _KILLED_CONVERSION, str(root), direction, stop_at],
+        check=False,
+    )
+    assert killed.returncode == 3
+    if direction == "forward":
+        store_convert.convert_store(root)
+    else:
+        store_convert.convert_store_back(root)
+
+    assert _tree(root) == expected
+
+
+def test_an_unreadable_payload_names_its_object(
+    earlier: tuple[Path, dict[str, object]],
+) -> None:
+    root, _contents = earlier
+    key = _key("5")
+    name = sorted(_meta(root, key)["payloads"])[-1]
+    path = root / "objects" / key[:2] / key / name
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("this user reads a file whatever its permissions")
+        with pytest.raises(StoreCorrupt) as caught:
+            store_convert.convert_store(root)
+    finally:
+        path.chmod(0o644)
+
+    relative = path.relative_to(root).as_posix()
+    assert str(caught.value) == (
+        f"Stored object {key}: payload {name!r} cannot be read ({relative})."
+    )
