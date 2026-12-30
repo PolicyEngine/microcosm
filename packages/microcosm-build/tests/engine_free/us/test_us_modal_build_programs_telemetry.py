@@ -166,6 +166,8 @@ def _run_acs_staging_builder(
     ran: list[str] = []
     args = SimpleNamespace(
         out_h5=tmp_path / "staging" / "staging.h5",
+        acs_student_rule=False,
+        acs_own_children=False,
         summary=None,
         chunksize=100_000,
         max_households=household_limit,

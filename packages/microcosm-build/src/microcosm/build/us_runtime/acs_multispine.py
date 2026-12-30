@@ -191,6 +191,7 @@ def build_optional_acs_multispine(
     weeks_deferrals: bool = False,
     group_quarters_housing: bool = False,
     coverage_anchors: bool = False,
+    student_rule: bool = False,
     native_receipt_anchors: bool = False,
     wic_take_up: bool = False,
     semp_covers_partnership_income: bool = False,
@@ -421,6 +422,7 @@ def build_optional_acs_multispine(
     raw_acs, loader_metadata = build_acs_pums_unit_frame(
         source,
         chunksize=chunksize,
+        **({"student_rule": True} if student_rule else {}),
     )
     loader_provenance = _json_ready_mapping(loader_metadata)
     if native_receipt_anchors:

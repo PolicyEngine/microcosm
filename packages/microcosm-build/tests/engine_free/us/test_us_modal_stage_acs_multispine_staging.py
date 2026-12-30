@@ -51,6 +51,8 @@ OPTIONS = {
 }
 OWNED_FLAGS = {
     "--base-h5",
+    "--acs-student-rule",
+    "--acs-own-children",
     "--out-h5",
     "--summary",
     "--source-manifest",

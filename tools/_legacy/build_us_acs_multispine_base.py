@@ -326,6 +326,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         )
     )
     parser.add_argument("--base-h5", required=True, type=Path)
+    parser.add_argument("--acs-student-rule", action="store_true")
+    parser.add_argument("--acs-own-children", action="store_true")
     parser.add_argument("--out-h5", required=True, type=Path)
     parser.add_argument(
         "--summary",
@@ -874,6 +876,8 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
             else None,
         }
     telemetry.transition_stage("build_multispine")
+    student_rule = getattr(args, "acs_student_rule", False)
+    own_children = getattr(args, "acs_own_children", False)
     result = build_optional_acs_multispine(
         base,
         source,
@@ -902,6 +906,8 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         group_quarters_housing=True,
         # microcosm#1720: has_esi and the direct-purchase flags from HINS1/2.
         coverage_anchors=True,
+        **({"student_rule": True} if student_rule else {}),
+        **({"own_children_from_relationship": True} if own_children else {}),
         native_receipt_anchors=True,
         # microcosm#1154: the ACS rows' WIC decisions, drawn before pooling.
         wic_take_up=True,
@@ -1127,6 +1133,13 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary["acs_local_group_quarters_housing"] = result.provenance.get(
         "acs_local_group_quarters_housing"
     )
+    summary["acs_family_rules"] = {
+        "student_rule": student_rule,
+        "own_children_from_relationship": own_children,
+        "units": result.provenance.get("loader", {}).get("student_rule"),
+        "flag": result.provenance.get("student_flag"),
+        "children": result.provenance.get("own_children"),
+    }
     summary["acs_local_coverage_anchors"] = result.provenance.get(
         "acs_local_coverage_anchors"
     )

@@ -266,6 +266,7 @@ def load_acs_pums_tables(
     source: AcsPumsSource,
     *,
     chunksize: int = DEFAULT_CHUNKSIZE,
+    require_school: bool = False,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
     """Read and key-align the household and person PUMS tables.
 
@@ -308,8 +309,10 @@ def load_acs_pums_tables(
     person, person_members = _read_archive(
         source.person_zip,
         member_prefix="psam_pus",
-        required=_PERSON_REQUIRED,
-        optional=_PERSON_OPTIONAL,
+        required=(*_PERSON_REQUIRED, "SCHG") if require_school else _PERSON_REQUIRED,
+        optional=tuple(
+            c for c in _PERSON_OPTIONAL if not require_school or c != "SCHG"
+        ),
         chunksize=chunksize,
         valid_serials=all_household_serials,
         retained_serials=selected_serials,
@@ -348,6 +351,7 @@ def build_acs_pums_unit_frame(
     source: AcsPumsSource,
     *,
     chunksize: int = DEFAULT_CHUNKSIZE,
+    student_rule: bool = False,
 ) -> tuple[Frame, dict[str, Any]]:
     """Construct the ACS 2024 1-year US entity frame.
 
@@ -359,7 +363,9 @@ def build_acs_pums_unit_frame(
     split_acs_adult_nonrelative_spm_units`, microcosm#1023).
     """
 
-    tables, metadata = load_acs_pums_tables(source, chunksize=chunksize)
+    tables, metadata = load_acs_pums_tables(
+        source, chunksize=chunksize, require_school=student_rule
+    )
     household = copy_for_pandas_writes(tables["household"])
     person = copy_for_pandas_writes(tables["person"])
 
@@ -384,6 +390,16 @@ def build_acs_pums_unit_frame(
     # SERIALNO belongs on the household table in the returned Frame. Its
     # source identity remains available per person through source_* lineage.
     unit_input = _with_microunit_income_aliases(person.drop(columns=["SERIALNO"]))
+    if student_rule:
+        raw = person["SCHG"]
+        grade = pd.to_numeric(raw, errors="coerce")
+        if (raw.notna() & ~grade.isin(range(1, 17))).any():
+            raise ValueError("ACS SCHG must be blank or an integer from 1 to 16.")
+        # ACS has no spouse pointer for a married child or full-time item.
+        level = np.select([grade.isin([15, 16]), grade.between(11, 14)], [2, 1])
+        level[person["MAR"].eq(1)] = 0
+        unit_input["A_HSCOL"] = level
+        unit_input["A_ENRLW"] = np.where(level > 0, 1, 2)
     strata = pd.Series(
         ACS_2024_1YR_SPINE,
         index=unit_input.index,
@@ -397,6 +413,8 @@ def build_acs_pums_unit_frame(
         schema=US_SCHEMA,
         strata=strata,
     )
+    if student_rule:
+        metadata["student_rule"] = _student_counts(frame.table("person"))
     frame = _attach_household_source_columns(frame, household)
     metadata.update(
         {
@@ -421,6 +439,33 @@ def build_acs_pums_unit_frame(
         in_place=True,
     )
     return frame, metadata
+
+
+def _student_counts(rows: pd.DataFrame) -> dict[str, Any]:
+    age = rows["A_AGE"]
+    level = rows["A_HSCOL"]
+    claimed = rows["tax_unit_role_input"].eq("DEPENDENT")
+    enrolled = pd.to_numeric(rows["SCHG"]).between(11, 16)
+    unclaimed = rows.loc[enrolled & ~claimed & age.between(19, 23)]
+
+    def count(group):
+        return {"records": len(group), "people": float(group["PWGTP"].sum())}
+
+    students = rows.loc[claimed & age.between(16, 23) & level.gt(0)]
+    return {
+        "rule": "acs_schg_unmarried_v1",
+        "claimed": {
+            str(year): {
+                str(code): count(group.loc[group["A_HSCOL"].eq(code)])
+                for code in (1, 2)
+            }
+            for year, group in students.groupby("A_AGE")
+        },
+        "married_excluded": count(rows.loc[enrolled & rows["MAR"].eq(1)]),
+        "unclaimed_19_23": {
+            str(code): count(group) for code, group in unclaimed.groupby("RELSHIPP")
+        },
+    }
 
 
 def _read_archive(
@@ -728,7 +773,7 @@ def _attach_household_source_columns(
     }
     aliases = [
         alias
-        for alias in _MICROUNIT_INCOME_ALIASES.values()
+        for alias in (*_MICROUNIT_INCOME_ALIASES.values(), "A_HSCOL", "A_ENRLW")
         if alias in tables["person"]
     ]
     if aliases:

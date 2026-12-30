@@ -1307,6 +1307,8 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
         {
             "--base-h5",
             "--donor-release-manifest",
+            "--acs-student-rule",
+            "--acs-own-children",
             "--inputs-dir",
             "--source-manifest",
             "--puma-ladder",

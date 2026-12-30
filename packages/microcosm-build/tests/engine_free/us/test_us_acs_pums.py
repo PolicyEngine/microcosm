@@ -1326,3 +1326,106 @@ def test_load_acs_pums_tables_requires_native_mapping_columns(
         load_acs_pums_tables(
             AcsPumsSource(household_zip=household_zip, person_zip=person_zip)
         )
+
+
+def _school_home(tmp_path, members):
+    source = AcsPumsSource(tmp_path / "housing.zip", tmp_path / "people.zip")
+    home = _household("H", NP=len(members))
+    rows = [
+        _person("H", i, rel, AGEP=age, SCHG=grade, MAR=mar, WAGP=wage)
+        for i, (rel, age, grade, mar, wage) in enumerate(members, 1)
+    ]
+    _write_csv_zip(source.household_zip, {"psam_husa.csv": [home]})
+    _write_csv_zip(source.person_zip, {"psam_pusa.csv": rows})
+    return source
+
+
+_PARENT = (20, 45, None, 5, 50000)
+_COLLEGE = (25, 20, 15, 5, 10000)
+
+
+def test_school_default_and_cps_equivalence(tmp_path):
+    from microcosm.frame.units import assign_us_unit_structure
+
+    source = _school_home(tmp_path, [_PARENT, _COLLEGE])
+    default, metadata = build_acs_pums_unit_frame(source)
+    off, old = build_acs_pums_unit_frame(source, student_rule=False)
+    assert len(default.table("tax_unit")) == 2
+    assert metadata == old and "student_rule" not in metadata
+    for entity in default.entities:
+        pd.testing.assert_frame_equal(default.table(entity), off.table(entity))
+    on, report = build_acs_pums_unit_frame(source, student_rule=True)
+    rows = on.table("person")
+    assert rows.tax_unit_role_input.tolist() == ["HEAD", "DEPENDENT"]
+    assert on.table("tax_unit").filing_status_input.tolist() == ["HEAD_OF_HOUSEHOLD"]
+    assert not {"A_ENRLW", "A_HSCOL", "A_FTPT"}.intersection(rows)
+    pd.testing.assert_series_equal(rows.SCHG, off.table("person").SCHG)
+    assert report["student_rule"]["claimed"]["20"]["2"] == {
+        "records": 1,
+        "people": 10.0000,
+    }
+    cps = assign_us_unit_structure(
+        pd.DataFrame(
+            dict(
+                PH_SEQ=[1, 1],
+                A_LINENO=[1, 2],
+                A_AGE=[45, 20],
+                A_MARITL=[7, 7],
+                A_SPOUSE=[0, 0],
+                A_EXPRRP=[1, 4],
+                PEPAR1=[0, 1],
+                PEPAR2=[0, 0],
+                A_ENRLW=[2, 1],
+                A_HSCOL=[0, 2],
+                A_FTPT=[0, 1],
+                WSAL_VAL=[50000, 10000],
+            )
+        ),
+        year=2024,
+        household_weights=on.weights_for("household"),
+    )
+    for column in ("person_tax_unit_id", "tax_unit_role_input"):
+        assert rows[column].tolist() == cps.table("person")[column].tolist()
+
+
+@pytest.mark.parametrize(
+    "members,roles",
+    [
+        ([_PARENT, (25, 20, None, 5, 10000)], "HH"),
+        ([_PARENT, (25, 20, 10, 5, 10000)], "HH"),
+        ([_PARENT, (25, 23, 15, 5, 10000), (25, 24, 15, 5, 10000)], "HDH"),
+        ([_PARENT, (25, 19, 14, 5, 10000), (25, 22, 16, 5, 10000)], "HDD"),
+        ([_PARENT, (25, 21, 15, 5, 30000)], "HD"),
+        ([(20, 45, None, 1, 50000), (21, 45, None, 1, 50000), _COLLEGE], "HSD"),
+        ([_PARENT, (25, 21, 15, 1, 10000), (32, 21, None, 1, 10000)], "HHH"),
+        ([(20, 21, 15, 5, 10000), (29, 45, None, 5, 50000)], "HH"),
+        ([(38, 20, 15, 5, 10000)], "H"),
+        ([_PARENT, (25, 21, 15, 5, 10000), (30, 0, None, 5, 0)], "HDD"),
+        # microunit 0.1.0 leaves adult siblings and grandchildren independent.
+        *[([_PARENT, (rel, 20, 15, 5, 10000)], "HH") for rel in (22, 34, 36, 28, 30)],
+    ],
+)
+def test_school_microunit_010(tmp_path, members, roles):
+    frame, meta = build_acs_pums_unit_frame(
+        _school_home(tmp_path, members), student_rule=True
+    )
+    assert "".join(frame.table("person").tax_unit_role_input.str[0]) == roles
+    assert len(frame.table("tax_unit")) == roles.count("H")
+    if "S" in roles:
+        assert frame.table("tax_unit").filing_status_input.tolist() == ["JOINT"]
+    if members[0][1] == 21:
+        assert meta["student_rule"]["unclaimed_19_23"]["20"]["records"] == 1
+    if members[1:2] == [(25, 21, 15, 1, 10000)]:
+        assert meta["student_rule"]["married_excluded"]["records"] == 1
+
+
+@pytest.mark.parametrize("grade", [0, 17, 3.5, "invalid", "missing"])
+def test_school_invalid(tmp_path, grade):
+    source = (
+        _source(tmp_path)
+        if grade == "missing"
+        else _school_home(tmp_path, [_PARENT, (25, 20, grade, 5, 0)])
+    )
+    build_acs_pums_unit_frame(source)
+    with pytest.raises(ValueError, match="SCHG"):
+        build_acs_pums_unit_frame(source, student_rule=True)
